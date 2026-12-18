@@ -1,0 +1,11 @@
+{
+ "name": "cxx-library-portability",
+ "record": {
+  "entry": "tools/scripts/stdlib_portability_check.py",
+  "inputs": [
+   "test/cmake",
+   "tools/scripts/stdlib_portability_check.py"
+  ],
+  "kind": "python"
+ }
+}

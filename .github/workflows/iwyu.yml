@@ -9,13 +9,19 @@ name: IWYU advisory
 # this workflow catches it earlier, at IWYU-analysis time, before it
 # reaches the cross-platform matrix.
 #
-# Still advisory: continue-on-error is true, PR diffs get inline
-# annotations, and merges are not blocked. Flip to blocking only after
-# the false-positive rate is low enough for required-check enforcement.
+# Still advisory: continue-on-error is true and merges are not blocked.
+# Flip to blocking only after the false-positive rate is low enough for
+# required-check enforcement; that change also restores a pull_request
+# trigger.
+#
+# Cadence: nightly on main, manual dispatch, and pull requests that change
+# IWYU's own files. It never fails a run, so its findings live in the
+# uploaded report, which one nightly scan of main produces as well as a scan
+# after every merge did.
 #
 # Scope:
 #   - PR events  → analyze only files changed vs origin/<base>
-#   - Push main → full repo scan, artifact uploaded for FP tracking
+#   - Every other event → full repo scan, artifact uploaded for FP tracking
 #
 # Platform:
 #   - Linux Clang only. macOS libc++ hides the bug class (false
@@ -28,31 +34,17 @@ name: IWYU advisory
 #       | python3 tools/scripts/iwyu_annotate.py
 
 on:
+  # A pull request starts it only when it changes IWYU's own machinery, so the
+  # annotator and its selftest are still proven before they land.
   pull_request:
     branches: [main, develop]
     paths:
-      - 'core/**'
-      - 'examples/**'
-      - 'tools/cli/**'
-      - 'test/**'
-      - 'CMakeLists.txt'
-      - 'tools/cmake/**'
       - '.github/workflows/iwyu.yml'
       - '.iwyu-mappings.imp'
       - 'tools/scripts/iwyu_annotate.py'
       - 'tools/scripts/test_iwyu_annotate.py'
-  push:
-    branches: [main]
-    paths:
-      - 'core/**'
-      - 'examples/**'
-      - 'tools/cli/**'
-      - 'test/**'
-      - 'CMakeLists.txt'
-      - 'tools/cmake/**'
-      - '.github/workflows/iwyu.yml'
-      - '.iwyu-mappings.imp'
-      - 'tools/scripts/iwyu_annotate.py'
+  schedule:
+    - cron: '11 6 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -62,6 +54,7 @@ concurrency:
 jobs:
   iwyu:
     name: IWYU (Linux, Clang) — advisory
+    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.PULP_LOCAL_IWYU_RUNS_ON_JSON || '"ubuntu-24.04"') }}
     # Advisory period — do NOT block PR merges until the false-positive
     # rate is low enough for required-check enforcement.

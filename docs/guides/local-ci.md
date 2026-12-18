@@ -11,6 +11,12 @@ only when it is narrow: at most eight test executables, and no regeneration of
 stale warm directory rebuilds far more than the diff reaches, and the step then
 adds no rebuilt-binary tests and logs why.
 
+The affected-test step runs whenever the build succeeded, even if the fast
+deterministic tier or the merge-queue ejection guards failed before it, so a
+single run reports both sets of failures and the check fails if either does.
+It is skipped when the build did not succeed or the run was cancelled. The
+merge-group lane keeps `--stop-on-failure` and is unchanged.
+
 The macOS retarget lane keeps the untrusted-runner boundary for contributor
 code and invokes `tools/ci/governed-build.sh` inside that namespace for its
 build. This preserves the lane's runner isolation while applying the same
@@ -52,6 +58,21 @@ Because the automatic Linux selector may use a clean Proxmox VM without a
 system Node installation, `build.yml` first provisions the exact Node
 `22.15.0` toolchain with `actions/setup-node@v7` and a lockfile-keyed npm cache;
 that version supplies the `zstdDecompressSync` API used by the `.fig` lane.
+
+The two `RUN_SERIAL` suites (`pulp-browser-capture-process-lifecycle` and
+`pulp-browser-capture-node-integration`) also run in the `browser-capture` job,
+on GitHub-hosted `macos-15`, beside the gate. They need only Node and the
+pinned Chrome, so that job checks out the tree, sets up the Node that
+`tools/toolchain/manifest.toml` pins, installs Chrome with a copy of the gate's
+"Install pinned Chrome" step (`test_build_workflow.py` keeps the two
+identical) and runs `tools/ci/run_browser_capture_suite.sh`.
+The runner fails if `PULP_DESIGN_BROWSER` is not an executable or if any case
+skipped for want of a browser. The job is advisory for now: the gate's ctest
+still runs both suites, nothing needs the job, and `continue-on-error` keeps
+its result out of the run's conclusion. It runs on merge groups whenever the
+macOS leg runs the suite (not on pull request heads, whose `pr-fast` tier
+holds neither suite), and fails closed when `classify` did not succeed. To run the suites yourself, set `PULP_DESIGN_BROWSER` to the
+pinned Chrome and run the script.
 
 The arm64 macOS legs of `build.yml` (required gate) and `build-macos.yml`
 (retarget) also configure `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`: they compile
@@ -861,6 +882,7 @@ Each routed workflow resolves its runner with `windows_runner_selector.py
 | Workflow | Job | Lane by default on | Hosted when |
 |---|---|---|---|
 | `cross-platform-check.yml` | Windows build + test | the nightly, a dispatch | opted in |
+| `cross-platform-check.yml` | X11 diagnosis (two refs, manual) | a dispatch that names a ref, hosted `ubuntu-24.04`; never on a schedule or a fork | never routed to the fleet |
 | `software-gpu-proof.yml` | Windows WARP proof | the nightly, a dispatch | opted in |
 | `control-shipping-native.yml` | `windows-x64` leg | the nightly, a dispatch | opted in (the only way a pull request runs it; otherwise deferred) |
 | `coverage.yml` | Coverage report (Windows, Clang) | a schedule while the lane is idle, a dispatch | opted in (the only way a pull request runs it) |
@@ -1137,6 +1159,78 @@ merge group already runs the suite on the exact commit that lands. A push
 therefore skips that step. Set the repository variable `PULP_PUSH_LINUX_TESTS`
 to `1` to run it on push again; pull requests, merge groups and manual
 dispatches are not affected by the variable.
+
+## A merge group runs the macOS leg only
+
+The advisory Linux leg of a merge group (`continue-on-error`, never a required
+context) failed 86 of 86 completed runs on 2026-12-14 and 2026-12-15, about 670
+runner-minutes a day, mostly on `generic browser HTML supplies the reference for
+--fail-below` (Chromium capture), the X11 popup focus test and, earlier,
+`pulp.vellum-closure-policy-selftest`. `resolve-provider` therefore leaves the
+Linux leg out of the matrix on `merge_group`, as it already does for Windows.
+Pull requests keep their Linux leg and `linux` alias. Linux full-suite coverage
+is tracked in the `PARKED/linux` issues; restore the leg once those pass.
+
+## The nightly full build has a time budget and a freshness alarm
+
+`nightly-full-build.yml` is the only run of every test label the per-PR gate
+excludes (`validation`, `slow`, `performance`, `bench`, `quality-lab`). Its
+suite is about 28,000 tests and roughly three hours of serial ctest time, on
+top of an hour and a half of build. Run serially it overran the stale-run
+reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
+
+- **ctest runs in parallel at the governed share.** `-j` comes from
+  `tools/ci/governed-build.sh --probe-jobs` (the same bound `pulp build` uses:
+  the lower of the cores and RAM divided by 1.5 GiB), capped at 4 because
+  several tests configure and build whole trees. It is never the whole
+  machine. `--timeout 120` is the per-PR gate's default for a test that sets no
+  `TIMEOUT`; the slow configure and packaging tests set their own.
+- **CTest timing history follows trusted gates.** The build workflow restores
+  the newest successful `merge_group` or `main` artifact into
+  `Testing/Temporary/CTestCostData.txt` before ctest, running the restore
+  script from the protected base commit rather than the checked-out tree, so
+  the token-bearing step never executes the code under test. Pull-request runs do not
+  read or publish this file. Invalid data is ignored, so ctest keeps its
+  default ordering. Successful trusted runs publish the updated file for the
+  next ephemeral VM.
+- **The suite is split across runners.** The hosted runner has 3 cores, and
+  at -j3 the tests that configure and build whole trees slow each other 2-4x,
+  so one runner ran out of ctest time with about 1,700 tests unrun. The
+  `full-build` job is a matrix of ctest shards: each builds the full tree and
+  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
+  whole suite once. A final `report` job reads each shard's recorded status,
+  decides the run and maintains the tracking issue.
+- **The budget sits under the reaper's cutoff.** Each shard has
+  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
+  is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
+  for queueing stays under the cutoff), so a shard that runs out its budget still
+  leaves the report job time to file the tracking issue before the cutoff. A run that overruns now ends in a named step timeout. The reaper's
+  240-minute cutoff is unchanged, and
+  `tools/scripts/test_nightly_full_build_workflow.py` fails if the nightly's
+  budget reaches it. When the suite outgrows two shards, add a shard.
+- **Other tiers call it.** The workflow is also `workflow_call`-able. Its
+  `result` output is the report job's verdict (a called workflow whose jobs
+  all skipped still reports success, so read `result`). The `report_issue`
+  input, default true, gates the tracking issue; schedule and dispatch runs
+  have no input and always report (the gate compares `format('{0}', ...)`,
+  because expressions treat null and false as equal). The concurrency group carries
+  `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
+  shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
+- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+  killed by its timeout or a cancel writes no status, and the report job reads
+  that, or a shard with no record, as an incomplete suite
+  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
+  tests still running when it stopped. A shard also counts as incomplete when its
+  log does not show exactly one distinct result per selected test (ordinals 1..N
+  once each), when a test ended `Not Run` (a missing or unstartable executable; only
+  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
+  disagrees with the failing results, or when `tee` failed while writing the log.
+- **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
+  reads the nightly's runs on `main` and opens one tracking issue ("Nightly
+  full build has had no success in 36 hours") when none has succeeded in that
+  time, whatever the cause: cancelled runs, a dropped schedule, a disabled
+  workflow. It closes the issue when the nightly succeeds.
 
 ## Windows runs nightly, not per merge
 
@@ -1598,7 +1692,12 @@ was unknown. Each run ends with one
 platform registers was audited, and no audited executable has a finding.
 `incomplete` means the run cannot vouch for itself. The nightly passes `--fail-on-findings`, so its
 exit follows that verdict: 0 for clean, 1 for findings, 2 for incomplete. A
-red nightly therefore means the streak of clean runs is broken. The streak
+red nightly therefore means the streak of clean runs is broken. A scheduled
+run on main with findings also opens or updates one tracking issue, *Read
+audit: undeclared test reads on main*, listing them by executable (reads and
+probes one per line, listings folded by top-level directory), and the next
+clean scheduled run closes it, so a red nightly always names what to declare.
+The streak
 counts clean cron days on main, and only the schedule speaks for a day: the
 counted run is that day's run with event `schedule`, and the day is the UTC
 date that run was created (GitHub fires the cron hours late, so the cron hour
@@ -1649,7 +1748,7 @@ says "waiting on receipts" until 20 such groups have been compared.
 
 The same merge-group step also computes **per-test content-hash receipts in
 shadow mode** (`tools/ci/test_receipts_shadow.py`, notice
-`pulp-test-receipts-shadow/v1`). Each ctest entry gets a key: its normalised
+`pulp-test-receipts-shadow/v2`). Each ctest entry gets a key: its normalised
 command and properties, the bytes of its executable and of every file its
 command names, the toolchain, the CI policy files, and then for a script test
 the blob ids of its declared inputs (`test/ctest_script_inputs/`), or for a
@@ -1657,10 +1756,24 @@ compiled test the runtime surface (every tracked non-compiled, non-doc file)
 and the build's non-test executables (compiled tests read both through
 `PULP_SOURCE_DIR`/`PULP_BUILD_DIR`). The job writes the keys of the tests
 that passed, and the names that failed, as the `test-receipts-macos`
-artifact, only from merge-group runs. It then reads the last 20 trusted
-receipts and reports how many selected tests a receipt-keyed skip WOULD have
-skipped and their test-seconds (job summary: "Per-test receipts (shadow):
-would skip N of M tests"). A failed receipt request is counted apart from a
+artifact, only from merge-group runs. Reading the receipt history is not
+done in the gate job: it uploads its measurement (keys, results, always-run
+reasons) as `test-receipts-eval-macos`, and the advisory
+`test-receipts-shadow` job (GitHub-hosted, `needs: build`, merge groups and
+pull requests) runs `test_receipts_shadow.py evaluate` on it. That job reads the last 20
+trusted receipts uploaded before the measurement. On a pull request head the
+macOS job instead uploads `test-receipts-eval-macos-pr` (3-day retention, never
+`test-receipts-macos`), and the lookup reports same-PR reuse as a separate,
+informational number. Only runs that execute the full macOS CTest step produce a
+pull-request measurement; the fast tier produces none. The measurement is keyed from
+the tested merge commit and its first parent, and the lookup reads a run's artifact only
+after the run record shows this repository, this pull request and a non-fork head. It
+reports how many
+selected tests a receipt-keyed skip WOULD have skipped and their
+test-seconds (its job summary: "Per-test receipts (shadow): would skip N of
+M tests"). The lookup was about 35 s of API reads on every merge-group gate
+job; deferring it keeps it off the required `macos` check's critical path,
+as the flake-exoneration shadow already was. A failed receipt request is counted apart from a
 refused receipt (`lookup_errors` and `lookup_error` in the notice, a
 `test-receipts-shadow-lookup` warning, and `receipt lookup failed: <status>`
 in the summary), so `receipt_runs: 0` from a broken lookup cannot pass for an
@@ -1848,8 +1961,12 @@ empty, and a commit shared by two pull requests counts as none), never a pull
 request in this group, never a run whose head already carries a group pull
 request's head, never a pull request whose own diff touches the test, and
 never a merge-group run (a broken entry fails every group it joins under a
-different tip); passed in main's tip gate run by name (its `ctest.junit.xml`, so a test
-new in the group never qualifies); is not `pr-fast` or drift-fast; is not
+different tip); passed by name in the gate run of the group's own base commit
+(`merge_group.base_sha`, its `ctest.junit.xml`, so a test new in the group never
+qualifies; when that gate executed nothing, the newest first-parent ancestor
+within 10 commits and 24 hours of commit time whose macOS suite ran (a commit with no macOS suite context
+reads as not run), recorded as `main_sha` and
+`main_distance`); is not `pr-fast` or drift-fast; is not
 touched by the group (its name in a changed file, or a changed declared input
 or command path, from `compare/main...<sha>`, unread when truncated); and is
 not a build failure (a "not run" test other than a deliberate skip, or
@@ -1874,7 +1991,13 @@ labelled `ci:flake` and `flake-quarantine`, carrying a
 `pulp-flake-quarantine/v1` marker with a 14-day expiry. The `macos` gate
 (`Resolve flake quarantine`, merge groups and full-suite pull-request runs)
 excludes active quarantines from ctest, keeping a test the change touches, and
-`Quarantined flaky tests (advisory)` runs them without gating. At expiry the
+`Quarantined flaky tests (advisory)` runs them without gating. The resolve step
+runs the base's `flake_quarantine.py` from a `git archive` of the base's
+`tools/ci` and `tools/scripts`, as the merge-group gate does, so the modules it
+imports come along. When the tool cannot run (no base, an extraction or import
+failure, or the tool reporting it could not read the quarantine issues), the step sets `applied=false`, prints a warning
+and a job-summary line saying the quarantine did not run, and leaves `count`
+unset; it stays advisory, so every test then runs in the gate. At expiry the
 sweep removes the label and the test is back in the required lane; closing the
 issue or removing the label ends a quarantine early. Only excusals after a
 test's latest quarantine began count toward the next one.
@@ -2439,6 +2562,30 @@ line. Host-side setup and the deeper lease/role/memory-axis mechanics live in
 the [tartci](https://github.com/danielraffel/tartci) repo (`scripts/leases.py`,
 `scripts/host_profile.py`, `tartci host-profile` / `tartci leases`).
 
+## The required macOS gate builds in the Vellum UI mode
+
+`build.yml`'s Configure step maps the runner's OS and architecture to a
+release platform (`release_build_matrix.py --runner-ui-mode`) and looks it up in
+`ui_from_vellum_platforms` in `tools/scripts/release_product_matrix.json`, the
+same list that sets each release leg's UI mode. A listed platform configures
+with `PULP_UI_FROM_VELLUM_IN_TREE=ON` and the Vellum integration options it
+needs, the way that platform's release SDK is built. Pulp's UI target names
+(`pulp::view`, `pulp::canvas`, `pulp::render` and the rest) then come from the
+`pulp.lock`-pinned Vellum SDK, which `PulpVellumResolve.cmake` fetches into
+`~/.local/share/pulp/vellum/<tag>` and verifies by digest; Pulp's own UI
+directories are not built. The list holds `darwin-arm64` alone, so the
+required `macos` gate on Apple Silicon is the one leg in this mode, and Intel
+and the other platforms keep Pulp's own UI. Moving a platform into the mode is
+one entry in that list (plus its `pulp.lock` Vellum SDK pin); a runner whose
+OS or architecture maps to no release platform fails the configure.
+
+The gate's exact GPU-audio provider proof is off in this mode: it binds GPU
+audio to Pulp's own Skia/Dawn, and in the mode Dawn is Vellum's provider
+library, so the proof runs in a default build instead. A gate failure that names a missing `pulp::view` header
+or target is usually a consumer that still reaches for Pulp's own UI, not a
+broken Vellum SDK; check `PulpVellumUiInTree.cmake`'s skip and retire lists
+first.
+
 ## `brew update` in the macOS gate is advisory, not a gate
 
 `build.yml`'s macOS legs run `brew update --quiet` before installing ccache,
@@ -2578,8 +2725,9 @@ optional and is not part of the checked set.
 
 ## Every build leg reports its toolchain against the manifest
 
-Before configuring, each `build.yml` leg runs `tools/toolchain/check_env.py
---format github`. It prints one `::warning::` annotation per tool whose version
+After installing build-time Node dependencies, each `build.yml` build leg
+runs `tools/toolchain/check_env.py --format github`. It prints one
+`::warning::` annotation per tool whose version
 differs from `tools/toolchain/manifest.toml` (`python3`, `cmake`, `ninja`,
 `node`, `rustc`, `clang-format`, `mise`, and the npm lockfile installs), with
 the found version, its path and the fix. The step is report only: the manifest
@@ -2927,9 +3075,22 @@ Python tool scripts and skill docs select through generated families.
 `test/ctest_script_inputs/` (each script-driven ctest's entry and the
 inputs it imports or names) and writes one family per group of top-level
 `tools/scripts/*.py` files sharing the same readers into
-`.shipyard/changed-surface-families.toml`, which the selection names as its
+`.shipyard/changed-surface-families.toml`. Each such family is named after
+its first script (`script-readers-<stem>`), so a change to a script's readers
+edits that family's `tests` list instead of renaming it, and concurrent pull
+requests that add different scripts merge without a conflict in the file.
+The selection names that file as its
 `families_file` (Shipyard reads it from the protected base and treats it as a
-policy path), plus `agent-skill-docs` for
+policy path). With `families_dir` set to `.shipyard/changed-surface-families`,
+the generator writes TOML shards under that directory. Each shard holds
+fewer than 1,000 lines and 60,000 bytes. Reader families land in one of
+`SHARD_BUCKETS` hash buckets chosen from their first path, and a test fails when
+any shard passes 85% of either limit, so raise `SHARD_BUCKETS` before a shard
+overflows. The output requires one source
+setting and rejects a legacy file beside the directory. Use a Shipyard
+planner that supports `families_dir` before switching the selector.
+
+The generator also emits `agent-skill-docs` for
 `.agents/skills/*/SKILL.md` and a `script-surface-whole-tree` family that adds
 the drift, lint, registry, sync, guard, census, inventory and probe tests to
 any of those changes. A `script-surface-environment-bound` family likewise
@@ -3213,6 +3374,14 @@ evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
 
+**Contexts are read from their own check suite.** A required context produced
+by a workflow other than `build.yml` is read from that merge-group run's check
+suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide
+`commits/<sha>/check-runs` list. Main's tip collects several hundred check runs
+from `workflow_run`, `issue_comment` and scheduled workflows, so a commit-wide
+first page misses the merge-group contexts and reports them as missing. The
+read costs one call per producing workflow.
+
 **Shipyard reads the signal.** `.shipyard/config.toml` sets
 `[base_health] auto_jump = "dry-run"`: `shipyard base-health --act` records
 "would jump PR #n" once per poisoned episode that names a `candidate_fix_pr`,
@@ -3405,17 +3574,21 @@ comparison, and the allowlisted code/build files (`CMakeLists.txt`,
 `agent_capability_manifest.py`) may change only their version values. The outcome is still reported as `taken`. See
 [version-at-land cutover](version-at-land-cutover.md#cheap-ci-for-the-bump-pr).
 
-Every run on the release bot's bump reports the outcome as a `bump-fast-path`
+Every classify run reports the outcome as a `bump-fast-path`
 notice on the `classify` job, and in its step summary: `taken`, or `refused:`
 followed by the reason. The reason is the verifier's own line (`verifier: ...`),
 `shape: no trusted verifier base` when the group or pull-request base resolves
 no trusted base (for example, main moved more than one queue entry past the
 bump's parent, a case the verifier is never asked about), or `the protected
-base has no verifier`. Only the bump is reported; other runs print nothing.
+base has no verifier`. The report itself includes only runs for the release bot's
+bump branch (including merge-group entries for that pull request); non-bump
+classify notices are not counted.
+A run from before the notice existed counts as `unreported`, never as taken.
 `tools/scripts/bump_fastpath_report.py` counts the notices
 (`--days 7` by default), and `.github/workflows/bump-fastpath-weekly.yml` runs
-it every Monday into its job summary. A run from before the notice existed
-counts as `unreported`, never as taken.
+it every Monday into its job summary.
+
+A merge group with one earlier queue entry ahead of the bump takes the fast path only while the ALLGREEN ruleset is live and the earlier entry's exact head has its own successful build merge-group run. The verifier is read from protected main and must reproduce the cumulative tree byte for byte. A stacked entry never falls back to the allowlist pass, and the report counts such refusals as `stacked-refused`.
 
 The four advisory workflows that `pull_request: auto_merge_enabled` starts
 (`coverage.yml`, `control-shipping-native.yml`, `examples-validation.yml`,
@@ -3448,6 +3621,16 @@ in the kernel on a privacy prompt nobody can see. `gh` must resolve to the
 ledger. The job refuses to run otherwise. Shipyard re-reads the exact-head
 approval immediately before each enqueue and refuses on a HOLD, a missing
 approval, or unreadable state. The native queue then validates and merges.
+
+Dependabot pull requests are admitted by the same steward. They carry no
+`steward-handoff` receipt, so the steward would otherwise leave them
+`shipyard:unmanaged`; `[auto_merge] adopt_bot_authors = ["dependabot"]` in
+`.shipyard/config.toml` opts that one author in. Adoption is not approval by
+bot identity: the steward enqueues a Dependabot head only when the exact-head
+`review-verdict` (a required check bound to the fleet App) is `Approved` and
+every required check is green at that head. Holds, `shipyard:no-auto-merge` and
+provenance labels still win. The list is read from the base ref, and must never
+name a shared identity such as `github-actions`.
 
 `.github/workflows/shipyard-merge-steward.yml` is a read-only diagnostic. It
 has no schedule, no `apply` input and only read-scoped tokens, and it is not in
@@ -3482,6 +3665,8 @@ in flight finish, so a suite failing at test 101 runs about 8 more, not 21,663.
 
 Both event-dependent ctest decisions (this flag, and the label set) live in
 `tools/ci/ctest_gate_args.py` so they are stated once and tested.
+Linux-only parked tests live in `LINUX_TEST_QUARANTINES` in the same file. Each entry names the test, a tracking record and an expiry date; `build.yml` passes the resulting `test_exclude` to ctest as an anchored name exclusion, only on the Linux runner. After the expiry date the step fails instead of silently skipping.
+
 `tools/ci/test_ctest_gate_args.py` (ctest `ctest-gate-args-selftest`) pins the
 rules AND asserts `build.yml` still calls the module and still passes both
 outputs to ctest, because a decision module that is correct but unreferenced
@@ -3981,18 +4166,18 @@ Two candidate signals were evaluated against live runs and are deliberately
 
 ### One flake re-enqueue when the same test ejected two pull requests
 
-`[auto_merge] flake_requeue = "apply"` (a bounded trial from 2026-11-17) lets
-the steward re-enqueue an approved, green head once, with no new push, when the
-test that ejected its merge group also ejected a different pull request's group
-within 24 hours. The guards are once per head; a breaker, so a re-admitted head
-ejected again on the same signature stops that signature; and, for the trial,
-`flake_max_requeues = 1` re-enqueue per signature per window (Shipyard's
-default is 3). The steward also files one root-cause
-issue per signature. The rollback is manual: the steward tick's `flake_requeue` records are
-read daily, and the trial goes back to `"shadow"` if a re-admitted group fails
-again on the same signature, or after 2 re-admissions in 7 days. In
-5 days of shadow it made one decision: #12448, with #12374, at 2026-11-17
-10:04Z, about 54 minutes before that head was actually re-enqueued.
+`[auto_merge] flake_requeue = "shadow"` has the steward record, without
+acting, when it would re-enqueue an approved, green head once with no new push
+because the test that ejected its merge group also ejected a different pull
+request's group within 24 hours. Each decision and the per-signature root-cause
+record appear in the steward tick's `flake_requeue` block.
+
+It does not run in `"apply"`. The only evidence it uses is another merge
+group's failure, which the decisions contract (row 34) does not accept as flake
+corroboration: merge-group heads are not independent, because a deterministic
+breakage carried by one queue entry fails every group behind it. A same-head
+re-enqueue after a test failure is also a retry of the kind row 14 rules out.
+Running it in `"apply"` again needs its own contract row first.
 
 ### One same-head retry after a network ejection
 
@@ -4199,11 +4384,11 @@ enqueued.
 
 ## The A2T scope-history window announces itself before it fails
 
-`gpu-trace-overhead-acceptance-selftest` runs on the required `macos` gate and
-fails every run once the A2T scope-touching revision count passes 75% of
-`A2T_SCOPE_HISTORY_LIMIT`. The count grows with ordinary traffic (shared docs
-are in scope), so the failure has a date. The guard test writes its measurement
-to `PULP_A2T_HEADROOM_OUT`, which the Test step sets, and the
+In `build.yml`, `gpu-trace-overhead-acceptance-selftest` enforces a headroom
+budget of 75% of `A2T_SCOPE_HISTORY_LIMIT`. On PRs and merge groups whose diff
+touches no A2T scope path, the headroom check is advisory. The history walk
+still fails if the count exceeds the hard limit. The guard test writes the
+measurement to `PULP_A2T_HEADROOM_OUT`, which the Test step sets, and the
 `Announce A2T scope-history headroom` step turns it into one annotation:
 `::warning title=a2t-scope-history-headroom` from 60% of the limit, naming the
 re-pin, a `::notice` with the numbers below that, and a warning when the
@@ -4211,10 +4396,9 @@ measurement is missing after the suite ran. The fix is always the re-pin in
 decisions contract row 22: move only `A2T_SCOPE_HISTORY_BASE` on protected
 main, never the limit.
 
-An annotation is easy to miss, and main once reached the 75% failure with the
-warning printed and unread. So every push to main also keeps one tracking
-issue. The Linux leg uploads the measurement as the `a2t-scope-headroom`
-artifact, and the advisory `a2t-headroom-issue` job runs
+On pushes to main, `build.yml` reconciles one tracking issue as the history
+window approaches its limit. The Linux leg uploads the measurement as the
+`a2t-scope-headroom` artifact, and the advisory `a2t-headroom-issue` job runs
 `tools/ci/a2t_headroom_annotation.py --reconcile-issue`. From the same 60% mark
 (headroom below 20% of the guard's budget), it opens the issue, or updates it in
 place. The title carries the check name, the count and limit, and the re-pin,
@@ -4222,6 +4406,19 @@ and the body the full instruction. The job closes the issue on the first push
 after a re-pin brings the count back under. The issue is found by a hidden
 marker, so a hand-written issue with the same title is never touched, and a
 missing measurement never opens or closes it.
+
+`tools/ci/a2t_repin.py` turns the issue into the fix. From the same 60% mark it
+opens one re-pin PR through `shipyard pr --base main --no-arm`, moving only
+`A2T_SCOPE_HISTORY_BASE` to the protected-main first-parent commit that leaves
+25% of the window. It opens none while a PR on the `chore/a2t-history-repin`
+branch prefix is open (head in this repository, base `main`; a fork does not
+count), and from 70% it comments once on that PR so a stalled re-pin is seen
+before the guard fails at 75%. The comment is deduplicated only by a marker
+written by the automation login. Nothing schedules the tool: opening a PR and
+posting the alert both need an operator or a job to run it with `--open-pr`;
+without it the tool only reports the plan and writes nothing. The counting code
+is imported from the tool's own checkout, and `--repo-path` supplies Git data only. The guard, its limit and
+`A2T_SCOPE_BASE` are unchanged.
 
 ## A2T evidence receipts get a nonterminal required-job attestation
 
@@ -4312,15 +4509,66 @@ nothing was compiled and the warm build directory is still sound. `pr-fast-tier-
 outside `pr-fast`, carries `needs-build`, or one of the four pinned drift checks
 loses the label, and if the step stops being the one immediately before `Build`.
 
+## macOS builds in the merge queue (`merge-queue` mode)
+
+Setting the repository variable `PULP_MACOS_PR_GATING` to exactly
+`merge-queue` changes one thing: which lane a pull request's macOS leg takes
+when it builds at all. A pull request into `main` takes the contract lane
+described below (configure, then the `pr-fast` tier minus `needs-build` and the
+`pr-guard` tier, with no build), so its required `macos` check is green in a
+few minutes and the steward can enqueue it once approved. The value is matched
+literally; a padded value is not this mode.
+
+Two kinds of pull request into `main` keep the full lane:
+
+- one whose changed files need the installed GPU-audio SDK
+  (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
+  `tools/scripts/classify_changes.py`), because only a building pull-request
+  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
+  that downstream consumers validate against;
+- one whose changed-file list cannot be read in full.
+
+A pull request into any other base, such as `develop/**`, has no merge queue
+and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Everything else about the `macos` check is unchanged. A skip-safe change still
+bypasses the macOS build on the pull request through the existing skip-safe
+path, the independent clean-merge lane (`PULP_CLEAN_MERGE_LANE_MODE`) still
+applies to a full-lane head, and a merge group's `macos` check is still
+satisfied by a full run, a skip-safe result or a verified exact-tree receipt.
+A contract-lane head leaves no exact-tree receipt, so unless a full run of the
+same tree left one (a `pr_number` dispatch, for example), a non-skip-safe merge
+group from such a head builds and runs the full suite, and a failure there
+ejects the pull request. Vellum's `gpu-macos-arm64` works the same way: a cheap lane on
+the pull request and the full GPU proof in the merge group, under one required
+context.
+
+This mode needs no `macos-ci` label and no full-lane dispatch. The approval
+machinery (`macos-ci-label-reset.yml`, `macos-ci-arm-refusal.yml`,
+`macos-ci-deferred-disarm.yml` and the contract lane's `Refuse a head armed
+before approval` step) acts only when the variable is exactly `true`, so it
+stays off. Pulp's `.shipyard/config.toml` names no `tiered_required_checks`,
+so Shipyard does not refuse a `deferred` tier at admission either.
+
+What it costs: a build break in a contract-lane head is caught in the merge
+group, where it ejects its batch, instead of on the pull request. To build a
+head before it is queued, dispatch `build.yml` on its branch with `pr_number`.
+
+Rollback: unset the variable. Native pull requests then choose their lane as
+before this mode existed: the full lane, subject to the same skip-safe and
+clean-merge paths.
+
 ## macOS on a pull request waits for approval
 
 **Off by default.** Everything in this section is behind the repository
 variable `PULP_MACOS_PR_GATING`. Do not set this variable until Shipyard #929
 (queue-arm-guard refuses a head whose required `macos` check is tier
 `deferred`) is merged AND verified live, by arming a deferred head and seeing
-the refusal. Unless it is exactly `true`, every pull request
-takes the full lane and `macos-ci-label-reset.yml` does nothing: today's
-behaviour. Switch it on only
+the refusal. With the variable unset, or any value but `true` or
+`merge-queue`, native pull requests choose their lane as before this switch
+existed (the full lane, subject to the skip-safe and clean-merge paths) and
+`macos-ci-label-reset.yml` does nothing. `merge-queue` is the separate mode
+described in the section above. Switch `true` on only
 after the arm side refuses a `deferred` green durably (a Shipyard
 queue-arm-guard change, tracked separately). The tartci interim sweep already
 refuses it. Turning it off again is the rollback.
@@ -4564,7 +4812,8 @@ could rewrite those. It refuses a head with no counted record bound to its
 
 - **Trigger:** `workflow_run` when a Build and Test run completes. It runs from
   main, with no checkout, for same-repository `pull_request` and
-  `workflow_dispatch` runs only.
+  `workflow_dispatch` runs only. A separate job opens or updates the tracking
+  issue on publisher failure and closes it when the publisher succeeds.
 - **The tiered job's own token:** the guard also reads the `macos` job's
   `GITHUB_TOKEN Permissions` log group and refuses if `Checks` is `write`.
   `build.yml` grants `checks: read` explicitly, which satisfies that.
@@ -4696,9 +4945,10 @@ is merge-group exposure to failures only a build reveals.
 
 ### Rollback
 
-Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true`. Every pull
-request then takes the full lane and the reset
-workflow does nothing. `pr-guard` keeps running on the full lane.
+Unset `PULP_MACOS_PR_GATING`, or set it to anything but `true` or
+`merge-queue`. Native pull requests then choose their lane as before this
+switch existed: the full lane, subject to the skip-safe and clean-merge paths.
+The reset workflow does nothing, and `pr-guard` keeps running on the full lane.
 
 ## A clean merge of main takes the contract lane
 
@@ -5645,6 +5895,12 @@ tartci's profiles or from observed runner names.
 
 ### Routing overrides
 
+For an override with seven days or less remaining, the topology report emits
+an `override-expiring` warning with its ID, owner, and revert condition. The
+warning leaves the check green. When the check fails, the hourly workflow
+opens or updates “Runner topology check failed on main,” which names the
+owner. The next green run closes the issue.
+
 A lane whose contracted value is a deliberate temporary state cites an entry in
 `runner_topology.json`'s `overrides` array by `override_id`. Each override
 records `subject` (the variable), `value`, `owner`, `reason`,
@@ -5675,7 +5931,10 @@ consuming workflow before calling one of these a black hole:
   disabled for cost control, so the live value is the `local-only` sentinel: a
   documented off-switch, not a label set. `runner_topology.json` contracts that
   sentinel as this lane's `expect`, so the intended off state reads as
-  compliant rather than as drift. It previously contracted `["macos-15"]` while
+  compliant rather than as drift. The `macos-overflow-local-only` override
+  records this decision with an expiry. Because the owner rule is no paid hosted
+  runners, an expired override is renewed, not reverted, until hosted overflow
+  is re-approved. It previously contracted `["macos-15"]` while
   the variable held the sentinel, which parked a `severity: required` lane at a
   permanent `ERROR [drift]` for its own intended state — a standing red trains
   readers to skim the report, and a genuine drift then hides in the noise.
@@ -9143,7 +9402,11 @@ on, so a failed first attempt is retried once after a 90-second pause with
 the job still fails if that retry fails.
 The `plugins-<key>` bundles on macOS and the `ios-gate-ok-<digest>` marker
 are also `continue-on-error`. Nothing reads the bundles; they are a download
-for people. A lost iOS marker only makes a later run build the iOS gate again.
+for people. The macOS bundles are not uploaded on `merge_group` (the 216 MB
+upload held the required `macos` verdict for 69-104 s); to get them, dispatch
+Build and Test on the branch without `pr_number`
+(`ghapp workflow run build.yml --ref <branch>`) and download `plugins-macos`
+from that run. A lost iOS marker only makes a later run build the iOS gate again.
 An "Upload progress stalled" on the plugin bundles once ejected a merge batch
 after every test passed. The protected-validation receipt and the A2T
 verification stay failing, because merge decisions read them.
@@ -9180,6 +9443,160 @@ call it as `python3 tools/scripts/download_retry.py URL DEST`. The macOS
 `brew install ccache` step in `build.yml` uses the same schedule inline. A new
 workflow download should use the helper rather than a bare `curl -fsSL`.
 
+## Reclaiming agent lane clones
+
+Agent lanes live in plain clones under `<worktrees>/lanes/<lane>/<clone>`, which
+`clean_worktree_builds.sh` and `clean_build_cov.sh` never see because they only
+walk `git worktree list`. `tools/scripts/clean_lane_builds.py` covers those
+clones. It is a dry run by default and prints a plan id; acting needs
+`--yes --plan-id <id>` with the id a person reviewed.
+
+```bash
+python3 tools/scripts/clean_lane_builds.py --root /Volumes/Atelier/Code/agent-worktrees/lanes             # report + plan id
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --verbose                                     # explain every held entry
+python3 tools/scripts/clean_lane_builds.py --root <lanes dir> --lane w-foo --yes --plan-id <id>             # act on that plan
+```
+
+What it considers, per git checkout found up to three levels below each lane
+directory:
+
+- top-level build output directories (`build`, `build-*`, `build_*`, `_build`,
+  `.build`, `DerivedData`) that prove they are CMake build trees: a regular
+  `CMakeCache.txt` whose `CMAKE_CACHEFILE_DIR` is the directory itself. A
+  build-named directory without that proof is data;
+- directories a person enrolled by putting a regular `.reaper-disposable` file
+  (not a link) in them (an extracted SDK copy, a package staging tree). A
+  directory is never guessed
+  to be disposable from its name or size: anything else is data;
+- the whole lane directory.
+
+A build or enrolled entry is reclaimable only when all of these hold:
+
+1. HEAD is an ancestor of the remote's live default branch (from `git ls-remote`,
+   never a local tracking ref), or a pull request that contains HEAD is merged
+   into that branch or closed, and none is open. `ghread` answers for
+   Generous-Corp repositories and `ghapp` for danielraffel repositories; a
+   commit with no PR, an unknown owner or a failed call blocks. A dry run
+   caches merged and closed answers for six hours in
+   `~/.cache/pulp/lane-reaper/pr-states.json`; the acting pass never uses it.
+2. Nothing in the checkout changed in the last 48 hours (`--idle-hours`). The
+   acting pass's own earlier removals in the same checkout do not count; any
+   other change does.
+3. No live process has a cwd or open file under the checkout. The dry run takes
+   one `lsof` snapshot; an acting pass takes a fresh one per target and another
+   after each rename. Each must list the reaper itself as a control; a listing
+   without it, an `lsof` that exits nonzero, or no `lsof` stops the run with
+   exit 3 or puts the entry back.
+4. The tracked tree is clean, and no tracked path is marked `assume-unchanged`
+   or `skip-worktree` (status cannot see edits to those, so a sparse checkout
+   is held too). The clone has no legacy grafts, shallow boundary or replace
+   ref, which would change the ancestry the merge proof reads.
+5. The entry holds no tracked file, no `.reaper-keep` marker, no `.reaping-*`
+   entry at any depth, and no git repository, worktree file or bare repository
+   anywhere inside it (an unreadable directory counts as a hit).
+6. No `.reaper-keep` marker sits on the entry, its checkout, a wrapper
+   directory above it, its lane or the root; a marker holds everything beneath it.
+
+A whole lane is reclaimable only when every checkout in it:
+
+- has a head in the default branch or in a PR merged into the default branch (a
+  closed, unmerged PR frees builds, never the lane);
+- has a clean tracked tree and no untracked or git-ignored files outside build
+  and enrolled entries;
+- has no stash and no unfinished merge, rebase, cherry-pick, revert or bisect,
+  owns no linked worktree under `.git/worktrees`, records no active worktree
+  lineage, marks no tracked path `assume-unchanged` or `skip-worktree`, and has
+  no legacy grafts, shallow boundary or replace ref;
+- has a durable copy of every ref it holds, remote-tracking refs included (a
+  stale one can be the last copy of history the server deleted). Each commit
+  must be reachable from a tip `git ls-remote` reports at that moment, or be
+  exactly the head of a PR merged into the known default branch. An annotated
+  tag counts only when the remote reports that exact tag object. Git's own
+  stash ref is exempt (a stash holds the lane anyway); any other ref under
+  `refs/stash` needs a durable copy. Commits that only a reflog still reaches
+  are not retained.
+
+The lane itself must also hold no file or directory outside its checkouts, no
+`.reaping-*` entry at any depth, and no git repository other than its checkouts
+anywhere inside it (including inside their build entries). It must have been idle for 7 days (`--lane-idle-days`)
+with nothing open under it. A lane with no checkout is never reclaimed. Put an
+empty `.reaper-keep` file in a root, lane, wrapper directory, checkout or entry
+to opt it out.
+
+Git runs only under trusted configuration. Inherited `GIT_*` variables are
+dropped, no system config is read, and the global config is the operator's
+`PULP_REAPER_GIT_CONFIG` file (for example an SSH rewrite for github.com) or
+nothing. Every core setting that can run a program is overridden. No git
+process the reaper starts in a clone reads the clone's own config file: it is
+read once as text, and a clone that sets a key outside a fixed allowlist (a
+filter or diff driver, a URL rewrite, an include, an ssh or credential helper,
+a worktree config extension) is held. Every later git command runs with
+`GIT_DIR` pointing at a private directory whose config is that snapshot and
+whose objects, refs, logs, index and info are links into the clone, so a config
+changed after the snapshot never takes effect and nothing it names can run. A
+clone with initialized submodules (anything under `.git/modules`) is held,
+because their config never passed the check, and status never recurses into
+submodules. The remote is listed at
+the canonical `git@github.com:<owner>/<repo>.git` built from origin, from outside
+the clone and only for an owner with a PR provider.
+
+`--root` must be a directory named `lanes` or hold a regular `.lane-reaper-root`
+file (not a directory or a link); any other root is refused with exit 2, so a directory of primary checkouts is never
+treated as a lane root.
+
+Acting. The plan id covers the root and, per reclaimable target, its path,
+device, inode, modification time and a digest of every descendant: name, type,
+size, inode, modification time and change time, plus the contents of every
+regular file up to 64 KiB. A write, or putting a modification time back,
+always sets the change time, which no user can set, so a same-length rewrite
+with its old modification time restored still changes the digest; a larger
+file is bound by those times, not by its contents. Any such change since the
+dry run refuses the whole pass (exit 2). The plain-text plan lists every path
+the id covers; in it and in its header, control characters print as `\xNN`
+and a backslash as `\\`, so every printed path reads back unambiguously. Before
+each removal the target is assessed again from scratch with a fresh process
+listing and no cached PR answers, and must still be the same object. The parent
+directory is then opened without following links and checked against the one
+that was assessed, and the entry is renamed to a `.reaping-*` name and deleted
+through that open directory. After the rename, keep markers on the entry and
+every directory up to the root, the descendant digest, activity across the whole
+checkout, a fresh process listing across the checkout, and finally the parent's
+identity and exact entries are checked, and any doubt renames it back. The
+process listings keep which process and descriptor hold each open file, and
+leave out only the reaper's own descriptor on the parent it is removing from;
+any other open file under the checkout, the reaper's own included, holds it. The pass
+records the entries each parent must hold after its own removals, so an outside
+change in between is never mistaken for its own. `--yes` needs Python 3.11 or
+newer, for `shutil.rmtree(dir_fd=)`, and refuses otherwise.
+
+A `.reaping-*` entry, whether left by an interrupted removal, one that could not
+be renamed back, or anyone else, is never deleted by the tool and never a
+candidate, even with a disposable marker inside. It is reported as a `leftover`
+for a person to check and remove, in scoped passes too, and it holds its lane. The root lock file is opened without following links or truncating and
+must be a single-link regular file the user owns; it stops two acting passes at
+once.
+
+Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
+The fixtures use their own git config, so a user's commit signing never runs.
+Dry-run tests run on any Python 3.9 or newer; acting tests skip, by name, on an
+interpreter that cannot act.
+
+### Scheduling it
+
+`tools/ci/install-lane-reaper-launchagent.sh` builds a daily 04:30 LaunchAgent
+(nice 19, low-priority IO, log at `~/Library/Logs/pulp-lane-reaper.log`) with
+python3's `plistlib`, lints the staged file and only then replaces the installed
+one. If the new job fails to load, the previous plist is put back and loaded
+again (with no previous installation, the new plist is removed). Installing is an operator decision. The job is always a dry run that logs
+what it would reclaim with the plan id; there is no unattended acting mode,
+because acting needs a reviewed plan id. Install from a checkout that tracks
+main, because the job runs the script from that checkout.
+
+```bash
+tools/ci/install-lane-reaper-launchagent.sh --root /Volumes/Atelier/Code/agent-worktrees/lanes
+tools/ci/install-lane-reaper-launchagent.sh --uninstall
+```
+
 ### Pre-push merge-tree time budget
 
 `PULP_PREPUSH_MERGE_TREE_BOUND` (default 30 seconds, 0 to disable) supplies the
@@ -9190,3 +9607,49 @@ worktree cleanup can extend the elapsed time beyond it. Exhaustion reports
 NOT CHECKED, advisory, rather than a pass. A completed failing check still blocks
 the push; when merge-tree does not pass cleanly, the hook retains its static
 changed-surface families check.
+
+## Off-gate lane failure reporting
+
+Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write`, `contents: read` and `actions: read` (to quote the failing log), every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's severity, `area` label and expected cadence (a lane with `"job": null` is read by the heartbeat from its newest completed run instead of a report job), and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
+
+## Commit IDs are 40 or 64 hex
+
+The base-poison detector (`tools/ci/base_poison_detector.py`) and the merge-queue checks in `build.yml`, `macos-ci-arm-refusal.yml` and `macos-tier-record.yml` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63. The Apple `cdhash` stays 40 hex.
+
+## A daily Linux run dispatches build.yml
+
+`linux-nightly.yml` runs at 10:07 UTC and dispatches `build.yml` on `main` with
+`run_windows=false` and `run_macos=false`, a Linux-only dispatch. The
+`run_macos` input defaults to true; only a plain `workflow_dispatch` honours
+it, and a dispatch with a `pr_number` always keeps the macOS leg because it is
+that pull request's required `macos` gate. On a Linux-only dispatch the
+`macos` aliases (`macos`, `macos-cheap-first-blocked`) neither run nor take the
+`macos` name, and the run has its own concurrency group
+(`build-linux-only-<ref>`, only when `pr_number` is empty), so it cannot cancel a push build of `main` or be
+replaced by one.
+
+The launcher passes a unique `correlation_id`, finds the run by the
+`dispatch-correlation <id>` step that carries it (`tools/ci/bind_dispatch_run.py`,
+so a concurrent dispatch is never mistaken for it), waits for that run and reports its terminal outcome
+through `offgate-report.yml`: a failed, cancelled or never-started Linux run
+opens the `off-gate red: linux-nightly` issue, and the lane is registered in
+`tools/ci/offgate-lanes.json` (36 hours, `schedule` runs only) so
+`offgate-heartbeat.yml` reports it if its scheduled run stops. It is advisory.
+Known failures are tracked in
+https://github.com/Generous-Corp/pulp/issues/13789.
+
+`linux-nightly.yml` runs on `schedule` only and has no `workflow_dispatch`.
+Its dispatch job holds `actions: write` and its reporter `issues: write`, and
+GitHub runs a `schedule` event from the latest commit on the default branch,
+so a topic branch cannot supply the code that runs with those tokens. A
+`workflow_dispatch` can select any branch and runs that branch's copy. For a
+manual Linux run, dispatch `build.yml` directly; it reports no off-gate
+outcome:
+
+```bash
+gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
+```
+
+Every job in `linux-nightly.yml` declares its own `permissions:`, so none
+inherits the repository default token. `tools/ci/test_build_pr_dispatch.py`
+pins its trigger set (exactly `schedule`) and each write grant.

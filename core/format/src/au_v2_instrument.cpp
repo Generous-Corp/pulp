@@ -20,6 +20,7 @@
 #include <array>
 #include <cstring>
 #include <span>
+#include <pulp/runtime/plugin_instance_hooks.hpp>
 
 namespace pulp::format::au {
 
@@ -65,9 +66,12 @@ UInt32 input_element_count(const Processor* processor) {
 // element counts.
 std::unique_ptr<Processor> create_au_v2_processor(ProcessorFactory factory) {
     auto processor = factory ? factory() : nullptr;
-    if (processor)
+    if (processor) {
         processor->set_runtime_context(
             make_runtime_context(WrapperFormat::au_v2, Embedding::plugin));
+        // Per-plug-in process setup (the GPU device layer's Dawn bootstrap) first.
+        runtime::notify_plugin_instance_created(processor->descriptor().bundle_id);
+    }
     return processor;
 }
 }  // namespace

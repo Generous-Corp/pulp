@@ -48,6 +48,9 @@ description: Build, edit, validate, explain, render, import, or integrate Pulp t
   misleading mismatch.
 - Use the generated schema surfaces to discover command/document shapes; do
   not hand-copy schema vocabularies into a client.
+- Track mixer persistence carries authored `muted`, `phase_inverted`,
+  `solo_safe`, and `soloed` flags alongside gain and pan. Older track documents
+  omit those flags and decode them as false.
 - Use the **live control plane** when the sequencer you need to read or edit is
   already running inside a host, rather than sitting on disk as a document. The
   timeline surfaces above all open a project; `dev.pulp.sequencer/state.read@1`
@@ -75,6 +78,12 @@ is well-formed and the JSON says `ok`. If a bounce sounds like it ends abruptly,
 suspect the missing tail before suspecting the DSP. The tail is charged against
 the same in-memory render budget as the sequence and is refused with its own
 message when it does not fit, so a tail is never silently truncated to make one.
+
+Timeline compilation and rendering resolve local asset locators and verify
+the encoded SHA-256 before decoding. Give FLAC, AIFF/AIFF-C, MP3, and Ogg
+Vorbis files their matching extensions. WAV assets can also use extensionless
+package paths. `pulp render` and `pulp_timeline_render` share this loader and
+write WAV.
 
 `command_apply` carries both halves of that sentence as optional arguments,
 and both are session-only — a stateless apply opens its own document and
@@ -838,6 +847,18 @@ join that list or every document carrying it fails to deserialize with
 `item_kind_name()` / the decode parser are two hand-maintained tables that must
 gain the same spelling; the encoder's `switch` is exhaustive and will complain,
 but the decoder's `if`-chain silently returns a failure for the unknown name.
+
+### Timeline-agent test temp directories come from the shared helper
+
+The `TempDirectory` fixture in `test/test_timeline_agent.cpp` uses
+`pulp::test::make_unique_temp_dir` from `test/support/unique_temp_dir.hpp`.
+The shared allocator adds the process id and a per-process serial and skips
+existing directories, so equal clock readings cannot share a directory.
+The fixture accepts a clock callback; its regression tests supply a frozen
+reading to exercise repeated and concurrent allocations deterministically.
+This fixture no longer has an exception in
+`tools/scripts/clock_only_temp_key_guard.json`. Other timeline test fixtures
+have separate entries there.
 
 ## Editing contracts
 
@@ -2631,6 +2652,10 @@ A `Track` owns a `TrackMixer` — a linear `gain_linear` and a stereo balance
 `pan` — and `AutomationTarget` has a `TrackMixerTarget` alternative naming one of
 those controls. Sends, mute, solo, and routing are deliberately absent.
 
+The generated schema describes the optional track `mixer` with the
+`pulp.timeline.track_mixer` type. Its `gain_linear_bits` and `pan_bits` fields
+are decimal strings that carry the authored floating-point bit patterns.
+
 Things that are easy to get wrong here:
 
 - **A default mixer is written as absence.** `write_track` emits the `mixer`
@@ -4155,3 +4180,7 @@ failure in some unrelated suite. Register a suite that enables it (as
 `pulp-test-timeline-graph-binding` and `pulp-test-timeline-offline-renderer`
 do) with `PROPERTIES RESOURCE_LOCK pulp_realtime_worker_pool`; the
 `realtime-pool-resource-locks` ctest fails a registration that leaves it out.
+
+## Timeline tests use `std::thread`, never `std::jthread`
+
+Apple libc++ ships `std::jthread` and `std::stop_token` only behind `-fexperimental-library`, so a timeline test using them compiles on Linux and Windows and then breaks every macOS build, sanitizer lanes included. Use `std::thread` with a scope guard that joins on every path (an early `REQUIRE` failure must not destroy a joinable thread) and an `std::atomic<bool>` stop flag; `test_timeline_scale.cpp` has `StoppableThread` for the reader-until-stopped shape. `cxx-library-portability` rejects the banned spellings in tracked C++ sources.

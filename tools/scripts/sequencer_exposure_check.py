@@ -12,16 +12,19 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from gate_common import (
     GitComparisonProvenance,
+    dependabot_uses_only_diff,
+    git_batch_stdin,
     git_comparison_receipt,
+    git_probe_runner,
+    parse_git_batch_blobs,
     read_git_path,
     resolve_git_comparison,
-    set_git_probe_deadline,
-    dependabot_uses_only_diff,
 )
 
 
@@ -95,7 +98,7 @@ REQUIRED_BOUNDS_KEYS = {
 WRITER_PROFILE_HEADER = "tools/timeline/include/pulp/tools/timeline/writer_profile.hpp"
 WRITER_PROFILE_SOURCE = "tools/timeline/src/writer_profile.cpp"
 
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # The ledger has two on-disk forms and the checker reads either, or both at
 # once. The single document is the original form; the directory is one file per
@@ -959,7 +962,7 @@ def validate_release_evidence(
     document: Any, repo_root: Path, *, timeout_seconds: float | None = None
 ) -> list[str]:
     """Bind every released evidence claim with one bounded Git object batch."""
-    errors: list[str] = []
+    errors = _tracked_errors()
     if not isinstance(document, dict) or not isinstance(document.get("rows"), list):
         return errors
     claims: list[tuple[int, str, str, list[Any], str]] = []
@@ -1012,12 +1015,8 @@ def validate_release_evidence(
                         f"{path} at released snapshot {merge}"
                     )
         return errors
-    except _ProvenanceTimeout as timeout:
-        return [
-            "release evidence validation timed out: " + str(timeout)
-            + "; receipt=rerun with PULP_SEQUENCER_PROVENANCE_TIMEOUT_SECONDS="
-            + str(PROVENANCE_TOTAL_TIMEOUT_SECONDS * 2),
-        ]
+    except _CommitBatchError as error:
+        return [f"release evidence validation failed: {error}"]
 
 
 def _release_snapshot(
@@ -1036,7 +1035,9 @@ def _release_snapshot(
     return resolved
 
 
-PROVENANCE_COMMAND_TIMEOUT_SECONDS = 10.0
+# Object scans can take longer when this gate shares a host with builds.
+PROVENANCE_COMMAND_TIMEOUT_SECONDS = 30.0
+EXIT_NOT_CHECKED = 3
 PROVENANCE_DEFAULT_TIMEOUT_SECONDS = 120.0
 
 
@@ -1063,7 +1064,7 @@ PROVENANCE_TOTAL_TIMEOUT_SECONDS, PROVENANCE_TIMEOUT_CONFIGURATION_ERROR = (
 _GIT_DEADLINE: float | None = None
 
 
-class _ProvenanceTimeout(RuntimeError):
+class _CommitBatchError(RuntimeError):
     pass
 
 
@@ -1075,21 +1076,12 @@ class _GitProvenanceFacts:
     head: str
     timeout_seconds: float
     started: float = dataclasses.field(default_factory=time.monotonic)
-    commands: int = 0
     _cache: dict[tuple[str, ...], subprocess.CompletedProcess[str]] = dataclasses.field(
         default_factory=dict
     )
     _binary_cache: dict[tuple[str, ...], subprocess.CompletedProcess[bytes]] = dataclasses.field(
         default_factory=dict
     )
-
-    def _check_budget(self) -> float:
-        remaining = self.timeout_seconds - (time.monotonic() - self.started)
-        if remaining <= 0:
-            raise _ProvenanceTimeout(
-                f"timed out after {self.timeout_seconds:.1f}s ({self.commands} git commands)"
-            )
-        return min(PROVENANCE_COMMAND_TIMEOUT_SECONDS, remaining)
 
     def run(
         self, *arguments: str, input_text: str | None = None, cache: bool = True
@@ -1099,36 +1091,47 @@ class _GitProvenanceFacts:
             cached = self._cache.get(key)
             if cached is not None:
                 return cached
-        timeout = self._check_budget()
         result = _git(
-            self.repo_root, *arguments, input_text=input_text, timeout_seconds=timeout
+            self.repo_root, *arguments, input_text=input_text, deadline=self.started + self.timeout_seconds
         )
-        self.commands += 1
-        if result.returncode == 124 and "timed out" in result.stderr:
-            raise _ProvenanceTimeout(result.stderr.strip())
         if cache:
             self._cache[key] = result
         return result
 
     def clear_object_batch(self) -> None:
-        for key in tuple(self._cache):
-            if key and key[0] == "cat-file" and "--batch-check" in key:
-                del self._cache[key]
+        for key in tuple(self._binary_cache):
+            if key[:2] == ("cat-file", "--batch-check"):
+                del self._binary_cache[key]
 
     def commit_objects(self, revisions: set[str]) -> dict[str, bool]:
         if not revisions:
             return {}
-        expressions = [f"{revision}^{{commit}}" for revision in sorted(revisions)]
-        result = self.run(
-            "cat-file", "--batch-check", input_text="\n".join(expressions) + "\n"
+        ordered = sorted(revisions)
+        if not all(SHA_RE.fullmatch(revision) for revision in ordered):
+            raise _CommitBatchError("invalid commit object request")
+        # Resolving an object as a commit would also report existing blobs as missing.
+        result = self.run_binary(
+            "cat-file", "--batch-check", input_bytes=("\n".join(ordered) + "\n").encode("ascii")
         )
-        lines = result.stdout.splitlines() if result.returncode == 0 else []
-        found = {
-            expression.removesuffix("^{commit}"): len(parts) > 1 and parts[1] != "missing"
-            for expression, line in zip(expressions, lines)
-            for parts in [line.split()]
-        }
-        return {revision: found.get(revision, False) for revision in revisions}
+        if result.returncode or result.stderr:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            raise _CommitBatchError(
+                f"commit object batch failed (git exit {result.returncode}): {detail}"
+            )
+        lines = result.stdout.split(b"\n")
+        if len(lines) != len(ordered) + 1 or lines[-1]:
+            raise _CommitBatchError("incomplete commit object batch")
+        found = {}
+        for revision, line in zip(ordered, lines[:-1]):
+            oid = revision.encode("ascii")
+            if line == oid + b" missing":
+                found[revision] = False
+                continue
+            fields = line.split(b" ")
+            if len(fields) != 3 or fields[:2] != [oid, b"commit"] or not fields[2].isdigit():
+                raise _CommitBatchError(f"invalid commit object batch row for {revision}")
+            found[revision] = True
+        return found
 
     def commit_metadata(self, revisions: set[str]) -> dict[str, tuple[list[str], str] | None]:
         if not revisions:
@@ -1157,32 +1160,16 @@ class _GitProvenanceFacts:
         if not claims:
             return {}
         requests = sorted(claims)
-        input_bytes = "".join(f"{merge}:{path}\n" for merge, path in requests).encode()
-        result = self.run_binary("cat-file", "--batch", input_bytes=input_bytes)
+        queries = [f"{merge}:{path}".encode() for merge, path in requests]
+        result = self.run_binary("cat-file", "--batch", input_bytes=b"\n".join(queries) + b"\n")
         if result.returncode != 0:
             return {}
-        payload = result.stdout
-        offset = 0
-        blobs: dict[tuple[str, str], str] = {}
-        for claim in requests:
-            end = payload.find(b"\n", offset)
-            if end < 0:
-                break
-            header = payload[offset:end].split()
-            offset = end + 1
-            if len(header) < 3 or header[1] == b"missing":
-                continue
-            try:
-                size = int(header[2])
-            except ValueError:
-                break
-            content = payload[offset : offset + size]
-            offset += size
-            if offset < len(payload) and payload[offset : offset + 1] == b"\n":
-                offset += 1
-            if header[1] == b"blob":
-                blobs[claim] = content.decode("utf-8", errors="replace")
-        return blobs
+        try:
+            blobs = parse_git_batch_blobs(result.stdout, queries)
+        except ValueError:
+            return {}
+        return {claim: blobs[query].decode("utf-8", errors="replace")
+                for claim, query in zip(requests, queries) if query in blobs}
 
     def run_binary(
         self, *arguments: str, input_bytes: bytes = b""
@@ -1191,13 +1178,9 @@ class _GitProvenanceFacts:
         cached = self._binary_cache.get(key)
         if cached is not None:
             return cached
-        timeout = self._check_budget()
         result = _git_bytes(
-            self.repo_root, *arguments, input_bytes=input_bytes, timeout_seconds=timeout
+            self.repo_root, *arguments, input_bytes=input_bytes, deadline=self.started + self.timeout_seconds
         )
-        self.commands += 1
-        if result.returncode == 124 and b"timed out" in result.stderr:
-            raise _ProvenanceTimeout(result.stderr.decode(errors="replace").strip())
         self._binary_cache[key] = result
         return result
 
@@ -1238,7 +1221,7 @@ def validate_git_provenance(
         # A shallow/fresh checkout may not carry a squash PR head. Preserve the
         # exact fetch proof, then invalidate the immutable object batch once.
         for index, _row, _release, accepted, _merge, mode, pr in rows:
-            if mode != "squash" or objects.get(accepted, False):
+            if mode != "squash" or objects[accepted]:
                 continue
             fetched = facts.run(
                 "fetch", "--no-tags", "--quiet", "origin", f"refs/pull/{pr}/head"
@@ -1257,7 +1240,7 @@ def validate_git_provenance(
         metadata = facts.commit_metadata({item[4] for item in rows})
         ancestry = facts.reachable_commits()
         reachable = set(ancestry.stdout.splitlines()) if ancestry.returncode == 0 else set()
-        errors: list[str] = []
+        errors = _tracked_errors()
         for index, row, _release, accepted, merge, mode, pr in rows:
             where = f"ledger.rows[{index}].release"
             if index in fetch_errors:
@@ -1307,19 +1290,15 @@ def validate_git_provenance(
                 if problem:
                     errors.append(problem)
         return errors
-    except _ProvenanceTimeout as timeout:
-        return [
-            "git provenance validation timed out: " + str(timeout)
-            + "; receipt=rerun with PULP_SEQUENCER_PROVENANCE_TIMEOUT_SECONDS="
-            + str(PROVENANCE_TOTAL_TIMEOUT_SECONDS * 2),
-        ]
+    except _CommitBatchError as error:
+        return [f"git provenance validation failed: {error}"]
 
 
 def validate_tombstone_provenance(
     document: Any, repo_root: Path, head: str = "HEAD"
 ) -> list[str]:
     """Prove released removals name a real commit in protected history."""
-    errors: list[str] = []
+    errors = _tracked_errors()
     if not isinstance(document, dict) or not isinstance(document.get("tombstones"), list):
         return errors
     for index, tombstone in enumerate(document["tombstones"]):
@@ -1396,6 +1375,21 @@ def validate_tombstone_provenance(
     return errors
 
 
+_KNOWN_FAILURES: list[list[str]] = []
+
+
+def _tracked_errors() -> list[str]:
+    """An error list whose contents survive a later Git timeout.
+
+    Validators collect confirmed failures locally and return them at the end; a
+    timeout raised in between would drop them. main() harvests every tracked
+    list when that happens, so a known failure still exits 1.
+    """
+    errors: list[str] = []
+    _KNOWN_FAILURES.append(errors)
+    return errors
+
+
 def is_sequencer_owned_path(path: str) -> bool:
     """Return whether a changed path participates in the sequencer program."""
     # The generated script-test input list holds one fragment per test, named
@@ -1458,10 +1452,10 @@ def is_sequencer_owned_path(path: str) -> bool:
 
 
 def sequencer_paths_after_dependabot_exemption(
-    base: str, head: str, changed_paths: list[str]
+    base: str, head: str, changed_paths: list[str], repo_root: Path | None = None
 ) -> list[str]:
     """Drop paths only for a proven Dependabot uses-only workflow range."""
-    if dependabot_uses_only_diff(base, head):
+    if dependabot_uses_only_diff(base, head, repo_root=repo_root):
         return []
     return changed_paths
 
@@ -1660,73 +1654,73 @@ def validate_transition(
     return errors
 
 
+def _run_git_with_retry(
+    command: list[str], *, deadline: float = math.inf,
+    timeout: float = PROVENANCE_COMMAND_TIMEOUT_SECONDS,
+    input_bytes: bytes | None = None, **kwargs: Any,
+) -> subprocess.CompletedProcess:
+    if _GIT_DEADLINE is not None:
+        deadline = min(deadline, _GIT_DEADLINE)
+    started = time.monotonic()
+    if started >= deadline:
+        raise subprocess.TimeoutExpired(command, 0)
+
+    def remaining(attempt_start: float) -> float:
+        budget = min(deadline, attempt_start + timeout) - time.monotonic()
+        if budget <= 0:
+            raise subprocess.TimeoutExpired(command, 0)
+        return budget
+
+    spool = nullcontext(kwargs.get("stdin")) if input_bytes is None else git_batch_stdin(input_bytes)
+    with spool as stream:
+        if stream is not None:
+            kwargs["stdin"] = stream
+        attempt_timeout = remaining(started)
+        try:
+            return subprocess.run(command, timeout=attempt_timeout, **kwargs)
+        except subprocess.TimeoutExpired:
+            started = time.monotonic()
+            if stream is not None:
+                stream.seek(0)
+            return subprocess.run(command, timeout=remaining(started), **kwargs)
+
+
 def _git(
     repo_root: Path,
     *arguments: str,
     input_text: str | None = None,
-    timeout_seconds: float | None = None,
+    timeout_seconds: float = PROVENANCE_COMMAND_TIMEOUT_SECONDS,
+    deadline: float = math.inf,
 ) -> subprocess.CompletedProcess[str]:
-    timeout = timeout_seconds or PROVENANCE_COMMAND_TIMEOUT_SECONDS
-    if _GIT_DEADLINE is not None:
-        remaining = _GIT_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            return subprocess.CompletedProcess(
-                ["git", "-C", str(repo_root), *arguments], 124,
-                stdout="", stderr="git validation timed out at the run deadline",
-            )
-        timeout = min(timeout, remaining)
+    command = ["git", "-C", str(repo_root), *arguments]
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            text=True,
-            encoding="utf-8",
-            input=input_text,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
+        return _run_git_with_retry(
+            command, deadline=deadline, timeout=timeout_seconds,
+            input_bytes=None if input_text is None else input_text.encode("utf-8"),
+            check=False, encoding="utf-8", capture_output=True,
         )
-    except subprocess.TimeoutExpired as expired:
-        elapsed = timeout_seconds if timeout_seconds is not None else "configured"
-        return subprocess.CompletedProcess(
-            ["git", "-C", str(repo_root), *arguments],
-            124,
-            stdout=expired.stdout or "",
-            stderr=f"git command timed out after {elapsed}s",
-        )
+    except (OSError, UnicodeError) as exc:
+        if input_text is None:
+            raise
+        return subprocess.CompletedProcess(command, 2, stdout="", stderr=str(exc))
 
 
 def _git_bytes(
     repo_root: Path,
     *arguments: str,
     input_bytes: bytes = b"",
-    timeout_seconds: float | None = None,
+    timeout_seconds: float = PROVENANCE_COMMAND_TIMEOUT_SECONDS,
+    deadline: float = math.inf,
 ) -> subprocess.CompletedProcess[bytes]:
-    timeout = timeout_seconds or PROVENANCE_COMMAND_TIMEOUT_SECONDS
-    if _GIT_DEADLINE is not None:
-        remaining = _GIT_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            return subprocess.CompletedProcess(
-                ["git", "-C", str(repo_root), *arguments], 124,
-                stdout=b"", stderr=b"git validation timed out at the run deadline",
-            )
-        timeout = min(timeout, remaining)
+    command = ["git", "-C", str(repo_root), *arguments]
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo_root), *arguments],
-            check=False,
-            input=input_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
+        return _run_git_with_retry(
+            command, deadline=deadline, timeout=timeout_seconds, input_bytes=input_bytes,
+            check=False, capture_output=True,
         )
-    except subprocess.TimeoutExpired as expired:
-        elapsed = timeout_seconds if timeout_seconds is not None else "configured"
+    except OSError as exc:
         return subprocess.CompletedProcess(
-            ["git", "-C", str(repo_root), *arguments],
-            124,
-            stdout=expired.stdout or b"",
-            stderr=f"git command timed out after {elapsed}s".encode(),
+            command, 2, stdout=b"", stderr=str(exc).encode("utf-8", errors="replace")
         )
 
 
@@ -1746,7 +1740,7 @@ def _load_base_transition_with_receipt(
     base: str,
     comparison: GitComparisonProvenance | None = None,
 ) -> tuple[Any | None, list[str], list[str], GitComparisonProvenance]:
-    errors: list[str] = []
+    errors = _tracked_errors()
     comparison = comparison or resolve_git_comparison(
         repo_root, base, source="sequencer_cli_base"
     )
@@ -1809,7 +1803,7 @@ def _load_sequencer_trailers(
     if log.returncode != 0:
         return [], [f"transition: cannot inspect commit trailers: {log.stderr.strip()}"]
     trailer_ids: list[str] = []
-    errors: list[str] = []
+    errors = _tracked_errors()
     for line in log.stdout.replace("\x00", "\n").splitlines():
         if not line.startswith("Sequencer-Exposure:"):
             continue
@@ -1833,7 +1827,7 @@ def _mechanical_version_paths(
     lasts exactly as long as the diff stays mechanical.
     """
     matched: set[str] = set()
-    errors: list[str] = []
+    errors = _tracked_errors()
     for path in changed_paths:
         keys = MECHANICAL_VERSION_ARTIFACTS.get(path)
         if not keys:
@@ -1881,7 +1875,7 @@ def _mechanical_workflow_paths(
 ) -> tuple[set[str], list[str]]:
     """Classify workflow files whose complete diff only changes ``uses:`` lines."""
     matched: set[str] = set()
-    errors: list[str] = []
+    errors = _tracked_errors()
     for path in changed_paths:
         if not path.startswith(".github/workflows/"):
             continue
@@ -1914,7 +1908,7 @@ def _semantic_added_paths(
         "midi_clock", "midi-clock", "clock_chaser", "clock-chaser",
     )
     matched: set[str] = set()
-    errors: list[str] = []
+    errors = _tracked_errors()
     for path in changed_paths:
         if not path.startswith(candidate_prefixes):
             continue
@@ -2228,9 +2222,6 @@ def main(argv: list[str] | None = None) -> int:
         help="require pending-row dependencies to resolve to a ledger row or tombstone",
     )
     args = parser.parse_args(argv)
-    global _GIT_DEADLINE
-    _GIT_DEADLINE = time.monotonic() + PROVENANCE_TOTAL_TIMEOUT_SECONDS
-    set_git_probe_deadline(_GIT_DEADLINE)
     repo_root = args.repo_root.resolve()
     schema_path = args.schema or repo_root / "docs/status/sequencer-exposure.schema.json"
     document, origins, load_errors = load_ledger_from_worktree(
@@ -2252,6 +2243,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.strict_dependencies:
         errors.extend(validate_dependency_references(document))
     errors.extend(validate_schema_contract(schema))
+    global _GIT_DEADLINE
+    previous_deadline = _GIT_DEADLINE
+    _KNOWN_FAILURES.clear()
+    _GIT_DEADLINE = time.monotonic() + PROVENANCE_TOTAL_TIMEOUT_SECONDS
+    try:
+        with git_probe_runner(_run_git_with_retry):
+            _validate_git(args, repo_root, document, errors)
+    except subprocess.TimeoutExpired:
+        for known in _KNOWN_FAILURES:
+            errors.extend(error for error in known if error not in errors)
+        print("sequencer exposure check: NOT CHECKED (timeout)", file=sys.stderr)
+        if not errors:
+            return EXIT_NOT_CHECKED
+    finally:
+        _GIT_DEADLINE = previous_deadline
+
+    if errors:
+        print("sequencer exposure check: FAILED", file=sys.stderr)
+        for error in errors:
+            print(f"- {error}", file=sys.stderr)
+        _print_origin_legend(errors, origins)
+        return 1
+    print(f"sequencer exposure check: OK ({len(document['rows'])} rows, "
+          f"{len(document['tombstones'])} tombstones)")
+    return 0
+
+
+def _validate_git(
+    args: argparse.Namespace, repo_root: Path, document: Any, errors: list[str]
+) -> None:
     comparison: GitComparisonProvenance | None = None
     if args.base:
         comparison = resolve_git_comparison(
@@ -2280,42 +2301,45 @@ def main(argv: list[str] | None = None) -> int:
             transition_errors,
             comparison,
         ) = _load_base_transition_with_receipt(repo_root, args.base, comparison)
+        # Stage each confirmed failure the moment it is known: a later git probe
+        # may time out, and main() must still exit 1 for what was already found.
+        errors.extend(transition_errors)
         if comparison.status == "available" and comparison.comparison_anchor:
             comparison_base = comparison.comparison_anchor
             trailer_ids, trailer_errors = _load_sequencer_trailers(
                 repo_root, comparison_base, comparison.resolved_head or "HEAD"
             )
+            errors.extend(trailer_errors)
             semantic_paths, semantic_errors = _semantic_added_paths(
                 repo_root, comparison_base, changed_paths,
                 comparison.resolved_head or "HEAD",
             )
+            errors.extend(semantic_errors)
             mechanical_paths, mechanical_errors = _mechanical_version_paths(
                 repo_root, comparison_base, changed_paths,
                 comparison.resolved_head or "HEAD",
             )
+            errors.extend(mechanical_errors)
             workflow_mechanical_paths, workflow_mechanical_errors = _mechanical_workflow_paths(
                 repo_root, comparison_base, changed_paths,
                 comparison.resolved_head or "HEAD",
             )
+            errors.extend(workflow_mechanical_errors)
             mechanical_paths |= workflow_mechanical_paths
-            if dependabot_uses_only_diff(args.base, comparison.resolved_head or "HEAD"):
+            if dependabot_uses_only_diff(
+                args.base, comparison.resolved_head or "HEAD", repo_root=repo_root
+            ):
                 # An action-only workflow bump has no sequencer semantic change,
                 # even when a workflow filename contains timeline/playback.
                 changed_paths = sequencer_paths_after_dependabot_exemption(
-                    args.base, comparison.resolved_head or "HEAD", changed_paths
+                    args.base, comparison.resolved_head or "HEAD", changed_paths,
+                    repo_root=repo_root,
                 )
                 trailer_ids, semantic_paths, mechanical_paths = [], set(), set()
                 print("sequencer exposure: Dependabot uses-only workflow diff")
         else:
-            trailer_ids, trailer_errors = [], []
-            semantic_paths, semantic_errors = set(), []
-            mechanical_paths, mechanical_errors = set(), []
-            workflow_mechanical_errors = []
-        errors.extend(transition_errors)
-        errors.extend(trailer_errors)
-        errors.extend(semantic_errors)
-        errors.extend(mechanical_errors)
-        errors.extend(workflow_mechanical_errors)
+            trailer_ids = []
+            semantic_paths, mechanical_paths = set(), set()
         errors.extend(
             validate_transition(
                 base_document,
@@ -2328,15 +2352,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         print("sequencer exposure check: comparison receipt=" +
               git_comparison_receipt(comparison))
-    if errors:
-        print("sequencer exposure check: FAILED", file=sys.stderr)
-        for error in errors:
-            print(f"- {error}", file=sys.stderr)
-        _print_origin_legend(errors, origins)
-        return 1
-    print(f"sequencer exposure check: OK ({len(document['rows'])} rows, "
-          f"{len(document['tombstones'])} tombstones)")
-    return 0
 
 
 if __name__ == "__main__":

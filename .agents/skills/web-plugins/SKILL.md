@@ -31,7 +31,10 @@ use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 
 `PulpWclap.cmake` compiles a curated DSP subset without linking `pulp::format`.
 When the CLAP adapter gains an out-of-line dependency, add its implementation
-there too: `HostWriteEchoGuard` needs `core/format/src/host_parameter_edit.cpp`.
+there too: `HostWriteEchoGuard` needs `core/format/src/host_parameter_edit.cpp`,
+and `clap_init`'s plug-in instance announcement needs
+`core/runtime/src/plugin_instance_hooks.cpp`. A dependency in `pulp::runtime` is
+no exception: the module does not link `pulp::runtime` either.
 Native adapter tests can pass while every WebCLAP plugin fails at wasm-ld.
 `web-timeline-source-closure` checks this adapter dependency as well as the
 shared timeline/playback closure; its selftest rejects comment-only entries
@@ -995,6 +998,17 @@ The `WAMv2 + WebCLAP (Linux, headless Chrome)` lane
   same audio / parameter / latency / state behavior against the WAM module *and*
   the WebCLAP module, so a divergence between the two fails in CI rather than in
   a demo page. Do this for any plugin that ships in both.
+- **No absolute wall-clock budget on a shared runner.** A render-timing check
+  judges each call against the run's own median (`render_stall_budget.mjs`,
+  self-tested by `render_stall_budget.test.mjs`) and counts the parameter
+  changes that own a stall, so scheduler preemption cannot fail it while a
+  blocking rebuild still does. An absolute guard backs the relative one: a median
+  over one quantum fails the run, and a call over 5 quanta counts as a stall
+  whatever the median, because a loop that is blocked on every call has no
+  outlier to find. Calls over 5 quanta anywhere in the run (a sliced rebuild can block at its final
+  swap, long after the change) fail it once they exceed a small allowance, so a lone
+  preempted call does not. A stall that recurs at the same offset after the change in over
+  half of the changes also fails, wherever that offset falls.
 - **Real pixels + a real gesture.** The browser fixture asserts a WebGL2 context,
   GPU and raster content floors, text ink, a synthesized drag producing a
   bracketed `gestureBegin → setParameterValue → gestureEnd`, a host→UI repaint,

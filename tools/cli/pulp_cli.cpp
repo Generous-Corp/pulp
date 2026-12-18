@@ -53,6 +53,7 @@ static const Command commands[] = {
     {"clean", "Remove build directory", cmd_clean},
     {"fmt", "Run clang-format on the source tree", cmd_fmt},
     {"cache", "Manage SDK and asset cache", cmd_cache},
+    {"bench", "Compare plugin bundles with paired controls and statistics", cmd_bench},
     {"audio", "Repo-level audio model and bundle tooling", cmd_audio},
 #if PULP_ENABLE_PROJECT_PACKAGE
     {"seq", "Inspect and edit timeline projects", cmd_seq},
@@ -117,7 +118,7 @@ struct BinaryCommand {
 static const BinaryCommand binary_commands[] = {
     {"design-debug", "tools/design/pulp-design-debug", "Headless design debug runner", nullptr},
     {"import-design", "tools/import-design/pulp-import-design",
-     "Import designs from Figma/Stitch/v0/Pencil", nullptr},
+     "Import a design (use --project for a Vellum project)", nullptr},
     {"export-tokens", "tools/import-design/pulp-import-design", "Export theme as W3C Design Tokens",
      "--export-tokens"},
 };
@@ -131,8 +132,15 @@ static int delegate_to_script(const ScriptCommand& sc, const std::vector<std::st
 }
 
 static int delegate_to_binary(const BinaryCommand& bc, const std::vector<std::string>& args) {
-    if (std::string_view(bc.name) == "import-design" && find_build_binary(bc.binary_path).empty()) {
-        return pulp::cli::report_import_design_moved(args);
+    if (std::string_view(bc.name) == "import-design") {
+        for (const auto& arg : args) {
+            if (arg == "--")
+                break;
+            if (arg == "--project" || arg.starts_with("--project="))
+                return forward_to_vellum("import-design", "import", args);
+        }
+        if (find_build_binary(bc.binary_path).empty())
+            return pulp::cli::report_import_design_moved(args);
     }
     return delegate_to_build_binary(bc.binary_path, args,
                                     bc.extra_arg ? std::string(bc.extra_arg) : std::string{});
@@ -555,6 +563,8 @@ int main(int argc, char* argv[]) {
     // Authority queries are offline, observational, and machine-readable.
     // Dispatch before every update hook so they cannot emit a notice, mutate
     // update state, clean a tombstone, or start a background network refresh.
+    if (command == "bench")
+        return cmd_bench(args);
     if (command == "authority")
         return cmd_authority(args);
 

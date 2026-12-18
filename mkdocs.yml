@@ -13,7 +13,7 @@
 #   URL (the legacy generator didn't publish those either).
 
 site_name: Pulp
-site_description: Cross-platform audio plugin and application framework. MIT-licensed.
+site_description: A C++20 framework for audio plugins and audio apps. MIT licensed.
 site_url: https://generouscorp.com/pulp/
 repo_url: https://github.com/Generous-Corp/pulp
 repo_name: Generous-Corp/pulp
@@ -124,10 +124,14 @@ nav:
   - About:
       - Vision: concepts/vision.md
       - Overview: concepts/overview.md
-      - Architecture: concepts/architecture.md
+      - How It Works: concepts/architecture.md
+      - Design Decisions: concepts/decisions.md
   - Getting Started:
-      - Getting Started: guides/getting-started.md
-      - Building: guides/build.md
+      - Your First Plugin: guides/getting-started.md
+      - Add a Parameter and a Knob: guides/first-parameter.md
+      - Test Without a DAW: guides/test-without-a-daw.md
+      - Choosing a UI: getting-started/choosing-your-ui.md
+      - Building from Source: guides/build.md
       - Pinned Build Tools (mise): guides/mise.md
       - Testing: guides/testing.md
       - Docs Maintenance: guides/docs-maintenance.md
@@ -139,19 +143,6 @@ nav:
       - Host Compatibility Matrix: guides/host-matrix.md
   - Modules:
       - Module Reference: reference/modules.md
-  - Examples:
-      - Example Gallery: examples/index.md
-      - Example Walkthroughs: guides/examples.md
-      - PulpGain: examples/pulp-gain.md
-      - PulpTone: examples/pulp-tone.md
-      - PulpEffect: examples/pulp-effect.md
-      - PulpCompressor: examples/pulp-compressor.md
-      - PulpSynth: examples/pulp-synth.md
-      - PulpDrums: examples/pulp-drums.md
-      - PulpSampler: examples/pulp-sampler.md
-      - PulpTempoSampler: examples/pulp-tempo-sampler.md
-      - PulpPluck: examples/pulp-pluck.md
-      - UI Preview: examples/ui-preview.md
   - CLI & CMake:
       - CLI Reference: reference/cli.md
       - CMake Reference: reference/cmake.md
@@ -174,6 +165,8 @@ nav:
       - GPU Validation: guides/gpu-validation-checklist.md
       - Your First WGSL Pass: guides/gpu-pass.md
       - Partial Repaint: guides/partial-repaint.md
+      - Keeping a Vellum Editor Fast: guides/vellum-editor-performance.md
+      - Scripted Editors: guides/scripted-editors.md
       - Text Shaping Determinism: reference/text-shaping.md
       - Test Coverage: guides/coverage.md
       - CI Host Setup (Tart VMs, optional): guides/mac-ci-host-setup.md

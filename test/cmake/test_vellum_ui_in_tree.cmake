@@ -283,7 +283,7 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     # unavailable, and a verdict sampled from another invocation could differ.
     # Vellum 0 is in the loop so a call site that returns 0 whenever Vellum
     # succeeds fails here whichever way compute came out.
-    foreach(_case "0|" "4|vellum/issues/891" "5|" "1|")
+    foreach(_case "0|" "4|rendering capability unavailable" "5|" "1|")
         string(REPLACE "|" ";" _f "${_case}")
         list(GET _f 0 _vellum_exit)
         list(GET _f 1 _needle)
@@ -337,7 +337,7 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
             message(FATAL_ERROR "real: doctor gpu exited ${_rc}, expected ${_expected}, with compute ${_compute} and vellum diagnose-gpu ${_vellum_exit}:\n${_out}${_err}")
         endif()
         if(_needle)
-            _expect("${_err}" "${_needle}" "doctor gpu naming the Vellum issue for an unavailable probe")
+            _expect("${_err}" "${_needle}" "doctor gpu saying the rendering capability is unavailable")
         endif()
     endforeach()
     # --json keeps standard output one document: Vellum's output goes to stderr.
@@ -350,6 +350,24 @@ function(_vellum_in_tree_doctor_gpu cli scratch)
     if(NOT _rc EQUAL 0 AND NOT _rc EQUAL 1 AND NOT _rc EQUAL 2)
         message(FATAL_ERROR "real: doctor gpu --json returned an invalid status ${_rc}:\n${_out}${_err}")
     endif()
+    # An older Vellum selected through PULP_VELLUM_CLI may have no adapter probe
+    # at all and answer 4 for that reason. Pulp must not claim the probe ran:
+    # it says only that the capability was unavailable, and Vellum's own
+    # explanation reaches the user.
+    set(_old "${scratch}/vellum-old-stub.sh")
+    file(WRITE "${_old}" "#!/bin/sh\necho 'diagnose-gpu: this Vellum SDK ships no GPU adapter probe'\nexit 4\n")
+    file(CHMOD "${_old}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_old}
+            "${cli}" doctor gpu --json
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "real: doctor gpu exited 0 with an older Vellum's unavailable answer:\n${_out}${_err}")
+    endif()
+    _expect("${_err}" "this Vellum SDK ships no GPU adapter probe"
+        "the older Vellum's own explanation passed through")
+    _expect("${_err}" "rendering capability unavailable" "doctor gpu saying the capability is unavailable")
+    _reject("${_err}" "found no usable|probe ran|adapter probe \\(vellum-gpu-adapter-probe\\)"
+        "doctor gpu claiming the adapter probe ran")
     # --no-render acquires nothing and forwards nothing.
     file(REMOVE "${scratch}/vellum-stub.log")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env PULP_VELLUM_CLI=${_stub}
@@ -1084,10 +1102,10 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     function(_provenance_lock path digest manifest)
         set(_anchor "")
         if(manifest)
-            set(_anchor "\"sdk_manifest_digest\": \"${manifest}\", ")
+            set(_anchor "\"manifest_digest\": \"${manifest}\", ")
         endif()
-        file(WRITE "${path}" "{\"schema\": \"pulp.lock.v1\", \"vellum\": {\"tag\": \"v0.9.1\", "
-            "\"sdk_digest\": \"${digest}\", ${_anchor}\"sdk_url\": \"https://example.invalid/vellum.tar.gz\"}}\n")
+        file(WRITE "${path}" "{\"schema\": \"pulp.lock.v2\", \"vellum\": {\"tag\": \"v0.9.1\", \"sdk\": {\"darwin-arm64\": {"
+            "\"digest\": \"${digest}\", ${_anchor}\"url\": \"https://example.invalid/vellum.tar.gz\"}}}}\n")
     endfunction()
     _provenance_lock("${_root}/pulp.lock" "${_archive_digest}" "${_manifest_digest}")
     _provenance_lock("${_root}/other.lock" "1111111111111111111111111111111111111111111111111111111111111111" "${_manifest_digest}")
@@ -1119,7 +1137,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     endfunction()
     # <case> <source root> <copy> <lock> <source> <verified> [reason pattern]
     function(_provenance_expect case source copy lock want_source want_verified)
-        pulp_vellum_sdk_provenance("${source}" "${copy}" "0.9.1" "${lock}" _json)
+        pulp_vellum_sdk_provenance("${source}" "${copy}" "0.9.1" "${lock}" darwin-arm64 _json)
         string(JSON _got GET "${_json}" source)
         string(JSON _verified GET "${_json}" verified)
         if(NOT _got STREQUAL want_source OR NOT _verified STREQUAL want_verified)
@@ -1146,7 +1164,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         endif()
     endforeach()
     _provenance_expect("the pinned release, copied whole" "${_staged}" "${_copy}" "${_root}/pulp.lock" pinned-release ON)
-    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" darwin-arm64 _json)
     string(JSON _recorded_manifest GET "${_json}" manifest_sha256)
     if(NOT _recorded_manifest STREQUAL _manifest_digest)
         message(FATAL_ERROR "sdk-provenance: the record names manifest ${_recorded_manifest}, not the anchored ${_manifest_digest}")
@@ -1230,7 +1248,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     if(NOT _mkdir_rc EQUAL 0)
         message(FATAL_ERROR "sdk-provenance: could not create '${_odd}'")
     endif()
-    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" _json)
+    pulp_vellum_sdk_provenance("${_staged}" "${_copy}" "0.9.1" "${_root}/pulp.lock" darwin-arm64 _json)
     string(JSON _odd_reason ERROR_VARIABLE _odd_error GET "${_json}" reason)
     if(_odd_error OR NOT _odd_reason MATCHES "^sdk/odd\\\\na\"me has a mode")
         message(FATAL_ERROR "sdk-provenance: a reason naming '${_odd}' is not that path in valid JSON (${_odd_error}):\n${_json}")

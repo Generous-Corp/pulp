@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261213-create-ui-help-watch",
+  "created_at": "2026-12-13T10:48:17Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging"
+  ],
+  "rationale": "pulp create --help now lists only the --ui values the parser accepts (vellum, none), and an unknown value gets a plain error. The CLI reference and cli-commands.yaml drop the reserved rmlui value. Help and error text only: no design-import, Chromium, rendering or packaging authority moves, and the accepted UI stacks are unchanged.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-cli-create-shellout",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

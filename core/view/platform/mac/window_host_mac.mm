@@ -192,14 +192,18 @@ extern "C" void pulp_mac_text_input_client_category_anchor();
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (self.trackingArea) [self removeTrackingArea:self.trackingArea];
-    self.trackingArea = [[NSTrackingArea alloc]
-        initWithRect:self.bounds
-             options:(NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-                      NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect |
-                      NSTrackingCursorUpdate)
-               owner:self
-            userInfo:nil];
-    [self addTrackingArea:self.trackingArea];
+    NSTrackingArea* area =
+        [[NSTrackingArea alloc] initWithRect:self.bounds
+                                     options:(NSTrackingMouseEnteredAndExited |
+                                              NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
+                                              NSTrackingInVisibleRect | NSTrackingCursorUpdate)
+                                       owner:self
+                                    userInfo:nil];
+    self.trackingArea = area; // the property retains it
+#if !__has_feature(objc_arc)
+    [area release];
+#endif
+    [self addTrackingArea:area];
 }
 
 - (pulp::view::Point)localPoint:(NSEvent*)event {
@@ -1327,6 +1331,13 @@ extern "C" void pulp_mac_text_input_client_category_anchor();
     // to call -prepareForTeardown, cancel any still-queued deferred-click
     // blocks here so a dangling block can never outlive this view.
     [self prepareForTeardown];
+#if !__has_feature(objc_arc)
+    // Compiled without ARC: only [super dealloc] frees the view and its layer.
+    self.animationTimer = nil;
+    self.trackingArea = nil;
+    self.pointTransform = nil;
+    [super dealloc];
+#endif
 }
 
 @end
@@ -1337,94 +1348,6 @@ extern "C" void pulp_mac_text_input_client_category_anchor();
 // extracted to window_host_mac_geometry.mm — see
 // window_host_mac_internal.hpp. Reached here via the file-scope
 // `using namespace pulp::view::mac_geometry` above.
-
-// ── PULP_TEST_POINTER_DRAG parsing ───────────────────────────────────────────
-//
-// Syntax, accepted spellings, and the normalized-coordinate convention are
-// documented on the declaration in window_host_mac_internal.hpp. Kept a free
-// function so it is reachable from a plain Catch2 test: nothing about parsing
-// an env var needs an NSWindow, and the drive it feeds cannot be unit-tested.
-
-namespace pulp::view::mac_test_drag {
-namespace {
-
-// Read one comma-separated field. Advances `cursor` past the delimiter.
-// Returns false on a malformed/absent field or trailing garbage inside it.
-bool take_field(const char*& cursor, double& out, bool& more) {
-    if (*cursor == '\0') return false;
-    char* end = nullptr;
-    errno = 0;
-    const double value = std::strtod(cursor, &end);
-    if (end == cursor || errno == ERANGE || !std::isfinite(value)) return false;
-    if (*end == ',') {
-        more = true;
-        cursor = end + 1;
-    } else if (*end == '\0') {
-        more = false;
-        cursor = end;
-    } else {
-        return false;  // e.g. "0.5x" — refuse rather than accept a prefix
-    }
-    out = value;
-    return true;
-}
-
-bool is_unit(double v) { return v >= 0.0 && v <= 1.0; }
-
-// Whole positive integers only: "180" yes, "180.5" / "0" / "-3" no.
-bool as_count(double v, int max, int& out) {
-    if (!(v >= 1.0 && v <= static_cast<double>(max))) return false;
-    if (v != std::floor(v)) return false;
-    out = static_cast<int>(v);
-    return true;
-}
-
-}  // namespace
-
-Spec parse_test_pointer_drag(const char* env) {
-    Spec spec{};
-    if (env == nullptr) return spec;
-
-    // The two legacy spellings keep their exact historical matching rules:
-    // they anchor every measurement taken before the rect form existed, so
-    // neither the accepted strings nor the sample paths may move.
-    if (std::strcmp(env, "minimap") == 0) {
-        spec.mode = Mode::minimap;
-        return spec;
-    }
-    constexpr char kRectPrefix[] = "rect:";
-    constexpr size_t kRectPrefixLen = sizeof(kRectPrefix) - 1;
-    if (std::strncmp(env, kRectPrefix, kRectPrefixLen) == 0) {
-        const char* cursor = env + kRectPrefixLen;
-        double field[6] = {};
-        bool more = false;
-        size_t count = 0;
-        for (; count < 6; ++count) {
-            if (!take_field(cursor, field[count], more)) return Spec{};
-            if (!more) { ++count; break; }
-        }
-        if (more) return Spec{};             // more than six fields
-        if (count != 5 && count != 6) return Spec{};
-        for (size_t i = 0; i < 4; ++i)
-            if (!is_unit(field[i])) return Spec{};
-        int samples = 0;
-        if (!as_count(field[4], 100000, samples)) return Spec{};
-        int repeats = 1;
-        if (count == 6 && !as_count(field[5], 1000, repeats)) return Spec{};
-        spec.mode = Mode::rect;
-        spec.x0 = field[0];
-        spec.y0 = field[1];
-        spec.x1 = field[2];
-        spec.y1 = field[3];
-        spec.samples = samples;
-        spec.repeats = repeats;
-        return spec;
-    }
-    if (env[0] == '1') spec.mode = Mode::bands;
-    return spec;
-}
-
-}  // namespace pulp::view::mac_test_drag
 
 // ── MacWindowHost (CoreGraphics) ─────────────────────────────────────────────
 
@@ -1524,7 +1447,7 @@ public:
             [idle_timer_ invalidate];
             idle_timer_ = nil;
         }
-        idle_callback_ = nullptr;
+        idle_callback_.set({});
 
         // Cancel any queued deferred-click blocks before the
         // root View tree / WidgetBridge / ScriptEngine they captured can be
@@ -1532,19 +1455,13 @@ public:
         // between here and the caller's earlier-destroyed bridge/engine, so
         // cancelling now reliably catches every still-queued block.
         [view_ prepareForTeardown];
-        // Fully detach the NSWindow when the host is destroyed (e.g. the Cmd+I
-        // toggle's reset()). Without this the window LINGERED on screen with
-        // its C++ root torn out (so it looked "cleared"), the unique_ptr went
-        // null so the next Cmd+I stacked ANOTHER inspector, and the lingering
-        // window's delegate still pointed at the freed close_callback_ — so
-        // closing it invoked a dangling callback (UAF / pointer-auth crash).
-        // Clear the callback + delegate FIRST so close can't re-enter
-        // windowShouldClose:/onClose during teardown; releasedWhenClosed=NO so
-        // our ARC strong ref controls the final dealloc.
-        delegate_.onClose = nil;
+        // Detach the window before anything else; see detach_and_close_window().
+        delegate_.onClose = nil, delegate_.onResize = nil;
         detach_and_close_window(window_);
         root_.set_window_host(nullptr);
         root_.set_frame_clock(nullptr);
+        release_closed_host_window(window_, view_, delegate_);
+        view_ = nil, window_ = nil, delegate_ = nil;
     }
 
     void show() override { [window_ makeKeyAndOrderFront:nil]; }
@@ -1642,7 +1559,7 @@ public:
     }
 
     void set_idle_callback(std::function<void()> cb) override {
-        idle_callback_ = std::move(cb);
+        idle_callback_.set(std::move(cb));
         if (idle_callback_ && !idle_timer_) {
             // Register the idle pump under kCFRunLoopCommonModes (via
             // NSRunLoopCommonModes) rather than +scheduledTimerWithTimeInterval:,
@@ -1656,10 +1573,11 @@ public:
             // it ticking across all of those. (The GPU host is unaffected: its
             // idle callback rides the CVDisplayLink display thread, not the run
             // loop.)
-            idle_timer_ = [NSTimer timerWithTimeInterval:1.0/30.0
-                repeats:YES block:^(NSTimer*) {
-                    if (idle_callback_) idle_callback_();
-                }];
+            idle_timer_ = [NSTimer timerWithTimeInterval:1.0 / 30.0
+                                                 repeats:YES
+                                                   block:^(NSTimer*) {
+                                                     idle_callback_.invoke();
+                                                   }];
             [[NSRunLoop currentRunLoop] addTimer:idle_timer_
                                          forMode:NSRunLoopCommonModes];
         }
@@ -1695,7 +1613,7 @@ public:
             if (options_initially_hidden_) {
                 [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
             } else {
-                [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+                [NSApp setActivationPolicy:pulp::platform::foreground_activation_policy()];
                 mac_menu::install_application_menu(
                     menu_commands_, [] { pulp::view::mac_lifecycle::request_cocoa_app_stop(); });
                 show();
@@ -1718,7 +1636,7 @@ private:
     PulpWindowDelegate* delegate_ = nil;
     NSTimer* idle_timer_ = nil;
     std::function<void()> close_callback_;
-    std::function<void()> idle_callback_;
+    pulp::view::IdleCallbackSlot idle_callback_;
     ResizeCallback resize_callback_;
     bool options_initially_hidden_ = false;
     std::vector<WindowOptions::MenuCommand> menu_commands_;
@@ -1820,17 +1738,7 @@ public:
         stop_display_link();
         render_dispatch_queued_.store(false, std::memory_order_release);
 
-        // Detach the NSWindow + delegate FIRST, mirroring
-        // ~MacWindowHost. The GPU host is the MAIN canvas window; if it is
-        // destroyed while still visible (e.g. app teardown, host swap) AppKit
-        // can otherwise keep the window alive holding a delegate whose onClose
-        // block closes over this now-freed host (`close_callback_`), so a later
-        // close: invokes a dangling callback (UAF / pointer-auth crash). Clear
-        // the callback + delegate before close so windowShouldClose:/onClose
-        // can't re-enter during teardown; releasedWhenClosed=NO so our ARC
-        // strong ref controls the final dealloc.
-        delegate_.onClose = nil;
-        delegate_.onResize = nil;
+        delegate_.onClose = nil, delegate_.onResize = nil;
         detach_and_close_window(window_);
 
         skia_surface_.reset();
@@ -1840,10 +1748,15 @@ public:
         // PulpMetalView inherits -prepareForTeardown from PulpView.
         [metal_view_ prepareForTeardown];
         metal_view_.repaintBlock = nil;
+        metal_view_.backingChangedBlock = nil;
         metal_view_.pointTransform = nil;
         metal_view_.rootView = nullptr;
         root_.set_window_host(nullptr);
         root_.set_frame_clock(nullptr);
+        [window_ setContentView:nil]; // first, so no resize writes a drawable after
+        [metal_view_ releaseDrawables];
+        release_closed_host_window(window_, metal_view_, delegate_);
+        metal_view_ = nil, window_ = nil, delegate_ = nil;
     }
 
     // Promote the process to a regular foreground app exactly once. Ordering a
@@ -1861,6 +1774,8 @@ public:
     }
 
     void show() override {
+        if (close_state_.reopen())
+            render_dispatch_queued_.store(false, std::memory_order_release);
         // A standalone shows its window before entering the event loop, so the
         // application object may not exist yet. Establish the foreground role
         // first so this is the only time the window becomes visible.
@@ -2083,7 +1998,13 @@ public:
 
     void set_close_callback(std::function<void()> cb) override {
         close_callback_ = std::move(cb);
-        delegate_.onClose = ^{ if (close_callback_) close_callback_(); };
+        delegate_.onClose = ^{
+          mac_host::CloseState::run_close(
+              close_state_, render_dispatch_alive_, close_callback_, [this] {
+                  stop_display_link();
+                  render_dispatch_queued_.store(false, std::memory_order_release);
+              });
+        };
     }
 
     // App-level key monitor: route keyDown/keyUp to `handler` before the responder
@@ -2138,7 +2059,7 @@ public:
     // of a separate timer to keep pump cadence locked to the same
     // frame the renderer is about to emit.
     void set_idle_callback(std::function<void()> cb) override {
-        idle_callback_ = std::move(cb);
+        idle_callback_.set(std::move(cb));
         has_idle_callback_.store(static_cast<bool>(idle_callback_),
                                   std::memory_order_release);
     }
@@ -2182,6 +2103,7 @@ public:
             // frame callback from the common run loop in that mode so idle
             // work, Inspector publication, and frame-delayed capture remain
             // deterministic. Visible windows stay paced by real vsync.
+            close_state_.reopen(); // a window closed earlier drives frames again
             if (options_initially_hidden_)
                 start_hidden_frame_timer();
             else
@@ -2336,6 +2258,7 @@ private:
     std::atomic<bool> continuous_frames_{false};
     std::atomic<bool> animating_frames_{false}; // HostFrameTick::animating
     std::atomic<bool> render_dispatch_queued_{false};
+    mac_host::CloseState close_state_;
     std::shared_ptr<std::atomic<bool>> render_dispatch_alive_ =
         std::make_shared<std::atomic<bool>>(true);
     // Tracks per-frame invalidations
@@ -2382,7 +2305,7 @@ private:
     // Idle callback wiring. CVDisplayLink reads
     // has_idle_callback_ on the display thread; idle_callback_ is
     // invoked on main only.
-    std::function<void()> idle_callback_;
+    pulp::view::IdleCallbackSlot idle_callback_;
     std::atomic<bool> has_idle_callback_{false};
     mac_test_drag::Spec test_pointer_drag_{};
     int test_pointer_drag_tick_ = 0;
@@ -2873,6 +2796,8 @@ private:
         CVOptionFlags, CVOptionFlags*, void* context)
     {
         auto* self = static_cast<MacGpuWindowHost*>(context);
+        if (self->close_state_.closed())
+            return kCVReturnSuccess;
         // The link's OWN presentation timestamp. Captured here on the link
         // thread and carried into the main-thread block: the dt every animation
         // integrates must be the interval between the frames the user SEES, not
@@ -2909,7 +2834,8 @@ private:
             // Dispatch rendering to the main thread (required for Cocoa + Metal)
             dispatch_async(dispatch_get_main_queue(), ^{
                 @autoreleasepool {
-                    if (!alive_token || !alive_token->load(std::memory_order_acquire))
+                    if (!alive_token || !alive_token->load(std::memory_order_acquire) ||
+                        self->close_state_.closed())
                         return;
                     const auto frame_start = pulp::view::HostClock::now();
 
@@ -2955,9 +2881,9 @@ private:
                     // Pump idle FIRST so JS rAF callbacks fire (and any
                     // request_repaint they trigger arms needs_repaint_)
                     // before we evaluate whether to render this frame.
-                    if (self->idle_callback_) {
-                        self->idle_callback_();
-                        if (!alive_token || !alive_token->load(std::memory_order_acquire))
+                    if (self->idle_callback_.invoke()) {
+                        if (!alive_token || !alive_token->load(std::memory_order_acquire) ||
+                            self->close_state_.closed())
                             return;
                     }
 

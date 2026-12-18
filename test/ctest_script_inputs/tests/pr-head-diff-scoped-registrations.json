@@ -11,11 +11,13 @@
    "docs/status/consumption-profiles.json",
    "docs/status/consumption-profiles.schema.json",
    "inspect/src",
+   "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/cmake/pr_fast_tests.cmake",
    "test/ctest_script_inputs",
    "test/fixtures",
    "test/fixtures/perfetto-gpu",
    "test/support",
+   "test/vellum-suite-lane/manifest.json",
    "tools/ci",
    "tools/ci/build_dir_lock.py",
    "tools/ci/changed_surface_lane_reds.json",
@@ -54,7 +56,9 @@
    "tools/scripts/run_changed_surface_tests.py",
    "tools/scripts/script_inputs_store.py",
    "tools/scripts/script_test_inputs.py",
-   "tools/scripts/test_generated_version_bump_check.py"
+   "tools/scripts/test_generated_version_bump_check.py",
+   "tools/scripts/vellum_suite_lane.py",
+   "tools/scripts/vellum_version_gate.py"
   ],
   "kind": "python"
  }

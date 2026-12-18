@@ -2,8 +2,14 @@
 
 #include <pulp/audio/buffer_ops.hpp>
 #include <algorithm>
+#include <cmath>
 
 namespace {{NAMESPACE}} {
+
+{{CLASS_NAME}}::{{CLASS_NAME}}()
+{
+    output_meter_ = channels_.declare_meter("output");
+}
 
 // process() is defined here rather than in the header so that editing it
 // recompiles this one file, not every format entry that includes the header.
@@ -34,6 +40,40 @@ void {{CLASS_NAME}}::process(
     // than left holding whatever the host's buffer contained.
     for (std::size_t ch = channels; ch < output.num_channels(); ++ch)
         std::fill_n(output.channel_ptr(ch), n, 0.0f);
+    publish_output_meter(output);
+}
+
+// Publishes each channel's peak and RMS for the editor, but only when the bar
+// the editor draws would move. The rule matches the editor's: the bar spans
+// -60..0 dBFS, a change under half a percent of its length is ignored, and a
+// fall to empty is always shown. A steady signal therefore publishes nothing
+// after its first frame, a fall to silence publishes one last frame so the
+// editor sees the drop, and the editor schedules no host frames while the bar
+// holds still. Publishing is a fixed-size copy: no allocation and no lock on
+// the audio thread.
+void {{CLASS_NAME}}::publish_output_meter(const pulp::audio::BufferView<float>& output)
+{
+    if (output_meter_ == nullptr) return;
+    pulp::dataplane::MeterFrame frame;
+    frame.channels = static_cast<int>(std::min<std::size_t>(
+        output.num_channels(), pulp::dataplane::MeterFrame::kMaxChannels));
+    float loudest = 0.0f;
+    for (int ch = 0; ch < frame.channels; ++ch) {
+        const auto level = pulp::audio::buffer_ops::measure_peak_rms(
+            output, static_cast<std::size_t>(ch));
+        frame.peak[ch] = level.peak;
+        frame.rms[ch] = level.rms;
+        loudest = std::max(loudest, level.peak);
+    }
+    // Same mapping as the editor's bar: -60 dBFS (and below) is empty.
+    float level = 0.0f;
+    if (loudest > 0.001f)
+        level = std::clamp((20.0f * std::log10(loudest) + 60.0f) / 60.0f, 0.0f, 1.0f);
+    if (level == output_meter_level_ ||
+        (level > 0.0f && std::abs(level - output_meter_level_) < 0.005f))
+        return;
+    output_meter_->publish(frame);
+    output_meter_level_ = level;
 }
 
 } // namespace {{NAMESPACE}}

@@ -37,6 +37,19 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gpu-audio-header-vocabulary-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_audio_header_vocabulary_guard.py")
     set_tests_properties(gpu-audio-header-vocabulary-guard-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # trace_categories_check.py: Pulp's trace categories against a Vellum
+    # trace header, by name and order. A reordered, renamed, partial or missing
+    # list fails; the shipped Pulp header must parse.
+    add_test(NAME trace-categories-check-selftest COMMAND ${Python3_EXECUTABLE} -I
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_trace_categories_check.py")
+    set_tests_properties(trace-categories-check-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # check_perfetto_consumer.py: an image that traces through the Vellum
+    # foundation's Perfetto defines no runtime state of its own. A planted
+    # muxer, registry or enable-flag definition fails; the image's own
+    # template instantiations do not; an unreadable image is an error.
+    add_test(NAME perfetto-consumer-check-selftest COMMAND ${Python3_EXECUTABLE} -I
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_check_perfetto_consumer.py")
+    set_tests_properties(perfetto-consumer-check-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME graph-stall-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/graph/test_graph_stall_guard.py")
     set_tests_properties(graph-stall-guard-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
@@ -86,6 +99,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-gate-host-python-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_gate_host_python.py")
     set_tests_properties(gates-gate-host-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME pick-yaml-python-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_pick_yaml_python.py")
+    set_tests_properties(pick-yaml-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME deps-audit-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit.py")
     set_tests_properties(deps-audit-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
@@ -94,7 +110,8 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(deps-audit-extra-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME deps-audit-vellum-drift-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_audit_vellum_drift.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
-    set_tests_properties(deps-audit-vellum-drift-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    set_tests_properties(deps-audit-vellum-drift-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120
+        RESOURCE_LOCK pulp_python_heavy_selftests)
     add_test(NAME deps-cmake-commands-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_cmake_commands.py")
     set_tests_properties(deps-cmake-commands-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)

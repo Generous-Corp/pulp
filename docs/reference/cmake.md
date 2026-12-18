@@ -566,6 +566,12 @@ serves its UI from Vellum, which builds no Pulp view standalone.
 `pulp::format` alone does not carry `StandaloneApp`, so a program that links
 only it does not link. Stops configure when the SDK exports neither host.
 
+The view-free host opens an editor only through `Processor::editor_factory()`,
+so in a Vellum-UI SDK the program also gets the default editor a plug-in gets
+there: the generated parameter editor on Vellum views, installed as the
+program's editor factory hook, with its runtime library staged beside the
+program. A processor that overrides `editor_factory()` still opens its own.
+
 ## pulp_declare_standalone_document_type
 
 **Status**: usable

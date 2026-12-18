@@ -86,7 +86,7 @@ class GpuBackendTests(unittest.TestCase):
         self.assertEqual((gpu["pixel_width"], gpu["pixel_height"]), (480, 320))
         self.assertTrue(gpu["adapter"]["available"])
         self.assertFalse(gpu["adapter"]["null_backend"])
-        self.assertRegex(r["dawn_version"], r"^[0-9a-f]{40}$")
+        self.assertRegex(r["dawn_version"], r"^([0-9a-f]{64}|[0-9a-f]{40})$")
         self.assertGreater(r["skia_milestone"], 0)
 
     def test_gpu_render_is_deterministic_and_differs_from_cpu(self) -> None:

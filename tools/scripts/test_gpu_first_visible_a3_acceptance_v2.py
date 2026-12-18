@@ -808,8 +808,10 @@ def expect_live_coverage_wrong_producer_revision_rejected() -> None:
             root, wrapper_ref,
             lambda value: value.update(producer_provenance=provenance_ref),
         )
+        # A protected SHA-256 repository reports 64-hex blob IDs. The
+        # validator must select that format from each protected response.
         protected_blobs = {
-            path: v2.git_blob_digest((root / path).read_bytes())
+            path: _git_sha256_blob((root / path).read_bytes())
             for path in (v2.SUPPORT_MATRIX, v2.A0_GPU_BASELINE)
         }
 
@@ -831,6 +833,18 @@ def expect_live_coverage_wrong_producer_revision_rejected() -> None:
                     policy, root, SHA, "ghapp",
                 )
             )
+
+
+def _git_sha256_blob(data: bytes) -> str:
+    """The blob ID a real SHA-256 Git repository assigns to ``data``."""
+    with tempfile.TemporaryDirectory() as temporary:
+        subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256", temporary], check=True
+        )
+        return subprocess.run(
+            ["git", "hash-object", "--stdin"], cwd=temporary, input=data,
+            check=True, capture_output=True,
+        ).stdout.decode().strip()
 
 
 def main() -> int:
@@ -964,8 +978,10 @@ def main() -> int:
                 commit_date="2026-08-29T01:00:01Z",
             )
         )
+        # A protected SHA-256 repository reports 64-hex blob IDs. The
+        # validator must select that format from each protected response.
         protected_blobs = {
-            path: v2.git_blob_digest((root / path).read_bytes())
+            path: _git_sha256_blob((root / path).read_bytes())
             for path in (v2.SUPPORT_MATRIX, v2.A0_GPU_BASELINE)
         }
 
@@ -1010,6 +1026,27 @@ def main() -> int:
                     policy, root, SHA, "ghapp",
                 )
             )
+
+        # 13441-r7-f9: a null, non-string or malformed sha in a contents
+        # response is a refusal, not a TypeError in the digest helper.
+        for bad_sha in (None, 7, "", "z" * 64, protected_blobs[v2.SUPPORT_MATRIX][:40]):
+            def malformed_sha(command: list[str], bad_sha: Any = bad_sha) -> Any:
+                endpoint = command[2]
+                if "/compare/" in endpoint:
+                    return {
+                        "base_commit": {"sha": POLICY_PULP_SHA},
+                        "merge_base_commit": {"sha": POLICY_PULP_SHA},
+                        "status": "ahead", "ahead_by": 1, "behind_by": 0,
+                    }
+                path = endpoint.split("/contents/", 1)[1].split("?ref=", 1)[0]
+                sha = bad_sha if path == v2.SUPPORT_MATRIX else protected_blobs[path]
+                return {"type": "file", "path": path, "sha": sha}
+
+            with mock.patch.object(v2, "_command_json", side_effect=malformed_sha):
+                errors = v2.protected_required_coverage_errors(
+                    policy, root, SHA, "ghapp",
+                )
+                assert any(v2.SUPPORT_MATRIX in error for error in errors), (bad_sha, errors)
 
         def post_revision_addition(command: list[str]) -> dict[str, Any]:
             endpoint = command[2]
@@ -1203,6 +1240,9 @@ def main() -> int:
         pass
     else:
         raise AssertionError("incomplete paginated check-runs result was accepted")
+    sha256_blob = _git_sha256_blob(b"policy bytes\n")
+    assert v2.git_blob_digest(b"policy bytes\n", sha256_blob) == sha256_blob
+    assert len(v2.git_blob_digest(b"policy bytes\n")) == 40
     print(
         f"gpu first-visible A3 v2 acceptance: positive=2 "
         f"cli_outcomes=3 planted_negatives={len(negatives)} live_check_controls=26"

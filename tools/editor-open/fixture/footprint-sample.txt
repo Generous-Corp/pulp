@@ -1,0 +1,15 @@
+======================================================================
+editor-ab-probe [4242]: 64-bit    Footprint: 1835 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+ 971 MB        0 B       188 MB       1126    Malloc Small
+ 296 MB        0 B          0 B         51    Owned physical footprint (unmapped) (graphics)
+8320 KB        0 B      4608 KB         77    IOAccelerator (graphics)
+    ---        ---          ---        ---    ---
+1835 MB     114 MB       418 MB      14194    TOTAL
+
+    phys_footprint: 1835 MB
+    phys_footprint_peak: 6558 MB
+

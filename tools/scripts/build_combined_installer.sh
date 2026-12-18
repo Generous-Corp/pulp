@@ -348,6 +348,11 @@ deep_sign() {  # $1=bundle  $2=entitlements(optional)
     done
   if [[ -n "$ent" ]]; then codesign --force --options runtime --timestamp --entitlements "$ent" -s "$APP_ID" "$b"
   else codesign --force --options runtime --timestamp -s "$APP_ID" "$b"; fi
+  # codesign can restore com.apple.provenance on every file in the bundle.
+  # pkgbuild serializes that xattr as AppleDouble members, even after ditto
+  # omitted source metadata, so clear source xattrs after signing and before
+  # the final verification/package step. The code signature is embedded.
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$b"; fi
   codesign --verify --deep --strict "$b"
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }
@@ -392,6 +397,14 @@ plugin_dir() { case "$1" in
     aax) echo "/Library/Application Support/Avid/Audio/Plug-Ins";;
     *) echo "bad plugin kind: $1" >&2; exit 2;; esac; }
 
+# pkgbuild's --component mode has no filter support. Build every component from
+# an install tree instead, so metadata sidecars are excluded consistently.
+declare -a APPLEDOUBLE_FILTER_ARGS=(
+  --filter '(^|/)\._.*$'
+  --filter '(^|/)\.DS_Store$'
+  --filter '(^|/)(\.svn|CVS)(/|$)'
+)
+
 xml_escape() {  # escape XML metacharacters so titles/descriptions with & < > " ' stay valid
   local s="$1"
   s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"
@@ -424,23 +437,13 @@ PLUGIN_ENTRIES=""    # one "pluginIndex<TAB>pluginName<TAB>choiceId" line per fo
 # Release provenance captured after the source bundle has been signed.  These
 # hashes are the guard against the failure mode where pkgbuild/productbuild
 # silently packages a different bundle than the signed source bundle.
-declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=()
+declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=() P_PAYLOAD_PACKAGE=() P_PAYLOAD_ID=() P_PAYLOAD_CHOICE=()
 
-# Produce a stable digest for every regular file in a bundle.  The executable
-# hash catches stale embedded UI, but a plugin can also carry sidecar artwork,
-# presets, or other resources.  Those bytes are part of the shipped payload and
-# must be bound to the exact signed source bundle as well.
-bundle_payload_digest() {  # $1=bundle
-  local bundle="$1" file rel
-  (
-    cd "$bundle" || exit 1
-    find . -type f -print | LC_ALL=C sort | while IFS= read -r file; do
-      rel="${file#./}"
-      printf '%s\0' "$rel"
-      shasum -a 256 "$file" | awk '{print $1}'
-      printf '\n'
-    done
-  ) | shasum -a 256 | awk '{print $1}'
+# The helper enumerates literal names and propagates read/traversal failures.
+# Pass the exact pkgbuild exclusion arguments so signed metadata sidecars do
+# not make the source manifest differ from the intentionally filtered payload.
+bundle_payload_digest() {
+  python3 "$HERE/combined_installer_payload.py" digest "$1" "${APPLEDOUBLE_FILTER_ARGS[@]}"
 }
 
 bundle_executable_path() {  # $1=bundle; prints the exact signed executable
@@ -458,20 +461,24 @@ bundle_executable_path() {  # $1=bundle; prints the exact signed executable
   printf '%s\n' "$executable"
 }
 
-record_plugin_payload_identity() {  # $1=bundle
+record_bundle_payload_identity() {  # bundle, install directory, package filename, choice id
   local bundle="$1" executable sha digest
   executable="$(bundle_executable_path "$bundle")" || exit 2
   sha="$(shasum -a 256 "$executable" | awk '{print $1}')" || exit 2
   [[ "$sha" =~ ^[0-9a-fA-F]{64}$ ]] || {
-    echo "error: unable to hash signed plugin executable: $executable" >&2
+    echo "error: unable to hash signed bundle executable: $executable" >&2
     exit 2
   }
   digest="$(bundle_payload_digest "$bundle")" || exit 2
   [[ "$digest" =~ ^[0-9a-fA-F]{64}$ ]] || {
-    echo "error: unable to digest signed plugin bundle: $bundle" >&2
+    echo "error: unable to digest signed bundle: $bundle" >&2
     exit 2
   }
   P_PAYLOAD_BUNDLE+=("$(basename "$bundle")")
+  P_PAYLOAD_DIR+=("$2")
+  P_PAYLOAD_PACKAGE+=("$3")
+  P_PAYLOAD_ID+=("com.pulp.$NAME.$4.pkg")
+  P_PAYLOAD_CHOICE+=("$4")
   P_PAYLOAD_EXECUTABLE+=("$(basename "$executable")")
   P_PAYLOAD_SHA256+=("$sha")
   P_PAYLOAD_DIGEST+=("$digest")
@@ -481,10 +488,10 @@ record_plugin_payload_identity() {  # $1=bundle
 verify_product_payload_identities() {
   # Expand the unsigned product before productsign.  Verifying the unsigned
   # archive is intentional: productsign only wraps the archive and cannot fix
-  # a stale component payload.  Match by bundle leaf + CFBundleExecutable so
-  # two formats of one product do not get confused with one another.
-  local archive="$1" expanded="$STAGE/expanded-product" i bundle executable expected digest
-  local matches_file match count got packaged_digest
+  # a stale component payload. Match the package's actual installed path as
+  # well as the executable, so correct bytes in the wrong directory fail.
+  local archive="$1" expanded="$STAGE/expanded-product" i bundle install_dir executable expected digest
+  local component candidate match got packaged_digest
   [[ "${#P_PAYLOAD_BUNDLE[@]}" -gt 0 ]] || return 0
   # pkgutil --expand-full requires a destination that does not already exist.
   # Do not pre-create it: the real macOS tool rejects an existing directory,
@@ -495,24 +502,17 @@ verify_product_payload_identities() {
   }
   for ((i=0; i<${#P_PAYLOAD_BUNDLE[@]}; i++)); do
     bundle="${P_PAYLOAD_BUNDLE[$i]}"; executable="${P_PAYLOAD_EXECUTABLE[$i]}"
+    install_dir="${P_PAYLOAD_DIR[$i]}"
     expected="${P_PAYLOAD_SHA256[$i]}"
     digest="${P_PAYLOAD_DIGEST[$i]}"
-    matches_file="$STAGE/payload-matches-$i"
-    # pkgbuild --component places the bundle directly at the payload root
-    # (Payload/$bundle).  The product archive may put that component beneath
-    # its component package directory, so match exactly one component payload
-    # and never a similarly named bundle nested inside another component.
-    # --install-location is metadata and does not add Library/Audio/... inside
-    # Payload.
-    find "$expanded" -type f \
-      -path "*/Payload/$bundle/Contents/MacOS/$executable" \
-      -print > "$matches_file"
-    count="$(wc -l < "$matches_file" | tr -d ' ')"
-    [[ "$count" == 1 ]] || {
-      echo "error: expected exactly one packaged payload executable for $bundle/$executable; found $count" >&2
-      exit 2
-    }
-    match="$(cat "$matches_file")"
+    # The selected choice must reference this exact component and receipt at /.
+    # The helper rejects linked ancestors before any file is opened.
+    python3 "$HERE/combined_installer_payload.py" component -- "$expanded" \
+      "${P_PAYLOAD_PACKAGE[$i]}" "${P_PAYLOAD_ID[$i]}" "${P_PAYLOAD_CHOICE[$i]}" \
+      "$install_dir" "$bundle" "$executable" || exit 2
+    component="$expanded/${P_PAYLOAD_PACKAGE[$i]}"
+    candidate="$component/Payload$install_dir/$bundle"
+    match="$candidate/Contents/MacOS/$executable"
     got="$(shasum -a 256 "$match" | awk '{print $1}')"
     [[ "$got" == "$expected" ]] || {
       echo "error: packaged payload hash mismatch for $bundle/$executable" >&2
@@ -520,7 +520,7 @@ verify_product_payload_identities() {
       echo "  archive: $got ($match)" >&2
       exit 2
     }
-    packaged_digest="$(bundle_payload_digest "${match%/Contents/MacOS/$executable}")"
+    packaged_digest="$(bundle_payload_digest "$candidate")"
     [[ "$packaged_digest" == "$digest" ]] || {
       echo "error: packaged bundle digest mismatch for $bundle" >&2
       echo "  source:  $digest" >&2
@@ -639,7 +639,11 @@ stage_stripped_plugin() {  # $1=kind  $2=bundle; prints the path to package
   fi
   dest="$STAGE/plugins/$1/$(basename "$b")"
   mkdir -p "$(dirname "$dest")"
-  ditto "$b" "$dest" || { echo "error: could not stage $b" >&2; return 2; }
+  # Resource forks and Finder metadata become AppleDouble `._*` members when
+  # pkgbuild serializes a bundle. Code signatures are embedded in the bundle,
+  # so dropping source metadata here keeps the staged payload portable without
+  # changing the signed code.
+  ditto --norsrc "$b" "$dest" || { echo "error: could not stage $b" >&2; return 2; }
   local dsym="$OUT/symbols/$1/$(basename "$b").dSYM"
   rm -rf "$dsym"; mkdir -p "$(dirname "$dsym")"
   dsymutil "$b/Contents/MacOS/$exe" -o "$dsym" >/dev/null 2>&1 && [[ -d "$dsym" ]] ||
@@ -663,7 +667,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   # Capture the identity only after signing/verification.  pkgbuild below
   # copies this exact bundle; the product-level gate later proves the archive
   # still contains this executable byte-for-byte.
-  record_plugin_payload_identity "$p"
+  install_dir="$(plugin_dir "$k")"
   pname="$(basename "$p")"; pname="${pname%.*}"        # e.g. VaDrum
   plugin_idx=-1
   for ((j=0; j<${#PLUGIN_NAMES[@]}; j++)); do
@@ -675,6 +679,11 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   fi
   cid="plugin-${plugin_idx}-${k}"                       # unique per plugin+format
   f="${pname}.${k}.pkg"
+  record_bundle_payload_identity "$p" "$install_dir" "$f" "$cid"
+  plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}"
+  plugin_dest="$plugin_root$install_dir/$(basename "$p")"
+  mkdir -p "$(dirname "$plugin_dest")"
+  ditto --norsrc "$p" "$plugin_dest"
   SCRIPT_ARGS=()
   for ((s=0; s<${#PS_KIND[@]}; s++)); do
     [[ "${PS_KIND[$s]}" == "$k" && "${PS_TITLE[$s]}" == "$pname" ]] || continue
@@ -683,9 +692,10 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     echo "  scripts: ${PS_DIR[$s]}"
     break
   done
-  pkgbuild --component "$p" --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
+  pkgbuild --root "$plugin_root" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
+    --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+${SCRIPT_ARGS[@]}}" \
-    --install-location "$(plugin_dir "$k")" "$STAGE/comp/$f" >/dev/null
+    --install-location / "$STAGE/comp/$f" >/dev/null
   case "$k" in au) d="Logic, GarageBand";; vst3) d="Most DAWs";; clap) d="REAPER, Bitwig";;
                aax) d="Pro Tools";; esac
   add_ref "$cid" "$(echo "$k" | tr a-z A-Z)" "$d" "$f"
@@ -716,7 +726,12 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
   fi
   deep_sign "$p" "$ent"
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r/Applications"; cp -R "$p" "$r/Applications/"
+  r="$STAGE/root-$id"; mkdir -p "$r/Applications"
+  # Keep the signed app while excluding resource forks and Finder metadata
+  # that pkgbuild would otherwise serialize as AppleDouble `._*` payload files.
+  app_dest="$r/Applications/$(basename "$p")"
+  ditto --norsrc "$p" "$app_dest"
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$app_dest"; fi
   # pkgbuild otherwise marks app bundles relocatable. On a development machine
   # where Launch Services already knows another copy of the same bundle ID,
   # Installer then overwrites that build-tree copy instead of installing the
@@ -740,6 +755,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     exit 2
   }
   f="$(basename "$p").pkg"
+  record_bundle_payload_identity "$p" /Applications "$f" "$id"
   # Components that need to write outside their payload root (for example,
   # user-specific Rack modules) may carry pkgbuild scripts. Match by title so
   # callers can attach scripts to either --app or --app-for entries without
@@ -758,7 +774,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     echo "  scripts: ${S_DIR[$s]}"
     break
   done
-  pkgbuild --root "$r" --component-plist "$component_plist" \
+  pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" --component-plist "$component_plist" \
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
@@ -836,9 +852,12 @@ for ((i=0; i<${#C_TITLE[@]}; i++)); do
   t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}"
   [[ -d "$src" ]] || { echo "missing: $src" >&2; exit 2; }
   id="content-$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r$dest"; cp -R "$src/." "$r$dest/"
+  r="$STAGE/root-$id"; mkdir -p "$r$dest"
+  ditto --norsrc "$src/." "$r$dest/"
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$r$dest"; fi
   f="$id.pkg"
-  pkgbuild --root "$r" --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
+  pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
+    --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     --install-location / "$STAGE/comp/$f" >/dev/null
   add_ref "$id" "$t" "$desc" "$f"
   CHOICES="$CHOICES<line choice=\"$id\"/>"   # content sits at the top level

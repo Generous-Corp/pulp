@@ -2,22 +2,19 @@
 // Runs the real-browser integration files under `node --test` with a file
 // concurrency sized to the machine that runs them.
 //
-// Every concurrent file drives its own Chrome, and each capture needs about two
-// cores to stay inside its capture deadline: three captures at once on a
-// 3-vCPU gate VM starved each other (`browser-capture-timeout ...
-// stalled=Page.captureScreenshot`), while three on a 6-vCPU VM do not. So the
-// width is one file per CORES_PER_BROWSER cores, at least one and at most the
-// number of files: a larger VM finishes the suite sooner instead of idling
-// cores it holds exclusively. The width is decided when the suite runs, not
-// when it is configured: a build directory configured on one VM shape can be
-// tested on another. Memory bounds it too: a concurrent Chrome is given
+// Every concurrent file drives its own Chrome. Two browser processes per three
+// guest cores keeps Chrome's compositor responsive under the capture deadline,
+// including the 8-core merge-group runner where four processes previously
+// starved a resize-sensitive capture. The width is decided when the suite runs,
+// not when it is configured, so a build directory configured on one VM shape
+// can be tested on another. Memory bounds it too: a concurrent Chrome is given
 // MEMORY_MB_PER_BROWSER of the guest's declared lease.
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-export const CORES_PER_BROWSER = 2;
+export const CORES_PER_BROWSER = 3;
 export const MEMORY_MB_PER_BROWSER = 2048;
 
 // The cores the suite may use: the tartci guest's lease when it publishes one,

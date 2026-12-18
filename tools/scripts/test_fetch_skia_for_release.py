@@ -96,6 +96,58 @@ def _write_manifest(repo_root: pathlib.Path, asset_url: str, sha: str, key: str)
 
 
 class ExpectedLibraryPath(unittest.TestCase):
+    def test_existing_selector_paths_are_byte_identical(self):
+        expected = {
+            "darwin-arm64": "external/skia-build/build/mac-gpu/lib/Release/libskia.a",
+            "darwin-x64": "external/skia-build/build/mac-gpu/lib/Release/libskia.a",
+            "darwin-universal": "external/skia-build/build/mac-gpu/lib/Release/libskia.a",
+            "linux-x64": "external/skia-build/build/linux-gpu/lib/Release/libskia.a",
+            "linux-arm64": "external/skia-build/build/linux-gpu/lib/Release/libskia.a",
+            "windows-x64": "external/skia-build/build/win-gpu/lib/Release/skia.lib",
+            "windows-arm64": "external/skia-build/build/win-gpu/lib/Release/arm64/skia.lib",
+            "wasm": "external/skia-build/build/wasm-gpu/lib/Release/libskia.a",
+            "ios-device-arm64": "external/skia-build/build/ios-gpu/lib/Release/device-arm64/libskia.a",
+            "ios-simulator-arm64-x86_64": "external/skia-build/build/ios-gpu/lib/Release/simulator-arm64/libskia.a",
+        }
+        actual = {platform: str(fetch_skia.expected_library_path(platform))
+                  for platform in expected}
+        self.assertEqual(actual, expected)
+
+    def test_android_selector_paths(self):
+        self.assertEqual(
+            str(fetch_skia.expected_library_path("android-arm64-v8a")),
+            "external/skia-build/build/android-gpu/lib/Release/libskia.a",
+        )
+        self.assertEqual(
+            str(fetch_skia.expected_library_path("android-x86_64")),
+            "external/skia-build/build/android-gpu-x86_64/lib/Release/libskia.a",
+        )
+
+    def test_unknown_android_abi_is_refused(self):
+        with self.assertRaises(SystemExit):
+            fetch_skia.expected_library_path("android-x86")
+
+    def test_android_manifest_assets_match_release_names_and_digests(self):
+        repo_root = SCRIPT.parents[2]
+        expected = {
+            "android-arm64-v8a": (
+                "skia-build-android-arm64-v8a-gpu-release.zip",
+                "d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734",
+            ),
+            "android-x86_64": (
+                "skia-build-android-x86_64-gpu-release.zip",
+                "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1",
+            ),
+        }
+        for platform, (asset_name, digest) in expected.items():
+            with self.subTest(platform=platform):
+                manifest_key, asset = fetch_skia.manifest_asset(platform, repo_root)
+                self.assertEqual(manifest_key, platform)
+                self.assertIsNotNone(asset)
+                assert asset is not None
+                self.assertEqual(pathlib.PurePosixPath(asset["url"]).name, asset_name)
+                self.assertEqual(asset["sha256"], digest)
+
     def test_darwin_arm64(self):
         p = fetch_skia.expected_library_path("darwin-arm64")
         self.assertEqual(
@@ -296,6 +348,45 @@ class ImmutableKeyedCache(unittest.TestCase):
             dest = fetch_skia.keyed_cache_dest(str(root), "darwin-arm64", sha)
             self.assertTrue(fetch_skia.cache_generation_valid(dest, "darwin-arm64", sha))
             self.assertEqual(list(root.glob(".*.staging-*")), [])
+
+    def test_publishes_android_arm64_v8a_archives(self):
+        self._assert_android_archives_published("android-arm64-v8a", "android-gpu")
+
+    def test_publishes_android_x86_64_archives(self):
+        self._assert_android_archives_published("android-x86_64", "android-gpu-x86_64")
+
+    def _assert_android_archives_published(self, platform: str, platform_dir: str):
+        with _in_tempdir() as td:
+            source = td / "android.zip"
+            release = pathlib.PurePosixPath("build", platform_dir, "lib", "Release")
+            skia = release / "libskia.a"
+            dawn = release / "libdawn_combined.a"
+            sidecars = {
+                "legal-manifest.json": b"legal",
+                "ndk-toolchain.json": b"ndk",
+                "provenance-attestation.json": b"attestation",
+            }
+            sha = _make_zip(source, {
+                skia.as_posix(): b"skia",
+                dawn.as_posix(): b"dawn",
+                **sidecars,
+            })
+            _write_manifest(td, source.as_uri(), sha, platform)
+            cache_root = td / "cache"
+
+            self.assertEqual(
+                fetch_skia.main(["fetch", platform, "--cache-root", str(cache_root),
+                                 "--cache-lock-timeout", "1"]),
+                0,
+            )
+            dest = fetch_skia.keyed_cache_dest(str(cache_root), platform, sha)
+            self.assertTrue(fetch_skia.cache_generation_valid(dest, platform, sha))
+            self.assertEqual(fetch_skia.expected_library_path(platform, str(dest)), dest / skia)
+            self.assertEqual(fetch_skia.expected_dawn_library_path(platform, str(dest)), dest / dawn)
+            self.assertEqual((dest / skia).read_bytes(), b"skia")
+            self.assertEqual((dest / dawn).read_bytes(), b"dawn")
+            for name, payload in sidecars.items():
+                self.assertEqual((dest / name).read_bytes(), payload)
 
     def test_stronger_receipt_generation_publishes_beside_legacy_v2(self):
         with _in_tempdir() as td:

@@ -56,6 +56,7 @@ JOB = "build-cli"
 # The replay stops after the last one, so everything the release leg does to
 # reach its configure, and every configure it runs, is here.
 REPLAYED_STEPS = (
+    "Read the source's release UI contract",
     "Isolate the build from shared caches",
     "Bootstrap dependencies",
     "Purge host-arch Skia before Intel cross-fetch (darwin-x64)",
@@ -489,12 +490,25 @@ def release_tag() -> str:
     return f"v{m.group(1)}"
 
 
+def _leg_ui_policy(platform: str, matrix_path: Path | None = None) -> str:
+    """The leg's UI-mode policy, as release_build_matrix.py gives it to the matrix."""
+    from release_build_matrix import DEFAULT_MATRIX_PATH, MatrixLegError, ProductMatrix, vellum_ui_mode
+
+    try:
+        return vellum_ui_mode(ProductMatrix.load(matrix_path or DEFAULT_MATRIX_PATH), platform)
+    except MatrixLegError as exc:
+        raise PlanError(str(exc)) from exc
+
+
 class Context:
     """The expression context of a tag-push run of one release leg."""
 
     def __init__(self, platform: str, tag: str):
         self.values = {
             "matrix.platform": platform,
+            # The leg's UI-mode policy, from the same table release-cli.yml's
+            # matrix is built from.
+            "matrix.ui_from_vellum": _leg_ui_policy(platform),
             # The gate configures linux-x64 on the bare image (see SKIPPED_STEPS).
             "matrix.container": "",
             "runner.os": runner_os(platform),
@@ -640,7 +654,7 @@ def plan(platform: str, workflow: Path = RELEASE_WORKFLOW) -> dict:
         "platform": platform,
         "runner_os": ctx.values["runner.os"],
         "release_tag": tag,
-        "job_env": job_env,
+        "job_env": {k: ctx.substitute(v) for k, v in job_env.items()},
         "steps": planned,
     }
 

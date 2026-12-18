@@ -27,6 +27,13 @@ area of its bounded requests (`view_repaint_bounded`, an upper bound on their
 union). `--group` splits the frames by the
 enclosing span of that name, in time order; `--labels` names those spans.
 
+For macOS Vellum captures, `--frame plugin_editor_frame --drawable-acquire`
+reports the preceding drawable acquisition separately. It matches only a
+completed acquisition immediately before a GPU-submit frame on the same
+track and under the same parent. The count of matched frames accompanies the
+timings. Failed attempts, CPU frames, and missing observations stay outside
+the acquisition timings and the existing frame budgets.
+
 Budgets make it a gate: a breach prints one line per failure and exits 1.
 A capture whose frame span never fired, or whose ring wrapped, exits 2 and
 says so rather than reporting an empty table as a pass.
@@ -65,7 +72,8 @@ def _sql_string(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def build_query(frame: str, group: str, raf: str = DEFAULT_RAF_SPAN) -> str:
+def build_query(frame: str, group: str, raf: str = DEFAULT_RAF_SPAN,
+                drawable_acquire: bool = False) -> str:
     """One marker row per frame: group index, frame ms, stage self ms,
     whole-surface repaint requests, layout passes, bounded area, and the
     rAF pump time that preceded the frame (pumps nested inside a frame are
@@ -78,13 +86,41 @@ def build_query(frame: str, group: str, raf: str = DEFAULT_RAF_SPAN) -> str:
         f"COALESCE(SUM(CASE WHEN i.category = '{s}' THEN i.self_dur END), 0) AS {s}_ns"
         for s in STAGES)
     stage_out = " || '|' || ".join(f"printf('%.6f', {s}_ns / 1e6)" for s in STAGES)
+    acquire_cte = ""
+    acquire_out = ""
+    if drawable_acquire:
+        acquire_cte = """
+sibling_acquire AS (
+  SELECT id, ts, dur,
+         LAG(name) OVER siblings AS previous_name,
+         LAG(category) OVER siblings AS previous_category,
+         LAG(dur) OVER siblings AS previous_dur,
+         LAG(ts + dur) OVER siblings AS previous_end
+  FROM slice
+  WHERE track_id IN (SELECT track_id FROM frames)
+  WINDOW siblings AS (PARTITION BY track_id, parent_id, depth ORDER BY ts, id)
+), acquire AS (
+  SELECT f.id, s.previous_dur AS acquire_ns
+  FROM frames f JOIN sibling_acquire s ON s.id = f.id
+  WHERE s.previous_name = 'drawable_acquire' AND s.previous_category = 'render'
+    AND s.previous_dur >= 0 AND s.previous_end <= f.ts
+    AND EXISTS (SELECT 1 FROM slice submit
+                WHERE submit.track_id = f.track_id AND submit.name = 'gpu_submit'
+                  AND submit.category = 'gpu' AND submit.dur >= 0
+                  AND submit.depth > f.depth AND submit.ts >= f.ts
+                  AND submit.ts + submit.dur <= f.ts + f.dur)
+),"""
+        acquire_out = (
+            " || '|' || COALESCE((SELECT printf('%.6f', a.acquire_ns / 1e6)"
+            " FROM acquire a WHERE a.id = p.id), 'unavailable')"
+        )
     return f"""
 WITH frames AS (
   SELECT id, ts, dur, track_id, depth,
          LAG(ts + dur) OVER (PARTITION BY track_id ORDER BY ts) AS prev_end
   FROM slice
   WHERE name = {frame_name} AND dur >= 0
-), pumps AS (
+),{acquire_cte} pumps AS (
   SELECT s.track_id, s.ts, s.dur FROM slice s
   WHERE s.name = {raf_name} AND s.dur >= 0
     AND NOT EXISTS (SELECT 1 FROM frames f WHERE f.track_id = s.track_id
@@ -124,7 +160,7 @@ SELECT '{MARKER}|frame|' ||
   COALESCE((SELECT g.idx FROM groups g WHERE p.ts >= g.ts AND p.ts < g.ts + g.dur), -1)
   || '|' || printf('%.6f', p.dur / 1e6) || '|' || {stage_out}
   || '|' || p.repaints || '|' || p.layouts || '|' || p.bounded_area
-  || '|' || printf('%.6f', COALESCE((SELECT r.raf_ns FROM raf r WHERE r.frame_id = p.id), 0) / 1e6)
+  || '|' || printf('%.6f', COALESCE((SELECT r.raf_ns FROM raf r WHERE r.frame_id = p.id), 0) / 1e6){acquire_out}
 FROM per_frame p
 UNION ALL
 SELECT '{MARKER}|stat|' || name || '|' || value FROM stats
@@ -142,6 +178,7 @@ class Frame:
     layouts: int
     bounded_area: float = 0.0
     raf_ms: float = 0.0
+    drawable_acquire_ms: float | None = None
 
 
 def parse(output: str) -> tuple[list[Frame], dict]:
@@ -156,15 +193,17 @@ def parse(output: str) -> tuple[list[Frame], dict]:
             stats[parts[2]] = int(float(parts[3]))
             continue
         values = parts[2:]
-        if len(values) not in (4 + len(STAGES), 5 + len(STAGES), 6 + len(STAGES)):
+        if not 4 + len(STAGES) <= len(values) <= 7 + len(STAGES):
             raise ValueError(f"malformed frame row: {line}")
         area = float(values[4 + len(STAGES)]) if len(values) >= 5 + len(STAGES) else 0.0
-        raf = float(values[5 + len(STAGES)]) if len(values) == 6 + len(STAGES) else 0.0
+        raf = float(values[5 + len(STAGES)]) if len(values) >= 6 + len(STAGES) else 0.0
+        acquire = values[6 + len(STAGES)] if len(values) == 7 + len(STAGES) else "unavailable"
         frames.append(Frame(
             group=int(values[0]), frame_ms=float(values[1]),
             stages={s: float(v) for s, v in zip(STAGES, values[2:2 + len(STAGES)])},
             repaints=int(values[2 + len(STAGES)]), layouts=int(values[3 + len(STAGES)]),
-            bounded_area=area, raf_ms=raf))
+            bounded_area=area, raf_ms=raf,
+            drawable_acquire_ms=None if acquire == "unavailable" else float(acquire)))
     return frames, stats
 
 
@@ -191,11 +230,11 @@ def damage_fraction(f: Frame) -> float:
     return min(1.0, f.bounded_area / SURFACE_AREA[0])
 
 
-def summarize(frames: list[Frame]) -> dict:
+def summarize(frames: list[Frame], drawable_acquire: bool = False) -> dict:
     def pcts(values):
         return {"p50": percentile(values, 50), "p95": percentile(values, 95),
                 "max": max(values) if values else 0.0}
-    return {
+    summary = {
         "frames": len(frames),
         "frame_ms": pcts([f.frame_ms for f in frames]),
         "stages_ms": {s: pcts([f.stages[s] for f in frames]) for s in STAGES},
@@ -209,15 +248,20 @@ def summarize(frames: list[Frame]) -> dict:
         "damage_frac": pcts([damage_fraction(f) for f in frames]),
         "bounded_area_px2": pcts([f.bounded_area for f in frames]),
     }
+    if drawable_acquire:
+        samples = [f.drawable_acquire_ms for f in frames if f.drawable_acquire_ms is not None]
+        summary["drawable_acquire_frames"] = len(samples)
+        summary["drawable_acquire_ms"] = pcts(samples) if samples else None
+    return summary
 
 
-def group_frames(frames: list[Frame], labels: list[str]) -> dict:
+def group_frames(frames: list[Frame], labels: list[str], drawable_acquire: bool = False) -> dict:
     groups: dict = {}
     for f in frames:
         key = labels[f.group] if 0 <= f.group < len(labels) else (
             "all" if f.group < 0 else f"group{f.group}")
         groups.setdefault(key, []).append(f)
-    return {k: summarize(v) for k, v in groups.items()}
+    return {k: summarize(v, drawable_acquire) for k, v in groups.items()}
 
 
 def check(summary: dict, args, baseline: dict | None) -> list[str]:
@@ -257,6 +301,12 @@ def render_table(summary: dict) -> str:
                     + f"  {s['raf_ms']['p95']:>10.3f}"
                     + f"  {s['repaints_per_frame']:>9.2f} {s['layout_frames']:>8}"
                     + f" {100 * s['damage_frac']['p95']:>9.2f}%")
+    for name, s in summary.items():
+        if "drawable_acquire_frames" in s:
+            count = s["drawable_acquire_frames"]
+            ms = s["drawable_acquire_ms"]
+            timing = f"p50 {ms['p50']:.3f}, p95 {ms['p95']:.3f}, max {ms['max']:.3f} ms" if ms else "unavailable"
+            rows.append(f"{name}: drawable acquire {count}/{s['frames']} frames, {timing}")
     return "\n".join(rows)
 
 
@@ -292,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--frame", default="frame", help="frame span name")
     parser.add_argument("--raf", default=DEFAULT_RAF_SPAN,
                         help="rAF pump span charged to the frame it precedes")
+    parser.add_argument("--drawable-acquire", action="store_true",
+                        help="report drawable acquisition for macOS Vellum plug-in editor frames")
     parser.add_argument("--group", default="", help="enclosing span that splits scenarios")
     parser.add_argument("--labels", default="", help="comma-separated names for the groups")
     parser.add_argument("--baseline", default="", help="group the p95 budget is relative to")
@@ -305,6 +357,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--processor", default="")
     args = parser.parse_args(argv)
 
+    if args.drawable_acquire and args.frame != "plugin_editor_frame":
+        parser.error("--drawable-acquire requires --frame plugin_editor_frame")
     if not args.trace.is_file():
         parser.error(f"trace does not exist: {args.trace}")
     SURFACE_AREA[0] = 0.0
@@ -318,7 +372,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         frames, stats = parse(run_processor(processor, args.trace,
-                                            build_query(args.frame, args.group, args.raf)))
+                                            build_query(args.frame, args.group, args.raf,
+                                                        args.drawable_acquire)))
     except (OSError, RuntimeError, ValueError) as error:
         print(f"trace frame cost error: {error}", file=sys.stderr)
         return 2
@@ -331,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
               "build was not traced -- not a pass", file=sys.stderr)
         return 2
     labels = [l for l in args.labels.split(",") if l] if args.labels else []
-    summary = group_frames(frames, labels)
+    summary = group_frames(frames, labels, args.drawable_acquire)
     baseline = summary.get(args.baseline) if args.baseline else None
     if args.baseline and baseline is None:
         print(f"baseline group '{args.baseline}' is not in the capture", file=sys.stderr)

@@ -143,17 +143,85 @@ class WorkflowBuildDirTests(unittest.TestCase):
             'cmake -S . -B "$PULP_BUILD_DIR" "${gen[@]}" ${cmake_extra[@]+"${cmake_extra[@]}"} "${cmake_args[@]}"',
             text,
         )
-        # The one addition is keyed on the runner, not the event: the arm64
-        # macOS gate compiles the GPU-audio proof targets on every event alike.
-        # Control: the assembly line above is present, so this count is the
-        # absence of per-event divergence and not a missed search.
-        runner_gated = (
-            'if [ "${RUNNER_OS}" = "macOS" ] && [ "${RUNNER_ARCH}" = "ARM64" ]; then\n'
-            "            cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)\n"
-            "          fi"
+        # The one addition is keyed on the runner, not the event: a runner
+        # whose platform is in ui_from_vellum_platforms builds in the Vellum UI
+        # mode on every event alike. Control: the assembly line above is
+        # present, so this count is the absence of per-event divergence and
+        # not a missed search.
+        self.assertIn(
+            'tools/scripts/release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"',
+            text,
         )
+        runner_gated = '          if [ "$ui_mode" = ON ]; then\n'
+        self.assertIn('            export PULP_VELLUM=pinned\n', text)
+        self.assertIn('            unset Vellum_DIR\n', text)
+        # The shared staged SDK is reused (the resolver re-hashes it against
+        # pulp.lock), so the gate deletes no SDK root and stages none afresh.
+        self.assertNotIn('pulp-vellum-root', text)
         self.assertIn(runner_gated, text)
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=ON)", text)
         self.assertEqual(text.count("cmake_args+="), 1)
+
+    def _gate_snippet(self) -> str:
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        step = text.index("- name: Verify GPU-audio proof targets are configured and never run")
+        start = text.index('          cache="$PULP_BUILD_DIR/CMakeCache.txt"\n', step)
+        end = text.index('          eval "$(python3 tools/ci/ctest_gate_args.py', start)
+        return "\n".join(line[10:] for line in text[start:end].splitlines())
+
+    def _run_gate(self, cache_lines, labelled=""):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "CMakeCache.txt").write_text("\n".join(cache_lines) + "\n", encoding="utf-8")
+            script = "set -euo pipefail\n" + self._gate_snippet()
+            return subprocess.run(["bash", "-c", script], env={"PULP_BUILD_DIR": d, "labelled": labelled, "PATH": "/usr/bin:/bin"},
+                                  capture_output=True, text=True, encoding="utf-8")
+
+    GOOD = ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON", "PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF",
+            "_PULP_VELLUM_RESOLVED_DIR:INTERNAL=/sdk/v0.2.5/lib/cmake/Vellum",
+            "Vellum_DIR:PATH=/sdk/v0.2.5/lib/cmake/Vellum"]
+
+    def test_vellum_gate_runs_on_fixture_caches(self) -> None:
+        # Control: the expected cache passes.
+        self.assertEqual(self._run_gate(self.GOOD).returncode, 0, self._run_gate(self.GOOD).stdout)
+        pinned = self._run_gate(self.GOOD + ["PULP_VELLUM:STRING=pinned"])
+        self.assertEqual(pinned.returncode, 0, pinned.stdout)  # control: an explicit pinned cache
+        cases = {
+            "mode off": [l.replace("TREE:BOOL=ON", "TREE:BOOL=OFF") for l in self.GOOD],
+            "mode missing": [l for l in self.GOOD if not l.startswith("PULP_UI_FROM")],
+            "conflicting mode": self.GOOD + ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF"],
+            "duplicate mode": self.GOOD + ["PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON"],
+            "proof on": [l.replace("PROOF:BOOL=OFF", "PROOF:BOOL=ON") for l in self.GOOD],
+            "runner-local SDK": [l if not l.startswith("Vellum_DIR") else "Vellum_DIR:PATH=/runner/vellum/lib/cmake/Vellum" for l in self.GOOD],
+            "unresolved SDK": [l for l in self.GOOD if not l.startswith("_PULP_VELLUM_RESOLVED_DIR")],
+            "cached latest selection": self.GOOD + ["PULP_VELLUM:STRING=latest"],
+            "cached tag selection": self.GOOD + ["PULP_VELLUM:STRING=v0.2.4"],
+        }
+        for name, lines in cases.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(self._run_gate(lines).returncode, 0, name)
+        with self.subTest(case="nonempty roster"):
+            self.assertNotEqual(self._run_gate(self.GOOD, labelled="pulp-gpu-proof-x").returncode, 0)
+
+    def test_vellum_gate_requires_unambiguous_mode_records(self) -> None:
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        for record in (
+            "grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON$'",
+            "grep -c '^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF$'",
+            "grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=ON$'",
+            "grep -c '^PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF:BOOL=OFF$'",
+        ):
+            self.assertIn(record, text)
+        self.assertIn('ui_on" -ne 1', text)
+        self.assertIn('ui_off" -ne 0', text)
+        self.assertIn('proof_on" -ne 0', text)
+        self.assertIn('proof_off" -ne 1', text)
+
+    def test_vellum_gate_refuses_nonempty_roster(self) -> None:
+        text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+        roster = text[text.index('if ! diff -u /dev/null'):text.index('eval "$(python3 tools/ci/ctest_gate_args.py', text.index('if ! diff -u /dev/null'))]
+        self.assertIn('diff -u /dev/null', roster)
+        self.assertIn('labelled', roster)
 
     def test_build_workflow_fetches_event_pinned_capability_base(self) -> None:
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")
@@ -231,8 +299,11 @@ class WorkflowBuildDirTests(unittest.TestCase):
     def test_installed_control_consumer_requests_cxx20(self) -> None:
         text = CONTROL_SDK_CONSUMER.read_text(encoding="utf-8")
 
-        self.assertIn("std::jthread", text)
-        self.assertIn("std::stop_token", text)
+        # Apple libc++ withholds std::jthread and std::stop_token, so the
+        # consumer proves its language mode with the standard-version check.
+        self.assertNotIn("std::jthread", text)
+        self.assertNotIn("std::stop_token", text)
+        self.assertIn("static_assert(__cplusplus >= 202002L", text)
         self.assertIn("set(CMAKE_CXX_STANDARD 20)", text)
         self.assertIn("CXX_STANDARD 20", text)
         self.assertIn("CXX_STANDARD_REQUIRED ON", text)
@@ -427,6 +498,8 @@ class WorkflowBuildDirTests(unittest.TestCase):
         # A red gate job does not wait on the exoneration shadow's API reads:
         # the required job defers it to the advisory job below.
         self.assertIn("--exoneration deferred", run)
+        # Nor on the receipts instrument's history reads (~35 s a job).
+        self.assertIn("--receipts-lookup deferred", run)
         for name in ("Build", "Test (non-Windows)"):
             body = str(workflow_named_step(BUILD_WORKFLOW, "build", name)["run"])
             for token in ("merge_group_shadows", "merge-group-shadows", "binary_identity",
@@ -475,6 +548,48 @@ class WorkflowBuildDirTests(unittest.TestCase):
                 continue
             for step in other.get("steps", []):
                 self.assertNotIn("flake_exoneration_shadow.py", str(step.get("run", "")), name)
+
+    def test_receipts_lookup_runs_in_an_advisory_job_after_build(self) -> None:
+        """The per-test receipts lookup runs off the required `macos` job: the
+        macOS leg uploads its measurement as its own artifact, and an advisory
+        hosted job that needs `build` judges it. No job that can produce a
+        required context waits on either advisory shadow job, and no step of
+        the gate job reads the receipt history."""
+        try:
+            import yaml
+        except ImportError:  # pragma: no cover - workflow-lint installs PyYAML
+            raise unittest.SkipTest("PyYAML not installed")
+        jobs = yaml.safe_load(BUILD_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        job = jobs["test-receipts-shadow"]
+        self.assertEqual(job["name"], "test-receipts-shadow (advisory)")
+        self.assertEqual(job["needs"], ["build"])
+        self.assertTrue(job.get("continue-on-error"))
+        self.assertLessEqual(int(job["timeout-minutes"]), 15)
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        cond = " ".join(str(job["if"]).split())
+        for needle in ("!cancelled()", "github.event_name == 'merge_group'"):
+            self.assertIn(needle, cond)
+        steps = job["steps"]
+        sparse = str(steps[0]["with"]["sparse-checkout"]).split()
+        for path in ("tools/ci", "tools/scripts"):
+            self.assertIn(path, sparse)
+        download = next(s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact"))
+        self.assertEqual(download["with"]["name"], "test-receipts-eval-macos")
+        lookup = next(s for s in steps if s.get("name") == "Per-test receipts lookup (shadow)")
+        self.assertTrue(lookup.get("continue-on-error"))
+        self.assertIn("test_receipts_shadow.py evaluate", str(lookup["run"]))
+        upload = workflow_named_step(BUILD_WORKFLOW, "build", "Upload per-test receipt measurement (shadow)")
+        self.assertTrue(upload.get("continue-on-error"))
+        self.assertEqual(upload["with"]["name"], download["with"]["name"])
+        self.assertEqual(upload["with"]["path"],
+                         "${{ runner.temp }}/merge-group-shadows/test-receipts-eval.json")
+        for step in jobs["build"]["steps"]:
+            self.assertNotIn("test_receipts_shadow.py evaluate", str(step.get("run", "")), step.get("name"))
+        advisory = {"flake-exoneration-shadow", "test-receipts-shadow"}
+        for name, other in jobs.items():
+            needs = other.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            self.assertFalse(advisory & set(needs), f"{name} waits on an advisory shadow job")
 
     def test_flake_exoneration_gate_is_scoped_to_merge_group_macos(self) -> None:
         """Only a failed merge-group run of the required macos leg may consult
@@ -597,11 +712,8 @@ class WorkflowBuildDirTests(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertIn(suite, regex_line)
 
-        pull_request_paths = text.split("  pull_request:", 1)[1].split(
-            "  schedule:", 1
-        )[0]
-        self.assertIn("- 'core/**'", pull_request_paths)
-        self.assertNotIn("- 'inspect/**'", pull_request_paths)
+        self.assertNotIn("  pull_request:", text)
+        self.assertIn("  schedule:", text)
 
     def test_fuzz_workflow_builds_and_runs_control_protocol_targets(self) -> None:
         text = TIMELINE_FUZZ_WORKFLOW.read_text(encoding="utf-8")

@@ -43,7 +43,9 @@ default pin for a milestone update.
 
 Keep these values distinct in notes and manifests:
 
-- `skia`: exact commit at `refs/heads/chrome/mNNN` used by skia-builder.
+- `built_skia`: exact Skia commit used by skia-builder, from the published
+  `skia-release-lock.json`.
+- `skia`: Chromium's raw Skia pin from the milestone branch DEPS.
 - `built_dawn`: Dawn from that Skia commit's own `DEPS`; this is the Dawn actually
   compiled into the Skia/Dawn artifacts.
 - `v8`: V8 from Chromium `refs/branch-heads/<branch>` DEPS for milestone NNN, after
@@ -52,13 +54,20 @@ Keep these values distinct in notes and manifests:
 - `dawn`: Chromium's Dawn pin. It can differ from `built_dawn`; record the mismatch.
   Do not claim all three are one identical Chromium DEPS tuple when it differs.
 
-`v8-builder/tools/milestone_pin.py` resolves and enforces this contract. For example:
+Set `milestone` to the target Chromium milestone. For a prepublication check,
+`v8-builder/tools/milestone_pin.py` can resolve the current Skia branch and
+Chromium DEPS:
 
 ```bash
-python3 ../v8-builder/tools/milestone_pin.py 157 \
-  --skia-release-tag chrome/m157 > /tmp/m157-render-lock.json
-python3 -m json.tool /tmp/m157-render-lock.json
+skia_tag="chrome/m${milestone:?set target Chromium milestone}"
+python3 ../v8-builder/tools/milestone_pin.py "$milestone" --skia-release-tag "$skia_tag"
 ```
+
+After publication, read `built_skia` and `built_dawn` from `skia-release-lock.json`
+for the selected provider. Pass both to the resolver with `--built-skia` and
+`--built-dawn`. Use the release's locked commits for pinning because branch heads move.
+The resolver accepts the canonical `chrome/mNNN` identity. Keep any
+`chrome/mNNN-attested.N` tag in the archive URLs and record its exact digests.
 
 The result must have the requested `milestone`, `skia_release_tag`, exact Chromium
 `skia`/`v8`/`dawn` SHAs, and exact `built_skia`/`built_dawn` provider SHAs. False
@@ -80,8 +89,8 @@ For a historical Skia release or recovery, manually start the same idempotent la
 ```bash
 ghapp workflow run matched-milestone.yml \
   --repo danielraffel/v8-builder \
-  -f milestone=157 \
-  -f skia_release_tag=chrome/m157
+  -f milestone="$milestone" \
+  -f skia_release_tag="$skia_tag"
 ```
 
 Do not update Pulp's V8 pin until that matched release is published and every requested
@@ -94,11 +103,15 @@ Present the Skia/Dawn and V8 release URLs together as the milestone collection, 
 download only the assets the user needs:
 
 ```bash
-ghapp release view chrome/m157 --repo danielraffel/skia-builder --json url
+ghapp release view "$skia_tag" --repo danielraffel/skia-builder --json url
 ghapp release list --repo danielraffel/v8-builder --limit 100 --json tagName \
-  --jq '.[] | select(.tagName | startswith("v8-m157-")) |
-    "https://github.com/danielraffel/v8-builder/releases/tag/\(.tagName)"'
+  --jq ".[] | .tagName | select(startswith(\"v8-m${milestone}-\")) |
+    \"https://github.com/danielraffel/v8-builder/releases/tag/\(.)\""
 ```
+
+Treat these V8 tags as candidates. Check each candidate's `release-metadata.json`
+against the exact Chromium V8 revision and published Skia and Dawn commits.
+Several releases can share a milestone prefix, and their order cannot establish a match.
 
 The collection is a provenance and compatibility convenience, not one combined archive:
 Skia/Dawn, V8, or both may be consumed independently.
@@ -185,6 +198,9 @@ retain those fields in the PR/landing evidence.
 
    Then grep `core`, `test`, `tools`, `examples` and `apple` for each hit. Test
    files count: CI compiles them on every lane.
+
+   Check type changes as well as removed names. Skia widened `SkImage::uniqueID()`
+   to 64 bits, so the Graphite image cache must preserve the full ID in its key.
 2. Inspect the published Skia release with `ghapp release view chrome/mNNN --repo
    danielraffel/skia-builder --json assets,publishedAt`. Update every platform URL and
    SHA-256 in `tools/deps/manifest.json`; do not omit Windows, Linux ARM64, Apple device
@@ -642,6 +658,16 @@ A consumer that locks a renderer milestone can also refuse a closure exported
 against a different Skia archive, so the Pulp side must be on the new milestone
 before a downstream re-export.
 
+When aligning an attested re-cut within the same milestone, compare each
+platform's release URL and archive digest with Vellum's renderer lock.
+The Linux x64 asset's release tag also feeds the visual-harness Dockerfile.
+Android closure exports use the manifest's prebuilt selectors for both ABIs.
+For x64, the fetcher accepts `android-x86_64` and reads the identically named
+`release_assets` key. With `android-x64`, the plain fetch warns and exits 0
+without fetching. Keyed-cache mode returns an error. Normal Android builds
+can use the source builder.
+The fetcher keeps each selector's archive layout in one table (`_PLATFORM_LAYOUT`), and `test_fetch_skia_for_release.py` pins both Android layouts and manifest keys. A new selector needs a row in the layout table and in `MATRIX_TO_MANIFEST`, or the fetch exits on an unknown selector.
+
 The Skia and V8 fetchers download through the shared `tools/scripts/download_retry.py`
 policy (6 attempts, 5-60s jittered backoff, 5xx/timeouts only; 4xx and sha256
 mismatches fail at once). A test that copies `fetch_skia_for_release.py` into a
@@ -656,7 +682,7 @@ it and fails closed on a malformed field or a digest mismatch, and
 the release moves, do not hand-edit: run
 
 ```bash
-python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]   # or --latest
+python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 ```
 
 It reads the release read-only (`--ghread` routes the API calls through the
@@ -665,10 +691,10 @@ downloads the SDK and gpu-runtime archives into a temporary directory and hashes
 them (never extracting), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
 `SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. This is a same-origin integrity check (the archives match the
-checksums published in the same release), not proof of authenticity: it does not
-check the release's immutable flag, per-asset API digests or attestation, so the
-reviewer of the bump PR is the second check. Only after every check passes does it
+neither has it, or both disagree, it refuses. The release must be immutable and
+GitHub's per-asset SHA-256 digests must agree with the published checksums. The
+reviewer still verifies release authorship. Drop `--dry-run` after the preview
+passes to write the coordinated pin. Only after every check passes does it
 write `pulp.lock` and the mirrors the strict audit requires to agree with it (the
 `vellum-gpu-runtime` and `vellum-sdk` entries and the Skia
 `vellum_renderer_drift_check.commit` in `tools/deps/manifest.json`,
@@ -691,6 +717,10 @@ census after a bump.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+The PR-head selector uses the same scan scope and also treats `pulp.lock` as
+an input. When a pin reader moves, check that the version gate still reaches
+the new path through that predicate so the first run can catch the change
+before the merge queue.
 The audit's agreement files (`tools/deps/manifest.json`, `DEPENDENCIES.md`,
 `NOTICE.md`) and history (CHANGELOG, reports) are outside its scope. So a bump
 edits the lock and those agreement files, nothing else.
@@ -790,3 +820,27 @@ lacks the field. Rules that keep the anchor honest:
 - **Install provenance checks the anchor first.** It checks the anchor before it opens
   any manifest path, and every path must stay inside the installed tree: relative, no
   `.` or `..` segments, and no parent directory that resolves outside the tree.
+
+## Commit IDs are 40 or 64 hex
+
+`pulp_lock_update.py`, `validate_hosts.py`, `validate_render_update.py`, `build-skia.sh` and `verify_skia_m153_capabilities.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a pin.
+
+## The release dispatch guard is covered by a behavioural test
+
+`test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.
+
+## A matched V8 fetch in CI needs a GitHub token before any request
+
+`fetch_v8_for_release.py` exits before any network request for a
+`chromium-milestone` pair when `GITHUB_ACTIONS` is set and neither `GH_TOKEN`
+nor `GITHUB_TOKEN` is, so a release job fails early instead of hitting a 403
+late. Outside CI it prints a one-line warning and fetches anonymously within
+GitHub's rate limit, so local and external-cloner use is unchanged.
+
+## The release-path darwin leg runs nightly, not per PR
+
+`release-path-pr-gate.yml` builds darwin-arm64 only on its daily schedule and on `workflow_dispatch`; a PR or merge-queue batch builds linux-x64 alone. After a Skia, Dawn or V8 pin change, dispatch the workflow to prove the darwin leg before the tag, rather than expecting the PR run to cover it.
+
+## iOS archives come from the attested release
+
+The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.

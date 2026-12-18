@@ -378,7 +378,7 @@ OverlayEscapeResult route_escape_to_active_overlay(View& root,
     return OverlayEscapeResult::none;
 }
 
-bool root_overlay_owns_keyboard(View& root) {
+View* keyboard_owning_overlay(View& root) {
     // Slot reads first, modal walk last: the two slot reads are O(1) and the
     // walk is O(tree) with a dynamic_cast per node. This runs at press and
     // focus-sync frequency rather than Escape frequency, which is the same
@@ -393,9 +393,27 @@ bool root_overlay_owns_keyboard(View& root) {
     // through the editor instead of reaching the DAW directly.
     if (overlay != nullptr && overlay->overlay_consumes_outside_click() &&
         overlay_shown_in(overlay, root))
-        return true;
-    if (ComboBox::active_popup_in(root)) return true;
-    return topmost_modal(&root) != nullptr;
+        return overlay;
+    if (auto* popup = ComboBox::active_popup_in(root))
+        return popup;
+    return topmost_modal(&root);
+}
+
+bool root_overlay_owns_keyboard(View& root) {
+    return keyboard_owning_overlay(root) != nullptr;
+}
+
+View* keyboard_claimed_overlay(View& root) {
+    auto* state = root.existing_interaction();
+    return state != nullptr ? state->active_overlay : nullptr;
+}
+
+View* keyboard_dialog_overlay(View& root) {
+    auto* overlay = keyboard_claimed_overlay(root);
+    if (overlay == nullptr || overlay->access_role() != View::AccessRole::dialog ||
+        !overlay_shown_in(overlay, root))
+        return nullptr;
+    return overlay;
 }
 
 }  // namespace pulp::view

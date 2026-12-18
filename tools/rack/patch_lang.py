@@ -152,6 +152,14 @@ def _port_index(names: list, want: str) -> int:
     problem — it is a patch wired to the wrong channel.
     """
     want = want.strip()
+    # Some modules declare the channel number as part of the port name, for
+    # example ``Channel 1 #1``. Prefer that literal declaration before
+    # interpreting a trailing ``#N`` as the occurrence selector used for
+    # repeated names such as ``TRIG#2``.
+    low_want = want.lower()
+    for i, name in enumerate(names):
+        if name.strip().lower() == low_want:
+            return i
     occurrence = 1
     if "#" in want:
         want, _, suffix = want.rpartition("#")
@@ -244,15 +252,18 @@ def parse(text: str, inv: dict) -> dict:
         # Strip comments OUTSIDE quotes: a port called `To "device output 1"`
         # contains no #, but one day something will, and a comment stripper
         # that does not know about quotes is a silent corruption waiting.
-        line, in_q, esc = [], False, False
+        line, quote, esc = [], None, False
         for ch in raw:
             if esc:
                 esc = False
             elif ch == "\\":
                 esc = True
-            elif ch == '"':
-                in_q = not in_q
-            elif ch == "#" and not in_q and not (line and
+            elif quote:
+                if ch == quote:
+                    quote = None
+            elif ch in "\"'":
+                quote = ch
+            elif ch == "#" and quote is None and not (line and
                     (line[-1].isalnum() or line[-1] in "_-/\"")):
                 # A `#` right after a port name is an occurrence suffix
                 # (TRIG#2), not a comment. Only a `#` that starts a word is.

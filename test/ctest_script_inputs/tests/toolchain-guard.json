@@ -1,0 +1,10 @@
+{
+ "name": "toolchain-guard",
+ "record": {
+  "entry": "tools/scripts/toolchain_guard.py",
+  "inputs": [
+   "tools/scripts/toolchain_guard.py"
+  ],
+  "kind": "python"
+ }
+}

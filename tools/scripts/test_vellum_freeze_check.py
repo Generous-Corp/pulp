@@ -186,6 +186,24 @@ def vellum_trust_responses(
 
 
 class FreezeUnitTests(unittest.TestCase):
+    def test_commit_ids_accept_only_full_sha1_or_sha256_lengths(self):
+        self.assertTrue(freeze.SHA_RE.fullmatch("a" * 40))
+        self.assertTrue(freeze.SHA_RE.fullmatch("a" * 64))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertIsNone(freeze.SHA_RE.fullmatch("a" * length))
+
+    def test_sha256_prefix_is_rejected_by_exact_authority_resolution(self):
+        full_head = "a" * 64
+        event = {"kind": "authority-transition", "vellum_authority_commit": full_head[:40]}
+        with mock.patch.object(freeze, "_github_json", return_value={"sha": full_head}):
+            with self.assertRaisesRegex(freeze.FreezeError, "did not resolve exactly"):
+                freeze.verify_authority_counterpart(
+                    repo=pathlib.Path("."), base="b" * 40, head="c" * 40,
+                    manifest={}, events=[("event.json", event)],
+                    transferred={"design-ir"}, head_map={}, token="token", app_jwt="jwt",
+                )
+
     def _http_error(self, code):
         import io
 

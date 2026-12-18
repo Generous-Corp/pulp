@@ -1175,7 +1175,7 @@ def _final_output_schema(run_nonce: str, symptom: str) -> dict[str, Any]:
 
 
 def _require_revision(value: str, label: str) -> str:
-    if re.fullmatch(r"[0-9a-f]{40}", value) is None:
+    if re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", value) is None:
         raise JourneyError(f"{label} must be an exact lowercase 40-hex revision")
     return value
 
@@ -2096,7 +2096,7 @@ def _require_case_identity(case: dict[str, Any], case_path: pathlib.Path) -> Non
         )
         if (
             not isinstance(identity["head_ref"], str) or not identity["head_ref"]
-            or re.fullmatch(r"[0-9a-f]{40}", str(identity["origin_main"])) is None
+            or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", str(identity["origin_main"])) is None
             or not isinstance(signature["status"], str) or len(signature["status"]) != 1
             or not isinstance(signature["signer"], str)
             or not isinstance(signature["fingerprint"], str)
@@ -2120,7 +2120,7 @@ def _require_case_identity(case: dict[str, Any], case_path: pathlib.Path) -> Non
     )
     if (
         not isinstance(document["path"], str) or not document["path"]
-        or re.fullmatch(r"[0-9a-f]{40}", str(document["git_blob"])) is None
+        or re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", str(document["git_blob"])) is None
         or type(document["bytes"]) is not int or document["bytes"] < 1
     ):
         raise JourneyError("canonical plan document identity is malformed")

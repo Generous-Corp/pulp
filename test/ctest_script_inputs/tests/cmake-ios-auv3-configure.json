@@ -3,7 +3,10 @@
  "record": {
   "entry": "test/cmake/test_ios_auv3_configure.sh",
   "inputs": [
-   "test/cmake/test_ios_auv3_configure.sh"
+   "core/platform/include/pulp/platform/alert.hpp",
+   "test/cmake/test_ios_auv3_configure.sh",
+   "tools/scripts/vellum_closure.py",
+   "tools/scripts/vellum_d3_units.json"
   ],
   "kind": "shell"
  }

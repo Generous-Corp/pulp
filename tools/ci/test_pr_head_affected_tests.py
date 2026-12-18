@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -757,6 +758,54 @@ class ChangedLinesTests(unittest.TestCase):
 
 
 class DirectEdgeTests(unittest.TestCase):
+    VELLUM_INPUTS = {
+        "vellum-suite-lane-selftest": (
+            "test/vellum-suite-lane/manifest.json",
+            "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
+        ),
+        "vellum-version-gate": (
+            "pulp.lock",
+            "tools/cli/cmake/PulpCliVellumPin.cmake",
+            "setup.sh",
+            "README.md",
+            "tools/templates/effect/CMakeLists.txt.template",
+            "docs/guides/local-ci.md",
+            ".agents/skills/ci/SKILL.md",
+        ),
+    }
+
+    def assert_vellum_input_selected(self, path: str, expected: str, build: Path,
+                                     root: Path) -> None:
+        plan = step.select(build, [path], {expected: {"tools", "selftest"}}, root=root)
+        self.assertIn(expected, plan["tests"])
+        self.assertIn(expected, plan["merge_only"])
+
+    def test_vellum_inputs_run_their_checks_on_the_pr_head(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, paths in self.VELLUM_INPUTS.items():
+                for path in paths:
+                    with self.subTest(path=path, test=name):
+                        self.assert_vellum_input_selected(path, name, Path(tmp), REPO)
+
+    def test_vellum_input_rule_removal_breaks_the_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, paths in self.VELLUM_INPUTS.items():
+                path = paths[0]
+                with self.subTest(path=path, test=name):
+                    self.assert_vellum_input_selected(path, name, root, root)
+                    with mock.patch.dict(step.SCRIPT_INPUT_RULES, clear=True):
+                        with self.assertRaises(AssertionError):
+                            self.assert_vellum_input_selected(path, name, root, root)
+
+    def test_vellum_version_scan_exclusions_do_not_select_the_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in ("docs/reports/vellum.md", "external/vendor/Vellum.cmake",
+                         "test/vellum-suite-lane/manifest.json"):
+                with self.subTest(path=path):
+                    plan = step.select(Path(tmp), [path], {"vellum-version-gate": set()}, root=REPO)
+                    self.assertEqual(plan["tests"], [])
+
     def test_declared_script_inputs_match_files_and_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -951,7 +1000,8 @@ class DirectEdgeTests(unittest.TestCase):
     def test_an_unowned_file_is_set_aside_and_the_rest_projected(self) -> None:
         calls: list[list[str]] = []
 
-        def project_affected(model, changed, *rest):
+        def project_affected(model, changed, *rest, hosted):
+            self.assertTrue(hosted)
             calls.append(list(changed))
             if "core/new.cpp" in changed:
                 return selection("all", [], "source not owned by any configured target: core/new.cpp")
@@ -1397,6 +1447,194 @@ class ExitCodeTests(unittest.TestCase):
         run.assert_called_once()
 
 
+class UnbuiltPrerequisiteTests(unittest.TestCase):
+    """A declared, missing build artifact is NOT CHECKED locally; a real failure still fails."""
+
+    def _tree(self, tmp: str) -> Path:
+        root = Path(tmp).resolve()
+        (root / "build").mkdir()
+        (root / "junit").mkdir()
+        return root
+
+    def _declared(self, root: Path, *names: str) -> frozenset[str]:
+        return frozenset(str(root / "build" / name) for name in names)
+
+    # The classifier on its own.
+
+    def test_a_declared_missing_artifact_named_on_a_missing_line_is_unbuilt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            declared = self._declared(root, "_deps/mbedtls-build/libeverest.a")
+            found = step.unbuilt_prerequisite(
+                f'file INSTALL cannot find "{root}/build/_deps/mbedtls-build/libeverest.a": No such file.',
+                declared)
+            self.assertEqual(found, f"{root}/build/_deps/mbedtls-build/libeverest.a")
+
+    def test_control_a_path_the_build_does_not_declare_stays_a_failure(self) -> None:
+        # An install script that looks for the wrong library filename meets the
+        # missing-file phrase and an absent path under the build tree.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            declared = self._declared(root, "lib/libreal.a")
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f'file INSTALL cannot find "{root}/build/lib/libwrong.a": No such file.', declared))
+
+    def test_control_a_declared_artifact_that_exists_stays_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            (root / "build" / "lib").mkdir()
+            (root / "build" / "lib" / "libreal.a").write_text("", encoding="utf-8")
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"cannot find {root}/build/lib/libreal.a",
+                self._declared(root, "lib/libreal.a")))
+
+    def test_the_whole_path_is_matched_not_a_prefix_cut_at_a_space_or_comma(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            declared = self._declared(root, "out dir/lib a,b.a")
+            self.assertEqual(step.unbuilt_prerequisite(
+                f'cannot find "{root}/build/out dir/lib a,b.a"', declared),
+                f"{root}/build/out dir/lib a,b.a")
+            # A declared name that is only the front of a longer, undeclared one.
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"cannot find {root}/build/out dir/lib a,b.a.orig", declared))
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"cannot find {root}/build/out dir/lib a", self._declared(root, "out dir/lib a,b.a")))
+
+    def test_a_declared_path_without_a_missing_phrase_is_not_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self.assertIsNone(step.unbuilt_prerequisite(
+                f"assertion failed for {root}/build/lib/libreal.a",
+                self._declared(root, "lib/libreal.a")))
+
+    # The real CTest report layout, through run_budgeted.
+
+    def _ctest_tree(self, root: Path, commands: dict[str, str]) -> Path:
+        source = root / "src"
+        source.mkdir()
+        lines = ["cmake_minimum_required(VERSION 3.20)", "project(P NONE)", "enable_testing()"]
+        for name, path in commands.items():
+            lines.append(f"add_test(NAME {name} COMMAND ${{CMAKE_COMMAND}} -E cat {path})")
+        (source / "CMakeLists.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        build = root / "ctest-build"
+        subprocess.run(["cmake", "-S", str(source), "-B", str(build)], check=True,
+                       capture_output=True)
+        return build
+
+    def test_a_real_ctest_report_is_classified_from_its_system_out(self) -> None:
+        if shutil.which("ctest") is None or shutil.which("cmake") is None:
+            self.skipTest("needs cmake and ctest")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            built = root / "ctest-build"
+            declared_missing = built / "lib" / "libdeclared.a"
+            wrong = built / "lib" / "libwrong.a"
+            build = self._ctest_tree(root, {"needs-artifact": str(declared_missing),
+                                            "wrong-name": str(wrong)})
+            results = step.run_budgeted(build, ["needs-artifact", "wrong-name"], 60, 1, "",
+                                        root / "junit", 8,
+                                        declared_artifacts=frozenset({str(declared_missing)}))
+            self.assertEqual(results["unbuilt"], {"needs-artifact": str(declared_missing)})
+            self.assertEqual(results["failed"], ["wrong-name"])
+
+    def test_a_leftover_batch_report_never_reclassifies_a_current_failure(self) -> None:
+        if shutil.which("ctest") is None or shutil.which("cmake") is None:
+            self.skipTest("needs cmake and ctest")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            built = root / "ctest-build"
+            missing = built / "lib" / "libdeclared.a"
+            # Earlier run: "t" sat in batch 1 and reported the declared artifact missing.
+            (root / "junit" / "batch-1.xml").write_text(
+                '<testsuite><testcase name="t"><failure message="Failed"/>'
+                f"<system-out>cannot find {missing}</system-out></testcase></testsuite>",
+                encoding="utf-8")
+            # Now "t" runs first and fails for a different reason.
+            build = self._ctest_tree(root, {"t": str(built / "lib" / "other.a")})
+            results = step.run_budgeted(build, ["t"], 60, 1, "", root / "junit", 8,
+                                        declared_artifacts=frozenset({str(missing)}))
+            self.assertEqual(results["failed"], ["t"])
+            self.assertEqual(results["unbuilt"], {})
+
+    def test_a_report_left_in_a_reused_directory_is_not_this_batchs_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            stale = root / "junit" / "batch-0.xml"
+            stale.write_text('<testsuite><testcase name="t"><failure message="Failed"/>'
+                             "</testcase></testsuite>", encoding="utf-8")
+            with mock.patch.object(step.subprocess, "run"):  # ctest writes nothing
+                results = step.run_budgeted(root / "build", ["t"], 60, 1, "", root / "junit", 8)
+            self.assertEqual(results["failed"], [])
+            self.assertEqual(results["excluded_or_absent"], ["t"])
+
+    # main()
+
+    def _main(self, tmp: Path, results: dict, *, flag: bool = True,
+              required: list[str] | None = None) -> int:
+        tests = results["failed"] + list(results.get("unbuilt", {}))
+        plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                "tests": tests, "merge_only": [], "required_input_tests": required or []}
+        results = {"passed": [], "skipped": [], "notrun": [], "excluded_or_absent": [],
+                   "seconds": 1.0, **results}
+        out = io.StringIO()
+        argv = ["--build-dir", str(tmp / "build"), "--junit-dir", str(tmp / "junit")]
+        with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
+                mock.patch.object(step, "inventory_tests", return_value={t: {} for t in tests}), \
+                mock.patch.object(step, "select", return_value=plan), \
+                mock.patch.object(step, "run_budgeted", return_value=results) as run, \
+                mock.patch.object(step, "declared_build_artifacts", return_value=frozenset({"/x"})), \
+                mock.patch.object(step, "label_base_failures", return_value={}), \
+                contextlib.redirect_stdout(out):
+            code = step.main(argv + (["--unbuilt-not-checked"] if flag else []))
+        self.output = out.getvalue()
+        self.run_args = run.call_args
+        return code
+
+    def test_an_unbuilt_test_alone_exits_not_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self.assertEqual(self._main(root, {"failed": [], "unbuilt": {"a": "/b/lib/x.a"}}),
+                             step.NOT_CHECKED)
+            self.assertIn("NOT CHECKED (unbuilt prerequisite): a needs /b/lib/x.a", self.output)
+            self.assertIn('"unbuilt_not_checked": 1', self.output)
+            self.assertNotIn("CTEST_FAILURE", self.output)
+
+    def test_a_real_failure_beside_an_unbuilt_one_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self.assertEqual(self._main(root, {"failed": ["b"], "unbuilt": {"a": "/b/lib/x.a"}}), 1)
+            self.assertIn("NOT CHECKED (unbuilt prerequisite): a needs", self.output)
+            self.assertIn("CTEST_FAILURE", self.output)
+
+    def test_an_unbuilt_required_check_is_not_checked_and_not_also_unexecuted(self) -> None:
+        # The diagnostics and the exit code agree: no "did not execute" error
+        # beside NOT CHECKED, and 77 rather than 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            code = self._main(root, {"failed": [], "unbuilt": {"req": "/b/lib/x.a"}},
+                              required=["req"])
+            self.assertEqual(code, step.NOT_CHECKED)
+            self.assertNotIn("did not execute", self.output)
+            self.assertIn('"required_input_not_executed": []', self.output)
+
+    def test_control_a_required_check_that_never_ran_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            code = self._main(root, {"failed": [], "unbuilt": {"a": "/b/lib/x.a"}},
+                              required=["req"])
+            self.assertEqual(code, 1)
+
+    def test_the_flag_alone_hands_run_budgeted_the_declared_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            self._main(root, {"failed": ["a"]}, flag=True)
+            self.assertEqual(self.run_args.args[-1], frozenset({"/x"}))
+            self._main(root, {"failed": ["a"]}, flag=False)
+            self.assertEqual(self.run_args.args[-1], frozenset())
+            self.assertEqual(self.run_args.kwargs, {})
+
+
 class AdmissionTests(unittest.TestCase):
     """An approved head's attempt runs what the budgeted attempt deferred."""
 
@@ -1515,6 +1753,227 @@ class AdmissionTests(unittest.TestCase):
         code, _, out = self._run(["--admission"], results=results)
         self.assertEqual(code, 0)
         self.assertIn('"deferred_to_merge_queue": 1', out)
+
+
+
+class DeclaredInputInventoryTests(unittest.TestCase):
+    """An unreadable inventory fails the check instead of reading as empty."""
+
+    def write_legacy(self, root: Path, text: str) -> None:
+        import script_inputs_store
+        (root / script_inputs_store.LEGACY_LIST).parent.mkdir(parents=True, exist_ok=True)
+        (root / script_inputs_store.LEGACY_LIST).write_text(text, encoding="utf-8")
+
+    def test_explicit_empty_inventory_is_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            import script_inputs_store
+            root = Path(tmp)
+            script_inputs_store.write_path(root / step.SCRIPT_INPUTS_LIST, {"tests": {}})
+            self.assertEqual(step.declared_script_inputs(root), {})
+            self.assertEqual(step.script_input_tests(["core/a.cpp"], root), [])
+
+    def test_absent_malformed_or_misshapen_inventory_raises(self) -> None:
+        cases = {
+            "absent": None,
+            "not json": "{",
+            "not a mapping": "[]",
+            "no tests": '{"other": 1}',
+            "tests a list": '{"tests": []}',
+            "entry a string": '{"tests": {"t": "x"}}',
+            "inputs a string": '{"tests": {"t": {"inputs": "x"}}}',
+            "inputs not paths": '{"tests": {"t": {"inputs": [1]}}}',
+            "inputs false": '{"tests": {"t": {"inputs": false}}}',
+            "inputs empty string": '{"tests": {"t": {"inputs": ""}}}',
+            "inputs empty mapping": '{"tests": {"t": {"inputs": {}}}}',
+        }
+        for label, text in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if text is not None:
+                    self.write_legacy(root, text)
+                with self.assertRaises(step.ScriptInputsError):
+                    step.declared_script_inputs(root)
+                # Control: the same root with a valid inventory reads.
+                self.write_legacy(root, '{"tests": {"t": {"inputs": ["x/"]}}}')
+                self.assertEqual(step.declared_script_inputs(root), {"t": ["x"]})
+
+    def test_inconsistent_fragment_directory_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / step.SCRIPT_INPUTS_LIST / "tests").mkdir(parents=True)
+            (root / step.SCRIPT_INPUTS_LIST / "tests" / "t.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(step.ScriptInputsError):
+                step.declared_script_inputs(root)
+
+    def test_select_records_the_error_and_keeps_rule_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_legacy(root, "{")
+            plan = step.select(Path(tmp) / "build", ["pulp.lock"],
+                               {"vellum-version-gate": {"tools"}}, root=root)
+            self.assertIn("declared-input inventory", plan["script_inputs_error"])
+            self.assertEqual(plan["tests"], ["vellum-version-gate"])
+            # Control: a valid empty inventory records no error.
+            self.write_legacy(root, '{"tests": {}}')
+            plan = step.select(Path(tmp) / "build", ["pulp.lock"],
+                               {"vellum-version-gate": {"tools"}}, root=root)
+            self.assertNotIn("script_inputs_error", plan)
+
+    def test_main_fails_on_an_inventory_error(self) -> None:
+        def run(error: str) -> int:
+            plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                    "tests": ["a"], "merge_only": []}
+            if error:
+                plan["script_inputs_error"] = error
+            results = {"passed": ["a"], "failed": [], "skipped": [], "notrun": [],
+                       "excluded_or_absent": [], "seconds": 1.0}
+            with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
+                    mock.patch.object(step, "inventory_tests", return_value={"a": set()}), \
+                    mock.patch.object(step, "select", return_value=plan), \
+                    mock.patch.object(step, "run_budgeted", return_value=results), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                code = step.main(["--build-dir", "/nonexistent"])
+            self.output = out.getvalue()
+            return code
+        self.assertEqual(run("test/ctest_script_inputs: cannot read"), 1)
+        self.assertIn("declared script inputs unreadable", self.output)
+        self.assertEqual(run(""), 0)
+
+
+class RequiredInputCheckTests(unittest.TestCase):
+    """A check a path rule selects must be registered and execute."""
+
+    GATE = "vellum-version-gate"
+
+    def _main(self, names: dict, results: dict, argv: list[str] | None = None) -> int:
+        plan = {"changed": 1, "mode": "focused", "reason": "r", "families": {},
+                "tests": [self.GATE] if self.GATE in names else [],
+                "merge_only": [self.GATE] if self.GATE in names else [],
+                "required_input_tests": [self.GATE]}
+        full = {"passed": [], "failed": [], "skipped": [], "notrun": [],
+                "excluded_or_absent": [], "seconds": 1.0}
+        full.update(results)
+        with mock.patch.object(step, "diff_paths", return_value=["pulp.lock"]), \
+                mock.patch.object(step, "inventory_tests", return_value=names), \
+                mock.patch.object(step, "select", return_value=plan), \
+                mock.patch.object(step, "run_budgeted", return_value=full), \
+                mock.patch.object(step, "label_base_failures", return_value={}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = step.main(["--build-dir", "/nonexistent"] + (argv or []))
+        self.output = out.getvalue()
+        return code
+
+    def test_passed_check_is_green(self) -> None:
+        self.assertEqual(self._main({self.GATE: set()}, {"passed": [self.GATE]}), 0)
+
+    def test_unregistered_check_fails(self) -> None:
+        self.assertEqual(self._main({"other": set()}, {}), 1)
+        self.assertIn("not registered in this build: vellum-version-gate", self.output)
+
+    def test_retired_check_is_not_required(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            retired = Path(tmp) / "retired.txt"
+            retired.write_text(f"{self.GATE}\n", encoding="utf-8")
+            self.assertEqual(self._main({"other": set()}, {}, ["--retired-file", str(retired)]), 0)
+
+    def test_excluded_absent_or_self_skipped_check_fails(self) -> None:
+        for key in ("excluded_or_absent", "notrun"):
+            with self.subTest(key):
+                self.assertEqual(self._main({self.GATE: set()}, {key: [self.GATE]}), 1)
+                self.assertIn("did not execute", self.output)
+        with self.subTest("no result at all"):
+            self.assertEqual(self._main({self.GATE: set()}, {}), 1)
+
+    def test_check_failure_is_reported_once_as_a_failure(self) -> None:
+        self.assertEqual(self._main({self.GATE: set()}, {"failed": [self.GATE]}), 1)
+        self.assertNotIn("did not execute", self.output)
+
+    def test_check_another_lane_runs_is_satisfied(self) -> None:
+        self.assertEqual(self._main({self.GATE: {step.PR_FAST_LABEL}}, {}), 1)
+
+    def test_fast_lane_result_on_this_head_is_satisfied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "fast.junit.xml"
+            report.write_text(
+                '<testsuite tests="1"><testcase name="vellum-version-gate"/></testsuite>\n',
+                encoding="utf-8")
+            self.assertEqual(self._main({self.GATE: {step.PR_FAST_LABEL}}, {},
+                                        ["--fast-junit", str(report)]), 0)
+
+    def test_select_keeps_the_requirement_when_inventory_lacks_the_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = step.select(Path(tmp), ["pulp.lock"], {"other": set()}, root=REPO)
+        self.assertEqual(plan["required_input_tests"], [self.GATE])
+        self.assertNotIn(self.GATE, plan["tests"])
+
+
+class GitPathSpellingTests(unittest.TestCase):
+    """Paths Git would quote reach the selector literally."""
+
+    def test_quoted_paths_reach_the_vellum_predicate(self) -> None:
+        path = 'docs/naïve "vellum" notes.md'
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, "-c", "core.quotePath=true", *a],  # noqa: E731
+                                            check=True, capture_output=True, text=True,
+                                            encoding="utf-8").stdout
+            git("init", "-q")
+            (repo / "base.txt").write_text("x\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+            (repo / "docs").mkdir()
+            (repo / path).write_text("Vellum\n", encoding="utf-8")
+            git("add", "--", path)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "head")
+            # Control: line-mode output spells the path quoted and escaped.
+            line_mode = git("diff", "--name-only", "HEAD^", "HEAD").splitlines()
+            self.assertNotIn(path, line_mode)
+            paths = step.diff_paths("HEAD^", "HEAD", repo)
+        self.assertEqual(paths, [path])
+        self.assertTrue(step.vellum_version_gate.reads_path(paths[0]))
+        self.assertIn("vellum-version-gate", step.script_input_rule_tests(paths))
+
+    def test_carriage_return_in_git_path_reaches_both_readers(self) -> None:
+        path = "test/fixture\rname.txt"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True,
+                                            capture_output=True).stdout  # noqa: E731
+            git("init", "-q")
+            (repo / "base.txt").write_text("x\n", encoding="utf-8")
+            git("add", "base.txt")
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c",
+                            "user.email=t@t", "commit", "-qm", "base"], check=True)
+            (repo / "test").mkdir()
+            (repo / path).write_text("x\n", encoding="utf-8")
+            git("add", "--", path)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c",
+                            "user.email=t@t", "commit", "-qm", "head"], check=True)
+            paths = step.diff_paths("HEAD^", "HEAD", repo)
+            changes = step.changed_lines("HEAD^", "HEAD", paths, repo)
+        self.assertEqual(paths, [path])
+        self.assertIn(path, changes)
+
+    def test_deleted_file_does_not_shift_later_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True,  # noqa: E731
+                                            capture_output=True)
+            git("init", "-q")
+            (repo / "test").mkdir()
+            (repo / "test/a.txt").write_text("a\n", encoding="utf-8")
+            (repo / "test/b.txt").write_text("b\n", encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+            (repo / "test/a.txt").unlink()
+            (repo / "test/b.txt").write_text("b2\n", encoding="utf-8")
+            git("add", "-A")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "head")
+            paths = step.diff_paths("HEAD^", "HEAD", repo)
+            changes = step.changed_lines("HEAD^", "HEAD", paths, repo)
+        self.assertEqual(sorted(paths), ["test/a.txt", "test/b.txt"])
+        self.assertEqual(changes["test/b.txt"], ({1}, ["b"]))
+        self.assertNotIn("test/a.txt", changes)
 
 
 if __name__ == "__main__":

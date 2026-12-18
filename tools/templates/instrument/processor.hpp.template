@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pulp/dataplane/value_channel_set.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/signal/oscillator.hpp>
 #include <pulp/signal/adsr.hpp>
@@ -28,6 +29,14 @@ inline pulp::format::PluginDescriptor make_descriptor() {
 
 class {{CLASS_NAME}} : public pulp::format::Processor {
 public:
+    // Declares an "output" level meter. process() publishes it only when the
+    // bar the editor draws would move, including the fall to silence, so an
+    // editor that reads it (see the view) has nothing to redraw while the
+    // level holds still.
+    {{CLASS_NAME}}();  // defined in {{SOURCE_NAME}}
+
+    pulp::dataplane::ValueChannelSet* value_channels() override { return &channels_; }
+
     // Reads its parameters once per block, so it opts out of per-point
     // automation: the VST3, AU v2 and CLAP adapters then write each
     // automated parameter once per block and dense automation costs nothing.
@@ -66,6 +75,11 @@ private:
     pulp::state::ParamReader gain_db_;
     pulp::signal::Oscillator osc_;
     pulp::signal::Adsr env_;
+    void publish_output_meter(const pulp::audio::BufferView<float>& output);
+
+    pulp::dataplane::ValueChannelSet channels_;
+    pulp::dataplane::MeterSource* output_meter_ = nullptr;
+    float output_meter_level_ = 0.0f; // bar level of the last published frame
 };
 
 inline std::unique_ptr<pulp::format::Processor> create_{{FACTORY_NAME}}() {

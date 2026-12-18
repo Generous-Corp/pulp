@@ -1889,6 +1889,10 @@ so the trap is self-documenting — but the note is a signpost, not a fix: still
 build-gpu/tools/import-design/pulp-svg-probe faithful.svg out.png 1356 781
 python3 tools/figma-import/verify_region.py source.png out.png 80 9.0   # → ~1.08/255 = 1:1
 ```
+`pulp-svg-probe` calls the shared probe launch guard, so run it from a cmux shell
+(not under lldb or over ssh), or it exits 77 rather than risk a Removable
+Volumes prompt for a file under `/Volumes/*`; see the audio-headless-debug
+skill's launch-guard section for the alternatives.
 This is how Musical Typing was proven 1:1 (1.08/255 vs the design). Pulp's
 SkSVGDOM **does** render Figma's effects-heavy SVG (67 filters, 61 masks)
 faithfully — the export and the SkSVGDOM render are both fine; only the
@@ -2164,6 +2168,8 @@ strings /tmp/MyApp.app/Contents/MacOS/MyApp-Bin | grep -F "[gpu-host]" \
 - `tools/cmake/PulpDependencies.cmake` already prints a screaming WARNING banner when `PULP_ENABLE_GPU=ON` but Skia isn't found; the release lane (`PULP_REQUIRE_GPU_FOR_SDK=ON` in `release-cli.yml`) escalates to FATAL_ERROR.
 
 **If your runtime-import test produces a window where content doesn't scale, the dark fill is visible past the design surface, or aspect-lock doesn't engage during drag, the FIRST thing to check is `nm | grep MacGpuWindowHost`.** Don't tune `set_design_viewport` / `windowWillResize:` / `setContentAspectRatio:` until you've confirmed the GPU host is actually linked.
+
+**The import-design tools also build without Skia.** The macOS sanitizer lanes configure with `PULP_ENABLE_GPU=OFF`, so `PULP_HAS_SKIA` is undefined there. A header that code outside a `#if defined(PULP_HAS_SKIA)` block uses must be included outside that block too; one included inside it compiles in every GPU build and fails only in those lanes (`design_ir_observe.cpp` once did this with `document_asset_base.hpp`). Before landing a tool change, check the no-GPU build of the target you touched: `cmake -S . -B build-nogpu -G Ninja -DPULP_ENABLE_GPU=OFF -DPULP_BUILD_EXAMPLES=OFF`, then build that one target.
 
 Detect which design source the user wants by checking:
 1. If a Figma MCP server is available (com.figma.mcp), offer to read the current file/selection
@@ -6994,6 +7000,10 @@ Note that a pack may still SHIP `.ring` / `.pointer` components while the brief
 tells generated panels not to use them — hand-authored panels and other lanes
 consume the same pack. A component existing in the stylesheet is not permission
 for the generated lane to use it.
+
+## Browser-capture integration width
+
+`tools/import-design/browser_capture/run_integration.mjs` sizes how many real-Chrome integration files run at once: one per `CORES_PER_BROWSER` (3) guest cores, further bounded by the declared memory lease. Four browsers on the 8-core merge-group runner starved a resize-sensitive capture past its deadline, so do not raise the width to "use idle cores"; a capture timeout on a wide runner is a width problem before it is a code problem.
 
 ## Native-import gotchas
 

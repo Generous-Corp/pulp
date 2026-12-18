@@ -2703,6 +2703,10 @@ TEST_CASE("MCP package workflow preserves inspect plan approve apply gates",
 #if defined(_WIN32)
     SKIP("POSIX fake script assertions are only used on non-Windows");
 #else
+    // The workflow's screenshot step uses the project's pulp-screenshot, which
+    // only the default mode does; the Vellum mode renders a demo on
+    // vellum-app-host (test_mcp_ui_tools.cpp).
+    const UiFromVellumOverride default_mode(false);
     TempDir scratch;
     const auto project = scratch.path / "Project";
     const auto bin = scratch.path / "bin";
@@ -4033,6 +4037,10 @@ void write_script(const std::filesystem::path& path, const std::string& body) {
 
 TEST_CASE("pulp_screenshot without a bundle refuses a missing pulp-screenshot",
           "[mcp][tools][shell]") {
+    // Default mode: a demo renders through the project's pulp-screenshot. In
+    // the Vellum mode it renders on vellum-app-host instead (covered in
+    // test_mcp_ui_tools.cpp).
+    const UiFromVellumOverride default_mode(false);
     TempDir scratch;
     const auto project = make_unbuilt_project(scratch.path / "Project");
     // A configured build dir elsewhere must not stand in for this project's.
@@ -4053,6 +4061,8 @@ TEST_CASE("pulp_screenshot without a bundle surfaces a failing run's stderr and 
 #if defined(_WIN32)
     SKIP("POSIX fake script assertions are only used on non-Windows");
 #else
+    // Default mode, as above: the demo goes through the project's binary.
+    const UiFromVellumOverride default_mode(false);
     TempDir scratch;
     const auto project = make_unbuilt_project(scratch.path / "Project");
     const auto binary = project / "build" / "tools" / "screenshot" / "pulp-screenshot";

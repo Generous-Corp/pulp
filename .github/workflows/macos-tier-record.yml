@@ -75,6 +75,11 @@ jobs:
     # Main-only deployment-branch policy: the App's ID and key are released to
     # this job and to no job on a pull request branch.
     environment: tier-record
+    outputs:
+      # `true` only when the record was actually posted. A run that is not
+      # placed (a fork head, a build with no macos job) also ends green, but
+      # published nothing, so it proves no recovery.
+      published: ${{ steps.publish.outcome == 'success' }}
     steps:
       - name: Require the tier-record App's secrets
         env:
@@ -181,7 +186,7 @@ jobs:
                   '[.[] | select(.state == "open" and .head.sha == $sha and .head.repo.full_name == $repo) | .number] | join(" ")')
             fi
             read -r -a pr_list <<< "$prs"
-            tested=$(jq -r '[.steps[]? | select(.conclusion == "success" and (.name | test("^Tested refs/pull/[0-9]+/merge at [0-9a-f]{40} onto [0-9a-f]{40}$")))
+            tested=$(jq -r '[.steps[]? | select(.conclusion == "success" and (.name | test("^Tested refs/pull/[0-9]+/merge at ([0-9a-f]{64}|[0-9a-f]{40}) onto ([0-9a-f]{64}|[0-9a-f]{40})$")))
                              | .name] | if length == 1 then .[0] else "" end' <<< "$job")
             read -r _ tested_ref _ tested_sha _ merged_base <<< "$tested"
             if [ "${#pr_list[@]}" -ne 1 ]; then
@@ -244,6 +249,7 @@ jobs:
           permission-checks: write
 
       - name: Publish shipyard-test-tier/macos
+        id: publish
         if: steps.tier.outputs.publish == 'true'
         env:
           # The App's token, never GITHUB_TOKEN: the guard counts only
@@ -260,3 +266,30 @@ jobs:
             -f status=completed -f conclusion=neutral \
             -f "output[title]=$TIER" -f "output[summary]=$SUMMARY" >/dev/null
           echo "published shipyard-test-tier/macos on $HEAD_SHA: $SUMMARY"
+
+  bookkeeping:
+    name: Maintain the tier-record tracking issue
+    needs: tier-record
+    # A failed publisher opens or updates the issue. Only a run that posted the
+    # record closes it; a green run that posted nothing leaves it as it was.
+    if: ${{ always() && (needs.tier-record.result == 'failure' || (needs.tier-record.result == 'success' && needs.tier-record.outputs.published == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: macos-tier-record-bookkeeping
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Maintain bookkeeping issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOOKKEEPING_STATE: ${{ needs.tier-record.result == 'success' && 'ok' || 'failed' }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 tools/ci/bookkeeping_issue.py macos-tier-record --state "$BOOKKEEPING_STATE"

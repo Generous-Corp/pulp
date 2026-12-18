@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import tempfile
@@ -19,6 +20,15 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import json_schema_lite
+# Inline on purpose: this entry point must not import an unbound helper
+# module, so the object-ID predicate lives in the file the proof binds.
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def is_object_id(value: object) -> bool:
+    """Accept one full lowercase SHA-1 (40) or SHA-256 (64) Git object ID."""
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
+
 from gpu_health_contract import parse_utc_timestamp, semantic_errors
 
 SCHEMA = "pulp.gpu-health-run-attestation.v1"
@@ -85,7 +95,7 @@ def git_blob_oid(repo: Path, revision: str, path: str) -> str:
     result = git(repo, "rev-parse", "--verify", f"{revision}:{path}")
     require(result.returncode == 0, f"{path} has no blob identity at revision {revision}")
     value = result.stdout.decode().strip()
-    require(len(value) == 40 and all(c in "0123456789abcdef" for c in value),
+    require(len(value) in (40, 64) and all(c in "0123456789abcdef" for c in value),
             f"{path} has a malformed blob identity at revision {revision}")
     return value
 
@@ -152,7 +162,7 @@ def resolve_commit(repo: Path, revision: str, label: str) -> str:
     result = git(repo, "rev-parse", "--verify", f"{revision}^{{commit}}")
     require(result.returncode == 0, f"{label} does not resolve to a commit")
     resolved = result.stdout.decode().strip()
-    require(len(resolved) == 40 and all(c in "0123456789abcdef" for c in resolved),
+    require(len(resolved) in (40, 64) and all(c in "0123456789abcdef" for c in resolved),
             f"{label} did not resolve to an exact lowercase Git revision")
     return resolved
 
@@ -253,8 +263,7 @@ def validate_shape(attestation: dict[str, Any]) -> None:
             "run attestation does not bind the canonical GPU-health schema path")
     for field in ("implementation_revision", "evidence_publication_revision"):
         value = attestation[field]
-        require(isinstance(value, str) and len(value) == 40
-                and all(c in "0123456789abcdef" for c in value),
+        require(isinstance(value, str) and is_object_id(value),
                 f"{field} is not an exact lowercase Git revision")
     for parent, fields in ((attestation["host"], ("host_id",)),
                            (attestation["selection"], ("configuration", "probe_id",
@@ -306,10 +315,9 @@ def verify(argv: Sequence[str], *, clock: Callable[[], dt.datetime]) -> int:
         repo = args.repository.resolve()
         expected_implementation = args.expected_implementation_revision
         require(isinstance(expected_implementation, str)
-                and len(expected_implementation) == 40
-                and all(c in "0123456789abcdef" for c in expected_implementation),
+                and is_object_id(expected_implementation),
                 "expected implementation revision must be an exact lowercase "
-                "40-character Git SHA")
+                "40-character Git SHA (or 64-character SHA-256 Git object ID)")
         expected_machine_id = args.expected_stable_machine_id_sha256
         require(isinstance(expected_machine_id, str)
                 and len(expected_machine_id) == 64
@@ -352,6 +360,12 @@ def verify(argv: Sequence[str], *, clock: Callable[[], dt.datetime]) -> int:
                 "not match verifier policy")
         implementation = observed["implementation_revision"]
         evidence = attestation["evidence_publication_revision"]
+        # Signed revisions must be full commit IDs, not abbreviations that
+        # happen to resolve (a 40-hex value is a prefix in a SHA-256 repo).
+        for label, value in (("implementation", implementation),
+                             ("evidence publication", evidence)):
+            require(resolve_commit(repo, value, f"{label} revision") == value,
+                    f"{label} revision is not the full commit ID Git resolves it to")
         ancestor(repo, implementation, evidence,
                  "implementation revision is not evidence-publication ancestry")
         ancestor(repo, evidence, attestation_revision,

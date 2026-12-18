@@ -137,6 +137,7 @@
     "dsp-provenance-audit-selftest": 0.2,
     "dsp-vocabulary-selftest": 0.1,
     "embed-wgsl-selftest": 0.2,
+    "encode-newlines-selftest": 0.2,
     "evidence-archive-selftest": 0.2,
     "examples-index-guard": 0.1,
     "examples-index-guard-selftest": 0.4,

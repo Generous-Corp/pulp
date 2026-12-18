@@ -16,7 +16,7 @@ import fetch_skia_for_release as skia_fetch
 
 SCHEMA = "pulp.gpu-audio-provider-identity.v1"
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
-SHA1_RE = re.compile(r"[0-9a-f]{40}")
+SHA1_RE = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 
 
 class IdentityError(ValueError):

@@ -1,0 +1,20 @@
+# Asserts a built plug-in image carries the build-time bytecode of its UI_SCRIPT
+# (the symbol the generated registrar passes to register_embedded_script_bytecode).
+#   cmake -DNM=<nm> -DIMAGE=<binary> -DEXPECT=<ON|OFF> -P check_image_embeds_bytecode.cmake
+foreach(_var NM IMAGE EXPECT)
+    if(NOT DEFINED ${_var})
+        message(FATAL_ERROR "${_var} is required")
+    endif()
+endforeach()
+execute_process(COMMAND "${NM}" "${IMAGE}" OUTPUT_VARIABLE _symbols RESULT_VARIABLE _rc)
+if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "nm failed on ${IMAGE}")
+endif()
+string(FIND "${_symbols}" "_vjsbc" _hit)
+if(EXPECT STREQUAL "ON" AND _hit EQUAL -1)
+    message(FATAL_ERROR "${IMAGE} carries no embedded script bytecode")
+endif()
+if(EXPECT STREQUAL "OFF" AND NOT _hit EQUAL -1)
+    message(FATAL_ERROR "${IMAGE} carries embedded script bytecode although it is disabled")
+endif()
+message(STATUS "${IMAGE}: embedded bytecode ${EXPECT} as expected")

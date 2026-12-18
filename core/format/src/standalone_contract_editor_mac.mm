@@ -176,6 +176,25 @@
         return frameSize;
     auto width = static_cast<std::uint32_t>(std::lround(content.size.width));
     auto height = static_cast<std::uint32_t>(std::lround(content.size.height));
+    // With a locked aspect the edge being dragged leads and the other
+    // dimension follows it, as AppKit does for a window with a content aspect
+    // ratio. Fitting the drag inside the aspect would keep the dimension that
+    // did not move and pull the dragged edge back, so a one-edge drag could
+    // never grow the window.
+    const double aspect = session->size_hints().aspect_ratio;
+    if (aspect > 0.0) {
+        const NSSize current = sender.contentView.frame.size;
+        const double width_change =
+            current.width > 0.0 ? std::abs(content.size.width - current.width) / current.width
+                                : 0.0;
+        const double height_change =
+            current.height > 0.0 ? std::abs(content.size.height - current.height) / current.height
+                                 : 0.0;
+        if (width_change >= height_change)
+            height = static_cast<std::uint32_t>(std::max(1L, std::lround(width / aspect)));
+        else
+            width = static_cast<std::uint32_t>(std::max(1L, std::lround(height * aspect)));
+    }
     if (!session->constrain(width, height))
         return frameSize;
     return [sender frameRectForContentRect:NSMakeRect(0, 0, width, height)].size;

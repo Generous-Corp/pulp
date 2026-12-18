@@ -29,14 +29,12 @@ FONT_SHA256 = {
 }
 
 RELEASE_ASSET_SHA256 = {
-    # The chrome/m158 release ships linux-arm64 alongside the other slices; must
-    # stay in lockstep with manifest.json (guarded by
-    # test_skia_linux_arm64_asset.py).
+    # The Linux archives match the Vellum renderer lock.
     "linux-arm64": (
-        "053833562a4ec4eeb97d71515fdf437cad7b6e8d668ca7e7d8b486f65528aaf9"
+        "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349"
     ),
     "linux-x64": (
-        "74c31d020cd18f1f9e544b1d8440bcc293e82982e50a9777a3940d84e2ccd666"
+        "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc"
     ),
     # The mac-arm64 key selects the verified universal archive: its arm64 Dawn
     # slice retains the verified 13.0 deployment target.

@@ -6,6 +6,8 @@
 #include <limits>
 #include <set>
 #include <thread>
+#include <utility>
+#include <vector>
 #include <pulp/runtime/external_input.hpp>
 #include <pulp/runtime/interaction_event.hpp>
 #include <pulp/runtime/interaction_router.hpp>
@@ -564,6 +566,74 @@ TEST_CASE("interaction router keeps one pending cancel per overflowed consumer",
     CHECK_FALSE(router.try_pop_audio(event));
 }
 
+TEST_CASE("interaction router keeps a release its full queue could not take",
+          "[runtime][interaction-router]") {
+    InteractionRouter<1, 4> router;
+    REQUIRE(router.publish({.source_id = 9,
+                            .epoch = 1,
+                            .sequence = 1,
+                            .object_id = 7,
+                            .phase = InteractionPhase::press}));
+    // The queue is full, so the release has no room; the tracker still ends the object.
+    CHECK(router.publish({.source_id = 9,
+                          .epoch = 1,
+                          .sequence = 2,
+                          .object_id = 7,
+                          .phase = InteractionPhase::release}));
+    InteractionEvent event{};
+    REQUIRE(router.try_pop_ui(event));
+    CHECK(event.phase == InteractionPhase::press);
+    REQUIRE(router.try_pop_ui(event));
+    CHECK(event.phase == InteractionPhase::release);
+    CHECK(event.object_id == 7);
+    CHECK_FALSE(router.try_pop_ui(event));
+    REQUIRE(router.try_pop_audio(event));
+    CHECK(event.phase == InteractionPhase::press);
+    REQUIRE(router.try_pop_audio(event));
+    CHECK(event.phase == InteractionPhase::release);
+    CHECK_FALSE(router.try_pop_audio(event));
+    CHECK(router.pending_cancel_dropped_count() == 0);
+}
+
+TEST_CASE("interaction router delivers a pending cancel before a later press on the same object",
+          "[runtime][interaction-router]") {
+    InteractionRouter<1, 4> router;
+    REQUIRE(router.publish({.source_id = 10,
+                            .epoch = 1,
+                            .sequence = 1,
+                            .object_id = 9,
+                            .phase = InteractionPhase::press}));
+    // A move that does not fit cancels object 9 and leaves the cancel pending.
+    CHECK_FALSE(router.publish({.source_id = 10,
+                                .epoch = 1,
+                                .sequence = 2,
+                                .object_id = 9,
+                                .phase = InteractionPhase::move}));
+    InteractionEvent event{};
+    REQUIRE(router.try_pop_ui(event));
+    CHECK(event.phase == InteractionPhase::press);
+    REQUIRE(router.try_pop_audio(event));
+    CHECK(event.phase == InteractionPhase::press);
+
+    // The queues have room again, but the pending cancel is older than this press.
+    REQUIRE(router.publish({.source_id = 10,
+                            .epoch = 2,
+                            .sequence = 1,
+                            .object_id = 9,
+                            .phase = InteractionPhase::press}));
+    REQUIRE(router.try_pop_ui(event));
+    CHECK(event.phase == InteractionPhase::cancel);
+    CHECK(event.object_id == 9);
+    REQUIRE(router.try_pop_ui(event));
+    CHECK(event.phase == InteractionPhase::press);
+    CHECK_FALSE(router.try_pop_ui(event));
+    REQUIRE(router.try_pop_audio(event));
+    CHECK(event.phase == InteractionPhase::cancel);
+    REQUIRE(router.try_pop_audio(event));
+    CHECK(event.phase == InteractionPhase::press);
+    CHECK_FALSE(router.try_pop_audio(event));
+}
+
 TEST_CASE("interaction router drains without heap allocation", "[runtime][interaction-router]") {
     REQUIRE(pulp::test::RtAllocationProbe::self_check());
     InteractionRouter<8, 4> router;
@@ -579,7 +649,7 @@ TEST_CASE("interaction router drains without heap allocation", "[runtime][intera
     CHECK_FALSE(probe.saw_allocation());
 }
 
-TEST_CASE("interaction router keeps a pending cancel for every live object on a full queue",
+TEST_CASE("interaction router keeps a pending cancel for every object the consumer saw",
           "[runtime][interaction-router]") {
     InteractionRouter<1, 8> router;
     REQUIRE(router.publish({.source_id = 9,
@@ -592,28 +662,24 @@ TEST_CASE("interaction router keeps a pending cancel for every live object on a 
                                 .sequence = 2,
                                 .object_id = 22,
                                 .phase = InteractionPhase::press}));
-    CHECK_FALSE(router.publish({.source_id = 9,
-                                .epoch = 1,
-                                .sequence = 3,
-                                .object_id = 23,
-                                .phase = InteractionPhase::press}));
+    // Object 23 starts after the cancels above, so it is ordered behind them.
+    CHECK(router.publish({.source_id = 9,
+                          .epoch = 1,
+                          .sequence = 3,
+                          .object_id = 23,
+                          .phase = InteractionPhase::press}));
     CHECK(router.pending_cancel_dropped_count() == 0);
     for (const bool ui : {true, false}) {
         InteractionEvent event{};
-        std::multiset<std::uint32_t> cancelled;
-        int presses = 0;
-        while (ui ? router.try_pop_ui(event) : router.try_pop_audio(event)) {
-            if (event.phase == InteractionPhase::press)
-                ++presses;
-            else if (event.phase == InteractionPhase::cancel)
-                cancelled.insert(event.object_id);
-        }
-        CHECK(presses == 1);
-        // Every live object is cancelled exactly once at each consumer.
-        CHECK(cancelled.count(21) == 1);
-        CHECK(cancelled.count(22) == 1);
-        CHECK(cancelled.count(23) == 1);
-        CHECK(cancelled.size() == 3);
+        std::vector<std::pair<InteractionPhase, std::uint32_t>> seen;
+        while (ui ? router.try_pop_ui(event) : router.try_pop_audio(event))
+            seen.emplace_back(event.phase, event.object_id);
+        // The first press, its cancel, then the press that followed. Object 22 never
+        // reached the consumer, so there is nothing to cancel for it.
+        REQUIRE(seen.size() == 3);
+        CHECK(seen[0] == std::pair{InteractionPhase::press, 21u});
+        CHECK(seen[1] == std::pair{InteractionPhase::cancel, 21u});
+        CHECK(seen[2] == std::pair{InteractionPhase::press, 23u});
     }
 }
 

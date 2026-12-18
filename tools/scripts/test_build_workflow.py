@@ -35,6 +35,73 @@ def _wgpu_native_diagnostic_workflow() -> dict[str, object]:
     )
 
 
+# A proof job names the proof or runs its script; prose that mentions a same-sha
+# dispatch (a cadence check, a comment) is not one.
+_SAME_SHA_MARKER = re.compile(r"same[-_ ]sha[-_ ]proof|flake[_-]same[_-]sha", re.IGNORECASE)
+_WRITE_USES = (
+    "actions/cache/save@",
+    "actions/cache@",  # a plain cache step also saves in its post-job step
+    "actions/upload-artifact@",
+    "actions/github-script@",
+    "softprops/action-gh-release@",
+)
+# A command position: start of a line, or after a shell separator or `$(`.
+_CMD = r"(?m)(?:^|[;&|(`]|\$\()[ \t]*(?:if[ \t]+|![ \t]+)?"
+_WRITE_RUN_PATTERNS = (
+    re.compile(_CMD + r"gh\s+release\s+upload\b"),
+    re.compile(_CMD + r"gh\s+(?:pr|issue)\s+comment\b"),
+    re.compile(_CMD + r"gh\s+workflow\s+run\b"),
+    re.compile(
+        _CMD + r"gh\s+api\b[^\n]*"
+        r"(?:\s-X(?:\s+|)POST\b|\s--method(?:=|\s+)POST\b|"
+        r"\s(?:-f|-F|--field|--raw-field|--input)\b)"
+    ),
+    re.compile(
+        _CMD + r"curl\b[^\n]*?"
+        r"(?:\s-T(?:\s|=|[^ \t-])|\s--upload-file(?:\s|=))"
+    ),
+)
+
+
+def _same_sha_proof_writes(workflow: dict[str, object]) -> list[tuple[str, str, str]]:
+    """Return every write sink reachable from a same-SHA proof job."""
+    writes = []
+    for job_name, job in workflow.get("jobs", {}).items():
+        steps = job.get("steps", [])
+        if not any(
+            _SAME_SHA_MARKER.search(str(step.get("name", "")))
+            or _SAME_SHA_MARKER.search(str(step.get("run", "")))
+            for step in steps
+        ):
+            continue
+        for step in steps:
+            name = str(step.get("name", "<unnamed step>"))
+            uses = str(step.get("uses", ""))
+            for prefix in _WRITE_USES:
+                if uses.startswith(prefix):
+                    writes.append((job_name, name, uses))
+            run = str(step.get("run", ""))
+            for pattern in _WRITE_RUN_PATTERNS:
+                if pattern.search(run):
+                    writes.append((job_name, name, pattern.pattern))
+    return writes
+
+
+class ToolchainReportWorkflowTest(unittest.TestCase):
+    def test_report_runs_after_node_install_in_each_job(self) -> None:
+        install = "Install build-time Node dependencies"
+        report = "Toolchain report against the manifest (warn only)"
+        checked_jobs = []
+        for job_name, job in _workflow()["jobs"].items():
+            names = [step.get("name") for step in job.get("steps", [])]
+            if install in names and report in names:
+                checked_jobs.append(job_name)
+                with self.subTest(job=job_name):
+                    self.assertLess(names.index(install), names.index(report))
+
+        self.assertIn("build", checked_jobs, "the build job must have both steps")
+
+
 class MiseCandidateWorkflowTest(unittest.TestCase):
     """The M1 pinned-mise lane is explicit, main-only, and ordered safely."""
 
@@ -203,6 +270,27 @@ class WgpuNativeDiagnosticWorkflowTest(unittest.TestCase):
 
 
 class ProtectedReceiptWorkflowTest(unittest.TestCase):
+    def test_pr_head_receipt_measurement_never_uploads_trusted_receipts(self) -> None:
+        self.assertIn("name: Upload pull-request receipt measurement (shadow)", WORKFLOW)
+        pr = WORKFLOW.split("name: Upload pull-request receipt measurement (shadow)", 1)[1].split(
+            "      # Every excusal", 1
+        )[0]
+        self.assertIn("name: test-receipts-eval-macos-pr", pr)
+        self.assertIn("retention-days: 3", pr)
+        self.assertNotIn("name: test-receipts-macos", pr)
+        trusted = WORKFLOW.split("name: Record per-test receipts (shadow)", 1)[1].split(
+            "      # The receipts instrument", 1
+        )[0]
+        self.assertIn("github.event_name == 'merge_group'", trusted)
+
+    def test_pr_receipt_measurement_keys_the_tested_merge_commit(self) -> None:
+        step = WORKFLOW.split("name: Measure per-test receipts on pull-request head (shadow)", 1)[1].split(
+            "name: Upload pull-request receipt measurement (shadow)", 1
+        )[0]
+        self.assertIn('--merge-sha "$GITHUB_SHA"', step)
+        self.assertNotIn("pull_request.head.sha", step)
+        self.assertIn('[ "$tested_sha" != "$GITHUB_SHA" ]', step)
+
     def test_verifier_comes_from_exact_protected_base(self) -> None:
         self.assertIn(
             'git show "$base:tools/scripts/protected_merge_receipt.py"', WORKFLOW
@@ -379,6 +467,92 @@ class SanitizerRuntimeNodeProvisioningTest(unittest.TestCase):
                 self.assertLess(names.index(setup_name), first_ctest)
                 self.assertLess(names.index(install_name), first_ctest)
 
+
+class SameShaProofPlacementTest(unittest.TestCase):
+    """A same-SHA proof must not publish through any workflow write sink."""
+
+    @staticmethod
+    def _repo_workflows() -> list[tuple[str, dict[str, object]]]:
+        folder = Path(__file__).parents[2] / ".github/workflows"
+        return [(path.name, yaml.safe_load(path.read_text(encoding="utf-8")))
+                for path in sorted(folder.glob("*.yml"))]
+
+    def test_no_real_workflow_publishes_from_a_same_sha_proof_job(self) -> None:
+        workflows = self._repo_workflows()
+        self.assertGreater(len(workflows), 20, "the workflow folder was not read")
+        for name, workflow in workflows:
+            with self.subTest(workflow=name):
+                self.assertEqual(_same_sha_proof_writes(workflow), [])
+
+    def test_prose_about_a_same_sha_dispatch_is_not_a_proof_job(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "Note", "run": "echo 'a same-sha dispatch replaced it'"},
+            {"name": "Upload ledger", "uses": "actions/upload-artifact@v7"},
+        ])
+        self.assertEqual(_same_sha_proof_writes(workflow), [])
+
+    def test_chained_and_implicit_sinks_are_caught(self) -> None:
+        for step in (
+            {"uses": "actions/cache@v4"},
+            {"uses": "softprops/action-gh-release@v2"},
+            {"run": "set -e; gh release upload tag proof.json"},
+            {"run": "x=$(gh api -X POST repos/example/issues)"},
+            {"run": "gh pr comment 1 --body proof"},
+            {"run": "foo && gh workflow run build.yml"},
+        ):
+            with self.subTest(step=step):
+                writes = _same_sha_proof_writes(self._workflow_with_steps([
+                    {"name": "same-sha proof", "run": "true"}, step]))
+                self.assertTrue(writes)
+
+    @staticmethod
+    def _workflow_with_steps(steps: list[dict[str, object]]) -> dict[str, object]:
+        return {"jobs": {"proof": {"steps": steps}}}
+
+    def test_neutral_named_upload_is_rejected(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "Run same-SHA proof", "run": "python3 tools/ci/flake_same_sha.py"},
+            {"name": "Collect diagnostics", "uses": "actions/upload-artifact@v7"},
+        ])
+        self.assertEqual(
+            _same_sha_proof_writes(workflow),
+            [("proof", "Collect diagnostics", "actions/upload-artifact@v7")],
+        )
+
+    def test_shell_uploads_are_rejected_under_neutral_names(self) -> None:
+        commands = (
+            "gh release upload tag proof.json",
+            "gh api --method POST repos/example/releases",
+            "gh api --method=POST repos/example/releases",
+            "gh api -XPOST repos/example/releases",
+            "gh api -f body=proof repos/example/releases",
+            "curl --upload-file proof.json https://example.test/upload",
+            "curl -T proof.json https://example.test/upload",
+            "curl -Tproof.json https://example.test/upload",
+            "uses: actions/cache/save@v7",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                step = {"name": "Record details", "run": command}
+                if command.startswith("uses:"):
+                    step = {"name": "Record details", "uses": command.removeprefix("uses: ").strip()}
+                writes = _same_sha_proof_writes(self._workflow_with_steps([
+                    {"name": "same-sha proof", "run": "true"}, step
+                ]))
+                self.assertEqual(len(writes), 1, command)
+
+    def test_upload_like_text_in_comments_is_not_a_write(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "same-sha proof", "run": "true"},
+            {"name": "Record details", "run": "# gh api --method POST repos/example/releases\necho 'curl -Tproof.json'"},
+        ])
+        self.assertEqual(_same_sha_proof_writes(workflow), [])
+
+    def test_unrelated_workflows_are_not_scanned(self) -> None:
+        workflow = self._workflow_with_steps([
+            {"name": "Ordinary test", "run": "gh release upload tag proof.json"},
+        ])
+        self.assertEqual(_same_sha_proof_writes(workflow), [])
 
 def _build_steps() -> dict[str, dict[str, object]]:
     steps = _workflow()["jobs"]["build"]["steps"]
@@ -788,6 +962,15 @@ class ArtifactUploadResilienceTest(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertIs(self.steps[name].get("continue-on-error"), True)
 
+    def test_macos_plugin_bundles_stay_off_the_merge_group_gate(self) -> None:
+        # The bundles are a human download; uploading them on merge_group held
+        # the required `macos` verdict for 69-104 s. A plain dispatch still
+        # produces them.
+        cond = " ".join(str(self.steps["Upload plugin bundles (macOS)"].get("if", "")).split())
+        self.assertIn("github.event_name != 'merge_group'", cond)
+        self.assertIn("github.event_name != 'pull_request'", cond)
+        self.assertNotIn("workflow_dispatch", cond)
+
     def test_evidence_publishes_still_fail_the_job(self) -> None:
         # Receipts and verification evidence are read by merge decisions; a
         # job that did not publish them must not look green.
@@ -858,7 +1041,11 @@ class MacosApprovalGateTest(unittest.TestCase):
                 ({"github.event_name": "pull_request", "github.event.action": "synchronize"},
                  "build-refs/pull/1/merge")):
             with self.subTest(context=context):
-                value = (group.replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
+                # The Linux-only dispatch clause is dispatch-only; it is evaluated
+                # in test_build_pr_dispatch.LinuxOnlyDispatchTest.
+                value = (group.replace("(github.event_name == 'workflow_dispatch' && !inputs.run_macos && inputs.pr_number == '')"
+                                       " && format('linux-only-{0}', github.ref) || ", "")
+                         .replace("format('label-noop-{0}', github.run_id)", "'label-noop-42'")
                          .replace("format('local-proof-{0}', github.run_id)", "'local-proof-42'"))
                 value = "build-" + str(_evaluate(value.split("build-", 1)[1],
                                                  {**context, "github.ref": "refs/pull/1/merge"}))
@@ -932,7 +1119,7 @@ class MacosApprovalGateTest(unittest.TestCase):
     def test_the_contract_lanes_green_is_marked_deferred(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
         self.assertIn('label_exclude="${label_exclude}|^needs-build$"', body)
-        self.assertIn('"tier":"deferred"', body)
+        self.assertIn('\\"tier\\":\\"deferred\\"', body)
         self.assertIn('"tier":"fast"', body, "control: the full lane keeps its own tier")
         self.assertEqual(
             self.steps["Test fast deterministic tier (pull request head)"]["env"]["PULP_MACOS_LANE"],
@@ -1100,6 +1287,36 @@ class CleanMergeLaneTest(unittest.TestCase):
         self.assertIn('\\"carried_from\\":\\"$PULP_CLEAN_MERGE_FROM\\"', body)
         # One tier notice per lane: deferred, clean-merge, or fast.
         self.assertEqual(body.count("title=shipyard-test-tier::"), 3)
+
+    def test_merge_queue_wording_names_every_way_a_merge_group_passes(self) -> None:
+        body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
+        summary = body[body.index("contract lane, the merge queue builds and tests"):]
+        summary = summary[:summary.index("GITHUB_STEP_SUMMARY")]
+        for path in ("a full build and test", "a skip-safe result", "exact-tree receipt"):
+            self.assertIn(path, summary)
+        root = Path(__file__).resolve().parents[2]
+        for doc in ("docs/guides/local-ci.md", ".agents/skills/ci/SKILL.md"):
+            text = " ".join((root / doc).read_text(encoding="utf-8").split())
+            with self.subTest(doc=doc):
+                # Stale since `merge-queue` exists: unset is not "every pull request full".
+                self.assertNotIn("Unless it is exactly `true`, every pull request takes the full lane", text)
+                self.assertNotIn("exactly `true`, every pull request runs the full macOS lane", text)
+                self.assertNotIn("Every pull request then takes the full lane", text)
+
+    def test_the_contract_lanes_notice_is_valid_json_in_both_modes(self) -> None:
+        body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
+        script = body[body.index('if [ "$PULP_MACOS_LANE" = contract ]; then'):]
+        script = script[:script.index('elif [ "$PULP_CLEAN_MERGE_LANE" = clean-merge ]')] + "fi\n"
+        base = {"schema": "shipyard-test-tier/v1", "tier": "deferred",
+                "selector": "pr-fast+pr-guard", "full_suite_runs_in": "merge_group"}
+        for mode, expected in (("merge-queue", base), ("true", {**base, "label": "macos-ci"})):
+            with self.subTest(mode=mode):
+                out = subprocess.run(
+                    ["bash", "-c", "set -euo pipefail\n" + script], capture_output=True,
+                    text=True, encoding="utf-8", check=True,
+                    env={**os.environ, "PULP_MACOS_LANE": "contract",
+                         "PULP_MACOS_PR_GATING": mode, "GITHUB_STEP_SUMMARY": "/dev/null"})
+                self.assertEqual(json.loads(out.stdout.strip().split("::", 2)[2]), expected)
 
     def test_the_tier_notice_is_valid_json(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
@@ -1535,6 +1752,9 @@ class CheapFirstGateTest(unittest.TestCase):
     def _ctx(self, event: str, **extra: str) -> dict[str, object]:
         return {
             "github.event_name": event,
+            # A plain dispatch keeps the macOS leg (run_macos defaults to true).
+            "inputs.run_macos": True,
+            "inputs.pr_number": "",
             "needs.resolve-provider.result": "success",
             "needs.classify.result": "success",
             "needs.classify.outputs.native_build_required": "true",
@@ -1643,6 +1863,203 @@ class CheapFirstGateTest(unittest.TestCase):
                                  and "macos" not in running
                                  and "macos-merge-group" not in running)
 
+
+
+class TestStepExitCodeTest(unittest.TestCase):
+    """A failing ctest must fail the Test step on every event that gates."""
+
+    @staticmethod
+    def _run_step(event: str, suite: str, matrix_key: str) -> subprocess.CompletedProcess:
+        script = _build_steps()["Test (non-Windows)"]["run"]
+        script = script.replace("${{ steps.pr_suite.outputs.suite }}", suite)
+        self_root = Path(__file__).parents[2]
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            ctest = bin_dir / "ctest"
+            ctest.write_text(
+                "#!/bin/bash\n"
+                'case "$*" in *--show-only*) echo "{}"; exit 0;; esac\n'
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            ctest.chmod(0o755)
+            env = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "HOME": tmp,
+                "RUNNER_OS": "macOS",
+                "RUNNER_TEMP": tmp,
+                "GITHUB_EVENT_NAME": event,
+                "GITHUB_WORKSPACE": str(self_root),
+                "GITHUB_REPOSITORY": "example/repo",
+                "GITHUB_SHA": "0" * 40,
+                "PULP_BUILD_DIR": str(Path(tmp) / "build"),
+                "MATRIX_KEY": matrix_key,
+                "TRUSTED_BASE_SHA": "",
+            }
+            (Path(tmp) / "build" / "Testing" / "Temporary").mkdir(parents=True)
+            result = subprocess.run(
+                ["bash", "-c", script], cwd=self_root, env=env,
+                capture_output=True, text=True, encoding="utf-8", timeout=120,
+                check=False,
+            )
+            result.evidence = (Path(tmp) / "ctest-evidence" / "exit-code").read_text(encoding="utf-8").strip()
+            return result
+
+    def test_failing_ctest_fails_the_step_on_every_gating_event(self) -> None:
+        for event, suite in (("pull_request", "full"), ("merge_group", ""), ("push", "")):
+            with self.subTest(event=event):
+                result = self._run_step(event, suite, "macos")
+                self.assertEqual(result.evidence, "1", result.stderr)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_an_unavailable_exoneration_base_excuses_nothing(self) -> None:
+        result = self._run_step("merge_group", "", "macos")
+        self.assertIn("no exoneration applied", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
+    def test_fast_tier_pull_request_never_reaches_the_step(self) -> None:
+        condition = _build_steps()["Test (non-Windows)"]["if"]
+        base = {"runner.os": "macOS", "matrix.lane": "", "steps.clean_merge.outputs.lane": ""}
+        fast = {**base, "github.event_name": "pull_request",
+                "steps.pr_suite.outputs.suite": "fast"}
+        full = {**fast, "steps.pr_suite.outputs.suite": "full"}
+        self.assertFalse(_evaluate_if(condition, fast))
+        self.assertTrue(_evaluate_if(condition, full))
+
+
+
+REPO_ROOT = Path(__file__).parents[2]
+CHROME_STEP_NAME = "Install pinned Chrome for browser-source fidelity (macOS ARM64)"
+BROWSER_SUITE = REPO_ROOT / "tools/ci/run_browser_capture_suite.sh"
+
+
+class BrowserCaptureHostedJobTest(unittest.TestCase):
+    """The RUN_SERIAL browser-capture suites also run on a hosted Mac, advisory."""
+
+    def setUp(self) -> None:
+        self.jobs = _workflow()["jobs"]
+        self.job = self.jobs.get("browser-capture")
+        self.assertIsNotNone(self.job, "build.yml has no browser-capture job")
+
+    def test_job_is_advisory_and_nothing_waits_for_it(self) -> None:
+        self.assertIs(self.job.get("continue-on-error"), True)
+        for name, job in self.jobs.items():
+            needs = job.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            with self.subTest(job=name):
+                self.assertNotIn("browser-capture", needs)
+        required = (REPO_ROOT / ".shipyard/config.toml").read_text(encoding="utf-8")
+        self.assertNotIn('"browser-capture"', required)
+
+    def test_job_runs_on_a_hosted_mac_when_the_native_suite_runs(self) -> None:
+        self.assertEqual(self.job["runs-on"], "macos-15")
+        native = {
+            "github.event_name": "merge_group",
+            "needs.resolve-provider.result": "success",
+            "needs.classify.result": "success",
+            "needs.classify.outputs.native_build_required": "true",
+            "needs.cheap-first.outputs.verdict": "pass",
+            "needs.protected-receipt-reuse.result": "success",
+            "needs.protected-receipt-reuse.outputs.build_required": "true",
+            "needs.protected-receipt-reuse.outputs.macos_reused": "false",
+        }
+        cases = (
+            ({}, True),
+            # A pull request head's gate runs the pr-fast tier, without either suite.
+            ({"github.event_name": "pull_request"}, False),
+            ({"github.event_name": "push"}, False),
+            ({"github.event_name": "workflow_dispatch"}, False),
+            ({"needs.classify.outputs.native_build_required": "false"}, False),
+            ({"needs.cheap-first.outputs.verdict": "block"}, False),
+            # A reused macOS proof makes `macos` a seconds-long alias; this job
+            # must not spend a hosted Mac on tests that receipt covered.
+            ({"needs.protected-receipt-reuse.outputs.macos_reused": "true"}, False),
+            ({"needs.protected-receipt-reuse.outputs.build_required": "false"}, False),
+            ({"needs.protected-receipt-reuse.result": "failure"}, True),
+            # Fails closed: the first step refuses these verdicts.
+            ({"needs.classify.result": "failure"}, True),
+            ({"needs.resolve-provider.result": "failure"}, True),
+        )
+        for change, expected in cases:
+            with self.subTest(change=change):
+                self.assertIs(_evaluate_if(self.job["if"], {**native, **change}), expected)
+        build_if = " ".join(str(self.jobs["build"]["if"]).split())
+        for clause in ("needs.cheap-first.outputs.verdict != 'block'",
+                       "needs.protected-receipt-reuse.outputs.build_required == 'true'"):
+            self.assertIn(clause, build_if)
+
+    def test_first_step_fails_closed_without_provider_and_classify_verdicts(self) -> None:
+        first = self.job["steps"][0]
+        script = first["run"]
+        for provider, classify, code in (("success", "failure", 1), ("success", "skipped", 1),
+                                         ("failure", "success", 1), ("skipped", "success", 1),
+                                         ("success", "success", 0)):
+            with self.subTest(provider=provider, classify=classify):
+                env = {"PROVIDER_RESULT": provider, "CLASSIFY_RESULT": classify, "PATH": os.environ["PATH"]}
+                proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                                      encoding="utf-8", timeout=30, check=False)
+                self.assertEqual(proc.returncode, code, proc.stdout)
+
+    def test_node_matches_the_toolchain_manifest(self) -> None:
+        import tomllib
+        manifest = tomllib.loads((REPO_ROOT / "tools/toolchain/manifest.toml").read_text(encoding="utf-8"))
+        node = [s for s in self.job["steps"] if str(s.get("uses", "")).startswith("actions/setup-node@")]
+        self.assertEqual(len(node), 1)
+        self.assertEqual(str(node[0]["with"]["node-version"]), manifest["toolchain"]["node"])
+
+    def test_chrome_install_is_the_gate_step_byte_for_byte(self) -> None:
+        def chrome(job: str) -> list[dict]:
+            return [s for s in self.jobs[job]["steps"] if s.get("name") == CHROME_STEP_NAME]
+        gate, hosted = chrome("build"), chrome("browser-capture")
+        self.assertEqual((len(gate), len(hosted)), (1, 1))
+        self.assertEqual(hosted[0]["run"], gate[0]["run"])
+        runs = [s.get("run", "") for s in self.job["steps"]]
+        self.assertIn("bash tools/ci/run_browser_capture_suite.sh", runs)
+
+    def test_suite_runs_what_ctest_registers(self) -> None:
+        cmake = (REPO_ROOT / "test/cmake/design_import_tool_cli_tests.cmake").read_text(encoding="utf-8")
+        runner = BROWSER_SUITE.read_text(encoding="utf-8")
+        for fragment in ("browser_process.test.mjs", "run_integration.mjs", "*.integration.test.mjs"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, cmake)
+                self.assertIn(fragment, runner)
+
+    def _run_suite(self, node_output: str, node_exit: int = 0, browser: bool = True) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            node = bin_dir / "node"
+            node.write_text(f"#!/bin/bash\necho {node_output!r}\nexit {node_exit}\n", encoding="utf-8")
+            node.chmod(0o755)
+            fake_browser = Path(tmp) / "chrome"
+            fake_browser.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_browser.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "RUNNER_TEMP": tmp, "HOME": tmp}
+            if browser:
+                env["PULP_DESIGN_BROWSER"] = str(fake_browser)
+            return subprocess.run(["bash", str(BROWSER_SUITE)], env=env, capture_output=True,
+                                  text=True, encoding="utf-8", timeout=60, check=False)
+
+    def test_suite_passes_when_every_case_ran(self) -> None:
+        proc = self._run_suite("ok 1 - captured")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("browser-capture: node-integration exit=0", proc.stdout)
+
+    def test_a_case_skipped_for_want_of_a_browser_fails_the_suite(self) -> None:
+        proc = self._run_suite("ok 1 - capture # SKIP no compatible system browser is installed")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("captured nothing there", proc.stdout)
+
+    def test_a_failing_suite_fails(self) -> None:
+        proc = self._run_suite("not ok 1 - capture", node_exit=1)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    def test_a_missing_browser_fails_before_running(self) -> None:
+        proc = self._run_suite("ok 1 - captured", browser=False)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("PULP_DESIGN_BROWSER is not an executable", proc.stdout)
+        self.assertNotIn("browser-capture: process-lifecycle", proc.stdout)
 
 
 if __name__ == "__main__":

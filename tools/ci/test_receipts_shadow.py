@@ -47,8 +47,10 @@ Always-run (never counted as skippable, whatever the receipts say):
 A CMake change in the group's own diff, and one run id in `CONTROL_EVERY`,
 would force a full run (reported as `would_force_full`).
 
-Proxies read from the annotation (`pulp-test-receipts-shadow/v1`):
+Proxies read from the annotation (`pulp-test-receipts-shadow/v2`):
 - `would_skip` ÷ `selected` and `would_skip_seconds` (sum of test times);
+- `would_skip_trusted*` and `would_skip_same_pr*` keep trusted reuse separate
+  from the informational same-PR ceiling;
 - the SAFETY control: `would_skip_failed`, tests a receipt would have skipped
   that FAILED in this very run. It must stay 0 over a long window before any
   enforcement is proposed (a decisions-contract amendment).
@@ -72,6 +74,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -82,7 +85,8 @@ import affected_tests_shadow as ats  # noqa: E402
 import protected_merge_receipt as pmr  # noqa: E402
 from always_run_names import ALWAYS_RUN_NAME_RE  # noqa: E402,F401  (shared with the executable keys)
 
-SCHEMA = "pulp-test-receipts-shadow/v1"
+SCHEMA = "pulp-test-receipts-shadow/v2"
+SCHEMA_V1 = "pulp-test-receipts-shadow/v1"
 RECEIPT_SCHEMA = "pulp-test-receipts/v1"
 TITLE = "test-receipts-shadow"
 KEY_VERSION = "1"
@@ -93,7 +97,12 @@ TRUSTED_EVENT = "merge_group"
 LOOKBACK = 20
 CONTROL_EVERY = 10
 MAX_RECEIPT_BYTES = 32 * 1024 * 1024
+MAX_EXPANDED_BYTES = 64 * 1024 * 1024  # one decoded member, before and while reading
+MAX_ARTIFACT_PAGES = 5
 READ_BUDGET_SECS = 120.0
+EVAL_INPUTS_SCHEMA = "pulp-test-receipts-eval-inputs/v1"
+PR_EVAL_ARTIFACT_NAME = "test-receipts-eval-macos-pr"
+PR_EVAL_FILE = "test-receipts-eval.json"
 
 POLICY_PATHS = pmr.POLICY_PATHS + (
     "tools/ci/ctest_gate_args.py",
@@ -362,20 +371,40 @@ def is_control(run_id: int | None) -> bool:
 def evaluate(tests: list[dict], keys: dict[str, tuple[str | None, str]],
              prior: list[dict], results: dict[str, tuple[str, float]],
              script_inputs: dict[str, list[str]], cmake_changed: bool,
-             run_id: int | None) -> dict:
+             run_id: int | None, always_run: dict[str, str | None] | None = None,
+             same_pr: list[dict] | None = None) -> dict:
     """What a receipt-keyed skip would have done in this run, against what the
-    run really did."""
+    run really did. `always_run` is each test's always-run reason computed where
+    the tests and script inputs were read; without it they are computed here."""
     known: dict[str, str] = {}
     recent_failed: set[str] = set()
     for r in prior:
         for k, v in (r.get("passed") or {}).items():
             known.setdefault(k, str(r.get("run_id")))
         recent_failed.update(r.get("failed") or [])
+    def matches(receipts: list[dict]) -> list[str]:
+        known = {}
+        failed = set()
+        for r in receipts:
+            for k in (r.get("passed") or {}):
+                known.setdefault(k, str(r.get("run_id")))
+            failed.update(r.get("failed") or [])
+        hits = []
+        for t in tests:
+            name = t.get("name", "")
+            key, _kind = keys.get(name, (None, "not-keyed"))
+            why = always_run.get(name) if always_run is not None else always_run_reason(t, script_inputs)
+            if why is None and name in failed:
+                why = "failed-recently"
+            if why is None and key is not None and key in known:
+                hits.append(name)
+        return hits
+
     would_skip, reasons = [], {}
     for t in tests:
         name = t.get("name", "")
         key, kind = keys.get(name, (None, "not-keyed"))
-        why = always_run_reason(t, script_inputs)
+        why = always_run.get(name) if always_run is not None else always_run_reason(t, script_inputs)
         if why is None and name in recent_failed:
             why = "failed-recently"
         if why is None and key is None:
@@ -388,12 +417,22 @@ def evaluate(tests: list[dict], keys: dict[str, tuple[str | None, str]],
             cls = why.split(":")[0]
             reasons[cls] = reasons.get(cls, 0) + 1
     skip_failed = sorted(n for n in would_skip if results.get(n, ("", 0))[0] == "fail")
+    same_hits = matches(same_pr or [])
+    same_failed = sorted(n for n in same_hits if results.get(n, ("", 0))[0] == "fail")
     forced = "cmake-changed" if cmake_changed else ("control" if is_control(run_id) else None)
     return {"schema": SCHEMA, "mode": "shadow", "selected": len(tests),
             "keyed": sum(1 for k, _ in keys.values() if k), "receipt_runs": len(prior),
             "receipt_keys": len(known), "would_skip": len(would_skip),
             "would_skip_seconds": round(sum(results.get(n, ("", 0.0))[1] for n in would_skip), 1),
             "would_skip_failed": len(skip_failed), "would_skip_failed_names": skip_failed[:50],
+            "would_skip_trusted": len(would_skip),
+            "would_skip_trusted_seconds": round(sum(results.get(n, ("", 0.0))[1] for n in would_skip), 1),
+            "would_skip_trusted_failed": len(skip_failed),
+            "would_skip_trusted_failed_names": skip_failed[:50],
+            "would_skip_same_pr": len(same_hits),
+            "would_skip_same_pr_seconds": round(sum(results.get(n, ("", 0.0))[1] for n in same_hits), 1),
+            "would_skip_same_pr_failed": len(same_failed),
+            "would_skip_same_pr_failed_names": same_failed[:50],
             "ran_reasons": dict(sorted(reasons.items())), "would_force_full": forced,
             "run_failed": sum(1 for s, _ in results.values() if s == "fail")}
 
@@ -408,9 +447,10 @@ def lookup_failure(errors: list[str]) -> str:
 def summary_line(v: dict) -> str:
     forced = f"; this run would run in full ({v['would_force_full']})" if v.get("would_force_full") else ""
     failed = f"; **{v['lookup_error']}**" if v.get("lookup_error") else ""
-    return (f"- Per-test receipts (shadow): would skip {v['would_skip']} of {v['selected']} tests, "
-            f"~{v['would_skip_seconds']:.0f} s test time, from {v['receipt_runs']} receipt run(s); "
-            f"would-skip tests that failed here: **{v['would_skip_failed']}**{forced}{failed}\n")
+    return (f"- Per-test receipts (shadow): would skip {v['would_skip_trusted']} of {v['selected']} tests "
+            f"(~{v['would_skip_trusted_seconds']:.0f} s trusted); same-PR would skip {v['would_skip_same_pr']} "
+            f"(~{v['would_skip_same_pr_seconds']:.0f} s); trusted would-skip tests that failed here: "
+            f"**{v['would_skip_trusted_failed']}**{forced}{failed}\n")
 
 
 # --------------------------------------------------------------------------
@@ -447,32 +487,55 @@ def trust_refusal(repository: str, artifact: dict, run: dict, receipt: dict | No
     return None
 
 
-def _unzip_receipt(archive: bytes) -> dict | None:
+def _unzip_member(archive: bytes, filename: str) -> dict | None:
+    """The one JSON member of a downloaded archive, or None. The compressed
+    size is capped by the download; the expanded size is capped here, from the
+    declared size first and again while reading, so a small archive cannot
+    expand into memory."""
     if len(archive) > MAX_RECEIPT_BYTES:
         return None
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-            if bundle.namelist() != [RECEIPT_FILE]:
+            infos = bundle.infolist()
+            if [i.filename for i in infos] != [filename] or infos[0].file_size > MAX_EXPANDED_BYTES:
                 return None
-            return json.loads(bundle.read(RECEIPT_FILE))
-    except (zipfile.BadZipFile, json.JSONDecodeError, KeyError):
+            # The reader stops at the declared size, which was just capped; a
+            # member that expands past it fails its size and CRC check.
+            data = bundle.read(infos[0])
+        if len(data) > MAX_EXPANDED_BYTES:
+            return None
+        loaded = json.loads(data)
+        return loaded if isinstance(loaded, dict) else None
+    except (zipfile.BadZipFile, ValueError, KeyError, OSError, EOFError, zlib.error):
         return None
+
+
+def _unzip_receipt(archive: bytes) -> dict | None:
+    return _unzip_member(archive, RECEIPT_FILE)
+
+
+def _unzip_json(archive: bytes, filename: str) -> dict | None:
+    return _unzip_member(archive, filename)
 
 
 def load_receipts(repository: str, token: str, exclude_run: str | None,
                   fetch: Callable = _fetch_json, download: Callable = _download,
                   lookback: int = LOOKBACK, budget_secs: float = READ_BUDGET_SECS,
-                  clock: Callable[[], float] = time.monotonic
+                  clock: Callable[[], float] = time.monotonic,
+                  created_before: str | None = None
                   ) -> tuple[list[dict], list[str], list[str]]:
     """The newest `lookback` trusted receipts, read within `budget_secs` (the
     shadow must not hold the gate job), the reasons any were refused, and the
     requests that failed. A failed request is not a refusal: it says nothing
-    about the receipt, so it is reported as a failed lookup."""
+    about the receipt, so it is reported as a failed lookup. `created_before`
+    (an ISO-8601 UTC time) ignores receipts uploaded after it, so a lookup run
+    later reads the history the measured run itself could have read."""
     start = clock()
     url = (f"https://api.github.com/repos/{repository}/actions/artifacts?"
            + urllib.parse.urlencode({"name": ARTIFACT_NAME, "per_page": 100}))
     arts = [a for a in fetch(url, token).get("artifacts", [])
-            if a.get("name") == ARTIFACT_NAME and not a.get("expired")]
+            if a.get("name") == ARTIFACT_NAME and not a.get("expired")
+            and (created_before is None or (a.get("created_at") or "") <= created_before)]
     arts.sort(key=lambda a: a.get("created_at") or "", reverse=True)
     receipts, refusals, lookup_errors = [], [], []
     for art in arts:
@@ -496,6 +559,109 @@ def load_receipts(repository: str, token: str, exclude_run: str | None,
         else:
             receipts.append(receipt)
     return receipts, refusals, lookup_errors
+
+
+def run_unbound_reason(run: dict, run_id, repository: str, pr_number: str) -> str | None:
+    """Why a run's artifact may not count for pull request `pr_number`, from
+    the run record alone (read before any download), or None. A fork run is
+    excluded: its head repository must be this repository."""
+    if run.get("id") != run_id or run.get("path") != WORKFLOW_PATH or run.get("event") != "pull_request":
+        return "run is not a pull_request run of this workflow"
+    if (run.get("repository") or {}).get("full_name") != repository:
+        return "run belongs to another repository"
+    if (run.get("head_repository") or {}).get("full_name") != repository:
+        return "run's head repository is not this repository (fork)"
+    if not any(str(p.get("number")) == str(pr_number) for p in run.get("pull_requests") or []):
+        return f"run is not bound to pull request {pr_number}"
+    return None
+
+
+def _number_pair(value) -> bool:
+    return (isinstance(value, (list, tuple)) and len(value) == 2 and isinstance(value[0], str)
+            and isinstance(value[1], (int, float)) and not isinstance(value[1], bool))
+
+
+def measurement_problem(m: dict, run_id, pr_number: str) -> str | None:
+    """Why one historical measurement is refused, or None. Entries are judged
+    one at a time so a single malformed one never discards valid history."""
+    if m.get("schema") != EVAL_INPUTS_SCHEMA or m.get("event") != "pull_request":
+        return "schema or event differs"
+    if str(m.get("run_id")) != str(run_id) or str(m.get("pr_number")) != str(pr_number):
+        return "measurement is not bound to this run and pull request"
+    keys, results = m.get("keys"), m.get("results")
+    if not isinstance(keys, dict) or not isinstance(results, dict):
+        return "keys or results is not an object"
+    if not all(isinstance(v, (list, tuple)) and v and (v[0] is None or isinstance(v[0], str))
+               for v in keys.values()):
+        return "a key entry is malformed"
+    if not all(_number_pair(v) for v in results.values()):
+        return "a result entry is malformed"
+    return None
+
+
+def load_same_pr_measurements(repository: str, token: str, pr_number: str,
+                              exclude_run: str | None, fetch: Callable = _fetch_json,
+                              download: Callable = _download, lookback: int = LOOKBACK,
+                              budget_secs: float = READ_BUDGET_SECS,
+                              clock: Callable[[], float] = time.monotonic,
+                              created_before: str | None = None) -> tuple[list[dict], list[str], list[str]]:
+    """Read prior pull-request measurements for one PR as informational data.
+    A run's provenance is checked from its record before its archive is
+    downloaded, only matching runs count toward `lookback`, and an incomplete
+    search (pages or read budget spent) is reported so zero hits read right."""
+    start = clock()
+    arts, pages_full = [], True
+    for page in range(1, MAX_ARTIFACT_PAGES + 1):
+        url = (f"https://api.github.com/repos/{repository}/actions/artifacts?"
+               + urllib.parse.urlencode({"name": PR_EVAL_ARTIFACT_NAME, "per_page": 100, "page": page}))
+        batch = fetch(url, token).get("artifacts", [])
+        arts += [a for a in batch if a.get("name") == PR_EVAL_ARTIFACT_NAME and not a.get("expired")
+                 and (created_before is None or (a.get("created_at") or "") <= created_before)]
+        if len(batch) < 100:
+            pages_full = False
+            break
+    arts.sort(key=lambda a: a.get("created_at") or "", reverse=True)
+    measurements, refusals, errors = [], [], []
+    incomplete = pages_full
+    for art in arts:
+        if len(measurements) >= lookback:
+            break
+        if clock() - start > budget_secs:
+            incomplete = True
+            break
+        run_id = (art.get("workflow_run") or {}).get("id")
+        if exclude_run is not None and str(run_id) == str(exclude_run):
+            continue
+        try:
+            run = fetch(f"https://api.github.com/repos/{repository}/actions/runs/{run_id}", token)
+            why = run_unbound_reason(run, run_id, repository, pr_number)
+            if why:
+                continue  # another PR's run: not an error, and nothing is downloaded
+            measurement = _unzip_json(download(art["archive_download_url"], token), PR_EVAL_FILE)
+        except Exception as exc:  # noqa: BLE001 - failed reads remain visible
+            errors.append(f"run {run_id}: {pmr.describe_lookup_error(exc)}")
+            continue
+        why = "archive is not one bounded JSON member" if measurement is None \
+            else measurement_problem(measurement, run_id, pr_number)
+        if why:
+            refusals.append(f"run {run_id}: {why}")
+        else:
+            measurements.append(measurement)
+    if incomplete:
+        refusals.append(f"search incomplete: {len(measurements)} measurement(s) read for pull request {pr_number}; "
+                        "older runs were not reached")
+    return measurements, refusals, errors
+
+
+def measurement_receipt(measurement: dict) -> dict:
+    passed = {}
+    for name, result in (measurement.get("results") or {}).items():
+        key = (measurement.get("keys") or {}).get(name, [None])[0]
+        if key and result and result[0] == "pass":
+            passed[key] = {"name": name, "seconds": result[1]}
+    return {"run_id": str(measurement.get("run_id", "")), "passed": passed,
+            "failed": [n for n, r in (measurement.get("results") or {}).items()
+                       if r and r[0] == "fail"]}
 
 
 # --------------------------------------------------------------------------
@@ -523,9 +689,11 @@ def cmd_run(a: argparse.Namespace) -> int:
         results = junit_results(Path(a.junit))
         blobs = tracked_blobs(source_root, a.merge_sha)
         base = subprocess.run(["git", "-C", str(source_root), "rev-parse", "--verify", "--quiet",
-                               f"{a.merge_sha}^1"], capture_output=True, text=True).stdout.strip()
+                               f"{a.merge_sha}^1"], capture_output=True, text=True,
+                              encoding="utf-8").stdout.strip()
         changed = (subprocess.run(["git", "-C", str(source_root), "diff", "--name-only", base, a.merge_sha],
-                                  capture_output=True, text=True, check=True).stdout.split() if base else [])
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  check=True).stdout.split() if base else [])
         seed = {}
         if a.identity_json and Path(a.identity_json).is_file():
             ident = json.loads(Path(a.identity_json).read_text(encoding="utf-8"))
@@ -545,35 +713,99 @@ def cmd_run(a: argparse.Namespace) -> int:
         # reuse record (tools/ci/reuse_record.py) carries it as output_key.
         Path(a.keys_out).write_text(json.dumps({n: {"key": k, "kind": kind} for n, (k, kind) in keys.items()},
                                                sort_keys=True), encoding="utf-8")
+    script_inputs = ats.load_script_inputs(source_root)
+    reasons = {t.get("name", ""): always_run_reason(t, script_inputs) for t in tests}
+    cmake_changed = ats.classify_changes(changed)["cmake_changed"] if base else True
+    measured = {"run_id": str(a.run_id), "merge_sha": a.merge_sha,
+                "event": a.event, "pr_number": a.pr_number,
+                "cmake_changed": cmake_changed,
+                "tests": list(reasons), "reasons": reasons,
+                "keys": {n: list(k) for n, k in keys.items()},
+                "results": {n: list(r) for n, r in results.items()},
+                "receipts_written": len(receipt["passed"]), "key_seconds": round(keyed_at - t0, 1),
+                "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}  # clock-ok: records when the measurement was taken
+    if a.lookup == "deferred":
+        # The receipt lookup reads ~20 artifacts through the API and decides
+        # nothing, so the required job only records what it measured; the
+        # advisory `test-receipts-shadow` job runs `evaluate` on it.
+        Path(a.eval_inputs_out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.eval_inputs_out).write_text(json.dumps({"schema": EVAL_INPUTS_SCHEMA, **measured}),
+                                           encoding="utf-8")
+        print(f"test-receipts shadow: wrote {measured['receipts_written']} receipts; "
+              f"lookup deferred to the advisory job ({a.eval_inputs_out})")
+        return 0
+    return lookup_and_report(measured, a.repository, a.token, a.summary, t0, created_before=None)
+
+
+def lookup_and_report(m: dict, repository: str, token: str, summary_path: str | None,
+                      t0: float, created_before: str | None) -> int:
+    """Read the trusted receipts, judge `m` (what one run measured) against
+    them, and print the notice and summary line."""
     prior, refusals, lookup_errors = [], [], []
-    if a.token:
+    if token:
         try:
-            prior, refusals, lookup_errors = load_receipts(a.repository, a.token, a.run_id)
+            prior, refusals, lookup_errors = load_receipts(repository, token, m["run_id"],
+                                                           created_before=created_before)
         except Exception as exc:  # noqa: BLE001 - no receipts is a verdict of zero hits, stated
             lookup_errors.append(f"listing: {pmr.describe_lookup_error(exc)}")
+    same_pr, same_refusals, same_errors = [], [], []
+    if m.get("event") == "pull_request" and m.get("pr_number"):
+        try:
+            measurements, same_refusals, same_errors = load_same_pr_measurements(
+                repository, token, str(m["pr_number"]), m["run_id"],
+                created_before=created_before)
+            for item in measurements:
+                try:
+                    same_pr.append(measurement_receipt(item))
+                except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+                    same_refusals.append(f"run {item.get('run_id')}: measurement could not be converted")
+        except Exception as exc:  # noqa: BLE001 - same-PR evidence is advisory
+            same_errors.append(f"listing: {pmr.describe_lookup_error(exc)}")
     for why in refusals[:10]:
         print("test-receipts shadow: receipt refused; continuing without reuse", file=sys.stderr)
     for why in lookup_errors[:10]:
         print(f"test-receipts shadow: receipt lookup failed: {why}", file=sys.stderr)  # codeql[py/clear-text-logging-sensitive-data]
     if lookup_errors:
         print(f"::warning title={TITLE}-lookup::{lookup_failure(lookup_errors)}")
-    cmake_changed = ats.classify_changes(changed)["cmake_changed"] if base else True
-    verdict = evaluate(tests, keys, prior, results, ats.load_script_inputs(source_root),
-                       cmake_changed, int(a.run_id) if str(a.run_id).isdigit() else None)
-    verdict.update({"receipts_written": len(receipt["passed"]), "refused_receipts": len(refusals),
-                    "lookup_errors": len(lookup_errors),
+    keys = {n: tuple(k) for n, k in m["keys"].items()}
+    results = {n: tuple(r) for n, r in m["results"].items()}
+    run_id = str(m["run_id"])
+    verdict = evaluate([{"name": n} for n in m["tests"]], keys, prior, results, {},
+                       m["cmake_changed"], int(run_id) if run_id.isdigit() else None,
+                       always_run=m["reasons"], same_pr=same_pr)
+    verdict.update({"receipts_written": m["receipts_written"], "refused_receipts": len(refusals),
+                    "lookup_errors": len(lookup_errors), "event": m.get("event", "merge_group"),
+                    "same_pr_receipt_runs": len(same_pr),
+                    "same_pr_refused": len(same_refusals),
+                    "same_pr_search_incomplete": any(r.startswith("search incomplete") for r in same_refusals),
+                    "same_pr_lookup_errors": len(same_errors),
                     "lookup_error": lookup_failure(lookup_errors) if lookup_errors else None,
-                    "key_seconds": round(keyed_at - t0, 1),
+                    "key_seconds": m["key_seconds"],
                     "seconds": round(time.monotonic() - t0, 1)})
     print(f"test-receipts shadow: would skip {verdict['would_skip']} of {verdict['selected']} "
           f"(~{verdict['would_skip_seconds']:.0f} s); would-skip tests that failed: "
           f"{verdict['would_skip_failed']}; wrote {verdict['receipts_written']} receipts")
     print(f"::notice title={TITLE}::{json.dumps(verdict, sort_keys=True)}")
-    summary = a.summary or os.environ.get("GITHUB_STEP_SUMMARY")
+    summary = summary_path or os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
-            fh.write(summary_line(verdict))
+            fh.write(summary_line(verdict))  # codeql[py/clear-text-storage-sensitive-data]
     return 0
+
+
+def cmd_evaluate(a: argparse.Namespace) -> int:
+    """The deferred half of `run --lookup deferred`: judge a recorded
+    measurement against the receipts that existed when it was taken."""
+    t0 = time.monotonic()
+    try:
+        m = json.loads(Path(a.inputs).read_text(encoding="utf-8"))
+        if m.get("schema") != EVAL_INPUTS_SCHEMA:
+            raise ValueError(f"schema {m.get('schema')!r} is not {EVAL_INPUTS_SCHEMA}")
+    except (OSError, ValueError) as exc:
+        print(f"test-receipts shadow: no verdict, input unreadable: {exc}", file=sys.stderr)
+        return 2
+    return lookup_and_report(m, a.repository, a.token, a.summary, t0 - m["key_seconds"],
+                             created_before=m["measured_at"])
 
 
 def main(argv: list[str]) -> int:
@@ -588,13 +820,26 @@ def main(argv: list[str]) -> int:
     r.add_argument("--junit", required=True)
     r.add_argument("--selected-json", required=True)
     r.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    r.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", "merge_group"))
+    r.add_argument("--pr-number", default=os.environ.get("PR_NUMBER", ""))
     r.add_argument("--receipts-out", required=True)
     r.add_argument("--identity-json", default=None)
     r.add_argument("--keys-out", default=None, help="write every entry's key (or unkeyable kind) here")
     r.add_argument("--summary", default=None)
     r.add_argument("--toolchain-id", default=None, help="override the probed toolchain identity (tests)")
+    r.add_argument("--lookup", choices=("in-job", "deferred"), default="in-job",
+                   help="deferred: write the measurement to --eval-inputs-out and read no receipts")
+    r.add_argument("--eval-inputs-out", default=None)
     r.set_defaults(func=cmd_run)
+    e = sub.add_parser("evaluate", help="judge a `run --lookup deferred` measurement against the receipts")
+    e.add_argument("--inputs", required=True)
+    e.add_argument("--repository", required=True)
+    e.add_argument("--token", default=os.environ.get("GITHUB_TOKEN", ""))
+    e.add_argument("--summary", default=None)
+    e.set_defaults(func=cmd_evaluate)
     a = ap.parse_args(argv[1:])
+    if getattr(a, "lookup", None) == "deferred" and not a.eval_inputs_out:
+        ap.error("--lookup deferred needs --eval-inputs-out")
     return a.func(a)
 
 

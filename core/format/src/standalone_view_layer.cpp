@@ -337,13 +337,15 @@ bool StandaloneApp::run_view_editor(bool use_gpu, const StandaloneConfig& effect
     // / settings poll) rather than clobbering it: capture the current
     // `pre_screenshot_idle` (empty in the inspector-off build, where the
     // standalone idle callback is installed directly) and call it first.
-    // poll() is cheap and safe when the window is hidden or no probe is set.
+    // The inspector polls only while it is on screen: the probe's capture ring
+    // has a single reader, and a hidden inspector draining it would take whole
+    // blocks from the PULP_AUDIO_CAPTURE_WAV and scope dumps.
     if (audio_inspector_ptr) {
         auto prior_idle = pre_screenshot_idle;
         pre_screenshot_idle = [prior_idle, audio_inspector_ptr] {
             if (prior_idle)
                 prior_idle();
-            audio_inspector_ptr->poll();
+            audio_inspector_ptr->poll_when_visible();
         };
         window->set_idle_callback(pre_screenshot_idle);
     }

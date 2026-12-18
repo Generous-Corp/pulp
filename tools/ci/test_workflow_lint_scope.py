@@ -160,6 +160,12 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(wls.decide([".github/workflows/build.yml"], self.globs))
         self.assertTrue(wls.decide(["tools/ci/flake_exoneration.py"], self.globs))
 
+    def test_vellum_closure_receipt_inputs_are_in_scope(self) -> None:
+        for path in ("tools/deps/manifest.json", "tools/scripts/vellum_closure.py",
+                     "tools/scripts/vellum_d3_units.json"):
+            with self.subTest(path=path):
+                self.assertTrue(wls.decide([path], self.globs))
+
     def test_negative_control_source_change_is_out_of_scope(self) -> None:
         self.assertFalse(wls.decide(["core/view/src/widgets.cpp", "docs/guides/ci.md"], self.globs))
 
@@ -176,6 +182,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(wls.event_range({"EVENT": "pull_request", "PR_BASE": "a", "PR_HEAD": "b"}), ("a", "b"))
         self.assertEqual(wls.event_range({"EVENT": "push", "PUSH_BEFORE": "a", "PUSH_AFTER": "b"}), ("a", "b"))
         self.assertIsNone(wls.event_range({"EVENT": "push", "PUSH_BEFORE": wls.ZERO_SHA, "PUSH_AFTER": "b"}))
+        # A new ref in a SHA-256 repository sends the 64-zero "before" ID.
+        self.assertIsNone(wls.event_range({"EVENT": "push", "PUSH_BEFORE": "0" * 64, "PUSH_AFTER": "b"}))
         self.assertIsNone(wls.event_range({"EVENT": "merge_group", "MQ_BASE": "", "MQ_HEAD": "b"}))
         self.assertIsNone(wls.event_range({"EVENT": "workflow_dispatch"}))
 

@@ -74,7 +74,9 @@ const std::vector<const ReferencePattern*>& staging_patterns() {
     static const std::vector<const ReferencePattern*> patterns{
         &pulp::import_design::html_reference_pattern(),
         &pulp::import_design::html_scannable_reference_pattern(),
-        &pulp::import_design::html_srcset_pattern()};
+        &pulp::import_design::html_srcset_pattern(),
+        &pulp::import_design::html_design_component_pattern(),
+        &pulp::import_design::html_external_component_pattern()};
     return patterns;
 }
 
@@ -82,7 +84,7 @@ const std::vector<const ReferencePattern*>& staging_patterns() {
 
 TEST_CASE("HTML reference scan yields exactly the regex iterator's matches",
           "[import-design][browser-capture][staging]") {
-    // One reference per alternative of the three patterns, in lower, upper
+    // One reference per alternative of the general patterns, in lower, upper
     // and mixed case, so a literal missing from a pattern's starts drops a
     // match the iterator finds.
     const std::vector<std::string> references{"src='a.js'",
@@ -221,6 +223,53 @@ TEST_CASE("HTML staging copies only the explicit contained dependency graph",
     CHECK(fs::exists(staged.root / "assets/theme.css"));
     CHECK(fs::exists(staged.root / "fonts/ui.woff2"));
     CHECK_FALSE(fs::exists(staged.root / "unrelated-secret.txt"));
+}
+
+TEST_CASE("HTML staging follows Claude design component imports",
+          "[import-design][browser-capture][staging][claude]") {
+    TempTree tree;
+    tree.write("CelloPMS.dc.html", R"(<dc-import name="Instrument"></dc-import>)");
+    tree.write("Instrument.dc.html", R"(<dc-import name='PlateCello'></dc-import>)");
+    tree.write("PlateCello.dc.html", "<svg></svg>");
+    tree.write("unrelated.dc.html", "not part of the component graph");
+
+    const auto staged = stage_html_project(tree.root / "CelloPMS.dc.html",
+                                           R"(<dc-import name="Instrument"></dc-import>)");
+    INFO(staged.error);
+    REQUIRE(staged);
+    CHECK(fs::exists(staged.root / "Instrument.dc.html"));
+    CHECK(fs::exists(staged.root / "PlateCello.dc.html"));
+    CHECK_FALSE(fs::exists(staged.root / "unrelated.dc.html"));
+}
+
+TEST_CASE("HTML design components resolve from the project root",
+          "[import-design][browser-capture][staging][claude]") {
+    TempTree tree;
+    tree.write("CelloPMS.dc.html", R"(<dc-import component="components/Instrument"></dc-import>)");
+    tree.write("components/Instrument.dc.html", R"(<dc-import name="PlateCello"></dc-import>)");
+    tree.write("PlateCello.dc.html", "<svg></svg>");
+
+    const auto staged =
+        stage_html_project(tree.root / "CelloPMS.dc.html",
+                           R"(<dc-import component="components/Instrument"></dc-import>)");
+    INFO(staged.error);
+    REQUIRE(staged);
+    CHECK(fs::exists(staged.root / "components/Instrument.dc.html"));
+    CHECK(fs::exists(staged.root / "PlateCello.dc.html"));
+    CHECK_FALSE(fs::exists(staged.root / "components/PlateCello.dc.html"));
+}
+
+TEST_CASE("HTML x-import stages external module attributes",
+          "[import-design][browser-capture][staging][claude]") {
+    TempTree tree;
+    tree.write("index.html", R"(<x-import from="modules/widgets.js"></x-import>)");
+    tree.write("modules/widgets.js", "export const Button = {}; ");
+
+    const auto staged = stage_html_project(tree.root / "index.html",
+                                           R"(<x-import from="modules/widgets.js"></x-import>)");
+    INFO(staged.error);
+    REQUIRE(staged);
+    CHECK(fs::exists(staged.root / "modules/widgets.js"));
 }
 
 TEST_CASE("HTML staging enforces the per-file limit on the entry itself",

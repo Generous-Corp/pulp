@@ -9,6 +9,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <pulp/dataplane/value_channel_set.hpp>
+#include <pulp/dataplane/value_source.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/au_v2_resize_accept.hpp>
 #include <pulp/format/detail/editor_size_constraint.hpp>
@@ -761,6 +763,211 @@ TEST_CASE("a throwing editor factory fails session creation without escaping", "
             processor, f.store, factory, {}, ContractEditorSession::IdleSource::host_driven);
         REQUIRE_FALSE(session);
     }());
+}
+
+namespace {
+
+/// A processor that declares one meter channel and publishes into it.
+class MeterProcessor : public GainProcessor {
+  public:
+    MeterProcessor() {
+        meter = channels.declare_meter("level");
+    }
+    pulp::dataplane::ValueChannelSet* value_channels() override {
+        return &channels;
+    }
+    void publish(float peak) {
+        pulp::dataplane::MeterFrame frame;
+        frame.channels = 1;
+        frame.rms[0] = peak;
+        frame.peak[0] = peak;
+        meter->publish(frame);
+    }
+
+    pulp::dataplane::ValueChannelSet channels;
+    pulp::dataplane::MeterSource* meter = nullptr;
+};
+
+/// A processor that hands its channels out only under a lease, the way the
+/// reloadable shell does, and can replace them as a reload would.
+class LeasedChannelsProcessor final : public GainProcessor {
+  public:
+    LeasedChannelsProcessor() {
+        reload();
+    }
+    pulp::dataplane::ValueChannelSet* value_channels() override {
+        return nullptr;
+    }
+    void visit_value_channels(
+        const std::function<void(pulp::dataplane::ValueChannelSet*)>& visitor) override {
+        if (visitor)
+            visitor(channels.get());
+    }
+    void reload() {
+        auto next = std::make_unique<pulp::dataplane::ValueChannelSet>();
+        next->declare_meter("level");
+        channels = std::move(next);
+    }
+
+    std::unique_ptr<pulp::dataplane::ValueChannelSet> channels;
+};
+
+/// Records the visual port its context gives it, and on each idle tick asks
+/// for a frame when a channel published since the last tick, as a frame-driven
+/// editor does.
+class VisualEditor final : public Editor {
+  public:
+    explicit VisualEditor(EditorContext& context) : port(context.visuals()) {
+        if (port)
+            counts.assign(port->channel_count(), 0);
+    }
+    bool supports_parent(NativeParentKind kind) const override {
+        return kind == NativeParentKind::cocoa_view;
+    }
+    bool attach(const NativeParent&) override {
+        return true;
+    }
+    void detach() override {}
+    void invalidate() override {}
+    EditorSize size() const override {
+        return {400, 300, 1.0};
+    }
+    bool set_size(const EditorSize&) override {
+        return true;
+    }
+    void idle() override {
+        if (!port)
+            return;
+        bool published = false;
+        for (std::size_t i = 0; i < counts.size(); ++i)
+            if (std::exchange(counts[i], port->publish_count(i)) != counts[i])
+                published = true;
+        if (published)
+            ++frame_requests;
+    }
+
+    VisualPort* port = nullptr;
+    std::vector<std::uint32_t> counts;
+    int frame_requests = 0;
+};
+
+class VisualFactory final : public EditorFactory {
+  public:
+    bool supports(EditorRole role) const override {
+        return role == EditorRole::editor;
+    }
+    std::unique_ptr<Editor> create(Processor&, EditorContext& context, EditorRole) override {
+        auto editor = std::make_unique<VisualEditor>(context);
+        last = editor.get();
+        return editor;
+    }
+    VisualEditor* last = nullptr;
+};
+
+} // namespace
+
+TEST_CASE("a contract session gives its editor a visual port over the processor's channels",
+          "[editor-host][visual-port]") {
+    Fixture f;
+    MeterProcessor processor;
+    VisualFactory factory;
+    auto session = ContractEditorSession::create(processor, f.store, factory, {},
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(factory.last);
+    auto* port = factory.last->port;
+    REQUIRE(port);
+    const auto level = port->find("level", VisualChannelShape::meter);
+    REQUIRE(level);
+
+    int parent = 0;
+    REQUIRE(session->attach({NativeParentKind::cocoa_view, &parent, 0}));
+    // Nothing published: idle ticks ask for no frames.
+    for (int i = 0; i < 10; ++i)
+        session->tick();
+    CHECK(factory.last->frame_requests == 0);
+
+    // One publish: the next tick asks for exactly one frame and reads it.
+    processor.publish(0.5f);
+    session->tick();
+    CHECK(factory.last->frame_requests == 1);
+    session->tick();
+    CHECK(factory.last->frame_requests == 1);
+    float rms[1] = {};
+    float peak[1] = {};
+    CHECK(port->read_meter(*level, rms, peak) == 1);
+    CHECK(peak[0] == Catch::Approx(0.5f));
+    session->close_for_owner();
+}
+
+TEST_CASE("a processor without value channels gives its editor no visual port",
+          "[editor-host][visual-port]") {
+    Fixture f;
+    VisualFactory factory;
+    SECTION("no channel set") {
+        GainProcessor processor;
+        auto session = ContractEditorSession::create(processor, f.store, factory, {});
+        REQUIRE(session);
+        CHECK(factory.last->port == nullptr);
+    }
+    SECTION("an empty channel set") {
+        class EmptyChannels final : public GainProcessor {
+          public:
+            pulp::dataplane::ValueChannelSet* value_channels() override {
+                return &channels;
+            }
+            pulp::dataplane::ValueChannelSet channels;
+        } processor;
+        auto session = ContractEditorSession::create(processor, f.store, factory, {});
+        REQUIRE(session);
+        CHECK(factory.last->port == nullptr);
+    }
+}
+
+TEST_CASE("a processor whose channels a reload can replace gives its editor no visual port",
+          "[editor-host][visual-port]") {
+    Fixture f;
+    LeasedChannelsProcessor processor;
+    VisualFactory factory;
+    auto session = ContractEditorSession::create(processor, f.store, factory, {},
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    CHECK(factory.last->port == nullptr);
+    int parent = 0;
+    REQUIRE(session->attach({NativeParentKind::cocoa_view, &parent, 0}));
+    // A reload frees the channels the session saw at create; the editor holds
+    // nothing that points into them.
+    processor.reload();
+    session->tick();
+    CHECK(factory.last->frame_requests == 0);
+    session->close_for_owner();
+}
+
+TEST_CASE("a visual port reads nothing once its owner is gone, even after the processor is "
+          "destroyed",
+          "[editor-host][visual-port]") {
+    Fixture f;
+    auto processor = std::make_unique<MeterProcessor>();
+    VisualFactory factory;
+    auto session = ContractEditorSession::create(*processor, f.store, factory, {},
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    auto* port = factory.last->port;
+    REQUIRE(port);
+    processor->publish(0.25f);
+    REQUIRE(port->publish_count(0) != 0);
+
+    session->disconnect_owner();
+    processor.reset();
+    float rms[1] = {};
+    float peak[1] = {};
+    CHECK(port->channel_count() == 0);
+    CHECK(port->channel(0).name.empty());
+    CHECK(port->publish_count(0) == 0);
+    CHECK(port->read_meter(0, rms, peak) == 0);
+    float value = 0.0f;
+    CHECK_FALSE(port->read_scalar(0, value));
+    session->close_for_owner();
 }
 
 TEST_CASE("a contract session whose owner is gone draws no more frames", "[editor-host]") {

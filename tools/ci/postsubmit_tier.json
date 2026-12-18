@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "cadence": {
+    "min_merges": 20,
+    "max_hours": 6
+  },
+  "lanes": {
+    "full-suite": {
+      "gates": true,
+      "workflow": "nightly-full-build.yml",
+      "what": "Full build with examples on, and every ctest label group, including the five the required gate excludes"
+    }
+  }
+}

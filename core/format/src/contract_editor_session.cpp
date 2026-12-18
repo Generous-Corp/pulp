@@ -5,6 +5,7 @@
 #include <pulp/format/native_surface_host.hpp>
 
 #include <pulp/format/processor.hpp>
+#include <pulp/format/value_channel_visual_port.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/state/store.hpp>
@@ -12,7 +13,9 @@
 #include <algorithm>
 #include <atomic>
 #include <exception>
+#include <chrono>
 #include <optional>
+#include <thread>
 #include <utility>
 
 namespace pulp::format {
@@ -38,6 +41,115 @@ class MainThreadSnapTimer final : public ContractEditorSession::SnapTimer {
     detail::MainThreadTimer timer_;
 };
 
+// The editor's view of the processor's value channels, cut when the owner
+// goes away. A read registers itself before it looks at the channels, and
+// disconnect() waits for registered reads to finish, so once disconnect()
+// returns nothing reads the processor's sources again, even if the processor
+// is destroyed on another thread right after. Reads stay lock-free.
+class SessionVisualPort final : public VisualPort {
+  public:
+    explicit SessionVisualPort(std::unique_ptr<ValueChannelVisualPort> inner)
+        : inner_(std::move(inner)) {}
+
+    // Waits for every registered read to finish, with no time limit, the same
+    // policy as StateStoreParamPort::disconnect(): a host that disposes of the
+    // plug-in off the main thread can wait here, but returning earlier would
+    // let a descheduled read touch the sources after the processor is gone. A
+    // read takes no lock and cannot block, and disconnect() never runs inside a
+    // read on the same thread, so the wait ends.
+    void disconnect() noexcept {
+        connected_.store(false);
+        const auto slow = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        bool reported = false;
+        while (readers_.load() != 0) {
+            if (!reported && std::chrono::steady_clock::now() > slow) {
+                runtime::log_error("editor host: a visual read is still running while its owner "
+                                   "goes away; waiting for it");
+                reported = true;
+            }
+            std::this_thread::yield();
+        }
+    }
+
+    std::size_t channel_count() const noexcept override {
+        Read read(*this);
+        return read ? inner_->channel_count() : 0;
+    }
+    VisualChannelInfo channel(std::size_t index) const noexcept override {
+        // The info's strings live in the processor's channel set.
+        Read read(*this);
+        return read ? inner_->channel(index) : VisualChannelInfo{};
+    }
+    bool read_scalar(std::size_t index, float& value) noexcept override {
+        Read read(*this);
+        return read && inner_->read_scalar(index, value);
+    }
+    std::size_t read_meter(std::size_t index, std::span<float> rms,
+                           std::span<float> peak) noexcept override {
+        Read read(*this);
+        return read ? inner_->read_meter(index, rms, peak) : 0;
+    }
+    std::size_t read_vector(std::size_t index, std::span<float> samples) noexcept override {
+        Read read(*this);
+        return read ? inner_->read_vector(index, samples) : 0;
+    }
+    std::size_t read_events(std::size_t index, std::span<VisualEvent> events) noexcept override {
+        Read read(*this);
+        return read ? inner_->read_events(index, events) : 0;
+    }
+    std::uint32_t publish_count(std::size_t index) const noexcept override {
+        Read read(*this);
+        return read ? inner_->publish_count(index) : 0;
+    }
+
+  private:
+    class Read {
+      public:
+        explicit Read(const SessionVisualPort& port) noexcept : port_(port) {
+            port_.readers_.fetch_add(1);
+            ok_ = port_.connected_.load();
+        }
+        ~Read() {
+            port_.readers_.fetch_sub(1);
+        }
+        explicit operator bool() const noexcept {
+            return ok_;
+        }
+
+      private:
+        const SessionVisualPort& port_;
+        bool ok_ = false;
+    };
+
+    std::unique_ptr<ValueChannelVisualPort> inner_;
+    mutable std::atomic<int> readers_{0};
+    std::atomic<bool> connected_{true};
+};
+
+// The port a session offers its editor: one over the processor's value
+// channels, or null when it declares none. A processor that hands its
+// channels out only under a lease (visit_value_channels(), the reloadable
+// shell) can replace them on a reload, and the port resolves its channels
+// once, so that editor gets no port rather than one that could dangle.
+std::unique_ptr<SessionVisualPort> make_visual_port(Processor& processor) {
+    if (auto* channels = processor.value_channels()) {
+        auto inner = std::make_unique<ValueChannelVisualPort>(channels);
+        if (inner->channel_count() == 0)
+            return nullptr;
+        return std::make_unique<SessionVisualPort>(std::move(inner));
+    }
+    bool leased = false;
+    processor.visit_value_channels(
+        [&](view::ValueChannelSet* channels) { leased = channels != nullptr; });
+    if (leased) {
+        static std::atomic<bool> reported{false};
+        if (!reported.exchange(true))
+            runtime::log_info("editor host: this processor's value channels can be replaced by a "
+                              "reload, so its editor gets no visual port");
+    }
+    return nullptr;
+}
+
 } // namespace
 
 void ContractEditorSession::set_snap_timer_factory_for_testing(SnapTimerFactory factory) {
@@ -46,14 +158,16 @@ void ContractEditorSession::set_snap_timer_factory_for_testing(SnapTimerFactory 
 
 class ContractEditorSession::Context final : public EditorContext {
   public:
-    Context(ContractEditorSession& session, ParamPort& port, EditorHostKind kind, HostHooks hooks)
-        : session_(session), port_(port), kind_(kind), hooks_(std::move(hooks)) {}
+    Context(ContractEditorSession& session, ParamPort& port, EditorHostKind kind, HostHooks hooks,
+            std::unique_ptr<SessionVisualPort> visuals)
+        : session_(session), port_(port), kind_(kind), hooks_(std::move(hooks)),
+          visuals_(std::move(visuals)) {}
 
     ParamPort& params() override {
         return port_;
     }
     VisualPort* visuals() override {
-        return nullptr;
+        return visuals_.get();
     }
     bool request_resize(const EditorSize& size) override {
         if (owner_gone_.load() || !hooks_.request_resize || size.width == 0 || size.height == 0)
@@ -99,6 +213,8 @@ class ContractEditorSession::Context final : public EditorContext {
     }
     void owner_gone() {
         owner_gone_.store(true);
+        if (visuals_)
+            visuals_->disconnect();
     }
     EditorHostKind host_kind() const override {
         return kind_;
@@ -124,6 +240,7 @@ class ContractEditorSession::Context final : public EditorContext {
     EditorHostKind kind_;
     HostHooks hooks_;
     NativeSurfaceHostState native_surface_;
+    std::unique_ptr<SessionVisualPort> visuals_;
     std::atomic<bool> owner_gone_{false};
 };
 
@@ -225,8 +342,8 @@ ContractEditorSession::create(Processor& processor, state::StateStore& store,
 ContractEditorSession::ContractEditorSession(Processor& processor, state::StateStore& store,
                                              HostHooks hooks, IdleSource idle)
     : idle_source_(idle), store_(store), port_(std::make_unique<StateStoreParamPort>(store)),
-      context_(
-          std::make_unique<Context>(*this, *port_, processor.editor_host_kind(), std::move(hooks))),
+      context_(std::make_unique<Context>(*this, *port_, processor.editor_host_kind(),
+                                         std::move(hooks), make_visual_port(processor))),
       snap_timer_(snap_timer_factory() ? snap_timer_factory()()
                                        : std::make_unique<MainThreadSnapTimer>()) {}
 

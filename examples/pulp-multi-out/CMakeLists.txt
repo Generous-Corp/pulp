@@ -6,10 +6,14 @@
 
 # ── Headless routing test ────────────────────────────────────────────────────
 if(PULP_BUILD_TESTS)
-    add_executable(pulp-multi-out-test test_pulp_multi_out.cpp)
+    # Also compiles the agent-toolkit synth: its MIDI-offset assertion lives in
+    # this example-owned target (see test_pulp_multi_out.cpp).
+    add_executable(pulp-multi-out-test test_pulp_multi_out.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../agent-toolkit-synth/agent_toolkit_synth.cpp)
     target_link_libraries(pulp-multi-out-test PRIVATE
         pulp::format pulp::audio pulp::midi pulp::state Catch2::Catch2WithMain)
-    target_include_directories(pulp-multi-out-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(pulp-multi-out-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/../agent-toolkit-synth)
     catch_discover_tests(pulp-multi-out-test)
 endif()
 

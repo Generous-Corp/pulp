@@ -194,6 +194,10 @@ struct StandaloneConfig {
     // milliseconds. A knob being dragged keeps pushing the save back; one that
     // has been changing for ten seconds is saved regardless.
     int state_save_debounce_ms = 1500;
+    // Optional input device for standalone capture. Empty follows the
+    // platform default input when input_channels is non-zero. Appended to
+    // preserve the legacy positional aggregate prefix.
+    std::string audio_input_device_id;
 };
 
 } // namespace pulp::format

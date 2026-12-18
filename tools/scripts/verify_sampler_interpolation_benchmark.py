@@ -41,7 +41,7 @@ EXPECTED_BUDGETS = {
     "cubic-lagrange": 35.0,
     "ratio-sinc": 480.0,
 }
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SOURCE_BUNDLE_PATHS = (
     "core/audio/include/pulp/audio/loop_types.hpp",

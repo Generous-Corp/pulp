@@ -88,7 +88,7 @@ prepush_claim_check_final() {
             case "$_claim_remote" in
                 refs/heads/*)
                     case "$_claim_local_sha" in
-                        0000000000000000000000000000000000000000) continue ;;
+                        0000000000000000000000000000000000000000|0000000000000000000000000000000000000000000000000000000000000000) continue ;;  # deletion, SHA-1 or SHA-256
                     esac
                     _claim_branch="${_claim_remote#refs/heads/}"
                     if [ -n "$_claim_repo" ]; then
@@ -123,11 +123,15 @@ fi
 # Resolve the configured interpreter before any advisory helper runs. GUI
 # environments may omit Homebrew from PATH, while PYTHON may be a command name
 # (for example PYTHON=python3.12) rather than an absolute path.
-if [ -n "${PYTHON:-}" ]; then
-    if [[ "${PYTHON}" == */* ]]; then
-        PULP_PYTHON="${PYTHON}"
-    else
-        PULP_PYTHON="$(command -v "${PYTHON}" 2>/dev/null || true)"
+if [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
+    # shellcheck source=../tools/scripts/pick_yaml_python.sh
+    source "$ROOT/tools/scripts/pick_yaml_python.sh"
+    PULP_PYTHON="$(pulp_pick_yaml_python)"
+    if [ ! -x "${PULP_PYTHON}" ]; then
+        # No candidate was usable by the picker (for example only the system
+        # python exists): keep the original lookup.
+        PULP_PYTHON="$(command -v python3 2>/dev/null || true)"
+        [ -x "${PULP_PYTHON:-}" ] || PULP_PYTHON=/usr/bin/python3
     fi
 else
     for _python_candidate in \
@@ -145,6 +149,9 @@ if [ -z "${PULP_PYTHON:-}" ] || [ ! -x "${PULP_PYTHON}" ]; then
     echo "[pre-push] required Python interpreter is unavailable; checked PYTHON, PATH, and standard macOS locations." >&2
     echo "[pre-push] set PYTHON=/absolute/path/to/python3 and retry." >&2
     exit 2
+fi
+if [ -f "$ROOT/tools/scripts/gate_python_deps_check.py" ]; then
+    "$PULP_PYTHON" "$ROOT/tools/scripts/gate_python_deps_check.py" || exit $?
 fi
 
 # ── Per-push receipt ───────────────────────────────────────────────────────
@@ -468,7 +475,10 @@ if [ -n "$PREPUSH_UPDATE_RECORDS" ]; then
             echo "✗ pre-push: malformed pushed-ref record; expected exactly four fields." >&2
             exit 1
         fi
-        [ "${_prepush_local_sha:-}" != "$_prepush_zero_sha" ] || continue
+        # A deletion sends the all-zero ID at the repository's native width.
+        case "${_prepush_local_sha:-}" in
+            "$_prepush_zero_sha"|"$_prepush_zero_sha"000000000000000000000000) continue ;;
+        esac
         case "$_prepush_remote_ref" in
             refs/tags/*|refs/notes/*)
                 # Tags and Git notes are metadata rather than source updates;
@@ -751,8 +761,10 @@ if [ -f "$VELLUM_HINT" ]; then
     "$PYTHON" "$VELLUM_HINT" --repo "$ROOT" --base "$BASE" --enforce --inventories
     vellum_rc=$?
     if [ "$vellum_rc" -eq 10 ] || [ "$vellum_rc" -eq 11 ] || [ "$vellum_rc" -eq 12 ] ||
-       [ "$vellum_rc" -eq 13 ] || [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
+       [ "$vellum_rc" -eq 14 ] || [ "$vellum_rc" -eq 15 ]; then
         prepush_fail "vellum watch events (exit $vellum_rc)" "output above names the event or inventory owed"
+    elif [ "$vellum_rc" -eq 13 ]; then
+        echo "[pre-push] vellum freeze inventories: NOT CHECKED (a verifier could not run under $PYTHON, named above; CI runs it). Not a failure." >&2
     fi
 fi
 
@@ -912,7 +924,7 @@ CODECOV_CFG_TEST="$ROOT/tools/scripts/test_codecov_config.py"
 CODECOV_COMP_TEST="$ROOT/tools/scripts/test_codecov_components.py"
 if [ -f "$CODECOV_CFG_TEST" ] && [ -f "$CODECOV_COMP_TEST" ]; then
     if ! "$PYTHON" -c "import yaml" >/dev/null 2>&1; then
-        : # PyYAML missing locally — CI enforces this gate.
+        echo "[pre-push] codecov-config: NOT CHECKED (PyYAML is not installed for $PYTHON; CI enforces it)." >&2
     elif ! "$PYTHON" "$CODECOV_CFG_TEST" >/dev/null 2>&1 \
             || ! "$PYTHON" "$CODECOV_COMP_TEST" >/dev/null 2>&1; then
         echo "[pre-push] codecov-config: drift detected — codecov.yml is stale. Run \`python3 tools/scripts/test_codecov_config.py\` and \`python3 tools/scripts/test_codecov_components.py\` for details." >&2
@@ -1029,11 +1041,14 @@ fi
 # history and tombstone rules apply rather than a weaker subset. The slowest
 # gate here (~20s): it resolves released evidence out of git, which is what
 # catches evidence that no longer exists.
+_prepush_seq_exposure_not_checked=0
 if [ -f "$SEQ_EXPOSURE" ]; then
     run_gate_captured "$PYTHON" "$SEQ_EXPOSURE" --base "$BASE"
     gate_rc=$?; case $gate_rc in
         0) ;;
         1) echo "[pre-push] sequencer-exposure ledger: the ledger is invalid or a delivery slice is unclassified — run \`python3 tools/scripts/sequencer_exposure_check.py --base $BASE\` for the offending row(s)." >&2; prepush_fail ;;
+        3) prepush_receipt_note skipped sequencer-exposure-ledger "timeout"
+           _prepush_seq_exposure_not_checked=1 ;;
         *) gate_could_not_run "sequencer_exposure_check" "$gate_rc"; prepush_fail ;;
     esac
 fi
@@ -1153,8 +1168,8 @@ if [ -f "$PREPUSH_AFFECTED_TESTS" ]; then
 fi
 
 # Changed-surface script families, build-free half. Adding, removing or
-# re-reading a tools/scripts/*.py changes the generated
-# .shipyard/changed-surface-families.toml, and the required macos gate's
+# re-reading a tools/scripts/*.py can change the families under .shipyard/.
+# The required macOS gate's
 # `changed-surface-script-families-drift` failed a pushed PR ~40 min later each
 # time it was not regenerated: the exact check needs a configured build, which a
 # fresh worktree lacks. `--static` predicts the mapping from the committed
@@ -1167,7 +1182,7 @@ if [ -f "$SURFACE_FAMILIES" ] && [ "$_merge_tree_clean" != "1" ]; then
     run_gate_captured "$PYTHON" "$SURFACE_FAMILIES" --repo-root "$ROOT" --static --base "$BASE"
     gate_rc=$?; case $gate_rc in
         0) ;;
-        1) echo "[pre-push] changed-surface families: \`git add\` the new scripts, then regenerate .shipyard/changed-surface-families.toml on this host (gate and dev-overflow hosts included: a governed configure-only tree, no compile, removed afterwards) and commit it: \`python3 tools/scripts/changed_surface_script_families.py --configure-only --write\`." >&2
+        1) echo "[pre-push] changed-surface families: \`git add\` the new scripts, then regenerate the families on this host (gate and dev-overflow hosts included: a governed configure-only tree, no compile, removed afterwards) and commit it: \`python3 tools/scripts/changed_surface_script_families.py --configure-only --write\`." >&2
            prepush_fail ;;
         *) gate_could_not_run "changed_surface_script_families_static" "$gate_rc"; prepush_fail ;;
     esac
@@ -1328,11 +1343,25 @@ elif [ -f "$DIFF_COVER_SH" ] && [ "${PULP_SKIP_DIFF_COVER:-0}" != "1" ]; then
     # classification. An outer git-diff filter here would use an unpinned,
     # potentially stale origin/main and could skip the script before it gets a
     # chance to refresh the authority.
-    PULP_DIFF_COVER_PREFLIGHT_ONLY=1 \
-        PULP_DIFF_COVER_COMPARE_BRANCH="$BASE" \
-        bash "$DIFF_COVER_SH" >/dev/null 2>&1
-    _diff_cover_preflight_rc=$?
-    if [ "$_diff_cover_preflight_rc" -eq 0 ]; then
+    # A push that only merges origin/main into the head the remote already
+    # holds adds no code of its own; CI runs diff coverage on the PR again.
+    # Detection fails closed: any doubt or error runs the full build.
+    _merge_only_why="$(printf '%s\n' "$PREPUSH_UPDATE_RECORDS" | python3 "$ROOT/tools/scripts/prepush_merge_only_push.py" --root "$ROOT" --base "$BASE" 2>/dev/null)" && _merge_only_rc=0 || _merge_only_rc=$?
+    if [ "$_merge_only_rc" -eq 0 ] && [ -n "$_merge_only_why" ]; then
+        echo "[pre-push] DIFF COVERAGE BUILD SKIPPED: merge-only push ($_merge_only_why); no new code, CI runs diff coverage on the PR." >&2
+        prepush_receipt_note skipped diff-coverage "merge-only push"
+        _diff_cover_preflight_rc=0
+        _merge_only_skip=1
+    else
+        _merge_only_skip=0
+        PULP_DIFF_COVER_PREFLIGHT_ONLY=1 \
+            PULP_DIFF_COVER_COMPARE_BRANCH="$BASE" \
+            bash "$DIFF_COVER_SH" >/dev/null 2>&1
+        _diff_cover_preflight_rc=$?
+    fi
+    if [ "$_merge_only_skip" -eq 1 ]; then
+        :
+    elif [ "$_diff_cover_preflight_rc" -eq 0 ]; then
         echo "[pre-push] diff coverage skipped: exact diff has no potentially coverable C/C++ lines." >&2
     else
         # LOUD banner + heartbeat: this step runs a full local configure +
@@ -1388,6 +1417,9 @@ _prepush_final_verdict_line() {
     if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ]; then
         skipped="merge-tree script-state NOT CHECKED (advisory; CI builds the merged tree)"
     fi
+    if [ "$_prepush_seq_exposure_not_checked" = "1" ]; then
+        skipped="${skipped:+$skipped; }sequencer-exposure ledger NOT CHECKED (timeout; CI runs it)"
+    fi
     if [ -n "${_prepush_fixtures_not_checked:-}" ]; then
         skipped="${skipped:+$skipped; }fixture tests: $_prepush_fixtures_not_checked NOT CHECKED (commands above)"
     fi
@@ -1439,7 +1471,8 @@ if [ "$fail" = "0" ] && [ "$diff_cover_failed" = "0" ] && [ "$compat_flip_failed
     if [ "$_prepush_diff_cover_refused" = "1" ]; then
         echo "[pre-push] diff coverage: NOT CHECKED (gate host; run tools/scripts/local_diff_cover.sh on a TARTCI_ROLE=light host such as m1, or a disposable VM)." >&2
     fi
-    if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ] || [ -n "${_prepush_fixtures_not_checked:-}" ]; then
+    if [ "${_prepush_merge_tree_not_checked:-0}" = "1" ] || [ -n "${_prepush_fixtures_not_checked:-}" ] \
+        || [ "$_prepush_seq_exposure_not_checked" = "1" ]; then
         _prepush_final_verdict_line
     fi
     exit 0

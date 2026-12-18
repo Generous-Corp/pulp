@@ -137,7 +137,7 @@ RUN_SEARCH_LIMIT = 50
 # URL>" (a ::notice::, readable as a check-run annotation) when it skips the
 # build. The tree id is the git tree of the run's own commit.
 REUSE_SOURCE_RE = re.compile(
-    r"Tree ([0-9a-f]{40}(?:[0-9a-f]{24})?) was proven by "
+    r"Tree ((?:[0-9a-f]{64}|[0-9a-f]{40})) was proven by "
     + re.escape(f"https://github.com/{VELLUM_REPO}/actions/runs/") + r"([1-9][0-9]*)")
 GPU_JOB_NAME = "gpu-macos-arm64"
 REUSE_CHAIN_MAX_DEPTH = 20

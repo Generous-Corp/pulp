@@ -793,6 +793,38 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
                 claim.close()
 
     @darwin_mutation_proof
+    def test_retained_git_tree_seals_a_sha256_repository(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "repository"
+            repository.mkdir()
+            for command in (
+                ["git", "init", "-q", "--object-format=sha256"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+            ):
+                MODULE.subprocess.run(command, cwd=repository, check=True)
+            source = repository / "source.cpp"
+            source.write_text("exact\n", encoding="utf-8")
+            MODULE.subprocess.run(["git", "add", "source.cpp"], cwd=repository, check=True)
+            MODULE.subprocess.run(
+                ["git", "commit", "-qm", "source"], cwd=repository, check=True
+            )
+            revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+            self.assertEqual(len(revision), 64)
+            claim, evidence = MODULE.retain_git_source_tree(
+                repository, revision, "sha256 source"
+            )
+            try:
+                self.assertEqual(evidence["revision"], revision)
+                claim.assert_current()
+                source.write_text("substituted\n", encoding="utf-8")
+                source.write_text("exact\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "mutation event"):
+                    claim.assert_current()
+            finally:
+                claim.close()
+
+    @darwin_mutation_proof
     def test_retained_generated_build_inputs_reject_write_and_restore(self):
         with tempfile.TemporaryDirectory() as temporary:
             build = Path(temporary) / "build"
@@ -1024,6 +1056,15 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             errors,
         )
 
+    def test_sha256_a2t_trace_source_binding_accepts_full_object_ids(self):
+        receipt = self.bound_receipt()
+        receipt["source_revision"] = receipt["integration_head"] = "a" * 64
+        blobs = {path: "b" * 64 for path in receipt["source_blobs"]}
+        receipt["source_blobs"] = blobs
+        with mock.patch.object(MODULE, "git_blobs", return_value=blobs), \
+             mock.patch.object(MODULE, "checkout_blobs", return_value=blobs):
+            self.assertEqual(MODULE.source_binding_errors(receipt, ROOT), [])
+
     def test_exact_current_source_binding_passes(self):
         self.assertEqual(MODULE.source_binding_errors(self.bound_receipt(), ROOT), [])
 
@@ -1048,6 +1089,83 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
                 ValueError, "exact checkout containing the executing recorder"
             ):
                 MODULE.executing_checkout_source_identity(clone, older)
+
+    def test_executing_source_proof_names_every_loaded_sibling_module(self):
+        # 13441-r7-f1: a sibling module the recorder or verifier imports runs
+        # code (the object-ID predicate once came from clean_lane_builds), so
+        # the executing-source proof must bind every one of them.
+        code = (
+            "import os, sys; here = os.path.realpath(sys.argv[1]); "
+            "sys.path.insert(0, here); "
+            "import verify_gpu_trace_overhead_acceptance; "
+            "print('\\n'.join(sorted(os.path.basename(m.__file__) "
+            "for m in list(sys.modules.values()) "
+            "if getattr(m, '__file__', None) "
+            "and os.path.dirname(os.path.realpath(m.__file__)) == here)))"
+        )
+        done = MODULE.subprocess.run(
+            [sys.executable, "-I", "-c", code, str(SCRIPT.parent)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        loaded = {f"tools/scripts/{name}" for name in done.stdout.split()}
+        self.assertIn("tools/scripts/gpu_trace_overhead_acceptance.py", loaded)
+        self.assertNotIn("tools/scripts/clean_lane_builds.py", loaded)
+        self.assertLessEqual(loaded, set(MODULE.A2T_EXECUTING_SOURCE_PATHS))
+
+    def test_stable_patch_id_follows_the_repository_not_the_process_cwd(self):
+        # 13441-r6-f3: patch-id hashes with the object format of the
+        # repository it runs in. Run from an unrelated directory, it must still
+        # use the target repository's format: 40 hex for SHA-1, 64 for SHA-256.
+        with tempfile.TemporaryDirectory() as temporary:
+            outside = Path(temporary) / "outside"
+            outside.mkdir()
+            for object_format, width in (("sha1", 40), ("sha256", 64)):
+                repository = Path(temporary) / object_format
+                repository.mkdir()
+                for command in (
+                    ["git", "init", "-q", f"--object-format={object_format}"],
+                    ["git", "config", "user.email", "test@example.com"],
+                    ["git", "config", "user.name", "Test"],
+                ):
+                    MODULE.subprocess.run(command, cwd=repository, check=True)
+                (repository / "source.cpp").write_text("exact\n", encoding="utf-8")
+                MODULE.subprocess.run(["git", "add", "source.cpp"], cwd=repository, check=True)
+                MODULE.subprocess.run(["git", "commit", "-qm", "source"], cwd=repository, check=True)
+                revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+                previous = os.getcwd()
+                os.chdir(outside)
+                try:
+                    patch_id = MODULE._stable_patch_id(repository, revision)
+                finally:
+                    os.chdir(previous)
+                self.assertEqual(len(patch_id), width, object_format)
+
+    def test_plan_identity_binds_only_a_full_commit_id(self):
+        # Exact-identity class of 13441-r7-f4: in a SHA-256 planning
+        # repository a 40-hex revision is an abbreviation Git still resolves.
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "planning"
+            repository.mkdir()
+            for command in (
+                ["git", "init", "-q", "--object-format=sha256"],
+                ["git", "config", "user.email", "test@example.com"],
+                ["git", "config", "user.name", "Test"],
+                ["git", "remote", "add", "origin",
+                 "https://github.com/danielraffel/pulp-planning.git"],
+            ):
+                MODULE.subprocess.run(command, cwd=repository, check=True)
+            plan = repository / MODULE.PLAN_PATH
+            plan.parent.mkdir(parents=True, exist_ok=True)
+            plan.write_bytes(b"accepted plan\n")
+            MODULE.subprocess.run(["git", "add", "."], cwd=repository, check=True)
+            MODULE.subprocess.run(["git", "commit", "-qm", "plan"], cwd=repository, check=True)
+            revision = MODULE._git_text(repository, "rev-parse", "HEAD")
+            digest = MODULE.hashlib.sha256(b"accepted plan\n").hexdigest()
+            identity = MODULE.plan_identity(repository, revision, digest)
+            self.assertEqual((identity["revision"], len(identity["blob"])), (revision, 64))
+            with self.assertRaisesRegex(ValueError, "full commit ID"):
+                MODULE.plan_identity(repository, revision[:40], digest)
 
     def test_planted_stale_head_and_declared_blob_fail_closed(self):
         stale_head = self.bound_receipt()
@@ -1232,12 +1350,19 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
         """
         head = MODULE._git_text(ROOT, "rev-parse", "HEAD")
         headroom = MODULE.a2t_scope_history_headroom(ROOT, head)
+        manifest = MODULE._load_a2t_scope_manifest(ROOT, head)
+        scope_touched = MODULE.a2t_scope_touched_by_event(
+            ROOT, head, set(manifest["scope_paths"])
+        )
         # The gate announces this measurement (tools/ci/a2t_headroom_annotation.py)
         # from the early-warning share on, so the re-pin is scheduled before the
         # assertion below fails. Written first, so a failing run still reports it.
         headroom_out = os.environ.get("PULP_A2T_HEADROOM_OUT")
         if headroom_out:
-            Path(headroom_out).write_text(json.dumps(headroom) + "\n", encoding="utf-8")
+            Path(headroom_out).write_text(
+                json.dumps({**headroom, "scope_touched": scope_touched}) + "\n",
+                encoding="utf-8",
+            )
         # Positive control: a shallow or disconnected checkout walks to zero, and
         # a zero would satisfy the bound below while proving nothing ran.
         self.assertGreater(
@@ -1245,14 +1370,12 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
             "scope-touching walk returned no revisions: the checkout has no "
             "connected history, so this guard measured nothing",
         )
-        self.assertLessEqual(
-            headroom["count"], headroom["budget"],
-            f"A2T scope-touching history is at {headroom['count']} revisions of "
-            f"a {headroom['limit']} limit, past the "
-            f"{MODULE.A2T_SCOPE_HEADROOM_RATIO:.0%} mark. Re-pin "
-            "A2T_SCOPE_HISTORY_BASE to a protected-main first-parent commit, "
-            "retaining roughly 25% of the window. Do not move A2T_SCOPE_BASE "
-            "or raise A2T_SCOPE_HISTORY_LIMIT to re-arm this timer.",
+        failure = MODULE.a2t_history_budget_failure(headroom, scope_touched)
+        self.assertIsNone(
+            failure,
+            f"{failure}. Re-pin A2T_SCOPE_HISTORY_BASE to a protected-main "
+            "first-parent commit, retaining roughly 25% of the window. Do not "
+            "move A2T_SCOPE_BASE or raise A2T_SCOPE_HISTORY_LIMIT to re-arm this timer.",
         )
 
     def test_scope_path_count_keeps_headroom_under_its_limit(self):
@@ -1570,6 +1693,80 @@ class GpuTraceOverheadAcceptanceTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "unclassified product producer"):
                 MODULE.classify_non_a2t_product_producers(ROOT, head, {path})
+
+
+class A2TBudgetEventTests(unittest.TestCase):
+    """The soft history budget against real base and head trees."""
+
+    SCOPE = {"scoped/file.txt"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        (self.repo / "scoped").mkdir()
+        (self.repo / "scoped/file.txt").write_text("a\n", encoding="utf-8")
+        (self.repo / "other.txt").write_text("a\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.base = self.git("rev-parse", "HEAD")
+
+    def git(self, *args):
+        return MODULE._git_text(self.repo, *args)
+
+    def merge_with(self, path, text):
+        self.git("checkout", "-q", "-b", "pr-" + path.replace("/", "-"), self.base)
+        (self.repo / path).write_text(text, encoding="utf-8")
+        self.git("commit", "-q", "-am", "change")
+        head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", head)
+        return self.git("rev-parse", "HEAD")
+
+    def touched(self, merge, base=None, event="pull_request"):
+        env = {"GITHUB_EVENT_NAME": event, "PULP_A2T_SCOPE_DIFF_BASE": self.base if base is None else base}
+        with mock.patch.dict(os.environ, env, clear=False):
+            return MODULE.a2t_scope_touched_by_event(self.repo, merge, self.SCOPE)
+
+    def over_budget(self, count=450):
+        return {"count": count, "limit": 512, "headroom": 512 - count, "budget": 384}
+
+    def failure(self, merge, **kwargs):
+        return MODULE.a2t_history_budget_failure(self.over_budget(), self.touched(merge, **kwargs))
+
+    def test_an_unrelated_change_above_the_soft_budget_passes(self):
+        self.assertIsNone(self.failure(self.merge_with("other.txt", "b\n")))
+
+    def test_a_scoped_change_above_the_soft_budget_fails(self):
+        self.assertIn("soft budget", self.failure(self.merge_with("scoped/file.txt", "b\n")))
+
+    def test_the_hard_limit_still_fails_an_unrelated_change(self):
+        merge = self.merge_with("other.txt", "b\n")
+        failure = MODULE.a2t_history_budget_failure(self.over_budget(513), self.touched(merge))
+        self.assertIn("hard limit", failure)
+
+    def test_merge_group_and_verified_dispatch_use_the_same_binding(self):
+        merge = self.merge_with("other.txt", "b\n")
+        for event in ("merge_group", "workflow_dispatch"):
+            self.assertFalse(self.touched(merge, event=event), event)
+
+    def test_a_base_that_is_not_the_merge_trees_first_parent_keeps_enforcing(self):
+        merge = self.merge_with("other.txt", "b\n")
+        # The head's own second parent resolves, yet it is not the event's base.
+        self.assertTrue(self.touched(merge, base=self.git("rev-parse", merge + "^2")))
+
+    def test_a_revision_name_or_empty_base_keeps_enforcing(self):
+        merge = self.merge_with("other.txt", "b\n")
+        for base in ("", "HEAD", "main", self.base[:12], self.base.upper()):
+            self.assertTrue(self.touched(merge, base=base), base)
+
+    def test_other_events_keep_enforcing(self):
+        merge = self.merge_with("other.txt", "b\n")
+        self.assertTrue(self.touched(merge, event="push"))
+
 
 
 if __name__ == "__main__":

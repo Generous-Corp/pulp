@@ -96,6 +96,120 @@ class SdkCapabilityHandoffTests(unittest.TestCase):
             0o644,
         )
 
+    def remove_importer(self) -> None:
+        (self.prefix / handoff.importer_path(PLATFORM)).unlink()
+        for path in RUNTIME_PATHS:
+            (self.prefix / path).unlink()
+        (self.prefix / handoff.IMPORTER_RUNTIME_ROOT).rmdir()
+
+    def test_sdk_without_an_importer_records_null_and_still_binds_capabilities(self) -> None:
+        # An SDK whose UI comes from Vellum ships no Pulp importer; the handoff
+        # must still exist and bind the capability manifest.
+        self.remove_importer()
+        document = handoff.build_handoff(
+            self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+            expected_importer_runtime_paths=None,
+        )
+        handoff.write_atomically(self.prefix / handoff.HANDOFF_PATH, document)
+        self.assertIsNone(document["importer"])
+        self.assertEqual(document["agent_capabilities"]["content"], self.capabilities)
+        self.assertEqual(self.verify(expected_importer_runtime_paths=None), document)
+
+    def test_sdk_without_an_importer_contract_must_not_ship_one(self) -> None:
+        with self.assertRaisesRegex(handoff.HandoffError, "ships no Pulp design importer"):
+            handoff.build_handoff(
+                self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+                expected_importer_runtime_paths=None,
+            )
+
+    def rewrite(self, **changes: object) -> None:
+        path = self.prefix / handoff.HANDOFF_PATH
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document.update(changes)
+        handoff.write_atomically(path, document)
+
+    def test_handoff_records_the_ui_mode(self) -> None:
+        self.assertIs(self.stamp()["ui_from_vellum"], False)
+        self.assertEqual(self.stamp()["schema"], "pulp.agent-capability-handoff.v2")
+
+    def test_handoff_claiming_an_importer_is_rejected_where_none_ships(self) -> None:
+        self.stamp()
+        self.remove_importer()
+        with self.assertRaisesRegex(handoff.HandoffError,
+                                    "records ui_from_vellum false, but this SDK's UI comes from Vellum"):
+            self.verify(expected_importer_runtime_paths=None)
+
+    def test_handoff_claiming_vellum_is_rejected_where_the_importer_ships(self) -> None:
+        self.stamp()
+        self.rewrite(ui_from_vellum=True, importer=None)
+        with self.assertRaisesRegex(handoff.HandoffError,
+                                    "records ui_from_vellum true, but this SDK's UI is Pulp's own"):
+            self.verify()
+
+    def test_schema_ties_a_null_importer_to_the_mode(self) -> None:
+        # The v2 schema itself refuses importer null without ui_from_vellum,
+        # and an importer object with it.
+        self.stamp()
+        self.rewrite(importer=None)
+        with self.assertRaisesRegex(handoff.HandoffError, "oneOf"):
+            self.verify()
+        self.remove_importer()
+        document = handoff.build_handoff(
+            self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+            expected_importer_runtime_paths=None,
+        )
+        handoff.write_atomically(self.prefix / handoff.HANDOFF_PATH, document)
+        self.rewrite(ui_from_vellum=False)
+        with self.assertRaisesRegex(handoff.HandoffError, "oneOf"):
+            self.verify(expected_importer_runtime_paths=None)
+
+    def install_v1(self) -> None:
+        """Rewrite the SDK as one stamped before v2: v1 schema and document."""
+        schema_path = self.prefix / handoff.HANDOFF_SCHEMA_PATH
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        schema.pop("oneOf")
+        schema.pop("description", None)
+        schema["required"].remove("ui_from_vellum")
+        del schema["properties"]["ui_from_vellum"]
+        schema["properties"]["schema"]["const"] = handoff.SCHEMA_V1
+        schema["properties"]["importer"] = schema["properties"]["importer"]["oneOf"][1]
+        schema_bytes = (json.dumps(schema, indent=2) + "\n").encode()
+        schema_path.write_bytes(schema_bytes)
+        path = self.prefix / handoff.HANDOFF_PATH
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["schema"] = handoff.SCHEMA_V1
+        document.pop("ui_from_vellum")
+        document["schemas"]["handoff"]["sha256"] = handoff.sha256(schema_bytes)
+        handoff.write_atomically(path, document)
+
+    def test_v1_handoff_from_an_sdk_with_pulps_ui_still_verifies(self) -> None:
+        self.stamp()
+        self.install_v1()
+        self.assertEqual(self.verify()["schema"], handoff.SCHEMA_V1)
+
+    def test_v1_handoff_is_refused_from_an_sdk_whose_ui_comes_from_vellum(self) -> None:
+        self.stamp()
+        self.install_v1()
+        self.remove_importer()
+        with self.assertRaisesRegex(handoff.HandoffError, "v1 handoff cannot describe an SDK"):
+            self.verify(expected_importer_runtime_paths=None)
+
+    def test_capabilities_stay_bound_without_an_importer(self) -> None:
+        self.remove_importer()
+        handoff.write_atomically(
+            self.prefix / handoff.HANDOFF_PATH,
+            handoff.build_handoff(
+                self.prefix, sdk_source_sha=SOURCE_SHA, platform=PLATFORM,
+                expected_importer_runtime_paths=None,
+            ),
+        )
+        (self.prefix / "share/pulp/agent-capabilities.json").write_text(
+            json.dumps({**self.capabilities, "capabilities": ["changed"]}) + "\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(handoff.HandoffError, "capability sha256"):
+            self.verify(expected_importer_runtime_paths=None)
+
     def test_wrong_sdk_sha_is_rejected(self) -> None:
         self.stamp()
         with self.assertRaisesRegex(handoff.HandoffError, "sdk_source_sha"):

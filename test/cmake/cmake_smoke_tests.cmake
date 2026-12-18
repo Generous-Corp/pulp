@@ -138,6 +138,15 @@ add_test(NAME cmake-standalone-panel-registrar
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_standalone_panel_registrar.cmake)
 set_tests_properties(cmake-standalone-panel-registrar PROPERTIES TIMEOUT 120)
 
+# The Vellum SDK adapter-probe guard against staged SDK trees: a 0.2.5 SDK
+# without bin/vellum-gpu-adapter-probe must fail configure.
+add_test(NAME cmake-vellum-adapter-probe-guard
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/vellum-adapter-probe-guard
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_vellum_adapter_probe_guard.cmake)
+set_tests_properties(cmake-vellum-adapter-probe-guard PROPERTIES TIMEOUT 60)
+
 add_test(NAME cmake-plugin-bundle-icon
     COMMAND ${CMAKE_COMMAND}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_plugin_bundle_icon.cmake)
@@ -314,6 +323,21 @@ if(APPLE)
             "-DNINJA=${_pulp_auv3_scan_order_ninja}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_auv3_host_scan_order.cmake)
     set_tests_properties(cmake-auv3-host-scan-order PROPERTIES
+        LABELS "cmake;auv3;control"
+        TIMEOUT 60
+        SKIP_RETURN_CODE 77
+        SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
+    # The same check under a build directory deep enough that the scan edge's
+    # COMMAND runs to several thousand characters: the edge is read whole, not
+    # through a fixed-length window.
+    string(REPEAT "deep-fixture-directory/" 12 _pulp_auv3_scan_order_deep)
+    add_test(NAME cmake-auv3-host-scan-order-long-path
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/auv3-host-scan-order-long/${_pulp_auv3_scan_order_deep}fixture
+            "-DNINJA=${_pulp_auv3_scan_order_ninja}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_auv3_host_scan_order.cmake)
+    set_tests_properties(cmake-auv3-host-scan-order-long-path PROPERTIES
         LABELS "cmake;auv3;control"
         TIMEOUT 60
         SKIP_RETURN_CODE 77
@@ -513,6 +537,32 @@ if(PULP_BUILD_WEBVIEW)
         LABELS "cmake;sdk;install")
 endif()
 
+# In a tree whose UI comes from Vellum, every catch-discovered test executable
+# `all` builds must have been built: one that fails to compile or link there
+# would otherwise show only as Not Run (tools/cmake/PulpTestsAllBuilt.cmake).
+include("${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestsAllBuilt.cmake")
+pulp_tests_all_built_generate("${PULP_TESTS_ALL_BUILT_LIST}")
+if(PULP_UI_FROM_VELLUM_IN_TREE)
+    pulp_register_tests_all_built()
+endif()
+# End to end on a small project with the real catch_discover_tests(): the list,
+# the verdict before and after building all, and a link that breaks (any mode).
+# Catch.cmake is in the fetched source's extras/, or next to an installed
+# package's config.
+find_file(PULP_CATCH_CMAKE Catch.cmake
+    PATHS "${Catch2_SOURCE_DIR}/extras" "${Catch2_DIR}" NO_DEFAULT_PATH)
+if(Python3_Interpreter_FOUND AND PULP_CATCH_CMAKE)
+    add_test(NAME tests-all-built-collect
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-all-built-collect
+            "-DCATCH_CMAKE=${PULP_CATCH_CMAKE}"
+            "-DPYTHON=${Python3_EXECUTABLE}"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_tests_all_built_collect.cmake)
+    set_tests_properties(tests-all-built-collect PROPERTIES LABELS "cmake" TIMEOUT 120)
+endif()
+
 # GPU-audio option combinations that cannot build are refused at configure
 # (tools/cmake/PulpGpuAudioProviderIdentity.cmake), and only those.
 add_test(NAME cmake-gpu-audio-option-combinations
@@ -521,6 +571,15 @@ add_test(NAME cmake-gpu-audio-option-combinations
         -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-audio-option-combinations
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_option_combinations.cmake)
 set_tests_properties(cmake-gpu-audio-option-combinations PROPERTIES
+    LABELS "cmake;gpu-audio" TIMEOUT 60)
+
+# The GPU-audio boundary suite compiles its provider cases and registers their
+# ownership ctest under one condition (gpu_boundary_provider_cases.cmake).
+add_test(NAME cmake-gpu-boundary-provider-cases
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_boundary_provider_cases.cmake)
+set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
     LABELS "cmake;gpu-audio" TIMEOUT 60)
 
 # Installed GPU-audio SDK consumer: compile a minimal CLAP plugin against the
@@ -988,6 +1047,15 @@ if(PULP_PYTHON3_FOR_TESTS)
         set_tests_properties(prepush-queue-rebase-hint PROPERTIES
             LABELS "tooling;hooks"
             TIMEOUT 120)
+        # A push that only merges origin/main into the already-pushed head skips
+        # the local diff-coverage build; a hand-edited merge, a normal commit,
+        # a conflict resolution and any detection error still run it.
+        add_test(NAME prepush-merge-only-push
+            COMMAND ${PULP_PYTHON3_FOR_TESTS}
+                ${CMAKE_SOURCE_DIR}/tools/scripts/test_prepush_merge_only_push.py)
+        set_tests_properties(prepush-merge-only-push PROPERTIES
+            LABELS "tooling;hooks"
+            TIMEOUT 120)
         # The advisory diff-scoped clang-format gate must never report a missing
         # binary as a formatting failure. Asserts the pre-push, gates.sh and CI
         # wiring keep exit 3 (infrastructure) apart from exit 1 (verdict) and pin
@@ -1296,7 +1364,8 @@ if(Python3_Interpreter_FOUND)
     # point and a TARGET check silently registers nothing. It is the same
     # condition the root CMakeLists uses to add the tool at all, and
     # $<TARGET_FILE:> below resolves at generate time, by which point it exists.
-    if(PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
+    pulp_test_retired_in_vellum_mode(import-layout-parity-gate _pulp_retired)
+    if(PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL AND NOT _pulp_retired)
         add_test(NAME import-layout-parity-gate
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/test_layout_parity_gate.py
@@ -1372,6 +1441,23 @@ if(UNIX)
     add_test(NAME pulp-test-timeout-scaling
         COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_test_timeout.cmake)
     set_tests_properties(pulp-test-timeout-scaling PROPERTIES TIMEOUT 60)
+
+    # Direction check for the AddressSanitizer detector that relaxes the widget
+    # bridge depth-cap assertions.
+    add_executable(pulp-test-address-sanitizer-build-guard
+        test_address_sanitizer_build_guard.cpp)
+    target_link_libraries(pulp-test-address-sanitizer-build-guard PRIVATE
+        Catch2::Catch2WithMain)
+    target_include_directories(pulp-test-address-sanitizer-build-guard PRIVATE
+        ${CMAKE_SOURCE_DIR}/test)
+    if(PULP_SANITIZER STREQUAL "address")
+        target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
+            PULP_TEST_EXPECT_ASAN=1)
+    endif()
+    catch_discover_tests(pulp-test-address-sanitizer-build-guard)
+    add_test(NAME pulp-header-weight-sanitizer-gating
+        COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tools/cmake/test_pulp_header_weight.cmake)
+    set_tests_properties(pulp-header-weight-sanitizer-gating PROPERTIES TIMEOUT 120)
     # Coverage flags are driver-specific: clang-cl rejects -g1, so the
     # Windows coverage leg broke on every -Werror dependency.
     add_test(NAME pulp-coverage-instrumentation-flags
@@ -1938,6 +2024,32 @@ add_test(NAME cmake-examples-vellum-mode-selection
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_examples_vellum_mode.cmake)
 set_tests_properties(cmake-examples-vellum-mode-selection PROPERTIES LABELS "cmake;examples")
 
+# The private scratch directory those projects use: the temporary root choice
+# for both platforms on any host, the source-tree check, private allocation and
+# cleanup after a failure (test/cmake/test_scratch_temp_dir.cmake).
+add_test(NAME cmake-scratch-temp-dir
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/scratch-temp-dir
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_scratch_temp_dir.cmake)
+set_tests_properties(cmake-scratch-temp-dir PROPERTIES LABELS "cmake" TIMEOUT 30)
+
+# `pulp create --type app` and `--type bare` as standalone projects against the
+# installed SDK, whichever UI it serves: they configure, build and, on macOS,
+# run headless with a drawn capture
+# (test/cmake/test_create_standalone_templates_sdk_consumer.cmake).
+if(PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL AND NOT ANDROID AND NOT IOS)
+    add_test(NAME cmake-create-standalone-templates-sdk-consumer
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_standalone_templates_sdk_consumer.cmake)
+    set_tests_properties(cmake-create-standalone-templates-sdk-consumer PROPERTIES
+        LABELS "cli;create-template;sdk;slow" TIMEOUT 1800)
+endif()
+
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
 # opens a Vellum view editor (--ui vellum), scaffolded by the built CLI,
 # built, and run headless in the default SDK; a blank capture fails
@@ -1950,6 +2062,13 @@ if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
     if(Vellum_DIR)
         set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
         list(APPEND _create_templates_default_labels pulp-vellum)
+    endif()
+    # The scratch tree takes this build's UI mode, so a Vellum-mode build checks
+    # the templates in that mode.
+    if(PULP_UI_FROM_VELLUM_IN_TREE)
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=ON)
+    else()
+        list(APPEND _create_templates_default_args -DUI_FROM_VELLUM=OFF)
     endif()
     add_test(NAME cmake-create-templates-default
         COMMAND ${CMAKE_COMMAND}
@@ -2037,3 +2156,10 @@ if(NOT CMAKE_CROSSCOMPILING)
         LABELS "cmake;examples;installed-sdk;midi;slow"
         TIMEOUT 1800)
 endif()
+
+add_test(NAME pulp-gpu-runtime-anchors
+    COMMAND ${CMAKE_COMMAND} -P
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_gpu_runtime_anchors.cmake)
+set_tests_properties(pulp-gpu-runtime-anchors PROPERTIES
+    LABELS "cmake;gpu;provider"
+    TIMEOUT 30)

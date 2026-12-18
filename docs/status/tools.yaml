@@ -54,6 +54,16 @@ tools:
   availability: always
   skill: view-bridge
   caveat: Records observations, never a verdict — the paired comparison and its negative controls live in Vellum tools/parity/host_lane.py. Read-back uses CGWindowListCreateImage on the probe's own off-screen window; a frame with read=false is a blind instrument, not an empty editor. Animated editors do not reproduce pixel for pixel across runs.
+- name: editor-ab
+  path: tools/editor-open/editor_ab.py
+  category: editor-open
+  use_when: You need to know whether a candidate build of a plug-in's editor is at least as fast and as smooth as a reference build (the Pulp-UI build for a UI-stack change or a Vellum pin bump, pinned main otherwise), with gates that fail on the specific defects of a slow embedded editor.
+  invocation: python3 tools/editor-open/editor_ab.py --a A/Product.clap --b B/Product.clap --format clap --script product-editor.script --runs 10 --scales 1,2 --out-dir out --label product-clap
+  inputs: Two built bundles of the same plug-in (CLAP, VST3 or AU v2, loaded from their paths; an AU is registered with the probe process only, nothing is installed), an editor script of input events with at least one watch step, and the pulp-editor-ab-probe build target.
+  outputs: LABEL.md (per scale, each metric's A and B medians against A's own run-to-run floor, and the behaviour gates with their evidence, including the frame gates from one extra --check-frames run per build that reads back every presented frame), LABEL-runs.json (every run, re-judged with --evaluate), the per-run probe JSON and WAV. Script ops cover left and right clicks, drags, keys, typed text, scroll, live resize, watch windows and close-and-reopen. Exit 0 pass, 1 a gate failed, 3 inconclusive, 2 setup error.
+  availability: always
+  skill: view-bridge
+  caveat: Editors run off-screen and never key, so focus, keyboard, on-screen vsync and a host's own window handling are out of reach; frame counts are relative between A and B, not real fps. Ratchet verdicts are only as good as A's floor, which is wide on a loaded host (a busy host has put a 700 ms spread on one build's open time), so run it under a lease. A first run is the cold load and is reported apart. The watch gates fingerprint presented frames, so an editor whose content is static in A but animates in B fails idle-static, and one that animates only on input needs a watch step after input.
 - name: reaper-perf-capture
   path: tools/testing/daw-smoke/reaper_perf_capture.py
   category: editor-open
@@ -718,14 +728,18 @@ tools:
   invocation: python3 tools/scripts/reuse_policy_replay.py collect --since <ISO> --out <corpus>; then
     python3 tools/scripts/reuse_policy_replay.py score --corpus <corpus> [--policy whole-receipt|inert-drift|inert-drift-inputs]
     [--receipt-source derived|observed]; `source-keys --corpus <corpus> --test-map <json> --graph-pickle <p>`
-    adds tier-1a per-executable source keys (`--policy source-key|source-key-per-entry`); `score --scenarios
-    tools/scripts/fixtures/reuse_policy_replay` scores the named incident scenarios.
+    adds tier-1a per-executable source keys (`--policy source-key|source-key-per-entry`); `identities --corpus
+    <corpus>` writes each merge-group test's binary identity (executable, spawned/loaded products, declared
+    data, registration, environment class) from its job's reuse record, for `--policy binary-identity-manifest`
+    and `identity-waterfall --corpus <corpus>`; `score --scenarios tools/scripts/fixtures/reuse_policy_replay`
+    scores the named incident scenarios.
   inputs: build.yml merge_group and pull_request runs from the GitHub API (job logs, 90-day retention),
     the receipt-decision annotations, check-runs on each PR head, and a local clone for commit parents
     and tree diffs; `score` reads only the neutral JSONL corpus `collect` writes.
   outputs: Per policy — benefit (skipped test-seconds ÷ group test-seconds, median/p90/pooled), FALSE
     SKIPS (group tests that failed after until-pass:2 that the policy would have skipped) with each
-    one named, flake-skips, coverage, build_failed, and replay-vs-recorded reuse decisions; `--json`.
+    one named, flake-skips, hazard reds (final failures whose reuse evidence matched before the policy's
+    exclusions), coverage, build_failed, and replay-vs-recorded reuse decisions; `--json`.
     `score` exits 1 on any false skip.
   caveat: Replays with TODAY's classify_changes.py and today's required-context list, and reads required
     contexts as check-runs completed before the group, so an old head's eligibility is approximate. History
@@ -733,7 +747,10 @@ tools:
     reconstructs tier-1a keys from git and ONE build graph, so pairs far from that graph's commit are approximate)
     and no exoneration verdicts (every final failure counts as real). A build-failed group is excluded from test scoring; `build_failures_skipped`
     lists the ones a build-skipping policy would have skipped. `collect` exits 1 when it finds no merge
-    groups or no head pairs (a broken instrument, not an empty history).
+    groups or no head pairs (a broken instrument, not an empty history). binary-identity-manifest keys no
+    toolchain, OS or Xcode version (history records no runner image), and its identities need each job's
+    reuse record, which expires with the run's artifacts after 90 days, so `identities` keeps every record
+    it reads under `cache/record-zips/` and writes the facts into the corpus rows.
   availability: always
   skill: ci
   docs: guides/local-ci.md
@@ -1153,6 +1170,18 @@ tools:
   availability: always
   skill: import-design
   docs: guides/importing-designs.md
+- name: plugin-ab-bench
+  path: tools/cli/cmd_bench.cpp
+  category: audio
+  use_when: Reanalyse paired plugin measurements with quiet gates, calibrated controls and confidence intervals.
+  invocation: pulp bench report <directory> --json
+  inputs: Immutable plan.json and versioned rows.jsonl from a paired capture.
+  outputs: Deterministic pulp.bench.ab.v1 report.json and report.md; blind controls withhold verdicts.
+  availability: always
+  skill: audio-harness
+  docs: guides/plugin-ab-bench.md
+  cannot_see: Measures one machine at one time, only for the recorded gate, rates, blocks, stimulus and state. Render-thread timing excludes plugin-owned threads; process CPU excludes GPU work. Editors require visible windows. Tails are descriptive below 30 pairs or 10000 calls per run. Same means within the margin, not identity. Platform workers are unavailable in this build; synthetic tests do not prove plugin measurement.
+
 exclude:
 - path: tools/audio/fdn_reference/generate.sh
   reason: Test-fixture generator. It records the FDN reverb's reference envelopes from a released

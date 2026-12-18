@@ -44,6 +44,8 @@ import time
 from pathlib import Path
 
 ZERO_SHA = "0" * 40
+# Git sends the all-zero ID at the repository's native width (SHA-1 or SHA-256).
+ZERO_SHAS = frozenset({ZERO_SHA, "0" * 64})
 MAIN_REF = "refs/remotes/origin/main"
 DEFAULT_REPO = ("Generous-Corp", "pulp")
 NETWORK_BUDGET_S = 5.0
@@ -79,7 +81,7 @@ def rev_exists(root: Path, rev: str) -> bool:
 def own_commits(root: Path, local_sha: str, remote_sha: str) -> list[str]:
     """Commits this push adds to the branch that are not already on main."""
     args = ["rev-list", local_sha]
-    if remote_sha != ZERO_SHA and rev_exists(root, remote_sha):
+    if remote_sha not in ZERO_SHAS and rev_exists(root, remote_sha):
         args.append("^" + remote_sha)
     if rev_exists(root, MAIN_REF):
         args.append("^" + MAIN_REF)
@@ -388,7 +390,7 @@ def main(argv: list[str]) -> int:
         if len(fields) != 4:
             continue
         local_ref, local_sha, remote_ref, remote_sha = fields
-        if local_sha == ZERO_SHA or not remote_ref.startswith("refs/heads/"):
+        if local_sha in ZERO_SHAS or not remote_ref.startswith("refs/heads/"):
             continue
         branch = remote_ref[len("refs/heads/"):]
         if branch == "main":
@@ -412,7 +414,7 @@ def main(argv: list[str]) -> int:
                 "repo": f"{owner}/{name}",
                 "branch": branch,
                 "pr": facts.get("pr"),
-                "head_before": None if remote_sha == ZERO_SHA else remote_sha,
+                "head_before": None if remote_sha in ZERO_SHAS else remote_sha,
                 "head_after": local_sha,
                 "main_merges": cls["main_merges"],
                 "other_commits": cls["other_commits"],

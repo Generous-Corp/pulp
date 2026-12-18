@@ -1012,6 +1012,82 @@ class CompileErrorsAreTagImmutable(unittest.TestCase):
         self.assertIn("C2668", decision.reason)
 
 
+class MissingToolIsTagImmutable(unittest.TestCase):
+    """v1.288.4 to v1.290.0 failed Windows Bootstrap on bash's refusal after a
+    hosted image dropped `unzip`; each was re-dispatched into the same failure
+    three times. The tag's script is frozen, so the circuit opens at once."""
+
+    LOG = (
+        "##[group]Run ./setup.sh --ci --deps-only\n"
+        "./setup.sh --ci --deps-only\n"
+        "##[endgroup]\n"
+        "  Downloading shared wgpu-native runtime source cache...\n"
+        "./setup.sh: line 789: unzip: command not found\n"
+        "##[error]Process completed with exit code 1.\n"
+    )
+    # An earlier step probing for an optional tool, then a transient failure
+    # in the failing step: no evidence about the tag.
+    PROBE_THEN_FLAKE = (
+        "##[group]Run probe\n"
+        "probe\n"
+        "##[endgroup]\n"
+        "./tools/probe.sh: line 3: ccache: command not found\n"
+        "##[group]Run ./setup.sh --ci --deps-only\n"
+        "./setup.sh --ci --deps-only\n"
+        "##[endgroup]\n"
+        "curl: (28) Operation timed out after 30001 milliseconds\n"
+        "ERROR: failed to fetch dependency archive\n"
+        "##[error]Process completed with exit code 1.\n"
+    )
+
+    def _jobs(self):
+        return [{"id": 9, "name": "CLI windows-x64", "conclusion": "failure",
+                 "steps": [{"name": "Bootstrap dependencies", "conclusion": "failure"}]}]
+
+    def test_the_refusal_is_the_signature(self) -> None:
+        self.assertEqual(
+            rr.tag_immutable_failure(self.LOG),
+            "missing tool: ./setup.sh: line 789: unzip: command not found",
+        )
+
+    def test_the_circuit_opens_instead_of_re_dispatching(self) -> None:
+        failures, _ = rr.validation_outcomes(self._jobs(), lambda _: self.LOG)
+        self.assertIn("tag-immutable", " ".join(failures.values()))
+        decision = decide(
+            state(age_minutes=60, validation_failures=tuple(failures.values())),
+            NOW,
+            **LIMITS,
+        )
+        self.assertEqual(decision.action, CIRCUIT_OPEN)
+        self.assertIn("unzip: command not found", decision.reason)
+
+    def test_capacity_caller_agrees(self) -> None:
+        self.assertTrue(
+            rr.run_is_doomed(self._jobs(), lambda _: self.LOG).startswith("missing tool:")
+        )
+
+    def test_a_handled_probe_in_the_failing_step_is_not_evidence(self) -> None:
+        # The same step probes for an optional tool, carries on, and then
+        # fails transiently. The refusal is not what it died on.
+        log = (
+            "##[group]Run ./setup.sh --ci --deps-only\n"
+            "./setup.sh --ci --deps-only\n"
+            "##[endgroup]\n"
+            "./setup.sh: line 40: ccache: command not found\n"
+            "  continuing without ccache\n"
+            "curl: (28) Operation timed out after 30001 milliseconds\n"
+            "##[error]Process completed with exit code 1.\n"
+        )
+        self.assertIsNone(rr.tag_immutable_failure(log))
+        failures, _ = rr.validation_outcomes(self._jobs(), lambda _: log)
+        self.assertEqual(failures, {})
+
+    def test_a_probe_in_an_earlier_step_is_not_evidence(self) -> None:
+        self.assertIsNone(rr.tag_immutable_failure(self.PROBE_THEN_FLAKE))
+        failures, _ = rr.validation_outcomes(self._jobs(), lambda _: self.PROBE_THEN_FLAKE)
+        self.assertEqual(failures, {})
+
+
 def tag_state(*, age_hours: float, run_states=(), failed_legs=(), published=False,
               tag: str = "v0.899.0") -> TagState:
     return TagState(

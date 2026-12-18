@@ -140,6 +140,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-gpu-probe-native-recipes|native-probe:pulp-tool-gpu-probe-recipes"
     "render-provider-floor-plugin-images|pulp-ui"
     "vellum-auv3-legacy-editor-route|plugin-editor"
+    "pulp-editor-first-frame-ab-pulp|pulp-ui"
     "consumption-census-drift|sdk-census"
     "consumption-census-negative-contract|sdk-census"
     "design-unit-boundary|design-import"
@@ -156,6 +157,8 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "import-design-ir-observe-half-pixel-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-design-ir-observe-interactions|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
     "import-design-ir-observe-malformed|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-design-ir-observe-variable-font-label|unbuilt-tool:pulp-design-ir-observe|PULP_ENABLE_GPU"
+    "import-layout-parity-gate|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
     "import-ui-frames-observe|unbuilt-tool:pulp-ui-frames-observe|PULP_ENABLE_GPU"
     "importer-lab-capture-scale|unbuilt-tool:pulp-import-design|PULP_ENABLE_GPU"
     "inspect-control-link-closure-control|view-core-control"
@@ -454,6 +457,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-plugin-view-host-design-viewport|design-import"
     "pulp-test-plugin-view-hover-macos|pulp-ui"
     "pulp-test-plugin-view-resize-macos|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-plugin-view-teardown-macos|pulp-ui"
     "pulp-test-plugin-view-wheel-macos|pulp-ui"
     "pulp-test-pointer-coalescer|pulp-ui"
     "pulp-test-pointer-coordinate-mapping|pulp-ui"
@@ -657,17 +661,29 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-win-pointer-input|pulp-ui"
     "pulp-test-window-host-first-frame-macos|pulp-ui"
     "pulp-test-window-host-repaint|pulp-ui|PULP_ENABLE_GPU"
+    "pulp-test-window-host-teardown-macos|pulp-ui"
     "pulp-test-window-host-web|pulp-ui"
     "pulp-test-window-manager|pulp-ui"
     "pulp-test-yoga-layout-bench|pulp-ui"
     "pulp-test-yoga-tree-reuse|pulp-ui"
     "pulp-view-tooling-symbol-floor|pulp-ui"
+    "pulp.vellum-closure-export-units|extraction-graph"
     "pulp.vellum-closure-gate|extraction-graph"
     "pulp.vellum-view-core-pulp-kept|extraction-graph"
     "renderer3d-probe-tests|renderer3d|PULP_ENABLE_GPU"
     "test/fixtures/data_display_editor|pulp-ui"
     "view-webview-detector-owner|pulp-ui"
 )
+
+# The Windows native factory exercises the legacy HWND editor host.
+# The Windows ledger audit (tools/scripts/vellum_mode_ledger_audit.py) fails any Windows
+# registration that lacks a row in this table, so a row and its guard land together.
+set(PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS
+    "pulp-test-plugin-view-host-factory|pulp-ui|PULP_ENABLE_GPU"
+)
+if(WIN32)
+    list(APPEND PULP_VELLUM_IN_TREE_RETIRED_TESTS ${PULP_VELLUM_IN_TREE_WINDOWS_RETIRED_TESTS})
+endif()
 
 # The class and reason text of `key`, or a refusal naming `name`.
 function(_pulp_vellum_in_tree_reason name key out_class out_text)

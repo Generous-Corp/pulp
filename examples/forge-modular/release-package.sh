@@ -44,7 +44,7 @@ BUILD_DIR="$(cd "$BUILD_DIR" 2>/dev/null && pwd -P)" || {
 PULP_REF_FILE="$FORGE_ROOT/PULP_SDK_REF"
 [[ -f "$PULP_REF_FILE" ]] || { echo "Forge PULP_SDK_REF is missing" >&2; exit 2; }
 PULP_REF="$(tr -d '[:space:]' < "$PULP_REF_FILE")"
-[[ "$PULP_REF" =~ ^[0-9a-f]{40}$ ]] || {
+[[ "$PULP_REF" =~ ^([0-9a-f]{64}|[0-9a-f]{40})$ ]] || {
     echo "Forge PULP_SDK_REF is not an exact lowercase Git SHA" >&2; exit 2; }
 [[ "$(git -C "$PULP_ROOT" rev-parse HEAD)" == "$PULP_REF" ]] || {
     echo "Pulp release checkout does not match Forge PULP_SDK_REF" >&2; exit 2; }

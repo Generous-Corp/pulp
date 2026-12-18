@@ -27,8 +27,16 @@ std::atomic<std::uint64_t> g_callouts{0};
 // loop re-arms it and a fire costs no reposition in the loop's timer list.
 constexpr CFTimeInterval kParked = 1.0e10;
 
-// Repeating timers at least this long are aligned to a common grid.
+// Repeating timers at least this long start on a common grid.
 constexpr CFTimeInterval kGridMinPeriod = 0.05;
+
+// First fire of a repeating timer: the first grid tick at least one period
+// away. CFRunLoop repeats from that date at the native interval, so timers of
+// one period started at different moments stay on the same ticks without any
+// per-fire reposition, and no interval is ever shorter than the period.
+CFAbsoluteTime grid_first_fire(CFAbsoluteTime now, CFTimeInterval period) {
+    return std::ceil((now + period) / period) * period;
+}
 
 std::atomic<std::uint64_t> g_rearms{0};
 
@@ -77,7 +85,10 @@ struct SharedSource {
     std::mutex mutex;
     std::size_t users = 0;
     CFRunLoopSourceRef source = nullptr;
-    std::vector<std::weak_ptr<MainThreadScopeState>> pending;
+    // Each entry carries the ticket it was queued under, so a callout can tell
+    // the scopes pending when it started from the ones posted during it.
+    std::vector<std::pair<std::uint64_t, std::weak_ptr<MainThreadScopeState>>> pending;
+    std::uint64_t next_ticket = 0;
 
     static SharedSource& instance() {
         // Never destroyed: a scope in a plug-in's statics may outlive main().
@@ -105,7 +116,9 @@ struct SharedSource {
         std::lock_guard<std::mutex> lock(mutex);
         if (users == 0 || --users != 0)
             return;
-        pending.clear();
+        // The singleton outlives the last scope, so give back what it grew to:
+        // clear() would keep the vector storage for the life of the process.
+        decltype(pending)().swap(pending);
         CFRunLoopSourceInvalidate(source);
         CFRelease(source);
         source = nullptr;
@@ -116,7 +129,7 @@ struct SharedSource {
         std::lock_guard<std::mutex> lock(mutex);
         if (source == nullptr)
             return;
-        pending.push_back(std::move(scope));
+        pending.emplace_back(next_ticket++, std::move(scope));
         CFRunLoopSourceSignal(source);
         CFRunLoopWakeUp(CFRunLoopGetMain());
     }
@@ -140,13 +153,30 @@ bool MainThreadScopeState::post(std::function<void()> fn) {
 
 void SharedSource::perform(void*) {
     g_callouts.fetch_add(1, std::memory_order_relaxed);
-    std::vector<std::weak_ptr<MainThreadScopeState>> visit;
+    // One scope per step. Scopes not yet visited stay on `pending` with the
+    // source signalled, so a task that enters a nested run loop lets that loop
+    // run the remaining scopes instead of stranding them in a local batch.
+    // Only scopes queued before this callout started are visited: a task that
+    // posts again (to its own scope or another) waits for the next callout,
+    // which the post already signalled, so the run loop gets a turn between.
+    std::uint64_t limit;
     {
         SharedSource& shared = instance();
         std::lock_guard<std::mutex> lock(shared.mutex);
-        visit.swap(shared.pending);
+        limit = shared.next_ticket;
     }
-    for (auto& weak : visit) {
+    for (;;) {
+        std::weak_ptr<MainThreadScopeState> weak;
+        {
+            SharedSource& shared = instance();
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            if (shared.pending.empty() || shared.pending.front().first >= limit)
+                break;
+            weak = std::move(shared.pending.front().second);
+            shared.pending.erase(shared.pending.begin());
+            if (!shared.pending.empty() && shared.source != nullptr)
+                CFRunLoopSourceSignal(shared.source);
+        }
         // A task may destroy its scope; keep the state alive for this pass.
         std::shared_ptr<MainThreadScopeState> self = weak.lock();
         if (!self)
@@ -177,7 +207,6 @@ struct MainThreadTimerState : std::enable_shared_from_this<MainThreadTimerState>
     bool pending = false;
     CFTimeInterval period = 0; // > 0 while repeating
     CFTimeInterval native_interval = 0; // interval the CF timer was created with
-    bool align_pending = false;         // a grid-eligible repeat still owes its move onto the grid
 
     void park() {
         pending = false;
@@ -229,16 +258,16 @@ struct MainThreadTimerState : std::enable_shared_from_this<MainThreadTimerState>
         // Tolerance stays zero for every timer. A non-zero tolerance makes
         // CoreFoundation arm the timer through libdispatch instead of a
         // plain kernel timer, which costs idle CPU; wake-ups are coalesced by
-        // the shared grid below instead.
+        // the shared grid instead.
         CFRunLoopTimerSetTolerance(timer, 0);
         pending = true;
         period = repeat;
-        // The first fire is exactly one delay away (the documented contract).
-        // A repeating timer of one period then moves onto a grid on the
-        // absolute clock after that first fire, so timers started at
-        // different moments fire in the same run-loop pass from then on.
-        align_pending = repeat >= kGridMinPeriod && delay == repeat;
-        set_next_fire(timer, CFAbsoluteTimeGetCurrent() + delay);
+        // A repeating timer of one period starts on the grid, once, and the
+        // run loop owns every later repeat. Any other schedule fires exactly
+        // one delay away (the documented contract).
+        const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        const bool on_grid = repeat >= kGridMinPeriod && delay == repeat;
+        set_next_fire(timer, on_grid ? grid_first_fire(now, repeat) : now + delay);
     }
 
     static void fire(CFRunLoopTimerRef, void* info) {
@@ -254,18 +283,8 @@ struct MainThreadTimerState : std::enable_shared_from_this<MainThreadTimerState>
                 return;
         }
         // A repeating timer is re-armed by the run loop; only a one-shot parks.
-        if (self->period <= 0) {
+        if (self->period <= 0)
             self->park();
-        } else if (self->align_pending) {
-            // After the first fire, put the next one on the first grid tick at
-            // least one full period away: no interval is ever shorter than the
-            // period, and every same-period timer lands on the same tick.
-            self->align_pending = false;
-            const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-            const CFAbsoluteTime next =
-                std::ceil((now + self->period) / self->period) * self->period;
-            set_next_fire(self->timer, next);
-        }
         // Hold the callback itself: the timer may be destroyed while it runs.
         std::shared_ptr<std::function<void()>> fn = self->on_fire;
         if (fn && *fn)
@@ -279,6 +298,12 @@ std::uint64_t main_thread_callouts() noexcept {
 
 std::uint64_t main_thread_timer_rearms() noexcept {
     return g_rearms.load(std::memory_order_relaxed);
+}
+
+std::size_t main_thread_pending_capacity() noexcept {
+    SharedSource& shared = SharedSource::instance();
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    return shared.pending.capacity();
 }
 
 std::size_t main_thread_source_count() noexcept {

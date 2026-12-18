@@ -8,9 +8,13 @@ feed it synthetic ctest output and assert exactly that.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_host_acceptance as acc  # noqa: E402
@@ -43,6 +47,23 @@ def census_passing() -> dict:
 def mutations_confirmed() -> dict:
     return {check.name: "CONFIRMED" for item in acc.ITEMS for check in item.checks
             if isinstance(check, acc.Mutation)}
+
+
+class SliceOutput(unittest.TestCase):
+    def test_failing_ctest_preserves_symbol_diagnostics_and_verdict(self):
+        name = "pulp-editor-host-slice-symbols"
+        failure = (
+            "7: FAIL: headless: defines no Vellum, RmlUi, Skia or Dawn symbol "
+            "(first: SkCanvas::drawRect() from ../libskia.a(SkCanvas.cpp.o))"
+        )
+        result = subprocess.CompletedProcess([], 8, f"{failure}\n"
+                                             f"Test #7: {name} ..........***Failed\n", "Errors while running CTest")
+        with (mock.patch.object(acc, "_run", return_value=result),
+              contextlib.redirect_stderr(io.StringIO()) as error):
+            obs = acc.run_slice_tests(Path("build"))
+        self.assertEqual(obs.tests[name], "Failed")
+        self.assertIn(failure, error.getvalue())
+        self.assertIn(result.stderr, error.getvalue())
 
 
 class Verdicts(unittest.TestCase):

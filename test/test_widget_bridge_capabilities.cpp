@@ -162,7 +162,12 @@ TEST_CASE("empty capabilities register only sealed embedded fonts",
 
 TEST_CASE("sealed WOFF2 registers only through the WOFF2 decoder",
           "[view][bridge][capabilities][fonts][security]") {
+#ifdef PULP_TEST_EXPECTS_WOFF2_DECODER
     REQUIRE(pulp::canvas::woff2_decoder_available());
+#else
+    if (!pulp::canvas::woff2_decoder_available())
+        SKIP("this build has no Skia font registry, so no WOFF2 decoder is linked");
+#endif
     std::ifstream input(std::string(PULP_SOURCE_DIR) +
                             "/packages/pulp-web-player/src/theme/inter.woff2",
                         std::ios::binary);

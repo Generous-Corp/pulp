@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261203-gpu-adapter-bundle-bootstrap-watch",
+  "created_at": "2026-12-03T10:19:15Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Render-assets-and-backends only. The format adapters announce each plug-in instance's bundle identifier through pulp::runtime's new plug-in instance hooks (CLAP before its Processor is constructed; VST3, AU v2 and AU v3 right after construction, before any other processor call), and the GPU device layer's Dawn bootstrap unit (core/render/src/gpu_provider_dawn_bootstrap.cpp) registers the provider's native bootstrap again with that bundle. The provider copies the bundle into its own record, and the hook lives in the plug-in image's own runtime table, so nothing in the provider points into a plug-in that may be unloaded. No design-import, Chromium, rendering or packaging authority moves: renders, captures, baselines and import outputs are unchanged.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-gpu-audio-plugin-boundary-continuity",
+    "ctest --test-dir build -R pulp-test-gpu-provider-image-unload",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

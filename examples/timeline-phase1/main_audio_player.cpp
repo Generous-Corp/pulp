@@ -10,6 +10,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -21,12 +22,13 @@ namespace {
 using pulp::examples::timeline_phase1::TimelineAudioPlayerProcessor;
 
 std::shared_ptr<const std::vector<std::uint8_t>> source_bytes;
+std::string source_extension;
 std::atomic<bool> quit_requested{false};
 
 std::unique_ptr<pulp::format::Processor> create_loaded_audio_player() {
     if (!source_bytes)
         return nullptr;
-    return std::make_unique<TimelineAudioPlayerProcessor>(*source_bytes);
+    return std::make_unique<TimelineAudioPlayerProcessor>(*source_bytes, source_extension);
 }
 
 void on_signal(int) { quit_requested.store(true, std::memory_order_relaxed); }
@@ -70,18 +72,21 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--headless")
         return run_headless() ? 0 : 1;
     if (argc != 2) {
-        std::cerr << "usage: pulp-timeline-audio-player <file.wav>\n";
+        std::cerr << "usage: pulp-timeline-audio-player <audio-file>\n";
         return 2;
     }
+    source_extension = std::filesystem::path(argv[1]).extension().string();
+    if (source_extension.empty())
+        source_extension = ".wav";
     source_bytes = read_file(argv[1]);
     if (!source_bytes) {
-        std::cerr << "unable to read WAV: " << argv[1] << '\n';
+        std::cerr << "unable to read audio file: " << argv[1] << '\n';
         return 2;
     }
     auto validation = create_loaded_audio_player();
     auto* typed = dynamic_cast<TimelineAudioPlayerProcessor*>(validation.get());
     if (!typed || !typed->source_valid()) {
-        std::cerr << "WAV rejected by the bounded decoder\n";
+        std::cerr << "Audio file rejected by the bounded decoder\n";
         return 2;
     }
 

@@ -95,6 +95,12 @@ UNIT_HEADERS_WRONG = 15
 # dependency such as PyYAML): not evidence that the committed file is stale.
 VERIFIER_MISSING_DEPENDENCY = 3
 
+# Catch2 discovery registers case names as CTest tests. Keep selectors for
+# suites whose source filename does not identify a useful discovered name.
+TEST_SOURCE_SELECTORS = {
+    "test/test_browser_import_cli.cpp": "browser CLI",
+}
+
 FREEZE_CHECKER_REL = "tools/scripts/vellum_freeze_check.py"
 CHANGE_EVENT_DIR_REL = ".github/vellum-change-events"
 OWNERSHIP_MAP_REL = ".github/vellum-ownership.json"
@@ -221,8 +227,11 @@ def _suggested_tests(changed: set[str], checker_rel: str) -> list[str]:
         elif path.endswith((".test.mjs", ".test.js", ".test.ts")):
             tests.append(f"node --test {path}")
         elif path.startswith("test/") and name.startswith("test_") and path.endswith(".cpp"):
-            target = "pulp-test-" + name[len("test_"):-len(".cpp")].replace("_", "-")
-            tests.append(f"ctest --test-dir build -R {target}")
+            selector = TEST_SOURCE_SELECTORS.get(path)
+            if selector is None:
+                selector = "pulp-test-" + name[len("test_"):-len(".cpp")].replace("_", "-")
+            pattern = f'"{selector}"' if any(char.isspace() for char in selector) else selector
+            tests.append(f"ctest --test-dir build -R {pattern}")
     tests.append(
         f"python3 {checker_rel} --base <merge-base origin/main HEAD> --head <HEAD>")
     tests.append("vellum-expansion-watch")
@@ -368,7 +377,7 @@ def borrowed_watch_coverage(root: pathlib.Path, base: str, head: str, *,
     if not log:
         return []
     adders = {line for line in log.splitlines()
-              if len(line) == 40 and all(c in "0123456789abcdef" for c in line)}
+              if len(line) in (40, 64) and all(c in "0123456789abcdef" for c in line)}
     # The branch's own copies never count: its real upstream, and on every
     # remote (GitHub need not be "origin") the same-named branch, main, HEAD
     # and merge-queue refs.
@@ -980,7 +989,7 @@ def export_verdict(root: pathlib.Path, base: str, head: str,
 
 
 # Mirrors vellum_receipt_drift.VELLUM_REF_RE; a selftest keeps the two equal.
-VELLUM_REF_PATTERN = r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@([0-9a-f]{40}))$"
+VELLUM_REF_PATTERN = r"^Generous-Corp/vellum(?:#([1-9][0-9]{0,6})|@((?:[0-9a-f]{64}|[0-9a-f]{40})))$"
 
 
 def build_export_event(report: dict, *, event_id: str, created_at: str, inherits,
@@ -1237,16 +1246,22 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             inventories = NOTHING_OWED
     # Every finding is printed; the exit code names the highest-ranked one
-    # (owed watch event, owed change event, stale inventory, unverifiable
-    # inventory), and both callers block on any of the four.
+    # (owed watch event, owed change event, stale inventory, owed export event or
+    # wrong unit headers, unverifiable inventory). Callers block on every one but
+    # the last, which they report as NOT CHECKED.
     if code == EVENT_OWED:
         return EVENT_OWED
     if freeze == CHANGE_EVENT_OWED:
         return CHANGE_EVENT_OWED
-    if inventories in (INVENTORY_STALE, INVENTORY_UNVERIFIED):
+    if inventories == INVENTORY_STALE:
         return inventories
     if extra in (EXPORT_OWED, UNIT_HEADERS_WRONG):
         return extra
+    # Last: an inventory that could not be verified is not a finding, and the
+    # callers list it NOT CHECKED instead of blocking, so it must never mask an
+    # owed export event or a wrong unit header list ranked below it.
+    if inventories == INVENTORY_UNVERIFIED:
+        return inventories
     return code
 
 if __name__ == "__main__":

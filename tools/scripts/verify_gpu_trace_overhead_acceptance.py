@@ -40,7 +40,7 @@ contract = _load_local_source(
 EXPECTED_PLAN_REVISION = "641649b7e7fece6baae34380b6e719904506af22"
 EXPECTED_PLAN_SHA256 = "00bdb8bd55fb90fb42d98a09442d2b168505a23a4208cb5b9edb67b01de69f07"
 EXPECTED_PLAN_BLOB = "2d1c461d3ea640f75786a72c312d074f68f59028"
-SOURCE_STAMP = re.compile(r"^[0-9a-f]{7,40}$")
+SOURCE_STAMP = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{7,40})$")
 _SCOPE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 
 
@@ -51,13 +51,28 @@ def _object(value: Any, label: str, errors: list[str]) -> dict[str, Any]:
     return value
 
 
-def _gitlinks(repository: Path, revision: str) -> dict[str, str]:
+def _gitlinks(repository: Path, revision: str) -> dict[str, str] | None:
+    """Every gitlink at ``revision``, or None when the inventory cannot be read.
+
+    Gitlink IDs use the repository's native width (40 for SHA-1, 64 for
+    SHA-256). A row that does not parse, or a gitlink ID of the wrong width,
+    makes the whole inventory unreadable rather than silently shorter.
+    """
+    try:
+        object_format = contract._git_text(
+            repository, "rev-parse", "--show-object-format"
+        )
+    except ValueError:
+        return None
+    width = {"sha1": 40, "sha256": 64}.get(object_format)
+    if width is None:
+        return None
     completed = subprocess.run(
         ["git", "ls-tree", "-rz", "-r", revision],
         cwd=repository, check=False, capture_output=True,
     )
     if completed.returncode != 0:
-        return {}
+        return None
     values: dict[str, str] = {}
     for raw in completed.stdout.split(b"\0"):
         if not raw:
@@ -67,10 +82,10 @@ def _gitlinks(repository: Path, revision: str) -> dict[str, str]:
             mode, kind, value = metadata.decode("ascii").split()
             decoded = path.decode("utf-8")
         except (ValueError, UnicodeDecodeError):
-            return {}
-        if mode == "160000" and kind == "commit" and contract.valid_lower_hex(
-            value, 40
-        ):
+            return None
+        if mode == "160000" and kind == "commit":
+            if not contract.valid_lower_hex(value, width):
+                return None
             values[decoded] = value
     return values
 
@@ -195,6 +210,7 @@ def _verify_installed_build_provenance(
         )
     except ValueError:
         expected_tree = ""
+    expected_gitlinks = _gitlinks(repository, str(source_revision))
     if (
         not isinstance(source_claim, dict)
         or source_claim.get("method")
@@ -202,7 +218,8 @@ def _verify_installed_build_provenance(
         or source_claim.get("revision") != source_revision
         or source_claim.get("root_tree") != expected_tree
         or source_claim.get("overlay_paths") != []
-        or source_claim.get("excluded_gitlinks") != _gitlinks(repository, str(source_revision))
+        or expected_gitlinks is None
+        or source_claim.get("excluded_gitlinks") != expected_gitlinks
         or not isinstance(source_claim.get("regular_or_symlink_files"), int)
         or isinstance(source_claim.get("regular_or_symlink_files"), bool)
         or source_claim["regular_or_symlink_files"] <= 0

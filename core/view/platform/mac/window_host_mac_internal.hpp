@@ -18,7 +18,11 @@
 #include <pulp/view/view.hpp>  // View::CursorStyle (set_ns_cursor_for_style)
 #include <pulp/platform/test_visibility.hpp>
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <utility>
 
 namespace pulp::view {
 class View;
@@ -126,11 +130,24 @@ NSWindow* create_configured_window(const pulp::view::WindowOptions& options);
 void position_window_beside(NSWindow* window, NSWindow* other_window);
 
 // Detach + close a host window during teardown: clear its delegate, keep
-// released-when-closed OFF (the host's strong ref owns dealloc), then close.
+// released-when-closed OFF (the host's reference owns dealloc), then close.
 // The caller must nil the delegate's callback blocks (onClose / onResize)
 // FIRST so close cannot re-enter windowShouldClose:/onClose against a
 // half-freed host. No-op when `window` is nil.
+//
+// Both hosts call it from their destructors even for a visible window (the
+// Cmd+I inspector toggle's reset(), app teardown, a host swap). Without it the
+// window lingered on screen with its C++ root torn out, the next toggle stacked
+// another window, and the lingering window's delegate still pointed at the
+// freed host's close callback, so closing it was a use-after-free.
 void detach_and_close_window(NSWindow* window);
+
+// Give up a host's references once detach_and_close_window() has closed its
+// window. The hosts compile without ARC and own the window, its content view
+// and the delegate from their constructors' allocs. The window holds its
+// content view, so the view is taken out of it before the three releases.
+// The GPU host calls -[PulpMetalView releaseDrawables] before it.
+void release_closed_host_window(NSWindow* window, NSView* content_view, id delegate);
 
 // ── Child-view (embedded native subview) geometry ────────────────────
 
@@ -441,3 +458,45 @@ inline CGColorRef cg_color_from_rgb(std::uint32_t rgb) {
 }  // namespace pulp::view::mac_host
 
 #endif  // __OBJC__
+
+// ── Frame production after a window closes ───────────────────────────
+//
+// Once a window's close callback has run, its owner may be gone while the
+// window still holds the owner's view tree. The GPU host therefore stops
+// producing frames for that window, and drops the ones already queued, until
+// show() opens it again.
+namespace pulp::view::mac_host {
+
+class CloseState {
+  public:
+    /// True between a completed close callback and the next show().
+    bool closed() const {
+        return closed_.load(std::memory_order_acquire);
+    }
+
+    /// show(): clears the closed state; true when it was set.
+    bool reopen() {
+        return closed_.exchange(false, std::memory_order_acq_rel);
+    }
+
+    /// Runs `close_callback`, then marks the window closed and calls
+    /// `stop_frames` unless the callback destroyed the host. `state` and the
+    /// callback live in the host, so nothing of them is touched after the
+    /// callback unless the host's liveness token still holds. The token is
+    /// taken by value before the callback runs.
+    template <class StopFrames>
+    static void run_close(CloseState& state, std::shared_ptr<std::atomic<bool>> alive,
+                          const std::function<void()>& close_callback, StopFrames&& stop_frames) {
+        if (close_callback)
+            close_callback();
+        if (!alive || !alive->load(std::memory_order_acquire))
+            return;
+        state.closed_.store(true, std::memory_order_release);
+        std::forward<StopFrames>(stop_frames)();
+    }
+
+  private:
+    std::atomic<bool> closed_{false};
+};
+
+} // namespace pulp::view::mac_host

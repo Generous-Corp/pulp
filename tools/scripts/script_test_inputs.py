@@ -45,7 +45,7 @@ list fails, so the undeclared backlog can only shrink.
   script_test_inputs.py --build-dir <dir> --data-summary   # compiled data counts, JSON
 
 Exit codes: 0 in sync (or written); 1 drift or a new undeclared source
-(`--check`); 2 inventory unreadable.
+(`--check`); 2 inventory unreadable; 3 requested base unreadable.
 """
 from __future__ import annotations
 
@@ -90,13 +90,14 @@ GATE_BUILD_SCOPE = {"PULP_BUILD_TESTS": "ON", "PULP_BUILD_EXAMPLES": "OFF"}
 # list is generated from the gate's configure, so a build of any other shape
 # cannot be compared with it, or written into it.
 SKIP_EXIT = 77
+BASE_READ_ERROR_EXIT = 3
 # The list is written from the required macOS gate's configure. Another
 # platform registers a different set of tests (Linux-only selftests, other
 # feature switches), so its registrations cannot be compared with the list.
 GATE_SYSTEM_NAME = "Darwin"
 # Prefixes a literal string must start with to count as a repository path.
 REPO_PREFIXES = ("tools/", "test/", "hooks/", ".githooks/", ".github/", "docs/", "ship/",
-                 "core/", "examples/", "templates/", "inspect/", "experimental/", "cmake/", "external/",
+                 "core/", "examples/", "integrations/", "templates/", "inspect/", "experimental/", "cmake/", "external/",
                  ".claude/", ".claude-plugin/")
 LITERAL_RE = re.compile(r"""["'](?P<p>(?:%s)[A-Za-z0-9_./@+-]+)["']""" % "|".join(re.escape(p) for p in REPO_PREFIXES))
 NODE_IMPORT_RE = re.compile(r"""(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["'](?P<s>\.{1,2}/[^"']+)["']""")
@@ -134,6 +135,18 @@ def tracked_paths(root: Path) -> set[str]:
     except (OSError, subprocess.CalledProcessError):
         return set()
     return {p.decode("utf-8", "replace") for p in out.split(b"\0") if p}
+
+
+# Reference pages a check reads as data, so a change to one must select it.
+# Spelled as a join so this file does not itself name the page as a literal,
+# which would make every test that imports it read the page.
+DOCS_DATA_INPUTS = frozenset({"/".join(("docs", "reference", "modules.md"))})
+
+
+def _is_prose_doc(rel: str) -> bool:
+    """A docs/ file a test merely names as a subject: not an input, unless it
+    is a status manifest or a reference page listed in DOCS_DATA_INPUTS."""
+    return rel.startswith("docs/") and not rel.startswith("docs/status/") and rel not in DOCS_DATA_INPUTS
 
 
 def is_tracked(rel: str, tracked: set[str]) -> bool:
@@ -262,7 +275,8 @@ def stale_build_reason(build_dir: Path | None, root: Path | None) -> str | None:
         for rel in rels:
             # These are the outputs being regenerated; their fresh mtime must
             # not make the configure appear stale on the next check.
-            if store.is_store_path(rel) or rel == ".shipyard/changed-surface-families.toml":
+            if (store.is_store_path(rel) or rel == ".shipyard/changed-surface-families.toml"
+                    or rel.startswith(".shipyard/changed-surface-families/")):
                 continue
             path = root / rel
             try:
@@ -511,7 +525,7 @@ class Walker:
                 rel = _rel(cand, self.root)
                 if rel is None or rel in (".", ""):
                     continue
-                if rel.startswith("docs/") and not rel.startswith("docs/status/"):
+                if _is_prose_doc(rel):
                     continue
                 if cand.exists():
                     found.append(cand)
@@ -539,7 +553,7 @@ class Walker:
             rel = m.group("p")
             # Prose guides are named by lint-style tests as subjects, not read
             # as data; docs/status/ manifests and contracts are real inputs.
-            if rel.startswith("docs/") and not rel.startswith("docs/status/"):
+            if _is_prose_doc(rel):
                 continue
             cand = self.root / rel
             if cand.exists():
@@ -1220,26 +1234,28 @@ def undeclared_sources(doc: dict) -> set[str]:
     return {s for e in (doc.get("executables") or {}).values() for s in e.get("undeclared_sources") or []}
 
 
-def base_list(root: Path, base: str | None) -> dict | None:
-    """The list as the base ref has it, or None when the base predates
-    compiled entries (then the checked-in list is the baseline)."""
+def read_base_manifest(root: Path, base: str | None) -> dict | None:
     if not base:
         return None
     try:
-        doc = store.load_ref(root, base)
-    except store.StoreError:
-        return None
+        doc = store.load_ref(root, base, strict=True)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+        raise store.StoreError(f"manifest at {base!r}: {exc}") from exc
+    if doc is not None and (not isinstance(doc, dict) or any(
+            not isinstance(doc[key], dict) for key in ("tests", "executables") if key in doc)):
+        raise store.StoreError(f"manifest at {base!r}: invalid test or executable inventory")
+    return doc
+
+
+def base_list(root: Path, base: str | None) -> dict | None:
+    """Use the checked-in list when there is no base or it predates compiled entries."""
+    doc = read_base_manifest(root, base)
     return doc if doc and "executables" in doc else None
 
 
 def base_test_names(root: Path, base: str | None) -> set[str]:
     """Test names recorded by the base inventory, including pre-executable lists."""
-    if not base:
-        return set()
-    try:
-        doc = store.load_ref(root, base)
-    except (OSError, store.StoreError):
-        return set()
+    doc = read_base_manifest(root, base)
     return set(((doc or {}).get("tests") or {}).keys())
 
 
@@ -1564,7 +1580,7 @@ def advisory_here() -> bool:
     return os.environ.get("GITHUB_EVENT_NAME") == "merge_group"
 
 
-def resolve_base(root: Path, explicit: str | None) -> str | None:
+def resolve_base(root: Path, explicit: str | None, *, strict: bool = False) -> str | None:
     """The ref this check is diff-scoped against, or None for a full compare.
     Order: --base, PULP_SCRIPT_INPUTS_BASE, origin/<GITHUB_BASE_REF> (pull
     request), HEAD^1 (merge group: the validated main the group is built on)."""
@@ -1574,9 +1590,13 @@ def resolve_base(root: Path, explicit: str | None) -> str | None:
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         candidates.append("HEAD^1")
     for c in candidates:
-        if c and subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", c + "^{commit}"],
-                                capture_output=True).returncode == 0:
+        if not c:
+            continue
+        if subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "--quiet", "--end-of-options",
+                           c + "^{commit}"], capture_output=True).returncode == 0:
             return c
+        if strict:
+            raise store.StoreError(f"{c!r} does not resolve to a commit")
     return None
 
 
@@ -1783,15 +1803,20 @@ def main(argv: list[str]) -> int:
     # that reddens every PR for someone else's script is a treadmill. Only
     # drift the PR's own change reaches (its diff touches the test's entry
     # script or an old/new input) blocks; the rest is reported as advisory.
-    base = None if a.full else resolve_base(root, a.base)
-    changed = changed_files(root, base) if base else None
     # A missing entry is this change's to add only when the change touches the
     # test's own script: a test absent from every macOS inventory (a Linux-only
     # registration) can never be in a macOS-written list, and a shared
     # directory input must not turn that into a red on every unrelated PR.
     def owns(kind: str, name: str, paths: set[str]) -> bool:
         return drift_owned(kind, name, paths, current, root, base, changed)
-    blocking = [pr for pr in problems if owns(*pr)]
+    try:
+        base = None if a.full else resolve_base(root, a.base, strict=True)
+        changed = changed_files(root, base) if base else None
+        blocking = [pr for pr in problems if owns(*pr)]
+        baseline = (base_list(root, base) or checked_in) if "executables" in current else None
+    except (OSError, store.StoreError, subprocess.CalledProcessError) as exc:
+        print(f"script-test-inputs: cannot read the requested base: {exc}", file=sys.stderr)
+        return BASE_READ_ERROR_EXIT
     advisory = [pr for pr in problems if pr not in blocking]
     # The undeclared-data ratchet: a source that reads the checkout without a
     # declaration and is not in the base list's backlog. It is this change's
@@ -1800,8 +1825,7 @@ def main(argv: list[str]) -> int:
     # the base list never saw and whose source this change leaves alone is
     # another configuration's (a Linux-only test against a macOS-written list):
     # reported, not blocking.
-    if "executables" in current:
-        baseline = base_list(root, base) or checked_in
+    if baseline is not None:
         known = undeclared_sources(baseline)
         listed = set(baseline.get("executables") or {})
         cmake_touched = changed is not None and any(

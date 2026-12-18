@@ -8,6 +8,25 @@ requires:
 
 # CLI Maintenance
 
+## Project design import delegation
+
+`pulp import-design --project` forwards to `vellum import` before resolving
+the legacy `pulp-import-design` helper. Exercise both routes with the legacy
+helper present, as it is in release archives. Project imports preserve the
+interaction plan and strict unresolved-binding flag as well as Vellum's
+exit code. Verify strict import against a Vellum CLI that provides
+`--fail-on-unbound-interactions`; older bundles lack that flag.
+
+## Plugin benchmark delegation
+
+`pulp bench` is C++-owned. Both front ends dispatch it before update or broker
+startup, which would perturb quiet measurements and JSON output. Keep Rust help,
+unchanged-argv delegation tests, C++ dispatch, the CLI manifest and the explicit
+CLI-only MCP/slash classification synchronized. Platform workers are currently
+unavailable; preserve exit 2 for missing workers and exit 3 for missing probes.
+The coordinator and deterministic replay contract live in
+`docs/guides/plugin-ab-bench.md`. Do not replace unavailable evidence with zeros.
+
 ## When to use this skill
 
 - Adding a new subcommand to the CLI
@@ -1306,6 +1325,10 @@ Same as above, focus on steps 2, 4, 5, 6, 7. Key risks:
   and `docs/status/cli-commands.yaml`. Do not invent convenience aliases such
   as `--formats`; for platform-gated defaults, document the real opt-in flag
   (for `pulp create`, `--targets android`) or omit the prompt entirely.
+- An option's value list in `--help` must match what the parser accepts. Do
+  not list a reserved or planned value: `pulp create --help` once offered
+  `--ui rmlui`, which the parser refused. `test_cli_create_shellout.cpp`
+  checks the `--ui` list in `create --help` against the accepted values.
 - `/test` must invoke `pulp test` or `./build/pulp test`, not raw
   `ctest --test-dir build`; the CLI owns project-root resolution, cold-start
   builds, FetchContent cache preflight, and ctest passthrough. If slash-command
@@ -2612,6 +2635,27 @@ force-loading `pulp-view-core` would no longer pull the importer's objects.
 Guard each entry with `if(TARGET …)` (the importer target exists only with
 `PULP_ENABLE_DESIGN_IMPORT=ON`).
 
+## `pulp content` copies no links
+
+`pulp::state::copy_content_pack_files` and `ContentSource`
+(`core/content/src/content_copy.hpp`, included by relative path so it adds
+no public header) are the one copy the CLI and `install_content_pack` share. It
+refuses a symlink or a hard-linked file, because a hard link can name bytes
+outside the pack, and on POSIX reads each file from the descriptor it checked
+(the Windows branch still checks and copies by path); see the `content` skill.
+Do not reintroduce a path-based `fs::copy_file` beside it.
+`pulp content install` and `update` validate and publish through a
+`pulp::state::ContentStage` in `Content/<plugin>/.pulp-content-staging` (see the
+`content` skill): an archive is snapshotted before validation and only the
+snapshot is extracted; a directory pack is copied and checked again; publication
+is one exclusive rename on the destination's volume. A refused install or update
+leaves the install, the index and a fresh data root untouched. A failed update
+removes only a destination it published, restores only a version it moved
+aside, and never rewrites the index. Never stage in another volume or directly
+in the version tree, never fall back to copying into the public destination
+when the rename fails, and keep every inventory reader skipping
+`.pulp-content-*` entries at every level.
+
 ## Downloaded archives may not carry links
 
 `extract_archive` (tool_registry.cpp) refuses a downloaded tool or importer
@@ -3831,6 +3875,26 @@ Gotchas:
   configures local SDK builds with `-DPULP_ENABLE_AUDIO_PROBES=OFF` so
   `pulp sdk install --local` and checkout-backed standalone resolution do not
   export the dev standalone audio-probe surface in cached SDK artifacts.
+- **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
+  Vellum UI mode options (the set CMakeLists.txt requires together) plus
+  `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
+  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
+  release, so the configure runs under `env -u` for those (and `PULP_UI`,
+  `PULP_VELLUM`); and the C++ validator only reads markers, so the install also
+  runs the release SDK's `bundle_vellum_sdk.py` and
+  `check_vellum_sdk_staging.py --archive` to prove the bundled Vellum matches the
+  pinned archive file by file. Profile-specific identity lines and provenance
+  keys are appended only for this profile, so forge-dev and trace prefixes keep
+  their fingerprints (pinned in `test_cli_local_sdk_profile.cpp`); a field added
+  to every profile's identity text moves every existing prefix. The mode leaves
+  `pulp-import-design` unbuilt, so the `sdk_capability_handoff.py` stamp (which
+  hashes it) cannot run; `requires_capability_handoff()` exempts this profile at
+  all three call sites (stamp, prefix reuse, publish race), and the provenance
+  says `design_importer_executable: false`. Two checks that pass on a planted
+  fixture failed only in a real install: `Pulp::render` is not in
+  `PulpTargets.cmake` in this mode (PulpVellumUiCompat.cmake defines it), and the
+  handoff. Run the real install after changing this profile.
 - **`--profile forge-dev` is an immutable development SDK, not a release
   shortcut.** `pulp sdk install --local --profile forge-dev --print-path`
   requires a completely clean committed Apple Silicon checkout, creates a
@@ -4727,14 +4791,35 @@ before building and refuses the install when the lock is missing or malformed.
 A snapshot without `tools/deps/pulp_lock.py` is treated as a failure, not
 skipped.
 
-## The GPU adapter probe's verdict rules have no GPU dependency
+## The GPU adapter probe is Vellum's
 
-`tools/cli/gpu_probe/src/adapter_probe.cpp` judges adapter evidence and sampled
-pixels with plain structs, so its unit test runs in the default build. The
-probe executable that fills the structs from Vellum's GPU runtime lives in
-`integrations/pulp-vellum` and compiles that source directly; it is not part of
-the `pulp doctor gpu` or `pulp gpu probe` recipe registry. `unavailable` (no
-device) and `fail` (device came up wrong) stay distinct exit codes (2 and 1).
+Pulp no longer builds its own adapter probe. Vellum ships
+`vellum-gpu-adapter-probe` in the SDK's `bin/` in SDK releases that provide it, and
+`vellum diagnose-gpu` runs it for `pulp doctor gpu` in the Vellum mode, so
+rendering health has one owner. In a configure with `PULP_ENABLE_PULP_VELLUM`,
+`PULP_BUILD_TESTS` and Catch2 (the only one that adds the bridge's tests),
+`integrations/pulp-vellum/tests` registers the SDK's binary as the
+`vellum-sdk-gpu-adapter-probe` ctests: a pass with exit 0, and a fail with
+exit 1 under `--simulate-empty-adapter`. `run_adapter_probe.cmake` checks the
+exit status and parses the one JSON result exactly: schema, verdict, reason,
+and the swatch counts as numbers, with a pass needing all three swatches checked
+and none mismatched. CMake's JSON reader stops after the first value and keeps
+the last of two equal keys, so the line is also parsed as the sole element of an
+array and every key must occur once. `PASS_REGULAR_EXPRESSION` alone ignored the
+exit status and matched substrings. In that same configure, an SDK new enough
+to require the probe but without it fails configure (`PulpVellumAdapterProbe.cmake`, called
+from `tests/adapter_probe_tests.cmake`); a configure without tests never runs
+the guard. `pulp-vellum-adapter-probe-configure` (registered only for an SDK
+new enough to require the probe) configures the whole project against the found
+SDK staged intact, with only its probe left out, and restated as an older
+version without the probe (which must configure and register no probe test), so
+dropping the call or the include fails it, and
+`pulp-vellum-adapter-probe-result-parser` feeds the parser malformed output.
+Exit 4 from
+diagnose-gpu only means the capability was unavailable: the selected Vellum
+(`PULP_VELLUM_CLI` or PATH) may be older than the probe, so doctor gpu says the
+check is unavailable and leaves the reason to Vellum's report, never claiming
+the probe ran.
 
 ## `pulp audio` image PNGs are encoded without the render layer
 
@@ -4748,3 +4833,19 @@ change that a viewer would forgive still fails there.
 ## `pulp design record` and `lint-adherence` never read a failure as empty
 
 Both verbs read their input through `read_text_file_checked` (`tools/cli/design_file_io.hpp`), which fails for a non-regular file, an unreadable file or a stream error. The older `read_text_file` returns an empty string on any failure, so using it there makes an unreadable file lint clean, or lets `record` rewrite a ledger it could not read. The ledger must also be one whole JSON object whose assets all carry a non-empty `name` (`ledger_json_is_intact`), because `parse_ledger` drops anything else and the next write would lose it. `--reconcile` aborts when an asset path cannot be inspected rather than treating the error as "missing". Files are written through `write_text_file_atomic`, which creates a uniquely named temp file exclusively, so do not reintroduce a fixed `<file>.tmp` sibling.
+
+## Commit IDs are 40 or 64 hex
+
+`gpu_health_run_attestation.py`, `verify_gpu_health_run_attestation.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
+
+## `pulp create` initializes standalone projects as SHA-256 Git repositories
+
+`pulp create` runs `git init --object-format=sha256` and makes one initial commit for a standalone project, unless `--no-git` is given or the project lands inside an existing work tree (`--object-format sha1` opts back to SHA-1 and needs no Git 2.29 gate). The initial commit disables signing, hooks and `core.hooksPath` so a user's Git config cannot break a scaffold. In-tree examples never get a repository. Keep the shell-out coverage in `test_cli_create_shellout.cpp` in step with any change here, and note that a GitHub remote for such a project must itself be created with `hash_algorithm=sha256`.
+
+## `pulp sdk available` walks every release page, so filter in `sdk_release_list.hpp`
+
+The repository publishes non-SDK prereleases (`artifact/<name>/<sha>`) alongside `vX.Y.Z` releases, and they sort between SDK versions. `pulp sdk available` therefore follows the `Link: rel="next"` chain (same origin only, `kMaxPages` pages of 100), skips drafts, prereleases and any tag that is not exactly `vX.Y.Z`, and prints a truncation line when the cap cut the list. Page walking, filtering and the cap live in `tools/cli/sdk_release_list.hpp` behind an injected fetcher; extend `test_cli_sdk_release_list.cpp` with a fake API rather than touching the network.
+
+## A forced importer reinstall moves the old install aside first
+
+`install_importer` renames the existing `tools/<id>/<version>` directory to `<version>.previous` before extracting, and restores it on every failure after that point (refused archive, missing skill source, skill or record write error); only a fully successful install deletes the `.previous` copy. A new failure path added after the extraction step must call `restore_previous()` before returning, or a failed `--force` leaves an empty install directory. The skill file is not rolled back if the record write is the step that fails.

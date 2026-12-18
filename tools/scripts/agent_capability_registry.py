@@ -190,6 +190,8 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {'include': 'pulp/audio/external_source.hpp', 'fingerprint': 'sha256:4d6fffeb440abfa7265aab0965da5fed295cfc889436e5498a22886402efc5e0', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Provider-neutral external audio source descriptors, lifecycle, timestamps, and realtime reader seam; application integration infrastructure without a generator capability.'},
+    {'include': 'pulp/audio/synthetic_external_source.hpp', 'fingerprint': 'sha256:e68f31aee51f497c7216ef7b2f5516e9182274476c160d4966097e560b2c475c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Deterministic provider fixture for external audio source conformance tests; no shipped generator capability.'},
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
     {'include': 'pulp/midi/sysex_accumulator.hpp', 'fingerprint': 'sha256:2340943679c7aef93d84033719138c54d0e23f063d82ff5c4ca107427deaf12a', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Assembles framed SysEx from live transport bytes, including interleaved realtime and aborted messages.'},
     {'include': 'pulp/host/signal_graph_control.hpp', 'fingerprint': 'sha256:a5ec96c0088ae008f86367e0a94cfc0de42e9e86ab66b3716606dcb9adf89fa4', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Product graph authority over existing typed edits and strict graph-file reload; no independent executor or DSP capability.'},
@@ -395,14 +397,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/audio/format_registry.hpp",
-        "fingerprint": "sha256:82a04fe0dd2b00f685616f766a47f81ef6c284402ea628df4347b0b43920cf3d",
+        "fingerprint": "sha256:588c6f0cd762c679bde64f0439c0fe7de45577b0da2d52d365ea8e457255257b",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "Audio file decoding (FormatRegistry::read with DecodeLimits) is host "
-            "infrastructure that sample, impulse-response and offline-render "
-            "capabilities consume; it is not an independently selected "
-            "generator-facing capability in the installed contract."
+            "Extension-dispatched decoding, resource ceilings and strict truncation "
+            "checks are host infrastructure for sample loading, impulse responses and "
+            "timeline rendering."
         ),
     },
     {
@@ -1239,15 +1240,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/playback/audio_renderer.hpp",
-        "fingerprint": "sha256:6050c1569f5e90b404fc4dc8a95498964a796a418a1fe62a9ec4929bb8e57e2f",
+        "fingerprint": "sha256:30d828065840260d373f642721a9d1b35a87b12279fc5b38a1f9be529d09a7d3",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
-            "The audio renderer's error vocabulary (AudioRendererErrorCode, including "
-            "the OfflineStretchRequired refusal) over forward-declared program, "
-            "compiler-task, conversion-artifact and realtime-stretch types. It is the "
-            "engine-internal render entry point composed by the playback module, not an "
-            "advertised installed agent capability of its own."
+            "Bounded timeline media decode and playback rendering feed the playback "
+            "compiler and its immutable asset pool. The operations run off the audio "
+            "thread and are infrastructure for timeline rendering."
         ),
     },
     {

@@ -1752,6 +1752,67 @@ authoritative capability floor in the manual-backfill helper overlay; otherwise
 current releases fail closed or historical releases are incorrectly forced to
 synthesize a contract they predate.
 
+An SDK whose UI comes from Vellum (`PULP_SDK_UI_FROM_VELLUM` ON in its
+`PulpConfig.cmake`) ships neither Pulp's view nor the design importer, so two
+rules change for it. The handoff is schema v2 (`pulp.agent-capability-handoff.v2`),
+which records `ui_from_vellum` and has `importer: null` exactly when that is
+true; it still binds the capability manifest either way. Nothing writes v1 any
+more, so a v1 reader keeps its "importer is an object" guarantee, and the
+verifier refuses a v1 handoff from an SDK whose UI comes from Vellum. Its release marker records `ui_from_vellum: true`,
+and the coherence pair it binds is the bundled Vellum's verified
+`pulp-vellum-provenance.json` plus that `PulpConfig.cmake`, in place of
+`widget_bridge.hpp` and `pulp-view-script`. The stamp reads the mode from the
+build's `PULP_UI_FROM_VELLUM_IN_TREE` and refuses when the installed
+`PulpConfig.cmake` records the other mode, when the bundled Vellum is not
+pulp.lock's verified pinned release, or when the SDK still ships Pulp's view.
+`find_package(Pulp)` applies the same rules. `PulpSdkProvenance.cmake` runs
+before `PulpConfig.cmake` sets `PULP_SDK_UI_FROM_VELLUM`, so it reads the mode
+from the installed `PulpConfig.cmake` file. Do not move that `set` line: the
+Vellum UI compat package tests copy the block that starts with it.
+The release-content verifier reads the same flag from the archive's
+`PulpConfig.cmake`. For such an SDK it drops the
+`ui_from_vellum_absent_library_stems` archives in `release_product_matrix.json`
+and the importer from the required members, requires them ABSENT, still requires
+the v2 handoff (with `importer: null`), and requires the marker to record
+`ui_from_vellum: true`. A new UI archive in `PulpInstallRules.cmake` that the
+mode does not build belongs in that list too.
+
+The CLI and the SDK are separate builds (`build/` and `build-sdk/` in
+release-cli), so they can differ in UI mode; on darwin-arm64 today the SDK is
+in the Vellum mode and the CLI is not. For a macOS CLI archive that must carry
+a Standalone host, from the matrix's `cli_ui_mode_floor` on, the verifier
+requires `pulp-cli-ui-mode.json` (`pulp.cli-ui-mode.v1`) in the archive (the
+floor alone does not apply it on other platforms) and judges the CLI's
+Standalone host by that record, never by the SDK's `PulpConfig.cmake`; a CLI
+archive without it is refused. Below the
+floor (and with no `cli_ui_mode_floor` at all) the CLI is judged as a build with
+Pulp's own UI, because release-cli configures `build/` without the Vellum UI
+mode. Judging it by the SDK's mode instead failed the first Vellum-default
+release: its CLI host rightly declared GPU health. A matrix without
+`ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
+
+The verifier reads each archive's format from its bytes, and the archive reader
+uses that one decision: gzip tar everywhere except Windows, whose CLI is a ZIP
+and whose SDK keeps the `.tar.gz` name over ZIP or tar data. A gzip archive must
+be exactly one gzip member ending at end of file and must not also parse as a
+ZIP. Every entry passes one validator before any inventory check: only plain
+regular files and directories (no link, device, contiguous or sparse entry, and
+ZIP metadata that agrees with the name); a relative POSIX path with no
+backslash, colon, control character, or empty, `.` or `..` segment; no path that
+repeats after case, Unicode and trailing-dot folding; and no entry under a file.
+No member may carry a setuid, setgid or sticky bit, and Unix members may not be
+group- or world-writable (Windows archives record 0o777 and are exempt). ZIP
+entries are read in full (encryption and methods other than stored and deflate
+are refused), and entry counts and sizes are capped. Denylists compare folded
+paths.
+
+Darwin SDK signature checks cover present optional importers, bundled Node,
+all dylibs, and Mach-O payloads discovered from their headers, regardless of
+filename or executable mode. Universal static archives with only ar slices,
+scripts and ordinary static archives do not require code signatures. Version floors
+still decide which products must be present. TAR framing rejects negative
+stored sizes before PAX overrides; valid local size overrides remain supported.
+
 ### Shipyard pin: one source of truth
 
 `tools/shipyard.toml` is the only Shipyard pin. Local installs, `shipyard pr`,
@@ -2189,6 +2250,18 @@ result through `--component-plist`. Keep the app-relocation assertion in
 `test_build_combined_installer.py`, and on a real release verify the final paths
 under `/Applications` rather than accepting receipts alone.
 
+The combined recipe uses `pkgbuild --root`. After `pkgutil --expand-full`, a
+component's `Payload` contains the staged `Applications` or `Library` directory.
+Keep those directories in test fixtures. The recipe verifies the executable
+hash and bundle digest of every signed app and plug-in at its exact payload
+path before `productsign`. Bind it to the selected choice's package filename,
+receipt identifier, and `PackageInfo` install-location; identical bytes in a
+different selectable component do not count. All install-path directories must
+be real directories. Bundle manifests compare entry types, permissions and
+symlink targets as well as regular-file bytes, and fail on enumeration/read
+errors. Use literal filenames and the same exclusion arguments as `pkgbuild`
+so intentionally omitted Finder metadata does not cause a mismatch.
+
 The script also accepts bundles from multiple products in one installer. Every
 component package and `pkg-ref` is keyed by the plugin's deterministic
 first-seen index plus format (`plugin-0-au`, `plugin-1-au`, ...), never by format
@@ -2435,8 +2508,18 @@ a known-bad input proves nothing, so include the historical tags that failed
 
 ## Optional Vellum packages are built into the release SDK by flag
 
-`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO` and `_COMPONENTS`
-for the darwin-arm64 SDK leg. A new optional package must be listed in the same
+`release-cli.yml` turns on `PULP_ENABLE_PULP_VELLUM`, `_AUDIO`, `_SCRIPTED`,
+`_GRAPH` and `_COMPONENTS` and `PULP_UI_FROM_VELLUM_IN_TREE` for the
+darwin-arm64 SDK leg, so that SDK is a Vellum-mode SDK: it ships none of Pulp's
+own view archives (`libpulp-view.a`, `libpulp-view-core.a`), and the tarball
+step refuses one that does; the view-core symbol scans apply to the other
+platforms only. The mode refuses the exact GPU-audio provider proof (it binds
+to Pulp's own Skia/Dawn), and the experimental shared-I/O convolver requires
+the proof, so the arm64 leg sets both OFF and keeps
+`PULP_HOST_ENABLE_GPU_CONVOLUTION=ON`; `build-macos.yml`'s arm64 leg still
+builds the proof in Pulp's own UI mode. A downstream opt-in that needs the
+shared convolver from the release SDK (Spectr's experimental Tracking GPU)
+reports it unavailable against this SDK. A new optional package must be listed in the same
 flag array, in `release_product_matrix.json` (darwin-arm64 stems) and in the
 conditional `PULP_SDK_TARGETS` append in `PulpInstallRules.cmake`, or the SDK
 archive silently omits it.
@@ -2449,3 +2532,7 @@ fails packaging on any later member. `Compress-Archive` stores host-local time
 and produced a Windows x64 SDK whose files read as hours in the future, which
 made Ninja re-run CMake on every build until the clock caught up. The Windows
 asset is now a real gzip tar, so it extracts with the same `tar` as the others.
+
+## A manual release retry must run from the exact tag ref
+
+`release-cli.yml`'s dispatch guard refuses unless `github.ref` is `refs/tags/<version>`, in addition to the tag commit matching `github.sha`. A branch dispatch that happens to sit at the tag commit would otherwise publish with branch-ref provenance. `test_release_workflow_test_step.py` runs the guard against a fake `gh` for both the reject and accept paths.

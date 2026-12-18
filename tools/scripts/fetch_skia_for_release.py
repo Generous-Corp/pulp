@@ -25,8 +25,8 @@ continue to use the default or explicit `--dest` mode for isolated matrix trees.
 
 Where `<matrix-platform>` is one of the release-cli.yml matrix values:
     darwin-arm64, darwin-x64, darwin-universal, linux-x64, linux-arm64,
-    windows-x64, windows-arm64, ios-device-arm64, ios-simulator-arm64-x86_64,
-    wasm
+    windows-x64, windows-arm64, android-arm64-v8a, android-x86_64,
+    ios-device-arm64, ios-simulator-arm64-x86_64, wasm
 
 iOS slices intentionally keep the per-arch subdir under
 `build/ios-gpu/lib/Release/` (device-arm64, simulator-arm64,
@@ -110,6 +110,8 @@ MATRIX_TO_MANIFEST = {
     "linux-arm64": "linux-arm64",
     "windows-x64": "win-x64",
     "windows-arm64": "win-arm64",
+    "android-arm64-v8a": "android-arm64-v8a",
+    "android-x86_64": "android-x86_64",
     # iOS device + simulator slices share the build/ios-gpu/lib/Release/
     # tree but keep their arch subdir intact (see expected_library_path
     # and the post-unpack flatten guard).
@@ -118,6 +120,23 @@ MATRIX_TO_MANIFEST = {
     # Emscripten/wasm slice. Ganesh + WebGL2 (no Dawn, no Graphite); libs ship
     # flat under build/wasm-gpu/lib/Release/, so the flatten step is a no-op.
     "wasm": "wasm-wasm32",
+}
+
+# Matrix platform -> archive layout under build/. Keep this table aligned with
+# FindSkia.cmake so every selector has one explicit materialized library path.
+_PLATFORM_LAYOUT = {
+    "darwin-arm64": ("mac-gpu", "libskia.a", ""),
+    "darwin-x64": ("mac-gpu", "libskia.a", ""),
+    "darwin-universal": ("mac-gpu", "libskia.a", ""),
+    "linux-x64": ("linux-gpu", "libskia.a", ""),
+    "linux-arm64": ("linux-gpu", "libskia.a", ""),
+    "windows-x64": ("win-gpu", "skia.lib", ""),
+    "windows-arm64": ("win-gpu", "skia.lib", "arm64"),
+    "android-arm64-v8a": ("android-gpu", "libskia.a", ""),
+    "android-x86_64": ("android-gpu-x86_64", "libskia.a", ""),
+    "wasm": ("wasm-gpu", "libskia.a", ""),
+    "ios-device-arm64": ("ios-gpu", "libskia.a", "device-arm64"),
+    "ios-simulator-arm64-x86_64": ("ios-gpu", "libskia.a", "simulator-arm64"),
 }
 
 # iOS keeps its per-arch subdir under Release/ (device-arm64,
@@ -234,10 +253,10 @@ def cache_lock(dest_root: str, timeout_secs: float):
             print(f"WARNING: could not release Skia cache lock {lock_dir}: {error}", file=sys.stderr)
 
 
-def manifest_asset(matrix_platform: str) -> tuple[str, dict[str, str] | None]:
+def manifest_asset(matrix_platform: str, source_root: Path = Path(".")) -> tuple[str, dict[str, str] | None]:
     """Return the manifest key and exact release asset for one matrix platform."""
     manifest_key = MATRIX_TO_MANIFEST[matrix_platform]
-    manifest_path = Path("tools/deps/manifest.json")
+    manifest_path = source_root / "tools/deps/manifest.json"
     if not manifest_path.is_file():
         raise ValueError(f"{manifest_path} not found (run from repo root)")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -553,42 +572,9 @@ def publish_keyed_cache(matrix_platform: str, cache_root: str,
 # Matches the layout produced by skia-builder release zips and probed by
 # FindSkia.cmake's `${SKIA_DIR}/build/<plat>-gpu/lib/Release/` branch.
 def expected_library_path(matrix_platform: str, dest_root: str = "external/skia-build") -> Path:
-    if matrix_platform.startswith("darwin"):
-        plat_dir = "mac-gpu"
-        lib_name = "libskia.a"
-        arch_subdir = ""
-    elif matrix_platform.startswith("linux"):
-        plat_dir = "linux-gpu"
-        lib_name = "libskia.a"
-        arch_subdir = ""
-    elif matrix_platform == "windows-arm64":
-        # The slice FindSkia.cmake selects for an arm64-win target.
-        plat_dir = "win-gpu"
-        lib_name = "skia.lib"
-        arch_subdir = "arm64"
-    elif matrix_platform.startswith("windows"):
-        plat_dir = "win-gpu"
-        lib_name = "skia.lib"
-        arch_subdir = ""
-    elif matrix_platform == "wasm":
-        plat_dir = "wasm-gpu"
-        lib_name = "libskia.a"
-        arch_subdir = ""
-    elif matrix_platform == "ios-device-arm64":
-        # Device + simulator share build/ios-gpu/ and keep
-        # their arch subdir under Release/ to avoid filename collisions.
-        plat_dir = "ios-gpu"
-        lib_name = "libskia.a"
-        arch_subdir = "device-arm64"
-    elif matrix_platform == "ios-simulator-arm64-x86_64":
-        # Fat simulator zip contains both simulator-arm64/ and
-        # simulator-x86_64/. The arm64 slice is what runs on the
-        # local-CI Apple Silicon runners and is the canonical sanity
-        # check; the x86_64 slice ships alongside it untouched.
-        plat_dir = "ios-gpu"
-        lib_name = "libskia.a"
-        arch_subdir = "simulator-arm64"
-    else:
+    try:
+        plat_dir, lib_name, arch_subdir = _PLATFORM_LAYOUT[matrix_platform]
+    except KeyError:
         raise SystemExit(f"unknown matrix platform: {matrix_platform!r}")
     parts = [dest_root, "build", plat_dir, "lib", "Release"]
     if arch_subdir:

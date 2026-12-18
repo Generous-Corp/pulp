@@ -45,7 +45,7 @@ class AdoptionTest(unittest.TestCase):
         self.cache = self.build / 'CMakeCache.txt'
         self.cache.write_text(f'CMAKE_HOME_DIRECTORY:INTERNAL={self.source}\n'
                               f'CMAKE_CACHEFILE_DIR:INTERNAL={self.build}\n'
-                              'CMAKE_BUILD_TYPE:STRING=Release\nPULP_BUILD_WEBVIEW:BOOL=OFF\n')
+                              'CMAKE_BUILD_TYPE:STRING=Release\nPULP_BUILD_WEBVIEW:BOOL=OFF\n', encoding="utf-8")
         self.built_header = self.build / 'core/runtime/generated/Release/pulp/runtime/build_info.hpp'
         self.header = self.prefix / 'include/pulp/runtime/build_info.hpp'
         self.installed_archive = self.prefix / 'lib/libpulp-gpu-audio.a'
@@ -64,11 +64,35 @@ class AdoptionTest(unittest.TestCase):
         self.mock.start()
         self.addCleanup(self.mock.stop)
 
-    def inspect(self):
-        return tool.inspect(self.source, self.build, self.prefix, SHA)
+    def inspect(self, sha=SHA):
+        return tool.inspect(self.source, self.build, self.prefix, sha)
 
     def write_stamp(self, os_name, arch_list):
         (self.build / 'PulpStampSourceInstall.cmake').write_bytes(stamp_script(os_name, arch_list))
+
+    def test_inspect_validates_complete_source_sha_and_header_prefixes(self):
+        for sha in ('a' * 40, 'a' * 64):
+            with self.subTest(length=len(sha)):
+                header = HEADER.replace('"aaaaaaaaaa"', f'"{sha[:7]}"')
+                self.built_header.write_text(header, encoding="utf-8")
+                self.header.write_text(header, encoding="utf-8")
+                with patch.object(tool, 'git', side_effect=lambda source, *args: sha if args[0] == 'rev-parse' else ''):
+                    self.assertEqual(self.inspect(sha)['source_git_sha'], sha)
+
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                sha = 'a' * length
+                with patch.object(tool, 'git', side_effect=lambda source, *args: sha if args[0] == 'rev-parse' else ''):
+                    with self.assertRaisesRegex(tool.ProvenanceError, 'expected exact source SHA'):
+                        tool.inspect(self.source, self.build, self.prefix, sha)
+
+        full_sha = 'a' * 64
+        prefix_header = HEADER.replace('"aaaaaaaaaa"', f'"{full_sha[:40]}"')
+        self.built_header.write_text(prefix_header, encoding="utf-8")
+        self.header.write_text(prefix_header, encoding="utf-8")
+        with patch.object(tool, 'git', side_effect=lambda source, *args: full_sha if args[0] == 'rev-parse' else ''):
+            with self.assertRaisesRegex(tool.ProvenanceError, 'source SHA'):
+                self.inspect(full_sha)
 
     def test_platform_is_the_source_install_stamps_platform(self):
         # Consumers compare it with their own platform, and Spectr selects its
@@ -113,13 +137,13 @@ class AdoptionTest(unittest.TestCase):
                     self.inspect()
 
     def test_header_drift_rejected(self):
-        self.header.write_text(HEADER.replace('aaaaaaaaaa', 'bbbbbbbbbb'))
+        self.header.write_text(HEADER.replace('aaaaaaaaaa', 'bbbbbbbbbb'), encoding="utf-8")
         with self.assertRaisesRegex(tool.ProvenanceError, 'header drift'):
             self.inspect()
 
     def test_matching_wrong_headers_rejected(self):
         for p in (self.header, self.built_header):
-            p.write_text(HEADER.replace('aaaaaaaaaa', 'bbbbbbbbbb'))
+            p.write_text(HEADER.replace('aaaaaaaaaa', 'bbbbbbbbbb'), encoding="utf-8")
         with self.assertRaisesRegex(tool.ProvenanceError, 'source SHA'):
             self.inspect()
 
@@ -150,7 +174,7 @@ class AdoptionTest(unittest.TestCase):
         self.assertEqual(self.inspect()['build_type'], 'Release')
 
     def test_config_drift_rejected(self):
-        (self.prefix / 'lib/cmake/Pulp/PulpConfig.cmake').write_text('wrong config')
+        (self.prefix / 'lib/cmake/Pulp/PulpConfig.cmake').write_text('wrong config', encoding="utf-8")
         with self.assertRaisesRegex(tool.ProvenanceError, 'package config drift'):
             self.inspect()
 
@@ -158,10 +182,10 @@ class AdoptionTest(unittest.TestCase):
         for name, original in [('version.txt', '0.876.1'), ('sdk_build_type.txt', 'Release')]:
             with self.subTest(name=name):
                 path = self.prefix / name
-                path.write_text('wrong')
+                path.write_text('wrong', encoding="utf-8")
                 with self.assertRaisesRegex(tool.ProvenanceError, 'marker drift'):
                     self.inspect()
-                path.write_text(original)
+                path.write_text(original, encoding="utf-8")
 
     def test_unrelated_cache_entries_not_disclosed(self):
         with self.cache.open('a', encoding='utf-8') as stream:

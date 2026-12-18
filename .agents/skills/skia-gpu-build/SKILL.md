@@ -91,6 +91,13 @@ exact Skia/Dawn pair used by desktop. The script checks out the immutable Skia
 revision and stages the `skunicode` headers; mutable milestone tips and stale
 module headers are not valid provenance.
 
+For Android x64 closure prebuilts, pass `android-x86_64` to
+`fetch_skia_for_release.py`. It uses the identically named manifest key and
+expects `build/android-gpu-x86_64/lib/Release/libskia.a`. With `android-x64`,
+the plain fetch warns and skips the download. Keyed-cache mode fails.
+
+The fetcher keeps each selector's archive layout in one table (`_PLATFORM_LAYOUT`), and `test_fetch_skia_for_release.py` pins both Android layouts and manifest keys. A new selector needs a row in the layout table and in `MATRIX_TO_MANIFEST`, or the fetch exits on an unknown selector.
+
 Android source builds take one governed host lease per ABI for both Skia Ninja
 and nested Dawn CMake. The Dawn-directory check must run after Ninja inside the
 governed command because that graph can create `cmake_dawn`; set
@@ -957,6 +964,12 @@ off the audio thread and bound executor ownership, lifetime, and shutdown. Ship
 only a causal, material improvement, otherwise record `no-change`. A generic
 Vellum-installed `SkLogHandler` is a later diagnostic producer, not Horizon A.
 
+The role-producer selftest (`tools/scripts/test_gpu_first_visible_a3_role_producers.py`)
+starts fake host processes in their own sessions, so a ctest TIMEOUT, which
+kills only the test, cannot reach them: 53 sat orphaned on m5s for days. Hosts
+that a test spawns must exit when their owner pid dies (`PULP_A3_TEST_OWNER_PID`)
+and be reaped and asserted gone by the test itself after every run.
+
 A3 v2 terminal proof also requires digest-bound blank-frame and external audio-thread controls plus the derived four-state trace-producer overhead receipt. Keep the checked-in receipt blocked until all controls, seven campaigns, pinned trace replays, and fresh protected-main publication verification pass.
 
 `fetch_skia_for_release.py` downloads the asset through
@@ -964,3 +977,7 @@ A3 v2 terminal proof also requires digest-bound blank-frame and external audio-t
 5xx/timeouts). A 504 that survives that is a real outage; a 403/404 means a bad
 pin and is not retried. Copy `download_retry.py` beside the fetcher whenever it
 is relocated.
+
+## Commit IDs are 40 or 64 hex
+
+`build-skia.sh`, the GPU health attestation scripts and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

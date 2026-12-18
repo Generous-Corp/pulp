@@ -43,8 +43,10 @@ suite runs on the shared self-hosted macOS gate hosts, and retained on the stead
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
+import re
 import shlex
 import sys
 import urllib.request
@@ -70,6 +72,12 @@ GATE_EVENTS = frozenset({"pull_request", "workflow_dispatch", "merge_group"})
 AFFECTED_SLOW_LABEL = "slow-affected"
 
 STOP_ON_FAILURE_FLAG = "--stop-on-failure"
+
+# Linux-only parking records for tests that currently make the advisory Linux
+# leg unreadable. Each record is a mapping with the ctest `name`, a tracking
+# `record` and an `expires` date, so a parked test cannot silently become a
+# permanent exclusion.
+LINUX_TEST_QUARANTINES: tuple[dict, ...] = ()
 
 
 def _norm(value: str | None) -> str:
@@ -105,6 +113,18 @@ def stop_on_failure(event_name: str) -> str:
     attempt stops the run.
     """
     return STOP_ON_FAILURE_FLAG if _norm(event_name) == "merge_group" else ""
+
+
+def linux_test_exclude(runner_os: str, today: dt.date | None = None) -> str:
+    """Return the anchored test-name exclusion for the Linux runner only."""
+    if _norm(runner_os).lower() != "linux":
+        return ""
+    current = today or dt.date.today()
+    expired = [entry for entry in LINUX_TEST_QUARANTINES if current >= entry["expires"]]
+    if expired:
+        details = ", ".join(f"{entry['name']} ({entry['record']})" for entry in expired)
+        raise RuntimeError(f"expired Linux test quarantine: {details}")
+    return "|".join(f"^{re.escape(entry['name'])}$" for entry in LINUX_TEST_QUARANTINES)
 
 
 # The branch the merge queue lands on. A receipt names the base it was
@@ -211,6 +231,7 @@ def decide(event_name: str, runner_os: str, affected_slow: bool = False) -> dict
     return {
         "label_exclude": label_exclude(event_name, runner_os, affected_slow),
         "stop_on_failure": stop_on_failure(event_name),
+        "test_exclude": linux_test_exclude(runner_os),
     }
 
 

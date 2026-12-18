@@ -105,10 +105,10 @@ if(_PULP_NODE_FOR_TESTS)
         LABELS "parser-import;browser-capture;node")
 
     # The launcher picks the file concurrency from the machine running the
-    # suite: one Chrome per two cores and per 2 GiB of a declared memory lease,
-    # capped by the file count. A 3-vCPU gate VM therefore runs one file at a
-    # time (three Chrome captures starve it past the capture deadline) and a
-    # 12-vCPU VM runs all of them at once. See run_integration.mjs.
+    # suite: two Chrome processes per three cores and per 2 GiB of a declared
+    # memory lease, capped by the file count. A 3-vCPU gate VM therefore runs
+    # one file at a time, while an 8-vCPU VM runs two files so compositor work
+    # remains responsive. See run_integration.mjs.
     add_test(NAME pulp-browser-capture-node-integration
              COMMAND ${_PULP_NODE_FOR_TESTS}
                      ${CMAKE_SOURCE_DIR}/tools/import-design/browser_capture/run_integration.mjs
@@ -548,14 +548,17 @@ endif()
 # them: the import carries the font and the native tree registers it, so each
 # label is shaped with the variable instance at its weight.
 if(Python3_Interpreter_FOUND AND PULP_HAS_SKIA AND PROJECT_IS_TOP_LEVEL)
-    add_test(NAME import-design-ir-observe-variable-font-label
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_variable_font_label.py
-                --observer $<TARGET_FILE:pulp-design-ir-observe>)
-    set_tests_properties(import-design-ir-observe-variable-font-label PROPERTIES
-        LABELS "parser-import;import"
-        TIMEOUT 120
-        SKIP_RETURN_CODE 77)
+    pulp_test_retired_in_vellum_mode(import-design-ir-observe-variable-font-label _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME import-design-ir-observe-variable-font-label
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/test_design_ir_observe_variable_font_label.py
+                    --observer $<TARGET_FILE:pulp-design-ir-observe>)
+        set_tests_properties(import-design-ir-observe-variable-font-label PROPERTIES
+            LABELS "parser-import;import"
+            TIMEOUT 120
+            SKIP_RETURN_CODE 77)
+    endif()
 endif()
 
 # pulp-import-design refuses to copy a local asset named outside the source

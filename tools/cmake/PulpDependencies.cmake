@@ -1111,4 +1111,15 @@ if(PULP_REQUIRE_CHECKOUT_DEPENDENCIES)
             "${AUSDK_DIR}. Run ./setup.sh --deps-only and reconfigure. An intentional reduced "
             "direct-CMake build (not pulp build) may explicitly set PULP_REQUIRE_CHECKOUT_DEPENDENCIES=OFF.")
     endif()
+elseif(PROJECT_IS_TOP_LEVEL
+       AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git"
+       AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/setup.sh"
+       AND (NOT PULP_HAS_VST3 OR (PULP_MACOS AND NOT PULP_HAS_AUSDK)))
+    # A git source checkout without its shared-cache SDK links builds fine but
+    # ships no VST3/AU. Reduced builds stay legal, so warn instead of failing.
+    message(WARNING
+        "Pulp: this git checkout is missing the pinned VST3 SDK and/or AudioUnitSDK "
+        "(PULP_HAS_VST3=${PULP_HAS_VST3}, PULP_HAS_AUSDK=${PULP_HAS_AUSDK}); those plug-in "
+        "formats are disabled. Run ./setup.sh --deps-only and reconfigure, or use pulp build. "
+        "To make this an error configure with -DPULP_REQUIRE_CHECKOUT_DEPENDENCIES=ON.")
 endif()

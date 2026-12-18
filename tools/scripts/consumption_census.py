@@ -58,6 +58,18 @@ GENEX_PASSTHROUGH = {"LINK_ONLY", "TARGET_NAME", "BUILD_INTERFACE"}
 GENEX_DROP = {"INSTALL_INTERFACE"}
 GENEX_LINK_LIBRARY = "LINK_LIBRARY"
 FRAMEWORK_FEATURES = {"FRAMEWORK", "WEAK_FRAMEWORK", "NEEDED_FRAMEWORK", "REEXPORT_FRAMEWORK"}
+# The one GENEX_EVAL form the census understands: an entry that stands for
+# another build-tree target's whole link list, its link interface
+# (INTERFACE_LINK_LIBRARIES) or what it links itself (LINK_LIBRARIES). It is
+# expanded to that target's own entries, so the census reads the same edges
+# CMake evaluates. Any other GENEX_EVAL still refuses to run.
+GENEX_EVAL_LINK_LIST_RE = re.compile(
+    r"^\$<GENEX_EVAL:\$<TARGET_PROPERTY:([A-Za-z0-9_.+:-]+),(INTERFACE_LINK_LIBRARIES|LINK_LIBRARIES)>>$"
+)
+GENEX_EVAL_LINK_LIST_FACT = {
+    "INTERFACE_LINK_LIBRARIES": "interface_link_libraries",
+    "LINK_LIBRARIES": "link_libraries",
+}
 
 # Directories whose targets are Pulp's own code. Anything else a build tree
 # defines (fetched dependencies, vendored sources) is third-party weight from a
@@ -100,6 +112,86 @@ def _balanced(text: str) -> bool:
     return depth == 0
 
 
+def _genex_parts(text: str) -> tuple[str, str | None]:
+    """Split one balanced generator expression at its top-level colon."""
+    if not text.startswith("$<") or not text.endswith(">") or not _balanced(text):
+        raise CensusError(f"unparsable generator expression in link property: {text!r}")
+    inner = text[2:-1]
+    if not _balanced(inner):
+        raise CensusError(f"expected one complete generator expression: {text!r}")
+    depth = 0
+    index = 0
+    while index < len(inner):
+        if inner.startswith("$<", index):
+            depth += 1
+            index += 2
+            continue
+        if inner[index] == ">":
+            depth -= 1
+            if depth < 0:
+                raise CensusError(f"unparsable generator expression in link property: {text!r}")
+        elif inner[index] == ":" and depth == 0:
+            return inner[:index], inner[index + 1 :]
+        index += 1
+    return inner, None
+
+
+def _genex_arguments(body: str) -> list[str]:
+    """Split comma-separated generator-expression arguments at top level."""
+    arguments: list[str] = []
+    start = 0
+    depth = 0
+    index = 0
+    while index < len(body):
+        if body.startswith("$<", index):
+            depth += 1
+            index += 2
+            continue
+        if body[index] == ">":
+            depth -= 1
+            if depth < 0:
+                raise CensusError(f"unparsable generator expression arguments: {body!r}")
+        elif body[index] == "," and depth == 0:
+            arguments.append(body[start:index])
+            start = index + 1
+        index += 1
+    if depth:
+        raise CensusError(f"unparsable generator expression arguments: {body!r}")
+    arguments.append(body[start:])
+    return arguments
+
+
+def _cmake_bool(value: str) -> bool:
+    """Apply CMake's documented false-value set to a literal condition."""
+    normalized = value.upper()
+    return bool(normalized) and normalized not in {
+        "0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"
+    } and not normalized.endswith("-NOTFOUND")
+
+
+def _condition_value(expression: str) -> bool:
+    """Evaluate the boolean generator expressions used in link properties."""
+    text = expression
+    if not text.startswith("$<"):
+        if text not in {"0", "1"}:
+            raise CensusError(f"boolean operand must be 0 or 1: {expression!r}")
+        return text == "1"
+    head, body = _genex_parts(text)
+    if body is None:
+        raise CensusError(f"unsupported generator-expression condition {expression!r}")
+    if head == "BOOL":
+        return _condition_value(body) if body.startswith("$<") else _cmake_bool(body)
+    if head == "NOT":
+        return not _condition_value(body)
+    if head in {"AND", "OR"}:
+        arguments = _genex_arguments(body)
+        if not arguments:
+            raise CensusError(f"empty ${head} generator-expression condition")
+        values = [_condition_value(argument) for argument in arguments]
+        return all(values) if head == "AND" else any(values)
+    raise CensusError(f"unsupported generator-expression condition {expression!r}")
+
+
 def resolve_genex(entry: str) -> tuple[str, str] | None:
     """Reduce one raw link entry to a ``(kind, name)`` pair.
 
@@ -111,15 +203,32 @@ def resolve_genex(entry: str) -> tuple[str, str] | None:
     for _ in range(16):
         if not text.startswith("$<"):
             break
-        if not text.endswith(">") or not _balanced(text):
-            raise CensusError(f"unparsable generator expression in link property: {entry!r}")
-        head, _, body = text[2:-1].partition(":")
+        head, body = _genex_parts(text)
         if head in GENEX_DROP:
             return None
         if head in GENEX_PASSTHROUGH:
+            if body is None:
+                raise CensusError(f"missing body for generator expression in {entry!r}")
             text = body.strip()
             continue
+        if head.startswith("$<"):
+            if body is None:
+                raise CensusError(f"missing conditional body in {entry!r}")
+            if _condition_value(head):
+                text = body.strip()
+                continue
+            return None
+        if head == "IF":
+            if body is None:
+                raise CensusError(f"missing IF arguments in {entry!r}")
+            arguments = _genex_arguments(body)
+            if len(arguments) != 3:
+                raise CensusError(f"$<IF:...> requires three arguments in {entry!r}")
+            text = (arguments[1] if _condition_value(arguments[0]) else arguments[2]).strip()
+            continue
         if head == GENEX_LINK_LIBRARY:
+            if body is None:
+                raise CensusError(f"missing LINK_LIBRARY arguments in {entry!r}")
             feature, _, argument = body.partition(",")
             if feature in FRAMEWORK_FEATURES:
                 return ("framework", argument.strip())
@@ -130,7 +239,7 @@ def resolve_genex(entry: str) -> tuple[str, str] | None:
 
     if text.startswith("$<"):
         raise CensusError(f"generator expression left unresolved: {entry!r}")
-    return ("name", text)
+    return ("name", text) if text else None
 
 
 # ── graph ───────────────────────────────────────────────────────────────────
@@ -171,9 +280,29 @@ class Graph:
                 | set(target.get("manually_added_dependencies", ()))
             )
 
-    def _resolve_edges(self, entries: list[str]) -> list[str]:
+    def _resolve_edges(self, entries: list[str], expanding: tuple[str, ...] = ()) -> list[str]:
         out: list[str] = []
         for entry in entries:
+            forwarded = GENEX_EVAL_LINK_LIST_RE.match(entry.strip())
+            if forwarded is not None:
+                name = forwarded.group(1)
+                resolution = self.resolution.get(name)
+                real = resolution["target"] if resolution is not None else name
+                if real not in self.targets:
+                    raise CensusError(
+                        f"{entry!r} forwards the link interface of {name!r}, which is not "
+                        f"a target in this build tree"
+                    )
+                fact = GENEX_EVAL_LINK_LIST_FACT[forwarded.group(2)]
+                if fact not in self.targets[real]:
+                    raise CensusError(
+                        f"{entry!r} forwards {forwarded.group(2)} of {real!r}, which the "
+                        f"facts dump does not record (an imported target)"
+                    )
+                if real in expanding:
+                    raise CensusError(f"{entry!r} forwards a link list that forwards itself")
+                out.extend(self._resolve_edges(self.targets[real][fact], (*expanding, real)))
+                continue
             resolved = resolve_genex(entry)
             if resolved is None:
                 continue

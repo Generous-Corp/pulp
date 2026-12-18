@@ -33,39 +33,38 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import BinaryIO, Iterable, Iterator, Literal
 
 
 _USES_DIFF_LINE_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+(?:\s+#.*)?\s*$")
 
 _GIT_PROBE_TIMEOUT_SECONDS = 10.0
-_GIT_PROBE_DEADLINE: float | None = None
+_GIT_PROBE_RUNNER = None
 
 
-def set_git_probe_deadline(deadline: float | None) -> None:
-    """Bound all shared Git probes participating in one checker run."""
-    global _GIT_PROBE_DEADLINE
-    _GIT_PROBE_DEADLINE = deadline
+@contextmanager
+def git_probe_runner(runner):
+    """Apply the caller's Git timeout policy to shared probes."""
+    global _GIT_PROBE_RUNNER
+    previous = _GIT_PROBE_RUNNER
+    _GIT_PROBE_RUNNER = runner
+    try:
+        yield
+    finally:
+        _GIT_PROBE_RUNNER = previous
 
 
 def _run_git(*args, **kwargs):
+    if _GIT_PROBE_RUNNER is not None:
+        return _GIT_PROBE_RUNNER(*args, **kwargs)
     timeout = kwargs.pop("timeout", _GIT_PROBE_TIMEOUT_SECONDS)
     check = kwargs.get("check", False)
-    if _GIT_PROBE_DEADLINE is not None:
-        remaining = _GIT_PROBE_DEADLINE - time.monotonic()
-        if remaining <= 0:
-            if check:
-                raise subprocess.CalledProcessError(
-                    124, args[0], output="", stderr="git validation timed out"
-                )
-            return subprocess.CompletedProcess(
-                args[0], 124, stdout="", stderr="git validation timed out"
-            )
-        timeout = min(timeout, remaining)
     try:
         return subprocess.run(*args, timeout=timeout, **kwargs)
     except subprocess.TimeoutExpired as expired:
@@ -81,27 +80,57 @@ def _run_git(*args, **kwargs):
         )
 
 
-def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
-    """Return true for a workflow-only patch whose changed lines are ``uses:``."""
-    names = _run_git(
-        ["git", "diff", "--no-ext-diff", "--name-only", f"{base}...{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+_REGULAR_FILE_MODES = {"100644", "100755"}
+VERIFIED_PR_AUTHOR_ENV = "PULP_VERIFIED_PR_AUTHOR"
+DEPENDABOT_LOGIN = "dependabot[bot]"
+
+
+def _workflow_raw_paths(base: str, head: str, repo_root: Path | None) -> list[str] | None:
+    """Paths of a pure content-modification range, or None for any other shape.
+
+    ``--raw`` carries what a text hunk cannot: file modes, adds, deletes and
+    type changes. Every path must be a plain in-place modification of a regular
+    workflow file with the same mode on both sides.
+    """
+    raw = _run_git(
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--raw", "-z", f"{base}...{head}"],
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
-    if names.returncode != 0:
-        return False
-    changed_paths = [path for path in names.stdout.splitlines() if path]
-    if not changed_paths or any(
-        not path.startswith(".github/workflows/") for path in changed_paths
-    ):
+    if raw.returncode != 0:
+        return None
+    fields = raw.stdout.split("\0")
+    paths: list[str] = []
+    index = 0
+    while index + 1 < len(fields) and fields[index]:
+        meta = fields[index].lstrip(":").split()
+        path = fields[index + 1]
+        if len(meta) != 5 or meta[4] != "M" or meta[0] != meta[1] or meta[0] not in _REGULAR_FILE_MODES:
+            return None
+        if not path.startswith(".github/workflows/"):
+            return None
+        paths.append(path)
+        index += 2
+    return paths or None
+
+
+def workflow_uses_only_diff(base: str, head: str = "HEAD", *, repo_root: Path | None = None) -> bool:
+    """Return true for a workflow-only patch whose changed lines are ``uses:``.
+
+    Every changed path must be a content-only modification with at least one
+    changed ``uses:`` line; a mode-only or metadata-only change to any path
+    disqualifies the whole range.
+    """
+    paths = _workflow_raw_paths(base, head, repo_root)
+    if paths is None:
         return False
     result = _run_git(
-        ["git", "diff", "--no-ext-diff", "--unified=0", f"{base}...{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        ["git", "diff", "--no-ext-diff", "--no-renames", "--unified=0", f"{base}...{head}"],
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if result.returncode != 0:
         return False
     current_path: str | None = None
-    saw_changed_line = False
+    changed: set[str] = set()
     for line in result.stdout.splitlines():
         if line.startswith("diff --git "):
             parts = line.split()
@@ -113,11 +142,15 @@ def workflow_uses_only_diff(base: str, head: str = "HEAD") -> bool:
             continue
         if not _USES_DIFF_LINE_RE.fullmatch(line[1:]):
             return False
-        saw_changed_line = True
-    return saw_changed_line
+        if current_path is not None:
+            changed.add(current_path)
+    return changed == set(paths)
 
 
-def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | None = None) -> bool:
+def dependabot_uses_only_diff(
+    base: str, head: str = "HEAD", *, actor: str | None = None,
+    repo_root: Path | None = None,
+) -> bool:
     """Allow the workflow-only shape only for a Dependabot-authored range.
 
     The actor is deliberately not authoritative: merge-group runs and
@@ -127,11 +160,16 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
     --write-tree`` for its two parents, so an evil merge that rewrites an
     action remains in the authored range and fails closed.
     """
-    if not workflow_uses_only_diff(base, head):
+    # Commit author and committer fields are whatever the committer set, so
+    # they only narrow the range. Bot provenance itself must come from the
+    # authenticated PR author the workflow passes in the environment.
+    if os.environ.get(VERIFIED_PR_AUTHOR_ENV) != DEPENDABOT_LOGIN:
+        return False
+    if not workflow_uses_only_diff(base, head, repo_root=repo_root):
         return False
     commits = _run_git(
         ["git", "rev-list", "--parents", f"{base}..{head}"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
     )
     if commits.returncode != 0:
         return False
@@ -146,11 +184,11 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
                 return False
             expected = _run_git(
                 ["git", "merge-tree", "--write-tree", record[1], record[2]],
-                capture_output=True, text=True, encoding="utf-8",
+                capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
             )
             actual = _run_git(
                 ["git", "show", "-s", "--format=%T", commit],
-                capture_output=True, text=True, encoding="utf-8",
+                capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
             )
             if expected.returncode != 0 or actual.returncode != 0:
                 return False
@@ -161,7 +199,7 @@ def dependabot_uses_only_diff(base: str, head: str = "HEAD", *, actor: str | Non
             continue
         author = _run_git(
             ["git", "show", "-s", "--format=%an%x00%ae", commit],
-            capture_output=True, text=True, encoding="utf-8",
+            capture_output=True, text=True, encoding="utf-8", cwd=repo_root,
         )
         if author.returncode != 0:
             return False
@@ -352,32 +390,79 @@ def read_git_path(
     return replace(result, status="available", stderr="", content=shown.stdout)
 
 
+@contextmanager
+def git_batch_stdin(request: bytes) -> Iterator[BinaryIO]:
+    """Spool Git batch input so Git can stream its reply while reading requests."""
+    with tempfile.TemporaryFile(buffering=0) as stream:
+        written = stream.write(request)
+        if written != len(request):
+            raise OSError(f"could not spool Git batch input: wrote {written} of {len(request)} bytes")
+        stream.seek(0)
+        yield stream
+
+
+def parse_git_batch_blobs(data: bytes, queries: Iterable[bytes]) -> dict[bytes, bytes]:
+    """Return blob payloads after validating one complete reply per request."""
+    blobs: dict[bytes, bytes] = {}
+    offset = 0
+    oid_pattern = rb"[0-9a-f]{40}(?:[0-9a-f]{24})?"
+    for query in queries:
+        header_end = data.find(b"\n", offset)
+        if header_end < 0:
+            raise ValueError("missing object header")
+        header = data[offset:header_end]
+        offset = header_end + 1
+        if header == query + b" missing":
+            continue
+        fields = header.split()
+        if len(fields) != 3:
+            raise ValueError("invalid object header")
+        oid, kind, length = fields
+        if (not re.fullmatch(oid_pattern, oid)
+                or kind not in {b"blob", b"tree", b"commit", b"tag"}
+                or not length.isdigit()):
+            raise ValueError("invalid object header")
+        if oid != query and re.fullmatch(oid_pattern, query):
+            raise ValueError("unexpected object ID")
+        end = offset + int(length)
+        if data[end:end + 1] != b"\n":
+            raise ValueError("invalid object length or terminator")
+        if kind == b"blob":
+            blobs[query] = data[offset:end]
+        offset = end + 1
+    if offset != len(data):
+        raise ValueError("unexpected trailing bytes")
+    return blobs
+
+
 def commit_blobs(root: "str | Path", rev: str, paths: Iterable[str]) -> dict[str, str]:
     """Each path's text in commit ``rev``, read in one ``git cat-file --batch``.
 
     A path the commit does not hold, or holds as a non-blob, is left out. A
     pre-push gate reads the pushed commit through this rather than the working
     tree, so an uncommitted edit cannot change its verdict. Raises
-    subprocess.CalledProcessError when git itself fails.
+    subprocess.CalledProcessError when the batch cannot be read.
     """
     names = [Path(p).as_posix() for p in paths]
     if not names:
         return {}
-    request = "".join(f"{rev}:{name}\n" for name in names).encode("utf-8")
-    out = _run_git(["git", "cat-file", "--batch"], cwd=str(root), input=request,
-                         capture_output=True, check=True).stdout
-    texts: dict[str, str] = {}
-    at = 0
-    for name in names:
-        header_end = out.index(b"\n", at)
-        header = out[at:header_end].split()
-        at = header_end + 1
-        if len(header) < 3 or header[1] != b"blob":
-            continue  # "<spec> missing", or a tree / submodule entry
-        size = int(header[2])
-        texts[name] = out[at:at + size].decode("utf-8", errors="replace")
-        at += size + 1
-    return texts
+    queries = [f"{rev}:{name}".encode("utf-8") for name in names]
+    command = ["git", "cat-file", "--batch"]
+    try:
+        with git_batch_stdin(b"\n".join(queries) + b"\n") as stream:
+            out = _run_git(
+                command, cwd=str(root), stdin=stream, capture_output=True, check=True
+            ).stdout
+    except OSError as exc:
+        raise subprocess.CalledProcessError(1, command, stderr=str(exc)) from exc
+    try:
+        blobs = parse_git_batch_blobs(out, queries)
+    except ValueError as exc:
+        raise subprocess.CalledProcessError(
+            1, command, stderr=f"invalid git cat-file --batch response: {exc}"
+        ) from exc
+    return {name: blobs[query].decode("utf-8", errors="replace")
+            for name, query in zip(names, queries) if query in blobs}
 
 
 def repo_root() -> Path:

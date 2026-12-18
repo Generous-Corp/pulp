@@ -1,4 +1,7 @@
+#include "support/fixture_root.hpp"
+
 #include <pulp/audio/audio_file.hpp>
+#include <pulp/audio/format_registry.hpp>
 #include <pulp/runtime/crypto.hpp>
 #include <pulp/timeline/command.hpp>
 #include <pulp/timeline/model.hpp>
@@ -7,6 +10,8 @@
 #include <pulp/tools/timeline/agent.hpp>
 #include <pulp/tools/timeline/writer_profile.hpp>
 
+#include "support/unique_temp_dir.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -14,12 +19,16 @@
 #include "linux_posix_acl_test_helpers.hpp"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -33,14 +42,19 @@ template <typename T, typename E> T take(runtime::Result<T, E> result) {
     return std::move(result).value();
 }
 
+// The clock source is injectable so equal readings exercise the same allocation path as
+// ordinary callers. The shared allocator supplies uniqueness independently of the reading.
 class TempDirectory {
   public:
-    TempDirectory() {
-        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = std::filesystem::temp_directory_path() /
-                ("pulp-timeline-agent-" + std::to_string(nonce));
-        REQUIRE(std::filesystem::create_directories(path_));
-    }
+    TempDirectory() : TempDirectory(std::chrono::steady_clock::now) {}
+
+    template <typename Now>
+    explicit TempDirectory(Now now)
+        : path_(pulp::test::make_unique_temp_dir(
+              "pulp-timeline-agent-" + std::to_string(now().time_since_epoch().count()))) {}
+
+    TempDirectory(const TempDirectory&) = delete;
+    TempDirectory& operator=(const TempDirectory&) = delete;
 
     ~TempDirectory() {
         std::error_code error;
@@ -89,14 +103,15 @@ void require_no_render_temporaries(const std::filesystem::path& directory,
 
 std::string project_json(const std::filesystem::path& source, std::uint64_t frame_count = 32,
                          ContentHash content_hash = {}, bool include_duration = true,
-                         std::vector<AssetLocator> locators = {}) {
-    auto clip = take(Clip::create_absolute({4}, {0}, frame_count, {48'000, 1},
+                         std::vector<AssetLocator> locators = {},
+                         timebase::RationalRate source_rate = {48'000, 1}) {
+    auto clip = take(Clip::create_absolute({4}, {0}, frame_count, source_rate,
                                            MediaRef{{5}, {0}, frame_count}, {.gain_linear = 1.0f}));
     auto track = take(Track::create({3}, "audio", {clip}));
     auto sequence = take(Sequence::create(
         {2}, "root", std::nullopt,
         include_duration ? std::optional<AbsoluteTimelineDuration>{AbsoluteTimelineDuration{
-                               frame_count, {48'000, 1}}}
+                               frame_count, source_rate}}
                          : std::nullopt,
         {track}));
     if (locators.empty())
@@ -105,7 +120,7 @@ std::string project_json(const std::filesystem::path& source, std::uint64_t fram
     MediaAsset asset{{5},
                      "source.wav",
                      frame_count,
-                     {48'000, 1},
+                     source_rate,
                      content_hash.valid() ? content_hash : file_hash(source),
                      AssetStoragePolicy::External,
                      std::move(locators),
@@ -237,6 +252,67 @@ std::size_t count_occurrences(std::string_view text, std::string_view needle) {
 }
 
 } // namespace
+
+TEST_CASE("timeline agent temp directories made in the same clock tick are not shared",
+          "[timeline-agent][temp-dir]") {
+    int clock_calls = 0;
+    const auto frozen_now = [&] {
+        ++clock_calls;
+        return std::chrono::steady_clock::time_point{std::chrono::steady_clock::duration{42}};
+    };
+    const TempDirectory first(frozen_now);
+    const TempDirectory second(frozen_now);
+    REQUIRE(clock_calls == 2);
+    CHECK(first.path() != second.path());
+    CHECK(std::filesystem::is_directory(first.path()));
+    CHECK(std::filesystem::is_directory(second.path()));
+}
+
+TEST_CASE("timeline agent temp directories are never shared between concurrent callers",
+          "[timeline-agent][temp-dir]") {
+    // Keep every directory alive until all workers finish. A frozen clock makes collisions
+    // independent of scheduling, so workers need no start barrier.
+    constexpr int kThreads = 8;
+    constexpr int kPerThread = 50;
+    std::vector<std::vector<std::unique_ptr<TempDirectory>>> held(kThreads);
+    std::vector<int> failures(kThreads);
+    std::vector<std::thread> workers;
+    workers.reserve(kThreads);
+    // Joins whatever was started if a later construction throws, so unwinding
+    // never destroys a joinable thread.
+    struct JoinAll {
+        std::vector<std::thread>& threads;
+        ~JoinAll() {
+            for (auto& thread : threads)
+                if (thread.joinable())
+                    thread.join();
+        }
+    } join_all{workers};
+    for (int t = 0; t < kThreads; ++t) {
+        workers.emplace_back([&, t] {
+            for (int i = 0; i < kPerThread; ++i) {
+                try {
+                    held[t].push_back(std::make_unique<TempDirectory>([] {
+                        return std::chrono::steady_clock::time_point{
+                            std::chrono::steady_clock::duration{42}};
+                    }));
+                } catch (const std::exception&) {
+                    ++failures[t];
+                }
+            }
+        });
+    }
+    for (auto& worker : workers)
+        worker.join();
+
+    std::set<std::filesystem::path> distinct;
+    for (const auto& dirs : held)
+        for (const auto& dir : dirs)
+            distinct.insert(dir->path());
+    for (const auto failure_count : failures)
+        CHECK(failure_count == 0);
+    CHECK(distinct.size() == static_cast<std::size_t>(kThreads * kPerThread));
+}
 
 TEST_CASE("timeline agent applies typed commands and renders the resulting project") {
     TempDirectory temp;
@@ -1050,4 +1126,38 @@ TEST_CASE("timeline agent derives duration-less render length from a selected fr
     const auto rendered = audio::read_audio_file(output_path.string());
     REQUIRE(rendered);
     REQUIRE(rendered->num_frames() == 32);
+}
+
+TEST_CASE("Timeline render resolves hash-verified media by locator extension",
+          "[timeline][agent]") {
+    TempDirectory temp;
+    for (const auto* filename : {"flac-fixed-blocksize-mono.flac", "aiff-pcm16-mono.aiff",
+                                 "mp3-cbr-mono.mp3", "ogg-vorbis-mono.ogg"}) {
+        CAPTURE(filename);
+        const auto source =
+            pulp_test::fixture_root() / "test/fixtures/fuzz/audio-decoder" / filename;
+        const auto reference = audio::FormatRegistry::instance().read(source.string());
+        REQUIRE(reference);
+        const auto untyped = temp.path() / "untyped";
+        const auto typed = temp.path() / filename;
+        REQUIRE(std::filesystem::copy_file(source, untyped,
+                                           std::filesystem::copy_options::overwrite_existing));
+        REQUIRE(std::filesystem::copy_file(source, typed));
+        const tools::timeline::ProjectSource project =
+            tools::timeline::ProjectSource::inline_json(project_json(
+                typed, reference->num_frames(), {}, true,
+                {{AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(untyped)},
+                 {AssetLocatorKind::ExternalUri, tools::timeline::filesystem_path_to_utf8(typed)}},
+                {reference->sample_rate, 1}));
+        const auto output = temp.path() / "render.wav";
+        const auto rendered =
+            tools::timeline::render(project, output.string(), reference->sample_rate);
+        REQUIRE(rendered);
+        const auto decoded_output = audio::read_audio_file(output.string());
+        REQUIRE(decoded_output);
+        REQUIRE(decoded_output->num_frames() == reference->num_frames());
+        CHECK(std::any_of(decoded_output->channels[0].begin(), decoded_output->channels[0].end(),
+                          [](float sample) { return sample != 0.0f; }));
+        REQUIRE(std::filesystem::remove(output));
+    }
 }

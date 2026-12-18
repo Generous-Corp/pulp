@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "event_id": "20261203-gpu-adapter-bundle-bootstrap-render-correction",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-03T12:00:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "supersedes": [
+    "20261202-gpu-audio-shared-io-provider-mode"
+  ],
+  "paths": [
+    "core/render/src/gpu_provider_dawn_bootstrap.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Corrects the landed GPU audio provider export decision for the plug-in instance bundle registration formatting change. The device-layer hook remains a Pulp-side provider integration and Vellum needs its equivalent provider-owned bootstrap behavior before the transferred render source is removed at cutover, tracked in Generous-Corp/vellum#962.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#962",
+  "covers_commits": [
+    "236f6b2bc7ef341092b68fa76da8026f047c9e62",
+    "9a754cbae21ae2dfbb95a3c7208832d4882eea6d",
+    "c99ce3c1f723c0ac58fbf388674fb937804c6941"
+  ]
+}

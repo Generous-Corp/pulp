@@ -21,6 +21,10 @@
   "pulp-motion-frame-stamp-emit": {
    "disposition": "triage-pending"
   },
+  "pulp-editor-first-frame-ab-pulp": {
+   "disposition": "covered-elsewhere",
+   "note": "the Vellum-side counterpart remains pulp-editor-first-frame-ab-vellum; the Pulp editor stack is absent from the Vellum SDK"
+  },
   "pulp-test-ab-compare": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/ab_compare.hpp"
@@ -115,7 +119,8 @@
    "disposition": "lane"
   },
   "pulp-test-canvas-cg-image": {
-   "disposition": "lane"
+   "disposition": "lane-queued",
+   "note": "asserts the upright decoded-image orientation fixed in Pulp's cg_canvas.mm; the lane's pinned Vellum (v0.2.6) predates Generous-Corp/vellum#1111, which carries the same fix. Return to lane when pulp.lock pins a Vellum release containing it"
   },
   "pulp-test-canvas-cg-paths": {
    "disposition": "lane"
@@ -858,10 +863,16 @@
   "pulp-test-plugin-view-host-design-viewport": {
    "disposition": "triage-pending"
   },
+  "pulp-test-plugin-view-host-factory": {
+   "disposition": "triage-pending"
+  },
   "pulp-test-plugin-view-hover-macos": {
    "disposition": "triage-pending"
   },
   "pulp-test-plugin-view-resize-macos": {
+   "disposition": "triage-pending"
+  },
+  "pulp-test-plugin-view-teardown-macos": {
    "disposition": "triage-pending"
   },
   "pulp-test-plugin-view-wheel-macos": {
@@ -1608,6 +1619,9 @@
   },
   "pulp-test-window-host-repaint": {
    "disposition": "vellum-side-render"
+  },
+  "pulp-test-window-host-teardown-macos": {
+   "disposition": "triage-pending"
   },
   "pulp-test-window-host-web": {
    "disposition": "split-pending",

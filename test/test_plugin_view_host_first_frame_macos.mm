@@ -18,6 +18,7 @@
 #include <dlfcn.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/runtime/trace_session.hpp>
 #include <pulp/view/plugin_view_host.hpp>
@@ -167,9 +168,12 @@ TEST_CASE("GPU plug-in host: backing layer and first frame are the declared back
 //
 // A content-first open mounts the document inside the host's view-creation
 // call and presents that frame before the host shows the view. The GPU host
-// paints into its CAMetalLayer with no window at all, so the layer already
-// holds the document when the host (or AUHostingService, out of process)
-// composites it; the display link's later frames take over from there.
+// paints into its CAMetalLayer as soon as the view is in a window, in the same
+// turn as the insertion, so the layer already holds the document when the
+// host (or AUHostingService, out of process) composites it; the display
+// link's later frames take over from there. A view asked for its first frame
+// before it has a window presents it when it joins one, at that window's
+// scale.
 
 namespace {
 
@@ -187,7 +191,7 @@ class CountingRoot : public View {
 } // namespace
 
 #ifdef PULP_HAS_SKIA
-TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view has a window",
+TEST_CASE("GPU plug-in host: present_first_frame paints the tree in a window",
           "[plugin-view-host][first-frame][content-first][macos][gpu]") {
     [NSApplication sharedApplication];
     CountingRoot root;
@@ -195,14 +199,20 @@ TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view
     REQUIRE(host);
     if (host->gpu_surface() == nullptr)
         SKIP("no Dawn/Metal adapter in this process");
+    // Never ordered in: nothing reaches the screen.
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
     NSView* view = (__bridge NSView*)host->native_handle();
-    REQUIRE(view.window == nil);
+    host->set_idle_callback(nullptr);
+    [window.contentView addSubview:view];
 
     CHECK(root.paints == 0);
     CHECK(host->present_first_frame());
     // The mounted tree was painted into the layer, not just marked dirty.
     CHECK(root.paints == 1);
-    // A presented drawable is the layer's content from here on, window or not.
     [CATransaction flush];
     CHECK(view.layer.contents != nil);
 
@@ -210,6 +220,10 @@ TEST_CASE("GPU plug-in host: present_first_frame paints the tree before the view
     // only asks for one and never presents out of turn.
     CHECK_FALSE(host->present_first_frame());
     CHECK(root.paints == 1);
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
 }
 
 namespace {
@@ -262,6 +276,14 @@ TEST_CASE("GPU plug-in host: the first presented frame marks editor_first_presen
     CountingRoot root;
     auto host = PluginViewHost::create(root, options(true, kDeclared));
     REQUIRE(host);
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [window.contentView addSubview:view];
     const auto first = trace_bytes_around("pulp-editor-first-present.pftrace",
                                           [&] { CHECK(host->present_first_frame()); });
     REQUIRE(first);
@@ -273,6 +295,10 @@ TEST_CASE("GPU plug-in host: the first presented frame marks editor_first_presen
     REQUIRE(later);
     CHECK(root.paints == 3); // control: the resize presented and the capture rendered
     CHECK(later->find("editor_first_present") == std::string::npos);
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
 }
 
 TEST_CASE("GPU plug-in host: a resize before the display link paints re-presents at the new size",
@@ -297,15 +323,20 @@ TEST_CASE("GPU plug-in host: a resize before the display link paints re-presents
     REQUIRE(root.paints == 1);
     CHECK(root.last_w == 64.0f);
 
-    // Before the view has a window too: a host that sizes its container
-    // before showing it must not composite an emptied layer.
+    // Sized before it has a window: nothing is drawn at the stale size, and
+    // the frame joining the window presents is at the final one.
     {
         CountingRoot bare;
         auto windowless = PluginViewHost::create(bare, options(true, kDeclared));
-        REQUIRE(windowless->present_first_frame());
+        windowless->set_idle_callback(nullptr);
+        CHECK_FALSE(windowless->present_first_frame());
         windowless->set_size(40, 25);
-        CHECK(bare.paints == 2);
+        CHECK(bare.paints == 0);
+        NSView* bare_view = (__bridge NSView*)windowless->native_handle();
+        [window.contentView addSubview:bare_view];
+        CHECK(bare.paints == 1);
         CHECK(bare.last_w == 40.0f);
+        [bare_view removeFromSuperview];
     }
 
     // A host that resizes the editor right after open (a restored or minimum
@@ -554,6 +585,10 @@ TEST_CASE(
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     // Whether the backing colour wins the race shows up on some opens and not
     // others, so open several times and count every image.
+    // AU v2 asks for the frame before the host inserts the view (the frame
+    // waits for the window join); the other formats ask once it is attached.
+    const bool requested_before_insertion = GENERATE(false, true);
+    INFO("frame requested before insertion: " << requested_before_insertion);
     constexpr int kOpens = 6;
     int background_images = 0, content_images = 0, opens = 0;
     for (int n = 0; n < kOpens; ++n) {
@@ -583,8 +618,13 @@ TEST_CASE(
         if (before.magenta < 0.99)
             SKIP("no window server composite in this session");
 
-        host->attach_to_parent((__bridge void*)window.contentView);
-        REQUIRE(host->present_first_frame());
+        if (requested_before_insertion) {
+            REQUIRE_FALSE(host->present_first_frame());
+            host->attach_to_parent((__bridge void*)window.contentView);
+        } else {
+            host->attach_to_parent((__bridge void*)window.contentView);
+            REQUIRE(host->present_first_frame());
+        }
         ++opens;
         const auto start = std::chrono::steady_clock::now();
         while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(250)) {
@@ -605,6 +645,243 @@ TEST_CASE(
     INFO(opens << " opens; images showing only the backing colour: " << background_images);
     CHECK(content_images >= opens);
     CHECK(background_images == 0);
+}
+#endif
+
+#ifdef PULP_HAS_SKIA
+@interface PulpScaleTestWindow : NSWindow
+@property(nonatomic) CGFloat forcedBackingScale;
+@end
+@implementation PulpScaleTestWindow
+- (CGFloat)backingScaleFactor {
+    return self.forcedBackingScale;
+}
+@end
+
+namespace {
+
+// A scale no screen in this process reports: 2 on a 1x main screen, 1 on a
+// 2x one. A host that sizes from the main screen draws at the wrong scale.
+//
+// Joining such a window does not reliably send viewDidChangeBackingProperties
+// (an embedding that forces its window's scale, as the editor A/B probe does,
+// sends none), so the view's own backing-change hook is cleared first: the
+// host must take the window's scale when the view joins it, on its own.
+CGFloat other_scale() {
+    return [NSScreen mainScreen].backingScaleFactor >= 2.0 ? 1.0 : 2.0;
+}
+
+PulpScaleTestWindow* scaled_window(CGFloat scale) {
+    // Never ordered in: nothing reaches the screen.
+    auto* window = [[PulpScaleTestWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                          styleMask:NSWindowStyleMaskBorderless
+                                                            backing:NSBackingStoreBuffered
+                                                              defer:NO];
+    window.forcedBackingScale = scale;
+    window.releasedWhenClosed = NO;
+    return window;
+}
+
+// Pixel width of a PNG, or 0.
+std::size_t png_width(const std::vector<std::uint8_t>& png) {
+    if (png.empty())
+        return 0;
+    NSData* data = [NSData dataWithBytes:png.data() length:png.size()];
+    NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
+    return rep ? static_cast<std::size_t>(rep.pixelsWide) : 0;
+}
+
+} // namespace
+
+TEST_CASE("GPU plug-in host: an editor attached to a window draws at the window's backing scale",
+          "[plugin-view-host][first-frame][backing-scale][macos][gpu]") {
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    [(__bridge NSView*)host->native_handle() setValue:nil forKey:@"onBackingChange"];
+    host->attach_to_parent((__bridge void*)window.contentView);
+    auto* layer = (CAMetalLayer*)((__bridge NSView*)host->native_handle()).layer;
+    REQUIRE([layer isKindOfClass:[CAMetalLayer class]]);
+    CHECK(layer.contentsScale == scale);
+    // The frame is drawn at the window's scale: 64 logical points wide.
+    CHECK(png_width(host->capture_back_buffer_png()) == static_cast<std::size_t>(64 * scale));
+    host->detach();
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: a layer already at the window's scale still gets surfaces at it",
+          "[plugin-view-host][first-frame][backing-scale][macos][gpu]") {
+    // AppKit can set the layer's contentsScale itself as the view joins the
+    // window; the surfaces, configured before, are still at the old scale.
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    [view setValue:nil forKey:@"onBackingChange"];
+    ((CAMetalLayer*)view.layer).contentsScale = scale;
+    host->attach_to_parent((__bridge void*)window.contentView);
+    CHECK(png_width(host->capture_back_buffer_png()) == static_cast<std::size_t>(64 * scale));
+    host->detach();
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE(
+    "GPU plug-in host: a content-first frame asked for before a window presents once, at its scale",
+    "[plugin-view-host][first-frame][backing-scale][content-first][macos][gpu]") {
+    // An AU v2 editor runs its content-first open inside the factory, before
+    // the host puts the view in a window. That frame waits for the window and
+    // is drawn once, at the window's scale; nothing is drawn at the scale the
+    // view was created with.
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    // Held back so only the window join can set the scale; fired by hand below.
+    // Retained: the property's nonatomic getter does not, and clearing it
+    // releases the view's copy.
+    id backing_change = [[view valueForKey:@"onBackingChange"] retain];
+    REQUIRE(backing_change != nil);
+    [view setValue:nil forKey:@"onBackingChange"];
+    auto* layer = (CAMetalLayer*)view.layer;
+    REQUIRE(view.window == nil);
+
+    CHECK_FALSE(host->present_first_frame());
+    CHECK(root.paints == 0);
+
+    [window.contentView addSubview:view];
+    // One frame, drawn at the window's scale.
+    CHECK(root.paints == 1);
+    CHECK(layer.contentsScale == scale);
+    CHECK(layer.drawableSize.width == 64 * scale);
+    // AppKit's backing-change notice for the join changes nothing and
+    // re-presents nothing.
+    [view setValue:backing_change forKey:@"onBackingChange"];
+    [backing_change release];
+    [view viewDidChangeBackingProperties];
+    CHECK(root.paints == 1);
+    // The display link owns painting from here; the frame is not repeated.
+    CHECK_FALSE(host->present_first_frame());
+    CHECK(root.paints == 1);
+
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE(
+    "GPU plug-in host: a capture before the window join does not stand in for the first frame",
+    "[plugin-view-host][first-frame][content-first][macos][gpu]") {
+    // A screenshot reads a frame back and never reaches the layer, so the
+    // frame requested before the window still presents when the view joins.
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [view setValue:nil forKey:@"onBackingChange"];
+
+    CHECK_FALSE(host->present_first_frame());
+    CHECK_FALSE(host->capture_back_buffer_png().empty());
+    CHECK(root.paints == 1); // the capture rendered
+
+    [window.contentView addSubview:view];
+    CHECK(root.paints == 2); // and the join still presented the frame
+    CHECK(((CAMetalLayer*)view.layer).drawableSize.width == 64 * scale);
+
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: the frame presented on window join is not drawn again while idle",
+          "[plugin-view-host][first-frame][content-first][macos][gpu]") {
+    [NSApplication sharedApplication];
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    // Never ordered in: nothing reaches the screen.
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 40)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+
+    CHECK_FALSE(host->present_first_frame());
+    [window.contentView addSubview:view];
+    REQUIRE(root.paints == 1);
+    // AppKit's backing-change notice for the join, as it arrives after it.
+    [view viewDidChangeBackingProperties];
+    spin_main(0.25);
+    const int idle_paints = root.paints;
+
+    // Control: the display link does draw a frame that something asks for.
+    host->repaint();
+    spin_main(0.25);
+    if (root.paints == idle_paints)
+        SKIP("the display link did not tick in this process");
+    CHECK(idle_paints == 1);
+
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
+}
+
+TEST_CASE("GPU plug-in host: a content-first frame in a window presents at the window's scale",
+          "[plugin-view-host][first-frame][backing-scale][macos][gpu]") {
+    [NSApplication sharedApplication];
+    const CGFloat scale = other_scale();
+    CountingRoot root;
+    auto host = PluginViewHost::create(root, options(true, kDeclared));
+    REQUIRE(host);
+    if (host->gpu_surface() == nullptr)
+        SKIP("no Dawn/Metal adapter in this process");
+    PulpScaleTestWindow* window = scaled_window(scale);
+    NSView* view = (__bridge NSView*)host->native_handle();
+    host->set_idle_callback(nullptr);
+    [view setValue:nil forKey:@"onBackingChange"];
+    // Into the window without the host's attach: the host must still notice
+    // the window's scale before it presents the first frame.
+    [window.contentView addSubview:view];
+    REQUIRE(host->present_first_frame());
+    auto* layer = (CAMetalLayer*)view.layer;
+    CHECK(layer.contentsScale == scale);
+    CHECK(layer.drawableSize.width == 64 * scale);
+    [view removeFromSuperview];
+    host.reset();
+    [window close];
+    [window release];
 }
 #endif
 

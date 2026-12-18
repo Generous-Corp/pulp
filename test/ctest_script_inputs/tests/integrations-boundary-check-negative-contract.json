@@ -6,6 +6,7 @@
    "core/format/CMakeLists.txt",
    "core/render/CMakeLists.txt",
    "core/state/CMakeLists.txt",
+   "integrations/CMakeLists.txt",
    "tools/scripts/test_integrations_boundary_check.py"
   ],
   "kind": "python"

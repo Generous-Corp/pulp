@@ -37,7 +37,9 @@ def page(items, connection, cursor):
         'hasNextPage': end < len(items), 'endCursor': str(end)}}
 def pr_node(pr):
     return {'number': pr['number'], 'comments': page(
-        [{'body': body} if isinstance(body, str) else {'body': body['body'], 'fullDatabaseId': str(body['id'])}
+        [{'body': body} if isinstance(body, str) else
+         dict({'body': body['body']}, **({'fullDatabaseId': str(body['id'])} if 'id' in body else {}),
+              **({'createdAt': body['created']} if 'created' in body else {}))
          for body in pr['comments']], 'comments', 'commentsCursor')}
 if 'pullRequests(' in query:
     connection = page(prs, 'pullRequests', 'prsCursor')
@@ -293,13 +295,35 @@ print(json.dumps({'data': {'repository': result}}))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("until 2099-01-02T03:04:00Z", result.stderr)
 
-    def test_malformed_annotated_expiry_stays_live(self):
-        for timestamp in ["2000-XX-02T03:04Z", "2000-01-02T03:04Zgarbage",
-                          "2000-01-02T03:04UTCextra", "2000-13-02T03:04Z",
-                          "2000-01-02T03:04", ""]:
+    MALFORMED = ["2000-XX-02T03:04Z", "2000-01-02T03:04Zgarbage", "2000-01-02T03:04UTCextra",
+                 "2000-13-02T03:04Z", "2000-01-02T03:04", "", "14:54Z"]
+
+    def test_malformed_expiry_holds_four_hours_after_its_comment(self):
+        # Posted in 2099: the claim still holds, and its expiry is the posting time plus 4 h.
+        for timestamp in self.MALFORMED:
             with self.subTest(timestamp=timestamp):
-                result = self.run_check([
-                    f"repair-claim: lane-a until {timestamp} (repairing HOLD)"])
+                result = self.run_check([{
+                    "body": f"repair-claim: lane-a until {timestamp} (repairing HOLD)",
+                    "created": "2099-01-02T03:04:05Z"}])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("until 2099-01-02T07:04:05Z", result.stderr)
+
+    def test_malformed_expiry_lapses_four_hours_after_its_comment(self):
+        # Posted in 2000: its 4 h ended long ago, so the push goes ahead.
+        for timestamp in self.MALFORMED:
+            with self.subTest(timestamp=timestamp):
+                result = self.run_check([{
+                    "body": f"repair-claim: lane-a until {timestamp} (repairing HOLD)",
+                    "created": "2000-01-02T03:04:05Z"}])
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_malformed_expiry_without_a_posting_time_stays_live(self):
+        for created in (None, "yesterday"):
+            with self.subTest(created=created):
+                comment = {"body": "repair-claim: lane-a until 14:54Z"}
+                if created:
+                    comment["created"] = created
+                result = self.run_check([comment])
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("until 9999-12-31T23:59:59Z", result.stderr)
 
@@ -361,6 +385,10 @@ prepush_claim_check_final
         result = self.run_hook_check([("refs/heads/held", "0" * 40),
                                       ("refs/tags/held", "a" * 40),
                                       ("refs/heads/free", "a" * 40)], "held")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A deletion in a SHA-256 repository sends 64 zeros.
+        result = self.run_hook_check([("refs/heads/held", "0" * 64),
+                                      ("refs/heads/free", "a" * 64)], "held")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     LANE_CLAIM = "repair-claim: repair-lane/repair until 2099-01-02T03:04Z"

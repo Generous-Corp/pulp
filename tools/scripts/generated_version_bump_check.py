@@ -33,7 +33,7 @@ BUMP_SUBJECT = "chore: bump versions"
 BOT_NAME = "pulp-release-bot"
 BOT_EMAIL = "25807+danielraffel@users.noreply.github.com"
 BOT_LOGIN = "danielraffel"
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 # The release bot's SSH signing key(s), read from the PROTECTED BASE only. An
 # author name, email or GitHub login is free text any signer can claim; the key
 # that produced the signature is the identity.
@@ -515,7 +515,10 @@ def _bind_trusted_regenerators(module: Any, worktree: Path) -> None:
     for output, command in module._DERIVED_REGENERATORS:
         if tuple(output) and set(output) <= set(UNREPRODUCED_DERIVED):
             continue
-        if len(command) < 2 or command[0] != "python3":
+        # The writer names its interpreter either as bare `python3` or as the
+        # running `sys.executable`; both resolve to the interpreter that is
+        # already executing this check, and the script itself stays pinned below.
+        if len(command) < 2 or command[0] not in ("python3", sys.executable):
             raise NotGeneratedBump("trusted derived regenerator has an unknown command shape")
         relative = Path(command[1])
         if relative.as_posix() not in TRUSTED_WRITER_PATHS:

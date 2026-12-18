@@ -226,7 +226,7 @@ RECEIPT_KEYS = {
 }
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 EVIDENCE_ID = re.compile(r"^[0-9a-f]{32}$")
-GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
+GIT_REVISION = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 UTC_TIMESTAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+Z$")
 TRACING_SENTINEL = b"PULP_TRACING_COMPILED_IN__DO_NOT_SHIP"
 

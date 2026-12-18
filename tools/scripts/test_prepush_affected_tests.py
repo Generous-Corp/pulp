@@ -1,37 +1,260 @@
 #!/usr/bin/env python3
-"""Focused controls for the pre-push affected-test wrapper."""
+"""Controls for planning and running the pre-push affected tests."""
 from __future__ import annotations
 
-import importlib.util
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
 import tempfile
+import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import prepush_affected_tests as gate
+import affected_targets
+import changed_surface_inventory as inventory
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location(
-    "prepush_affected_tests", ROOT / "tools/scripts/prepush_affected_tests.py"
-)
-assert SPEC and SPEC.loader
-module = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(module)
+L4_PATHS = [
+    ".agents/skills/ci/SKILL.md",
+    ".github/workflows/build.yml",
+    "docs/guides/local-ci.md",
+    "tools/ci/release_configure_matrix.py",
+    "tools/scripts/release_artifact_contents.py",
+    "tools/scripts/release_build_matrix.py",
+    "tools/scripts/test_release_build_matrix.py",
+    "tools/scripts/test_workflow_build_dirs.py",
+]
+class PrepushAffectedTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.build = self.root / "build-gate"
+        self.build.mkdir()
+        (self.build / "CMakeCache.txt").write_text("CMAKE_GENERATOR:INTERNAL=Ninja\n", encoding="utf-8")
+        (self.build / "CTestTestfile.cmake").touch()
+        (self.build / "build.ninja").touch()
 
+    def test_finds_the_current_gate_tree_next_to_empty_build(self) -> None:
+        (self.root / "build").mkdir()
+        self.assertEqual(gate.find_build(self.root, None), self.build)
+        self.assertEqual(gate.find_build(self.root, "build-gate"), self.build)
+        self.assertIsNone(gate.find_build(self.root, "build-empty"))
 
-def test_missing_build_is_an_explicit_skip() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        assert module.main(["--root", tmp]) == 77
+    def test_no_configured_tree_is_not_checked(self) -> None:
+        (self.build / "CTestTestfile.cmake").unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 77)
 
+    def test_runs_l4_policy_tests_from_a_gate_tree_without_pulp(self) -> None:
+        config = self.root / ".shipyard"
+        config.mkdir()
+        for name in ("config.toml", "changed-surface-families.toml"):
+            (config / name).symlink_to(ROOT / ".shipyard" / name)
+        families = affected_targets.policy_families(self.root)
+        policy_tests, broad = inventory.family_projection(families, L4_PATHS)
+        self.assertEqual(len(broad), 9)
+        self.assertTrue(policy_tests)
+        model = inventory.CodeModel({
+            name: inventory.Target(name, "EXECUTABLE", "test", "test", [],
+                                   artifacts=[str(self.build / name)])
+            for name in broad
+        }, str(self.root), str(self.build))
+        entries = [
+            inventory.CTestEntry(name, [sys.executable, str(self.root / "reader.py")], {})
+            for name in sorted(policy_tests)
+        ]
+        entries.append(
+            inventory.CTestEntry("unrelated compiled test", [str(self.build / "pulp-cli")], {}))
+        index = inventory.artifact_index(model)
+        plan = inventory.project_affected(model, L4_PATHS, [], {}, entries, 1.0, families=families)
+        self.assertGreaterEqual(len(plan.tests), len(policy_tests))
+        owned = {
+            target for entry in entries if entry.name in policy_tests
+            for target in inventory.command_owners(entry.command, index)
+        }
+        self.assertEqual(plan.targets, sorted(owned))
+        self.assertEqual(set(plan.tests), policy_tests)
+        hosted = inventory.project_affected(
+            model, L4_PATHS, [], {}, entries, 1.0, families=families, hosted=True)
+        self.assertEqual(set(hosted.targets), broad)
+        self.assertEqual(set(hosted.tests), policy_tests | {"unrelated compiled test"})
+        error = io.StringIO()
+        with (patch.object(inventory, "codemodel_reply_available", return_value=True),
+              patch.object(inventory, "load_codemodel_targets", return_value=model),
+              patch.object(inventory, "load_projection_ctest_entries", return_value=entries),
+              patch.object(inventory, "changed_files", return_value=(L4_PATHS, [], None)),
+              patch.object(inventory, "_test_cmake_texts", return_value={}),
+              patch.object(gate.subprocess, "run") as process,
+              patch.object(gate.runner, "run_budgeted",
+                           return_value={"passed": sorted(policy_tests)}) as run,
+              contextlib.redirect_stderr(error)):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 0)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(affected_targets.main([
+                    "--build-dir", str(self.build), "--source-root", str(self.root), "--json",
+                    "--threshold", "1",
+                ]), 0)
+        process.assert_not_called()
+        self.assertEqual(run.call_args.args[:2], (self.build, sorted(policy_tests)))
+        self.assertEqual(set(json.loads(output.getvalue())["tests"]), policy_tests)
+        self.assertIn(f"plan=0 targets/{len(policy_tests)} tests source=family",
+                      error.getvalue())
 
-def test_find_build_requires_configure_marker() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "build").mkdir()
-        assert module.find_build(root, None) is None
-        (root / "build" / "CMakeCache.txt").write_text(
-            "# configured\n", encoding="utf-8"
+    def test_unread_script_selects_no_build(self) -> None:
+        artifact = self.build / "unrelated"
+        model = inventory.CodeModel({
+            artifact.name: inventory.Target(artifact.name, "EXECUTABLE", "", "", [],
+                                             artifacts=[str(artifact)]),
+        }, str(self.root), str(self.build))
+        path = "tools/scripts/unread.py"
+        entries = [inventory.CTestEntry("unrelated test", [str(artifact)], {})]
+        families = [{"name": "scripts", "paths": [path], "build_targets": [artifact.name]}]
+        plan = inventory.project_affected(model, [path], [], {}, entries, 1.0, families=families)
+        self.assertEqual((plan.mode, plan.targets, plan.tests), ("focused", [], []))
+
+    def test_mixed_plan_runs_source_test_and_names_deferred_tests(self) -> None:
+        marker = self.root / "source-ran"
+        script = self.root / "reader.py"
+        script.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n", encoding="utf-8")
+        artifact = self.build / "compiled-target"
+        model = inventory.CodeModel({
+            artifact.name: inventory.Target(artifact.name, "EXECUTABLE", "", "", [],
+                                             artifacts=[str(artifact)]),
+        }, str(self.root), str(self.build))
+        (self.build / "CTestTestfile.cmake").write_text(
+            f'add_test([=[source test]=] "{sys.executable}" "-I" "{script.name}")\n'
+            f'set_tests_properties([=[source test]=] PROPERTIES WORKING_DIRECTORY "{self.root}")\n'
+            f'add_test([=[compiled test]=] "{artifact}")\n', encoding="utf-8")
+        path = "tools/scripts/input.py"
+        families = [{"name": "checks", "paths": [path],
+                     "tests": ["compiled test", "source test"]}]
+        error = io.StringIO()
+        with (patch.object(affected_targets, "policy_families", return_value=families),
+              patch("pr_head_affected_tests.diff_paths", return_value=[path]),
+              patch.object(inventory, "codemodel_reply_available", return_value=True),
+              patch.object(inventory, "load_codemodel_targets", return_value=model),
+              patch.object(inventory, "changed_files", return_value=([path], [], None)),
+              patch.object(inventory, "_test_cmake_texts", return_value={}),
+              contextlib.redirect_stderr(error)):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 78)
+        self.assertTrue(marker.is_file())
+        self.assertIn("NEEDS_COMPILED_TARGETS (78)", error.getvalue())
+        self.assertIn("tests: compiled test", error.getvalue())
+        self.assertIn("targets: compiled-target", error.getvalue())
+
+    def test_compiled_only_requirement_refuses_gate_tree(self) -> None:
+        artifact = self.build / "required"
+        model = inventory.CodeModel({
+            artifact.name: inventory.Target(artifact.name, "EXECUTABLE", "", "", [],
+                                             artifacts=[str(artifact)]),
+        }, str(self.root), str(self.build))
+        path = "tools/scripts/check.py"
+        plan = inventory.project_affected(
+            model, [path], [], {},
+            [inventory.CTestEntry("required test", [str(artifact), str(self.root / path)], {})],
+            1.0,
         )
-        assert module.find_build(root, None) == (root / "build").resolve()
+        output = io.StringIO()
+        with (patch.object(inventory, "project_working_diff", return_value=plan),
+              patch.object(gate.subprocess, "run") as process,
+              contextlib.redirect_stderr(output)):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 78)
+        process.assert_not_called()
+        self.assertIn("NEEDS_COMPILED_TARGETS (78): tests: required test; targets: required",
+                      output.getvalue())
+
+    def test_source_only_plan_returns_the_script_result(self) -> None:
+        script = self.root / "failure.py"
+        script.write_text("raise SystemExit(1)\n", encoding="utf-8")
+        plan = inventory.project_affected(
+            inventory.CodeModel({}, str(self.root), str(self.build)), [script.name], [], {},
+            [inventory.CTestEntry("source failure", [sys.executable, str(script)], {})], 1.0,
+        )
+        (self.build / "CTestTestfile.cmake").write_text(
+            f'add_test([=[source failure]=] "{sys.executable}" "{script}")\n', encoding="utf-8")
+        with patch.object(inventory, "project_working_diff", return_value=plan):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 1)
+
+    def test_policy_target_does_not_compile_for_source_only_fixture(self) -> None:
+        artifact = self.build / "irrelevant"
+        model = inventory.CodeModel({
+            "irrelevant": inventory.Target("irrelevant", "EXECUTABLE", "", "", [],
+                                           artifacts=[str(artifact)]),
+        }, str(self.root), str(self.build))
+        path = "tools/scripts/check.py"
+        entries = [
+            inventory.CTestEntry("check", ["python3", str(self.root / path)],
+                                 {"FIXTURES_REQUIRED": ["data"]}),
+            inventory.CTestEntry("setup", ["sh", str(self.root / "test/setup.sh")],
+                                 {"FIXTURES_SETUP": ["data"]}),
+        ]
+        families = [{"name": "checks", "paths": [path], "build_targets": ["irrelevant"]}]
+        plan = inventory.project_affected(model, [path], [], {}, entries, 1.0, families=families)
+        self.assertEqual(plan.targets, [])
+        with (patch.object(gate, "find_build", return_value=self.build),
+              patch.object(inventory, "project_working_diff", return_value=plan),
+              patch.object(gate, "run_tests", return_value=0, create=True) as run,
+              patch.object(gate.subprocess, "run") as process):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 0)
+        run.assert_called_once_with(self.build, ["check", "setup"], 600.0, 4)
+        process.assert_not_called()
+
+        entries.append(inventory.CTestEntry(
+            "cleanup", [str(artifact)], {"FIXTURES_CLEANUP": ["data"]},
+        ))
+        compiled = inventory.project_affected(model, [path], [], {}, entries, 1.0, families=families)
+        self.assertEqual(compiled.test_targets, ["irrelevant"])
+        self.assertEqual(compiled.tests, ["check", "cleanup", "setup"])
+        self.assertEqual(compiled.target_sources, ["fixture"])
+        self.assertEqual(compiled.source_tests, ["setup"])
+
+    def test_build_receives_only_the_requested_targets(self) -> None:
+        build = self.root / "build"
+        with patch.object(gate.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(gate.build_affected_targets(self.root, build, ["required"]), 0)
+        run.assert_called_once_with(
+            ["pulp", "build", "--target", "required"], cwd=self.root, check=False,
+            env={**os.environ, "PULP_BUILD_DIR": str(build)},
+        )
+
+    def test_build_failure_does_not_forward_the_commands_exit_code(self) -> None:
+        build = self.root / "build"
+        for code in (1, 77, 78):
+            with self.subTest(code=code):
+                outcome = subprocess.CompletedProcess([], code)
+                with patch.object(gate.subprocess, "run", return_value=outcome):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(gate.build_affected_targets(self.root, build, ["required"]), 2)
+
+    def test_missing_pulp_binary_is_unbuilt(self) -> None:
+        with patch.object(gate.subprocess, "run", side_effect=FileNotFoundError("pulp")):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(gate.build_affected_targets(
+                    self.root, self.root / "build", ["required"]), 2)
+
+    def test_the_whole_suite_runner_is_told_to_report_unbuilt_prerequisites_as_not_checked(self) -> None:
+        plan = SimpleNamespace(mode="all", tests=[], source_tests=[], targets=[], target_sources=[])
+        seen: list[list[str]] = []
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            seen.append(command)
+            return subprocess.CompletedProcess(command, 77, "", "")
+
+        with (patch.object(affected_targets, "policy_families", return_value=[]),
+              patch.object(inventory, "project_working_diff", return_value=plan),
+              patch.object(gate.subprocess, "run", side_effect=run),
+              contextlib.redirect_stderr(io.StringIO())):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 77)
+        self.assertIn("pr_head_affected_tests.py", seen[-1][1])
+        self.assertIn("--unbuilt-not-checked", seen[-1])
 
 
 if __name__ == "__main__":
-    test_missing_build_is_an_explicit_skip()
-    test_find_build_requires_configure_marker()
-    print("prepush_affected_tests: ok")
+    unittest.main()

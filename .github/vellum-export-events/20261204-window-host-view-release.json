@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "20261204-window-host-view-release",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-04T12:56:26Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/platform/mac/window_host_mac.mm",
+    "core/view/platform/mac/window_host_mac_geometry.mm",
+    "core/view/platform/mac/window_host_mac_internal.hpp",
+    "core/view/platform/mac/window_host_mac_metal_view.h",
+    "core/view/platform/mac/window_host_mac_metal_view.mm"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Lifetime fix in the macOS standalone window hosts (compiled without ARC): PulpView's dealloc reaches [super dealloc] and releases its timer, tracking area and point transform, PulpMetalView releases its Metal device reference and copied blocks and drops its layer's drawables at teardown, and both hosts release the window, view and delegate they allocate through a shared helper, and the CPU host clears its delegate resize callback as well as its close callback. A Pulp-only edit after the framework transfer: Vellum's framework copy takes the view half in vellum#994 and the host half in vellum#1001.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1001",
+  "covers_commits": [
+    "08f9fbabdf34b5a9aa071f52372c61f557baba21",
+    "e2a488def3fb1ebe5057306f2be2204bd4ba445f",
+    "fecb24480a8fb4f76ca2af885362273c30f65ce9"
+  ]
+}

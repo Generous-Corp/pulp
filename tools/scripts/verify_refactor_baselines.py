@@ -366,7 +366,7 @@ def validate_baseline(manifest, repo_root):
             errors)
     base_commit = manifest.get("base_commit")
     require(isinstance(base_commit, str) and
-            re.fullmatch(r"[0-9a-f]{40}", base_commit) is not None,
+            re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", base_commit) is not None,
             "base_commit must be a 40-character lowercase hex commit",
             errors)
     captured_at = manifest.get("captured_at_utc")

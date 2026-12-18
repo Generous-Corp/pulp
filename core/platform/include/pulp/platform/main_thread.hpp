@@ -140,6 +140,8 @@ std::uint64_t main_thread_timer_rearms() noexcept;
 /// main run loop: 0 with no live scope, otherwise 1, however many scopes there
 /// are (they share one source, so an idle scope adds nothing to each wake).
 std::size_t main_thread_source_count() noexcept;
+/// Capacity of the shared source's pending list; zero once the last scope is gone. For tests.
+std::size_t main_thread_pending_capacity() noexcept;
 #endif
 #if defined(_WIN32)
 /// Whether the message-window fallback currently exists: true while a scope
@@ -259,11 +261,12 @@ class MainThreadScope {
 /// A main-thread timer bound to a MainThreadScope, firing in the common
 /// run-loop modes. Every timer has zero tolerance; timers started at
 /// different moments share wake-ups through the period grid described below.
-/// Repeating timers of 50 ms or more fire their first callback one period
-/// after fire_every(), then move onto a grid of their period on the absolute
-/// clock (the second fire comes between one and two periods after the first,
-/// later ones every period), so same-period timers started at different
-/// moments fire in one run-loop pass from the second fire on.
+/// A repeating timer of 50 ms or more starts on the first tick of a grid of
+/// its period on the absolute clock that is at least one period away (so its
+/// first fire comes between one and two periods after fire_every()), and the
+/// run loop repeats it at its native interval from there. Same-period timers
+/// started at different moments therefore fire in one run-loop pass, and a
+/// fire costs no reposition. Other schedules fire exactly one delay away.
 ///
 /// It is one-shot and reschedulable: fire_after() replaces any pending fire.
 /// fire_every() repeats until cancel() or another fire_after(). All members

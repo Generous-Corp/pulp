@@ -20,10 +20,12 @@ on:
         required: false
         default: "210"
 
-# The 210-minute grace is above version-at-land's 120-minute coalescing
-# window plus its 15-minute drain cadence plus a bump PR's queue validation,
-# so a coalesced bump never alarms. Keep it in step with
-# DEFAULT_GRACE_MINUTES in tools/scripts/pending_intent_liveness.py.
+# The default 210-minute grace remains above version-at-land's coalescing
+# window plus its drain cadence and queue validation. On the PR route it counts
+# from when release spacing (PULP_RELEASE_MIN_SPACING_MINUTES, read below with
+# the same fallback as version-at-land.yml) makes an intent eligible. Held plugin-only patches
+# use a 24-hour hold plus this grace in the script, on the PR route only (the
+# direct route never holds).
 concurrency:
   group: pending-intent-liveness
   cancel-in-progress: false
@@ -46,6 +48,11 @@ jobs:
         id: assess
         env:
           PULP_PENDING_INTENT_GRACE_MIN: ${{ github.event.inputs.grace_minutes || '210' }}
+          # The same value and fallback version-at-land.yml reads: on the PR
+          # route the grace counts from when this spacing makes an intent
+          # eligible, so the alarm and the drain share one deadline.
+          PULP_RELEASE_MIN_SPACING_MINUTES: ${{ vars.PULP_RELEASE_MIN_SPACING_MINUTES || '360' }}
+          PULP_BUMP_ROUTE: ${{ vars.PULP_BUMP_ROUTE || 'direct' }}
         run: |
           set -euo pipefail
           if python3 tools/scripts/pending_intent_liveness.py \

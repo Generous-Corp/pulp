@@ -130,6 +130,10 @@ endif()
 if(TARGET pulp-gpu-device)
     list(APPEND PULP_SDK_TARGETS pulp-gpu-device)
 endif()
+# pulp-render links the WGSL compile helper, so the export carries it.
+if(TARGET pulp-wgsl)
+    list(APPEND PULP_SDK_TARGETS pulp-wgsl)
+endif()
 if(TARGET pulp-gpu-compute)
     list(APPEND PULP_SDK_TARGETS pulp-gpu-compute)
 endif()
@@ -254,6 +258,7 @@ if(PULP_SDK_UI_FROM_VELLUM)
         set(PULP_VELLUM_SDK_ROOT \"${_pulp_vellum_sdk_root}\")
         set(PULP_VELLUM_SDK_VERSION \"${PULP_SDK_VELLUM_VERSION}\")
         set(PULP_VELLUM_SDK_DEST \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_pulp_vellum_installed}\")
+        set(PULP_VELLUM_LOCK_PLATFORM \"${PULP_VELLUM_LOCK_PLATFORM}\")
         set(PULP_VELLUM_LOCK_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/pulp.lock\")")
     install(SCRIPT "${_pulp_vellum_scripts}/PulpVellumSdkInstallCheck.cmake")
     # Directories are created 0755 whatever the installing user's umask, so a
@@ -422,7 +427,23 @@ endif()
 # plug-in project — including the Windows plug-in editors we most wanted to
 # profile. Ship the static lib, the amalgamated header, and the interface target
 # so `pulp::tracing` resolves in the install tree exactly as it does in-build.
-if(TARGET pulp-perfetto)
+get_target_property(_pulp_tracing_provider pulp-tracing PULP_TRACING_RUNTIME_PROVIDER)
+if(TARGET pulp-perfetto AND _pulp_tracing_provider)
+    # Another library owns the tracing runtime (pulp_tracing_set_runtime_provider):
+    # there is no Perfetto archive to ship; the provider's archive ships with the
+    # interface target that links it. Tracing builds never release, so neither is
+    # a release product.
+    set_target_properties(pulp-tracing PROPERTIES EXPORT_NAME tracing)
+    install(TARGETS pulp-tracing ${_pulp_tracing_provider}
+        EXPORT PulpTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    if(PULP_PERFETTO_SOURCE_DIR AND EXISTS "${PULP_PERFETTO_SOURCE_DIR}/perfetto.h")
+        install(FILES "${PULP_PERFETTO_SOURCE_DIR}/perfetto.h"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    endif()
+elseif(TARGET pulp-perfetto)
     set_target_properties(pulp-perfetto PROPERTIES EXPORT_NAME perfetto)
     set_target_properties(pulp-tracing PROPERTIES EXPORT_NAME tracing)
     install(TARGETS pulp-perfetto pulp-tracing

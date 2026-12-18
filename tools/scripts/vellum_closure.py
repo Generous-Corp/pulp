@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Iterable
 
 import vellum_policy
@@ -29,7 +31,7 @@ FORBIDDEN_INCLUDE = re.compile(rf"^pulp/(?:{_FORBIDDEN})(?:/|$)", re.I)
 FORBIDDEN_ROOTS = vellum_policy.roots()
 TEXT_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm", ".cmake"}
 RESOURCE_EXTS = {".sksl", ".glsl", ".frag", ".vert", ".ttf", ".otf", ".woff", ".woff2"}
-FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+FULL_SHA_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{40})$")
 # The Pulp-built Skia support library; the extraction unit that carries it is
 # where Skia enters the unit graph.
 SKIA_SUPPORT_TARGET = "pulp-skia-chromium-raw-ptr-compat"
@@ -41,6 +43,12 @@ BUILD_DEPS_RE = re.compile(r"^@build/_deps/(?:pulp-mutable-)?(?P<name>[^/]+?)-(?
 SKIA_CACHE_RE = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-(?P<asset>[0-9a-f]{64})-receipt-v\d+")
 SKIA_RECEIPT = ".skia-generation-manifest.json"
 SKIA_ASSET_STAMP = ".skia-asset-sha256"
+# Utility targets a CMake generator (Visual Studio, Xcode) adds on its own and
+# lists as a dependency of every real target.
+GENERATOR_UTILITY_TARGETS = frozenset({"ZERO_CHECK", "ALL_BUILD", "INSTALL", "PACKAGE", "RUN_TESTS"})
+
+# The static archive FindSkia.cmake links (libskia.a, or skia.lib on Windows).
+SKIA_ARCHIVE_NAMES = frozenset({"libskia.a", "skia.lib"})
 SYSTEM_RE = re.compile(r"^@system/(?P<package>[^/]+)/(?P<version>[^/]+)(?:/|$)")
 SYSTEM_PROVIDERS = {"dpkg", "rpm", "pkg-config", "windows-sdk", "msvc", "apple-sdk", "emsdk"}
 # A host location at the start of a value or after a delimiter (``=``, quote,
@@ -104,6 +112,16 @@ WINDOWS_ABSOLUTE_RE = re.compile(r"^[A-Za-z]:/")
 def is_host_absolute(path: str) -> bool:
     """True for a normalized absolute path outside the checkout, on POSIX or Windows."""
     return path.startswith("/") or WINDOWS_ABSOLUTE_RE.match(path) is not None
+
+
+def codemodel_path(raw: str, source: Path) -> Path:
+    path = Path(raw)
+    if path.is_absolute():
+        return path.resolve()
+    windows = PureWindowsPath(raw)
+    if windows.drive or windows.root:
+        raise SystemExit(f"CMake file-api path cannot be resolved on this host: {raw}")
+    return (source / path).resolve()
 
 
 def norm_path(raw: str, source: Path, build: Path) -> str:
@@ -268,10 +286,10 @@ def fetchcontent_pins(source: Path) -> dict[str, dict]:
             continue
         repository = row.get("repository")
         upstream = row.get("upstream") if isinstance(row.get("upstream"), dict) else {}
-        match = re.search(r"\b[0-9a-f]{40}\b", str(row.get("version", "")))
+        match = re.search(r"\b(?:[0-9a-f]{64}|[0-9a-f]{40})\b", str(row.get("version", "")))
         pin = match.group(0) if match else str(upstream.get("ref", ""))
         setup_match = re.search(
-            rf'ensure_shared_git_source_with_retry\s+"{re.escape(name)}"[^\n]*\n\s+"([0-9a-f]{{40}})"',
+            rf'ensure_shared_git_source_with_retry\s+"{re.escape(name)}"[^\n]*\n\s+"((?:[0-9a-f]{{64}}|[0-9a-f]{{40}}))"',
             setup_text,
             re.IGNORECASE,
         )
@@ -475,9 +493,21 @@ def patch_id(key: str, base_modification: str, copy_tree: str) -> str:
     return _text_sha256(f"patch-set:{key}\nbase-modification:{base_modification}\ncopy-tree:{copy_tree}\n")
 
 
-def git_blob_id(data: bytes) -> str:
-    """The git blob id of ``data``, as ``git hash-object`` computes it."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+def git_blob_id(data: bytes, expected: str = "") -> str:
+    """The git blob id of ``data``, as ``git hash-object`` computes it.
+
+    A 64-hex ``expected`` id or the ``sha256`` format name selects SHA-256. Anything else selects SHA-1.
+    """
+    algorithm = hashlib.sha256 if expected == "sha256" or len(expected) == 64 else hashlib.sha1
+    return algorithm(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def git_object_format(repository: Path) -> str:
+    """Return the object format configured by a repository."""
+    try:
+        return run("git", "-C", str(repository), "rev-parse", "--show-object-format")
+    except (subprocess.CalledProcessError, OSError):
+        return "sha1"
 
 
 def patch_set_source(source: Path, key: str) -> dict | None:
@@ -485,7 +515,7 @@ def patch_set_source(source: Path, key: str) -> dict | None:
     for candidate in sorted((source / "tools/cmake").glob("PulpPatch*.cmake")):
         data = candidate.read_bytes()
         if hashlib.sha256(data).hexdigest() == key:
-            return {"pulp_path": candidate.relative_to(source).as_posix(), "pulp_blob": git_blob_id(data), "key": key}
+            return {"pulp_path": candidate.relative_to(source).as_posix(), "pulp_blob": git_blob_id(data, git_object_format(source)), "key": key}
     return None
 
 
@@ -501,7 +531,7 @@ def patch_violations(row: dict, source: Path | None) -> list[str]:
     base = row.get("base_modification")
     copy = row.get("copy_tree")
     if not isinstance(patch_set, dict) or not isinstance(recipe, dict) or recipe.get("id") != PATCH_RECIPE_ID \
-            or not SHA256_RE.fullmatch(str(patch_set.get("key", ""))) or not re.fullmatch(r"[0-9a-f]{40}", str(patch_set.get("pulp_blob", ""))) \
+            or not SHA256_RE.fullmatch(str(patch_set.get("key", ""))) or not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", str(patch_set.get("pulp_blob", ""))) \
             or not isinstance(patch_set.get("pulp_path"), str) or host_path(patch_set["pulp_path"]) \
             or not (base == "" or SHA256_RE.fullmatch(str(base))) or not SHA256_RE.fullmatch(str(copy)):
         return [f"patched external input lacks its patch-set provenance {path}"]
@@ -518,7 +548,7 @@ def patch_violations(row: dict, source: Path | None) -> list[str]:
         candidate = source / patch_set["pulp_path"]
         if candidate.is_file():
             data = candidate.read_bytes()
-            if hashlib.sha256(data).hexdigest() != patch_set["key"] or git_blob_id(data) != patch_set["pulp_blob"]:
+            if hashlib.sha256(data).hexdigest() != patch_set["key"] or git_blob_id(data, git_object_format(source)) != patch_set["pulp_blob"]:
                 violations.append(f"patch-set source does not match its recorded key and blob {path}")
             elif isinstance(replay, dict) and replay.get("functions") != patch_functions(candidate):
                 violations.append(f"replay functions are not the patch set's functions in order {path}")
@@ -600,6 +630,9 @@ class ExternalResolver:
         self.build = build.resolve() if build else None
         self.pins = fetchcontent_pins(source) if pins is None else pins
         cache = cmake_cache_entries(build) if build else {}
+        self.build_deps = self.build / "_deps" if self.build else None
+        configured_base = cache.get("FETCHCONTENT_BASE_DIR")
+        self.fetchcontent_base = Path(configured_base).resolve() if configured_base else self.build_deps
         self.roots: dict[Path, str] = {}
         for key, value in cache.items():
             if key.startswith("FETCHCONTENT_SOURCE_DIR_") and value:
@@ -608,6 +641,9 @@ class ExternalResolver:
         self.cmake = cache.get("CMAKE_COMMAND") or shutil.which("cmake") or "cmake"
         self._states: dict[Path, dict] = {}
         self._skia: dict[Path, dict | None] = {}
+        self.cache = cache
+        # Absolute path of each Skia archive a link input names, so the closure can list it as a verified input.
+        self.archive_paths: dict[str, Path] = {}
 
     def _git_state(self, root: Path, pin: str) -> dict | None:
         """Commit and local-modification identity of a git checkout.
@@ -661,23 +697,47 @@ class ExternalResolver:
                                                                "replay": patch_replay(self.source / source_of_patch["pulp_path"], source_of_patch["pulp_blob"])}}}
             else:
                 base = self._git_state(root, pin)
-                # A modified checkout has no recorded patch set to rebuild it
-                # from, so it cannot be identified.
                 if base and not base["modification"]:
                     state = {"commit": base["commit"], "tracked": base["tracked"], "root": root, "patch": ""}
+                elif base and base["modification"]:
+                    actual = {
+                        path.relative_to(root).as_posix(): sha256(path)
+                        for path in root.rglob("*")
+                        if path.is_file() and not path.is_symlink() and ".git" not in path.relative_to(root).parts
+                    }
+                    for patch_file in sorted((self.source / "tools/cmake").glob("PulpPatch*.cmake")):
+                        expected = replay_patch_set(root, pin, patch_file, self.cmake)
+                        if not expected or actual != expected["files"]:
+                            continue
+                        key = hashlib.sha256(patch_file.read_bytes()).hexdigest()
+                        patch_set = patch_set_source(self.source, key)
+                        if patch_set:
+                            state = {"commit": expected["commit"], "tracked": None,
+                                     "expected": expected["files"],
+                                     "patch": patch_id(key, base["modification"], expected["tree"]),
+                                     "patch_fields": {"patch_set": patch_set,
+                                                      "base_modification": base["modification"],
+                                                      "copy_tree": expected["tree"],
+                                                      "patch_recipe": {"id": PATCH_RECIPE_ID,
+                                                                       "formula": PATCH_RECIPE_FORMULA,
+                                                                       "replay": patch_replay(patch_file, patch_set["pulp_blob"])}},
+                                     }
+                        break
         self._states[root] = state
         return state
 
     def _locate(self, path: Path) -> tuple[str, Path, str] | None:
-        if self.build:
+        for base in dict.fromkeys((self.fetchcontent_base, self.build_deps)):
+            if base is None:
+                continue
             try:
-                rel = path.relative_to(self.build / "_deps")
+                rel = path.relative_to(base)
             except ValueError:
                 rel = None
             if rel is not None and rel.parts:
                 match = re.fullmatch(r"(?:pulp-mutable-)?(?P<name>.+?)-src", rel.parts[0])
                 if match:
-                    return match.group("name"), self.build / "_deps" / rel.parts[0], Path(*rel.parts[1:]).as_posix() if len(rel.parts) > 1 else ""
+                    return match.group("name"), base / rel.parts[0], Path(*rel.parts[1:]).as_posix() if len(rel.parts) > 1 else ""
         for root, name in self.roots.items():
             try:
                 rel = path.relative_to(root)
@@ -685,6 +745,22 @@ class ExternalResolver:
                 continue
             return name, root, "" if rel.as_posix() == "." else rel.as_posix()
         return None
+
+    def fetchcontent_build_relative(self, path: Path) -> str | None:
+        if self.fetchcontent_base is None:
+            return None
+        try:
+            rel = path.relative_to(self.fetchcontent_base)
+        except ValueError:
+            return None
+        # Keep the spelling the mirror uses for dependency-generated inputs,
+        # even when CMake puts their build trees outside the Pulp build.
+        if rel.parts and rel.parts[0].endswith("-build"):
+            return "@build/_deps/" + rel.as_posix()
+        return None
+
+    def is_fetchcontent_source(self, path: Path) -> bool:
+        return self._locate(path) is not None
 
     def _skia_root(self, path: Path) -> tuple[Path, str] | None:
         for parent in (path, *path.parents):
@@ -765,20 +841,39 @@ class ExternalResolver:
         metadata = self.pins.get("skia")
         if not located or not metadata:
             return None
-        receipt = self._skia_receipt(located[0])
+        root = located[0]
+        receipt = self._skia_receipt(root)
         if not receipt:
             return None
-        return {"dependency": "skia", "source": metadata["source"], "pin": metadata["pin"], "asset_sha256": receipt["asset"]}
+        # The include directory alone proves nothing about what links. Bind the
+        # row to the one Skia archive of this generation, by receipt and bytes.
+        archives = sorted(rel for rel in receipt["files"] if Path(rel).name in SKIA_ARCHIVE_NAMES)
+        if any("/ios-gpu/" in f"/{rel}" for rel in archives):
+            # FindSkia.cmake links the per-arch directory the configure's SDK and architecture select.
+            wanted = ios_skia_arch_dir(self.cache)
+            archives = [rel for rel in archives if Path(rel).parent.name == wanted]
+        if len(archives) != 1:
+            return None
+        archive = root / archives[0]
+        digest = sha256(archive) if archive.is_file() and not archive.is_symlink() else ""
+        if not digest or digest != receipt["files"][archives[0]]:
+            return None
+        name = f"@external/skia/{metadata['pin']}/{archives[0]}"
+        self.archive_paths[name] = archive
+        return {"dependency": "skia", "source": metadata["source"], "pin": metadata["pin"], "asset_sha256": receipt["asset"],
+                "archive": {"path": name, "sha256": digest}}
 
     def portable(self, raw: str) -> str:
         """Express an include directory without host-specific prefixes."""
         system = system_identity(raw.replace("\\", "/"), self.system_probe)
         if system:
             return system["path"]
-        path = Path(raw)
-        if not path.is_absolute():
-            path = self.source / path
-        path = path.resolve()
+        path = codemodel_path(raw, self.source)
+        if self.is_fetchcontent_source(path):
+            return self.identify(path.as_posix(), digest=False)["path"]
+        fetchcontent_build = self.fetchcontent_build_relative(path)
+        if fetchcontent_build:
+            return fetchcontent_build
         if self.build:
             try:
                 return "@build/" + path.relative_to(self.build).as_posix()
@@ -1250,6 +1345,16 @@ def generated_digest(rel: str, path: Path, source: Path) -> dict | None:
             if completed.returncode or not output.is_file():
                 return None
             return {"sha256": sha256(output)}
+    shader = wgsl_embed(rel, source)
+    if shader:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="pulp-wgsl-") as td:
+            output = Path(td) / Path(rel).name
+            completed = subprocess.run(
+                [sys.executable, str(source / WGSL_EMBED_SCRIPT), "--src", str(source / shader[1]),
+                 "--out", str(output), "--namespace", shader[2], "--var", shader[3]],
+                capture_output=True, check=False)
+            return {"sha256": sha256(output)} if completed.returncode == 0 and output.is_file() else None
     data = re.fullmatch(r"@build/core/canvas/(?P<target>pulp-bundled-[A-Za-z0-9-]+?)_data_(?P<var>[A-Za-z0-9_]+)\.cpp", rel)
     if not data:
         return None
@@ -1317,6 +1422,48 @@ def generated_producers(rel: str, source: Path) -> list[str] | None:
     if data and data.group("target") in canvas_binary_data(source):
         return ["core/canvas/CMakeLists.txt", "tools/cmake/PulpEmbedData.cmake", "tools/cmake/scripts/encode_binary_data.py",
                 *canvas_binary_data(source)[data.group("target")]]
+    shader = wgsl_embed(rel, source)
+    if shader:
+        return ["tools/cmake/PulpWgslShaders.cmake", WGSL_EMBED_SCRIPT, shader[1]]
+    return None
+
+
+WGSL_EMBED_SCRIPT = "tools/cmake/scripts/embed_wgsl.py"
+WGSL_EMBED_OUTPUT = re.compile(r"@build/(?P<dir>.+)/pulp_wgsl/(?P<target>[^/]+)/(?P<var>[A-Za-z0-9_]+)\.hpp")
+# pulp_add_wgsl_shaders' validation stamp: proof the shader compiled, never compiled or included itself.
+WGSL_VALIDATION_STAMP = re.compile(r"(?:^|/)pulp_wgsl/[^/]+/[A-Za-z0-9_]+\.validated$")
+
+
+def wgsl_shader_calls(source: Path, directory: str) -> dict[str, dict]:
+    """``pulp_add_wgsl_shaders()`` calls in one directory's CMakeLists.txt: namespace and shader files by target."""
+    try:
+        text = (source / directory / "CMakeLists.txt").read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    calls = {}
+    for match in re.finditer(r"pulp_add_wgsl_shaders\(\s*([A-Za-z0-9_.+-]+)(.*?)\)", text, re.S):
+        words, files, namespace, mode = match.group(2).split(), [], None, None
+        for word in words:
+            if word in ("FILES", "NAMESPACE", "NO_VALIDATE"):
+                mode = word
+            elif mode == "FILES":
+                files.append(word)
+            elif mode == "NAMESPACE":
+                namespace, mode = word, None
+        calls[match.group(1)] = {"namespace": namespace or c_identifier(match.group(1) + "_wgsl"),
+                                 "files": [f"{directory}/{f}" for f in files]}
+    return calls
+
+
+def wgsl_embed(rel: str, source: Path) -> tuple[str, str, str, str] | None:
+    """(directory, shader, namespace, variable) for a header ``pulp_add_wgsl_shaders`` writes, or None."""
+    match = WGSL_EMBED_OUTPUT.fullmatch(rel)
+    if not match:
+        return None
+    call = wgsl_shader_calls(source, match.group("dir")).get(match.group("target"))
+    for shader in (call or {}).get("files", []):
+        if c_identifier(Path(shader).stem + "_wgsl") == match.group("var") and (source / shader).is_file():
+            return match.group("dir"), shader, call["namespace"], match.group("var")
     return None
 
 
@@ -1418,14 +1565,380 @@ def web_define_options(build: Path) -> dict[str, str]:
     return dict(sorted(found.items()))
 
 
+IOS_SDK_NAME = re.compile(r"(iphoneos|iphonesimulator)(?:[0-9]+(?:\.[0-9]+)*)?")
+IOS_PLATFORM_SDK = {"ios-device-arm64": "iphoneos", "ios-simulator-arm64": "iphonesimulator"}
+ANDROID_PLATFORM_ABI = {"android-arm64-v8a": "arm64-v8a", "android-x86_64": "x86_64"}
+ANDROID_NDK_REVISION = "30.0.14904198"
+ANDROID_API_LEVEL = "26"
+
+
+def ios_sdk_family(value: str) -> str | None:
+    match = IOS_SDK_NAME.fullmatch(Path(value).name.lower().removesuffix(".sdk"))
+    return match[1] if match else None
+
+
+IOS_DEFAULT_COMPILER = "/usr/bin/clang++"
+
+
+def ios_target_flags_violation(flags: str, sdk: str, *, require_arch: bool = False,
+                               compiler: str = IOS_DEFAULT_COMPILER) -> bool:
+    """Require explicit architecture and SDK flags for compile recipes."""
+    try:
+        args = shlex.split(flags)
+    except ValueError:
+        return True
+    # Clang expands response files before consuming option operands.
+    if any(arg.startswith("@") or arg == "-I-" for arg in args):
+        return True
+    # Parse only known driver options. Unknown options may consume later tokens,
+    # so accepting them could turn an include path into false target evidence.
+    operands = {"-arch", "-isysroot", "-I", "-F", "-D", "-U", "-isystem",
+                "-iquote", "-idirafter", "-iframework", "-include", "-imacros"}
+    joined = ("-isysroot", "-I", "-F", "-D", "-U")
+    switches = {"-g", "-g0", "-gline-tables-only", "-fPIC", "-fpic", "-fPIE", "-fpie",
+                "-fvisibility-inlines-hidden", "-fno-exceptions", "-fexceptions",
+                "-fno-rtti", "-frtti", "-fno-omit-frame-pointer", "-pthread",
+                "-ffp-contract=on"}
+    deployment = {"iphoneos": "-miphoneos-version-min=",
+                  "iphonesimulator": "-mios-simulator-version-min="}
+    architectures, sysroots = [], []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg in operands:
+            if index == len(args):
+                return True
+            option, value = arg, args[index]
+            index += 1
+        elif prefix := next((prefix for prefix in joined
+                             if arg.startswith(prefix) and arg != prefix), None):
+            option, value = prefix, arg[len(prefix):]
+        elif (arg in switches or arg == "$(inherited)" and not require_arch
+              or re.fullmatch(r"-O(?:[0-3szg]|fast)|-std=(?:gnu|c)\+\+(?:11|14|17|20|23|26)"
+                              r"|-std=c\+\+2a"
+                              r"|-fvisibility=(?:hidden|default|protected)"
+                              r"|-m(?:iphoneos|ios-simulator)-version-min=[1-9][0-9]*(?:\.[0-9]+){0,2}"
+                              # Ordinary warning groups are joined, operand-free options.
+                              # Comma forwarding (-Wl/-Wa/-Wp) and = operands stay excluded.
+                              r"|-W(?:(?:no-)?error=)?[a-z][a-z0-9-]*", arg)):
+            if arg.startswith(("-miphoneos-version-min=", "-mios-simulator-version-min=")):
+                if not arg.startswith(deployment[sdk]):
+                    return True
+            continue
+        else:
+            return True
+        if option == "-arch":
+            architectures.append(value)
+        elif option == "-isysroot":
+            sysroots.append(value)
+    invalid = (any(ios_sdk_family(root) != sdk for root in sysroots)
+            or any(arch != "arm64" for arch in architectures)
+            or (require_arch and (not architectures or not sysroots)))
+    if invalid or not require_arch:
+        return invalid
+    return ios_driver_violation(tuple(args), sdk, compiler)
+
+
+@lru_cache(maxsize=256)
+def ios_driver_output(args: tuple[str, ...], compiler: str = IOS_DEFAULT_COMPILER):
+    return subprocess.run(
+        [compiler, "-###", *args, "-x", "c++", "-c", "/dev/null"],
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/",
+        capture_output=True, text=True, encoding="utf-8", timeout=10)
+
+
+def ios_driver_violation(args: tuple[str, ...], sdk: str, compiler: str = IOS_DEFAULT_COMPILER) -> bool:
+    """Dry-run only allowlisted recipes with the configured Apple driver; never run their outputs."""
+    try:
+        result = ios_driver_output(args, compiler)
+        if result.returncode or "Apple clang version" not in result.stderr:
+            return True
+        commands = [shlex.split(line) for line in result.stderr.splitlines()
+                    if line.lstrip().startswith('"')]
+        frontends = [command for command in commands if "-cc1" in command]
+        if len(frontends) != 1:
+            return True
+        command = frontends[0]
+        # These cc1 options consume the next token even when it looks like an option.
+        operands = {"-triple", "-isysroot", "-I", "-F", "-D", "-U", "-isystem",
+                    "-iquote", "-idirafter", "-iframework", "-include", "-imacros",
+                    "-internal-isystem", "-internal-externc-isystem", "-internal-iframework",
+                    "-resource-dir", "-main-file-name", "-target-cpu", "-target-feature",
+                    "-tune-cpu", "-target-abi", "-o", "-x", "-debug-compilation-dir",
+                    "-fdebug-compilation-dir", "-fcoverage-compilation-dir",
+                    "-dependency-file", "-MT", "-MQ", "-serialize-diagnostic-file"}
+        values = {"-triple": [], "-isysroot": []}
+        index = 1
+        while index < len(command):
+            option = command[index]
+            index += 1
+            if option in operands:
+                value = command[index]
+                index += 1
+                if option in values:
+                    values[option].append(value)
+        triples, roots = values["-triple"], values["-isysroot"]
+        suffix = "-simulator" if sdk == "iphonesimulator" else ""
+        return (len(triples) != 1
+                or not re.fullmatch(r"arm64-apple-ios[1-9][0-9]*(?:\.[0-9]+){0,2}" + suffix, triples[0])
+                or len(roots) != 1 or ios_sdk_family(roots[0]) != sdk
+                or Path(roots[0]).suffix.lower() != ".sdk"
+                or not Path(roots[0]).is_absolute() or not ios_sdk_directory_matches(Path(roots[0]), sdk))
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return True
+
+
+def ios_skia_arch_dir(cache: dict[str, str]) -> str | None:
+    """The per-arch Skia directory FindSkia.cmake selects for an arm64 iOS configure."""
+    if cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
+        return None
+    family = ios_sdk_family(cache.get("CMAKE_OSX_SYSROOT", ""))
+    return {"iphoneos": "device-arm64", "iphonesimulator": "simulator-arm64"}.get(family)
+
+
+def ios_sdk_directory_matches(path: Path, sdk: str) -> bool:
+    """The canonical SDK directory is the family's SDK, by its own settings and not its name."""
+    try:
+        resolved = path.resolve(strict=True)
+        if not resolved.is_dir() or resolved.suffix.lower() != ".sdk" or ios_sdk_family(str(resolved)) != sdk:
+            return False
+        settings = json.loads((resolved / "SDKSettings.json").read_text(encoding="utf-8"))
+        canonical = IOS_SDK_NAME.fullmatch(str(settings.get("CanonicalName", "")).lower())
+        return canonical is not None and canonical[1] == sdk
+    except (OSError, ValueError, RuntimeError, AttributeError):
+        return False
+
+
+def ios_xcode_sdkroot_matches(value: str, sdk: str) -> bool:
+    identifier = IOS_SDK_NAME.fullmatch(value.lower())
+    if identifier:
+        if identifier[1] != sdk:
+            return False
+        # A versioned identifier is only as good as the SDK the Apple toolchain resolves it to.
+        try:
+            result = subprocess.run(["xcrun", "--sdk", value.lower(), "--show-sdk-path"],
+                                    capture_output=True, text=True, encoding="utf-8", timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        root = result.stdout.strip()
+        return result.returncode == 0 and Path(root).is_absolute() and ios_sdk_directory_matches(Path(root), sdk)
+    path = Path(value)
+    return path.is_absolute() and path.suffix.lower() == ".sdk" and ios_sdk_directory_matches(path, sdk)
+
+
+def ios_xcode_violations(build: Path, sdk: str, target_names: set[str]) -> list[str]:
+    # An xcconfig can replace the project and target settings.
+    if os.environ.get("XCODE_XCCONFIG_FILE"):
+        return ["XCODE_XCCONFIG_FILE can override the generated iOS Xcode settings"]
+    projects = list(build.glob("*.xcodeproj/project.pbxproj"))
+    if len(projects) != 1:
+        return ["expected one generated iOS Xcode project"]
+    raw = subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(projects[0])], timeout=10)
+    project = json.loads(raw)
+    objects = project["objects"]
+    root = objects[project["rootObject"]]
+    targets = {objects[key]["name"]: objects[key] for key in root["targets"]}
+    missing = target_names - targets.keys()
+    if missing:
+        return [f"iOS Xcode project is missing targets: {', '.join(sorted(missing))}"]
+    violations = []
+    scopes = [("project", root)] + [(name, targets[name]) for name in sorted(target_names)]
+    for name, node in scopes:
+        configs = objects[node["buildConfigurationList"]]["buildConfigurations"]
+        release = next((objects[key] for key in configs if objects[key]["name"] == "Release"), None)
+        if release is None or any(key.startswith("baseConfigurationReference") for key in release):
+            violations.append(f"{name}: expected inline Release Xcode settings")
+            continue
+        settings = release["buildSettings"]
+        if node is root and not {"ARCHS", "SDKROOT"} <= settings.keys():
+            violations.append("iOS Xcode project must set ARCHS=arm64 and SDKROOT")
+        for key, value in settings.items():
+            setting = key.split("[", 1)[0]
+            words = value if isinstance(value, list) else str(value).split()
+            if (setting in {"ARCHS", "CURRENT_ARCH"} and words != ["arm64"]
+                or setting == "VALID_ARCHS" and "arm64" not in words
+                or setting == "EXCLUDED_ARCHS" and any(word == "arm64" or "$" in word for word in words)
+                or setting == "IPHONEOS_DEPLOYMENT_TARGET"
+                and not re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", str(value))
+                or setting == "SDKROOT" and not ios_xcode_sdkroot_matches(str(value), sdk)
+                or setting == "SUPPORTED_PLATFORMS" and sdk not in words
+                or setting.startswith("OTHER_") and "FLAGS" in setting
+                and ios_target_flags_violation(" ".join(value) if isinstance(value, list) else str(value), sdk)):
+                violations.append(f"{name}: Xcode {key}={value!r} conflicts with the arm64 {sdk} target")
+    for name in sorted(target_names):
+        for phase_id in targets[name].get("buildPhases", []):
+            phase = objects[phase_id]
+            if phase.get("isa") != "PBXSourcesBuildPhase":
+                continue
+            for file_id in phase.get("files", []):
+                source = objects[file_id]
+                settings = source.get("settings", {})
+                for key, value in settings.items():
+                    if key.split("[", 1)[0] != "COMPILER_FLAGS":
+                        continue
+                    flags = " ".join(value) if isinstance(value, list) else str(value)
+                    if ios_target_flags_violation(flags, sdk):
+                        violations.append(f"{name}: Xcode source {file_id} {key} conflicts with the arm64 {sdk} target")
+    return violations
+
+
+def ios_build_violations(platform: str, build: Path, target_names: set[str]) -> list[str]:
+    sdk = IOS_PLATFORM_SDK.get(platform)
+    if sdk is None:
+        return []
+    cache = cmake_cache_entries(build)
+    for key, value in cache.items():
+        if value and re.fullmatch(r"CMAKE_(?:C|CXX|OBJC|OBJCXX)_COMPILER_TARGET", key):
+            return [f"{key} can override the configured iOS target"]
+        if re.fullmatch(r"CMAKE_(?:C|CXX|OBJC|OBJCXX)_COMPILER_ARG1", key) and ios_target_flags_violation(value, sdk):
+            return [f"{key} conflicts with the configured iOS target"]
+    generator = cache.get("CMAKE_GENERATOR")
+    if generator == "Xcode":
+        return ios_xcode_violations(build, sdk, target_names)
+    if generator not in {"Ninja", "Ninja Multi-Config", "Unix Makefiles"}:
+        return [f"cannot verify effective iOS architecture for CMake generator {generator!r}"]
+    # Resolve the selected SDK whether or not any target has a compile recipe to inspect.
+    sysroot = cache.get("CMAKE_OSX_SYSROOT", "")
+    if not ios_xcode_sdkroot_matches(sysroot, sdk):
+        return [f"CMAKE_OSX_SYSROOT {sysroot!r} does not resolve to an installed {sdk} SDK"]
+    _, targets = codemodel(build)
+    violations = []
+    for target in targets.values():
+        if target["name"] not in target_names:
+            continue
+        groups = target.get("compileGroups", [])
+        compiles = [item for item in target.get("sources", []) if isinstance(item, dict) and "compileGroupIndex" in item]
+        if compiles and not groups:
+            violations.append(f"{target['name']}: compiles sources but the codemodel records no compile recipe")
+            continue
+        compilable = [item for item in target.get("sources", [])
+                      if isinstance(item, dict) and "compileGroupIndex" not in item
+                      and Path(str(item.get("path", ""))).suffix.lower() in COMPILED_SOURCE_SUFFIXES]
+        if compilable:
+            violations.append(f"{target['name']}: {compilable[0].get('path')} is compiled but the codemodel records no compile recipe for it")
+            continue
+        if any(not isinstance(item["compileGroupIndex"], int) or not 0 <= item["compileGroupIndex"] < len(groups)
+               for item in compiles):
+            violations.append(f"{target['name']}: a source names a compile recipe the codemodel does not record")
+            continue
+        for group in groups:
+            compiler = ios_configured_compiler(cache, str(group.get("language", "CXX")))
+            if compiler is None:
+                violations.append(
+                    f"{target['name']}: the configured {group.get('language', 'CXX')} compiler is not an Apple "
+                    "clang driver, or a compiler launcher can replace it")
+                break
+            flags = " ".join(entry["fragment"] for entry in group.get("compileCommandFragments", []))
+            if ios_target_flags_violation(flags, sdk, require_arch=True, compiler=compiler):
+                violations.append(
+                    f"{target['name']}: iOS compile recipe requires -arch arm64 and a matching "
+                    f"-isysroot for {sdk}, with no conflicting target flags")
+                break
+    return violations
+
+
+COMPILED_SOURCE_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx", ".c++", ".m", ".mm"})
+APPLE_COMPILER_NAMES = {"C": {"clang", "cc"}, "CXX": {"clang++", "c++"},
+                        "OBJC": {"clang", "cc"}, "OBJCXX": {"clang++", "c++"}}
+
+
+def ios_configured_compiler(cache: dict[str, str], language: str) -> str | None:
+    """The compiler this configure selected, when it is an Apple clang driver nothing wraps."""
+    names = APPLE_COMPILER_NAMES.get(language)
+    if names is None or cache.get(f"CMAKE_{language}_COMPILER_LAUNCHER"):
+        return None
+    value = cache.get(f"CMAKE_{language}_COMPILER", "")
+    path = Path(value)
+    if not path.is_absolute() or path.name not in names:
+        return None
+    # The driver dry-run below fails closed when the file does not exist.
+    resolved = Path(os.path.realpath(path))
+    # The system shim or a clang inside an Apple developer directory; never a wrapper script.
+    trusted = ("/usr/bin", "/Library/Developer/CommandLineTools/usr/bin")
+    inside_xcode = ".app/Contents/Developer/" in path.as_posix() and ".app/Contents/Developer/" in resolved.as_posix()
+    if not (path.parent.as_posix() in trusted or inside_xcode) or resolved.name not in {"clang", "clang++", "c++", "cc", "xcrun"}:
+        return None
+    return str(path)
+
+
+def ios_platform_violations(platform: str, configure: dict) -> list[str]:
+    expected = IOS_PLATFORM_SDK.get(platform)
+    if expected is None:
+        return []
+    options, identity = configure["options"], configure["identity"]
+    violations = []
+    if identity.get("system") != "iOS" or options.get("CMAKE_SYSTEM_NAME") != "iOS":
+        violations.append(f"{platform} requires CMAKE_SYSTEM_NAME=iOS and matching configure identity")
+    processor = options.get("CMAKE_SYSTEM_PROCESSOR")
+    if processor != "arm64" or identity.get("processor") != processor:
+        violations.append(f"{platform} requires CMAKE_SYSTEM_PROCESSOR=arm64 and matching configure identity")
+    architectures = options.get("CMAKE_OSX_ARCHITECTURES")
+    if architectures != "arm64":
+        violations.append(f"CMAKE_OSX_ARCHITECTURES {architectures!r} must be exactly 'arm64' for {platform}")
+    sdk = options.get("CMAKE_OSX_SYSROOT", "")
+    match = IOS_SDK_NAME.fullmatch(sdk)
+    if not match or match[1] != expected:
+        violations.append(f"CMAKE_OSX_SYSROOT {sdk!r} is not the {expected} SDK that {platform} needs")
+    return violations
+
+
+def android_platform_violations(platform: str, manifest: dict) -> list[str]:
+    expected_abi = ANDROID_PLATFORM_ABI.get(platform)
+    if expected_abi is None:
+        return []
+    configure = manifest.get("configure") or {}
+    options = configure.get("options") or {}
+    identity = configure.get("identity") or {}
+    violations = []
+    if identity.get("system") != "Android" or options.get("CMAKE_SYSTEM_NAME") != "Android":
+        violations.append(f"{platform} requires an Android configure identity")
+    toolchain = options.get("CMAKE_TOOLCHAIN_FILE", "")
+    if toolchain not in {"android.toolchain.cmake", "/build/cmake/android.toolchain.cmake"} \
+            and not toolchain.endswith("/build/cmake/android.toolchain.cmake"):
+        violations.append("Android closure requires the NDK android.toolchain.cmake")
+    if options.get("ANDROID_ABI") != expected_abi:
+        violations.append(f"ANDROID_ABI {options.get('ANDROID_ABI')!r} must be {expected_abi!r} for {platform}")
+    if options.get("ANDROID_PLATFORM") not in {f"android-{ANDROID_API_LEVEL}", ANDROID_API_LEVEL}:
+        violations.append(f"ANDROID_PLATFORM must be android-{ANDROID_API_LEVEL} for {platform}")
+    if options.get("CMAKE_ANDROID_NDK_VERSION") != ANDROID_NDK_REVISION:
+        violations.append(f"Android closure requires NDK {ANDROID_NDK_REVISION}")
+    expected_dir = "android-gpu" if expected_abi == "arm64-v8a" else "android-gpu-x86_64"
+    targets = manifest.get("targets", [])
+    links = [link for target in targets for link in target.get("external_link_inputs", [])
+             if isinstance(link, dict) and link.get("dependency") == "skia"]
+    if not links and any(target.get("name") == "pulp-canvas" for target in targets):
+        violations.append("Android closure records no Skia link input")
+    for link in links:
+        path = str((link.get("archive") or {}).get("path", ""))
+        if f"/{expected_dir}/" not in f"/{path}":
+            violations.append(f"Android Skia link input does not use the {expected_dir} archive")
+    return violations
+
+
+def android_ndk_revision(ndk: Path) -> str | None:
+    if not ndk.is_absolute():
+        return None
+    try:
+        properties = (ndk / "source.properties").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    revisions = re.findall(r"^[ \t]*Pkg\.Revision[ \t]*=(.*)$", properties, re.M)
+    # Preview NDKs report "30.0.14904198-beta1"; the build number already names the exact NDK.
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-(?:beta|rc)[0-9]+)?", revisions[0].strip()) \
+        if len(revisions) == 1 else None
+    return match.group(1) if match else None
+
+
 def configure_record(build: Path) -> dict:
     """The configure a closure came from: its Pulp options and identity.
 
     Every ``PULP_*`` option (BOOL or STRING) is recorded, with the derived
     ``PULP_HAS_*`` results, the build type and the target system and
-    processor, so a closure can be regenerated
-    from the same options and checked against them. A value naming a host
-    location is recorded as ``@host-path``.
+    processor. iOS also records the SDK name and requested architectures.
+    An iOS SDK path becomes its SDK name. Android records the toolchain name
+    and the NDK revision from its source.properties. Other host locations become
+    ``@host-path``.
     """
     cache = _cmake_cache_typed(build)
     options: dict[str, str] = {}
@@ -1440,7 +1953,7 @@ def configure_record(build: Path) -> dict:
             except (OSError, ValueError):
                 options[key] = "@host-path"
         elif (key.startswith("PULP_") and kind in {"BOOL", "STRING"}) or (key.startswith("PULP_HAS_") and kind == "INTERNAL") \
-                or key == "CMAKE_BUILD_TYPE":
+                or key in {"CMAKE_BUILD_TYPE", "ANDROID_ABI", "ANDROID_PLATFORM", "CMAKE_TOOLCHAIN_FILE"}:
             options[key] = "@host-path" if host_path(value) else value
     system = {}
     for candidate in sorted((build / "CMakeFiles").glob("*/CMakeSystem.cmake")):
@@ -1450,6 +1963,30 @@ def configure_record(build: Path) -> dict:
         # CMake reports an Emscripten target as x86; the closure records the
         # architecture the objects have.
         system["CMAKE_SYSTEM_PROCESSOR"] = "wasm32"
+    if system.get("CMAKE_SYSTEM_NAME") == "iOS":
+        if "CMAKE_OSX_SYSROOT" in cache:
+            value = cache["CMAKE_OSX_SYSROOT"][1]
+            basename = Path(value).name.lower()
+            sdk = basename.removesuffix(".sdk")
+            if IOS_SDK_NAME.fullmatch(sdk) and ("/" not in value or basename.endswith(".sdk")):
+                options["CMAKE_OSX_SYSROOT"] = sdk
+            else:
+                options["CMAKE_OSX_SYSROOT"] = "@host-path" if "/" in value or host_path(value) else value
+        if "CMAKE_OSX_ARCHITECTURES" in cache:
+            value = cache["CMAKE_OSX_ARCHITECTURES"][1]
+            options["CMAKE_OSX_ARCHITECTURES"] = "@host-path" if any(map(host_path, value.split(";"))) else value
+            # CMake's iOS Ninja configure can leave the target processor empty.
+            if value == "arm64" and not system.get("CMAKE_SYSTEM_PROCESSOR"):
+                system["CMAKE_SYSTEM_PROCESSOR"] = value
+    if system.get("CMAKE_SYSTEM_NAME") == "Android" and "CMAKE_TOOLCHAIN_FILE" in cache:
+        toolchain = cache["CMAKE_TOOLCHAIN_FILE"][1].replace("\\", "/")
+        options["CMAKE_TOOLCHAIN_FILE"] = "@host-path"
+        if toolchain.endswith("/build/cmake/android.toolchain.cmake") and Path(toolchain).is_absolute():
+            options["CMAKE_TOOLCHAIN_FILE"] = "android.toolchain.cmake"
+            ndk = cache.get("ANDROID_NDK", ("", ""))[1]
+            ndk_root = Path(ndk) if ndk else Path(toolchain).parents[2]
+            if revision := android_ndk_revision(ndk_root):
+                options["CMAKE_ANDROID_NDK_VERSION"] = revision
     options.update(system)
     options.update(cxx_compiler_options(build))
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
@@ -1465,6 +2002,11 @@ def configure_record(build: Path) -> dict:
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
         identity["emsdk"] = emsdk_identity(cache.get("CMAKE_TOOLCHAIN_FILE", ("", ""))[1])
     return {"options": options, "options_sha256": configure_options_sha256(options), "identity": identity}
+
+
+def gpu_skia_configure(data: dict) -> bool:
+    identity = (data.get("configure") or {}).get("identity") or {}
+    return identity.get("gpu") is True and identity.get("skia") is True
 
 
 def configure_violations(data: dict) -> list[str]:
@@ -1507,10 +2049,26 @@ def configure_violations(data: dict) -> list[str]:
     return violations
 
 
-def external_link_violations(data: dict) -> list[str]:
+def skia_archive_bound(link: dict, skia: dict) -> bool:
+    """A Skia link input names its archive under the pinned Skia identity, with a digest."""
+    archive = link.get("archive")
+    if not isinstance(archive, dict):
+        return False
+    path, digest = archive.get("path"), archive.get("sha256")
+    prefix = f"@external/skia/{skia.get('pin')}/"
+    return (isinstance(path, str) and path.startswith(prefix) and Path(path).name in SKIA_ARCHIVE_NAMES
+            and ".." not in Path(path).parts
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None)
+
+
+def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None) -> list[str]:
     """A target that compiles against Skia records Skia as a link input, and only then."""
     pins = fetchcontent_pins(Path(__file__).resolve().parents[2])
     skia = pins.get("skia") or {}
+    # The export verified each archive against its generation receipt and listed it as an external
+    # input; a link input must agree with that row, so a path and digest cannot be written by hand.
+    verified = {(row.get("path"), row.get("sha256"), row.get("asset_sha256"), row.get("pin"))
+                for row in data.get("external_inputs", []) if isinstance(row, dict)}
     violations: list[str] = []
     for target in data.get("targets", []):
         # An absent key is an empty list: omitting it must not skip the check.
@@ -1532,6 +2090,12 @@ def external_link_violations(data: dict) -> list[str]:
             if link.get("pin") != skia.get("pin") or link.get("source") != skia.get("source") \
                     or link.get("asset_sha256") not in skia.get("assets", []):
                 violations.append(f"{target.get('name')} Skia link input does not match the manifest pin and assets")
+            elif not skia_archive_bound(link, skia):
+                violations.append(f"{target.get('name')} Skia link input does not name the Skia archive by path and digest")
+            elif (link["archive"]["path"], link["archive"]["sha256"], link["asset_sha256"], link["pin"]) not in verified:
+                violations.append(f"{target.get('name')} Skia archive is not a receipt-verified external input")
+            elif skia_asset_sha256 is not None and link["asset_sha256"] != skia_asset_sha256:
+                violations.append(f"{target.get('name')} Skia link input does not match the platform asset")
     return violations
 
 
@@ -1730,6 +2294,12 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
     # else generated is written by the configure itself.
     built_outputs: set[str] = set()
     resolver = ExternalResolver(source, build)
+
+    def normalized_path(path: Path) -> str:
+        if resolver.is_fetchcontent_source(path):
+            return path.as_posix()
+        return resolver.fetchcontent_build_relative(path) or norm_path(str(path), source, build)
+
     by_name = {data.get("name"): data for data in targets.values()}
     by_name.update(synthetic or {})
     optional = {n.removeprefix(OPTIONAL_PREFIX) for n in names if n.startswith(OPTIONAL_PREFIX)}
@@ -1749,7 +2319,7 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             if name not in optional:
                 missing.append(name)
             continue
-        target_files: set[Path] = set()
+        target_sources: set[str] = set()
         source_entries = data.get("sources", [])
         for group in data.get("sourceGroups", []):
             for index in group.get("sourceIndexes", []):
@@ -1758,16 +2328,15 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 # A custom command's ``.rule`` pseudo-source and a custom
                 # target's CMakeFiles stamp are CMake's own bookkeeping, not
                 # inputs.
-                if raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/"):
-                    p = Path(raw)
-                    if not p.is_absolute():
-                        p = source / p
-                    p = p.resolve()
-                    target_files.add(p)
+                if (raw and not raw.endswith(".rule") and "/CMakeFiles/" not in raw.replace("\\", "/")
+                        and not WGSL_VALIDATION_STAMP.search(raw.replace("\\", "/"))):
+                    p = codemodel_path(raw, source)
                     all_files.add(p)
-                    rel = norm_path(raw, source, build)
-                    if p.suffix.lower() in RESOURCE_EXTS:
+                    rel = normalized_path(p)
+                    if p.suffix.lower() in RESOURCE_EXTS and not is_host_absolute(rel):
                         resources.add(rel)
+                    if mirrorable_generated_source(rel) or (not is_host_absolute(rel) and not rel.startswith("@build/")):
+                        target_sources.add(rel)
                     if rel.startswith("@build/"):
                         generated.add(rel)
                         built_outputs.add(rel)
@@ -1781,10 +2350,7 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             for item in group.get("includes", []):
                 raw = item.get("path")
                 if raw:
-                    p = Path(raw)
-                    if not p.is_absolute():
-                        p = source / p
-                    p = p.resolve()
+                    p = codemodel_path(raw, source)
                     all_include_dirs.add(p)
                     includes.append(resolver.portable(raw))
                     link = resolver.external_link_input(p)
@@ -1798,18 +2364,24 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
         deps: list[str] = []
         for dep in data.get("dependencies", []):
             dep_data = targets.get(dep.get("id"))
+            if dep_data and dep_data.get("type") == "EXECUTABLE":
+                continue
             dep_name = dep_data.get("name") if dep_data else dep.get("id")
+            # A Visual Studio or Xcode generator adds its own utility targets to
+            # every target's dependencies; they are not part of the closure.
+            if dep_name in GENERATOR_UTILITY_TARGETS:
+                continue
             if dep_name:
                 links.add(dep_name)
                 deps.append(dep_name)
-        selected.append({"name": name, "type": data.get("type"), "sources": sorted(rel for rel in (norm_path(str(p), source, build) for p in target_files) if (not rel.startswith(("@build/", "/")) or mirrorable_generated_source(rel))), "include_dirs": sorted(set(includes)), "compile_definitions": sorted(set(defines)), "link_targets": sorted(set(deps)), "external_link_inputs": external_links})
+        selected.append({"name": name, "type": data.get("type"), "sources": sorted(target_sources), "include_dirs": sorted(set(includes)), "compile_definitions": sorted(set(defines)), "link_targets": sorted(set(deps)), "external_link_inputs": external_links})
     public, declared = unit_public_headers(
         targets, names, source, header_manifests if header_manifests is not None else unit_header_manifests(build))
     for entry in selected:
         if entry["name"] in declared:
             entry["public_headers"] = declared[entry["name"]]
     all_files = collect_headers(all_files | public, sorted(all_include_dirs), source)
-    normalized = [norm_path(str(p), source, build) for p in all_files]
+    normalized = [normalized_path(p) for p in all_files]
     # File-api does not list configure-time generated headers when they are
     # consumed only through an include directory. Add the known generated
     # products for the selected unit so the receipt remains reproducible.
@@ -1861,7 +2433,9 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
                 external_paths.add(rel)
                 continue
         generated.add(rel)
-    external_paths.update(p for p in normalized if is_host_absolute(p) and not p.startswith(source.resolve().as_posix()))
+    external_paths.update(p for p in normalized if is_host_absolute(p))
+    # A Skia archive a link input names is listed as an input the receipt verified byte for byte.
+    external_paths.update(path.as_posix() for path in resolver.archive_paths.values())
     external = [resolver.identify(p) for p in sorted(external_paths)]
     # Keep the exact CMake/script producers of the generated inputs this
     # closure actually holds, so the receipt can prove which repository rules
@@ -1878,6 +2452,16 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
     generated_rows = []
     for rel in sorted(generated - external_paths):
         candidate = build / rel.removeprefix("@build/")
+        dependency = generated_dependency(rel, resolver)
+        if dependency and resolver.fetchcontent_base:
+            external_candidate = resolver.fetchcontent_base / rel.removeprefix("@build/_deps/")
+            if external_candidate.is_file():
+                if (candidate.is_file() and candidate.resolve() != external_candidate.resolve()
+                        and candidate.read_bytes() != external_candidate.read_bytes()):
+                    raise SystemExit(
+                        f"generated input {rel} exists in both the configured FetchContent base and "
+                        f"the build tree with different bytes: {external_candidate} and {candidate}")
+                candidate = external_candidate
         row = {"path": rel, "producer_paths": sorted(set(producer_map.get(rel) or []))}
         recipe = generated_digest(rel, candidate, source)
         if recipe:
@@ -1890,7 +2474,6 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             row["sha256"] = sha256(candidate)
         else:
             continue
-        dependency = generated_dependency(rel, resolver)
         if dependency:
             row["producer_dependency"] = dependency
         generated_rows.append(row)
@@ -2179,6 +2762,21 @@ def cmd_manifest(args: argparse.Namespace) -> int:
     targets = unit_manifest_targets(Path(args.unit_manifest), args.unit) if args.unit_manifest else args.target
     ensure_codemodel_reply(args.source_root, args.build_dir)
     result = target_manifest(Path(args.source_root).resolve(), Path(args.build_dir).resolve(), targets)
+    if args.portable:
+        violations = receipt_path_violations(result)
+        violations.extend(f"unresolved external input: {row['path']}" for row in result["external_inputs"]
+                          if row["pin"] == "unresolved")
+        if violations:
+            raise SystemExit("platform closure contains nonportable paths: " + "; ".join(violations))
+        result["source_root"] = result["build_dir"] = None
+        result["source_roots"] = {
+            "": "pulp-source",
+            "@build/": "pulp-build",
+            "@build/_deps/": "fetchcontent-build",
+            "@external/<dependency>/<pin>/": "fetchcontent-source",
+            "@external/skia/<pin>/": "renderer-archive",
+            "@system/<package>/<version>/": "system-package",
+        }
     Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"closure_manifest={args.output} files={len(result['files'])} missing={len(result['missing_targets'])}")
     return 0
@@ -2192,7 +2790,7 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 # record claim a reproducibility it does not have, so an image that is not
 # fully named is refused.
 UNNAMED_IMAGE = {"", "unknown", "none", "null", "n/a"}
-EXPORT_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+EXPORT_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9-]*|android-x86_64")
 
 
 def os_release_image_name(text: str) -> str:
@@ -2235,6 +2833,12 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
     }
     if image_os:
         document["image_os"] = image_os
+    if platform in ANDROID_PLATFORM_ABI:
+        ndk = folded.get("ANDROID_NDK_REVISION", "").strip()
+        api = folded.get("ANDROID_API_LEVEL", "").strip()
+        if ndk != ANDROID_NDK_REVISION or api != ANDROID_API_LEVEL:
+            raise SystemExit("Android export metadata must record the pinned NDK revision and API level")
+        document["android"] = {"ndk_revision": ndk, "api_level": api}
     return document
 
 
@@ -2926,8 +3530,13 @@ def export_source_mapping(filter_repo_dir: Path, pulp_sha: str, mirror_sha: str,
         raise SystemExit(f"git-filter-repo wrote no commit map: {commit_map_src}")
     data = commit_map_src.read_bytes()
     rows = read_commit_map(data)
-    if (pulp_sha, PRUNED_SHA) not in rows:
+    # git-filter-repo writes a 40-zero "deleted" ID even in a SHA-256
+    # repository; accept the native-width zero ID too, should a release emit it.
+    pruned_ids = [zero for zero in dict.fromkeys((PRUNED_SHA, "0" * len(pulp_sha)))
+                  if (pulp_sha, zero) in rows]
+    if not pruned_ids:
         return export_commit_map(commit_map_src, pulp_sha, mirror_sha), None, None
+    pruned_id = pruned_ids[0]
     ref_map_src = filter_repo_dir / "ref-map"
     if not ref_map_src.is_file():
         raise SystemExit(f"git-filter-repo pruned {pulp_sha} and wrote no ref map: {ref_map_src}")
@@ -2956,7 +3565,7 @@ def export_source_mapping(filter_repo_dir: Path, pulp_sha: str, mirror_sha: str,
     return data, ref_map, {
         "sha": source,
         "proof": {
-            "commit_map_rows": [f"{pulp_sha} {PRUNED_SHA}", f"{source} {mirror_sha}"],
+            "commit_map_rows": [f"{pulp_sha} {pruned_id}", f"{source} {mirror_sha}"],
             "ref_map_row": " ".join(ref_row),
             "source_is_ancestor": True,
             "exported_paths_equal": True,
@@ -3060,21 +3669,19 @@ def exportable_closure(manifest: dict, unit_name: str, cpu_only_units: Iterable[
     configure = manifest.get("configure")
     if not isinstance(configure, dict) or not isinstance(configure.get("identity"), dict):
         violations.append("closure does not record its configure")
-    elif any(t.get("name") == "pulp-canvas" for t in manifest.get("targets", [])):
-        identity = configure["identity"]
-        if not (identity.get("gpu") and identity.get("skia")):
-            if unit_name in set(cpu_only_units):
-                normalized["configure"] = {**configure, "label": "cpu-only"}
-            else:
-                violations.append("canvas closure comes from a non-GPU or non-Skia configure; label the unit cpu-only to export it")
+    elif any(t.get("name") == "pulp-canvas" for t in manifest.get("targets", [])) and not gpu_skia_configure(manifest):
+        if unit_name in set(cpu_only_units):
+            normalized["configure"] = {**configure, "label": "cpu-only"}
+        else:
+            violations.append("canvas closure comes from a non-GPU or non-Skia configure; label the unit cpu-only to export it")
     if violations:
         raise SystemExit(f"closure {unit_name} fails provenance: " + "; ".join(violations))
     return normalized
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    if not re.fullmatch(r"[0-9a-f]{40}", args.pulp_sha):
-        raise SystemExit("--pulp-sha must be a full 40-hex commit SHA")
+    if not re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{40})", args.pulp_sha):
+        raise SystemExit("--pulp-sha must be a full 40-or-64-hex commit SHA")
     manifests = [json.loads(Path(path).read_text(encoding="utf-8")) for path in args.manifest]
     closures = [
         exportable_closure(manifest, args.unit_name[index] if index < len(args.unit_name) else Path(args.manifest[index]).stem,
@@ -3268,7 +3875,7 @@ def _include_edge(value: str) -> tuple[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.add_argument("--unit"); p.add_argument("--output", required=True); p.set_defaults(func=cmd_manifest)
+    p = sub.add_parser("manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.add_argument("--unit"); p.add_argument("--output", required=True); p.add_argument("--portable", action="store_true", help="declare path roots and refuse host paths in a platform export"); p.set_defaults(func=cmd_manifest)
     p = sub.add_parser("export-meta"); p.add_argument("--platform", required=True); p.add_argument("--renderer-asset", required=True); p.add_argument("--image-name", default=""); p.add_argument("--output", required=True); p.set_defaults(func=cmd_export_meta)
     p = sub.add_parser("web-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--executable", required=True); p.add_argument("--unit-manifest", required=True); p.add_argument("--output-dir", required=True); p.add_argument("--ownership-build-dir", required=True); p.add_argument("--entry-prefix", action="append"); p.add_argument("--kept-target", action="append"); p.set_defaults(func=cmd_web_manifest)
     p = sub.add_parser("js-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--unit", default="design-import"); p.add_argument("--output", required=True); p.set_defaults(func=cmd_js_manifest)

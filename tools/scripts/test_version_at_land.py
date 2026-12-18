@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import unittest
 import unittest.mock
@@ -751,6 +752,134 @@ class PrRouteTest(unittest.TestCase):
         self.assertFalse(fake.did("pr", "create"))
         # ...and it never arms the existing PR: the steward admits it.
         self.assertFalse(fake.did("pr", "merge"))
+
+    def _land_plugin_patch(self, *, level: str = "patch",
+                           age_seconds: int = 0) -> None:
+        work = self.root / "land-plugin-patch"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(work)],
+                       check=True)
+        self._config(work)
+        target = work / ".claude-plugin/hooks.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# patch\n", encoding="utf-8")
+        _git(work, "add", "--", str(target.relative_to(work)))
+        subject = "feat(plugin): new hook" if level == "minor" else "fix(plugin): patch skill"
+        env = None
+        if age_seconds:
+            when = f"{int(time.time()) - age_seconds} +0000"  # clock-ok: ages a fixture commit relative to the drain clock the test also reads
+            env = dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        _git(work, "commit", "-q", "-m",
+             f"{subject}\n\nVersion-Bump: plugin={level}\n", env=env)
+        _git(work, "push", "-q", "origin", "HEAD:main")
+
+    def test_plugin_only_patch_is_held_without_opening_a_pr(self) -> None:
+        # First drain the fixture's SDK intent so only the plugin patch remains.
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch()
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        report: dict[str, str] = {}
+        status, plan = val.apply_via_pr(self.clone, self._cfg(), report=report)
+        self.assertEqual(status, "held", plan)
+        self.assertEqual(report["hold"], val.PLUGIN_PATCH_HOLD_MESSAGE)
+        self.assertFalse(fake.did("pr", "create"))
+
+    def _fixture_with_held_plugin_patch(self) -> tuple[_FakeGh, int]:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch()
+        landed = int(_git(self.origin, "log", "-1", "--format=%ct", "main"))
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        return fake, landed
+
+    def test_held_plugin_patch_is_released_at_24_hours_not_before(self) -> None:
+        day = 20_000 * 86400
+        landed = day + 6 * 3600 + 1800  # just after a drain: next 06:00 is 23.5 h on
+        self.assertFalse(val.plugin_patch_drain_due(landed, landed + 23 * 3600))
+        self.assertTrue(val.plugin_patch_drain_due(landed, landed + 24 * 3600))
+        fake, real_landed = self._fixture_with_held_plugin_patch()
+        status, _ = val.apply_via_pr(self.clone, self._cfg(),
+                                     now=real_landed + 24 * 3600)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_drain_decision_follows_the_06_utc_boundary(self) -> None:
+        day = 20_000 * 86400
+        drain = day + 6 * 3600
+        # Landed 05:00, now 07:00 the same day: held across 06:00, so due.
+        self.assertTrue(val.plugin_patch_drain_due(day + 5 * 3600, day + 7 * 3600))
+        # Landed 07:00, still 08:00 the same day: nothing to release yet.
+        self.assertFalse(val.plugin_patch_drain_due(day + 7 * 3600, day + 8 * 3600))
+        # Landed 07:00 stays held all day and into 05:59 next day...
+        self.assertFalse(val.plugin_patch_drain_due(day + 7 * 3600, day + 29 * 3600 - 61))
+        # ...and is released by the next day's 06:00 drain (23 h old here).
+        self.assertTrue(val.plugin_patch_drain_due(day + 7 * 3600, drain + 86400))
+        # Not twice in one day: an intent landed after today's drain waits.
+        self.assertFalse(val.plugin_patch_drain_due(drain + 600, drain + 3 * 3600))
+        self.assertFalse(val.plugin_patch_drain_due(drain + 600, drain + 23 * 3600))
+
+    def test_held_plugin_patch_released_by_the_route_after_06_utc(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        # Any clock reading past the next 06:00 UTC releases it, on any event.
+        later = landed - landed % 86400 + 86400 + 6 * 3600 + 60
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), now=later)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_open_bump_pr_is_driven_even_for_a_plugin_only_patch(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        val._gh = _FakeGh(open_prs=1)
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), now=landed)
+        self.assertNotEqual(status, "held")
+
+    def test_unknown_bump_pr_state_is_not_reported_as_held(self) -> None:
+        """A failed open-PR lookup is not a confirmed absence: the hold does
+        not apply, so a standing bump PR is never ignored."""
+        self._fixture_with_held_plugin_patch()
+        val._gh = _FakeGh(open_prs=0, list_rc=1)
+        status, _ = val.apply_via_pr(self.clone, self._cfg())
+        self.assertNotEqual(status, "held")
+
+    def test_due_plugin_release_skips_new_pr_coalescing(self) -> None:
+        """Past the drain cutoff, queued PRs and a recent bump must not hold
+        the plugin patch another window."""
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(age_seconds=25 * 3600)  # past 24 h and the cutoff
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, _ = val.apply_via_pr(
+            self.clone, self._cfg(), coalesce_window=120,
+            queue_reader=lambda repo, branch: 3)
+        self.assertEqual(status, "pr-opened")
+        # The same queue and a recent bump still hold a non-plugin bump.
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_release_now_bypasses_the_plugin_patch_hold(self) -> None:
+        fake, landed = self._fixture_with_held_plugin_patch()
+        status, _ = val.apply_via_pr(self.clone, self._cfg(), release_now=True,
+                                     now=landed)
+        self.assertEqual(status, "pr-opened")
+
+    def test_plugin_minor_is_applied_immediately(self) -> None:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(level="minor")
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        status, plan = val.apply_via_pr(self.clone, self._cfg())
+        self.assertEqual(status, "pr-opened", plan)
+        self.assertTrue(fake.did("pr", "create"))
 
     def test_pr_route_never_reports_a_stale_bump_pr_as_covering(self) -> None:
         """A bump PR cut before this merge does not carry its intent.
@@ -1897,6 +2026,408 @@ class PrRouteCoalesceTest(unittest.TestCase):
         self.assertEqual(status, "pr-opened")
 
 
+class SpacingDecisionTest(unittest.TestCase):
+    """`spacing_decision`: a new bump PR waits until the release spacing has
+    passed since the last verified bump landed. It fails closed: with no
+    verified landing it holds. Only `release_now` or a spacing of 0 opens the
+    bump without one."""
+
+    def decide(self, **overrides):
+        args = dict(minutes_since_last_bump=30, spacing_minutes=360,
+                    release_now=False)
+        args.update(overrides)
+        return val.spacing_decision(**args)
+
+    def test_holds_inside_the_spacing(self) -> None:
+        hold, why = self.decide()
+        self.assertTrue(hold)
+        self.assertIn("360 min", why)
+        self.assertIn("release_now", why)
+
+    def test_one_minute_inside_the_spacing_still_holds(self) -> None:
+        self.assertTrue(self.decide(minutes_since_last_bump=359)[0])
+
+    def test_an_unverified_landing_holds(self) -> None:
+        # 13843-r1-f1: an unread landing is not a first release.
+        hold, why = self.decide(minutes_since_last_bump=None)
+        self.assertTrue(hold)
+        self.assertIn("no verified release-bot bump", why)
+
+    def test_each_opening_condition_opens_the_bump(self) -> None:
+        # Negative controls: change exactly one input of the holding case.
+        for name, overrides in (
+                ("spacing reached", dict(minutes_since_last_bump=360)),
+                ("spacing passed", dict(minutes_since_last_bump=2000)),
+                ("release needs the number", dict(release_now=True)),
+                ("spacing off", dict(spacing_minutes=0)),
+                ("release now without a landing",
+                 dict(minutes_since_last_bump=None, release_now=True)),
+                ("spacing off without a landing",
+                 dict(minutes_since_last_bump=None, spacing_minutes=0))):
+            with self.subTest(name):
+                hold, why = self.decide(**overrides)
+                self.assertFalse(hold, why)
+
+    def test_the_workflow_default_matches_the_script_default(self) -> None:
+        wf = (Path(__file__).resolve().parents[2]
+              / ".github/workflows/version-at-land.yml").read_text(encoding="utf-8")
+        self.assertIn("PULP_RELEASE_MIN_SPACING_MINUTES || "
+                      f"'{val.RELEASE_MIN_SPACING_MINUTES}'", wf)
+
+    def test_the_spacing_caps_releases_at_four_a_day(self) -> None:
+        self.assertGreaterEqual(val.RELEASE_MIN_SPACING_MINUTES, 6 * 60)
+
+
+class SpacingValueTest(unittest.TestCase):
+    """13843-r1-f3: a spacing that is not a whole, non-negative number of
+    minutes is rejected, from the CLI, the environment and the function, and
+    never silently turns spacing off."""
+
+    def test_valid_values_parse(self) -> None:
+        for text, want in (("0", 0), ("360", 360), (" 1440 ", 1440), (90, 90)):
+            with self.subTest(text=text):
+                self.assertEqual(val.parse_spacing_minutes(text), want)
+
+    def test_invalid_values_are_rejected(self) -> None:
+        for text in ("-1", -1, "abc", "", "1.5", "6h", "+5"):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError) as ctx:
+                    val.parse_spacing_minutes(text)
+                self.assertIn(val.SPACING_ENV, str(ctx.exception))
+
+    def _main_rc(self, argv: list[str], env: str | None) -> tuple[int, str, list[str]]:
+        calls: list[str] = []
+        prev = os.environ.get(val.SPACING_ENV)
+        if env is None:
+            os.environ.pop(val.SPACING_ENV, None)
+        else:
+            os.environ[val.SPACING_ENV] = env
+        root_probe, apply_prev = val._repo_root, val.apply_via_pr
+        val._repo_root = lambda: calls.append("repo") or HERE.parents[1]
+
+        def fake_apply(*args, **kwargs):
+            calls.append(f"apply:{kwargs['release_spacing']}")
+            return "noop", []
+
+        val.apply_via_pr = fake_apply
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    rc = val.main(["--push", "--route", "pr", "--config",
+                                   str(HERE / "versioning.json"), *argv])
+                except SystemExit as exc:
+                    rc = exc.code
+        finally:
+            val._repo_root, val.apply_via_pr = root_probe, apply_prev
+            if prev is None:
+                os.environ.pop(val.SPACING_ENV, None)
+            else:
+                os.environ[val.SPACING_ENV] = prev
+        return rc, err.getvalue(), calls
+
+    def test_a_bad_value_exits_2_before_any_work(self) -> None:
+        for argv, env in ((["--release-spacing-minutes", "-1"], None),
+                          ([], "-1"), ([], "abc")):
+            with self.subTest(argv=argv, env=env):
+                rc, err, calls = self._main_rc(argv, env)
+                self.assertEqual(rc, 2, err)
+                self.assertIn(val.SPACING_ENV, err)
+                self.assertEqual(calls, [], "nothing may run on a bad value")
+
+    def test_good_values_reach_the_drain(self) -> None:
+        # Negative control for the rejection above.
+        for argv, env, want in (([], "0", 0), ([], "360", 360), ([], None, 360),
+                                (["--release-spacing-minutes", "45"], "-1", 45)):
+            with self.subTest(argv=argv, env=env):
+                rc, err, calls = self._main_rc(argv, env)
+                self.assertEqual(rc, 0, err)
+                self.assertIn(f"apply:{want}", calls)
+
+    def test_the_function_rejects_a_negative_spacing(self) -> None:
+        with self.assertRaises(ValueError):
+            val.apply_via_pr(Path("/nonexistent"), None, release_spacing=-5)
+
+
+def _ssh_keygen(directory: Path, name: str) -> tuple[Path, str]:
+    key = directory / name
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name,
+                    "-f", str(key)], check=True, capture_output=True)
+    return key, (directory / f"{name}.pub").read_text(encoding="utf-8").strip()
+
+
+class VerifiedBumpLandingTest(unittest.TestCase):
+    """13843-r1-f2: the spacing clock starts only at a bump the release bot
+    made: signed by a key main pins, the bot as author and committer, the bump
+    subject, and a version-file change. Any other marker commit is skipped."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.keys = Path(tempfile.mkdtemp(prefix="pulp-val-keys-"))
+        cls.bot_key, cls.bot_pub = _ssh_keygen(cls.keys, "bot")
+        cls.other_key, _ = _ssh_keygen(cls.keys, "other")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.keys, ignore_errors=True)
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(prefix="pulp-val-verified-"))
+        _git(self.repo, "init", "-q", "-b", "main")
+        _git(self.repo, "config", "user.name", "dev")
+        _git(self.repo, "config", "user.email", "dev@example.com")
+        _git(self.repo, "config", "commit.gpgsign", "false")
+        (self.repo / val.RELEASE_BOT_SIGNING_PIN).parent.mkdir(parents=True)
+        shutil.copy(HERE / "versioning.json",
+                    self.repo / "tools/scripts/versioning.json")
+        (self.repo / val.RELEASE_BOT_SIGNING_PIN).write_text(json.dumps(
+            {"ssh_signing_keys": [{"public_key": self.bot_pub}]}),
+            encoding="utf-8")
+        (self.repo / "CMakeLists.txt").write_text(
+            "project(Pulp VERSION 0.1.0)\n", encoding="utf-8")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "seed")
+        self.cfg = load_config(self.repo / "tools/scripts/versioning.json")
+        self.clock = 1_900_000_000
+        self.n = 0
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.repo, ignore_errors=True)
+
+    def commit(self, *, key: Path | None, bot: bool = True,
+               subject: str = val.BUMP_SUBJECT, bump_version: bool = True) -> int:
+        self.n += 1
+        self.clock += 600
+        if bump_version:
+            (self.repo / "CMakeLists.txt").write_text(
+                f"project(Pulp VERSION 0.{self.n + 1}.0)\n", encoding="utf-8")
+        else:
+            (self.repo / f"note{self.n}.txt").write_text("x", encoding="utf-8")
+        _git(self.repo, "add", "-A")
+        who = ((val.RELEASE_BOT_NAME, val.RELEASE_BOT_EMAIL) if bot
+               else ("someone", "someone@example.com"))
+        env = dict(os.environ, GIT_AUTHOR_NAME=who[0], GIT_AUTHOR_EMAIL=who[1],
+                   GIT_COMMITTER_NAME=who[0], GIT_COMMITTER_EMAIL=who[1],
+                   GIT_AUTHOR_DATE=f"{self.clock} +0000",
+                   GIT_COMMITTER_DATE=f"{self.clock} +0000")
+        sign = (["-c", "gpg.format=ssh", "-c", f"user.signingkey={key}",
+                 "commit", "-S"] if key else ["commit"])
+        subprocess.run(["git", "-C", str(self.repo), *sign, "-q", "-m",
+                        f"{subject}\n\n{val.APPLIED_MARKER}: sdk=0.{self.n}\n"],
+                       check=True, capture_output=True, env=env)
+        return self.clock
+
+    def landing(self) -> int | None:
+        return val.verified_last_bump_landing(self.repo, self.cfg, "HEAD")
+
+    def test_a_signed_release_bot_bump_starts_the_clock(self) -> None:
+        when = self.commit(key=self.bot_key)
+        self.assertEqual(self.landing(), when)
+
+    def test_markers_that_fail_any_check_are_not_trusted(self) -> None:
+        for name, kw in (("unsigned", dict(key=None)),
+                         ("an unpinned key", dict(key=self.other_key)),
+                         ("not the bot", dict(key=self.bot_key, bot=False)),
+                         ("another subject", dict(key=self.bot_key,
+                                                  subject="fix: tweak")),
+                         ("no version change", dict(key=self.bot_key,
+                                                    bump_version=False))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.commit(**kw)
+                self.assertIsNone(self.landing())
+
+    def test_a_newer_forged_marker_is_skipped(self) -> None:
+        verified = self.commit(key=self.bot_key)
+        self.commit(key=None)             # same text, no signature
+        self.commit(key=self.other_key)   # signed, but not by the pinned key
+        self.assertEqual(self.landing(), verified)
+
+    def test_no_pin_means_no_verified_landing(self) -> None:
+        self.commit(key=self.bot_key)
+        _git(self.repo, "rm", "-q", val.RELEASE_BOT_SIGNING_PIN)
+        _git(self.repo, "commit", "-q", "-m", "drop the pin")
+        self.assertIsNone(self.landing())
+
+
+class PrRouteSpacingTest(unittest.TestCase):
+    """`apply_via_pr` with release spacing on. On 2026-12-15/16 the merge queue
+    was usually empty, so the coalescing window never held and a bump PR (and
+    with it a Mac release build) opened after nearly every merge. The spacing
+    holds a new bump PR even on an empty queue, and fails closed on any state
+    it cannot read (13843-r1-f1)."""
+
+    setUp = PrRouteTest.setUp
+    tearDown = PrRouteTest.tearDown
+    _config = staticmethod(PrRouteTest._config)
+    _cfg = PrRouteTest._cfg
+    _origin_has_branch = PrRouteTest._origin_has_branch
+    _land_bump_then_fix = PrRouteCoalesceTest._land_bump_then_fix
+    _land_plugin_patch = PrRouteTest._land_plugin_patch
+
+    # Each fixture clones repositories, and this suite runs close to its
+    # ctest timeout on a loaded host, so the held drains share one fixture: a
+    # held drain pushes nothing, so the next drain sees the same state. The
+    # fixture's bump is unsigned, so the verified landing is injected here;
+    # VerifiedBumpLandingTest covers the verification itself.
+
+    def _drain(self, landed: int | None, *, queue: int | None,
+               minutes_after: int, fake: "_FakeGh | None" = None, **kw):
+        fake = fake or _FakeGh(open_prs=0)
+        val._gh = fake
+        report: dict[str, str] = {}
+        kw.setdefault("release_spacing", 360)
+        kw.setdefault("landing_reader", lambda repo, config, head: landed)
+        clock = (landed if landed is not None else int(time.time()))  # clock-ok: a fixed drain clock for an unknown landing
+        status, plan = val.apply_via_pr(
+            self.clone, self._cfg(), report=report, coalesce_window=120,
+            queue_reader=lambda repo, branch: queue,
+            now=clock + minutes_after * 60, **kw)
+        return status, plan, fake, report
+
+    def test_holds_inside_the_spacing_until_it_passes(self) -> None:
+        landed = self._land_bump_then_fix()
+        # An empty queue no longer opens the bump inside the spacing.
+        status, plan, fake, report = self._drain(landed, queue=0,
+                                                 minutes_after=150)
+        self.assertEqual(status, "spaced")
+        self.assertTrue(plan, "the held bump still has intent to apply")
+        self.assertIn("150 min ago", report["spacing"])
+        self.assertFalse(fake.did("pr", "create"))
+        self.assertFalse(self._origin_has_branch(f"refs/heads/{val.BUMP_BRANCH}"))
+        # An unreadable queue does not release it early either.
+        self.assertEqual(self._drain(landed, queue=None, minutes_after=30)[0],
+                         "spaced")
+        # One minute short still holds; reaching the spacing opens it.
+        self.assertEqual(self._drain(landed, queue=4, minutes_after=359)[0],
+                         "spaced")
+        status, _, fake, _ = self._drain(landed, queue=0, minutes_after=360)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_indeterminate_state_fails_closed(self) -> None:
+        landed = self._land_bump_then_fix()
+        # The verified landing cannot be read: hold, red.
+        status, _, fake, report = self._drain(None, queue=0, minutes_after=30)
+        self.assertEqual(status, "spacing-unverified")
+        self.assertIn("no verified release-bot bump", report["spacing"])
+        self.assertFalse(fake.did("pr", "create"))
+        # The open-PR lookup fails: hold, red.
+        status, _, fake, report = self._drain(
+            landed, queue=0, minutes_after=400, fake=_FakeGh(list_rc=1))
+        self.assertEqual(status, "spacing-unverified")
+        self.assertIn("lookup failed", report["spacing"])
+        self.assertFalse(fake.did("pr", "create"))
+        self.assertFalse(self._origin_has_branch(f"refs/heads/{val.BUMP_BRANCH}"))
+        # Main moves between the fetch and the lookup (a bump landing): hold.
+        fake = _FakeGh(open_prs=0)
+        inner = fake.__call__
+
+        def advancing(repo, *args, check=True):
+            if tuple(args[:2]) == ("pr", "list"):
+                mover = self.root / "mover"
+                if not mover.exists():
+                    subprocess.run(["git", "clone", "-q", str(self.origin),
+                                    str(mover)], check=True)
+                    self._config(mover)
+                _git(mover, "commit", "-q", "--allow-empty", "-m", "landed")
+                _git(mover, "push", "-q", "origin", "HEAD:main")
+            return inner(repo, *args, check=check)
+
+        val._gh = advancing
+        report: dict[str, str] = {}
+        status, _ = val.apply_via_pr(
+            self.clone, self._cfg(), report=report, release_spacing=360,
+            landing_reader=lambda repo, config, head: landed,
+            now=landed + 400 * 60)
+        self.assertEqual(status, "spaced")
+        self.assertIn("main moved", report["spacing"])
+        self.assertFalse(fake.did("pr", "create"))
+        # Control: the same past-spacing drain with a still main opens.
+        status, _, fake, _ = self._drain(landed, queue=0, minutes_after=400)
+        self.assertEqual(status, "pr-opened")
+
+    def test_negative_control_the_old_rule_opens_on_an_empty_queue(self) -> None:
+        # Spacing off reproduces the behavior this change replaces: an empty
+        # queue opened the bump PR at once, inside the coalescing window, even
+        # with no verified landing.
+        self._land_bump_then_fix()
+        status, _, fake, _ = self._drain(None, queue=0, minutes_after=30,
+                                         release_spacing=0)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_release_now_opens_inside_the_spacing(self) -> None:
+        self._land_bump_then_fix()
+        status, _, fake, _ = self._drain(None, queue=0, minutes_after=30,
+                                         release_now=True)
+        self.assertEqual(status, "pr-opened")
+        self.assertTrue(fake.did("pr", "create"))
+
+    def test_a_due_plugin_patch_waits_out_the_spacing(self) -> None:
+        val._gh = _FakeGh(open_prs=0)
+        self.assertEqual(val.apply_via_pr(self.clone, self._cfg())[0], "pr-opened")
+        subprocess.run(["git", "-C", str(self.origin), "update-ref",
+                        "refs/heads/main", val.BUMP_BRANCH], check=True)
+        self._land_plugin_patch(age_seconds=25 * 3600)  # past 24 h and the cutoff
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        now = int(time.time())  # clock-ok: the landing is injected relative to the same clock
+        status, _ = val.apply_via_pr(self.clone, self._cfg(),
+                                     release_spacing=360, now=now,
+                                     landing_reader=lambda r, c, h: now - 60,
+                                     queue_reader=lambda repo, branch: 0)
+        self.assertEqual(status, "spaced")
+        self.assertFalse(fake.did("pr", "create"))
+
+    def _cli(self, spacing: str, landed: int) -> tuple[int, str]:
+        """13843-r1-f5: the CLI path the workflow runs, with the workflow's
+        environment value and the real `apply_via_pr`."""
+        prev = {k: os.environ.get(k) for k in (val.SPACING_ENV,
+                                                "PULP_BUMP_RELEASE_NOW",
+                                                "PULP_BUMP_COALESCE_MINUTES",
+                                                "GITHUB_STEP_SUMMARY")}
+        os.environ[val.SPACING_ENV] = spacing
+        os.environ["PULP_BUMP_COALESCE_MINUTES"] = "0"
+        os.environ.pop("PULP_BUMP_RELEASE_NOW", None)
+        os.environ["GITHUB_STEP_SUMMARY"] = str(self.root / "summary.md")
+        root_probe, reader = val._repo_root, val.verified_last_bump_landing
+        val._repo_root = lambda: self.clone
+        val.verified_last_bump_landing = lambda repo, config, head: landed
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                rc = val.main(["--push", "--route", "pr", "--config",
+                               str(HERE / "versioning.json")])
+        finally:
+            val._repo_root, val.verified_last_bump_landing = root_probe, reader
+            for k, v in prev.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        return rc, out.getvalue()
+
+    def test_the_cli_spaces_with_the_workflow_value(self) -> None:
+        self._land_bump_then_fix()
+        fake = _FakeGh(open_prs=0)
+        val._gh = fake
+        recent = int(time.time()) - 30 * 60  # clock-ok: the CLI reads the wall clock
+        rc, out = self._cli("360", recent)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("holding the bump PR to space releases", out)
+        self.assertFalse(fake.did("pr", "create"))
+        self.assertFalse(self._origin_has_branch(f"refs/heads/{val.BUMP_BRANCH}"))
+        # Control: the workflow value 0 turns spacing off and the same CLI
+        # run opens the bump PR.
+        rc, out = self._cli("0", recent)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(fake.did("pr", "create"))
+        self.assertTrue(self._origin_has_branch(f"refs/heads/{val.BUMP_BRANCH}"))
+
+
 class BumpPrLivenessTest(unittest.TestCase):
     """`_bump_pr_liveness` against realistic GraphQL payloads for the
     merge-queue ejection history."""
@@ -2028,6 +2559,27 @@ class BumpPrLivenessTest(unittest.TestCase):
     def test_hold_on_older_head_leaves_current_head_live(self) -> None:
         self.assertFalse(self._hold_for(
             [f"findings\n\nverdict: HOLD head:{self.OLD}"]))
+
+    def test_sha256_head_rejects_a_forty_char_prefix(self) -> None:
+        full_head = "a" * 64
+        self.assertTrue(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{full_head}"], head=full_head))
+        self.assertFalse(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{full_head[:40]}"], head=full_head))
+        for length in range(41, 64):
+            with self.subTest(length=length):
+                self.assertFalse(self._hold_for(
+                    [f"findings\n\nverdict: HOLD head:{full_head[:length]}"], head=full_head))
+
+    def test_malformed_head_is_unreadable_not_unheld(self) -> None:
+        # 13441-r7-f7: a malformed head cannot be matched by any verdict, so
+        # it must read as unknown (None) rather than as an unheld head.
+        for head in ("g" * 64, "z" * 40, "a" * 63 + "-", "a" * 41, "a" * 39):
+            with self.subTest(head=head):
+                self.assertIsNone(self._hold_for(
+                    [f"findings\n\nverdict: HOLD head:{head}"], head=head))
+        self.assertTrue(self._hold_for(
+            [f"findings\n\nverdict: HOLD head:{'c' * 64}"], head="C" * 64))
 
     def test_later_approval_at_current_head_clears_a_hold(self) -> None:
         self.assertFalse(self._hold_for(
