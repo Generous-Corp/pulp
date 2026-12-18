@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { after } from "node:test";
 
 import { resolveFixtureAsset } from "./fixture-assets.mjs";
+import { selectPulpUiModule } from "../pulp-ui.js";
 
 // This is the existing Node-test entrypoint in web-plugins.yml. Import the
 // shared local-server and permalink-overlay regressions here so they remain
@@ -49,4 +50,14 @@ test("fixture asset resolution rejects traversal and malformed paths", () => {
   ]) {
     assert.equal(resolveFixtureAsset(path, fixtureRoots), null, path);
   }
+});
+
+test("SIMD selection requires opt-in and browser support", (t) => {
+  const scalar = "/scalar/editor.js";
+  const simd = "/simd/editor.js";
+  assert.equal(selectPulpUiModule(scalar), scalar);
+  assert.equal(selectPulpUiModule(scalar, simd), simd);
+  const validate = t.mock.method(WebAssembly, "validate", () => false);
+  assert.equal(selectPulpUiModule(scalar, simd), scalar);
+  assert.equal(validate.mock.callCount(), 1);
 });

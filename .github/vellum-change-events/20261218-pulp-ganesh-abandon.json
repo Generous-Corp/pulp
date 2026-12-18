@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "event_id": "20261218-pulp-ganesh-abandon",
+  "kind": "change",
+  "created_at": "2026-12-18T10:08:40Z",
+  "slices": [
+    "render-skia-dawn"
+  ],
+  "rationale": "Pulp's WebGL Ganesh surface now observes GrDirectContext abandonment, discards context-bound resources, and rebuilds the surface before the next usable frame. The callback is feature-detected for M161 and the M158 path keeps its existing context creation API. This is Pulp-owned browser integration because Vellum's current framework has no Ganesh implementation to backport, and the change preserves the renderer API and authority boundary. The emergency exception records the frozen transferred path until the ownership decision is revisited.",
+  "tests": [
+    "Vellum freeze",
+    "Vellum trusted freeze",
+    "governed non-browser Ganesh recovery test with negative control",
+    "host browser SuperConvolver UI Ganesh recovery fixture"
+  ],
+  "disposition": "emergency-exception",
+  "owner": "@danielraffel",
+  "expiry": "2026-12-31",
+  "follow_up": "https://github.com/Generous-Corp/vellum/issues/496"
+}

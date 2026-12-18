@@ -6239,6 +6239,8 @@ bisectable.
   hostile-state rejection (overflow/CRC/truncation) folded into
   `wam_feature_runner.mjs` — so a regression in the state codec or chain runtime
   fails here rather than only in a browser.
+  The SuperConvolver UI fixture configures `PULP_WEBUI_GANESH_TEST=ON` and runs
+  with `--require-ganesh-test` so CI fails if the test export is missing.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root
   `core/interchange/wasm` and runs the timeline conformance corpus under node
@@ -10948,6 +10950,11 @@ validation, and merge-on-green.
 Use this only when debugging the legacy local CI controller itself. It does
 not provide the same Shipyard state discipline as `shipyard pr`.
 
+The local CI video-proof tool carries its own npm lockfile. Check transitive
+versions with `npm --prefix tools/local-ci ls <package> --all` and use the full
+audit to check its dev dependencies. Run `npm --prefix tools/local-ci run
+smoke-video-proof` on a host where Chromium can launch.
+
 **Module layout (post-2026-05-17 R2-1 split):**
 `tools/local-ci/local_ci.py` is the orchestrator; reusable seams have
 been moved into sibling modules so newer code can import them without
@@ -14473,6 +14480,9 @@ commit that is not on Pulp main.
 
 - The defaults are linux-x64. Another platform passes `platform`,
   `runs_on_json`, `toolchain_command`, `skia_platform` and `renderer_asset`.
+- Set `candidate_m161: true` only for Darwin arm64, Linux x64 or Windows x64.
+  Use the `-candidate-m161` artifact and its `export.json` to verify the
+  candidate closure. The default continues to export the active renderer.
 - Android closure exports use the pinned NDK at API 26 and fetch Skia for
   the selected ABI. If the hosted image defaults to a different NDK, use
   `toolchain_command` to install the pinned revision and write its

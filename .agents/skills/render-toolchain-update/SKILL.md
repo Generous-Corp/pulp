@@ -11,6 +11,20 @@ description: |
 
 # Update the matched render toolchain
 
+## Owner approval
+
+When the owner asks to update to the latest Skia/Dawn milestone, proceed with
+all required steps under the owner's standing approval. This covers Pulp's
+candidate and active pins, the generator-produced Vellum renderer lock,
+skia-builder and v8-builder builds and attested releases, Vellum SDK and GPU
+runtime releases, and Pulp lock updates through `tools/deps/pulp_lock_update.py`.
+
+Never hand-edit `gpu-runtime/renderer-lock.json`, weaken lock, provenance,
+attestation or drift checks, bypass hooks, use skip trailers or use unverified
+digests. Ask the owner for any release-policy action reserved for them, such
+as a waiver PR comment or an observatory ruling on a schema or API event.
+Keep the toolchain update moving while the owner handles those actions.
+
 Pulp's signal FFT backend is a separate dependency surface from the Apple
 render toolchain: Apple uses vDSP, while non-Apple builds may use the pinned
 MIT muFFT source. Keep muFFT's exact commit and source-file allowlist in the
@@ -115,6 +129,19 @@ Several releases can share a milestone prefix, and their order cannot establish 
 
 The collection is a provenance and compatibility convenience, not one combined archive:
 Skia/Dawn, V8, or both may be consumed independently.
+
+## Record a candidate
+
+Use `render_toolchain_candidates["chrome/mNNN"]` in `tools/deps/manifest.json`
+when Vellum needs a new provider recorded before Pulp can switch its active
+pins. Use nested `skia` and `v8` entries with the same `version`,
+`determinism` and `release_assets` fields as the active entries. Record the
+actual attested Skia tag, builder runs, archive SHA-256 values and bundles.
+Keep the built source commits separate from Chromium's DEPS commits.
+
+Run the strict audit and its self-tests against the current Vellum lock.
+Promotion requires a matching Vellum release and Pulp's combined
+provider-identity and ODR check.
 
 ## Realtime FFT backend boundary
 
@@ -701,6 +728,10 @@ mismatches fail at once). A test that copies `fetch_skia_for_release.py` into a
 scratch tree must copy `download_retry.py` beside it.
 
 ## The Vellum release lives in `pulp.lock`
+
+For M161 closure proof before repinning, dispatch `vellum-platform-closure.yml`
+with `candidate_m161: true` after the candidate record and exporter land.
+Keep the active renderer pins in force while verifying the candidate receipt.
 
 `pulp.lock` names the Vellum release Pulp builds against: tag, resolved commit,
 and the sha256 of the SDK and gpu-runtime archives. `PulpVellumLock.cmake` reads

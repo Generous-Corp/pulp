@@ -1022,6 +1022,14 @@ The unpacked slice lives at `$SKIA_WASM_ROOT` (under `$RUNNER_TEMP`), never
 `~/skia-wasm`. A build step that needs it reads that variable, after the
 "Fetch and verify the Skia wasm slice" step has run in the same job.
 
+### Browser raster comparison
+
+The [raster benchmark](../../../examples/web-demos/wasm-build/browser-test/README.md)
+compares matching scalar and SIMD Skia builds on text and blurred panels.
+When serving both Web UI variants, give the loader a scalar module URL and
+a SIMD module URL. The loader validates a SIMD Wasm probe before fetching
+the SIMD assets.
+
 ### A native/WASM semantic oracle must share the production object closure
 
 When an existing native executable already owns the fixture and semantic hash,
@@ -1511,13 +1519,12 @@ definition is in the list too.
 `SkiaSurface::end_frame()` returns `render::FrameOutcome` instead of
 `void`. On the browser backend (`skia_surface_ganesh.cpp`):
 
-- a normal flush reports `presented` — the browser composites the canvas
-  element itself, so a successful `flushAndSubmit()` IS the frame
-  reaching its output;
-- a LOST WebGL context reports `recreate`, not `failed`: the caller must
-  rebuild against the restored context before the frame means anything;
-- `has_presentable_target()` is always `true` here — there is no
-  offscreen-by-design mode on this backend.
+- A successful submission reports `presented`. A failed submission on a
+  live context reports `failed` so the host can retry.
+- Browser context loss and Ganesh abandonment report `recreate`. Recover
+  on the next frame with usable WebGL. M161 records its abandonment reason
+  in the Skia callback and defers teardown until the callback returns.
+- `has_presentable_target()` is always `true`. The browser composites the canvas.
 
 Hosts gate damage retirement on `render::frame_reached_output(outcome)`,
 so a backend that misreports makes the UI either repaint forever
