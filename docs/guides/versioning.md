@@ -285,6 +285,17 @@ a file under the top-level `test/` tree and no production translation unit is ad
 `test/` is production, and a new edge from any non-test file, including a public
 header only tests include in the repo, still needs the trailer.
 
+The same workflow's script-test step runs `test_review_items.py`, which covers
+the **review-items producer** (`review_items.py`, run by `review-items.yml` on
+pull requests into `main`: opened, reopened, a new head, and any edit, a retarget
+included). It lists a
+change to a serialized hotspot, including its deletion or a rename away, as
+`hotspot:<path>`, and a change to the hotspot registry as `ledger:<path>`. The
+producer is inert: nothing reads its list yet, and `hotspot_edit_guard.py` is
+unchanged in effect, so a serialized change still fails unless a
+`Serialized-Hotspot:` commit line names the path. Enforcing review items is
+deferred until the consumer side exists (see the `ci` skill, "Review items").
+
 The workflow runs every registration listed in
 `tools/ci/source_selftests.json` with `tools/ci/source_selftests.py run
 --min-count 130`. Those are Python ctests that read only the checkout; the

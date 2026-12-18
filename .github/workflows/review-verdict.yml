@@ -13,7 +13,11 @@ name: Review verdict
 
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+    # `edited` covers a retarget at the same head: the pinned script refuses a
+    # pull request whose base is not the default branch, and only this event
+    # re-judges it once it is retargeted to main. Every edit runs the job, never
+    # a skipped one, so no skipped `review-verdict` check run lands on the head.
+    types: [opened, reopened, synchronize, ready_for_review, edited]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:

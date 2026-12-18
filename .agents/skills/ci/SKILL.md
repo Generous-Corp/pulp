@@ -935,6 +935,45 @@ three review-verdict workflows, or a manual `workflow_dispatch`, runs
 non-draft PR targeting main, so existing PRs get a current status without a
 push. A refusal is a warning there, not a failed run.
 
+## Review items: the producer is inert until the consumer side exists
+
+`review_items.py` lists the exceptions a guard could leave for the standing
+reviewer, as **review items**. A change to a `serialized` hotspot (an edit, a
+deletion, or a rename away) and a change to its registry are items:
+
+| id | raised when |
+|---|---|
+| `hotspot:<registered path>` | a serialized hotspot (today `docs/status/consumption-profiles.json`) changed or was removed |
+| `ledger:<ledger path>` | the range changed the hotspot registry `hotspot_edit_guard.json` |
+
+**Nothing enforces them yet.** The hotspot guard (pre-push, `gates.sh`,
+`drift-fast`, `Enforce version & skill sync`) behaves as it did before items: a
+serialized change fails unless a `Serialized-Hotspot:` commit line names the
+path, in a pull request and in a merge group alike, whatever
+`.shipyard/config.toml`, the workflows or any pin say. It also writes the item
+list (`--review-items-json`) for the producer. A fragment-mode hotspot edit
+fails everywhere. The header fan-out guard is unchanged.
+
+**The producer** is the `review-items` job of `review-items.yml`. It runs on
+`pull_request_target` for pull requests into `main` (opened, reopened, a new
+head, and every `edited` event, a retarget included; a skipped run would be
+the newest run on the head), only as main's copy of the file, fetches only
+`github.event.pull_request.head.sha` as git objects, and runs `review_items.py
+items --base HEAD` from the default-branch checkout. It prints one
+`review-items` annotation and nothing head-derived. No Pulp workflow reads
+the annotation. `review-verdict.yml` also runs on `edited`, so a pull request
+retargeted into `main` at the same head is re-judged instead of keeping the
+refusal its old base got.
+
+**Before items can be enforced** (tracked in the follow-up issue): the reader
+must verify the producer's workflow revision and match the receipt to the
+analysed head; a receipt must be rejected when the policy it was computed under
+is superseded, and recomputed; the status writers must be serialized per pull
+request; a merge group must be judged by each member's receipt under the
+policy that applies in the queue; and enforcement must be activated by a
+verified, required, functioning gate, not by configuration text. Until then,
+`review_items.py items --base origin/main --head <sha>` prints the list.
+
 ## Dependabot PRs are adopted by the steward, never by bot identity
 
 `[auto_merge] adopt_bot_authors = ["dependabot"]` in `.shipyard/config.toml`

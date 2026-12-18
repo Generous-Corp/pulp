@@ -19,15 +19,22 @@ passes.
 
 Registered hotspots live in `tools/scripts/hotspot_edit_guard.json`.  A
 `serialized` entry is a generated aggregate that has not yet been split into
-fragments; it is refused by default and may only be changed by a coordinated
-single writer that declares itself in a commit on the branch with the line
+fragments. A change to it is a review item, `hotspot:<registered path>`.
+Deleting a serialized aggregate, or renaming it away, is a change to it too;
+only a fragment-mode aggregate may be deleted freely, since that deletion is
+the migration. A coordinated single writer says why it is the writer in a
+commit on the branch with the line
 
   Serialized-Hotspot: <registered path> reason=<why this branch is the writer>
 
-The guard reads that line from the commits in `merge-base(base, head)..head`,
-so CI sees it on the pull request checkout and a reviewer can audit it in the
-pull request's own history. A process environment variable is not an
-override: CI cannot see an author's local environment.
+The item is listed, not enforced: no configuration, workflow, pin or event
+changes what this guard decides. A serialized change fails unless a
+`Serialized-Hotspot:` line names its path, in a pull request and in a merge
+group alike, as it did before review items existed. The items are written only
+for the inert producer (tools/scripts/review_items.py); nothing reads them, and
+enforcing them waits on the prerequisites in Generous-Corp/pulp issue 13784.
+
+`--review-items-json PATH` writes every review item as JSON.
 
   hotspot_edit_guard.py [--base REF] [--head REV]
 
@@ -39,9 +46,9 @@ on a pull request's merge checkout, then origin/main. Without that event
 context (a local run) it falls back to origin/main as the clone last fetched
 it, so on a stale clone it judges the branch against an old main; fetch first.
 
-Exit codes: 0 no registered hotspot edited; 1 a registered hotspot was added
-or modified; 2 the registry or the git range could not be read, or no base
-resolved; 77 no base resolved under --skip-without-base (the ctest
+Exit codes: 0 no registered hotspot edited, or only serialized changes that
+each carry a `Serialized-Hotspot:` line; 1 any other registered hotspot
+change; 2 the registry or the git range could not be read, or no base resolved; 77 no base resolved under --skip-without-base (the ctest
 registration's SKIP_RETURN_CODE: a checkout with no base to diff against, such
 as a scheduled run on main, has no branch edit to judge; a skip, not a pass).
 """
@@ -85,6 +92,12 @@ def load_registry(root: Path, path: Path | None = None) -> list[dict]:
                 raise ValueError(f"{path}: hotspot {spot!r} has no {key}")
         pattern = spot.get("added_line_pattern")
         if pattern is not None:
+            if mode == "serialized":
+                # The pattern branch only judges added lines of changed files, so a
+                # serialized entry with one would let its deletion or rename-away
+                # skip the serialized classifier.
+                raise ValueError(f"{path}: hotspot {spot['path']!r} is serialized and cannot "
+                                 "have an added_line_pattern")
             if not isinstance(pattern, str) or not pattern:
                 raise ValueError(f"{path}: hotspot {spot['path']!r} has an empty added_line_pattern")
             try:
@@ -152,18 +165,30 @@ def added_lines(root: Path, base: str, head: str, path: str) -> list[str]:
     return lines
 
 
-SERIALIZED_OVERRIDE = re.compile(r"^Serialized-Hotspot:[ \t]*(\S+)[ \t]+reason=[ \t]*(\S.*?)[ \t]*$",
-                                 re.MULTILINE)
+SERIALIZED_NOTE = re.compile(r"^Serialized-Hotspot:[ \t]*(\S+)[ \t]+reason=[ \t]*(\S.*?)[ \t]*$",
+                             re.MULTILINE)
 
 
-def serialized_overrides(root: Path, base: str, head: str) -> dict[str, str]:
+def serialized_author_notes(root: Path, base: str, head: str) -> dict[str, str]:
     """{path: reason} declared by `Serialized-Hotspot:` lines in the branch's own commits."""
     mb = _git(root, "merge-base", base, head)
     anchor = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
     res = _git(root, "log", "--format=%B%x00", f"{anchor}..{head}")
     if res.returncode != 0:
         raise RuntimeError(f"git log {anchor}..{head} failed: {res.stderr.strip()}")
-    return {m.group(1): m.group(2) for m in SERIALIZED_OVERRIDE.finditer(res.stdout)}
+    return {m.group(1): m.group(2) for m in SERIALIZED_NOTE.finditer(res.stdout)}
+
+
+def refused_statuses(spot: dict) -> tuple[str, ...]:
+    """The diff statuses that count as a change to a whole-file hotspot.
+
+    A fragment-mode aggregate may be deleted (that is the migration to its
+    fragments), so only adding or changing it is refused. A serialized
+    aggregate has one writer, so deleting it, which is also how `--no-renames`
+    shows a rename away, is a change like any other."""
+    if spot.get("mode", "fragment") == "serialized":
+        return ("A", "M", "T", "D")
+    return ("A", "M", "T")
 
 
 def violations(hotspots: list[dict], changed: dict[str, str],
@@ -176,7 +201,7 @@ def violations(hotspots: list[dict], changed: dict[str, str],
     for spot in hotspots:
         pattern = spot.get("added_line_pattern")
         if pattern is None:
-            if changed.get(spot["path"]) in ("A", "M", "T"):
+            if changed.get(spot["path"]) in refused_statuses(spot):
                 found.append((spot, changed[spot["path"]]))
             continue
         regex = re.compile(pattern)
@@ -187,12 +212,58 @@ def violations(hotspots: list[dict], changed: dict[str, str],
     return found
 
 
+def review_item_id(path: str) -> str:
+    """The stable review item id for a serialized hotspot edit."""
+    return f"hotspot:{path}"
+
+
+def serialized_review_items(bad: list[tuple[dict, str]], notes: dict[str, str]) -> list[dict]:
+    """One review item per serialized hotspot change. A `Serialized-Hotspot:`
+    commit line naming the path is carried as `author_note`, context for the
+    reviewer; it never accepts the item."""
+    items = []
+    for spot, status in bad:
+        if spot.get("mode", "fragment") != "serialized":
+            continue
+        items.append({
+            "id": review_item_id(spot["path"]),
+            "kind": "serialized-hotspot",
+            "path": spot["path"],
+            "change": "deleted" if status == "D" else "changed",
+            "writer": spot["writer"],
+            "author_note": notes.get(spot["path"]),
+        })
+    return items
+
+
+def review_items_for_range(root: Path, base: str, head: str,
+                           registry: Path | None = None) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """(review items, fragment-mode refusals) for `merge-base(base, head)..head`.
+
+    Raises ValueError for an unusable registry and RuntimeError for git."""
+    hotspots = load_registry(root, registry)
+    changed = changes(root, base, head)
+    bad = violations(hotspots, changed, lambda path: added_lines(root, base, head, path))
+    serialized = [entry for entry in bad if entry[0].get("mode", "fragment") == "serialized"]
+    notes = serialized_author_notes(root, base, head) if serialized else {}
+    refusals = [entry for entry in bad if entry[0].get("mode", "fragment") != "serialized"]
+    return serialized_review_items(serialized, notes), refusals
+
+
+def write_review_items(path: str | None, items: list[dict]) -> None:
+    if path:
+        Path(path).write_text(json.dumps({"schema": "pulp-review-items/v1", "items": items},
+                                         indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     ap.add_argument("--base", default=None)
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--registry", default=None, help=f"default {REGISTRY}")
+    ap.add_argument("--review-items-json", default=None,
+                    help="write every review item (accepted or not) to this JSON file")
     ap.add_argument("--skip-without-base", action="store_true",
                     help="exit 77 (skipped) instead of 2 when no base resolves")
     a = ap.parse_args(argv[1:])
@@ -223,27 +294,33 @@ def main(argv: list[str]) -> int:
         print(f"hotspot-edit-guard: ERROR: {exc}", file=sys.stderr)
         return 2
     if not bad:
+        write_review_items(a.review_items_json, [])
         print(f"hotspot-edit-guard: OK, no registered hotspot edited ({len(hotspots)} registered; "
               f"{len(changed)} path(s) changed since {base})")
         return 0
+    serialized = [entry for entry in bad if entry[0].get("mode", "fragment") == "serialized"]
+    try:
+        notes = serialized_author_notes(root, base, a.head) if serialized else {}
+    except RuntimeError as exc:
+        print(f"hotspot-edit-guard: ERROR: {exc}", file=sys.stderr)
+        return 2
+    write_review_items(a.review_items_json, serialized_review_items(serialized, notes))
     print(f"hotspot-edit-guard: {len(bad)} registered hotspot aggregate(s) edited directly "
           f"(against {base}):")
     refused = False
-    overrides: dict[str, str] | None = None
+    # No configuration, trailer-free path or event can make a serialized change
+    # pass here beyond main's own rule: the author's `Serialized-Hotspot:` line.
+    # Review items are listed for the producer (review_items.py) only; enforcing
+    # them is deferred until the consumer side exists (see the tracking issue).
     for spot, status in bad:
         if spot.get("mode", "fragment") == "serialized":
-            if overrides is None:
-                try:
-                    overrides = serialized_overrides(root, base, a.head)
-                except RuntimeError as exc:
-                    print(f"hotspot-edit-guard: ERROR: {exc}", file=sys.stderr)
-                    return 2
-            if spot["path"] in overrides:
+            if spot["path"] in notes:
                 print(f"  file={spot['path']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
                       f"override=Serialized-Hotspot commit line on this branch; "
-                      f"reason={overrides[spot['path']]}; accepted")
+                      f"reason={notes[spot['path']]}; accepted")
                 continue
             print(f"  file={spot['path']}; cause_class=SERIALIZED_HOTSPOT_EDIT; "
+                  f"change={'deleted' if status == 'D' else 'changed'}; "
                   f"fix=coordinate the single writer ({spot['writer']}) and add the line "
                   f"`Serialized-Hotspot: {spot['path']} reason=<why this branch is the writer>` "
                   "to a commit on this branch; safe_to_auto_apply=no")
