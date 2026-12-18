@@ -309,7 +309,7 @@ class DocumentOpenColdLaunch(unittest.TestCase):
             app = pathlib.Path(root) / "Rack.app"
             exe = app / "Contents" / "MacOS" / "Rack"
             exe.parent.mkdir(parents=True)
-            exe.write_text("#!/bin/sh\n")
+            exe.write_text("#!/bin/sh\n", encoding="utf-8")
             with mock.patch.object(rack_open, "rack_running",
                                    return_value=False), \
                     mock.patch.object(rack_open.subprocess, "Popen") as popen, \
@@ -324,7 +324,7 @@ class DocumentOpenColdLaunch(unittest.TestCase):
             app = pathlib.Path(root) / "Rack.app"
             exe = app / "Contents" / "MacOS" / "Rack"
             exe.parent.mkdir(parents=True)
-            exe.write_text("#!/bin/sh\n")
+            exe.write_text("#!/bin/sh\n", encoding="utf-8")
             with mock.patch.object(rack_open, "rack_running",
                                    return_value=True), \
                     mock.patch.object(rack_open.subprocess, "Popen") as popen, \

@@ -350,7 +350,7 @@ def test_scratch_isolates_unpacked_plugins_to_the_patch() -> int:
         os.makedirs(plugins)
         os.makedirs(probe)
         with open(os.path.join(plugins, "Fresh-1.0.0-mac-arm64.vcvplugin"),
-                  "w") as f:
+                  "w", encoding="utf-8") as f:
             f.write("fixture\n")
         os.makedirs(os.path.join(plugins, "Needed"))
         os.makedirs(os.path.join(plugins, "BrokenUnrelated"))
@@ -386,7 +386,7 @@ def test_scratch_isolates_unpacked_plugins_to_the_patch() -> int:
                              '{"plugin": "Core"}, {"model": "x"}]}',
                              "not json"):
                     path = os.path.join(root, "p.vcv")
-                    with open(path, "w") as f:
+                    with open(path, "w", encoding="utf-8") as f:
                         f.write(body)
                     try:
                         F.launch_once("/fake/Rack", path, probe, 1)
