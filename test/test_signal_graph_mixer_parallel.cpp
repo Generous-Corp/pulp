@@ -64,7 +64,6 @@ struct Mixer {
                     kLevelWidths[level]);
         }
     }
-
 };
 
 constexpr int kBatches = 9;
@@ -86,8 +85,7 @@ void report_delta(const char* label, const BatchTimes& baseline, const BatchTime
         sample = std::abs(sample - delta);
     const double tick_ns = std::chrono::duration<double, std::nano>(Clock::duration(1)).count();
     const double floor = std::max(2.0 * tick_ns / kBlocksPerBatch, 3.0 * median(differences));
-    std::cout << ' ' << label << "_delta_ns=" << delta
-              << ' ' << label << "_floor_ns=" << floor
+    std::cout << ' ' << label << "_delta_ns=" << delta << ' ' << label << "_floor_ns=" << floor
               << ' ' << label << "_resolved=" << (std::abs(delta) > floor);
 }
 
@@ -104,8 +102,8 @@ TEST_CASE("Mixer routing is bit-identical across executor worker counts and bloc
         const auto blocks = static_cast<std::uint64_t>((kSamples + frames - 1) / frames);
         for (const auto participants : kParticipants) {
             CAPTURE(frames, participants);
-            RoutedHarness serial(kSampleRate, frames, {test_signal(frames, 0.67f),
-                                                       test_signal(frames, -0.39f)}, 2);
+            RoutedHarness serial(kSampleRate, frames,
+                                 {test_signal(frames, 0.67f), test_signal(frames, -0.39f)}, 2);
             RoutedHarness parallel(kSampleRate, frames, serial.ins, 2);
             GraphRuntimeExecutor serial_executor, parallel_executor;
             WorkerAdmissions admissions;
@@ -126,8 +124,10 @@ TEST_CASE("Mixer routing is bit-identical across executor worker counts and bloc
                     std::copy_n(serial.ins[channel].data(), frames, parallel.ins[channel].data());
 
                 REQUIRE(serial.run(serial_executor, mixer.serial.snapshot, mixer.serial.pool).ok());
-                REQUIRE(parallel_executor.process_parallel(parallel.block, mixer.parallel,
-                            mixer.levels, mixer.parallel_pool, workers).ok());
+                REQUIRE(parallel_executor
+                            .process_parallel(parallel.block, mixer.parallel, mixer.levels,
+                                              mixer.parallel_pool, workers)
+                            .ok());
                 if (offset == 0)
                     REQUIRE(std::abs(serial.outs[0][0]) > 0.01f);
                 const int count = std::min(frames, kSamples - offset);
@@ -188,16 +188,18 @@ TEST_CASE("Mixer routing measures level dispatch costs and executor speedup",
             workers.set_audio_workgroup_from_render_context(nullptr);
             REQUIRE(workers.start(participants));
             REQUIRE(workers.prepare_audio_workgroup_for_render());
-            const std::array<std::uint64_t, kModeCount> thresholds{0, track_work + 1, bus_work + 1, 0};
+            const std::array<std::uint64_t, kModeCount> thresholds{0, track_work + 1, bus_work + 1,
+                                                                   0};
             std::array<BatchTimes, kModeCount> timings{};
 
             const auto render = [&](unsigned mode, int blocks) {
                 bool ok = true;
                 for (int i = 0; i < blocks; ++i) {
-                    const auto result = mode == kRouted
-                        ? io.run(executor, mixer.serial.snapshot, mixer.serial.pool)
-                        : executor.process_parallel(io.block, mixer.parallel,
-                                                    mixer.levels, mixer.parallel_pool, workers);
+                    const auto result =
+                        mode == kRouted
+                            ? io.run(executor, mixer.serial.snapshot, mixer.serial.pool)
+                            : executor.process_parallel(io.block, mixer.parallel, mixer.levels,
+                                                        mixer.parallel_pool, workers);
                     ok &= result.ok();
                 }
                 return ok;
@@ -215,7 +217,10 @@ TEST_CASE("Mixer routing measures level dispatch costs and executor speedup",
                     const auto elapsed = Clock::now() - start;
                     REQUIRE(ok);
                     REQUIRE(executor.stats().parallel_levels_dispatched - before ==
-                            (mode == kAll ? 2u : mode == kTracksOnly ? 1u : 0u) * kBlocksPerBatch);
+                            (mode == kAll          ? 2u
+                             : mode == kTracksOnly ? 1u
+                                                   : 0u) *
+                                kBlocksPerBatch);
                     timings[mode][batch] =
                         std::chrono::duration<double, std::nano>(elapsed).count() / kBlocksPerBatch;
                 }
