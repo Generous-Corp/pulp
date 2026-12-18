@@ -29,7 +29,7 @@
 //  │ factoryPresets                           │ NSArray   │ main         │ YES (build)  │
 //  │ currentPreset                            │ AUAudio…  │ main         │ NO (ivar)    │
 //  │ setCurrentPreset:                        │ void      │ main         │ YES (load)   │
-//  │ canProcessInPlace                        │ BOOL=YES  │ main + audio │ NO (const)   │
+//  │ canProcessInPlace                        │ BOOL=NO   │ main + audio │ NO (const)   │
 //  │ parameterTree                            │ AUParam…  │ main         │ YES (first call) │
 //  │ shouldBypassEffect                       │ BOOL      │ main + audio │ NO (atomic)  │
 //  │ setShouldBypassEffect:                   │ void      │ main + audio │ NO (RT-safe) │
@@ -61,6 +61,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -106,6 +107,34 @@ namespace pulp::format::au {
 // value (8) across every adapter; change it once at the boundary.
 static constexpr int kMaxChannels =
     static_cast<int>(boundary::kBoundaryMaxChannels);
+
+struct AuV3ChannelPair {
+    int inputs = 0;
+    int outputs = 0;
+};
+
+static std::vector<AuV3ChannelPair> au_v3_channel_pairs(
+    const PluginDescriptor& desc) {
+    std::vector<AuV3ChannelPair> pairs;
+    if (!desc.supported_bus_layouts.empty()) {
+        pairs.reserve(desc.supported_bus_layouts.size());
+        for (const auto& layout : desc.supported_bus_layouts) {
+            pairs.push_back({layout.inputs.empty() ? 0 : layout.inputs.front(),
+                             layout.outputs.empty() ? 0 : layout.outputs.front()});
+        }
+        return pairs;
+    }
+    pairs.push_back({desc.default_input_channels(), desc.default_output_channels()});
+    return pairs;
+}
+
+static bool au_v3_channel_pair_supported(const PluginDescriptor& desc,
+                                         int inputs, int outputs) {
+    const auto pairs = au_v3_channel_pairs(desc);
+    return std::any_of(pairs.begin(), pairs.end(), [&](const auto& pair) {
+        return pair.inputs == inputs && pair.outputs == outputs;
+    });
+}
 
 // The bypass parameter has to be tracked on two surfaces: AUAudioUnit's
 // `shouldBypassEffect` AUValue and the plugin-provided `Bypass` parameter
@@ -750,7 +779,11 @@ struct ScopedAuV3HostWriting {
 
     const int proposed = static_cast<int>(channels);
     const auto supported = [&](pulp::format::Processor::BusesLayout layout) {
-        return _bridge.processor->is_bus_layout_supported(layout);
+        if (!_bridge.processor->is_bus_layout_supported(layout))
+            return false;
+        const int inputs = layout.inputs.empty() ? 0 : layout.inputs.front();
+        const int outputs = layout.outputs.empty() ? 0 : layout.outputs.front();
+        return au_v3_channel_pair_supported(desc, inputs, outputs);
     };
 
     // The bus alone moves.
@@ -780,13 +813,10 @@ struct ScopedAuV3HostWriting {
 - (NSArray<NSNumber *> *)channelCapabilities {
     if (!_bridge.processor) return nil;
     const auto desc = _bridge.processor->descriptor();
-    if (desc.supported_bus_layouts.empty()) return nil;
     NSMutableArray<NSNumber *> *result = [NSMutableArray array];
-    for (const auto& layout : desc.supported_bus_layouts) {
-        const int inputs = layout.inputs.empty() ? 0 : layout.inputs.front();
-        const int outputs = layout.outputs.empty() ? 0 : layout.outputs.front();
-        [result addObject:@(inputs)];
-        [result addObject:@(outputs)];
+    for (const auto& pair : au_v3_channel_pairs(desc)) {
+        [result addObject:@(pair.inputs)];
+        [result addObject:@(pair.outputs)];
     }
     return result;
 }
@@ -819,7 +849,7 @@ struct ScopedAuV3HostWriting {
 - (BOOL)supportsUserPresets {
     return YES;
 }
-- (BOOL)canProcessInPlace { return YES; }
+- (BOOL)canProcessInPlace { return NO; }
 
 // MPE capability advertisement. Logic (and any MPE-aware host) reads this to
 // decide whether to route an MPE zone's per-member-channel stream at all, so a
@@ -1205,6 +1235,17 @@ struct ScopedAuV3HostWriting {
             auto& aux = _bridge.aux_outputs[static_cast<std::size_t>(i)];
             aux.channels = clamp_channels(_outputBusArray[static_cast<NSUInteger>(aux.au_bus)]);
         }
+    }
+    const auto settled_desc = _bridge.processor->descriptor();
+    if (!au_v3_channel_pair_supported(settled_desc, _bridge.input_channels,
+                                      _bridge.output_channels)) {
+        if (outError) {
+            *outError = [NSError errorWithDomain:@"com.pulp.auv3" code:-3
+                userInfo:@{NSLocalizedDescriptionKey:
+                    @"The settled input/output channel pair is not advertised"}];
+        }
+        [super deallocateRenderResources];
+        return NO;
     }
     _bridge.multi_cache_valid = false;
     const auto storage_samples =
