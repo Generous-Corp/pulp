@@ -22,6 +22,41 @@ SCRIPT = ROOT / "tools" / "scripts" / "build_combined_installer.sh"
 
 
 class BundleManifestTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS package tools")
+    def test_productbuild_references_with_spaces(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            name = "Forge Modular.au.pkg"
+            receipt = "com.example.forge.fixture"
+            bundle = "Fixture.app"
+            executable = root / "payload" / "Applications" / bundle / "Contents" / "MacOS" / "Fixture"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"fixture")
+            distribution = root / "distribution.xml"
+            distribution.write_text(
+                '<installer-gui-script minSpecVersion="2"><title>Fixture</title>'
+                '<choices-outline><line choice="app"/></choices-outline>'
+                f'<choice id="app"><pkg-ref id="{receipt}"/></choice>'
+                f'<pkg-ref id="{receipt}" version="1">{name}</pkg-ref>'
+                '</installer-gui-script>', encoding="utf-8")
+            archive = root / "product.pkg"
+            expanded = root / "expanded"
+            for argv in (
+                ("pkgbuild", "--root", root / "payload", "--identifier", receipt,
+                 "--version", "1", "--install-location", "/", root / name),
+                ("productbuild", "--distribution", distribution, "--package-path", root, archive),
+                ("pkgutil", "--expand-full", archive, expanded),
+            ):
+                subprocess.run(argv, check=True, capture_output=True, encoding="utf-8")
+            args = (expanded, name, receipt, "app", "/Applications", bundle, "Fixture")
+            payload.verify_component(*args)
+            xml = expanded / "Distribution"
+            xml.write_text(xml.read_text(encoding="utf-8").replace("</installer-gui-script>",
+                f'<pkg-ref id="{receipt}">#other.pkg</pkg-ref></installer-gui-script>'),
+                encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "choice/reference mismatch"):
+                payload.verify_component(*args)
+
     def test_read_and_enumeration_errors_never_emit_a_digest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)

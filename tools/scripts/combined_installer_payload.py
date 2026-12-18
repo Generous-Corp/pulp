@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 
@@ -76,11 +77,14 @@ def verify_component(expanded: Path, package: str, identifier: str, choice: str,
     if info.tag != "pkg-info" or info.get("identifier") != identifier or info.get("install-location") != "/":
         raise ValueError(f"packaged component identity/install-location mismatch: {package}")
     distribution = ET.parse(expanded / "Distribution").getroot()
-    refs = [ref for ref in distribution.findall("pkg-ref") if ref.get("id") == identifier]
+    # productbuild appends a metadata-only pkg-ref for the same receipt.
+    # Count archive locations separately, including any competing locations.
+    refs = [(ref.text or "").strip() for ref in distribution.findall("pkg-ref")
+            if ref.get("id") == identifier and (ref.text or "").strip()]
     choices = [node for node in distribution.findall("choice") if node.get("id") == choice]
     outline_entries = [node for node in distribution.findall("./choices-outline//line")
                        if node.get("choice") == choice]
-    if (len(refs) != 1 or (refs[0].text or "").strip() not in (package, "#" + package)
+    if (len(refs) != 1 or refs[0] not in (package, "#" + package, "#" + quote(package, safe=""))
             or len(choices) != 1
             or len(outline_entries) != 1
             or [ref.get("id") for ref in choices[0].findall("pkg-ref")] != [identifier]):
