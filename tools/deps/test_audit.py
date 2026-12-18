@@ -547,7 +547,7 @@ class StrictAuditTests(unittest.TestCase):
     DEPENDENCIES.md, NOTICE.md, or docs/reference/licensing.md."""
 
     def test_render_candidate_preserves_active_lock_agreement(self) -> None:
-        document = json.loads(audit.MANIFEST.read_text())
+        document = json.loads(audit.MANIFEST.read_text(encoding="utf-8"))
         self.assertIn("chrome/m161", document.get("render_toolchain_candidates", {}))
         candidate = document["render_toolchain_candidates"]["chrome/m161"]
         active = audit.load_manifest()
