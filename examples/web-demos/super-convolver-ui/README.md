@@ -31,7 +31,7 @@ emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
     -DCMAKE_BUILD_TYPE=Release \
     -DSKIA_DIR=<wasm Skia slice root> \
     -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>
-cmake --build build-webui
+tools/ci/governed-build.sh cmake --build build-webui
 ```
 
 `SKIA_DIR` is the directory containing `build/wasm-gpu/lib/Release/libskia.a`
@@ -120,6 +120,11 @@ node browser-test/validate.mjs --build ../build-webui --artifact /tmp/pulp-ui.pn
 ```
 
 `--browser <path>` or `CHROME_PATH` selects the binary; `--headed` watches it run.
+
+Configure with `-DPULP_WEBUI_GANESH_TEST=ON` and pass `--require-ganesh-test`
+to the fixture to exercise Ganesh abandonment while WebGL remains live. The
+fixture checks that capture and presentation fail after abandonment and that the
+next frame rebuilds Ganesh and produces fresh pixels.
 
 It mounts the module against a mock `HostAdapter` (no audio, no DSP wasm) in
 headless Chrome and asserts:
