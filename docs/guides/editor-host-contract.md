@@ -214,9 +214,11 @@ attachment. The caller can read the reason through `Editor::attach_error()`.
 For a root-owned `vellum::view::ScriptedUiSession`, construct the session with
 `env.params` and register the existing JSON dispatcher with
 `session.attach_native_message_handler(name, env.native_message_handler(dispatch))`.
-Link `Vellum::MirrorView_script` for this SDK API. Register before the first
-script load to serve messages during evaluation. Registrations stop dispatching
-when the editor closes. Detach them with
+Link `Vellum::MirrorView_script` for this SDK API. Send messages that can change
+host state from the live script, such as from a widget event handler. If script
+evaluation needs to query native state during a reload, pass a read-only query
+as the third argument and wrap it with `env.native_message_handler` as well.
+Registrations stop dispatching when the editor closes. Detach them with
 `session.detach_native_message_handler(name)` before destroying their captures,
 and register fresh handlers when reopening the same root.
 
