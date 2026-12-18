@@ -175,6 +175,71 @@ TEST_CASE("a headless standalone asks its contract editors to render offscreen",
     REQUIRE(contract_log().presentable_editors == 0);
 }
 
+@interface PulpTestEditorInputView : NSView {
+  @public
+    int presses;
+    int releases;
+}
+@end
+
+@implementation PulpTestEditorInputView
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)keyDown:(NSEvent*)event {
+    if ([event.characters isEqualToString:@"a"])
+        ++presses;
+}
+- (void)keyUp:(NSEvent*)event {
+    if ([event.characters isEqualToString:@"a"])
+        ++releases;
+}
+@end
+
+TEST_CASE("a standalone contract window preserves the editor's initial keyboard focus",
+          "[standalone][editor-host][standalone-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    const auto png = temp_png("pulp-standalone-contract-focus");
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.headless = true;
+    options.screenshot_path = png;
+    options.key_frame_delay = 1;
+    options.key_steps = {{pulp::format::detail::SequenceKey::a, 0, "a"}};
+    PulpTestEditorInputView* editor_input = nil;
+    int presses = 0;
+    int releases = 0;
+    bool editor_took_focus = false;
+    bool host_preserved_focus = false;
+    contract_config().on_attach = [&](pulp::format::EditorRole) {
+        auto* parent = static_cast<NSView*>(contract_log().parent_handle);
+        editor_input =
+            [[[PulpTestEditorInputView alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)] autorelease];
+        [parent addSubview:editor_input];
+        editor_took_focus = [parent.window makeFirstResponder:editor_input];
+    };
+    options.on_window_ready = [&](void* native) {
+        auto* window = static_cast<NSWindow*>(native);
+        host_preserved_focus = window.firstResponder == editor_input;
+    };
+    options.on_headless_dump = [&] {
+        presses = editor_input->presses;
+        releases = editor_input->releases;
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    std::filesystem::remove(png);
+    reset_contract_recording();
+    REQUIRE(ran);
+    REQUIRE(editor_took_focus);
+    REQUIRE(host_preserved_focus);
+    REQUIRE(presses == 1);
+    REQUIRE(releases == 1);
+}
+
 TEST_CASE("a standalone contract editor follows the window's size and scale",
           "[standalone][editor-host][standalone-contract]") {
     EditorEnvironment env;
@@ -623,6 +688,106 @@ TEST_CASE("open_settings_window uses the registered opener and reports its resul
     answer = true;
     REQUIRE(app.open_settings_window());
     REQUIRE(calls == 2);
+}
+
+namespace pulp::format::detail {
+void restore_standalone_settings_focus(NSApplication* application, NSInteger window_number);
+}
+
+@interface PulpSettingsFocusTestWindow : NSObject
+@property(nonatomic, getter=isVisible) BOOL visible;
+@property(nonatomic) NSInteger receivedFocus;
+@end
+
+@implementation PulpSettingsFocusTestWindow
+- (void)makeKeyWindow {
+    ++self.receivedFocus;
+}
+@end
+
+@interface PulpSettingsFocusTestApplication : NSObject
+@property(nonatomic, getter=isActive) BOOL active;
+@property(nonatomic, assign) id keyWindow;
+@property(nonatomic, assign) PulpSettingsFocusTestWindow* previousWindow;
+@end
+
+@implementation PulpSettingsFocusTestApplication
+- (id)windowWithWindowNumber:(NSInteger)windowNumber {
+    return windowNumber == 42 ? self.previousWindow : nil;
+}
+@end
+
+TEST_CASE("closing native Audio/MIDI settings restores focus when the app has no key window",
+          "[standalone][settings]") {
+    using pulp::format::detail::restore_standalone_settings_focus;
+    @autoreleasepool {
+        auto* application = [[[PulpSettingsFocusTestApplication alloc] init] autorelease];
+        auto* editor = [[[PulpSettingsFocusTestWindow alloc] init] autorelease];
+        application.previousWindow = editor;
+        editor.visible = YES;
+        SECTION("the visible editor regains focus") {
+            application.active = YES;
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            CHECK(editor.receivedFocus == 1);
+        }
+        SECTION("another key window keeps focus") {
+            application.active = YES;
+            application.keyWindow = editor;
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            CHECK(editor.receivedFocus == 0);
+        }
+        SECTION("an inactive app leaves the desktop focus alone") {
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            CHECK(editor.receivedFocus == 0);
+        }
+        SECTION("a hidden or closed editor does not take focus") {
+            application.active = YES;
+            editor.visible = NO;
+            restore_standalone_settings_focus((NSApplication*)application, 42);
+            restore_standalone_settings_focus((NSApplication*)application, 43);
+            CHECK(editor.receivedFocus == 0);
+        }
+    }
+}
+
+TEST_CASE("native Audio/MIDI settings align values and inset the footer",
+          "[standalone][settings]") {
+    [NSApplication sharedApplication];
+    pulp::format::StandaloneApp app(create_contract_processor);
+    REQUIRE(app.open_settings_window());
+
+    NSWindow* settings = nil;
+    for (NSWindow* window in NSApp.windows) {
+        if ([window.title isEqualToString:@"Audio/MIDI Settings"]) {
+            settings = window;
+            break;
+        }
+    }
+    REQUIRE(settings != nil);
+    NSView* content = settings.contentView;
+    [content layoutSubtreeIfNeeded];
+    NSStackView* column = (NSStackView*)(
+        [content isKindOfClass:NSStackView.class] ? content : content.subviews.firstObject);
+    REQUIRE([column isKindOfClass:NSStackView.class]);
+    NSArray<NSView*>* rows = column.arrangedSubviews;
+    REQUIRE(rows.count == 7);
+    NSStackView* output = (NSStackView*)rows[0];
+    NSStackView* latency = (NSStackView*)rows[5];
+    NSStackView* buttons = (NSStackView*)rows[6];
+    auto bounds_in_content = [content](NSView* view) {
+        return [content convertRect:view.bounds fromView:view];
+    };
+
+    const NSRect selector = bounds_in_content(output.arrangedSubviews.lastObject);
+    const NSRect readout = bounds_in_content(latency.arrangedSubviews.lastObject);
+    const NSRect apply = bounds_in_content(buttons.arrangedSubviews.lastObject);
+    INFO("right edges: window=" << NSMaxX(content.bounds) << " output=" << NSMaxX(selector)
+                                << " footer=" << NSMaxX(bounds_in_content(buttons))
+                                << " apply=" << NSMaxX(apply));
+    // AppKit may include a couple of bezel points in the pop-up frame.
+    CHECK(std::abs(NSMinX(readout) - NSMinX(selector)) <= 3.0);
+    CHECK(std::abs(NSMaxX(apply) - NSMaxX(selector)) < 1.0);
+    CHECK(NSMaxX(content.bounds) - NSMaxX(apply) >= 19.0);
 }
 
 namespace {

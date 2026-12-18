@@ -18,11 +18,24 @@
 #include <string>
 #include <vector>
 
+namespace pulp::format::detail {
+
+void restore_standalone_settings_focus(NSApplication* application, NSInteger window_number) {
+    if (!application.isActive || application.keyWindow != nil || window_number <= 0)
+        return;
+    NSWindow* previous_window = [application windowWithWindowNumber:window_number];
+    if (previous_window.isVisible)
+        [previous_window makeKeyWindow];
+}
+
+} // namespace pulp::format::detail
+
 @interface PulpSettingsWindowController : NSObject <NSWindowDelegate> {
   @public
     pulp::format::StandaloneApp* app;
     pulp::format::StandaloneSettingsModel* model;
     NSWindow* window;
+    NSInteger returnWindowNumber;
     NSPopUpButton* outputPopup;
     NSPopUpButton* inputPopup;
     NSPopUpButton* ratePopup;
@@ -39,6 +52,8 @@
 
 namespace {
 PulpSettingsWindowController* g_controller = nil;
+constexpr CGFloat kControlWidth = 280;
+constexpr CGFloat kContentInset = 20;
 
 NSTextField* make_label(NSString* text, CGFloat width) {
     NSTextField* label = [NSTextField labelWithString:text];
@@ -87,7 +102,7 @@ int selected_model_index(NSPopUpButton* popup) {
                                                        pullsDown:NO] autorelease];
     popup.target = self;
     popup.action = action;
-    [popup.widthAnchor constraintEqualToConstant:280].active = YES;
+    [popup.widthAnchor constraintEqualToConstant:kControlWidth].active = YES;
     return popup;
 }
 
@@ -102,6 +117,7 @@ int selected_model_index(NSPopUpButton* popup) {
         bufferPopup = [self popupWithAction:@selector(bufferChanged:)];
         midiPopup = [self popupWithAction:@selector(midiChanged:)];
         latencyLabel = [NSTextField labelWithString:@""];
+        [latencyLabel.widthAnchor constraintEqualToConstant:kControlWidth].active = YES;
         statusLabel = [NSTextField labelWithString:@""];
         statusLabel.textColor = NSColor.secondaryLabelColor;
 
@@ -117,6 +133,7 @@ int selected_model_index(NSPopUpButton* popup) {
         NSStackView* buttons = [NSStackView stackViewWithViews:@[ statusLabel, close, apply ]];
         buttons.orientation = NSUserInterfaceLayoutOrientationHorizontal;
         buttons.spacing = 10;
+        [apply.trailingAnchor constraintEqualToAnchor:buttons.trailingAnchor].active = YES;
 
         NSStackView* column = [NSStackView stackViewWithViews:@[
             [self rowWithTitle:@"Output Device" control:outputPopup], inputRow,
@@ -128,7 +145,6 @@ int selected_model_index(NSPopUpButton* popup) {
         column.orientation = NSUserInterfaceLayoutOrientationVertical;
         column.alignment = NSLayoutAttributeTrailing;
         column.spacing = 12;
-        column.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
 
         window = [[NSWindow alloc]
             initWithContentRect:NSMakeRect(0, 0, 520, 300)
@@ -137,7 +153,18 @@ int selected_model_index(NSPopUpButton* popup) {
                           defer:NO];
         window.releasedWhenClosed = NO;
         window.title = @"Audio/MIDI Settings";
-        window.contentView = column;
+        NSView* content = window.contentView;
+        column.translatesAutoresizingMaskIntoConstraints = NO;
+        [content addSubview:column];
+        [NSLayoutConstraint activateConstraints:@[
+            [column.topAnchor constraintEqualToAnchor:content.topAnchor constant:kContentInset],
+            [column.leadingAnchor constraintEqualToAnchor:content.leadingAnchor
+                                                 constant:kContentInset],
+            [column.trailingAnchor constraintEqualToAnchor:content.trailingAnchor
+                                                  constant:-kContentInset],
+            [column.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor
+                                                          constant:-kContentInset],
+        ]];
         window.delegate = self;
         [self reloadFromApp];
     }
@@ -177,6 +204,9 @@ int selected_model_index(NSPopUpButton* popup) {
 }
 
 - (void)show {
+    NSWindow* keyWindow = NSApp.keyWindow;
+    if (keyWindow != nil && keyWindow != window)
+        returnWindowNumber = keyWindow.windowNumber;
     [window center];
     pulp::platform::order_in_window(window);
     pulp::platform::activate_app_for_window();
@@ -224,6 +254,9 @@ int selected_model_index(NSPopUpButton* popup) {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (g_controller == self_) {
           g_controller = nil;
+          // Closing Settings can leave the active app without a key window.
+          // Restore keyboard input to the editor after AppKit finishes closing.
+          pulp::format::detail::restore_standalone_settings_focus(NSApp, self_->returnWindowNumber);
           [self_ release];
       }
     });

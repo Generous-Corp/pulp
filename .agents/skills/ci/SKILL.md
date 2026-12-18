@@ -10954,6 +10954,11 @@ validation, and merge-on-green.
 Use this only when debugging the legacy local CI controller itself. It does
 not provide the same Shipyard state discipline as `shipyard pr`.
 
+The local CI video-proof tool carries its own npm lockfile. Check transitive
+versions with `npm --prefix tools/local-ci ls <package> --all` and use the full
+audit to check its dev dependencies. Run `npm --prefix tools/local-ci run
+smoke-video-proof` on a host where Chromium can launch.
+
 **Module layout (post-2026-05-17 R2-1 split):**
 `tools/local-ci/local_ci.py` is the orchestrator; reusable seams have
 been moved into sibling modules so newer code can import them without

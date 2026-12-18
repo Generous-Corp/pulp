@@ -1,6 +1,8 @@
 # GPU, renderer, probe, and render-loop test registrations.
 # Included by test/CMakeLists.txt; keep this file as shared setup plus focused render/GPU includes only.
 
+pulp_add_test_suite(pulp-test-graphite-image-key SOURCES test_graphite_image_key.cpp)
+
 if(PULP_ENABLE_GPU)
     # Dawn/Metal device creation and blocking readbacks are process-global GPU
     # resources on CI. A named RESOURCE_LOCK serializes every test registered
