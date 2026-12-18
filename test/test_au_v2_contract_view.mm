@@ -202,6 +202,45 @@ TEST_CASE("AU v2 advertises the contract view factory under its unique name",
     CFRelease(info.mCocoaAUViewClass[0]);
 }
 
+TEST_CASE("AU v2 fits an oversized fixed-design editor before attaching it",
+          "[auv2][editor-host][au-contract]") {
+    using namespace pulp::format;
+    EditorEnvironment env;
+    const NSRect visible = [NSScreen mainScreen].visibleFrame;
+    if (visible.size.width < 400 || visible.size.height < 300)
+        SKIP("Test requires a macOS display");
+
+    reset_contract_recording();
+    const auto width = static_cast<std::uint32_t>(visible.size.width) + 400;
+    contract_config().initial_size = {width, width, 1.0};
+    contract_config().identity_adjust = true;
+    ViewSize hints;
+    hints.preferred_width = hints.preferred_height = width;
+    hints.min_width = 200;
+    hints.min_height = 150;
+    hints.aspect_ratio = 1.0;
+    hints.viewport_policy = ViewportPolicy::FixedDesign;
+    contract_config().size_hints_override = hints;
+
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    NSSize mountedSize = NSZeroSize;
+    @autoreleasepool {
+        NSView* view = open_view(au);
+        if (view != nil)
+            mountedSize = view.frame.size;
+    }
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+    reset_contract_recording();
+
+    CHECK(mountedSize.width > 200);
+    CHECK(mountedSize.width == mountedSize.height);
+    CHECK(mountedSize.width <= visible.size.width);
+    CHECK(mountedSize.height < visible.size.height);
+}
+
 TEST_CASE("AU v2 opens, sizes and closes a contract editor, twice",
           "[auv2][editor-host][au-contract]") {
     EditorEnvironment env;

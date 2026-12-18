@@ -8,6 +8,8 @@ requires:
 
 # Building Pulp with Skia + GPU
 
+For a milestone update, follow the [render toolchain update procedure and owner approval](../render-toolchain-update/SKILL.md#owner-approval).
+
 `tools/build-skia.sh` must never publish through a symlinked
 `external/skia-build`: shared cache generations are immutable and owned by the
 release fetcher. A source fallback also clears fetcher asset/generation
