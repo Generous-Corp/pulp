@@ -11,7 +11,7 @@ target_include_directories(pulp-gpu-audio
         # self-contained even in a GPU-off configure where pulp::gpu-device isn't
         # linked (the transport is still built there). $<INSTALL_INTERFACE:include>
         # already covers render's headers in the installed SDK.
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/core/render/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../render/include>
         $<INSTALL_INTERFACE:include>
 )
 
@@ -112,7 +112,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
     # The provider's WaveNet program runs the same layer kernel as GpuCompute;
     # the WGSL source lives with the render module (wavenet_layer_wgsl.hpp).
-    target_include_directories(pulp-gpu-audio PRIVATE "${CMAKE_SOURCE_DIR}/core/render/src")
+    target_include_directories(pulp-gpu-audio PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../render/src")
     if(PULP_UI_FROM_VELLUM_IN_TREE)
         # Dawn, its headers and gpu-runtime's bootstrap all come from Vellum's
         # provider library through pulp::gpu-device. Linking Skia's Dawn or
