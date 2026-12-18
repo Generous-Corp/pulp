@@ -546,6 +546,39 @@ class StrictAuditTests(unittest.TestCase):
     inventory should succeed. If this fails, something is missing from
     DEPENDENCIES.md, NOTICE.md, or docs/reference/licensing.md."""
 
+    def test_render_candidate_preserves_active_lock_agreement(self) -> None:
+        document = json.loads(audit.MANIFEST.read_text(encoding="utf-8"))
+        self.assertIn("chrome/m161", document.get("render_toolchain_candidates", {}))
+        candidate = document["render_toolchain_candidates"]["chrome/m161"]
+        active = audit.load_manifest()
+        skia = next(dep for dep in active if dep["name"] == "Skia")
+        v8 = next(dep for dep in active if dep["name"] == "V8")
+        self.assertEqual(skia["version"], "chrome/m158")
+        self.assertEqual(v8["determinism"]["skia_release_tag"], skia["version"])
+        candidate_skia = candidate["skia"]["determinism"]
+        candidate_v8 = candidate["v8"]["determinism"]
+        self.assertEqual(candidate_v8["paired_skia"], candidate_skia["skia_commit"])
+        self.assertEqual(candidate_v8["paired_dawn"], candidate_skia["built_dawn"])
+
+        spec = skia[audit.VELLUM_DRIFT_FIELD]
+        lock_text = audit.read_vellum_pin_source(spec["repository"], spec["commit"], spec["path"])
+
+        def read_lock(repository, commit, path):
+            self.assertEqual((repository, commit, path),
+                             (spec["repository"], spec["commit"], spec["path"]))
+            return lock_text
+
+        self.assertEqual(audit.vellum_renderer_drift(active, read_lock), ("match", []))
+
+        promoted = {**skia, **candidate["skia"]}
+        status, problems = audit.vellum_renderer_drift(
+            [promoted if dep is skia else dep for dep in active], read_lock
+        )
+        self.assertEqual(status, "mismatch")
+        self.assertTrue(any("archive digest differs" in problem for problem in problems), problems)
+        self.assertTrue(any("Skia release differs" in problem and "chrome/m161" in problem
+                            for problem in problems), problems)
+
     def test_audit_strict_passes(self) -> None:
         result = subprocess.run(
             [sys.executable, str(AUDIT), "--strict"],

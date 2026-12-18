@@ -11,6 +11,11 @@ requires:
 
 Help users discover, evaluate, and add third-party audio libraries to their Pulp projects.
 
+Package and license audits read `dependencies` in `tools/deps/manifest.json`.
+Render toolchain candidates live under `render_toolchain_candidates` until
+their provider and lock proofs are ready. Use the active dependency entries
+for package attribution.
+
 ## When to Use
 
 - User asks about available packages or libraries
@@ -449,6 +454,8 @@ the complete matched V8 release is unavailable, keep V8's structured
 actually built; record the newer active Skia/Dawn provider and temporary mixed
 selection in the human-readable dependency notes. Never relabel old V8 bytes
 as matched to the new Skia milestone.
+
+For a milestone update, follow the [render toolchain update procedure and owner approval](../render-toolchain-update/SKILL.md#owner-approval).
 
 iOS-specific layout gotcha: unlike the mac / linux / windows slices, the iOS
 zips ship libs under a per-arch subdir
