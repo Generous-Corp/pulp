@@ -290,6 +290,8 @@ unchanged; four prefixes add the adapter, the bring-up cost and the frame cost:
 
 ## Driving the KEYBOARD in a standalone capture
 
+On macOS, the standalone capture sends synthetic key events to the window's current first responder after the native key-equivalent pass. A native editor can take focus when it attaches, so musical typing can be tested without clicking the editor first.
+
 `PULP_TEST_KEY_SEQUENCE` presses keys in the real shipping build and
 photographs the surface between presses. It is the keyboard sibling of the
 pointer hook (`PULP_TEST_POINTER_DRAG`), and it exists because a keyboard UX

@@ -946,6 +946,8 @@ skill.
 
 ### Host keyboard routing can bypass the NSView key path entirely — the DAW-spacebar trap
 
+For macOS standalone editors, the contract host sets its fallback responder before the editor attaches. An editor that takes focus on attachment keeps it. Use the headless standalone key driver to test the focused view's key-down and key-up handling.
+
 **Searchable keywords**: spacebar dropped in plugin, space not typed in text field,
 REAPER eats spacebar, transport key stolen, letters type but spaces don't,
 IPlugView::onKeyDown, performKeyEquivalent, chat box drops spaces.

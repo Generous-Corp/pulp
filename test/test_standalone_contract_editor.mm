@@ -175,6 +175,71 @@ TEST_CASE("a headless standalone asks its contract editors to render offscreen",
     REQUIRE(contract_log().presentable_editors == 0);
 }
 
+@interface PulpTestEditorInputView : NSView {
+  @public
+    int presses;
+    int releases;
+}
+@end
+
+@implementation PulpTestEditorInputView
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)keyDown:(NSEvent*)event {
+    if ([event.characters isEqualToString:@"a"])
+        ++presses;
+}
+- (void)keyUp:(NSEvent*)event {
+    if ([event.characters isEqualToString:@"a"])
+        ++releases;
+}
+@end
+
+TEST_CASE("a standalone contract window preserves the editor's initial keyboard focus",
+          "[standalone][editor-host][standalone-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ContractProcessor processor;
+    pulp::state::StateStore store;
+    processor.define_parameters(store);
+    const auto png = temp_png("pulp-standalone-contract-focus");
+    pulp::format::detail::StandaloneContractEditorOptions options;
+    options.headless = true;
+    options.screenshot_path = png;
+    options.key_frame_delay = 1;
+    options.key_steps = {{pulp::format::detail::SequenceKey::a, 0, "a"}};
+    PulpTestEditorInputView* editor_input = nil;
+    int presses = 0;
+    int releases = 0;
+    bool editor_took_focus = false;
+    bool host_preserved_focus = false;
+    contract_config().on_attach = [&](pulp::format::EditorRole) {
+        auto* parent = static_cast<NSView*>(contract_log().parent_handle);
+        editor_input =
+            [[[PulpTestEditorInputView alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)] autorelease];
+        [parent addSubview:editor_input];
+        editor_took_focus = [parent.window makeFirstResponder:editor_input];
+    };
+    options.on_window_ready = [&](void* native) {
+        auto* window = static_cast<NSWindow*>(native);
+        host_preserved_focus = window.firstResponder == editor_input;
+    };
+    options.on_headless_dump = [&] {
+        presses = editor_input->presses;
+        releases = editor_input->releases;
+    };
+    const bool ran = pulp::format::detail::run_standalone_contract_editor(
+        processor, store, *processor.editor_factory(), options);
+    std::filesystem::remove(png);
+    reset_contract_recording();
+    REQUIRE(ran);
+    REQUIRE(editor_took_focus);
+    REQUIRE(host_preserved_focus);
+    REQUIRE(presses == 1);
+    REQUIRE(releases == 1);
+}
+
 TEST_CASE("a standalone contract editor follows the window's size and scale",
           "[standalone][editor-host][standalone-contract]") {
     EditorEnvironment env;
