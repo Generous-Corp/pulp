@@ -39,6 +39,8 @@
 
 namespace {
 PulpSettingsWindowController* g_controller = nil;
+constexpr CGFloat kControlWidth = 280;
+constexpr CGFloat kContentInset = 20;
 
 NSTextField* make_label(NSString* text, CGFloat width) {
     NSTextField* label = [NSTextField labelWithString:text];
@@ -87,7 +89,7 @@ int selected_model_index(NSPopUpButton* popup) {
                                                        pullsDown:NO] autorelease];
     popup.target = self;
     popup.action = action;
-    [popup.widthAnchor constraintEqualToConstant:280].active = YES;
+    [popup.widthAnchor constraintEqualToConstant:kControlWidth].active = YES;
     return popup;
 }
 
@@ -102,6 +104,7 @@ int selected_model_index(NSPopUpButton* popup) {
         bufferPopup = [self popupWithAction:@selector(bufferChanged:)];
         midiPopup = [self popupWithAction:@selector(midiChanged:)];
         latencyLabel = [NSTextField labelWithString:@""];
+        [latencyLabel.widthAnchor constraintEqualToConstant:kControlWidth].active = YES;
         statusLabel = [NSTextField labelWithString:@""];
         statusLabel.textColor = NSColor.secondaryLabelColor;
 
@@ -117,6 +120,7 @@ int selected_model_index(NSPopUpButton* popup) {
         NSStackView* buttons = [NSStackView stackViewWithViews:@[ statusLabel, close, apply ]];
         buttons.orientation = NSUserInterfaceLayoutOrientationHorizontal;
         buttons.spacing = 10;
+        [apply.trailingAnchor constraintEqualToAnchor:buttons.trailingAnchor].active = YES;
 
         NSStackView* column = [NSStackView stackViewWithViews:@[
             [self rowWithTitle:@"Output Device" control:outputPopup], inputRow,
@@ -128,7 +132,6 @@ int selected_model_index(NSPopUpButton* popup) {
         column.orientation = NSUserInterfaceLayoutOrientationVertical;
         column.alignment = NSLayoutAttributeTrailing;
         column.spacing = 12;
-        column.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
 
         window = [[NSWindow alloc]
             initWithContentRect:NSMakeRect(0, 0, 520, 300)
@@ -137,7 +140,18 @@ int selected_model_index(NSPopUpButton* popup) {
                           defer:NO];
         window.releasedWhenClosed = NO;
         window.title = @"Audio/MIDI Settings";
-        window.contentView = column;
+        NSView* content = window.contentView;
+        column.translatesAutoresizingMaskIntoConstraints = NO;
+        [content addSubview:column];
+        [NSLayoutConstraint activateConstraints:@[
+            [column.topAnchor constraintEqualToAnchor:content.topAnchor constant:kContentInset],
+            [column.leadingAnchor constraintEqualToAnchor:content.leadingAnchor
+                                                 constant:kContentInset],
+            [column.trailingAnchor constraintEqualToAnchor:content.trailingAnchor
+                                                  constant:-kContentInset],
+            [column.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor
+                                                          constant:-kContentInset],
+        ]];
         window.delegate = self;
         [self reloadFromApp];
     }

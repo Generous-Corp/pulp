@@ -625,6 +625,46 @@ TEST_CASE("open_settings_window uses the registered opener and reports its resul
     REQUIRE(calls == 2);
 }
 
+TEST_CASE("native Audio/MIDI settings align values and inset the footer",
+          "[standalone][settings]") {
+    [NSApplication sharedApplication];
+    pulp::format::StandaloneApp app(create_contract_processor);
+    REQUIRE(app.open_settings_window());
+
+    NSWindow* settings = nil;
+    for (NSWindow* window in NSApp.windows) {
+        if ([window.title isEqualToString:@"Audio/MIDI Settings"]) {
+            settings = window;
+            break;
+        }
+    }
+    REQUIRE(settings != nil);
+    NSView* content = settings.contentView;
+    [content layoutSubtreeIfNeeded];
+    NSStackView* column = (NSStackView*)(
+        [content isKindOfClass:NSStackView.class] ? content : content.subviews.firstObject);
+    REQUIRE([column isKindOfClass:NSStackView.class]);
+    NSArray<NSView*>* rows = column.arrangedSubviews;
+    REQUIRE(rows.count == 7);
+    NSStackView* output = (NSStackView*)rows[0];
+    NSStackView* latency = (NSStackView*)rows[5];
+    NSStackView* buttons = (NSStackView*)rows[6];
+    auto bounds_in_content = [content](NSView* view) {
+        return [content convertRect:view.bounds fromView:view];
+    };
+
+    const NSRect selector = bounds_in_content(output.arrangedSubviews.lastObject);
+    const NSRect readout = bounds_in_content(latency.arrangedSubviews.lastObject);
+    const NSRect apply = bounds_in_content(buttons.arrangedSubviews.lastObject);
+    INFO("right edges: window=" << NSMaxX(content.bounds) << " output=" << NSMaxX(selector)
+                                << " footer=" << NSMaxX(bounds_in_content(buttons))
+                                << " apply=" << NSMaxX(apply));
+    // AppKit may include a couple of bezel points in the pop-up frame.
+    CHECK(std::abs(NSMinX(readout) - NSMinX(selector)) <= 3.0);
+    CHECK(std::abs(NSMaxX(apply) - NSMaxX(selector)) < 1.0);
+    CHECK(NSMaxX(content.bounds) - NSMaxX(apply) >= 19.0);
+}
+
 namespace {
 
 struct ShortcutPanelRecord {
