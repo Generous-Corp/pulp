@@ -11,6 +11,20 @@ description: |
 
 # Update the matched render toolchain
 
+## Owner approval
+
+When the owner asks to update to the latest Skia/Dawn milestone, proceed with
+all required steps under the owner's standing approval. This covers Pulp's
+candidate and active pins, the generator-produced Vellum renderer lock,
+skia-builder and v8-builder builds and attested releases, Vellum SDK and GPU
+runtime releases, and Pulp lock updates through `tools/deps/pulp_lock_update.py`.
+
+Never hand-edit `gpu-runtime/renderer-lock.json`, weaken lock, provenance,
+attestation or drift checks, bypass hooks, use skip trailers or use unverified
+digests. Ask the owner for any release-policy action reserved for them, such
+as a waiver PR comment or an observatory ruling on a schema or API event.
+Keep the toolchain update moving while the owner handles those actions.
+
 Pulp's signal FFT backend is a separate dependency surface from the Apple
 render toolchain: Apple uses vDSP, while non-Apple builds may use the pinned
 MIT muFFT source. Keep muFFT's exact commit and source-file allowlist in the

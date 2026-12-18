@@ -450,6 +450,8 @@ actually built; record the newer active Skia/Dawn provider and temporary mixed
 selection in the human-readable dependency notes. Never relabel old V8 bytes
 as matched to the new Skia milestone.
 
+For a milestone update, follow the [render toolchain update procedure and owner approval](../render-toolchain-update/SKILL.md#owner-approval).
+
 iOS-specific layout gotcha: unlike the mac / linux / windows slices, the iOS
 zips ship libs under a per-arch subdir
 (`build/ios-gpu/lib/Release/{device-arm64,simulator-arm64,simulator-x86_64}/libskia.a`)
