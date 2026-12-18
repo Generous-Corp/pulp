@@ -50,7 +50,7 @@ struct GraphiteImageKeyHash {
     }
 };
 
-}  // namespace pulp::render::detail
+} // namespace pulp::render::detail
 
 #ifdef PULP_HAS_SKIA
 
@@ -126,7 +126,7 @@ public:
     std::size_t size() const { return entries_.size(); }
     std::size_t bytes() const { return bytes_; }
 
-private:
+  private:
     using Key = detail::GraphiteImageKey;
     using KeyHash = detail::GraphiteImageKeyHash;
 
