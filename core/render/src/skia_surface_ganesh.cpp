@@ -11,23 +11,9 @@
 //     timestamp queries; WebGL2 has no equivalent, so timing reports
 //     unavailable rather than a fabricated number, and no finished-with-stats
 //     callback is ever armed (which is why this destructor needs no drain).
-//   * The context can be LOST at any time, and unlike Dawn there is no
-//     device-lost future to await. A page that crosses the browser's live-WebGL
-//     context cap (Chrome retires the oldest at ~16), a GPU-process crash, or a
-//     backgrounded tab on a mobile GPU all kill the context under us. Nothing in
-//     the GL API reports it: emscripten_webgl_make_context_current() still
-//     succeeds on a dead handle and WrapBackendRenderTarget still hands back an
-//     SkSurface, so every frame would "succeed" into the void and the UI would
-//     freeze silently. So this backend registers the webglcontextlost /
-//     webglcontextrestored callbacks, abandons the Ganesh context on loss (which
-//     is what makes is_available() an honest liveness check rather than a
-//     never-false constant), refuses to hand out a canvas while lost, and
-//     rebuilds the Ganesh context on restore.
 //
-// This file is the UI surface. No GPU-compute (GPU-audio) code compiles to wasm
-// anywhere in this build: WebGL2 has no compute shaders, and Pulp's GpuCompute
-// needs WebGPU (emdawnwebgpu), which is a separate, Skia-free module that does
-// not exist yet.
+// Ganesh can abandon its resources while WebGL remains usable. Rebuild at
+// the next frame boundary, after Skia returns control to the surface.
 
 #include <pulp/canvas/image_file_cache.hpp>
 #include <pulp/render/skia_surface.hpp>
@@ -39,6 +25,9 @@
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
 
+#if defined(PULP_WEBUI_GANESH_TEST)
+#include <emscripten/emscripten.h>
+#endif
 #include <emscripten/html5.h>
 #include <emscripten/html5_webgl.h>
 #include <GLES3/gl3.h>
@@ -47,11 +36,13 @@
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
+#include "include/core/SkMilestone.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkSurfaceProps.h"
 #include "include/gpu/GpuTypes.h"
 #include "include/gpu/ganesh/GrBackendSurface.h"
+#include "include/gpu/ganesh/GrContextOptions.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/gl/GrGLBackendSurface.h"
@@ -63,6 +54,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace pulp::render {
@@ -89,23 +81,19 @@ class SkiaSurfaceGanesh : public SkiaSurface {
         emscripten_set_webglcontextlost_callback(selector_.c_str(), nullptr, EM_FALSE, nullptr);
         emscripten_set_webglcontextrestored_callback(selector_.c_str(), nullptr, EM_FALSE, nullptr);
 
-        canvas_.reset();
-        // Release Ganesh images before abandoning their owning context.
-        retained_layers_.reset();
-        frame_surface_.reset();
-        offscreen_surface_.reset();
-        // Cached textures are context-bound; remove them before abandoning
-        // the context so a recycled pointer cannot alias stale GPU images.
-        canvas::ImageFileCache::instance().clear_backend(context_.get());
         if (context_) {
-            if (!lost_) context_->flushAndSubmit();
-            context_->releaseResourcesAndAbandonContext();
+            if (make_webgl_current() && !ganesh_abandoned()) {
+                clear_context_resources();
+                submit();
+                context_->releaseResourcesAndAbandonContext();
+            } else {
+                context_->abandonContext();
+                clear_context_resources();
+            }
             context_.reset();
         }
-        if (gl_context_) {
+        if (gl_context_ > 0)
             emscripten_webgl_destroy_context(gl_context_);
-            gl_context_ = 0;
-        }
     }
 
     bool init() {
@@ -129,22 +117,12 @@ class SkiaSurfaceGanesh : public SkiaSurface {
                                selector_);
             return false;
         }
-        if (emscripten_webgl_make_context_current(gl_context_) != EMSCRIPTEN_RESULT_SUCCESS) {
-            runtime::log_error("SkiaSurface(WebGL): failed to make the WebGL2 context current");
+        if (!make_webgl_current() || !rebuild_context()) {
+            runtime::log_error("SkiaSurface(WebGL): failed to initialize Ganesh");
             return false;
         }
-
-        context_ = GrDirectContexts::MakeGL(GrGLInterfaces::MakeWebGL());
-        if (!context_) {
-            runtime::log_error("SkiaSurface(WebGL): failed to create a Ganesh GL context");
-            return false;
-        }
-
         apply_canvas_size();
-        create_offscreen_target();
 
-        // A WebGL context is revocable (see the file header). Without these the
-        // surface would keep "rendering" into a dead context forever.
         emscripten_set_webglcontextlost_callback(selector_.c_str(), this, EM_FALSE,
                                                  &SkiaSurfaceGanesh::context_lost_cb);
         emscripten_set_webglcontextrestored_callback(selector_.c_str(), this, EM_FALSE,
@@ -155,64 +133,29 @@ class SkiaSurfaceGanesh : public SkiaSurface {
         return true;
     }
 
-    // Driven by the browser's webglcontextlost / webglcontextrestored events
-    // (registered in init()). The browser fixture exercises this for real: it
-    // revokes the context through WEBGL_lose_context and asserts that
-    // is_available() goes false and then recovers — no simulated event, no test
-    // hook.
     void handle_context_lost() {
-        if (lost_) return;
         lost_ = true;
-        runtime::log_warn("SkiaSurface(WebGL): the WebGL2 context was LOST — the UI is "
-                          "frozen until the browser restores it.");
-        canvas_.reset();
-        // Context loss destroys every GPU resource. A restored context starts
-        // with an empty retained cache, so old handles fail layer_valid().
-        retained_layers_ = canvas::SkiaCanvas::create_retained_layer_store();
-        frame_surface_.reset();
-        offscreen_surface_.reset();
         if (context_) {
-            // The context's GPU textures become invalid as soon as WebGL
-            // abandons it. Stop painting before this callback and invalidate
-            // the cache while the context pointer is still stable.
-            canvas::ImageFileCache::instance().clear_backend(context_.get());
-            // Do NOT flush: the GL context is dead and every call is a no-op or
-            // an error. Abandon so Skia stops trying to talk to it and so
-            // is_available() reports the truth.
-            context_->releaseResourcesAndAbandonContext();
+            context_->abandonContext();
+            clear_context_resources();
             context_.reset();
         }
     }
 
     void handle_context_restored() {
         if (!lost_) return;
-        // The browser revives the SAME WebGL context object; all GPU resources
-        // are gone, so the Ganesh context has to be rebuilt from scratch.
-        if (emscripten_webgl_make_context_current(gl_context_) != EMSCRIPTEN_RESULT_SUCCESS) {
-            runtime::log_error("SkiaSurface(WebGL): context restored but could not be made "
-                               "current — staying unavailable.");
-            return;
-        }
-        context_ = GrDirectContexts::MakeGL(GrGLInterfaces::MakeWebGL());
-        if (!context_) {
-            runtime::log_error("SkiaSurface(WebGL): context restored but Ganesh could not be "
-                               "rebuilt — staying unavailable.");
-            return;
-        }
         lost_ = false;
-        apply_canvas_size();
-        create_offscreen_target();
-        runtime::log_info("SkiaSurface(WebGL): the WebGL2 context was RESTORED — Ganesh rebuilt.");
+        if (make_webgl_current()) {
+            apply_canvas_size();
+            rebuild_context();
+        }
     }
 
     canvas::Canvas* begin_frame() override {
-        // A lost context is not a renderable one. Returning nullptr keeps the
-        // host's dirty flag set (window_host_web's render_frame() only clears it
-        // on a real frame), so the UI repaints as soon as the context is back.
-        if (lost_ || !context_) return nullptr;
-        if (emscripten_webgl_make_context_current(gl_context_) != EMSCRIPTEN_RESULT_SUCCESS) {
+        if (!make_webgl_current())
             return nullptr;
-        }
+        if ((!context_ || ganesh_abandoned()) && !rebuild_context())
+            return nullptr;
 
         // Images this frame draws are kept for it even past the byte budget.
         canvas::ImageFileCache::instance().begin_frame(context_.get());
@@ -250,7 +193,8 @@ class SkiaSurfaceGanesh : public SkiaSurface {
             // already baked the scale into it.
             sk_canvas = offscreen_surface_ ? offscreen_surface_->getCanvas() : nullptr;
         }
-        if (!sk_canvas) return nullptr;
+        if (!sk_canvas || !is_available())
+            return nullptr;
 
         canvas_ = std::make_unique<canvas::SkiaCanvas>(
             sk_canvas, /*recorder*/ nullptr, retained_layers_);
@@ -262,17 +206,19 @@ class SkiaSurfaceGanesh : public SkiaSurface {
     FrameOutcome end_frame() override {
         PULP_TRACE_SCOPE_NAMED("gpu", "gpu_submit");
         canvas_.reset();
-        // A lost WebGL context is a recreate, not a retry: the caller must
-        // rebuild against the restored context before the frame means anything.
-        if (lost_) return last_outcome_ = FrameOutcome::recreate;
-        if (!context_) return last_outcome_ = FrameOutcome::failed;
-        // No present call: the browser composites the canvas element itself,
-        // so a successful flush IS the frame reaching its output.
-        context_->flushAndSubmit();
+        if (!make_webgl_current() || !context_ || ganesh_abandoned())
+            return last_outcome_ = FrameOutcome::recreate;
+
+        const bool submitted = submit();
+        if (!is_available())
+            return last_outcome_ = FrameOutcome::recreate;
+        if (!submitted)
+            return last_outcome_ = FrameOutcome::failed;
+
         const auto trim_now = GpuIdleTrimSchedule::Clock::now();
         if (const auto age = idle_trim_.unused_age(trim_now); age && idle_trim_.due(trim_now))
             trim_gpu_resources(TrimLevel::unused_for(*age));
-        return last_outcome_ = FrameOutcome::presented;
+        return last_outcome_ = is_available() ? FrameOutcome::presented : FrameOutcome::recreate;
     }
 
     FrameOutcome last_frame_outcome() const override { return last_outcome_; }
@@ -291,9 +237,11 @@ class SkiaSurfaceGanesh : public SkiaSurface {
         height_ = height;
         scale_ = scale;
         frame_surface_.reset();  // rewrapped at the new size on the next begin_frame()
-        if (lost_) return;       // the canvas is resized again on restore
+        if (!make_webgl_current())
+            return;
         apply_canvas_size();
-        create_offscreen_target();
+        if (context_ && !ganesh_abandoned())
+            create_offscreen_target();
     }
 
     void set_text_raster_policy(canvas::TextRasterPolicy policy) override {
@@ -304,9 +252,8 @@ class SkiaSurfaceGanesh : public SkiaSurface {
         canvas_.reset();
         retained_layers_ = canvas::SkiaCanvas::create_retained_layer_store();
         frame_surface_.reset(); // rewrapped with the new props on the next begin_frame()
-        if (lost_)
-            return;
-        create_offscreen_target();
+        if (make_webgl_current() && context_ && !ganesh_abandoned())
+            create_offscreen_target();
     }
 
     canvas::TextRasterPolicy text_raster_policy() const override {
@@ -316,17 +263,15 @@ class SkiaSurfaceGanesh : public SkiaSurface {
     bool read_current_rgba(std::vector<uint8_t>& pixels,
                            uint32_t& pixel_w,
                            uint32_t& pixel_h) override {
-        if (lost_) return false;   // no honest pixels exist; never hand back a stale buffer
+        if (!make_webgl_current() || !is_available())
+            return false;
         SkSurface* source = frame_surface_ ? frame_surface_.get() : offscreen_surface_.get();
-        if (!source || !context_) return false;
+        if (!source)
+            return false;
 
-        // Flush any canvas work still in flight so the readback sees this
-        // frame. Under Ganesh readPixels is a synchronous glReadPixels — there
-        // is deliberately no async/spin path here: a spin loop in wasm starves
-        // the JS event loop that would have to resolve it.
         canvas_.reset();
-        context_->flushAndSubmit();
-
+        if (!submit() || !is_available())
+            return false;
         pixel_w = pixel_width();
         pixel_h = pixel_height();
 
@@ -340,15 +285,16 @@ class SkiaSurfaceGanesh : public SkiaSurface {
 
         SkPixmap pixmap(info, pixels.data(), row_bytes);
         auto image = source->makeImageSnapshot();
-        if (image && image->readPixels(context_.get(), pixmap, 0, 0)) {
-            return true;
-        }
-        return source->readPixels(pixmap, 0, 0);
+        if (!is_available())
+            return false;
+        if (image && image->readPixels(context_.get(), pixmap, 0, 0))
+            return is_available();
+        return is_available() && source->readPixels(pixmap, 0, 0) && is_available();
     }
 
-    // An honest liveness check: false while the WebGL context is lost (see the
-    // file header) and true again once it has been restored and Ganesh rebuilt.
-    bool is_available() const override { return context_ != nullptr && !lost_; }
+    bool is_available() const override {
+        return webgl_usable() && context_ && !ganesh_abandoned();
+    }
 
     skgpu::graphite::Context* graphite_context() const override { return nullptr; }
 
@@ -358,9 +304,11 @@ class SkiaSurfaceGanesh : public SkiaSurface {
     bool gpu_render_timing_available() const override { return false; }
 
     void trim_gpu_resources(TrimLevel level) override {
-        if (!context_ || lost_ || canvas_)
+        if (canvas_ || !make_webgl_current() || !is_available())
             return;
         context_->checkAsyncWorkCompletion();
+        if (!is_available())
+            return;
         if (level.frees_everything())
             context_->freeGpuResources();
         else
@@ -370,7 +318,7 @@ class SkiaSurfaceGanesh : public SkiaSurface {
     // GrDirectContext has no budgeted-bytes query, so `budgeted` is the
     // cache's whole footprint, budgeted or not.
     GpuCacheBytes gpu_cache_bytes() const override {
-        if (!context_ || lost_)
+        if (!is_available())
             return {};
         size_t bytes = 0;
         context_->getResourceCacheUsage(nullptr, &bytes);
@@ -381,7 +329,67 @@ class SkiaSurfaceGanesh : public SkiaSurface {
         return idle_trim_.trims();
     }
 
-private:
+  private:
+#if defined(PULP_WEBUI_GANESH_TEST)
+    friend int test_ganesh_recovery(SkiaSurfaceGanesh&);
+#endif
+
+    bool webgl_usable() const {
+        return !lost_ && gl_context_ > 0 && !emscripten_is_webgl_context_lost(gl_context_);
+    }
+
+    bool make_webgl_current() const {
+        return webgl_usable() &&
+               emscripten_webgl_make_context_current(gl_context_) == EMSCRIPTEN_RESULT_SUCCESS;
+    }
+
+    bool ganesh_abandoned() const {
+        return abandon_reason_.has_value() || context_->abandoned();
+    }
+
+    bool submit() {
+        context_->flush();
+        return is_available() && context_->submit();
+    }
+
+    void clear_context_resources() {
+        canvas_.reset();
+        retained_layers_.reset();
+        frame_surface_.reset();
+        offscreen_surface_.reset();
+        canvas::ImageFileCache::instance().clear_backend(context_.get());
+    }
+
+    bool rebuild_context() {
+        if (context_) {
+            if (abandon_reason_) {
+                runtime::log_warn("SkiaSurface(WebGL): Ganesh abandoned (reason {})",
+                                  *abandon_reason_);
+            } else {
+                runtime::log_warn("SkiaSurface(WebGL): Ganesh abandoned");
+            }
+            clear_context_resources();
+            context_.reset();
+        }
+
+        abandon_reason_.reset();
+        GrContextOptions options;
+#if SK_MILESTONE >= 161
+        options.fContextWillAbandonContext = this;
+        options.fContextWillAbandonProc = [](void* owner, GrContextAbandonReason reason) {
+            // Skia still owns the stack that is abandoning the context.
+            static_cast<SkiaSurfaceGanesh*>(owner)->abandon_reason_ = static_cast<int>(reason);
+        };
+#endif
+        context_ = GrDirectContexts::MakeGL(GrGLInterfaces::MakeWebGL(), options);
+        if (!context_)
+            return false;
+
+        retained_layers_ = canvas::SkiaCanvas::create_retained_layer_store();
+        create_offscreen_target();
+        return is_available();
+    }
+
     // Returning EM_TRUE calls preventDefault() on the webglcontextlost event,
     // which is what tells the browser we WANT the context back (without it, no
     // webglcontextrestored event is ever fired).
@@ -429,6 +437,7 @@ private:
     canvas::TextRasterPolicy text_raster_policy_ = canvas::TextRasterPolicy::legacy;
 
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE gl_context_ = 0;
+    std::optional<int> abandon_reason_;
     sk_sp<GrDirectContext> context_;
     bool lost_ = false;   // true between webglcontextlost and webglcontextrestored
     FrameOutcome last_outcome_ = FrameOutcome::presented;
@@ -437,10 +446,56 @@ private:
     sk_sp<SkSurface> frame_surface_;
     sk_sp<SkSurface> offscreen_surface_;
 
-    std::shared_ptr<canvas::SkiaCanvas::RetainedLayerStore> retained_layers_ =
-        canvas::SkiaCanvas::create_retained_layer_store();
+    std::shared_ptr<canvas::SkiaCanvas::RetainedLayerStore> retained_layers_;
     std::unique_ptr<canvas::SkiaCanvas> canvas_;
 };
+
+#if defined(PULP_WEBUI_GANESH_TEST)
+int test_ganesh_recovery(SkiaSurfaceGanesh& surface) {
+    std::vector<uint8_t> pixels;
+    uint32_t width = 0, height = 0;
+    const auto draw = [&](uint8_t red) {
+        auto* canvas = surface.begin_frame();
+        if (!canvas)
+            return false;
+        canvas->set_fill_color(canvas::Color::rgba8(red, 0, 0));
+        canvas->fill_rect(0, 0, 8, 8);
+        return surface.end_frame() == FrameOutcome::presented &&
+               surface.read_current_rgba(pixels, width, height) && width == 8 && height == 8 &&
+               pixels.size() == 8 * 8 * 4 && pixels[0] == red && pixels[1] == 0 && pixels[2] == 0 &&
+               pixels[3] == 255;
+    };
+
+    const auto original = surface.context_;
+    if (!draw(64) || !draw(128) || surface.context_.get() != original.get())
+        return 2;
+    const auto original_layers = surface.retained_layers_;
+    if (!surface.begin_frame())
+        return 3;
+    original->releaseResourcesAndAbandonContext();
+    if (!surface.webgl_usable() || surface.is_available())
+        return 4;
+#if SK_MILESTONE >= 161
+    if (surface.abandon_reason_ != static_cast<int>(GrContextAbandonReason::kClientRequested))
+        return 5;
+#endif
+    if (surface.read_current_rgba(pixels, width, height))
+        return 6;
+    if (surface.end_frame() != FrameOutcome::recreate)
+        return 7;
+    if (!draw(192) || surface.context_.get() == original.get() ||
+        surface.retained_layers_ == original_layers)
+        return 8;
+    return 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int pulp_ui_test_ganesh_recovery() {
+    SkiaSurfaceGanesh surface("#ganesh-test", 8, 8, 1.0f, canvas::TextRasterPolicy::legacy);
+    if (!surface.init())
+        return 1;
+    return test_ganesh_recovery(surface);
+}
+#endif
 
 std::unique_ptr<SkiaSurface> SkiaSurface::create_webgl(const WebGlConfig& config) {
     auto surface = std::make_unique<SkiaSurfaceGanesh>(
