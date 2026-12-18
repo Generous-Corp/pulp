@@ -3101,8 +3101,10 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
 
     lines = ["\n---\n", "## Deterministic module fit for this structure", "",
              "The multi-jack roles below need more than a broad module tag. "
-             "Use only their listed choices: each matches the exact installed "
-             "jack map and every independent lane."]
+             "For each role named below, use only its listed choices: each "
+             "matches the exact installed jack map and every independent lane. "
+             "This is a role-specific shortlist, not the complete inventory; "
+             "all other installed modules above remain eligible for other roles."]
     state_rules = module_state_rules()
     if read.primary.slug == "acid-voice":
         import capability_lessons                         # noqa: PLC0415

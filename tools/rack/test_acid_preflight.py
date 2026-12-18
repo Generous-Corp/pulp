@@ -71,6 +71,8 @@ def test_port_complete_plan() -> int:
                  "a generic slew without gate-select is excluded before quota")
     bad += check("Fixture/SEQ16" in plan,
                  "the sequencer's three CV lanes plus gate lane are proven")
+    bad += check("role-specific shortlist" in plan,
+                 "deterministic role fits do not hide the rest of the inventory")
     return bad
 
 
