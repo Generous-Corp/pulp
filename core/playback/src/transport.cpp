@@ -1,5 +1,8 @@
+#include <pulp/playback/metronome.hpp>
 #include <pulp/playback/transport.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
+
+#include "wide_unsigned.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +11,70 @@
 namespace pulp::playback {
 namespace {
 
+constexpr std::int64_t kHostTimeRoundingToleranceMicros = 1;
+
+long double host_time_distance(std::int64_t lhs, std::int64_t rhs) noexcept {
+    // Subtract in the integer domain before converting: long double can be
+    // binary64 and lose adjacent microseconds near either signed clock edge.
+    // Unsigned subtraction also covers distances larger than INT64_MAX.
+    if (lhs >= rhs)
+        return static_cast<long double>(static_cast<std::uint64_t>(lhs) -
+                                        static_cast<std::uint64_t>(rhs));
+    return -static_cast<long double>(static_cast<std::uint64_t>(rhs) -
+                                     static_cast<std::uint64_t>(lhs));
+}
+
+detail::WideUnsigned frame_duration_numerator(std::uint64_t frames,
+                                              std::uint64_t rate_denominator) noexcept {
+    const auto product = detail::multiply_wide(frames, rate_denominator);
+    const auto low = detail::multiply_wide(product.low, 1'000'000);
+    const auto high = detail::multiply_wide(product.high, 1'000'000);
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    // F*Q*1e6 can exceed 128 bits. Every timestamp comparison below is
+    // strictly below 2^128-1, so this sentinel preserves its exact ordering.
+    if (high.high != 0 || high.low > maximum - low.high)
+        return {maximum, maximum};
+    return {low.high + high.low, low.low};
+}
+
+struct HostInterval {
+    bool proves_continuity = false;
+    bool could_omit_frame = false;
+    bool confirmed_gap = false;
+    bool definitively_early = false;
+};
+
+HostInterval classify_host_interval(std::int64_t next, std::int64_t previous, std::uint64_t frames,
+                                    timebase::RationalRate rate) noexcept {
+    // With a nonzero accepted frame count and a rate below 1 MHz, equal or
+    // decreasing rounded timestamps cannot describe continuous callbacks.
+    if (next <= previous)
+        return {.definitively_early = true};
+    const auto elapsed = static_cast<std::uint64_t>(next) - static_cast<std::uint64_t>(previous);
+    const auto lower = detail::multiply_wide(elapsed - 1, rate.numerator);
+    auto upper = detail::multiply_wide(elapsed, rate.numerator);
+    const auto before_add = upper.low;
+    upper.low += rate.numerator;
+    upper.high += upper.low < before_add;
+    // E spans [1, UINT64_MAX]; even (E+1)*P <= 2^128-2^64.
+    // Compare (E-1)*P <= F*1e6*Q <= (E+1)*P for the one-us
+    // endpoint rounding window. Omission fits iff (F+1)*1e6*Q <= (E+1)*P.
+    // F is either uint32 callback frames or a nonnegative int64 accumulator,
+    // so its unsigned increment cannot overflow.
+    const auto duration = frame_duration_numerator(frames, rate.denominator);
+    const auto next_frame = frame_duration_numerator(frames + 1, rate.denominator);
+    const bool late = detail::wide_less(duration, lower);
+    const bool early = detail::wide_less(upper, duration);
+    const bool omission = !detail::wide_less(upper, next_frame);
+    // As with late input, retain small host jitter outside the rounding window
+    // unless it can account for a whole repeated frame. Tightening that policy
+    // to the rounding window alone would cancel existing continuous captures.
+    const bool overlap =
+        early && frames != 0 &&
+        !detail::wide_less(frame_duration_numerator(frames - 1, rate.denominator), lower);
+    return {!late && !early && !omission, omission, late && omission, early && overlap};
+}
+
 bool valid_meter(MeterSignature meter) noexcept {
     if (meter.numerator <= 0 || meter.denominator <= 0)
         return false;
@@ -15,12 +82,10 @@ bool valid_meter(MeterSignature meter) noexcept {
     return (denominator & (denominator - 1)) == 0;
 }
 
-bool beats_to_ticks(double beats, timebase::TickPosition& result) noexcept {
-    if (!std::isfinite(beats))
+bool round_ticks(long double ticks, timebase::TickPosition& result) noexcept {
+    if (!std::isfinite(ticks))
         return false;
-    const auto scaled =
-        static_cast<long double>(beats) * static_cast<long double>(timebase::kTicksPerQuarter);
-    const auto rounded = std::round(scaled);
+    const auto rounded = std::round(ticks);
     const auto minimum = static_cast<long double>(std::numeric_limits<std::int64_t>::min());
     // Use an exclusive, exactly representable 2^63 upper bound. On platforms
     // where long double aliases double, converting INT64_MAX to long double can
@@ -32,18 +97,42 @@ bool beats_to_ticks(double beats, timebase::TickPosition& result) noexcept {
     return true;
 }
 
+long double host_ticks(double beat) noexcept {
+    const auto ticks = static_cast<long double>(beat) * timebase::kTicksPerQuarter;
+    const auto nearest = std::round(ticks);
+    // Recover an authored integral tick only when it encodes to this exact
+    // producer beat. This also works at large beats without a growing snap band.
+    return static_cast<double>(nearest / timebase::kTicksPerQuarter) == beat ? nearest : ticks;
+}
+
+bool beats_to_ticks(double beats, timebase::TickPosition& result) noexcept {
+    return round_ticks(static_cast<long double>(beats) * timebase::kTicksPerQuarter, result);
+}
+
 double ticks_to_beats(timebase::TickPosition ticks) noexcept {
     return static_cast<double>(ticks.value) / static_cast<double>(timebase::kTicksPerQuarter);
 }
 
-double wrap_loop_beat(double beat, double loop_start, double loop_end) noexcept {
-    if (beat < loop_end)
-        return beat;
-    const auto length = loop_end - loop_start;
-    auto remainder = std::fmod(beat - loop_start, length);
-    if (remainder < 0.0)
-        remainder += length;
-    return loop_start + remainder;
+struct HostLoopPosition {
+    long double cycle_offset;
+    long double phase;
+    long double local_tick;
+};
+
+HostLoopPosition reduce_host_loop(long double tick, long double start, long double end,
+                                  long double length) noexcept {
+    // A distant loop start can erase the fractional tick or round across the
+    // first wrap. Keep the original coordinate until the loop actually wraps.
+    if (tick < end)
+        return {0.0L, 0.0L, tick};
+    const auto past_end = tick - end;
+    if (past_end < length)
+        return {length, past_end, start + past_end};
+
+    // Derive the cycle from the same remainder that owns the half-open phase.
+    const auto relative_tick = tick - start;
+    const auto phase = std::fmod(relative_tick, length);
+    return {relative_tick - phase, phase, start + phase};
 }
 
 bool beat_fits_tick_domain(double beat) noexcept {
@@ -68,6 +157,51 @@ std::uint64_t distance(timebase::SamplePosition start, timebase::SamplePosition 
     if (end.value <= start.value)
         return 0;
     return static_cast<std::uint64_t>(end.value) - static_cast<std::uint64_t>(start.value);
+}
+
+std::uint32_t project_host_frame(long double tick, long double start, long double end,
+                                 std::uint32_t frames, long double epsilon) noexcept {
+    if (!(tick > start))
+        return 0;
+    if (tick >= end)
+        return frames;
+
+    const auto span = end - start;
+    const auto projected = (tick - start) * frames / span;
+    if (!(projected > 0.0L))
+        return 0;
+    const auto nearest = std::round(projected);
+    // Correct endpoint roundoff near a frame boundary. Cap it in frame units
+    // so large absolute tick positions cannot round up real fractional onsets.
+    const auto frame_error = std::min(
+        1.0e-8L, 2.0L * epsilon * std::max(std::abs(start), std::abs(end)) * frames / span);
+    const auto frame =
+        std::abs(projected - nearest) <= frame_error ? nearest : std::floor(projected);
+    return static_cast<std::uint32_t>(frame);
+}
+
+std::uint32_t project_host_range_frame(long double tick, const TransportRange& range) noexcept {
+    const auto window_start = range.has_precise_host_ticks
+                                  ? static_cast<long double>(range.host_tick_start)
+                                  : static_cast<long double>(range.timeline_tick_start.value);
+    const auto window_end = range.has_precise_host_ticks
+                                ? static_cast<long double>(range.host_tick_end)
+                                : static_cast<long double>(range.timeline_tick_end.value);
+    if (!(tick > window_start))
+        return 0;
+    if (tick >= window_end)
+        return range.frame_count;
+    const auto start = range.host_ticks_per_frame > 0.0
+                           ? static_cast<long double>(range.host_sample_tick_start)
+                           : window_start;
+    const auto end =
+        range.host_ticks_per_frame > 0.0
+            ? start + static_cast<long double>(range.host_ticks_per_frame) * range.frame_count
+            : window_end;
+    return project_host_frame(tick, start, end, range.frame_count,
+                              range.has_precise_host_ticks
+                                  ? std::numeric_limits<double>::epsilon()
+                                  : std::numeric_limits<long double>::epsilon());
 }
 
 timebase::BarPosition bar_at_tick(timebase::TickPosition tick, timebase::TickPosition anchor_tick,
@@ -139,6 +273,10 @@ bool valid_transport_ranges(const TransportSnapshot& transport) noexcept {
              (transport.is_playing ? range.host_tick_end < range.host_tick_start
                                    : range.host_tick_end != range.host_tick_start)))
             return false;
+        if (range.host_ticks_per_frame != 0.0 &&
+            (!range.has_precise_host_ticks || !std::isfinite(range.host_sample_tick_start) ||
+             !std::isfinite(range.host_ticks_per_frame) || range.host_ticks_per_frame < 0.0))
+            return false;
         expected_offset += range.frame_count;
         if (expected_offset > transport.frame_count || (index != 0 && !range.discontinuity))
             return false;
@@ -162,7 +300,11 @@ host_mapped_document_sample_at_output_offset(const TransportRange& range,
     const auto tick_end = range.has_precise_host_ticks
                               ? static_cast<long double>(range.host_tick_end)
                               : static_cast<long double>(range.timeline_tick_end.value);
-    const auto fractional_tick = tick_start + (tick_end - tick_start) * fraction;
+    const auto fractional_tick =
+        range.host_ticks_per_frame > 0.0
+            ? static_cast<long double>(range.host_sample_tick_start) +
+                  clamped * static_cast<long double>(range.host_ticks_per_frame)
+            : tick_start + (tick_end - tick_start) * fraction;
     if (fractional_tick <= static_cast<long double>(std::numeric_limits<std::int64_t>::min()))
         return static_cast<long double>(
             tempo_map.ticks_to_samples({std::numeric_limits<std::int64_t>::min()}).value);
@@ -186,14 +328,32 @@ bool host_mapped_output_offset_for_tick(const TransportRange& range,
     const auto document = static_cast<long double>(document_tick.value);
     if (document < tick_start || !(document < tick_end))
         return false;
-    const auto projected = (document - tick_start) * static_cast<long double>(range.frame_count) /
-                           (tick_end - tick_start);
-    const auto floored = std::floor(projected);
-    output_offset = floored <= 0.0L
-                        ? 0u
-                        : static_cast<std::uint32_t>(std::min<long double>(
-                              floored, static_cast<long double>(range.frame_count - 1)));
+    // MIDI passes only ticks inside the half-open range and needs an index
+    // into the current block. Gates can also address the end boundary.
+    output_offset = std::min(range.frame_count - 1, project_host_range_frame(document, range));
     return true;
+}
+
+std::uint32_t click_window_output_offset(const TransportRange& range,
+                                         const timebase::CompiledTempoMap& tempo_map,
+                                         timebase::SamplePosition sample) noexcept {
+    if (!range.host_beat_mapping) {
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(
+            distance(range.timeline_sample_start, sample), range.frame_count));
+    }
+    if (!range.has_precise_host_ticks)
+        return 0;
+    return project_host_range_frame(tempo_map.fractional_samples_to_ticks(sample.value), range);
+}
+
+std::uint32_t click_tick_output_offset(const TransportRange& range,
+                                       const timebase::CompiledTempoMap& tempo_map,
+                                       timebase::TickPosition tick) noexcept {
+    if (!range.host_beat_mapping)
+        return click_window_output_offset(range, tempo_map, tempo_map.ticks_to_samples(tick));
+    if (!range.has_precise_host_ticks)
+        return 0;
+    return project_host_range_frame(static_cast<long double>(tick.value), range);
 }
 
 struct MasterTransport::BlockProjection {
@@ -205,42 +365,11 @@ struct MasterTransport::BlockProjection {
     bool reset_requested = false;
 };
 
-struct MasterTransport::RangeProjection {
-    std::uint32_t sample_offset = 0;
-    std::uint32_t frame_count = 0;
-    timebase::SamplePosition timeline_sample_start{};
-    timebase::TickPosition timeline_tick_start{};
-    timebase::TickPosition timeline_tick_end{};
-    double tempo_bpm = 120.0;
-    bool discontinuity = false;
-    bool host_beat_mapping = false;
-    double host_tick_start = 0.0;
-    double host_tick_end = 0.0;
-    bool has_precise_host_ticks = false;
-    std::uint64_t playback_epoch = 0;
-    std::uint64_t loop_pass_index = 0;
-};
-
-void MasterTransport::begin_projected_block(const DesiredState& desired,
-                                            const BlockProjection& projection,
-                                            timebase::TickPosition anchor_tick,
-                                            TransportSnapshot& snapshot) noexcept {
-    if (desired.meter != meter_anchor_signature_) {
-        if (first_block_) {
-            meter_anchor_tick_ = {};
-            meter_anchor_bar_ = {};
-        } else {
-            meter_anchor_bar_ = bar_at_tick(anchor_tick, meter_anchor_tick_, meter_anchor_bar_,
-                                            meter_anchor_signature_);
-            meter_anchor_tick_ = anchor_tick;
-        }
-        meter_anchor_signature_ = desired.meter;
-    }
-
-    snapshot = {};
+void MasterTransport::describe_projected_block(const DesiredState& desired,
+                                               const BlockProjection& projection,
+                                               TransportSnapshot& snapshot) const noexcept {
     snapshot.tempo_map = tempo_map_;
     snapshot.sample_rate = tempo_map_->sample_rate();
-    snapshot.block_index = block_index_++;
     snapshot.frame_count = projection.frame_count;
     snapshot.meter = desired.meter;
     snapshot.loop = desired.loop;
@@ -252,33 +381,34 @@ void MasterTransport::begin_projected_block(const DesiredState& desired,
     snapshot.time_sig_changed = !first_block_ && desired.meter != previous_meter_;
 }
 
-void MasterTransport::append_projected_range(const RangeProjection& projection,
+void MasterTransport::accept_projected_block(timebase::TickPosition anchor_tick,
                                              TransportSnapshot& snapshot) noexcept {
-    const auto index = snapshot.range_count;
+    if (snapshot.meter != meter_anchor_signature_) {
+        if (first_block_) {
+            meter_anchor_tick_ = {};
+            meter_anchor_bar_ = {};
+        } else {
+            meter_anchor_bar_ = bar_at_tick(anchor_tick, meter_anchor_tick_, meter_anchor_bar_,
+                                            meter_anchor_signature_);
+            meter_anchor_tick_ = anchor_tick;
+        }
+        meter_anchor_signature_ = snapshot.meter;
+    }
+    snapshot.block_index = block_index_++;
+}
+
+void MasterTransport::advance_projected_range(TransportSnapshot& snapshot,
+                                              std::uint8_t index) noexcept {
     auto& range = snapshot.ranges[index];
-    range.sample_offset = projection.sample_offset;
-    range.frame_count = projection.frame_count;
-    range.timeline_sample_start = projection.timeline_sample_start;
-    range.timeline_tick_start = projection.timeline_tick_start;
-    range.timeline_tick_end = projection.timeline_tick_end;
     range.monotonic_start = monotonic_;
     range.monotonic_end = monotonic_ + (range.timeline_tick_end - range.timeline_tick_start);
     range.bar_start = bar_at_tick(range.timeline_tick_start, meter_anchor_tick_, meter_anchor_bar_,
                                   meter_anchor_signature_);
-    range.tempo_bpm = projection.tempo_bpm;
     range.tempo_changed = index == 0 ? !first_block_ && range.tempo_bpm != previous_tempo_bpm_
                                      : range.tempo_bpm != snapshot.ranges[index - 1].tempo_bpm;
-    range.discontinuity = projection.discontinuity;
-    range.host_beat_mapping = projection.host_beat_mapping;
-    range.host_tick_start = projection.host_tick_start;
-    range.host_tick_end = projection.host_tick_end;
-    range.has_precise_host_ticks = projection.has_precise_host_ticks;
-    range.playback_epoch = projection.playback_epoch;
-    range.loop_pass_index = projection.loop_pass_index;
     monotonic_ = range.monotonic_end;
     timeline_tick_ = range.timeline_tick_end;
     timeline_sample_ = tempo_map_->ticks_to_samples(timeline_tick_);
-    ++snapshot.range_count;
 }
 
 void MasterTransport::finish_projected_block(const DesiredState& desired,
@@ -479,9 +609,7 @@ void MasterTransport::publish_desired() noexcept {
 
 TransportError MasterTransport::begin_block(std::uint32_t frame_count,
                                             TransportSnapshot& snapshot) noexcept {
-    if (tempo_sync_source_ != nullptr)
-        return TransportError::TempoSyncHostTimeRequired;
-    return begin_internal_block(frame_count, snapshot);
+    return begin_block(frame_count, TempoSyncHostTime{}, snapshot);
 }
 
 TransportError MasterTransport::begin_block(std::uint32_t frame_count,
@@ -489,9 +617,75 @@ TransportError MasterTransport::begin_block(std::uint32_t frame_count,
                                             TransportSnapshot& snapshot) noexcept {
     if (tempo_sync_source_ == nullptr)
         return begin_internal_block(frame_count, snapshot);
-    if (output_host_time.source_ != tempo_sync_source_)
+    if (output_host_time.source_ != tempo_sync_source_) {
+        if (frame_count != 0 && frame_count <= max_buffer_size_) {
+            auto ready = HostCallbackState::Ready;
+            host_callback_state_.compare_exchange_strong(ready, HostCallbackState::TokenRefused,
+                                                         std::memory_order_relaxed);
+        }
         return TransportError::TempoSyncHostTimeRequired;
-    return begin_tempo_synced_block(frame_count, output_host_time.micros_, snapshot);
+    }
+
+    const auto callback_state =
+        host_callback_state_.exchange(HostCallbackState::InFlight, std::memory_order_relaxed);
+    if (callback_state == HostCallbackState::InFlight)
+        return TransportError::InvalidTempoSyncState;
+
+    // Missing/foreign tokens cannot identify a callback. Rounded timestamps can
+    // overlap the intervals for a retry and an omitted frame. Keep transport
+    // retry semantics, but require affirmative continuity before sealing a take.
+    const auto rate = tempo_map_->sample_rate();
+    const bool has_accepted_boundary = last_tempo_sync_frame_count_ != 0;
+    // Distinct continuous boundaries must have increasing rounded timestamps.
+    static_assert(timebase::kMaximumCompiledSampleRate < 1'000'000);
+    const bool stale_boundary =
+        has_accepted_boundary && output_host_time.micros_ <= last_tempo_sync_host_time_micros_;
+    // Adjacent boundaries can rule out an omission that still fits the
+    // cumulative timestamp, including after an untrusted token refusal.
+    const auto adjacent =
+        has_accepted_boundary
+            ? classify_host_interval(output_host_time.micros_, last_tempo_sync_host_time_micros_,
+                                     last_tempo_sync_frame_count_, rate)
+            : HostInterval{};
+    const bool adjacent_continuity = has_accepted_boundary && adjacent.proves_continuity;
+    const bool confirmed_gap =
+        has_expected_tempo_sync_beat_ && !adjacent_continuity &&
+        tempo_sync_frame_anchor_.missed_callback(output_host_time.micros_, rate);
+    // The projection anchor advances only while playing. Stopped callbacks
+    // still supply input to a delayed capture tail, so use accepted boundaries
+    // independently of beat expectation once that anchor is no longer current.
+    const bool possible_gap =
+        has_accepted_boundary && !adjacent_continuity &&
+        (stale_boundary || adjacent.definitively_early || confirmed_gap ||
+         (has_expected_tempo_sync_beat_
+              ? tempo_sync_frame_anchor_.could_omit_frame(output_host_time.micros_, rate)
+              : adjacent.could_omit_frame));
+    // A failed backend call already consumed a block identity.
+    const bool capture_gap =
+        callback_state != HostCallbackState::CaptureFailed &&
+        (stale_boundary || possible_gap ||
+         (callback_state == HostCallbackState::TokenRefused && has_accepted_boundary &&
+          !adjacent_continuity &&
+          (!has_expected_tempo_sync_beat_ ||
+           !tempo_sync_frame_anchor_.proves_continuity(output_host_time.micros_, rate))));
+
+    const auto next_block_index = block_index_;
+    const auto error = begin_tempo_synced_block(frame_count, output_host_time.micros_,
+                                                confirmed_gap, possible_gap, snapshot);
+    // Capture must see a gap even when the next host beat is close enough to
+    // stay in the same epoch. Multiple untrusted refusals coalesce into one gap.
+    if (error == TransportError::None && capture_gap)
+        snapshot.block_index = block_index_++;
+    else if (error != TransportError::None && block_index_ == next_block_index)
+        ++block_index_;
+    if (error == TransportError::None) {
+        last_tempo_sync_host_time_micros_ = output_host_time.micros_;
+        last_tempo_sync_frame_count_ = frame_count;
+    }
+    host_callback_state_.store(error == TransportError::None ? HostCallbackState::Ready
+                                                             : HostCallbackState::CaptureFailed,
+                               std::memory_order_relaxed);
+    return error;
 }
 
 TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
@@ -583,11 +777,13 @@ TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
         loop_changed ||
         !advancing || desired.scrubbing || !desired.loop.enabled)
         loop_pass_index_ = 0;
-    begin_projected_block(desired, projection, timeline_tick_, snapshot);
+    snapshot = {};
+    describe_projected_block(desired, projection, snapshot);
+    accept_projected_block(timeline_tick_, snapshot);
 
     auto make_range = [&](std::uint32_t offset, std::uint32_t count, bool discontinuity,
                           const timebase::TickPosition* forced_end_tick = nullptr) {
-        RangeProjection range;
+        auto& range = snapshot.ranges[snapshot.range_count];
         range.sample_offset = offset;
         range.frame_count = count;
         range.timeline_sample_start = timeline_sample_;
@@ -608,7 +804,8 @@ TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
         } else {
             range.timeline_tick_end = range.timeline_tick_start;
         }
-        append_projected_range(range, snapshot);
+        advance_projected_range(snapshot, snapshot.range_count);
+        ++snapshot.range_count;
         // The internal clock owns an exact sample cursor. Preserve it instead of
         // round-tripping the projected tick through the tempo map.
         timeline_sample_ = end_sample;
@@ -698,8 +895,100 @@ TransportError MasterTransport::begin_internal_block(std::uint32_t frame_count,
     return TransportError::None;
 }
 
+long double
+MasterTransport::TempoSyncFrameAnchor::sample_elapsed_micros(double sample_rate) const noexcept {
+    return frames * 1'000'000.0L / sample_rate;
+}
+
+bool MasterTransport::TempoSyncFrameAnchor::missed_callback(
+    std::int64_t next_host_time_micros, timebase::RationalRate sample_rate) const noexcept {
+    // Retain the producer-end reanchor policy, but compare its one-frame
+    // threshold exactly too. Zero frames here measures lateness past that end.
+    if (classify_host_interval(next_host_time_micros, source_end_host_time_micros, 0, sample_rate)
+            .confirmed_gap)
+        return true;
+    return classify_host_interval(next_host_time_micros, host_time_micros,
+                                  static_cast<std::uint64_t>(frames), sample_rate)
+        .confirmed_gap;
+}
+
+bool MasterTransport::TempoSyncFrameAnchor::could_omit_frame(
+    std::int64_t next_host_time_micros, timebase::RationalRate sample_rate) const noexcept {
+    return classify_host_interval(next_host_time_micros, host_time_micros,
+                                  static_cast<std::uint64_t>(frames), sample_rate)
+        .could_omit_frame;
+}
+
+bool MasterTransport::TempoSyncFrameAnchor::proves_continuity(
+    std::int64_t next_host_time_micros, timebase::RationalRate sample_rate) const noexcept {
+    return classify_host_interval(next_host_time_micros, host_time_micros,
+                                  static_cast<std::uint64_t>(frames), sample_rate)
+        .proves_continuity;
+}
+
+void MasterTransport::TempoSyncFrameAnchor::project(const TempoSyncBlockRequest& request,
+                                                    const TempoSyncBlockState& state, bool reanchor,
+                                                    long double& start, long double& end) noexcept {
+    if (reanchor) {
+        *this = {};
+        host_time_micros = request.output_host_time_micros;
+        source_end_host_time_micros = host_time_micros;
+        source_beat_end = state.beat_start;
+        tempo_bpm = state.tempo_bpm;
+        tempo_tick = tick_end = start;
+    }
+    std::int64_t rounded_end = 0;
+    if (!tempo_sync_block_end_host_time_micros(request, rounded_end))
+        return;
+    const auto elapsed_micros =
+        host_time_distance(request.output_host_time_micros, host_time_micros);
+    const auto exact_start = sample_elapsed_micros(request.sample_rate);
+    const auto source_elapsed =
+        host_time_distance(request.output_host_time_micros, source_end_host_time_micros);
+    const auto rounded_beat_start =
+        static_cast<double>(source_beat_end + source_elapsed * tempo_bpm / 60'000'000.0L);
+    const auto rounded_beat_end = static_cast<double>(
+        state.beat_start + host_time_distance(rounded_end, request.output_host_time_micros) *
+                               state.tempo_bpm / 60'000'000.0L);
+    // Recognize the producer's rounded clock before applying the sample clock.
+    // A tempo change belongs to the same sample boundary as the previous end;
+    // it changes the slope, not the host timestamp's quantization phase.
+    const bool follows_rounded_clock =
+        std::abs(elapsed_micros - exact_start) <= kHostTimeRoundingToleranceMicros &&
+        beats_nearly_equal(state.beat_start, rounded_beat_start, 0.0) &&
+        beats_nearly_equal(state.beat_end, rounded_beat_end, 0.0);
+    if (follows_rounded_clock && state.tempo_bpm != tempo_bpm) {
+        tempo_frame = frames;
+        tempo_tick = tick_end;
+    }
+    const auto step = static_cast<long double>(state.tempo_bpm) * timebase::kTicksPerQuarter /
+                      (60.0L * request.sample_rate);
+    const auto projected_start = tempo_tick + (frames - tempo_frame) * step;
+    const auto projected_end =
+        tempo_tick + (saturating_add(frames, request.frame_count) - tempo_frame) * step;
+    timebase::TickPosition ignored;
+    if (follows_rounded_clock && projected_start < projected_end &&
+        round_ticks(projected_start, ignored) && round_ticks(projected_end, ignored)) {
+        start = projected_start;
+        end = projected_end;
+    } else {
+        // Exact producers and real timestamp gaps retain their own endpoints.
+        host_time_micros = request.output_host_time_micros;
+        frames = 0;
+        tempo_frame = request.frame_count;
+        tempo_tick = end;
+    }
+    frames = saturating_add(frames, request.frame_count);
+    source_end_host_time_micros = rounded_end;
+    source_beat_end = state.beat_end;
+    tempo_bpm = state.tempo_bpm;
+    tick_end = end;
+}
+
 TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_count,
                                                          std::int64_t output_host_time_micros,
+                                                         bool confirmed_callback_gap,
+                                                         bool possible_callback_gap,
                                                          TransportSnapshot& snapshot) noexcept {
     runtime::ScopedNoAlloc no_alloc_guard;
     if (tempo_map_ == nullptr)
@@ -736,73 +1025,106 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
 
     TempoSyncBlockState state;
     const auto source_error = tempo_sync_source_->capture_audio_block(request, state);
-    if (source_error == TempoSyncError::Disabled || source_error == TempoSyncError::BackendFailure)
+    if (source_error == TempoSyncError::BackendFailure || source_error == TempoSyncError::Disabled)
         return TransportError::TempoSyncUnavailable;
-    if (source_error != TempoSyncError::None || !valid_tempo_sync_state(state))
+    if (source_error != TempoSyncError::None)
+        return TransportError::InvalidTempoSyncState;
+    // The source has accepted the commands even if the local projection fails.
+    applied_tempo_sync_playing_generation_ = desired.playing_generation;
+    applied_tempo_sync_seek_generation_ = desired.seek_generation;
+    applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
+    if (!valid_tempo_sync_state(state))
         return TransportError::InvalidTempoSyncState;
     const bool block_playing =
         project_tempo_sync_playing(request, state, previous_playing_).playing_for_block;
-    const auto source_beat_start = state.beat_start;
-    const auto source_beat_end = block_playing ? state.beat_end : state.beat_start;
-    if (!beat_fits_tick_domain(source_beat_start) || !beat_fits_tick_domain(source_beat_end))
+    if (!beat_fits_tick_domain(state.beat_start) ||
+        (block_playing && !beat_fits_tick_domain(state.beat_end)))
         return TransportError::InvalidTempoSyncState;
-    const bool explicit_seek = request.command.request_beat;
+    const bool explicit_seek = desired.seek_generation != applied_seek_generation_;
     const auto continuity_tolerance =
         std::max(1.0e-9, 2.0 * state.tempo_bpm / (60.0 * request.sample_rate));
     const bool inferred_jump =
         has_expected_tempo_sync_beat_ && block_playing &&
-        !beats_nearly_equal(source_beat_start, expected_tempo_sync_beat_, continuity_tolerance);
+        !beats_nearly_equal(state.beat_start, tempo_sync_frame_anchor_.source_beat_end,
+                            continuity_tolerance);
     const bool loop_changed = !first_block_ && desired.loop != previous_loop_;
     const bool transport_started = block_playing && (first_block_ || !previous_playing_);
     const bool playback_epoch_changed =
         explicit_seek || inferred_jump || transport_started || loop_changed;
+    auto next_epoch = playback_epoch_;
     if (playback_epoch_changed &&
-        detail::advance_playback_epoch(playback_epoch_) != TransportError::None) {
+        detail::advance_playback_epoch(next_epoch) != TransportError::None) {
         playback_epoch_exhausted_ = true;
         return TransportError::PlaybackEpochExhausted;
     }
-    if (!block_playing || explicit_seek || inferred_jump || transport_started || loop_changed)
-        loop_pass_index_ = 0;
+    auto next_loop_pass = block_playing && !playback_epoch_changed ? loop_pass_index_ : 0;
 
-    double local_beat_start = source_beat_start;
-    double local_beat_end = source_beat_end;
-    double loop_start_beat = 0.0;
-    double loop_end_beat = 0.0;
-    double next_loop_boundary = 0.0;
+    const auto previous_source_end = tempo_sync_frame_anchor_.tick_end;
+    auto next_frame_anchor = tempo_sync_frame_anchor_;
+    auto source_start = host_ticks(state.beat_start);
+    auto source_end = block_playing ? host_ticks(state.beat_end) : source_start;
+    if (block_playing)
+        next_frame_anchor.project(request, state, playback_epoch_changed || confirmed_callback_gap,
+                                  source_start, source_end);
+    const auto ticks_per_frame = (source_end - source_start) / frame_count;
+    auto local_start = source_start;
+    auto sample_tick_start = source_start;
+    auto local_end = source_end;
+    long double loop_start = 0.0L;
+    long double loop_end = 0.0L;
+    long double ticks_to_wrap = 0.0L;
+    long double ticks_after_wrap = 0.0L;
+    auto source_span = source_end - source_start;
     bool crosses_loop = false;
     bool ends_at_loop = false;
+    bool wraps_between_blocks = false;
     if (block_playing && desired.loop.enabled) {
-        loop_start_beat = ticks_to_beats(desired.loop.start);
-        loop_end_beat = ticks_to_beats(desired.loop.end);
-        const auto loop_length = loop_end_beat - loop_start_beat;
-        const auto source_span = source_beat_end - source_beat_start;
+        loop_start = desired.loop.start.value;
+        loop_end = desired.loop.end.value;
+        const auto loop_length = loop_end - loop_start;
         if (!(loop_length > 0.0) ||
-            (source_span > loop_length && !beats_nearly_equal(source_span, loop_length, 1.0e-9)))
+            (source_span > loop_length &&
+             !beats_nearly_equal(static_cast<double>(source_span / timebase::kTicksPerQuarter),
+                                 static_cast<double>(loop_length / timebase::kTicksPerQuarter),
+                                 1.0e-9)))
             return TransportError::LoopTooShortForMaximumBlock;
 
-        local_beat_start = wrap_loop_beat(source_beat_start, loop_start_beat, loop_end_beat);
-        if (source_beat_start < loop_start_beat) {
-            next_loop_boundary = loop_end_beat;
-        } else {
-            const auto cycle = std::floor((source_beat_start - loop_start_beat) / loop_length);
-            next_loop_boundary = loop_start_beat + (cycle + 1.0) * loop_length;
+        auto start = reduce_host_loop(source_start, loop_start, loop_end, loop_length);
+        const auto end = reduce_host_loop(source_end, loop_start, loop_end, loop_length);
+        if (has_expected_tempo_sync_beat_ && !playback_epoch_changed) {
+            const auto previous =
+                reduce_host_loop(previous_source_end, loop_start, loop_end, loop_length);
+            // An uncorrected timestamp gap can straddle a wrap. An overlap can
+            // instead put the next callback just before a wrap already emitted.
+            wraps_between_blocks =
+                start.cycle_offset > previous.cycle_offset && !pending_discontinuity_;
+            // The previous cycle already owns the wrap in this epoch, even if
+            // the raw clock overlaps it after a timestamp reanchor.
+            if (start.cycle_offset < previous.cycle_offset &&
+                end.cycle_offset >= previous.cycle_offset) {
+                start = {previous.cycle_offset, 0.0L, loop_start};
+                source_span = (source_end - previous_source_end) + previous.phase;
+            }
         }
-        if (source_beat_end > next_loop_boundary &&
-            !beats_nearly_equal(source_beat_end, next_loop_boundary, 1.0e-9)) {
-            if (source_beat_end > next_loop_boundary + loop_length &&
-                !beats_nearly_equal(source_beat_end, next_loop_boundary + loop_length, 1.0e-9))
-                return TransportError::LoopTooShortForMaximumBlock;
-            crosses_loop = true;
-        } else if (beats_nearly_equal(source_beat_end, next_loop_boundary, 1.0e-9)) {
-            ends_at_loop = true;
-        }
-        local_beat_end = crosses_loop || ends_at_loop
-                             ? loop_end_beat
-                             : wrap_loop_beat(source_beat_end, loop_start_beat, loop_end_beat);
+        const auto cycle_distance = end.cycle_offset - start.cycle_offset;
+        if (cycle_distance > loop_length)
+            return TransportError::LoopTooShortForMaximumBlock;
+        ends_at_loop = cycle_distance > 0.0L && end.phase == 0.0L;
+        crosses_loop = cycle_distance > 0.0L && !ends_at_loop;
+        sample_tick_start = start.local_tick;
+        // A crossing after the last sample leaves its prefix for the next
+        // contiguous callback. Emit that prefix only with continuous input.
+        local_start = pending_discontinuity_ && !playback_epoch_changed && !possible_callback_gap
+                          ? loop_start
+                          : sample_tick_start;
+        local_end = cycle_distance > 0.0L ? loop_end : end.local_tick;
+        ticks_to_wrap =
+            start.cycle_offset == 0.0L ? loop_end - source_start : loop_length - start.phase;
+        ticks_after_wrap = end.phase;
     }
 
     timebase::TickPosition local_start_tick;
-    if (!beats_to_ticks(local_beat_start, local_start_tick))
+    if (!round_ticks(local_start, local_start_tick))
         return TransportError::InvalidTempoSyncState;
     BlockProjection projection;
     projection.frame_count = frame_count;
@@ -811,63 +1133,75 @@ TransportError MasterTransport::begin_tempo_synced_block(std::uint32_t frame_cou
         !first_block_ && (block_playing != previous_playing_ || loop_changed);
     projection.transport_started = transport_started;
     projection.reset_requested = explicit_seek || inferred_jump || loop_changed;
-    begin_projected_block(desired, projection, local_start_tick, snapshot);
+    TransportSnapshot candidate;
+    describe_projected_block(desired, projection, candidate);
+    candidate.playback_epoch = next_epoch;
 
-    auto make_range = [&](std::uint32_t offset, std::uint32_t count, double beat_start,
-                          double beat_end, bool discontinuity) {
-        RangeProjection range;
+    auto make_range = [&](std::uint32_t offset, std::uint32_t count, long double tick_start,
+                          long double tick_end, long double sample_start, bool discontinuity) {
+        auto& range = candidate.ranges[candidate.range_count++];
         range.sample_offset = offset;
         range.frame_count = count;
-        beats_to_ticks(beat_start, range.timeline_tick_start);
-        beats_to_ticks(block_playing ? beat_end : beat_start, range.timeline_tick_end);
+        round_ticks(tick_start, range.timeline_tick_start);
+        round_ticks(tick_end, range.timeline_tick_end);
         range.timeline_sample_start = tempo_map_->ticks_to_samples(range.timeline_tick_start);
         range.tempo_bpm = state.tempo_bpm;
         range.discontinuity = discontinuity;
         range.host_beat_mapping = true;
-        range.host_tick_start = beat_start * static_cast<double>(timebase::kTicksPerQuarter);
-        range.host_tick_end = (block_playing ? beat_end : beat_start) *
-                              static_cast<double>(timebase::kTicksPerQuarter);
+        range.host_tick_start = static_cast<double>(tick_start);
+        range.host_tick_end = static_cast<double>(tick_end);
         range.has_precise_host_ticks = true;
-        range.playback_epoch = playback_epoch_;
-        range.loop_pass_index = block_playing && desired.loop.enabled ? loop_pass_index_ : 0;
-        append_projected_range(range, snapshot);
+        range.playback_epoch = next_epoch;
+        range.loop_pass_index = block_playing && desired.loop.enabled ? next_loop_pass : 0;
+        range.host_sample_tick_start = static_cast<double>(sample_start);
+        range.host_ticks_per_frame = static_cast<double>(ticks_per_frame);
     };
 
-    const bool first_discontinuity = pending_discontinuity_ || explicit_seek || inferred_jump;
-    pending_discontinuity_ = false;
+    if (wraps_between_blocks)
+        ++next_loop_pass;
+    const bool first_discontinuity =
+        pending_discontinuity_ || explicit_seek || inferred_jump || wraps_between_blocks;
+    bool next_discontinuity = false;
     if (!crosses_loop) {
-        make_range(0, frame_count, local_beat_start, local_beat_end, first_discontinuity);
+        make_range(0, frame_count, local_start, local_end, sample_tick_start, first_discontinuity);
         if (ends_at_loop) {
-            ++loop_pass_index_;
-            pending_discontinuity_ = true;
+            ++next_loop_pass;
+            next_discontinuity = true;
         }
     } else {
-        const auto source_span = source_beat_end - source_beat_start;
-        const auto boundary_fraction = (next_loop_boundary - source_beat_start) / source_span;
-        auto first_count = static_cast<std::uint32_t>(
-            std::ceil(boundary_fraction * static_cast<double>(frame_count)));
+        const auto split_frame = ticks_to_wrap * frame_count / source_span;
+        const auto nearest = std::round(split_frame);
+        const auto split = std::abs(split_frame - nearest) <= 1.0e-8L ? nearest : split_frame;
+        auto first_count = static_cast<std::uint32_t>(std::ceil(split));
         first_count = std::clamp(first_count, std::uint32_t{1}, frame_count);
-        make_range(0, first_count, local_beat_start, loop_end_beat, first_discontinuity);
+        make_range(0, first_count, local_start, loop_end, sample_tick_start, first_discontinuity);
         const auto remaining = frame_count - first_count;
-        ++loop_pass_index_;
+        ++next_loop_pass;
         if (remaining > 0) {
-            const auto second_end = loop_start_beat + (source_beat_end - next_loop_boundary);
-            make_range(first_count, remaining, loop_start_beat, second_end, true);
+            const auto after_wrap_sample =
+                loop_start + first_count * ticks_per_frame - ticks_to_wrap;
+            make_range(first_count, remaining, loop_start, loop_start + ticks_after_wrap,
+                       after_wrap_sample, true);
         } else {
-            pending_discontinuity_ = true;
+            next_discontinuity = true;
         }
     }
 
-    finish_projected_block(desired, projection, snapshot);
-    has_expected_tempo_sync_beat_ = block_playing;
-    expected_tempo_sync_beat_ = state.beat_end;
-    applied_tempo_sync_playing_generation_ = desired.playing_generation;
-    applied_tempo_sync_seek_generation_ = desired.seek_generation;
-    applied_tempo_sync_tempo_generation_ = desired.tempo_sync_tempo_generation;
-    // A block whose ranges failed validation is one the caller is told not to
-    // render, so it must not become the position a view draws either.
-    if (!valid_transport_ranges(snapshot))
+    // A refused range cannot consume commands or advance the accepted clocks.
+    if (!valid_transport_ranges(candidate))
         return TransportError::InvalidTempoSyncState;
+
+    accept_projected_block(local_start_tick, candidate);
+    for (std::uint8_t index = 0; index < candidate.range_count; ++index)
+        advance_projected_range(candidate, index);
+    finish_projected_block(desired, projection, candidate);
+    snapshot = candidate;
+    playback_epoch_ = next_epoch;
+    loop_pass_index_ = next_loop_pass;
+    pending_discontinuity_ = next_discontinuity;
+    applied_seek_generation_ = desired.seek_generation;
+    tempo_sync_frame_anchor_ = next_frame_anchor;
+    has_expected_tempo_sync_beat_ = block_playing;
     publish_playhead(playhead_from_block(snapshot));
     return TransportError::None;
 }
@@ -907,7 +1241,10 @@ void MasterTransport::reset() noexcept {
     first_block_ = true;
     pending_discontinuity_ = false;
     has_expected_tempo_sync_beat_ = false;
-    expected_tempo_sync_beat_ = 0.0;
+    last_tempo_sync_host_time_micros_ = 0;
+    last_tempo_sync_frame_count_ = 0;
+    host_callback_state_.store(HostCallbackState::Ready, std::memory_order_relaxed);
+    tempo_sync_frame_anchor_ = {};
     // Retire the previous lifecycle's reading instead of leaving it readable
     // until the first block of the next one, which is exactly the moment a
     // reader would draw a playhead belonging to a program that is gone.
