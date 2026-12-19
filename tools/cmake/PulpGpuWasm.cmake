@@ -28,6 +28,12 @@
 
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/PulpWebOptions.cmake")
+
+if(NOT PULP_WEB_UI)
+    return()
+endif()
+
 if(NOT EMSCRIPTEN)
     message(STATUS "PulpGpuWasm: GPU DSP module skipped (not an Emscripten build).")
     return()
