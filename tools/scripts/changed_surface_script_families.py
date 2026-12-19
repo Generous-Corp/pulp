@@ -1005,8 +1005,22 @@ def outside_gate_profile(build_dir: Path, tests: dict | None = None) -> list[str
 
 def gate_profile_build(root: Path, current: Path) -> Path | None:
     """Find a configured sibling build that can authoritatively run the gate check."""
+    def configure_stamp(build: Path) -> float:
+        cache_stamp = (build / "CMakeCache.txt").stat().st_mtime
+        reply_stamp = inventory.codemodel_reply_mtime(build)
+        return max(cache_stamp, reply_stamp or 0)
+
     candidates: list[Path] = []
     current = current.resolve()
+    cmake_inputs = []
+    try:
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True,
+                                 capture_output=True).stdout.decode("utf-8", "replace").split("\0")
+        cmake_inputs = [root / rel for rel in tracked
+                        if rel == "CMakeLists.txt" or rel.endswith("/CMakeLists.txt")
+                        or rel.endswith(".cmake")]
+    except (OSError, subprocess.CalledProcessError):
+        cmake_inputs = []
     for candidate in sorted(root.glob("build*")):
         if not candidate.is_dir() or candidate.resolve() == current:
             continue
@@ -1016,10 +1030,22 @@ def gate_profile_build(root: Path, current: Path) -> Path | None:
             continue
         if outside_gate_profile(candidate):
             continue
+        cache = candidate / "CMakeCache.txt"
+        if not cache.is_file():
+            print(f"changed-surface script families: rejecting gate-profile candidate "
+                  f"{candidate}: missing CMakeCache.txt")
+            continue
+        stamp = configure_stamp(candidate)
+        stale_input = next((path for path in cmake_inputs
+                            if path.is_file() and path.stat().st_mtime > stamp), None)
+        if stale_input is not None:
+            print(f"changed-surface script families: rejecting gate-profile candidate "
+                  f"{candidate}: configure stamp predates tracked CMake input {stale_input}")
+            continue
         candidates.append(candidate.resolve())
     if not candidates:
         return None
-    return max(candidates, key=lambda path: (path / "CMakeCache.txt").stat().st_mtime_ns)
+    return max(candidates, key=configure_stamp)
 
 
 def describe_drift(current: str, regenerated: str) -> list[str]:
