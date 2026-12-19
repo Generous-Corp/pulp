@@ -1197,9 +1197,21 @@ def _main(argv, resources: contextlib.ExitStack):
             _write_generated_module(mod, dsp)
         except (ExistingModuleSlug, InvalidModuleSlug) as e:
             log(f"refused the generated slug {slug!r}: {e}")
-            ctx = ("The module slug was rejected before any file was written:\n"
-                   f"{e}\nChoose a new slug that does not replace an existing "
-                   "module or source file.")
+            if isinstance(e, ExistingModuleSlug):
+                ctx = (
+                    "The module slug was rejected before any file was written. "
+                    "This is a name collision, not a reason to abandon the "
+                    "requested module. Keep the same implementation and choose "
+                    "a fresh, unique A-Z0-9 slug. Do not choose another generic "
+                    "existing name or reuse the rejected slug.\n"
+                    f"{e}\n"
+                    "Return the complete manifest and source again with the "
+                    "new slug used consistently in every identity field and "
+                    "forge_module_slug() declaration.")
+            else:
+                ctx = ("The module slug was rejected before any file was written:\n"
+                       f"{e}\nChoose a new slug that does not replace an existing "
+                       "module or source file.")
             continue
         _wire_entry(slug)
         _assert_no_duplicate_models()

@@ -752,6 +752,29 @@ You MUST:
 
 The full recipe is in `tools/scripts/sign-notarize-auv3-mac.sh`.
 
+For a local macOS discovery check, use an ad-hoc signature and the generated
+entitlements. This does not use a real signing identity or produce a release
+artifact. After building the generated `${target}_AUv3Host` target, set
+`bundle` to the resulting `.app`, then sign from the inside out:
+
+```bash
+bundle="build/AUv3/<Plugin>.app"
+framework="$bundle/Contents/Frameworks/<Plugin>AUv3Framework.framework"
+appex="$bundle/Contents/PlugIns/<Plugin>.appex"
+codesign --force --sign - "$framework"
+codesign --force --sign - --entitlements \
+  build/AUv3/<target>_AUv3.entitlements "$appex"
+codesign --force --sign - --entitlements \
+  build/AUv3/<target>_AUv3Host.entitlements "$bundle"
+codesign --verify --strict --deep "$bundle"
+open "$bundle"
+pluginkit -mAvvv -p com.apple.AudioUnit-UI | grep '<bundle-id>'
+```
+
+The framework must be signed before the appex, and the appex before the
+container app. Run this only for local PlugInKit discovery. Release builds use
+the real identity and notarization flow above.
+
 For the reusable dev-signing cred layout that step 5 consumes
 (`PULP_TEAM_ID` / `PULP_NOTARY_*`), see
 [`docs/guides/ios-dev-signing.md`](../../../docs/guides/ios-dev-signing.md) —
