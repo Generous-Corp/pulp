@@ -61,6 +61,13 @@ set(_configure_args -S "${_source}" -B "${_build}" -G Ninja
     -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=${PULP_PARENT_CXX_COMPILER}"
     "-DCMAKE_CXX_FLAGS=${PULP_PARENT_CXX_FLAGS} ${PULP_PARENT_INSTRUMENTATION_CXX_FLAGS}"
     "-DCMAKE_EXE_LINKER_FLAGS=${PULP_PARENT_EXE_LINKER_FLAGS} ${PULP_PARENT_INSTRUMENTATION_LINKER_FLAGS}")
+string(TOLOWER "${_config}" _config_lower)
+if(_config_lower STREQUAL "debug")
+    # Coverage and sanitizer providers are Debug SDKs by design. Acknowledge
+    # that in this test-only external consumer while keeping the SDK guard
+    # enforced for ordinary consumers.
+    list(APPEND _configure_args -DPULP_ALLOW_DEBUG_SDK=ON)
+endif()
 if(PULP_PARENT_SANITIZER)
     list(APPEND _configure_args "-DPULP_SANITIZER=${PULP_PARENT_SANITIZER}")
 endif()

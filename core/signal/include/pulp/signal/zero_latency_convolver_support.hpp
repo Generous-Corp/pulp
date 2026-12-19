@@ -150,14 +150,20 @@
 
 namespace pulp::signal {
 
+/// Selects how the convolver ingests an impulse response.
+enum class IrIngestMode {
+    processed,
+    verbatim,
+};
+
 /// IR amplitude policy applied at load, after resampling and tail trim.
 /// The right choice is data-dependent — a reverb IR wants constant broadband
 /// send level, a cabinet IR wants a flat 0 dB peak — so this is a parameter,
 /// not a constant.
 enum class IrNormalizeMode {
-    none,    ///< File passes through untouched (match / linear-phase EQ kernels).
-    peak,    ///< max|h| = 1 (cabinet / mic-response IRs).
-    energy,  ///< sum h^2 = 1 per output ear (default; convolution reverb).
+    none,   ///< Skip amplitude normalization.
+    peak,   ///< max|h| = 1 (cabinet / mic-response IRs).
+    energy, ///< sum h^2 = 1 per output ear (default; convolution reverb).
 };
 
 namespace detail {
