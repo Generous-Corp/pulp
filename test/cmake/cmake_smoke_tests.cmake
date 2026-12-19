@@ -1,6 +1,14 @@
 # CMake, install-layout, SDK, signing, and configure smoke tests.
 # Included by test/CMakeLists.txt; keep related test registrations here.
 
+# Shared iOS HostApp source contract. This runs without an SDK and catches
+# regressions that would otherwise require launching a Simulator app.
+add_test(NAME cmake-ios-hostapp-contract
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ios_hostapp_contract.sh
+            ${CMAKE_SOURCE_DIR})
+set_tests_properties(cmake-ios-hostapp-contract PROPERTIES
+    LABELS "cmake;ios" TIMEOUT 60)
+
 # iOS AUv3 helper configure smoke (macOS host only; skipped when iOS SDK absent).
 # A fresh checkout pays the FetchContent bootstrap cost (~5–7 min on CI macs).
 # Local self-hosted runners can exceed that during cache churn, so leave

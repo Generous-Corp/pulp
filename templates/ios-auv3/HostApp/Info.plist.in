@@ -31,6 +31,21 @@
     <string>@PLUGIN_DEPLOYMENT_TARGET@</string>
     <key>UILaunchScreen</key>
     <dict/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict>
+            <key>UIWindowSceneSessionRoleApplication</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Default Configuration</string>
+                </dict>
+            </array>
+        </dict>
+    </dict>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
@@ -83,9 +98,8 @@
             <integer>@PLUGIN_AU_VERSION_INT@</integer>
         </dict>
     </array>
-    <!-- AVAudioSession needs a microphone-usage description on iOS 17+
-         even for effects that only use AVAudioEngine.inputNode in a host
-         context. Without it the engine throws on .start(). -->
+    <!-- AVAudioSession needs a microphone-usage description when an effect
+         is explicitly played through the host input bus. -->
     <key>NSMicrophoneUsageDescription</key>
     <string>@PLUGIN_NAME@ uses the microphone to feed audio through the loaded Audio Unit.</string>
 </dict>

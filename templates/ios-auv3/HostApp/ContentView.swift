@@ -94,7 +94,7 @@ struct ContentView: View {
             // Auto-Play after 1.5s so the audio path lights up without a
             // tap — useful for `simctl io booted recordVideo` smoke runs.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if !host.isPlaying && host.audioUnit != nil { host.toggle() }
+                if !host.isPlaying && host.audioUnit != nil && !host.requiresInputBus { host.toggle() }
             }
 
             // First-install registration race: iOS may not have scanned a
@@ -356,6 +356,8 @@ final class PulpAUv3Host: ObservableObject {
     private let engine = AVAudioEngine()
     private var node: AVAudioUnit?
     private var midiBlock: AUScheduleMIDIEventBlock?
+    fileprivate var requiresInputBus = false
+    private var inputConnected = false
 
     // Read the embedded AUv3 extension's AudioComponentDescription back
     // from the HostApp's own Info.plist. `pulp_add_ios_host_app()`
@@ -505,12 +507,12 @@ final class PulpAUv3Host: ObservableObject {
                 }
                 self.engine.attach(node)
 
-                // Effects need a source feeding them — otherwise they
-                // silently process zeros. Instruments (aumu) drive
-                // themselves via MIDI events sent below in toggle().
-                if desc.componentType != kAudioUnitType_MusicDevice {
-                    self.engine.connect(self.engine.inputNode, to: node, format: nil)
-                }
+                // Effects need a source feeding them, but discovery must not
+                // touch AVAudioEngine.inputNode. Accessing it initializes
+                // RemoteIO and can abort a Simulator host before playback.
+                // Connect the input bus only when playback is requested below.
+                self.requiresInputBus = desc.componentType != kAudioUnitType_MusicDevice
+                self.inputConnected = false
                 self.engine.connect(node, to: self.engine.mainMixerNode, format: nil)
 
                 // For an instrument (aumu), wire a MIDI event block so
@@ -558,11 +560,15 @@ final class PulpAUv3Host: ObservableObject {
             isPlaying = false
         } else {
             do {
+                if requiresInputBus && !inputConnected, let node {
+                    engine.connect(engine.inputNode, to: node, format: nil)
+                    inputConnected = true
+                }
                 try engine.start()
                 isPlaying = true
                 // Trigger a sustained C4 (note 60) for the instrument
                 // path so we hear something when Play is tapped. Effects
-                // don't need MIDI — they're fed by inputNode in discover().
+                // are connected to the input bus only at this playback point.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                     self?.sendNote(noteOn: true, key: 60, velocity: 100)
                 }
