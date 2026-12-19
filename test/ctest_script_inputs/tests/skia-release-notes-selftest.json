@@ -1,0 +1,12 @@
+{
+ "name": "skia-release-notes-selftest",
+ "record": {
+  "entry": "tools/scripts/test_skia_release_notes.py",
+  "inputs": [
+   "tools/scripts/fixtures/skia_release_notes.fixture",
+   "tools/scripts/skia_release_notes.py",
+   "tools/scripts/test_skia_release_notes.py"
+  ],
+  "kind": "python"
+ }
+}

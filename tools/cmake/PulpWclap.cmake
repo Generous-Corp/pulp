@@ -31,6 +31,8 @@
 
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/PulpWebOptions.cmake")
+
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
     message(STATUS "PulpWclap: WebCLAP targets skipped (not a wasi-sdk build).")
     return()
