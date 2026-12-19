@@ -11,8 +11,8 @@
   "tests": [
     "Vellum freeze",
     "Vellum trusted freeze",
-    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
-    "governed GPU render build"
+    "governed GPU render build",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>"
   ],
   "disposition": "pulp-only"
 }
