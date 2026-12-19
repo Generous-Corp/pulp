@@ -3,6 +3,9 @@
 # helpers). Each is self-contained: it reads only the source tree and
 # fixtures, so it runs on any configured build.
 if(Python3_Interpreter_FOUND)
+    add_test(NAME skia-release-notes-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_skia_release_notes.py")
+    set_tests_properties(skia-release-notes-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     # glitch_trace.py: planted click/dropout found at their samples, a clean
     # tone found clean (negative control), and a sample joined to the trace
     # block that rendered it (end to end when trace_processor is installed).
