@@ -799,6 +799,29 @@ class DriftCheckTest(FamilyFixture):
         self.assertIn("rejecting gate-profile candidate", output.getvalue())
         self.assertIn("tracked CMake input", output.getvalue())
 
+    def test_a_stale_gate_cmake_module_is_skipped(self) -> None:
+        """The freshness guard covers tracked CMake modules as well as lists."""
+        self.write(".gitignore", "build-*/\n")
+        self.write("cmake/GateInput.cmake", "set(GATE_INPUT ON)\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "cmake/GateInput.cmake"], check=True)
+        coverage = self.root / "build-cov"
+        gate = self.root / "build-gate"
+        for build, build_type in ((coverage, "Debug"), (gate, "Release")):
+            build.mkdir()
+            (build / "CMakeCache.txt").write_text(
+                f"CMAKE_BUILD_TYPE:STRING={build_type}\n", encoding="utf-8")
+            (build / "CTestTestfile.cmake").touch()
+        old = (gate / "CMakeCache.txt").stat().st_mtime - 100
+        os.utime(gate / "CMakeCache.txt", (old, old))
+        future = (gate / "CMakeCache.txt").stat().st_mtime + 100
+        os.utime(self.root / "cmake/GateInput.cmake", (future, future))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), unittest.mock.patch.object(
+                families.script_test_inputs, "stale_build_reason", return_value=None):
+            result = self.check(["tools/scripts/test_a.py"], build=str(coverage))
+        self.assertEqual(result, families.SKIP_EXIT)
+        self.assertIn("cmake/GateInput.cmake", output.getvalue())
+
     def test_a_build_outside_the_gate_profile_refuses_to_write(self) -> None:
         build = self.build_with_cache(CMAKE_BUILD_TYPE="Release", PULP_BUILD_EXAMPLES="ON")
         err = io.StringIO()
