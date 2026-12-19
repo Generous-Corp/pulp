@@ -3680,6 +3680,42 @@ class PlatformManifestTests(unittest.TestCase):
             self.assertNotIn("source_roots", manifest)
 
 
+class WindowsArm64ConfigureTests(unittest.TestCase):
+    def test_export_requires_native_arm64_compiler_and_gpu_skia(self):
+        from vellum_closure import configure_record, windows_arm64_platform_violations
+
+        for generator, compiler, gpu, skia, valid in (
+            ("ARM64", "ARM64", "ON", "1", True),
+            ("ARM64", "ARM64EC", "ON", "1", False),
+            ("ARM64", "x64", "ON", "1", False),
+            ("ARM64", "", "ON", "1", False),
+            ("x64", "ARM64", "ON", "1", False),
+            ("", "ARM64", "ON", "1", False),
+            ("ARM64", "ARM64", "OFF", "1", False),
+            ("ARM64", "ARM64", "ON", "0", False),
+        ):
+            with self.subTest(generator=generator, compiler=compiler, gpu=gpu, skia=skia), \
+                    tempfile.TemporaryDirectory() as tmp:
+                build = Path(tmp)
+                (build / "CMakeCache.txt").write_text(
+                    f"CMAKE_GENERATOR_PLATFORM:INTERNAL={generator}\n"
+                    f"PULP_ENABLE_GPU:BOOL={gpu}\nPULP_HAS_SKIA:INTERNAL={skia}\n", encoding="utf-8",
+                )
+                cmake_files = build / "CMakeFiles/4.4.3"
+                cmake_files.mkdir(parents=True)
+                (cmake_files / "CMakeSystem.cmake").write_text(
+                    'set(CMAKE_SYSTEM_NAME "Windows")\nset(CMAKE_SYSTEM_PROCESSOR "AMD64")\n', encoding="utf-8",
+                )
+                (cmake_files / "CMakeCXXCompiler.cmake").write_text(
+                    'set(CMAKE_CXX_COMPILER_ID "MSVC")\n'
+                    f'set(CMAKE_CXX_COMPILER_ARCHITECTURE_ID "{compiler}")\n', encoding="utf-8",
+                )
+                configure = configure_record(build)
+                self.assertEqual(not windows_arm64_platform_violations({"configure": configure}), valid)
+                if valid:
+                    self.assertEqual(configure["identity"]["processor"], "arm64")
+
+
 class ExportMetadataTests(unittest.TestCase):
     SHA = "a" * 40
     ENV = {"GITHUB_SHA": SHA, "ImageVersion": "20261111.196.1", "ImageOS": "ubuntu26"}
