@@ -1012,15 +1012,17 @@ def gate_profile_build(root: Path, current: Path) -> Path | None:
 
     candidates: list[Path] = []
     current = current.resolve()
-    cmake_inputs = []
+    cmake_inputs: list[Path] | None = []
+    cmake_inputs_error: str | None = None
     try:
         tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True,
                                  capture_output=True).stdout.decode("utf-8", "replace").split("\0")
         cmake_inputs = [root / rel for rel in tracked
                         if rel == "CMakeLists.txt" or rel.endswith("/CMakeLists.txt")
                         or rel.endswith(".cmake")]
-    except (OSError, subprocess.CalledProcessError):
-        cmake_inputs = []
+    except (OSError, subprocess.CalledProcessError) as error:
+        cmake_inputs = None
+        cmake_inputs_error = str(error)
     for candidate in sorted(root.glob("build*")):
         if not candidate.is_dir() or candidate.resolve() == current:
             continue
@@ -1034,6 +1036,10 @@ def gate_profile_build(root: Path, current: Path) -> Path | None:
         if not cache.is_file():
             print(f"changed-surface script families: rejecting gate-profile candidate "
                   f"{candidate}: missing CMakeCache.txt")
+            continue
+        if cmake_inputs is None:
+            print(f"changed-surface script families: rejecting gate-profile candidate "
+                  f"{candidate}: cannot enumerate tracked CMake inputs ({cmake_inputs_error})")
             continue
         stamp = configure_stamp(candidate)
         stale_input = next((path for path in cmake_inputs

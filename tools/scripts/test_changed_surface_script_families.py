@@ -778,6 +778,8 @@ class DriftCheckTest(FamilyFixture):
     def test_a_stale_gate_sibling_is_skipped(self) -> None:
         """A gate sibling configured before a tracked CMake input is unusable."""
         self.write(".gitignore", "build-*/\n")
+        self.write("CMakeLists.txt", "project(stale_gate)\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "CMakeLists.txt"], check=True)
         coverage = self.root / "build-cov"
         gate = self.root / "build-gate"
         for build, build_type in ((coverage, "Debug"), (gate, "Release")):
@@ -785,14 +787,13 @@ class DriftCheckTest(FamilyFixture):
             (build / "CMakeCache.txt").write_text(
                 f"CMAKE_BUILD_TYPE:STRING={build_type}\n", encoding="utf-8")
             (build / "CTestTestfile.cmake").touch()
-        cmake = self.root / "CMakeLists.txt"
-        self.write("CMakeLists.txt", "project(stale_gate)\n")
         old = (gate / "CMakeCache.txt").stat().st_mtime - 100
         os.utime(gate / "CMakeCache.txt", (old, old))
         future = (gate / "CMakeCache.txt").stat().st_mtime + 100
-        os.utime(cmake, (future, future))
+        os.utime(self.root / "CMakeLists.txt", (future, future))
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
+        with contextlib.redirect_stdout(output), unittest.mock.patch.object(
+                families.script_test_inputs, "stale_build_reason", return_value=None):
             result = self.check(["tools/scripts/test_a.py"], build=str(coverage))
         self.assertEqual(result, families.SKIP_EXIT)
         self.assertIn("rejecting gate-profile candidate", output.getvalue())
