@@ -955,10 +955,16 @@ topology rebuild; swap/work counters are atomic/read-only diagnostics.
 
 ### `ZeroLatencyConvolver`
 
-`prepare(double sample_rate, int max_block, int channels)` fixes all scheduler
-storage. `load_impulse_response(const SampleType* const* channels, int
-channel_count, int samples, double ir_sample_rate)` copies, resamples and
-publishes an IR and is non-RT. Gain/trim are dB; predelay/fade are ms;
+`prepare(sample_rate, max_block, channels, ingest_mode)` sizes the engine and
+selects how subsequent calls to `load_impulse_response()` prepare the IR.
+`IrIngestMode::processed` is the default. It resamples, removes DC, trims and
+fades the tail, and applies normalization. `IrIngestMode::verbatim` requires
+the IR sample rate to match the session rate and preserves all tap values and
+the original length. Both modes build the partition schedule and spectra.
+Call `prepare()` and `load_impulse_response()` off the audio thread while
+processing is stopped.
+
+Gain/trim are dB; predelay/fade are ms;
 wet/dry/width are `[0,100]`; cuts are Hz; normalize mode is an enum; true-stereo
 is boolean; taps-per-phase is a positive quality integer. `process(in,out,frames)`
 accepts `frames <= max_block`, permits only the documented channel aliasing, and
