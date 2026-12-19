@@ -8,7 +8,6 @@ set(_gpu_neutral_sources
     src/gpu_diagnostics.cpp
     src/gpu_pass.cpp
     src/gpu_pass_internal.hpp
-    src/gpu_surface_dawn.cpp
 )
 foreach(_gpu_neutral_source IN LISTS _gpu_neutral_sources)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/${_gpu_neutral_source}" _gpu_neutral_contents)
@@ -111,8 +110,7 @@ else()
         src/gpu_proc_installer.cpp
         src/gpu_proc_installer_native.cpp
         src/gpu_startup_report.cpp
-        src/gpu_surface_dawn.cpp
-        src/render_observer.cpp
+            src/render_observer.cpp
         src/gpu_compute.cpp
     )
     target_link_libraries(pulp-gpu-device

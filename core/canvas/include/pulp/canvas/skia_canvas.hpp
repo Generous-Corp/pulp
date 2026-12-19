@@ -42,10 +42,8 @@ class GrDirectContext;
 // that misses the Skia compile definitions can still consume this header.
 #if defined(SK_GRAPHITE)
 #define PULP_CANVAS_GRAPHITE 1
-#define GPU_CANVAS_GRAPHITE 1
 #else
 #define PULP_CANVAS_GRAPHITE 0
-#define GPU_CANVAS_GRAPHITE 0
 #endif
 #if defined(SK_GANESH)
 #define PULP_CANVAS_GANESH 1

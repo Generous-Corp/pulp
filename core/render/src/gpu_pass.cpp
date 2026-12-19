@@ -1629,7 +1629,7 @@ GpuStatus draw_gpu_texture(canvas::Canvas& canvas, const GpuTexture& texture, fl
         return Err(make_error(GpuError::Kind::invalid_argument,
                               "an unsubmitted GpuFrame writes this texture; submit it first"));
 
-#if GPU_CANVAS_GRAPHITE
+#if defined(PULP_CANVAS_GRAPHITE) && PULP_CANVAS_GRAPHITE
     auto* skia = dynamic_cast<canvas::SkiaCanvas*>(&canvas);
     if (skia == nullptr)
         return Err(make_error(GpuError::Kind::unavailable,
