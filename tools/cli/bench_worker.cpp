@@ -173,12 +173,18 @@ WorkerResult execute_worker(const std::string& request_document) {
         const auto metrics = metric_catalog(plan.suites);
         for (const auto& metric : metrics)
             result.samples.push_back({metric.id, {}, 0, "suite or counter unavailable"});
-        if (plan.suites != std::vector<std::string>{"cpu"}) {
+        const auto supported_suite = [](const std::string& suite) {
+            return suite == "cpu" || suite == "startup" || suite == "memory";
+        };
+        if (std::any_of(plan.suites.begin(), plan.suites.end(), [&](const auto& suite) {
+                return !supported_suite(suite);
+            })) {
             result.exit_code = 3;
-            result.reason = "worker supports the CPU suite only";
+            result.reason = "worker supports CPU, startup, and memory suites only";
             return result;
         }
-        if (request.control != "comparison" && request.control != "aa" && request.control != "cpu")
+        if (request.control != "comparison" && request.control != "aa" && request.control != "cpu" &&
+            request.control != "startup-delay" && request.control != "memory")
             throw std::runtime_error("unsupported CPU control");
         const auto config = plan.configs[request.config];
         const bool use_b = request.control == "comparison" && request.side == 'B';
@@ -196,9 +202,11 @@ WorkerResult execute_worker(const std::string& request_document) {
             throw std::runtime_error("cannot infer plugin format");
         auto spec = stimulus(plan, config);
         auto info = plugin_lab::resolve_plugin_info(bundle, *native_format, "");
+        const auto load_begin = Clock::now();
         auto slot = host::PluginSlot::load(info);
         if (!slot)
             throw std::runtime_error("plugin load failed");
+        const auto load_ms = std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
         SlotRelease release{*slot};
         slot->set_preferred_channel_layout(spec.inputs, spec.outputs);
         const auto& state_path = use_b ? plan.state_b : plan.state_a;
@@ -208,8 +216,11 @@ WorkerResult execute_worker(const std::string& request_document) {
                 throw std::runtime_error("plugin state restore failed");
             result.state_hash = runtime::sha256_hex(bytes);
         }
+        const auto prepare_begin = Clock::now();
         if (!slot->prepare(config.rate, config.block))
             throw std::runtime_error("plugin prepare failed");
+        const auto prepare_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - prepare_begin).count();
         const auto parameters = slot->parameters();
         for (const auto [id, value] : spec.parameters) {
             const auto parameter = std::find_if(parameters.begin(), parameters.end(),
@@ -230,6 +241,7 @@ WorkerResult execute_worker(const std::string& request_document) {
         std::vector<double> calibration;
         const auto warm_calls = (config.rate + config.block - 1) / config.block;
         calibration.reserve(warm_calls);
+        std::optional<double> first_output_ms;
         for (int i = 0; i < warm_calls; ++i) {
             const auto offset = (static_cast<std::uint64_t>(i) * config.block) % spec.frames;
             const auto available = std::min<std::uint64_t>(config.block, spec.frames - offset);
@@ -241,6 +253,8 @@ WorkerResult execute_worker(const std::string& request_document) {
             const auto in = static_cast<const audio::Buffer<float>&>(warm_input).view();
             const auto begin = Clock::now();
             slot->process(out, in, midi_in, midi_out, parameter_events, config.block);
+            if (!first_output_ms)
+                first_output_ms = std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
             calibration.push_back(
                 std::chrono::duration<double, std::nano>(Clock::now() - begin).count());
             if (plugin_lab::is_apple_audio_unit(*native_format))
@@ -253,7 +267,8 @@ WorkerResult execute_worker(const std::string& request_document) {
                 throw std::runtime_error(
                     "stimulus parameter readback differs from requested value");
         }
-        const double plant_ns = request.control == "cpu" && request.side == 'B'
+        const double plant_ns = (request.control == "cpu" || request.control == "startup-delay") &&
+                                        request.side == 'B'
                                     ? percentile(calibration, .5) * 2 * plan.margin
                                     : 0;
         auto content = choc::value::createObject("");
@@ -320,6 +335,18 @@ WorkerResult execute_worker(const std::string& request_document) {
             cpu_before && cpu_after ? std::optional((*cpu_after - *cpu_before) / audio_seconds)
                                     : std::nullopt,
             cpu_before && cpu_after ? "" : "process CPU counter unavailable");
+        set("startup.fresh.load", load_ms);
+        set("startup.fresh.instantiate", prepare_ms);
+        set("startup.fresh.first_output", first_output_ms);
+#ifndef _WIN32
+        if (std::find(plan.suites.begin(), plan.suites.end(), "memory") != plan.suites.end()) {
+            rusage usage{};
+            if (getrusage(RUSAGE_SELF, &usage) == 0)
+                set("memory.peak", static_cast<double>(usage.ru_maxrss));
+            else
+                set("memory.peak", std::nullopt, "peak memory counter unavailable");
+        }
+#endif
         auto fairness = choc::value::createObject("");
         fairness.setMember("bus_layout",
                            std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs));
