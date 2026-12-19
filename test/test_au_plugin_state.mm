@@ -442,7 +442,7 @@ public:
 };
 
 class TestAUMonoProcessor : public TestAUEffectProcessor {
-public:
+  public:
     pulp::format::PluginDescriptor descriptor() const override {
         auto d = TestAUEffectProcessor::descriptor();
         d.input_buses = {{"Audio In", 1}};
@@ -452,7 +452,7 @@ public:
 };
 
 class TestAUMonoToStereoProcessor : public TestAUEffectProcessor {
-public:
+  public:
     pulp::format::PluginDescriptor descriptor() const override {
         auto d = TestAUEffectProcessor::descriptor();
         d.input_buses = {{"Audio In", 1}};
@@ -2266,8 +2266,9 @@ TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
             desc.componentSubType = 'TMon';
             ScopedFactoryRegistration registration(create_mono_processor);
             NSError* error = nil;
-            PulpAudioUnit* unit =
-                [[PulpAudioUnit alloc] initWithComponentDescription:desc options:0 error:&error];
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
             REQUIRE(unit != nil);
             REQUIRE(error == nil);
             NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
@@ -2281,8 +2282,9 @@ TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
             desc.componentSubType = 'TSte';
             ScopedFactoryRegistration registration(create_effect_processor);
             NSError* error = nil;
-            PulpAudioUnit* unit =
-                [[PulpAudioUnit alloc] initWithComponentDescription:desc options:0 error:&error];
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
             REQUIRE(unit != nil);
             REQUIRE(error == nil);
             NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
@@ -2296,8 +2298,9 @@ TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
             desc.componentSubType = 'TWid';
             ScopedFactoryRegistration registration(create_mono_to_stereo_processor);
             NSError* error = nil;
-            PulpAudioUnit* unit =
-                [[PulpAudioUnit alloc] initWithComponentDescription:desc options:0 error:&error];
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
             REQUIRE(unit != nil);
             REQUIRE(error == nil);
             NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
@@ -2333,9 +2336,9 @@ TEST_CASE("AU v3 channel capabilities expose only descriptor-declared layouts",
         REQUIRE([capabilities[2] intValue] == 1);
         REQUIRE([capabilities[3] intValue] == 1);
         AVAudioFormat* mono = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000.0
-                                                                                channels:1];
+                                                                             channels:1];
         AVAudioFormat* quad = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000.0
-                                                                                channels:4];
+                                                                             channels:4];
         REQUIRE([unit shouldChangeToFormat:mono forBus:[unit inputBusses][0]] == NO);
         REQUIRE([unit shouldChangeToFormat:quad forBus:[unit inputBusses][0]] == NO);
         [mono release];

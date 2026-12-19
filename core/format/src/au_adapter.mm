@@ -113,8 +113,7 @@ struct AuV3ChannelPair {
     int outputs = 0;
 };
 
-static std::vector<AuV3ChannelPair> au_v3_channel_pairs(
-    const PluginDescriptor& desc) {
+static std::vector<AuV3ChannelPair> au_v3_channel_pairs(const PluginDescriptor& desc) {
     std::vector<AuV3ChannelPair> pairs;
     if (!desc.supported_bus_layouts.empty()) {
         pairs.reserve(desc.supported_bus_layouts.size());
@@ -128,8 +127,7 @@ static std::vector<AuV3ChannelPair> au_v3_channel_pairs(
     return pairs;
 }
 
-static bool au_v3_channel_pair_supported(const PluginDescriptor& desc,
-                                         int inputs, int outputs) {
+static bool au_v3_channel_pair_supported(const PluginDescriptor& desc, int inputs, int outputs) {
     const auto pairs = au_v3_channel_pairs(desc);
     return std::any_of(pairs.begin(), pairs.end(), [&](const auto& pair) {
         return pair.inputs == inputs && pair.outputs == outputs;
@@ -849,7 +847,9 @@ struct ScopedAuV3HostWriting {
 - (BOOL)supportsUserPresets {
     return YES;
 }
-- (BOOL)canProcessInPlace { return NO; }
+- (BOOL)canProcessInPlace {
+    return NO;
+}
 
 // MPE capability advertisement. Logic (and any MPE-aware host) reads this to
 // decide whether to route an MPE zone's per-member-channel stream at all, so a
@@ -1240,9 +1240,13 @@ struct ScopedAuV3HostWriting {
     if (!au_v3_channel_pair_supported(settled_desc, _bridge.input_channels,
                                       _bridge.output_channels)) {
         if (outError) {
-            *outError = [NSError errorWithDomain:@"com.pulp.auv3" code:-3
-                userInfo:@{NSLocalizedDescriptionKey:
-                    @"The settled input/output channel pair is not advertised"}];
+            *outError =
+                [NSError errorWithDomain:@"com.pulp.auv3"
+                                    code:-3
+                                userInfo:@{
+                                    NSLocalizedDescriptionKey :
+                                        @"The settled input/output channel pair is not advertised"
+                                }];
         }
         [super deallocateRenderResources];
         return NO;
