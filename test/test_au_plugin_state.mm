@@ -2272,9 +2272,15 @@ TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
             REQUIRE(unit != nil);
             REQUIRE(error == nil);
             NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
-            REQUIRE(capabilities.count == 2);
+            REQUIRE(capabilities.count == 8);
             REQUIRE([capabilities[0] intValue] == 1);
             REQUIRE([capabilities[1] intValue] == 1);
+            REQUIRE([capabilities[2] intValue] == 1);
+            REQUIRE([capabilities[3] intValue] == 2);
+            REQUIRE([capabilities[4] intValue] == 2);
+            REQUIRE([capabilities[5] intValue] == 1);
+            REQUIRE([capabilities[6] intValue] == 2);
+            REQUIRE([capabilities[7] intValue] == 2);
             [unit release];
         }
 
@@ -2288,9 +2294,15 @@ TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
             REQUIRE(unit != nil);
             REQUIRE(error == nil);
             NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
-            REQUIRE(capabilities.count == 2);
-            REQUIRE([capabilities[0] intValue] == 2);
-            REQUIRE([capabilities[1] intValue] == 2);
+            REQUIRE(capabilities.count == 8);
+            REQUIRE([capabilities[0] intValue] == 1);
+            REQUIRE([capabilities[1] intValue] == 1);
+            REQUIRE([capabilities[2] intValue] == 1);
+            REQUIRE([capabilities[3] intValue] == 2);
+            REQUIRE([capabilities[4] intValue] == 2);
+            REQUIRE([capabilities[5] intValue] == 1);
+            REQUIRE([capabilities[6] intValue] == 2);
+            REQUIRE([capabilities[7] intValue] == 2);
             [unit release];
         }
 
@@ -2304,9 +2316,15 @@ TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
             REQUIRE(unit != nil);
             REQUIRE(error == nil);
             NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
-            REQUIRE(capabilities.count == 2);
+            REQUIRE(capabilities.count == 8);
             REQUIRE([capabilities[0] intValue] == 1);
-            REQUIRE([capabilities[1] intValue] == 2);
+            REQUIRE([capabilities[1] intValue] == 1);
+            REQUIRE([capabilities[2] intValue] == 1);
+            REQUIRE([capabilities[3] intValue] == 2);
+            REQUIRE([capabilities[4] intValue] == 2);
+            REQUIRE([capabilities[5] intValue] == 1);
+            REQUIRE([capabilities[6] intValue] == 2);
+            REQUIRE([capabilities[7] intValue] == 2);
             [unit release];
         }
     }
@@ -2339,7 +2357,7 @@ TEST_CASE("AU v3 channel capabilities expose only descriptor-declared layouts",
                                                                              channels:1];
         AVAudioFormat* quad = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000.0
                                                                              channels:4];
-        REQUIRE([unit shouldChangeToFormat:mono forBus:[unit inputBusses][0]] == NO);
+        REQUIRE([unit shouldChangeToFormat:mono forBus:[unit inputBusses][0]] == YES);
         REQUIRE([unit shouldChangeToFormat:quad forBus:[unit inputBusses][0]] == NO);
         [mono release];
         [quad release];

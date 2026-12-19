@@ -113,7 +113,8 @@ struct AuV3ChannelPair {
     int outputs = 0;
 };
 
-static std::vector<AuV3ChannelPair> au_v3_channel_pairs(const PluginDescriptor& desc) {
+static std::vector<AuV3ChannelPair> au_v3_channel_pairs(const pulp::format::Processor& processor) {
+    const auto desc = processor.descriptor();
     std::vector<AuV3ChannelPair> pairs;
     if (!desc.supported_bus_layouts.empty()) {
         pairs.reserve(desc.supported_bus_layouts.size());
@@ -123,12 +124,73 @@ static std::vector<AuV3ChannelPair> au_v3_channel_pairs(const PluginDescriptor& 
         }
         return pairs;
     }
-    pairs.push_back({desc.default_input_channels(), desc.default_output_channels()});
+    const auto main_channels = [](const auto& buses) {
+        if (buses.empty())
+            return std::vector<int>{0};
+        std::vector<int> channels = {1, 2, 0};
+        for (int channel = 3; channel <= kMaxChannels; ++channel)
+            channels.push_back(channel);
+        return channels;
+    };
+    const auto auxiliary_channels = [](int default_channels) {
+        std::vector<int> channels = {default_channels, 1, 2, 0};
+        for (int channel = 3; channel <= kMaxChannels; ++channel)
+            channels.push_back(channel);
+        std::sort(channels.begin(), channels.end());
+        channels.erase(std::unique(channels.begin(), channels.end()), channels.end());
+        return channels;
+    };
+    const auto inputs = main_channels(desc.input_buses);
+    const auto outputs = main_channels(desc.output_buses);
+    pairs.reserve(inputs.size() * outputs.size());
+    for (const int input : inputs) {
+        for (const int output : outputs) {
+            Processor::BusesLayout layout;
+            for (const auto& bus : desc.input_buses)
+                layout.inputs.push_back(bus.default_channels);
+            for (const auto& bus : desc.output_buses)
+                layout.outputs.push_back(bus.default_channels);
+            if (!layout.inputs.empty())
+                layout.inputs.front() = input;
+            if (!layout.outputs.empty())
+                layout.outputs.front() = output;
+
+            const auto accepts_with_auxiliaries = [&](auto&& self, std::size_t input_index,
+                                                      std::size_t output_index) -> bool {
+                if (input_index < layout.inputs.size()) {
+                    if (input_index == 0)
+                        return self(self, input_index + 1, output_index);
+                    for (const int channels :
+                         auxiliary_channels(desc.input_buses[input_index].default_channels)) {
+                        layout.inputs[input_index] = channels;
+                        if (self(self, input_index + 1, output_index))
+                            return true;
+                    }
+                    return false;
+                }
+                if (output_index < layout.outputs.size()) {
+                    if (output_index == 0)
+                        return self(self, input_index, output_index + 1);
+                    for (const int channels :
+                         auxiliary_channels(desc.output_buses[output_index].default_channels)) {
+                        layout.outputs[output_index] = channels;
+                        if (self(self, input_index, output_index + 1))
+                            return true;
+                    }
+                    return false;
+                }
+                return processor.is_bus_layout_supported(layout);
+            };
+            if (accepts_with_auxiliaries(accepts_with_auxiliaries, 0, 0))
+                pairs.push_back({input, output});
+        }
+    }
     return pairs;
 }
 
-static bool au_v3_channel_pair_supported(const PluginDescriptor& desc, int inputs, int outputs) {
-    const auto pairs = au_v3_channel_pairs(desc);
+static bool au_v3_channel_pair_supported(const pulp::format::Processor& processor, int inputs,
+                                         int outputs) {
+    const auto pairs = au_v3_channel_pairs(processor);
     return std::any_of(pairs.begin(), pairs.end(), [&](const auto& pair) {
         return pair.inputs == inputs && pair.outputs == outputs;
     });
@@ -781,7 +843,7 @@ struct ScopedAuV3HostWriting {
             return false;
         const int inputs = layout.inputs.empty() ? 0 : layout.inputs.front();
         const int outputs = layout.outputs.empty() ? 0 : layout.outputs.front();
-        return au_v3_channel_pair_supported(desc, inputs, outputs);
+        return pulp::format::au::au_v3_channel_pair_supported(*_bridge.processor, inputs, outputs);
     };
 
     // The bus alone moves.
@@ -810,9 +872,8 @@ struct ScopedAuV3HostWriting {
 
 - (NSArray<NSNumber *> *)channelCapabilities {
     if (!_bridge.processor) return nil;
-    const auto desc = _bridge.processor->descriptor();
     NSMutableArray<NSNumber *> *result = [NSMutableArray array];
-    for (const auto& pair : au_v3_channel_pairs(desc)) {
+    for (const auto& pair : pulp::format::au::au_v3_channel_pairs(*_bridge.processor)) {
         [result addObject:@(pair.inputs)];
         [result addObject:@(pair.outputs)];
     }
@@ -1236,9 +1297,8 @@ struct ScopedAuV3HostWriting {
             aux.channels = clamp_channels(_outputBusArray[static_cast<NSUInteger>(aux.au_bus)]);
         }
     }
-    const auto settled_desc = _bridge.processor->descriptor();
-    if (!au_v3_channel_pair_supported(settled_desc, _bridge.input_channels,
-                                      _bridge.output_channels)) {
+    if (!pulp::format::au::au_v3_channel_pair_supported(*_bridge.processor, _bridge.input_channels,
+                                                        _bridge.output_channels)) {
         if (outError) {
             *outError =
                 [NSError errorWithDomain:@"com.pulp.auv3"
