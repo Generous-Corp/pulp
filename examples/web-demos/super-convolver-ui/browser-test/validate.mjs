@@ -14,13 +14,57 @@
 //   node browser-test/validate.mjs --build ../build-webui --artifact /tmp/pulp-ui.png
 // Exit 0 = PASS.
 
+import assert from "node:assert/strict";
 import http from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, resolve } from "node:path";
-import { chromium } from "playwright-core";
 import { resolveFixtureAsset } from "./fixture-assets.mjs";
 import { LOOPBACK_HOST, decodeLocalRequestPath, sendFixedText } from "../../tools/local-http-security.mjs";
+
+function assertNoEditorSources(entries) {
+  for (const { directory, file } of entries) {
+    assert.equal(typeof directory, "string");
+    assert.equal(typeof file, "string");
+    const path = resolve(directory, file);
+    const editorSource = /\/core\/(view|canvas|render)\/|\/integrations\/legacy-platform-hosts\/web\/|\/super-convolver-ui\//;
+    const skiaSource = /\/(?:skia(?:-build|-src|-wasm)?\/|Sk_[^/]+$)/i;
+    assert.ok(!editorSource.test(path) && !skiaSource.test(path),
+              `UI source in a PULP_WEB_UI=OFF build: ${path}`);
+  }
+}
+
+async function checkHeadlessBuilds([wam, webclap, ...disabled]) {
+  assert.ok(wam && webclap, "pass WAM and WebCLAP build directories before any disabled builds");
+  for (const dir of [wam, webclap, ...disabled]) {
+    const cache = await readFile(resolve(dir, "CMakeCache.txt"), "utf8");
+    assert.match(cache, /^PULP_WEB_UI:BOOL=OFF$/m);
+    assert.match(cache, /^CMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON$/m);
+
+    const expectEmpty = disabled.includes(dir);
+    const commandsPath = resolve(dir, "compile_commands.json");
+    const entries = expectEmpty && !existsSync(commandsPath)
+      ? [] : JSON.parse(await readFile(commandsPath, "utf8"));
+    assert.ok(Array.isArray(entries), `${dir} has an invalid compile database`);
+    assertNoEditorSources(entries);
+    assert.equal(entries.length === 0, expectEmpty, `${dir} has an unexpected source count`);
+
+    if (!expectEmpty) {
+      assert.throws(
+        () => assertNoEditorSources([...entries, { ...entries[0], file: "/pulp/core/view/src/view.cpp" }]),
+        /UI source in a PULP_WEB_UI=OFF build/,
+      );
+    }
+    console.log(`PASS: ${dir} has no editor sources (${entries.length} compile commands)`);
+  }
+}
+
+if (process.argv[2] === "--check-headless") {
+  await checkHeadlessBuilds(process.argv.slice(3));
+  process.exit(0);
+}
+
+const { chromium } = await import("playwright-core");
 
 const HERE = new URL(".", import.meta.url).pathname;
 const SOURCE_DIR = resolve(HERE, "..");
@@ -85,7 +129,7 @@ const adapter = {
   setParameterValue: (id, value) => window.__events.push({ kind: "set", id, value }),
   beginGesture: (id) => window.__events.push({ kind: "begin", id }),
   endGesture: (id) => window.__events.push({ kind: "end", id }),
-  onParamsChanged: null,
+  onParamsChanged: (values, params) => window.__hostPush = { values, params },
   onMidiOut: null,
   scheduleMidi() {}, sendSysex() {},
   getState: async () => new Uint8Array(), setState() {},
@@ -94,6 +138,7 @@ const adapter = {
 };
 window.__adapter = adapter;
 window.__params = PARAMS;
+window.__originalOnParamsChanged = adapter.onParamsChanged;
 
 try {
   const { mountPulpUi } = await import("/pulp-ui.js");
@@ -140,17 +185,14 @@ const check = (name, pass, detail = "") => {
   console.log(`  ${pass ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`);
 };
 
-// The module's C ABI, listed in THREE places that must stay in sync: the
-// EMSCRIPTEN_KEEPALIVE definitions in ui_entry.cpp, _PULP_WEBUI_EXPORTED_FUNCTIONS
-// in tools/cmake/PulpWebUi.cmake, and here + pulp-ui.js. A rename that lands in
-// only two of the three otherwise surfaces as an undefined-is-not-a-function deep
-// inside a demo page.
+// The editor ABI includes a parameter bridge, fixture probes, and plugin extensions.
 const EXPECTED_EXPORTS = [
   "_malloc", "_free",
   "_pulp_ui_add_param", "_pulp_ui_init", "_pulp_ui_resize",
-  "_pulp_ui_set_param", "_pulp_ui_get_param",
-  "_pulp_ui_repaint", "_pulp_ui_gpu_available", "_pulp_ui_widget_rect",
-  "_pulp_ui_capture_png", "_pulp_ui_shutdown",
+  "_pulp_ui_set_param", "_pulp_ui_get_param", "_pulp_ui_shutdown",
+  "_pulp_ui_repaint", "_pulp_ui_gpu_available", "_pulp_ui_widget_rect", "_pulp_ui_capture_png",
+  "_pulp_ui_set_ir", "_pulp_ui_set_ir_name", "_pulp_ui_set_spectrum", "_pulp_ui_set_gpu_status",
+  "stringToNewUTF8",
 ];
 
 let browser;
@@ -178,8 +220,6 @@ try {
   const bootError = await page.evaluate(() => window.__error);
   if (bootError) throw new Error("module failed to mount:\n" + bootError);
 
-  // 0 — the C ABI. Cheap, and it catches the three-place drift before any pixel
-  // check can turn it into a mystery.
   const missingExports = await page.evaluate((names) => {
     const M = window.__ui.module;
     return names.filter((n) => typeof M[n] !== "function");
@@ -188,6 +228,10 @@ try {
         missingExports.length === 0,
         missingExports.length ? "missing: " + missingExports.join(", ")
                               : `${EXPECTED_EXPORTS.length} exports`);
+
+  const defaults = await page.evaluate(() =>
+    window.__params.every((p, slot) => window.__ui.module._pulp_ui_get_param(slot) === p.defaultValue));
+  check("parameter slots start at the registered defaults", defaults);
 
   // NO status-line assertions here, deliberately. The view tree used to carry a status
   // label that the page pushed GPU stats into at 10 Hz; it is gone. The page names the
@@ -359,12 +403,17 @@ try {
         moved && monotone,
         sets.length ? `${defaultValue} -> ${sets.map((e) => e.value.toFixed(2)).join(" -> ")}` : "no value events");
 
-  // 4 — host -> UI round trip: the plugin changing its own value must repaint.
+  // Push values in a different order to distinguish parameter IDs from slots.
   const roundTrip = await page.evaluate(async () => {
     const M = window.__ui.module;
     const before = M._pulp_ui_get_param(0);
-    const target = window.__params[0].maxValue;   // unambiguously different
-    window.__adapter.onParamsChanged([target, 0.5, 0], window.__params);
+    const target = Math.abs(before - 75) < 1e-3 ? 90 : 75;
+    const [mix, size, gain] = window.__params;
+    const eventsBefore = window.__events.length;
+    window.__adapter.onParamsChanged([6, target, 1], [gain, mix, size]);
+    const forwarded = window.__hostPush.values[1] === target && window.__hostPush.params[1].id === mix.id;
+    const otherSlots = [M._pulp_ui_get_param(1), M._pulp_ui_get_param(2)];
+    const echoed = window.__events.length !== eventsBefore;
     M._pulp_ui_repaint();
     const after = M._pulp_ui_get_param(0);
 
@@ -383,11 +432,15 @@ try {
     const prev = window.__probe.raster.data;
     let diff = 0;
     for (let i = 0; i < Math.min(prev.length, now.length); i += 4) if (prev[i] !== now[i]) diff++;
-    return { before, after, target, diff };
+    return { before, after, target, diff, forwarded, otherSlots, echoed };
   });
   check("host -> UI: onParamsChanged repaints the knob",
         Math.abs(roundTrip.after - roundTrip.target) < 1e-3 && roundTrip.diff > 50,
         `value ${roundTrip.before} -> ${roundTrip.after} (target ${roundTrip.target}), ${roundTrip.diff} px changed`);
+
+  check("host pushes map by id, reach the previous handler, and emit no edit",
+        roundTrip.forwarded && !roundTrip.echoed &&
+        roundTrip.otherSlots[0] === 1 && roundTrip.otherSlots[1] === 6);
 
   const ganeshRecovery = await page.evaluate(() => {
     const test = window.__ui.module._pulp_ui_test_ganesh_recovery;
@@ -516,6 +569,12 @@ try {
     await writeFile(artifact, Buffer.from(probe.pngBase64, "base64"));
     console.log("  artifact:", artifact);
   }
+
+  const restoredHandler = await page.evaluate(() => {
+    window.__ui.destroy();
+    return window.__adapter.onParamsChanged === window.__originalOnParamsChanged;
+  });
+  check("teardown restores the host parameter handler", restoredHandler);
 
   if (steps.some((s) => !s.pass)) throw new Error("one or more browser checks failed");
   console.log("PASS: Pulp's view tree renders and responds in a browser canvas (Ganesh/WebGL2)");

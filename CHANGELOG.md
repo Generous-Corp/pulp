@@ -9,6 +9,17 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13003"></a>
+## [1.300.3] - 2026-12-18
+
+- release/version bump ([#13895](https://github.com/Generous-Corp/pulp/pull/13895))
+- lane/pulp m161 candidate exporter ([#13893](https://github.com/Generous-Corp/pulp/pull/13893))
+- lane/pulp dependabot npm ([#13891](https://github.com/Generous-Corp/pulp/pull/13891))
+- fix/physmod restore focus after settings ([#13889](https://github.com/Generous-Corp/pulp/pull/13889))
+- lane/pulp m161 candidate ([#13890](https://github.com/Generous-Corp/pulp/pull/13890))
+- fix/physmod au editor screen fit ([#13888](https://github.com/Generous-Corp/pulp/pull/13888))
+- fix/physmod preserve editor focus ([#13886](https://github.com/Generous-Corp/pulp/pull/13886))
+
 <a id="v13002"></a>
 ## [1.300.2] - 2026-12-18
 
@@ -14920,6 +14931,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.300.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.3
 [1.300.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.2
 [1.300.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.1
 [1.300.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.0

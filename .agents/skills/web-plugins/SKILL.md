@@ -27,6 +27,19 @@ and WebCLAP steps run from nested working directories, so those two calls must
 use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 `tools/ci/` path resolves inside the demo tree and fails before compilation.
 
+## Browser editor build option
+
+Standalone web builds default to `PULP_WEB_UI=ON`. With
+`-DPULP_WEB_UI=OFF`, WAM and WebCLAP still build with the parameter bridge
+and generated web-player controls. The C++ editor, raster benchmark and
+optional WebGPU audio worker are omitted. The worker depends on
+`core/render`.
+
+See [the browser editor contract](../../../examples/web-demos/super-convolver-ui/editor-contract.md)
+for the HostAdapter parameter bridge and module exports. The Web Plugins
+workflow runs the format fixtures in both modes and checks the UI-off
+compile databases for editor sources.
+
 ## WebCLAP adapter dependencies are separate from native linking
 
 `PulpWclap.cmake` compiles a curated DSP subset without linking `pulp::format`.
