@@ -758,6 +758,22 @@ class DriftCheckTest(FamilyFixture):
                 self.assertEqual(self.check(["tools/scripts/test_a.py"], build=build),
                                  families.SKIP_EXIT)
 
+    def test_a_non_gate_affected_run_reuses_a_sibling_gate_build(self) -> None:
+        """The coverage build must not self-skip when a gate build is available."""
+        coverage = self.root / "build-cov"
+        gate = self.root / "build-gate"
+        for build, build_type in ((coverage, "Debug"), (gate, "Release")):
+            build.mkdir()
+            (build / "CMakeCache.txt").write_text(
+                f"CMAKE_BUILD_TYPE:STRING={build_type}\n", encoding="utf-8")
+            (build / "CTestTestfile.cmake").touch()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = self.check(["tools/scripts/test_a.py"], build=str(coverage))
+        self.assertEqual(result, 1, "the gate-profile check still reports real drift")
+        self.assertIn("rerunning against gate-profile build", output.getvalue())
+        self.assertIn(str(gate), output.getvalue())
+
     def test_a_build_outside_the_gate_profile_refuses_to_write(self) -> None:
         build = self.build_with_cache(CMAKE_BUILD_TYPE="Release", PULP_BUILD_EXAMPLES="ON")
         err = io.StringIO()

@@ -857,6 +857,13 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
                   "--build-dir <gate-build> --check` after regeneration.",
                   file=sys.stderr)
             return 2
+        if args.check:
+            gate_build = gate_profile_build(root, args.build_dir)
+            if gate_build is not None:
+                print(f"changed-surface script families: rerunning against gate-profile build "
+                      f"{gate_build} (requested build {args.build_dir} is not gate-profile)")
+                args.build_dir = gate_build
+                return run_against(root, gate_build, args)
         print(f"changed-surface script families: SKIP: {args.build_dir} is not a gate-profile "
               f"build ({reasons}); the families file holds the gate's and is checked on one")
         return SKIP_EXIT
@@ -994,6 +1001,25 @@ def outside_gate_profile(build_dir: Path, tests: dict | None = None) -> list[str
     if platform:
         reasons.append(platform)
     return reasons
+
+
+def gate_profile_build(root: Path, current: Path) -> Path | None:
+    """Find a configured sibling build that can authoritatively run the gate check."""
+    candidates: list[Path] = []
+    current = current.resolve()
+    for candidate in sorted(root.glob("build*")):
+        if not candidate.is_dir() or candidate.resolve() == current:
+            continue
+        if not (candidate / "CTestTestfile.cmake").is_file():
+            continue
+        if not inventory.codemodel_reply_available(candidate):
+            continue
+        if outside_gate_profile(candidate):
+            continue
+        candidates.append(candidate.resolve())
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: (path / "CMakeCache.txt").stat().st_mtime_ns)
 
 
 def describe_drift(current: str, regenerated: str) -> list[str]:
