@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261218-gpu-neutral-switches",
+  "kind": "change",
+  "created_at": "2026-12-18T23:45:00Z",
+  "slices": [
+    "canvas-kernel",
+    "render-skia-dawn"
+  ],
+  "rationale": "Pulp GPU source switch neutralization keeps the transferred canvas and Skia/Dawn render slices aligned with provider-neutral build definitions. The change preserves the existing Pulp API and runtime behavior while changing compile-time macro dispatch and build definitions.",
+  "tests": [
+    "Vellum freeze",
+    "Vellum trusted freeze",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "governed GPU render build"
+  ],
+  "disposition": "pulp-only"
+}
