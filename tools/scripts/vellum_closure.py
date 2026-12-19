@@ -248,7 +248,7 @@ def unit_public_headers(targets: dict, names: Iterable[str], source: Path,
     return files, declared
 
 
-def fetchcontent_pins(source: Path) -> dict[str, dict]:
+def fetchcontent_pins(source: Path, *, candidate_platform: str | None = None) -> dict[str, dict]:
     """Return repository and checked-in commit pins keyed by dependency name.
 
     The pin is the 40-hex commit the dependency must be built from: the
@@ -299,6 +299,12 @@ def fetchcontent_pins(source: Path) -> dict[str, dict]:
             pin = str(upstream["commit"])
         if name and repository and pin:
             pins[name] = {"source": str(repository), "pin": pin}
+    if candidate_platform is not None:
+        from fetch_skia_for_release import candidate_renderer
+
+        renderer = candidate_renderer(candidate_platform, source)
+        pins["skia"] = {"source": pins["skia"]["source"], "pin": renderer["skia_commit"],
+                        "assets": [renderer["asset"]["sha256"]]}
     return pins
 
 
@@ -1515,7 +1521,10 @@ def cxx_compiler_options(build: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for candidate in sorted((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake")):
         text = candidate.read_text(encoding="utf-8", errors="replace")
-        found = dict(re.findall(r'set\((CMAKE_CXX_COMPILER_ID|CMAKE_CXX_SIMULATE_ID) "([^"]*)"\)', text))
+        found = dict(re.findall(
+            r'set\((CMAKE_CXX_COMPILER_ID|CMAKE_CXX_SIMULATE_ID|CMAKE_CXX_COMPILER_ARCHITECTURE_ID) "([^"]*)"\)',
+            text,
+        ))
     if "CMAKE_CXX_COMPILER_ID" not in found:
         return {}
     found.setdefault("CMAKE_CXX_SIMULATE_ID", "")
@@ -1988,7 +1997,16 @@ def configure_record(build: Path) -> dict:
             if revision := android_ndk_revision(ndk_root):
                 options["CMAKE_ANDROID_NDK_VERSION"] = revision
     options.update(system)
-    options.update(cxx_compiler_options(build))
+    compiler = cxx_compiler_options(build)
+    compiler_arch = compiler.pop("CMAKE_CXX_COMPILER_ARCHITECTURE_ID", "")
+    options.update(compiler)
+    generator_platform = cache.get("CMAKE_GENERATOR_PLATFORM", ("", ""))[1]
+    if system.get("CMAKE_SYSTEM_NAME") == "Windows" and generator_platform.upper() == "ARM64":
+        options["CMAKE_GENERATOR_PLATFORM"] = generator_platform
+        options["CMAKE_CXX_COMPILER_ARCHITECTURE_ID"] = compiler_arch
+        if compiler_arch.upper() == "ARM64":
+            # CMAKE_SYSTEM_PROCESSOR may describe the host on Windows.
+            system["CMAKE_SYSTEM_PROCESSOR"] = options["CMAKE_SYSTEM_PROCESSOR"] = "arm64"
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
         options.update(web_define_options(build))
     identity = {
@@ -2007,6 +2025,42 @@ def configure_record(build: Path) -> dict:
 def gpu_skia_configure(data: dict) -> bool:
     identity = (data.get("configure") or {}).get("identity") or {}
     return identity.get("gpu") is True and identity.get("skia") is True
+
+
+def windows_arm64_platform_violations(manifest: dict) -> list[str]:
+    configure = manifest.get("configure") or {}
+    options = configure.get("options") or {}
+    identity = configure.get("identity") or {}
+    violations = []
+    if (
+        identity.get("system") != "Windows" or identity.get("processor") != "arm64"
+        or options.get("CMAKE_GENERATOR_PLATFORM", "").upper() != "ARM64"
+        or options.get("CMAKE_CXX_COMPILER_ARCHITECTURE_ID", "").upper() != "ARM64"
+    ):
+        violations.append("windows-arm64 closure requires a native Windows ARM64 generator and compiler target")
+    if not gpu_skia_configure(manifest):
+        violations.append("windows-arm64 closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA")
+    return violations
+
+
+def candidate_configure_violations(platform: str, data: dict, build: Path) -> list[str]:
+    system, processors = {
+        "darwin-arm64": ("Darwin", {"arm64"}),
+        "linux-x64": ("Linux", {"x86_64", "amd64"}),
+        "windows-x64": ("Windows", {"x86_64", "amd64"}),
+    }[platform]
+    identity = data["configure"]["identity"]
+    cache = cmake_cache_entries(build)
+    violations = []
+    if identity["system"] != system or identity["processor"].lower() not in processors:
+        violations.append(f"candidate configure does not target {platform}")
+    if platform == "darwin-arm64" and cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
+        violations.append("Darwin candidate configure must select only arm64")
+    if platform == "windows-x64" and cache.get("CMAKE_GENERATOR_PLATFORM", "").lower() not in {"", "x64"}:
+        violations.append("Windows candidate configure must use the x64 generator platform")
+    if not gpu_skia_configure(data):
+        violations.append("candidate closure requires a GPU and Skia configure")
+    return violations
 
 
 def configure_violations(data: dict) -> list[str]:
@@ -2061,15 +2115,22 @@ def skia_archive_bound(link: dict, skia: dict) -> bool:
             and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None)
 
 
-def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None) -> list[str]:
+def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None,
+                             candidate_platform: str | None = None) -> list[str]:
     """A target that compiles against Skia records Skia as a link input, and only then."""
-    pins = fetchcontent_pins(Path(__file__).resolve().parents[2])
+    pins = fetchcontent_pins(Path(__file__).resolve().parents[2], candidate_platform=candidate_platform)
     skia = pins.get("skia") or {}
     # The export verified each archive against its generation receipt and listed it as an external
     # input; a link input must agree with that row, so a path and digest cannot be written by hand.
     verified = {(row.get("path"), row.get("sha256"), row.get("asset_sha256"), row.get("pin"))
                 for row in data.get("external_inputs", []) if isinstance(row, dict)}
     violations: list[str] = []
+    if candidate_platform is not None:
+        for row in data.get("external_inputs", []):
+            if row.get("path", "").startswith("@external/skia/") and (
+                row.get("pin") != skia["pin"] or row.get("asset_sha256") not in skia["assets"]
+            ):
+                violations.append(f"{row['path']} does not come from the candidate platform asset")
     for target in data.get("targets", []):
         # An absent key is an empty list: omitting it must not skip the check.
         links = target.get("external_link_inputs", [])
@@ -2281,7 +2342,8 @@ def cmake_reference_violations(data: dict, allowlist: list[dict] | None, used: s
 
 
 def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict[str, dict] | None = None,
-                    header_manifests: dict[str, tuple[Path, list[str]]] | None = None) -> dict:
+                    header_manifests: dict[str, tuple[Path, list[str]]] | None = None,
+                    *, candidate_platform: str | None = None) -> dict:
     """The closure of the named targets in a configured build.
 
     ``synthetic`` adds codemodel-shaped targets that the configure does not
@@ -2293,7 +2355,7 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
     # Generated sources a target compiles are build-step outputs; anything
     # else generated is written by the configure itself.
     built_outputs: set[str] = set()
-    resolver = ExternalResolver(source, build)
+    resolver = ExternalResolver(source, build, fetchcontent_pins(source, candidate_platform=candidate_platform))
 
     def normalized_path(path: Path) -> str:
         if resolver.is_fetchcontent_source(path):
@@ -2761,7 +2823,8 @@ def cmd_manifest(args: argparse.Namespace) -> int:
         raise SystemExit("--unit requires --unit-manifest")
     targets = unit_manifest_targets(Path(args.unit_manifest), args.unit) if args.unit_manifest else args.target
     ensure_codemodel_reply(args.source_root, args.build_dir)
-    result = target_manifest(Path(args.source_root).resolve(), Path(args.build_dir).resolve(), targets)
+    result = target_manifest(Path(args.source_root).resolve(), Path(args.build_dir).resolve(), targets,
+                             candidate_platform=args.candidate_platform)
     if args.portable:
         violations = receipt_path_violations(result)
         violations.extend(f"unresolved external input: {row['path']}" for row in result["external_inputs"]
@@ -2790,7 +2853,17 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 # record claim a reproducibility it does not have, so an image that is not
 # fully named is refused.
 UNNAMED_IMAGE = {"", "unknown", "none", "null", "n/a"}
-EXPORT_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9-]*|android-x86_64")
+EXPORT_SKIA_SELECTORS = {
+    "linux-x64": "linux-x64",
+    "linux-arm64": "linux-arm64",
+    "windows-x64": "windows-x64",
+    "windows-arm64": "windows-arm64",
+    "ios-device-arm64": "ios-device-arm64",
+    "ios-simulator-arm64": "ios-simulator-arm64-x86_64",
+    "android-arm64-v8a": "android-arm64-v8a",
+    "android-x86_64": "android-x86_64",
+    "wasm32": "wasm",
+}
 
 
 def os_release_image_name(text: str) -> str:
@@ -2815,7 +2888,9 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
     sha = folded.get("GITHUB_SHA", "")
     if not FULL_SHA_RE.match(sha):
         raise SystemExit("GITHUB_SHA is not a full commit id")
-    if not EXPORT_PLATFORM_RE.fullmatch(platform):
+    from fetch_skia_for_release import CANDIDATE_ARCHIVES
+
+    if platform not in EXPORT_SKIA_SELECTORS and platform not in CANDIDATE_ARCHIVES:
         raise SystemExit(f"{platform!r} is not a platform key")
     version = folded.get("IMAGEVERSION", "").strip()
     image_os = folded.get("IMAGEOS", "").strip()
@@ -2846,6 +2921,21 @@ def cmd_export_meta(args: argparse.Namespace) -> int:
     release = Path("/etc/os-release")
     text = release.read_text(encoding="utf-8", errors="replace") if release.is_file() else ""
     document = export_metadata(dict(os.environ), args.platform, args.renderer_asset, args.image_name, text)
+    if args.candidate_m161:
+        from fetch_skia_for_release import CANDIDATE_RECORD, candidate_renderer
+
+        sha = document["pulp_sha"]
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, encoding="ascii").strip()
+        if sha != head or subprocess.run(["git", "diff", "--quiet", sha, "--"]).returncode != 0:
+            raise SystemExit("candidate export requires the tracked tree at GITHUB_SHA")
+        recorded = subprocess.check_output(["git", "show", f"{sha}:{CANDIDATE_RECORD}"])
+        if recorded != Path(CANDIDATE_RECORD).read_bytes():
+            raise SystemExit("the candidate record differs from the export commit")
+        renderer = candidate_renderer(args.platform)
+        asset = renderer.pop("asset")
+        if asset["url"].rsplit("/", 1)[-1] != args.renderer_asset:
+            raise SystemExit("export metadata renderer does not match the M161 candidate")
+        document["candidate_toolchain"] = renderer | {"renderer_asset_sha256": asset["sha256"]}
     Path(args.output).write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"export_meta={args.output} image={document['runner_image']['name']} {document['runner_image']['version']}")
     return 0
@@ -3876,7 +3966,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.add_argument("--unit"); p.add_argument("--output", required=True); p.add_argument("--portable", action="store_true", help="declare path roots and refuse host paths in a platform export"); p.set_defaults(func=cmd_manifest)
+    p.add_argument("--candidate-platform")
     p = sub.add_parser("export-meta"); p.add_argument("--platform", required=True); p.add_argument("--renderer-asset", required=True); p.add_argument("--image-name", default=""); p.add_argument("--output", required=True); p.set_defaults(func=cmd_export_meta)
+    p.add_argument("--candidate-m161", action="store_true")
     p = sub.add_parser("web-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--executable", required=True); p.add_argument("--unit-manifest", required=True); p.add_argument("--output-dir", required=True); p.add_argument("--ownership-build-dir", required=True); p.add_argument("--entry-prefix", action="append"); p.add_argument("--kept-target", action="append"); p.set_defaults(func=cmd_web_manifest)
     p = sub.add_parser("js-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--unit", default="design-import"); p.add_argument("--output", required=True); p.set_defaults(func=cmd_js_manifest)
     p = sub.add_parser("gate"); p.add_argument("--manifest", action="append", required=True); p.add_argument("--allow", action="append", default=[]); p.add_argument("--allow-include-edge", action="append", default=[], type=_include_edge); p.add_argument("--allow-include-prefix", action="append", default=[]); p.add_argument("--allow-root-prefix", action="append", default=[]); p.add_argument("--allowlist"); p.add_argument("--generate", action="store_true"); p.add_argument("--source-root"); p.add_argument("--build-dir"); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.set_defaults(func=cmd_gate, report_only=False)

@@ -334,9 +334,14 @@ private:
         paint_scene(*canvas);
         // Ganesh flushes and submits here; the browser composites the canvas
         // element, so there is no separate present step.
-        skia_->end_frame();
-        clear_pending_dirty();
+        const auto outcome = skia_->end_frame();
         rendering_ = false;
+        if (!render::frame_reached_output(outcome)) {
+            if (render_loop_owned_)
+                render_loop_owned_->request_frame();
+            return false;
+        }
+        clear_pending_dirty();
         // A repaint requested DURING this paint (see the guard above) is honoured on the NEXT
         // frame, not by re-entering — one frame per tick, never nested.
         if (reentrant_dirty_) {
@@ -353,9 +358,14 @@ private:
         auto* canvas = skia_->begin_frame();
         if (!canvas) return false;
         paint_scene(*canvas);
-        skia_->end_frame();
+        if (!render::frame_reached_output(skia_->end_frame()) ||
+            !skia_->read_current_rgba(out.pixels, out.width, out.height)) {
+            if (render_loop_owned_)
+                render_loop_owned_->request_frame();
+            return false;
+        }
         clear_pending_dirty();
-        return skia_->read_current_rgba(out.pixels, out.width, out.height);
+        return true;
     }
 
     // ── MainThreadDispatcher backend ────────────────────────────────────

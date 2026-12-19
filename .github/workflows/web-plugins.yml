@@ -42,6 +42,8 @@ on:
       - "tools/cmake/PulpPortableWav.cmake"
       - "tools/scripts/*web_timeline_source_closure_check.py"
       - "tools/cmake/PulpWebUi.cmake"
+      - "tools/cmake/PulpWebOptions.cmake"
+      - "core/render/src/skia_surface_ganesh.cpp"
       # The browser window host PulpWebUi.cmake compiles.
       - "integrations/legacy-platform-hosts/web/**"
       - "tools/cmake/PulpGpuWasm.cmake"
@@ -88,8 +90,14 @@ jobs:
         run: tools/ci/wasm-fixture-lane.sh "$GITHUB_WORKSPACE/build-wasm-fixture" "$(nproc)"
 
   web-plugins:
-    name: WAMv2 + WebCLAP (Linux, headless Chrome)
+    name: WAMv2 + WebCLAP (Linux, headless Chrome)${{ matrix.web_ui == 'OFF' && ' [UI off]' || '' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        web_ui: ["ON", "OFF"]
+    env:
+      PULP_WEB_UI: ${{ matrix.web_ui }}
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -131,6 +139,7 @@ jobs:
       #    adapter, the GPU-audio fixture below can be promoted from its named skip
       #    to a real gate on this lane too.
       - name: Probe WebGPU on this runner (diagnostic, never gates)
+        if: matrix.web_ui == 'ON'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -191,6 +200,7 @@ jobs:
       # every run, cache hit or not. It unpacks into this job's temp dir, so a
       # host that keeps $HOME between jobs never builds against an older pin.
       - name: Resolve the Skia wasm slice pin
+        if: matrix.web_ui == 'ON'
         id: skia-pin
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -207,7 +217,7 @@ jobs:
           PY
 
       - name: Restore the Skia wasm archive (GitHub-hosted)
-        if: runner.environment == 'github-hosted'
+        if: matrix.web_ui == 'ON' && runner.environment == 'github-hosted'
         id: skia-cache
         uses: actions/cache/restore@v6
         with:
@@ -215,6 +225,7 @@ jobs:
           key: skia-wasm-archive-${{ steps.skia-pin.outputs.sha256 }}
 
       - name: Fetch and verify the Skia wasm slice
+        if: matrix.web_ui == 'ON'
         env:
           SKIA_WASM_URL: ${{ steps.skia-pin.outputs.url }}
           SKIA_WASM_SHA256: ${{ steps.skia-pin.outputs.sha256 }}
@@ -236,6 +247,7 @@ jobs:
           echo "SKIA_WASM_ROOT=$root" >> "$GITHUB_ENV"
 
       - name: Locate + verify the Skia wasm slice
+        if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
           lib="$(find "$SKIA_WASM_ROOT" -path '*build/wasm-gpu/lib/Release/libskia.a' | head -1)"
@@ -261,6 +273,7 @@ jobs:
         run: |
           set -euo pipefail
           emcmake cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_WEB_UI="$PULP_WEB_UI" -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON \
             -DPULP_WAM_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build build
 
@@ -326,6 +339,7 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S . -B build \
+            -DPULP_WEB_UI="$PULP_WEB_UI" -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON \
             -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/tools/cmake/wasi-toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release
           bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build build
@@ -372,15 +386,31 @@ jobs:
         run: |
           set -euo pipefail
           emcmake cmake -S examples/web-demos/wasm-build -B build-sample-region-wam \
+            -DPULP_WEB_UI="$PULP_WEB_UI" -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON \
             -DCMAKE_BUILD_TYPE=Release -DPULP_SAMPLE_REGION_WEB=ON \
             -DPULP_WAM_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           tools/ci/governed-build.sh cmake --build build-sample-region-wam --target SampleRegionAllpassWorklet-wam
           cmake -S examples/web-demos/wclap-build -B build-sample-region-wclap \
+            -DPULP_WEB_UI="$PULP_WEB_UI" -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON \
             -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/tools/cmake/wasi-toolchain.cmake" \
             -DWASI_SDK_PREFIX="$RUNNER_TEMP/wasi-sdk33-region" \
             -DCMAKE_BUILD_TYPE=Release -DPULP_SAMPLE_REGION_WEB=ON
           tools/ci/governed-build.sh cmake --build build-sample-region-wclap --target SampleRegionAllpass-wclap
           node --experimental-wasm-exnref core/format/src/wasm/wclap_probe.mjs build-sample-region-wclap/SampleRegionAllpass.wasm
+
+      - name: Check the UI-off source closure
+        if: matrix.web_ui == 'OFF'
+        run: |
+          set -euo pipefail
+          for entry in super-convolver-ui wasm-build/browser-test gpu-audio; do
+            emcmake cmake -S "examples/web-demos/$entry" -B "build-ui-off/$entry" \
+              -DCMAKE_BUILD_TYPE=Release -DPULP_WEB_UI=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON
+          done
+          node examples/web-demos/super-convolver-ui/browser-test/validate.mjs --check-headless \
+            examples/web-demos/wasm-build/build examples/web-demos/wclap-build/build \
+            build-ui-off/super-convolver-ui build-ui-off/wasm-build/browser-test build-ui-off/gpu-audio
+          node examples/web-demos/super-convolver-ui/browser-test/validate.mjs --check-headless \
+            build-sample-region-wam build-sample-region-wclap
 
       - name: Sample-region WAM and WebCLAP browser acceptance
         env:
@@ -397,7 +427,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: sample-region-web-proof
+          name: sample-region-web-proof-${{ matrix.web_ui }}
           path: /tmp/sample-region-web-proof.json
           retention-days: 14
           if-no-files-found: warn
@@ -408,15 +438,18 @@ jobs:
       # once. The fixture asserts on real pixels and a real pointer gesture —
       # nothing a native unit test can reach.
       - name: Build the Pulp UI wasm module
+        if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
           emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
             -DCMAKE_BUILD_TYPE=Release \
             -DSKIA_DIR="$SKIA_DIR" \
+            -DPULP_WEBUI_GANESH_TEST=ON \
             -DPULP_WEBUI_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           tools/ci/governed-build.sh cmake --build build-webui
 
       - name: Pulp UI browser fixture (headless Chrome)
+        if: matrix.web_ui == 'ON'
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: |
@@ -424,7 +457,7 @@ jobs:
           ln -sfn "$GITHUB_WORKSPACE/node_modules" examples/web-demos/super-convolver-ui/browser-test/node_modules
           node --test examples/web-demos/super-convolver-ui/browser-test/fixture-assets.test.mjs
           node examples/web-demos/super-convolver-ui/browser-test/validate.mjs \
-            --build "$GITHUB_WORKSPACE/build-webui" \
+            --build "$GITHUB_WORKSPACE/build-webui" --require-ganesh-test \
             --artifact /tmp/pulp-ui-browser.png
 
       # ── The GPU-audio SAB ring ────────────────────────────────────────────
@@ -455,6 +488,7 @@ jobs:
       # step above ever reports an adapter on this runner, set PULP_REQUIRE_WEBGPU=1
       # here too and this becomes a second real gate.
       - name: Build the WebGPU DSP module (Emscripten + emdawnwebgpu)
+        if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
           emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp \
@@ -462,6 +496,7 @@ jobs:
           tools/ci/governed-build.sh cmake --build build-gpu-dsp
 
       - name: GPU-audio browser proof (skips with a reason where there is no adapter)
+        if: matrix.web_ui == 'ON'
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: |
@@ -477,7 +512,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: web-plugins-screenshots
+          name: web-plugins-screenshots-${{ matrix.web_ui }}
           path: /tmp/*-browser.png
           retention-days: 14
           if-no-files-found: ignore

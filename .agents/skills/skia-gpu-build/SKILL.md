@@ -64,6 +64,10 @@ ls external/skia-build/build/*/lib/Release/libskia.a 2>/dev/null || echo "header
 
 ## Fastest fix: materialize the pinned immutable cache generation
 
+For a Vellum M161 candidate export, pass `--candidate-m161` to both cache
+destination lookup and fetch. The Darwin arm64 candidate uses the universal
+archive and configures only the arm64 slice.
+
 Do not rebuild Skia and do not borrow mutable bytes from another checkout.
 Populate the manifest-selected, platform-plus-asset-SHA generation through the
 release fetcher, then point `SKIA_DIR` at that exact stamped generation:
@@ -457,6 +461,13 @@ Consequences worth knowing before you debug for an hour:
   `build/linux-gpu/` and reports Skia missing — which, per the top of this
   skill, silently degrades to a CPU-only build rather than erroring. Same
   ordering hazard applies to any new platform arm.
+
+### Opt-in Wasm SIMD archive
+
+Set `PULP_WEBUI_SKIA_SIMD=ON` and point `SKIA_DIR` at the verified
+`wasm-gpu-simd` release archive root. The browser build selects the complete
+slice under `build/wasm-gpu-simd/lib/Release` and links with `-msimd128`.
+Use the scalar and SIMD archives from the same release for comparisons.
 
 ### Landmine: no `SK_TRIVIAL_ABI` → a silently **trapping** link
 

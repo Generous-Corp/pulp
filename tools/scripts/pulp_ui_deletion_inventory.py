@@ -8,6 +8,8 @@ demand from the tree you are looking at:
 
     python3 tools/scripts/pulp_ui_deletion_inventory.py            # full inventory
     python3 tools/scripts/pulp_ui_deletion_inventory.py --summary  # counts + digest
+    python3 tools/scripts/pulp_ui_deletion_inventory.py --census  # cutover references
+    python3 tools/scripts/pulp_ui_deletion_inventory.py --check-zero  # fail on remaining references
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -44,6 +47,8 @@ SCOPED_PATHS = {
     "integrations/pulp-native": ("blocks_deletion", "The native surface and input target has platform users, including X11."),
     "apple": ("unclassified", "The Swift package compiles UI and audio bindings together."),
     "tools/figma-plugin": ("moves_to_vellum", "The Figma plugin exports UI design inputs."),
+    "tools/figma-import": ("moves_to_vellum", "The Figma capture helpers prepare design inputs."),
+    "packages/pulp-import-ir": ("moves_to_vellum", "The import IR package defines the UI design input contract."),
     "tools/import-validation": ("moves_to_vellum", "The import validators check design and rendering output."),
     "tools/ui-build": ("moves_to_vellum", "The UI build package bundles and lints editor assets."),
     "tools/harness/visual": ("moves_to_vellum", "The visual harness compares Skia and Vellum rendering output."),
@@ -99,6 +104,43 @@ UI_SCOPES = {"core/canvas", "core/render", "core/view", "core/view/js",
 GPU_TARGETS = {"pulp-gpu-audio", "pulp-gpu-device", "pulp-gpu-device-api", "pulp-gpu-compute"}
 
 LEDGER = "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake"
+ROUTE = "integrations/pulp-vellum/cmake/PulpVellumUiInTree.cmake"
+UNIT_NAMES = {
+    "14": "Canvas and 2D render",
+    "15": "View and script UI",
+    "16": "Inspector, timeline, examples and design tools",
+    "17": "Transitional route and test ledger",
+    "18": "Renderer and V8 pins",
+}
+UNIT_ROOTS = {
+    "14": ("core/canvas", "pulp/canvas"),
+    "15": ("core/view", "pulp/view"),
+    "16": ("core/timeline_view", "pulp/timeline_view", "tools/import-design", "tools/design-ab",
+           "tools/design", "tools/figma-plugin", "tools/figma-import", "tools/import-validation",
+           "packages/pulp-import-ir", "tools/ui-build", "tools/harness/visual"),
+    "17": (),
+    "18": ("external/skia-build", "external/v8-build"),
+}
+UNIT_FILES = {
+    ROUTE: "17", LEDGER: "17",
+    "tools/cmake/FindSkia.cmake": "18", "tools/cmake/FindV8.cmake": "18",
+    "tools/cmake/PulpV8Windows.cmake": "18", "tools/cmake/PulpV8ConsumerDefines.cmake": "18",
+    "tools/cmake/PulpSkiaCache.cmake": "18",
+    "tools/scripts/fetch_skia_for_release.py": "18", "tools/scripts/fetch_v8_for_release.py": "18",
+}
+UNIT_SYMBOLS = {
+    "17": re.compile(r"(?:PULP_UI_FROM_VELLUM_IN_TREE|_pulp_add_ui_subdirectory|"
+                     r"PULP_VELLUM_IN_TREE_\w+|_?pulp_vellum_in_tree_\w+)"),
+    "18": re.compile(r"(?:PULP_(?:SKIA|V8)_\w+|SKIA_DIR|V8_(?:DIR|LIB_DIR|INCLUDE_DIR|"
+                     r"RUNTIME_LIBRARY|IMPORT_LIBRARY)|render_toolchain|v8\.h|v8-[\w-]+\.h)"),
+}
+CENSUS_TARGETS = {
+    "14": re.compile(r"(?:pulp-|[Pp]ulp::)(?:canvas|render)"),
+    "15": re.compile(r"(?:pulp-|[Pp]ulp::)(?:view(?:-[\w-]+)?|design-ir|design-import|quickjs-bytecode)"),
+    "16": re.compile(r"(?:pulp-|[Pp]ulp::)(?:timeline-view|inspect-ui-runtime|inspect)"),
+    "18": re.compile(r"(?:skia::(?:skia|dawn)|v8::v8)"),
+}
+CENSUS_KINDS = ("include", "cmake_target", "path", "configuration")
 HOST_ROOT = "integrations/legacy-platform-hosts/"
 HOST_PLATFORMS = {
     "win": ("windows-x64", "windows-arm64"),
@@ -120,6 +162,7 @@ TEXT_SUFFIXES = SOURCE_SUFFIXES | {
     ".tsx", ".rs", ".swift", ".kt", ".java", ".gradle", ".json", ".yaml", ".yml",
     ".toml", ".html", ".css", ".xml",
 }
+CENSUS_SUFFIXES = TEXT_SUFFIXES | {".md", ".rst", ".txt", ".lock", ".expect", ".cfg", ".ini", ".bat"}
 INCLUDE = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]([^">\n]+)[">]', re.M)
 PUBLIC_HEADER = re.compile(r"(?:^|/)include/(pulp/.*)$")
 VARIABLE = re.compile(r"\$\{(\w+)\}")
@@ -511,7 +554,8 @@ def classify_dependencies(texts, links, inputs, source_targets) -> dict:
                  or target in {"pulp-view-script", "pulp-quickjs-bytecode",
                                "pulp-standalone", "pulp-standalone-native"}
                  or path in {"tools/cmake/PulpWebUi.cmake", "tools/cmake/PulpV8Windows.cmake"}
-                 or path.startswith(("packages/pulp-react/", "packages/pulp-import-ir/"))
+                 or path.startswith(("packages/pulp-react/", "packages/pulp-import-ir/",
+                                     "tools/figma-import/", "tools/import-validation/"))
                  for path, target, _, _ in records):
             category, reason = "moves_to_vellum", "The observed consumers are UI builds or design packages."
         else:
@@ -525,7 +569,194 @@ def classify_dependencies(texts, links, inputs, source_targets) -> dict:
     return result
 
 
-def inventory(root: Path) -> dict:
+def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens, rows) -> dict:
+    roots = {prefix: unit for unit, prefixes in UNIT_ROOTS.items() for prefix in prefixes}
+    exact = dict(UNIT_FILES)
+    exact.update({PurePosixPath(path).name: unit for path, unit in UNIT_FILES.items()})
+    example_roots = scope["examples"]["editor_evidence"]
+    inspect_paths = set(scope["inspect"]["paths_by_class"].get("moves_to_vellum", []))
+    exact.update(dict.fromkeys(inspect_paths, "16"))
+    for path in paths:
+        header = PUBLIC_HEADER.search(path)
+        if header:
+            if path in inspect_paths:
+                exact[header[1]] = "16"
+            elif not path.startswith("core/view/") and not path.startswith(HOST_ROOT):
+                if header[1].startswith("pulp/view/"):
+                    exact[header[1]] = None
+        if path.startswith("external/skia-build/include/"):
+            exact[path.removeprefix("external/skia-build/")] = "18"
+
+    def path_unit(path):
+        if path in exact:
+            return exact[path]
+        if path.startswith(("core/render/", "pulp/render/")):
+            return "14" if PurePosixPath(path).stem in RENDER_2D else None
+        if retained_view_path(path) or (
+                path.startswith("pulp/view/") and PurePosixPath(path).stem == "script_inspector_bridge"):
+            return None
+        while path.strip("/") not in {"", "."}:
+            if path in roots:
+                return roots[path]
+            if path in example_roots:
+                return "16"
+            path = posixpath.dirname(path)
+        return None
+
+    basenames = Counter(posixpath.basename(path) for path in paths)
+    for path in paths:
+        name = posixpath.basename(path)
+        unit = path_unit(path)
+        if unit and basenames[name] == 1 and PurePosixPath(path).suffix in SOURCE_SUFFIXES:
+            exact[name] = unit
+
+    def target_unit(token):
+        for unit, pattern in CENSUS_TARGETS.items():
+            if pattern.fullmatch(token):
+                return unit
+        owner = target_tokens.get(token)
+        if owner == "core/canvas":
+            return "14"
+        if owner in {"core/view", "core/view/js"}:
+            return "15"
+        if owner in UNIT_ROOTS["16"]:
+            return "16"
+        return None
+
+    def internal(path, unit):
+        # Examples keep their processor sources. A reference in an example can
+        # survive the editor move even when that example supplies UI inputs.
+        return path_unit(path) == unit and not path.startswith("examples/")
+
+    def normalized_paths(value, anchors):
+        for match in PATH_TOKEN.finditer(value):
+            token = match[0].rstrip(".")
+            if "/" not in token and token not in exact:
+                continue
+            candidate = next((candidate for anchor in anchors
+                              if path_unit(candidate := posixpath.normpath(posixpath.join(anchor, token)))),
+                             None)
+            if candidate is not None:
+                yield candidate
+                continue
+            for prefix in ("core/", "tools/", "integrations/", "packages/", "examples/", "external/", "pulp/"):
+                index = token.find("/" + prefix)
+                if index >= 0 and path_unit(candidate := posixpath.normpath(token[index + 1:])):
+                    yield candidate
+                    break
+
+    references = {unit: defaultdict(set) for unit in UNIT_NAMES}
+
+    def record(unit, path, kind, reference, command="", target=""):
+        if unit and not internal(path, unit):
+            references[unit][path, kind, command, target].add(reference)
+
+    words = re.compile(r"(?<![\w.+-])(?:[Pp]ulp(?:[-_]|::)|_pulp_|PULP_|skia::|v8::|SKIA_DIR|V8_|"
+                       r"render_toolchain|v8[.-])[\w.+-]*")
+    for path, source in texts.items():
+        parent = posixpath.dirname(path)
+        if path in parsed:
+            calls = parsed[path]
+            values = cmake_variables(calls)
+            source_dir = next((str(directory) for directory in PurePosixPath(path).parents
+                               if str(directory / "CMakeLists.txt") in paths), ".")
+            for variable, anchor in (("CMAKE_CURRENT_SOURCE_DIR", source_dir),
+                                     ("CMAKE_CURRENT_LIST_DIR", parent or "."),
+                                     ("CMAKE_SOURCE_DIR", "."), ("PROJECT_SOURCE_DIR", "."),
+                                     ("PULP_ROOT_DIR", "."), ("PULP_SOURCE_DIR", ".")):
+                values.setdefault(variable, {anchor})
+            for command, args in calls:
+                target = (target_name(command, args) if args and
+                          (command in TARGET_DEFINITIONS or command.startswith("target_")) else "")
+                for value in {item for arg in args for item in {arg, *expand(arg, values)}}:
+                    for ref in normalized_paths(value, ("", parent, source_dir)):
+                        record(path_unit(ref), path, "path", ref, command, target)
+                    for token in words.findall(value):
+                        record(target_unit(token), path, "cmake_target", token, command, target)
+                        for unit, pattern in UNIT_SYMBOLS.items():
+                            if pattern.fullmatch(token):
+                                record(unit, path, "configuration", token, command, target)
+                for unit, pattern in UNIT_SYMBOLS.items():
+                    if pattern.fullmatch(command) or pattern.fullmatch(command.upper()):
+                        record(unit, path, "configuration", command, command)
+                if command == "find_package" and args and args[0] in {"Skia", "V8"}:
+                    record("18", path, "configuration", args[0], command)
+            continue
+
+        if PurePosixPath(path).suffix in SOURCE_SUFFIXES:
+            source = C_COMMENT.sub(lambda m: m["literal"] or ("\n" * m[0].count("\n")), source)
+            for header in INCLUDE.findall(source):
+                matched = False
+                for ref in normalized_paths(header, ("", parent)):
+                    record(path_unit(ref), path, "include", ref)
+                    matched = True
+                if not matched and UNIT_SYMBOLS["18"].fullmatch(header):
+                    record("18", path, "include", header)
+            source = INCLUDE.sub("", source)
+        for ref in normalized_paths(source, ("", parent)):
+            record(path_unit(ref), path, "path", ref)
+        target_source = source
+        if PurePosixPath(path).suffix in SOURCE_SUFFIXES:
+            target_source = " ".join(match["literal"] or "" for match in C_COMMENT.finditer(source))
+        for token in words.findall(target_source):
+            record(target_unit(token), path, "cmake_target", token)
+        for token in words.findall(source):
+            for unit, pattern in UNIT_SYMBOLS.items():
+                if pattern.fullmatch(token):
+                    record(unit, path, "configuration", token)
+        if path == "tools/deps/manifest.json":
+            manifest = json.loads(source)
+            for pin in manifest["dependencies"]:
+                if pin["name"] in {"Skia", "V8"}:
+                    record("18", path, "configuration", pin["name"])
+            if "render_toolchain_candidates" in manifest:
+                record("18", path, "configuration", "render_toolchain_candidates")
+
+    for owner in ("tools/design", "tools/import-design"):
+        for row in rows[owner]:
+            if row["kind"] == "tool_invocation":
+                for ref in row["references"]:
+                    record("16", row["path"], "configuration", ref)
+
+    units = {}
+    for unit, name in UNIT_NAMES.items():
+        entries = [
+            {"path": path, "kind": kind, **({"command": command} if command else {}),
+             **({"target": target} if target else {}), "references": sorted(refs)}
+            for (path, kind, command, target), refs in sorted(references[unit].items())
+        ]
+        counts = {kind: sum(len(row["references"]) for row in entries if row["kind"] == kind)
+                  for kind in CENSUS_KINDS}
+        units[unit] = {
+            "name": name,
+            "path_prefixes": sorted(UNIT_ROOTS[unit]),
+            "named_paths": sorted(path for path, owner in UNIT_FILES.items() if unit == owner),
+            "zero_references": not entries and not unparsed,
+            "counts": counts,
+            "remaining_references": entries,
+        }
+    return {
+        "schema_version": 1,
+        "regenerate": f"{COMMAND} --census",
+        "scope": [
+            "Distinct static references per tracked consumer file and CMake command or target.",
+            "Includes operational metadata and documentation. Export receipts and symlinks are outside the scan.",
+            "CMake covers literal branches and local variables.",
+            "References within the same deletion unit are omitted. Inspector headless sources, example "
+            "consumers and the retained GPU, 3D and shader paths can still contribute references.",
+            "Unit 18 tracks shared provider consumers that must be accounted for before a pin can leave.",
+            "Generated files, configured transitive closures and other repositories need separate verification.",
+        ],
+        "unparsed_cmake": unparsed,
+        "editor_examples": sorted(example_roots),
+        "inspector_ui_paths": sorted(inspect_paths),
+        "retained_render_paths": sorted(path for path in paths if path.startswith("core/render/")
+                                        and PurePosixPath(path).stem in render.held_stems),
+        "units": units,
+    }
+
+
+def inventory(root: Path, *, census=False) -> dict:
     paths = tracked_files(root)
     texts = {
         path: (root / path).read_text(encoding="utf-8", errors="replace")
@@ -533,9 +764,10 @@ def inventory(root: Path) -> dict:
         if path not in {"tools/scripts/pulp_ui_deletion_inventory.py",
                         "tools/scripts/pulp_ui_render_boundary.py",
                         "tools/scripts/test_pulp_ui_deletion_inventory.py"}
-        and (not path.startswith("docs/") or path == "docs/status/cli-commands.yaml")
+        and (census or not path.startswith("docs/") or path == "docs/status/cli-commands.yaml")
         and not path.startswith(".github/vellum-export-receipt/")
-        and (cmake_file(path) or PurePosixPath(path).suffix in TEXT_SUFFIXES)
+        and (cmake_file(path) or PurePosixPath(path).suffix in (CENSUS_SUFFIXES if census else TEXT_SUFFIXES)
+             or (census and PurePosixPath(path).name in {"Dockerfile", "Makefile", "Brewfile", "Brewfile.dev"}))
         and not (root / path).is_symlink()
     }
     # Some test fixtures embed deliberately invalid CMake. Preserve their
@@ -614,11 +846,11 @@ def inventory(root: Path) -> dict:
         file_tokens[generated] = "core/view/js"
     retirements = {}
     retirement_reasons = {}
-    if LEDGER not in parsed:
+    if LEDGER not in parsed and (not census or LEDGER in texts):
         raise SystemExit(f"inventory error: retirement ledger {LEDGER} is "
                          + (f"not parseable: {unparsed[LEDGER]}" if LEDGER in unparsed
                             else "not a tracked file"))
-    for command, args in parsed[LEDGER]:
+    for command, args in parsed.get(LEDGER, []):
         if command != "set" or not args:
             continue
         if args[0] == "PULP_VELLUM_IN_TREE_TEST_RETIREMENT_REASONS":
@@ -810,6 +1042,9 @@ def inventory(root: Path) -> dict:
         result[owner].append(row)
 
     scope = classify_paths(paths, texts, links, aliases, source_targets, entries, ui_examples)
+    if census:
+        return deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens, result)
+
     return {
         "schema_version": 1,
         "regenerate": COMMAND,
@@ -914,9 +1149,22 @@ def render_summary(document: dict, full_inventory: bytes) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--summary", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--summary", action="store_true",
                         help="print the counts and full-inventory digest instead of the inventory")
+    mode.add_argument("--census", action="store_true",
+                      help="list references that remain for deletion units 14 through 18")
+    mode.add_argument("--check-zero", action="store_true",
+                      help="print the census and fail if any unit has a remaining reference or scan error")
     args = parser.parse_args()
+    if args.census or args.check_zero:
+        document = inventory(ROOT, census=True)
+        sys.stdout.write(json.dumps(document, indent=2) + "\n")
+        if args.check_zero:
+            if document["unparsed_cmake"]:
+                return 2
+            return int(any(not unit["zero_references"] for unit in document["units"].values()))
+        return 0
     document = inventory(ROOT)
     full_inventory = render_json(document).encode("utf-8")
     output = render_summary(document, full_inventory).encode("utf-8") if args.summary else full_inventory

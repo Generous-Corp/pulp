@@ -34,8 +34,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PULP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 include(${PULP_ROOT}/tools/cmake/PulpWebUi.cmake)
+if(NOT PULP_WEB_UI)
+    return()
+endif()
 
 pulp_add_web_ui(PulpSuperConvolverUi
     ENTRY    ${CMAKE_CURRENT_SOURCE_DIR}/ui_entry.cpp
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
              ${PULP_ROOT}/examples/super-convolver)
+
+option(PULP_WEBUI_GANESH_TEST "Build the Ganesh recovery browser test" OFF)
+if(PULP_WEBUI_GANESH_TEST)
+    target_compile_definitions(PulpSuperConvolverUi PRIVATE PULP_WEBUI_GANESH_TEST=1)
+endif()

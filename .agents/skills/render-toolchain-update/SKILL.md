@@ -228,11 +228,38 @@ retain those fields in the PR/landing evidence.
 
    Check type changes as well as removed names. Skia widened `SkImage::uniqueID()`
    to 64 bits, so the Graphite image cache must preserve the full ID in its key.
-2. Inspect the published Skia release with `ghapp release view chrome/mNNN --repo
+2. **Find what is worth adopting**
+
+   Read the notes for every milestone from M+1 through the target using the
+   step 1 URL. The skia-builder release links the raw form
+   `https://raw.githubusercontent.com/google/skia/chrome/mNNN/RELEASE_NOTES.md`.
+   Only `mNNN` changes per milestone.
+
+   ```bash
+   python3 tools/scripts/skia_release_notes.py --from "$OLD_MILESTONE" --to "$NEW_MILESTONE"
+   ```
+
+   Set both milestone variables to numbers. For an offline copy of the target
+   notes, add `--file RELEASE_NOTES.md`.
+
+   Classify every entry as **adopt in Vellum**, **adopt in Pulp**,
+   **breaking or lock requirement**, or **not relevant**. Give each entry one
+   line explaining its classification. Use the
+   [pulp-vellum-change-routing skill](../pulp-vellum-change-routing/SKILL.md)
+   to route each feature to Vellum or Pulp. Vellum owns UI, canvas, GPU runtime,
+   and font features.
+
+   For each adoption candidate, name the files to change, the test that would
+   prove the change, its minimum Skia milestone, its cost, and its risk. Put the
+   ranked table in the update PR body or in a planning note linked from the
+   PR body. Open one follow-up PR or lane per adoption candidate after the lock
+   lands. Keep features that need the new milestone behind milestone guards
+   until the lock lands.
+3. Inspect the published Skia release with `ghapp release view chrome/mNNN --repo
    danielraffel/skia-builder --json assets,publishedAt`. Update every platform URL and
    SHA-256 in `tools/deps/manifest.json`; do not omit Windows, Linux ARM64, Apple device
    and simulator slices, WASM, or XCFramework coverage.
-3. Inspect one native archive and `external/skia-build/VERSION.md`. Confirm the exact
+4. Inspect one native archive and `external/skia-build/VERSION.md`. Confirm the exact
    Skia and built-Dawn SHAs, deployment floors, and optional archives such as Skottie,
    `jsonreader`, and `skresources`. For Windows ARM64EC and ARM64X consumers, also
    verify that the producer archive contains the matching
@@ -240,15 +267,15 @@ retain those fields in the PR/landing evidence.
    x64 libraries are not compatible substitutes. Record the exact producer run and
    archive digest, and keep the consumer provider decision fail-closed when the
    requested slice is missing.
-4. Inspect the matched v8-builder release manifests. All assets must agree on
+5. Inspect the matched v8-builder release manifests. All assets must agree on
    `pair.pair_kind=chromium-milestone`, `pair.milestone`, `pair.skia`, `pair.v8`,
    `pair.built_dawn`, and `pair.validated_skia_release`.
-5. Update the V8 entry, all asset URLs/hashes, `DEPENDENCIES.md`, V8 provider comments,
+6. Update the V8 entry, all asset URLs/hashes, `DEPENDENCIES.md`, V8 provider comments,
    `tools/cmake/FindV8.cmake`, `tools/cmake/PulpV8Windows.cmake`, test fixtures, and
    `tools/deps/min_os.json` only from measured release facts.
-6. Update the Skia/Dawn mirrors: `external/skia-build/VERSION.md`, visual-harness pins,
+7. Update the Skia/Dawn mirrors: `external/skia-build/VERSION.md`, visual-harness pins,
    build-script defaults, docs/support matrix, and manifest fixtures.
-7. Run the manifest mirror/audit tests and both fetch-script suites. Fetch a real native
+8. Run the manifest mirror/audit tests and both fetch-script suites. Fetch a real native
    Skia asset and matched V8 asset, configure with GPU + Lottie + V8, and run the
    provider-identity/ODR validation. A pixel-only test is insufficient.
    Configure that validation lane with `PULP_VALIDATE_CAPTURE_STRICT=ON`
@@ -274,14 +301,14 @@ retain those fields in the PR/landing evidence.
    same universal asset digest, generation receipt, probe source, and Pulp
    source SHA. A universal build/lipo check without that dual-slice receipt is
    not m153 capability evidence.
-8. Measure every Apple slice actually selected by the manifest. A same-tag asset can
+9. Measure every Apple slice actually selected by the manifest. A same-tag asset can
    leak a higher deployment target than its universal sibling. Measure the exact
    thin archive when the manifest selects a thin archive; evidence from a
    universal sibling is not interchangeable. Use the verified selected asset or
    rebuild rather than publishing a false minimum-OS claim.
-9. Re-bake CI goldens when either prebuilt pin changes, then ship only after required CI
-   and cross-platform asset coverage are green.
-10. Exercise the shared-cache publication path with
+10. Re-bake CI goldens when either prebuilt pin changes, then ship only after required CI
+    and cross-platform asset coverage are green.
+11. Exercise the shared-cache publication path with
     `--cache-lock-timeout`: a pin-stale or cold cache must be populated only by
     the lock owner in a private sibling staging directory, then renamed into an
     immutable platform-plus-asset-SHA-plus-receipt-schema generation. A waiter must recheck the
@@ -290,13 +317,13 @@ retain those fields in the PR/landing evidence.
     seed the canonical cache by rsyncing a checkout merely because
     `external/skia-build/build` exists. Keep release x64/universal destinations
     isolated from the host arm64 cache.
-11. Revalidate the independently pinned three.js runtime used by native WebGPU
+12. Revalidate the independently pinned three.js runtime used by native WebGPU
     consumers. When `PULP_ENABLE_THREEJS_RUNTIME=ON`, Pulp fetches or accepts
     `PULP_THREEJS_RUNTIME_DIR` and stages the verified payload under
     `share/pulp/threejs`; it is not test-only. A render-toolchain change that
     alters this compatibility or install boundary must update the dependency
     manifest, attribution surfaces, runtime manifest, and installed-SDK proof.
-12. After merge, prewarm every active build host through the fetcher's normal
+13. After merge, prewarm every active build host through the fetcher's normal
     immutable cache-owner path. On each macOS host, from an up-to-date checkout:
 
     ```bash
@@ -315,13 +342,13 @@ retain those fields in the PR/landing evidence.
     generation and performs no download. Skip or defer a host only with an
     explicit offline/retired disposition; never copy a checkout cache between
     machines.
-13. Tell the people and agents building on other machines, especially Windows
+14. Tell the people and agents building on other machines, especially Windows
     builders and the GPU/front-end lanes: the new tags, what moved in the
     release notes, the prewarm commands above, and any new toolchain floor. A
     pin that lands silently strands a Windows VM on an old cache until its next
     link fails. Golden VMs re-bake through tartci; until then a gate job fetches
     the new generation at configure time, which is correct but slower.
-14. Treat missing provenance as a cold cache. A materialized library plus a
+15. Treat missing provenance as a cold cache. A materialized library plus a
     tracked `VERSION.md` digest is not proof that those bytes came from that
     archive: without the exact fetcher-written asset stamp, re-download and
     verify before publication. Source fallbacks must likewise pin the builder
@@ -331,7 +358,7 @@ retain those fields in the PR/landing evidence.
     the synced Dawn HEAD equals `built_dawn`. Never compare against or build a
     milestone branch head: Chromium release branches keep moving after the pin,
     so a branch-head check breaks every pinned release.
-15. Treat any provider release marked `release_immutable: false` as mutable until
+16. Treat any provider release marked `release_immutable: false` as mutable until
     its publishing workflow is terminal. Record the exact publisher run and
     release `updated_at`, collect every asset ID/digest plus metadata and pair
     digests, then re-query the same release immediately before publication. If
@@ -701,6 +728,10 @@ mismatches fail at once). A test that copies `fetch_skia_for_release.py` into a
 scratch tree must copy `download_retry.py` beside it.
 
 ## The Vellum release lives in `pulp.lock`
+
+For M161 closure proof before repinning, dispatch `vellum-platform-closure.yml`
+with `candidate_m161: true` after the candidate record and exporter land.
+Keep the active renderer pins in force while verifying the candidate receipt.
 
 `pulp.lock` names the Vellum release Pulp builds against: tag, resolved commit,
 and the sha256 of the SDK and gpu-runtime archives. `PulpVellumLock.cmake` reads

@@ -27,6 +27,9 @@ endif()
 
 get_filename_component(PULP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 include(${PULP_ROOT}/tools/cmake/PulpGpuWasm.cmake)
+if(NOT PULP_WEB_UI)
+    return()
+endif()
 
 # The pinned C ABI (see gpu_worker_entry.cpp). Adding or removing an entry point
 # means editing THREE places: the entry TU, this list, and the worker JS.

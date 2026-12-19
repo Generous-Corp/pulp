@@ -318,3 +318,6 @@ a legacy path); never delete an entry without running `intel_canary_lint.py`.
 `fetch_skia_for_release.py` lists its archive layout per selector in one table,
 so the `darwin-arm64` row is allowlisted by its exact text beside the x64 and
 universal rows. Edit the allowlist line together with that table.
+
+The M161 closure export maps the explicit Darwin arm64 target to a universal
+archive. Exempt only that mapping so new arm64 asset choices still fail the lint.

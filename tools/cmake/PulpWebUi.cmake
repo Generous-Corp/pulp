@@ -41,6 +41,12 @@
 
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/PulpWebOptions.cmake")
+
+if(NOT PULP_WEB_UI)
+    return()
+endif()
+
 if(NOT EMSCRIPTEN)
     message(STATUS "PulpWebUi: web-UI targets skipped (not an Emscripten build).")
     return()
@@ -54,11 +60,18 @@ endif()
 
 # ── Skia (Ganesh/WebGL2 slice) ────────────────────────────────────────────────
 list(APPEND CMAKE_MODULE_PATH "${_PULP_WEBUI_ROOT}/tools/cmake")
+option(PULP_WEBUI_SKIA_SIMD "Use the published wasm-gpu-simd Skia slice" OFF)
 find_package(Skia REQUIRED)
 if(NOT SKIA_FOUND)
     message(FATAL_ERROR
         "PulpWebUi: Skia not found. Pass -DSKIA_DIR=<wasm slice root> (the "
         "directory containing build/wasm-gpu/lib/Release/libskia.a).")
+endif()
+if(PULP_WEBUI_SKIA_SIMD)
+    get_target_property(_webui_skia_libraries skia::skia INTERFACE_LINK_LIBRARIES)
+    if(NOT SKIA_LIBRARY IN_LIST _webui_skia_libraries)
+        message(FATAL_ERROR "PulpWebUi: skia::skia already uses a different archive.")
+    endif()
 endif()
 
 # ── choc (header-only; theme JSON) ────────────────────────────────────────────
@@ -435,6 +448,10 @@ function(pulp_add_web_ui NAME)
         "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','stringToNewUTF8','HEAPU8','HEAPF32','HEAP32']"
         "--no-entry"
     )
+    if(PULP_WEBUI_SKIA_SIMD)
+        list(APPEND _link "-msimd128")
+    endif()
+
     # icudtl.dat — SkUnicode's ICU data. core/canvas loads it through the normal
     # filesystem API, so it has to exist in MEMFS at the same path.
     if(SKIA_ICUDTL_FILE AND EXISTS "${SKIA_ICUDTL_FILE}")

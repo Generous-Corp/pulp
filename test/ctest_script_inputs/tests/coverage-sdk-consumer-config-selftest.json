@@ -1,0 +1,13 @@
+{
+ "name": "coverage-sdk-consumer-config-selftest",
+ "record": {
+  "entry": "tools/ci/test_coverage_sdk_consumer_config.py",
+  "inputs": [
+   "test/cmake/test_debug_sdk_guard.cmake",
+   "test/cmake/test_graph_file_reload_sdk_consumer.cmake",
+   "test/cmake/test_spectral_replay_consumer.cmake",
+   "tools/ci/test_coverage_sdk_consumer_config.py"
+  ],
+  "kind": "python"
+ }
+}

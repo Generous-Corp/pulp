@@ -6245,6 +6245,11 @@ bisectable.
   hostile-state rejection (overflow/CRC/truncation) folded into
   `wam_feature_runner.mjs` — so a regression in the state codec or chain runtime
   fails here rather than only in a browser.
+  The WAM and WebCLAP fixtures run with `PULP_WEB_UI` on and off. The off job
+  checks the compile databases for editor sources. Only the on job fetches
+  Skia and runs the editor and GPU-worker browser fixtures. The SuperConvolver
+  UI fixture configures `PULP_WEBUI_GANESH_TEST=ON` and runs with
+  `--require-ganesh-test` so CI fails if the test export is missing.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root
   `core/interchange/wasm` and runs the timeline conformance corpus under node
@@ -14484,6 +14489,9 @@ commit that is not on Pulp main.
 
 - The defaults are linux-x64. Another platform passes `platform`,
   `runs_on_json`, `toolchain_command`, `skia_platform` and `renderer_asset`.
+- Set `candidate_m161: true` only for Darwin arm64, Linux x64 or Windows x64.
+  Use the `-candidate-m161` artifact and its `export.json` to verify the
+  candidate closure. The default continues to export the active renderer.
 - Android closure exports use the pinned NDK at API 26 and fetch Skia for
   the selected ABI. If the hosted image defaults to a different NDK, use
   `toolchain_command` to install the pinned revision and write its
