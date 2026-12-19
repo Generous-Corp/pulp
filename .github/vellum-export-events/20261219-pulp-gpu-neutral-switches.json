@@ -10,7 +10,7 @@
     "core/render/src/gpu_pass_internal.hpp"
   ],
   "vellum_inherits": false,
-  "rationale": "The change makes Pulp's own GPU build path neutral across supported backends. Vellum owns its GPU render path, so its export does not inherit these Pulp-only source changes.",
+  "rationale": "The change makes Pulp's own GPU build path neutral across supported backends. The GPU pass feature guard now uses the backend-neutral SK_GRAPHITE spelling. Vellum owns its GPU render path, so its export does not inherit these Pulp-only source changes.",
   "vellum_needs_basis": "not_applicable",
   "vellum_needs_reason": "Vellum owns its GPU render path; these changes make only Pulp's build path GPU-neutral.",
   "covers_commits": [
