@@ -46,6 +46,8 @@ class Crash(NamedTuple):
     signal: str
     parent: str
     frames: list[str]
+    pid: int | None = None
+    parent_pid: int | None = None
 
     @property
     def retryable(self) -> bool:
@@ -118,14 +120,18 @@ def read(path: Path) -> Crash | None:
         signal=(doc.get("exception") or {}).get("signal", "?"),
         parent=doc.get("parentProc", "?"),
         frames=frames,
+        pid=doc.get("pid"),
+        parent_pid=doc.get("parentPid"),
     )
 
 
-def since(timestamp: float, process: str = "Rack") -> list[Crash]:
+def since(timestamp: float, process: str = "Rack", *, pid: int | None = None,
+          parent_pid: int | None = None) -> list[Crash]:
     """Crash reports for `process` written after `timestamp`, oldest first.
 
     Matching is on the report filename, which macOS builds from the process
-    name, so a report for an unrelated binary never reaches the caller.
+    name. Callers that own a child process can supply its PID and parent PID
+    to exclude simultaneous launches of the same binary.
     """
     if not REPORT_DIR.is_dir():
         return []
@@ -137,7 +143,8 @@ def since(timestamp: float, process: str = "Rack") -> list[Crash]:
         except OSError:
             continue
         crash = read(path)
-        if crash:
+        if (crash and (pid is None or crash.pid == pid)
+                and (parent_pid is None or crash.parent_pid == parent_pid)):
             found.append(crash)
     return sorted(found, key=lambda c: c.when)
 

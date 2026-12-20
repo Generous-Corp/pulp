@@ -502,12 +502,13 @@ class Run:
     """What one launch produced. `why` is empty only when everything landed."""
 
     def __init__(self, engine: dict | None, signal: dict | None,
-                 frames: list | None, log: str, why: str):
+                 frames: list | None, log: str, why: str, *, pid: int | None = None):
         self.engine = engine
         self.signal = signal
         self.frames = frames or []
         self.log = log
         self.why = why
+        self.pid = pid
 
 
 def launch_once(rack: str, patch_path: str, probe_dir: str,
@@ -577,7 +578,7 @@ def launch_once(rack: str, patch_path: str, probe_dir: str,
                 proc.kill()
                 proc.wait(timeout=10)
         drop_scratch(scratch)
-    return Run(engine, signal, frames, log, why)
+    return Run(engine, signal, frames, log, why, pid=proc.pid)
 
 
 def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
@@ -596,7 +597,8 @@ def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
         last = launch_once(rack, patch_path, probe_dir, seconds)
         if not last.why:
             return last
-        crashes = crash_watch.since(mark)
+        crashes = (crash_watch.since(mark, pid=last.pid, parent_pid=os.getpid())
+                   if last.pid is not None else [])
         fatal = [c for c in crashes if not c.retryable]
         if fatal:
             last.why = f"{last.why}; {fatal[0].summary}"
