@@ -41,6 +41,7 @@ def main() -> int:
         return 1
 
     verdict, report = P.audibility(candidate)
+    candidate_report = report
     if verdict != P.AUDIBLE:
         print("FAIL positive side did not make the overall Rack gate audible")
         print(report)
@@ -74,6 +75,7 @@ def main() -> int:
         print("FAIL mono-copy fixture does not lint: " + "; ".join(lint_errors))
         return 1
     verdict, report = P.audibility(mono)
+    mono_report = report
     errors = P.idiom_runtime_contract_errors(mono, idiom, report)
     if verdict != P.AUDIBLE or not any("effectively mono" in e for e in errors):
         print("FAIL two live exact copies passed as stereo")
@@ -83,7 +85,7 @@ def main() -> int:
     # The whole-mix correlation limit belongs to an explicit wide/decorrelated
     # request, not to every prompt that asks for stereo output.
     localized = P.idiom_runtime_contract_errors(
-        candidate, idiom, report, require_decorrelated=False)
+        candidate, idiom, candidate_report, require_decorrelated=False)
     if not any("VCA out 0 requires mean_abs_v" in error
                for error in localized):
         print("FAIL ordinary stereo did not retain live-lane checks")

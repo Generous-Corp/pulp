@@ -1051,8 +1051,13 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
     # A normal stereo-output request needs two audible lanes.  Only an
     # explicit width/decorrelation request requires the whole mix to be
     # decorrelated.  Centered voices plus one panned voice are valid stereo.
-    maximum = (spec.get("max_abs_correlation")
-               if require_decorrelated else None)
+    # Every stereo contract needs measurable channel differentiation.  An
+    # explicit width/decorrelation request uses its tighter configured limit.
+    # Ordinary stereo accepts a localized contribution, while still rejecting
+    # two exact copies presented on separate output IDs.
+    configured_maximum = spec.get("max_abs_correlation")
+    maximum = (configured_maximum if require_decorrelated
+               else (0.9999 if required >= 2 else None))
     if maximum is not None and required >= 2:
         pair = next((item for item in measured.get("pairwise") or []
                      if item.get("left") == 0 and item.get("right") == 1), None)
@@ -7849,7 +7854,12 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             "instrument. Do not add the generic multi-module topology for "
             "that idiom. The versioned authoring, cable, parameter, and "
             "runtime requirements in the inventory remain mandatory.\n")
-    tag_modules = required_tag_candidate_allowlist(inv, narrowed=bool(selected))
+    output_only_fresh = (
+        base_patch is None and not named_intent["required"] and selected
+        and all(is_audio_interface({"plugin": plugin, "model": model})
+                for plugin, model in selected))
+    tag_modules = required_tag_candidate_allowlist(
+        inv, narrowed=bool(selected) and not output_only_fresh)
     if allowed_modules is not None:
         tag_modules &= allowed_modules
     required_tag_additions = tag_references if base_patch is None else \
@@ -7879,9 +7889,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # Output-only idioms such as stereo spread constrain the destination,
     # leaving the source open. Keep their output guidance without treating
     # the interface choices as the entire inventory for a fresh patch.
-    if (base_patch is None and not named_intent["required"] and selected
-            and all(is_audio_interface({"plugin": plugin, "model": model})
-                    for plugin, model in selected)):
+    if output_only_fresh:
         selected.clear()
     if exclusive_plugins:
         selected &= exclusive_allowed
