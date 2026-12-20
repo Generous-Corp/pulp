@@ -854,6 +854,15 @@ adb emu kill
 emulator -avd <avd_name> -wipe-data -no-snapshot
 ```
 
+### Android UI is off by default
+
+`PULP_ANDROID_UI` defaults to `OFF` for Android CMake builds. The app and
+generated Gradle template pass `-DPULP_ANDROID_UI=OFF` explicitly. The native
+library still includes the DSP, Oboe audio host and CLAP core. The Kotlin
+activity loads it with a blank surface. For a legacy UI build, configure
+with `-DPULP_ANDROID_UI=ON`. When building through Gradle, change the explicit
+CMake argument there as well.
+
 ### Guard PulpAndroid.cmake with if(ANDROID)
 
 The `include(PulpAndroid.cmake)` in root CMakeLists.txt must be wrapped in `if(ANDROID)` to prevent any side effects on non-Android builds:

@@ -8,9 +8,8 @@
 // canvas or render headers.
 extern "C" JNIEXPORT void JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeSetDisplayDensity(JNIEnv*, jobject, jfloat) {}
-extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeSetSafeAreaInsets(JNIEnv*, jobject, jfloat, jfloat,
-                                                             jfloat, jfloat) {}
+extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeSetSafeAreaInsets(
+    JNIEnv*, jobject, jfloat, jfloat, jfloat, jfloat) {}
 extern "C" JNIEXPORT void JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeOnSurfaceCreated(JNIEnv*, jobject, jobject) {}
 extern "C" JNIEXPORT void JNICALL
@@ -21,19 +20,17 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeGetGpuAdapterInfo(JNIEnv*, jobject) {
     return nullptr;
 }
+extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnTouchDown(
+    JNIEnv*, jobject, jint, jfloat, jfloat, jfloat) {}
+extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnTouchMove(
+    JNIEnv*, jobject, jint, jfloat, jfloat, jfloat) {}
+extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnTouchUp(JNIEnv*,
+                                                                                       jobject,
+                                                                                       jint, jfloat,
+                                                                                       jfloat) {}
 extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeOnTouchDown(JNIEnv*, jobject, jint, jfloat, jfloat,
-                                                       jfloat) {}
+Java_com_pulp_render_PulpSurfaceView_nativeOnTouchCancel(JNIEnv*, jobject, jint, jfloat, jfloat) {}
 extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeOnTouchMove(JNIEnv*, jobject, jint, jfloat, jfloat,
-                                                       jfloat) {}
-extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeOnTouchUp(JNIEnv*, jobject, jint, jfloat, jfloat) {}
-extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeOnTouchCancel(JNIEnv*, jobject, jint, jfloat,
-                                                         jfloat) {}
-extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeOnDrop(JNIEnv*, jobject, jobjectArray, jfloat, jfloat) {
-}
+Java_com_pulp_render_PulpSurfaceView_nativeOnDrop(JNIEnv*, jobject, jobjectArray, jfloat, jfloat) {}
 
 #endif // __ANDROID__
