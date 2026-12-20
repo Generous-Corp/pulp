@@ -28,6 +28,7 @@
    "tools/cmake/scripts/embed_wgsl.py",
    "tools/cmake/scripts/encode_binary_data.py",
    "tools/deps/manifest.json",
+   "tools/deps/render-toolchain-candidate.json",
    "tools/scripts/download_retry.py",
    "tools/scripts/fetch_skia_for_release.py",
    "tools/scripts/include_boundary.py",
