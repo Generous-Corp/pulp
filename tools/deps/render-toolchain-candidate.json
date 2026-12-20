@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "skia": {
+    "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+    "release_assets": {
+      "android-arm64-v8a": {
+        "sha256": "3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-android-arm64-v8a-gpu-release.zip"
+      },
+      "android-x86_64": {
+        "sha256": "a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-android-x86_64-gpu-release.zip"
+      },
+      "ios-device-arm64": {
+        "sha256": "bd775440cc435c490d7447bf5168a773e11680f62d125e6ce6df550c242ef123",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-ios-device-arm64-gpu-release.zip"
+      },
+      "ios-simulator-arm64-x86_64": {
+        "sha256": "9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip"
+      },
+      "linux-arm64": {
+        "sha256": "28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-linux-arm64-gpu-release.zip"
+      },
+      "linux-x64": {
+        "sha256": "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-linux-x64-gpu-release.zip"
+      },
+      "mac-arm64": {
+        "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip"
+      },
+      "win-arm64": {
+        "sha256": "e0c9cd3f7cd96adebee32e4ea02e89a5028be66e62d96a4fce0c79c2e68a8d87",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-win-arm64-gpu-release.zip"
+      },
+      "win-x64": {
+        "sha256": "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883",
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-win-x64-gpu-release.zip"
+      }
+    },
+    "release_tag": "chrome/m161-attested.3",
+    "skia_commit": "140960a2cd66c39054175e602f777a818bc24432"
+  }
+}
