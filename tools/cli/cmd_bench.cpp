@@ -77,6 +77,28 @@ std::optional<std::string> identities(const bench::Plan& p) {
             return {};
         v.setMember(key, *hash);
     }
+    // A JSON stimulus can reference an external WAV. Hash that dependency as
+    // part of the immutable plan so a resume cannot silently reuse different
+    // audio while the stimulus document itself remains unchanged.
+    if (!p.stimulus.empty()) {
+        auto data = read(p.stimulus);
+        if (!data)
+            return {};
+        auto document = choc::json::parse(*data);
+        if (!document.isObject())
+            return {};
+        if (document.hasObjectMember("input_wav")) {
+            if (!document["input_wav"].isString())
+                return {};
+            fs::path path(document["input_wav"].getString());
+            if (path.is_relative())
+                path = fs::path(p.stimulus).parent_path() / path;
+            auto hash = hash_path(path);
+            if (!hash)
+                return {};
+            v.setMember("stimulus_input_wav", *hash);
+        }
+    }
     if (!p.content_manifest.empty()) {
         auto data = read(p.content_manifest);
         if (!data)

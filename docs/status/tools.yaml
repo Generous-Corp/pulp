@@ -1180,7 +1180,7 @@ tools:
   availability: always
   skill: audio-harness
   docs: guides/plugin-ab-bench.md
-  cannot_see: Measures one machine at one time, only for the recorded gate, rates, blocks, stimulus and state. Render-thread timing excludes plugin-owned threads; process CPU excludes GPU work. Editors require visible windows. Tails are descriptive below 30 pairs or 10000 calls per run. Same means within the margin, not identity. Platform workers are unavailable in this build; synthetic tests do not prove plugin measurement.
+  cannot_see: Measures one machine at one time, only for the recorded gate, rates, blocks, stimulus and state. Render-thread timing excludes plugin-owned threads; process CPU excludes GPU work. Editors require visible windows. Tails are descriptive below 30 pairs or 10000 calls per run. Same means within the margin, not identity. CPU and fresh-startup workers require a supported plugin format; memory, editor, idle and state suites remain unavailable until their required instrumentation exists.
 
 exclude:
 - path: tools/audio/fdn_reference/generate.sh

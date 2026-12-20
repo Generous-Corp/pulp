@@ -2,10 +2,12 @@
 
 `pulp bench` provides an offline coordinator and a deterministic analysis contract
 for comparing two plugin bundles. The command surface and analysis library are
-experimental. Platform worker suites are not available in this build:
-`ab`, `fairness` and `controls` refuse with exit 2, and `env` reports unavailable
-probes with exit 3. No plugin is loaded by the coordinator. Existing captures
-using the documented row contract can be reanalysed with `report`.
+experimental. The reusable worker supports CPU and fresh-startup measurements
+for CLAP and VST3 bundles. AU workers remain unavailable until the host exposes
+the exact loaded bundle identity. Memory, editor, idle and state suites remain
+unavailable until their required time-series or lifecycle instrumentation is
+implemented. Existing captures using the documented row contract can be
+reanalysed with `report`.
 
 ```sh
 pulp bench ab --a Reference.clap --b Candidate.clap --suite cpu --out comparison

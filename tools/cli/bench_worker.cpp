@@ -187,15 +187,16 @@ WorkerResult execute_worker(const std::string& request_document) {
             // single getrusage high-water mark cannot satisfy that contract.
             return suite == "cpu" || suite == "startup";
         };
-        if (std::any_of(plan.suites.begin(), plan.suites.end(), [&](const auto& suite) {
-                return !supported_suite(suite);
-            })) {
+        if (std::any_of(plan.suites.begin(), plan.suites.end(),
+                        [&](const auto& suite) { return !supported_suite(suite); })) {
             result.exit_code = 3;
-            result.reason = "worker supports CPU and startup suites only; memory needs a footprint series";
+            result.reason =
+                "worker supports CPU and startup suites only; memory needs a footprint series";
             return result;
         }
-        if (request.control != "comparison" && request.control != "aa" && request.control != "cpu" &&
-            request.control != "startup-delay" && request.control != "memory")
+        if (request.control != "comparison" && request.control != "aa" &&
+            request.control != "cpu" && request.control != "startup-delay" &&
+            request.control != "memory")
             throw std::runtime_error("unsupported CPU control");
         const auto config = plan.configs[request.config];
         const bool use_b = request.control == "comparison" && request.side == 'B';
@@ -211,13 +212,20 @@ WorkerResult execute_worker(const std::string& request_document) {
         const auto native_format = plugin_lab::parse_format(format);
         if (!native_format)
             throw std::runtime_error("cannot infer plugin format");
+        if (plugin_lab::is_apple_audio_unit(*native_format)) {
+            result.exit_code = 3;
+            result.reason =
+                "AU worker unavailable: host does not expose the exact loaded bundle identity";
+            return result;
+        }
         auto spec = stimulus(plan, config);
         auto info = plugin_lab::resolve_plugin_info(bundle, *native_format, "");
         const auto load_begin = Clock::now();
         auto slot = host::PluginSlot::load(info);
         if (!slot)
             throw std::runtime_error("plugin load failed");
-        const auto load_ms = std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
+        const auto load_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
         SlotRelease release{*slot};
         const auto restart_baseline = slot->restart_request_count();
         const auto service_slot = [&] {
@@ -373,15 +381,14 @@ WorkerResult execute_worker(const std::string& request_document) {
         auto fairness = choc::value::createObject("");
         const auto requested_layout =
             std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs);
-        fairness.setMember("bus_layout", "requested:" + requested_layout);
-        fairness.setMember("channel_layout", "requested:" + requested_layout);
+        fairness.setMember("bus_layout", Value{});
+        fairness.setMember("channel_layout", Value{});
         fairness.setMember("requested_bus_layout", requested_layout);
         fairness.setMember("requested_channel_layout", requested_layout);
         fairness.setMember("negotiated_layout", "unavailable");
-        fairness.setMember(
-            "startup_phase_descriptions",
-            "load=PluginSlot::load; instantiate=prepare phase including host setup; "
-            "first_output=elapsed load start to first completed callback");
+        fairness.setMember("startup_phase_descriptions",
+                           "load=PluginSlot::load; instantiate=prepare phase including host setup; "
+                           "first_output=elapsed load start to first completed callback");
         fairness.setMember(
             "startup_phase_limitations",
             "fresh lifecycle only; warm lifecycle unavailable; first_output includes state and "
