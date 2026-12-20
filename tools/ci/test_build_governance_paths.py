@@ -360,7 +360,9 @@ class BuildGovernancePathTests(unittest.TestCase):
         build_lines = [
             line for line in source.splitlines() if "cmake --build" in line
         ]
-        self.assertEqual(len(build_lines), 4)
+        # UI-off assembly builds only the WAM tree. The editor and GPU-DSP
+        # trees were removed when Pulp stopped shipping its browser UI.
+        self.assertEqual(len(build_lines), 2)
         for line in build_lines:
             self.assertIn('bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build', line)
             self.assertNotRegex(

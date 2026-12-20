@@ -302,6 +302,9 @@ own layout.
   module without adding it to the hash and its next change ships behind a stale
   cache entry — an OG shot regenerated against a page that is still serving the
   old bundle is the worst version of this, because it looks correct.
+- Pass `--ui-off` to both Cloudflare gallery assembly passes so the deployed
+  SuperConvolver previews show the generated grid even if editor assets exist
+  on the runner.
 - **A page's UI module may be optional; a screenshot of the fallback is not a
   bug.** The gallery assembler skips the both-ABI SuperConvolver section entirely
   when the WAM build tree (`--wam-build`) is absent, and builds pages with **no

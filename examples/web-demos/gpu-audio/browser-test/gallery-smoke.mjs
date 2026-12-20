@@ -98,12 +98,13 @@ try {
 
   const bridgePresent = BRIDGE_FILES.every((f) => existsSync(join(BRIDGE_SRC, f)));
 
-  const { stdout } = await run(process.execPath, [
+  const galleryArgs = [
     ASSEMBLE,
     "--build", build, "--wam-build", wamBuild, "--ui-build", uiBuild,
-    "--gpu-build", gpuBuild, "--out", out,
+    "--gpu-build", gpuBuild,
     "--site-base", "https://pulp-wclap-demos.pages.dev",
-  ], { cwd: CLOUDFLARE });
+  ];
+  const { stdout } = await run(process.execPath, [...galleryArgs, "--out", out], { cwd: CLOUDFLARE });
   console.log(stdout.split("\n").map((l) => "    " + l).join("\n"));
 
   // 1 — the page is emitted ONLY when it could actually run the GPU.
@@ -201,6 +202,28 @@ try {
     check(`${rel} carries no GPU/Engine surface`, clean,
           clean ? "no gpu/engine token" : "the shipped page mentions gpu/engine");
   }
+  const gridOut = join(work, "public-ui-off");
+  await run(process.execPath, [...galleryArgs, "--out", gridOut, "--ui-off"], { cwd: CLOUDFLARE });
+  for (const [abi, adapter, dsp] of [
+    ["wam", "createWamAdapter", "wam-dsp.js"],
+    ["wclap", "createWclapAdapter", "SuperConvolver.wasm"],
+  ]) {
+    const dir = join(gridOut, "super-convolver", abi);
+    const html = await readFile(join(dir, "index.html"), "utf8");
+    check(`${abi}: demo loads its audio adapter without a custom editor`,
+          html.includes(adapter) && !/customUi:|pulp-ui\.js|PulpSuperConvolverUi/.test(html));
+    check(`${abi}: demo ships DSP and IR loader`,
+          ["ir-source.js", dsp].every((name) => existsSync(join(dir, name))));
+    check(`${abi}: editor assets stay out of the deploy`,
+          !["pulp-ui.js", "PulpSuperConvolverUi.js", "PulpSuperConvolverUi.wasm",
+            "PulpSuperConvolverUi.data"].some((name) => existsSync(join(dir, name))));
+  }
+  const wamDir = join(gridOut, "super-convolver", "wam");
+  check("UI-off WAM page ships the worklet and runtime",
+        ["wam-processor.js", "wam-runtime.mjs"].every((name) => existsSync(join(wamDir, name))));
+  check("UI-off assembly omits the editor-dependent GPU page",
+        !existsSync(join(gridOut, "super-convolver-gpu")));
+
 } catch (e) {
   check("assemble-gallery ran", false, String((e && e.message) || e));
 } finally {
