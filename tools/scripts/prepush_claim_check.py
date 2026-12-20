@@ -244,7 +244,7 @@ def check_pr(repo: str, pr: dict, own: str | None, records=None, notes: list[str
                     # An explanation may follow a complete timestamp, separated by
                     # whitespace. Do not accept a valid prefix of a malformed token.
                     timestamp = re.match(
-                        r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)\s*(?:Z|UTC)(?=\s|$)",
+                        r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)\s*(?:Z|UTC)(?=[\s.,;:!?]|$)",
                         until,
                     )
                     if not timestamp:
