@@ -160,14 +160,14 @@ jobs:
           from urllib.parse import urlsplit
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from fetch_skia_for_release import CANDIDATE_ARCHIVES, CANDIDATE_EXPORT_KEYS, manifest_asset
+          from fetch_skia_for_release import CANDIDATE_ARCHIVES, CANDIDATE_EXPORT_KEYS, CANDIDATE_SKIA_SELECTORS, manifest_asset
           from vellum_closure import EXPORT_SKIA_SELECTORS
 
           platform = os.environ["PLATFORM"]
           candidate = os.environ.get("CANDIDATE_M161") == "true"
-          if platform not in (CANDIDATE_ARCHIVES if candidate else EXPORT_SKIA_SELECTORS):
+          if platform not in (CANDIDATE_SKIA_SELECTORS if candidate else EXPORT_SKIA_SELECTORS):
               raise SystemExit(f"{platform!r} is not a platform a closure is exported for")
-          selector = platform if candidate else EXPORT_SKIA_SELECTORS[platform]
+          selector = CANDIDATE_SKIA_SELECTORS[platform] if candidate else EXPORT_SKIA_SELECTORS[platform]
           if os.environ["SKIA_PLATFORM"] not in {"", selector}:
               raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
           _, pin = manifest_asset(selector, candidate_m161=candidate)

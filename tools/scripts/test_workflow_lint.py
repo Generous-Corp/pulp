@@ -1355,7 +1355,9 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     sha = assets[key]["sha256"]
                     artifact_key = "macos-arm64" if platform == "darwin-arm64" else platform
-                    self.assertIn(f"artifact=vellum-closure-{artifact_key}", output.read_text(encoding="utf-8"))
+                    artifact_lines = [line for line in output.read_text(encoding="utf-8").splitlines()
+                                      if line.startswith("artifact=")]
+                    self.assertEqual(artifact_lines[-1], f"artifact=vellum-closure-{artifact_key}")
                     self.assertIn(f"renderer_sha256={sha}", output.read_text(encoding="utf-8"))
             self.assertNotEqual(check_inputs("linux-arm64").returncode, 0)
             self.assertNotEqual(check_inputs("linux-x64", "other-release.zip").returncode, 0)

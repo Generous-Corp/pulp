@@ -168,21 +168,36 @@ class ExpectedLibraryPath(unittest.TestCase):
                 self.assertEqual(manifest_key, key)
                 self.assertEqual(pathlib.PurePosixPath(asset["url"]).name, name)
                 self.assertEqual(asset["sha256"], digest)
-        record = repo_root / fetch_skia.CANDIDATE_RECORD
-        original = record.read_text(encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory() as td:
+            source_root = pathlib.Path(td)
+            record = source_root / fetch_skia.CANDIDATE_RECORD
+            record.parent.mkdir(parents=True)
+            original = (repo_root / fetch_skia.CANDIDATE_RECORD).read_text(encoding="utf-8")
             broken = json.loads(original)
             broken["skia"]["release_tag"] = "chrome/m161-attested.1"
             record.write_text(json.dumps(broken), encoding="utf-8")
             with self.assertRaises(ValueError):
-                fetch_skia.manifest_asset("linux-x64", repo_root, candidate_m161=True)
+                fetch_skia.manifest_asset("linux-x64", source_root, candidate_m161=True)
             broken["skia"]["release_tag"] = fetch_skia.CANDIDATE_RELEASE
             broken["skia"]["release_assets"]["linux-x64"]["sha256"] = "0" * 64
             record.write_text(json.dumps(broken), encoding="utf-8")
             with self.assertRaises(ValueError):
-                fetch_skia.manifest_asset("linux-x64", repo_root, candidate_m161=True)
-        finally:
-            record.write_text(original, encoding="utf-8")
+                fetch_skia.manifest_asset("linux-x64", source_root, candidate_m161=True)
+            for field, replacement in (("skia_commit", "1" * 40), ("built_dawn", "2" * 40)):
+                with self.subTest(revision=field):
+                    broken = json.loads(original)
+                    broken["skia"][field] = replacement
+                    record.write_text(json.dumps(broken), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "source revisions"):
+                        fetch_skia.candidate_renderer("linux-x64", source_root)
+
+    def test_candidate_platform_mapping_uses_the_canonical_simulator_selector(self):
+        self.assertEqual(fetch_skia.CANDIDATE_SKIA_SELECTORS["ios-simulator-arm64"],
+                         "ios-simulator-arm64-x86_64")
+        self.assertEqual(
+            fetch_skia.manifest_asset("ios-simulator-arm64", SCRIPT.parents[2], candidate_m161=True)[0],
+            fetch_skia.manifest_asset("ios-simulator-arm64-x86_64", SCRIPT.parents[2], candidate_m161=True)[0],
+        )
 
     def test_darwin_arm64(self):
         p = fetch_skia.expected_library_path("darwin-arm64")

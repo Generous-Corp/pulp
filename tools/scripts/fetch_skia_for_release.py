@@ -268,6 +268,21 @@ CANDIDATE_ARCHIVES = {
     "ios-device-arm64": "ios-device-arm64",
     "ios-simulator-arm64": "ios-simulator-arm64-x86_64",
 }
+# Candidate workflow keys are user-facing matrix names. The simulator archive
+# uses the canonical release selector for cache and staged-fetch operations.
+CANDIDATE_SKIA_SELECTORS = {
+    "darwin-arm64": "darwin-arm64",
+    "linux-x64": "linux-x64",
+    "linux-arm64": "linux-arm64",
+    "windows-x64": "windows-x64",
+    "windows-arm64": "windows-arm64",
+    "android-arm64-v8a": "android-arm64-v8a",
+    "android-x86_64": "android-x86_64",
+    "ios-device-arm64": "ios-device-arm64",
+    "ios-simulator-arm64": "ios-simulator-arm64-x86_64",
+}
+# The CLI also accepts the canonical selector emitted by the workflow.
+CANDIDATE_ARCHIVES["ios-simulator-arm64-x86_64"] = CANDIDATE_ARCHIVES["ios-simulator-arm64"]
 CANDIDATE_ASSET_SHA256 = {
     "mac-arm64": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
     "linux-x64": "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd",
@@ -281,7 +296,7 @@ CANDIDATE_ASSET_SHA256 = {
 }
 CANDIDATE_EXPORT_KEYS = {
     "darwin-arm64": "macos-arm64",
-    **{platform: platform for platform in CANDIDATE_ARCHIVES if platform != "darwin-arm64"},
+    **{platform: platform for platform in CANDIDATE_SKIA_SELECTORS if platform != "darwin-arm64"},
 }
 
 
@@ -296,9 +311,8 @@ def _unique_candidate_fields(pairs: list[tuple[str, object]]) -> dict:
 
 def candidate_renderer(matrix_platform: str, source_root: Path = Path(".")) -> dict:
     """Resolve one platform in the checked-in M161 candidate record."""
-    key = MATRIX_TO_MANIFEST.get(matrix_platform)
-    if matrix_platform == "ios-simulator-arm64":
-        key = "ios-simulator-arm64-x86_64"
+    selector = CANDIDATE_SKIA_SELECTORS.get(matrix_platform, matrix_platform)
+    key = MATRIX_TO_MANIFEST.get(selector)
     archive = CANDIDATE_ARCHIVES.get(matrix_platform)
     if archive is None:
         raise ValueError(f"M161 candidate closures do not support {matrix_platform!r}")
@@ -331,7 +345,8 @@ def manifest_asset(matrix_platform: str, source_root: Path = Path("."),
     """Return the manifest key and exact release asset for one matrix platform."""
     if candidate_m161:
         renderer = candidate_renderer(matrix_platform, source_root)
-        return ("ios-simulator-arm64-x86_64" if matrix_platform == "ios-simulator-arm64" else MATRIX_TO_MANIFEST[matrix_platform]), renderer["asset"]
+        selector = CANDIDATE_SKIA_SELECTORS.get(matrix_platform, matrix_platform)
+        return MATRIX_TO_MANIFEST[selector], renderer["asset"]
     manifest_key = MATRIX_TO_MANIFEST[matrix_platform]
     manifest_path = source_root / "tools/deps/manifest.json"
     if not manifest_path.is_file():
