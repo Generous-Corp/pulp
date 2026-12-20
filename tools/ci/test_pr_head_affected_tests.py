@@ -1470,6 +1470,23 @@ class UnbuiltPrerequisiteTests(unittest.TestCase):
                 declared)
             self.assertEqual(found, f"{root}/build/_deps/mbedtls-build/libeverest.a")
 
+    def test_cmake_wrapped_install_message_is_unbuilt(self) -> None:
+        # The real `cmake --install` failure splits the marker, the path and the
+        # reason over three lines (pulp-prepush-sdk-consumer-deps gate log).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._tree(tmp)
+            path = f"{root}/build/_deps/mbedtls-build/3rdparty/everest/libeverest.a"
+            declared = self._declared(root, "_deps/mbedtls-build/3rdparty/everest/libeverest.a")
+            output = ("  CMake Error at build/_deps/mbedtls-build/cmake_install.cmake:52 (file):\n"
+                      "    file INSTALL cannot find\n"
+                      f'    "{path}":\n'
+                      "    No such file or directory.\n")
+            self.assertEqual(step.unbuilt_prerequisite(output, declared), path)
+            # Control: the same wrapped path with no missing-file wording nearby stays a failure.
+            unrelated = ("    file INSTALL cannot find\n" + "\n".join(["    ..."] * 5) +
+                         f'\n    "{path}" linked\n')
+            self.assertIsNone(step.unbuilt_prerequisite(unrelated, declared))
+
     def test_control_a_path_the_build_does_not_declare_stays_a_failure(self) -> None:
         # An install script that looks for the wrong library filename meets the
         # missing-file phrase and an absent path under the build tree.

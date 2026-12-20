@@ -2571,7 +2571,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `b6d1d4b25398e8c346c0e1354c8461a18c631229`. It adds no third-party code to a Pulp build; its Dawn is
+commit `9b6edb5fb2fef91e6a999d674b03a6bbf9404835`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License

@@ -295,6 +295,20 @@ print(json.dumps({'data': {'repository': result}}))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("until 2099-01-02T03:04:00Z", result.stderr)
 
+    def test_sentence_punctuation_after_timestamp_is_valid(self):
+        for punctuation in [".", ",", ";", ":", "!"]:
+            with self.subTest(punctuation=punctuation):
+                result = self.run_check([
+                    f"repair-claim: lane-a until 2099-01-02T03:04Z{punctuation} "
+                    "another sentence"])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("until 2099-01-02T03:04:00Z", result.stderr)
+
+    def test_timestamp_garbage_remains_unreadable(self):
+        result = self.run_check(["repair-claim: lane-a until 2099-01-02T03:04Zgarbage"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("until 2099-01-02T03:04:00Z", result.stderr)
+
     MALFORMED = ["2000-XX-02T03:04Z", "2000-01-02T03:04Zgarbage", "2000-01-02T03:04UTCextra",
                  "2000-13-02T03:04Z", "2000-01-02T03:04", "", "14:54Z"]
 

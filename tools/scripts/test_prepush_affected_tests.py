@@ -170,6 +170,24 @@ class PrepushAffectedTests(unittest.TestCase):
         self.assertIn("NEEDS_COMPILED_TARGETS (78): tests: required test; targets: required",
                       output.getvalue())
 
+    def test_policy_selected_sdk_consumer_builds_declared_install_target(self) -> None:
+        target = "pulp-sdk-install-dependencies"
+        name = "cmake-rt-allocation-probe-sdk-consumer"
+        path = "tools/scripts/input.py"
+        model = inventory.CodeModel({target: inventory.Target(target, "UTILITY", "", "", [])},
+                                    str(self.root), str(self.build))
+        properties = {inventory.SELECT_WITH_TARGETS_PROPERTY: target}
+        command = ["cmake", "-P", str(self.root / "test_sdk_consumer.cmake")]
+        families = [{"name": "checks", "paths": [path], "tests": [name]}]
+        for declaration, required in ((properties, [target]), ({}, [])):
+            with self.subTest(declaration=declaration):
+                entry = inventory.CTestEntry(name, command, declaration)
+                plan = inventory.project_affected(
+                    model, [path], [], {}, [entry], 1.0, families=families)
+                self.assertEqual(plan.tests, [name])
+                self.assertEqual(plan.targets, required)
+                self.assertEqual(plan.source_tests, [] if required else [name])
+
     def test_source_only_plan_returns_the_script_result(self) -> None:
         script = self.root / "failure.py"
         script.write_text("raise SystemExit(1)\n", encoding="utf-8")
@@ -254,6 +272,144 @@ class PrepushAffectedTests(unittest.TestCase):
             self.assertEqual(gate.main(["--root", str(self.root)]), 77)
         self.assertIn("pr_head_affected_tests.py", seen[-1][1])
         self.assertIn("--unbuilt-not-checked", seen[-1])
+
+    def run_extra_test(self, *, declared: bool, built: bool,
+                       fixture: bool = False) -> tuple[str, dict]:
+        name = "consumer"
+        archive = self.build / "libfixture.a"
+        daemon = self.build / "fixture-daemon"
+        daemon.touch()
+        if built:
+            archive.touch()
+        marker = self.build / "consumer-ran"
+        script = self.root / "consumer.py"
+        body = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        if declared:
+            body += f"assert Path({str(archive)!r}).is_file()\n"
+        script.write_text(body, encoding="utf-8")
+        registration = f'add_test({name} "{sys.executable}" "{script}")\n'
+        prerequisite_test = name
+        if fixture:
+            prerequisite_test = "setup"
+            registration += (
+                f'add_test(setup "{sys.executable}" "{script}")\n'
+                f'set_tests_properties({name} PROPERTIES FIXTURES_REQUIRED "sdk")\n'
+                'set_tests_properties(setup PROPERTIES FIXTURES_SETUP "sdk")\n'
+            )
+        if declared:
+            registration += (
+                f'set_tests_properties({prerequisite_test} PROPERTIES '
+                'PULP_SELECT_WITH_TARGETS "sdk-install;daemon")\n'
+            )
+        (self.build / "CTestTestfile.cmake").write_text(registration, encoding="utf-8")
+        model = inventory.CodeModel({
+            "sdk-install": inventory.Target("sdk-install", "UTILITY", "", "", [],
+                                            dependencies=["fixture"]),
+            "fixture": inventory.Target("fixture", "STATIC_LIBRARY", "", "", [],
+                                         artifacts=[str(archive)]),
+            "daemon": inventory.Target("daemon", "EXECUTABLE", "", "", [],
+                                        artifacts=[str(daemon)]),
+        }, str(self.root), str(self.build))
+        selection = SimpleNamespace(mode="all", tests=[], source_tests=[], targets=[], target_sources=[])
+        plan = {"tests": [name], "mode": "all", "reason": "build system changed",
+                "families": {}, "changed": [], "required_input_tests": [name],
+                "required_family_tests": [name], "merge_only": [name]}
+        summary = self.build / "summary.json"
+        run = subprocess.run
+
+        def dispatch(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            if len(command) > 1 and Path(command[1]).name == "pr_head_affected_tests.py":
+                code = gate.runner.main(command[2:] + [
+                    "--label-exclude", "gui", "--junit-dir", str(self.build),
+                    "--summary-json", str(summary),
+                ])
+                return subprocess.CompletedProcess(command, code)
+            return run(command, **kwargs)
+
+        output = io.StringIO()
+        with (patch.object(affected_targets, "policy_families", return_value=[]),
+              patch.object(inventory, "project_working_diff", return_value=selection),
+              patch.object(inventory, "load_codemodel_targets", return_value=model),
+              patch.object(gate.runner, "diff_paths", return_value=[]),
+              patch.object(gate.runner, "select", return_value=plan),
+              patch.object(gate.runner, "label_base_failures", return_value={}),
+              patch.object(gate.subprocess, "run", side_effect=dispatch),
+              contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
+            self.assertEqual(gate.main(["--root", str(self.root)]), 0, output.getvalue())
+        result = json.loads(summary.read_text(encoding="utf-8"))
+        self.assertEqual(marker.is_file(), result["passed"] == 1)
+        return output.getvalue(), result
+
+    def test_extra_test_with_unbuilt_targets_is_not_checked(self) -> None:
+        output, result = self.run_extra_test(declared=True, built=False)
+        self.assertIn("NOT CHECKED locally: consumer (needs targets sdk-install built; CI runs it)",
+                      output)
+        self.assertEqual((result["passed"], result["failed"], result["unbuilt_not_checked"]),
+                         (0, 0, 1))
+
+    def test_extra_test_with_built_targets_runs(self) -> None:
+        output, result = self.run_extra_test(declared=True, built=True)
+        self.assertNotIn("NOT CHECKED locally: consumer", output)
+        self.assertEqual(result["passed_tests"], ["consumer"])
+
+    def test_extra_test_without_declared_targets_runs(self) -> None:
+        output, result = self.run_extra_test(declared=False, built=False)
+        self.assertNotIn("NOT CHECKED locally: consumer", output)
+        self.assertEqual(result["passed_tests"], ["consumer"])
+
+    def test_extra_test_cannot_pull_in_an_unbuilt_fixture(self) -> None:
+        output, result = self.run_extra_test(declared=True, built=False, fixture=True)
+        self.assertIn("NOT CHECKED locally: consumer (needs targets sdk-install built; CI runs it)",
+                      output)
+        self.assertEqual((result["passed"], result["failed"], result["unbuilt_not_checked"]),
+                         (0, 0, 1))
+
+    def test_aggregate_target_uses_generated_ninja_inputs(self) -> None:
+        query = """sdk-install:\n  input: phony\n    libfixture.a\n    missing-everest.a\n  outputs:\n"""
+        with patch.object(
+                gate.subprocess, "run",
+                return_value=subprocess.CompletedProcess(
+                    ["ninja"], 0, query, "")) as run:
+            self.assertEqual(
+                gate.runner.ninja_target_outputs(self.build, "sdk-install"),
+                {(self.build / "libfixture.a").resolve(),
+                 (self.build / "missing-everest.a").resolve()},
+            )
+        self.assertEqual(run.call_args.kwargs.get("encoding"), "utf-8")
+
+    def test_aggregate_target_walks_nested_ninja_prerequisites(self) -> None:
+        queries = {
+            "sdk-install": "sdk-install:\n  input: phony\n    install-sdk\n  outputs:\n",
+            "install-sdk": "install-sdk:\n  input: phony\n    _deps/mbedtls-build/3rdparty/everest/libeverest.a\n  outputs:\n",
+        }
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            target = command[-1]
+            return subprocess.CompletedProcess(command, 0, queries[target], "")
+
+        with patch.object(gate.subprocess, "run", side_effect=run):
+            self.assertEqual(
+                gate.runner.ninja_target_outputs(self.build, "sdk-install"),
+                {(self.build / "_deps/mbedtls-build/3rdparty/everest/libeverest.a").resolve()},
+            )
+
+    def test_extra_test_defers_an_unbuilt_aggregate_prerequisite(self) -> None:
+        entry = inventory.CTestEntry(
+            "consumer", [],
+            {inventory.SELECT_WITH_TARGETS_PROPERTY: "sdk-install"},
+        )
+        model = inventory.CodeModel(
+            {"sdk-install": inventory.Target("sdk-install", "UTILITY", "", "", [])},
+            str(self.root), str(self.build),
+        )
+        missing = (self.build / "libeverest.a").resolve()
+        with (patch.object(inventory, "load_projection_ctest_entries", return_value=[entry]),
+              patch.object(inventory, "load_codemodel_targets", return_value=model),
+              patch.object(gate.runner, "ninja_target_outputs", return_value={missing})):
+            self.assertEqual(
+                gate.runner.tests_needing_targets(self.build, ["consumer"]),
+                {"consumer": {"sdk-install"}},
+            )
 
 
 if __name__ == "__main__":
