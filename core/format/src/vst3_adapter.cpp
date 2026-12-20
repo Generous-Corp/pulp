@@ -1911,6 +1911,12 @@ tresult PLUGIN_API PulpVst3Processor::setActive(TBool state) {
         trace.mark("after_prepare");
         processor_->prepare_f64_fallback_scratch(prepared_context_, prepared_layout_);
         trace.mark("after_f64_scratch");
+        // State restored after setup can select a different processing latency.
+        // Refresh host bypass before warming either path at the new latency.
+        const auto latency =
+            static_cast<int>(reported_latency_samples(processor_->latency_samples(), quirks_));
+        if (latency != bypass_.delay_samples())
+            bypass_.prepare(latency);
     }
     if (!state && processor_) {
         processor_->release();

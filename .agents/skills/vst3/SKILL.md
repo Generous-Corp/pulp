@@ -281,6 +281,12 @@ block is a non-trivial cost. The cache is set once at `initialize()`
 and never mutated. When a plugin has no Bypass parameter the adapter
 falls back to "always render" — no synthetic atomic.
 
+The bypass path delays dry audio by the reported plugin latency. On activation,
+the adapter refreshes the bypass delay after re-preparing the processor and
+before warming the render path. A restored profile can change the latency
+between `setupProcessing()` and `setActive(true)`. Exercise both directions
+between compensated and zero latency when testing profile restore.
+
 ### Latency / tail change notifications
 
 A Processor can flag a mid-render latency or tail change from the
