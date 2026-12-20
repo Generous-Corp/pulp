@@ -41,6 +41,12 @@
 
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_LIST_DIR}/PulpWebOptions.cmake")
+
+if(NOT PULP_WEB_UI)
+    return()
+endif()
+
 if(NOT EMSCRIPTEN)
     message(STATUS "PulpWebUi: web-UI targets skipped (not an Emscripten build).")
     return()

@@ -1521,7 +1521,10 @@ def cxx_compiler_options(build: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for candidate in sorted((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake")):
         text = candidate.read_text(encoding="utf-8", errors="replace")
-        found = dict(re.findall(r'set\((CMAKE_CXX_COMPILER_ID|CMAKE_CXX_SIMULATE_ID) "([^"]*)"\)', text))
+        found = dict(re.findall(
+            r'set\((CMAKE_CXX_COMPILER_ID|CMAKE_CXX_SIMULATE_ID|CMAKE_CXX_COMPILER_ARCHITECTURE_ID) "([^"]*)"\)',
+            text,
+        ))
     if "CMAKE_CXX_COMPILER_ID" not in found:
         return {}
     found.setdefault("CMAKE_CXX_SIMULATE_ID", "")
@@ -1994,7 +1997,16 @@ def configure_record(build: Path) -> dict:
             if revision := android_ndk_revision(ndk_root):
                 options["CMAKE_ANDROID_NDK_VERSION"] = revision
     options.update(system)
-    options.update(cxx_compiler_options(build))
+    compiler = cxx_compiler_options(build)
+    compiler_arch = compiler.pop("CMAKE_CXX_COMPILER_ARCHITECTURE_ID", "")
+    options.update(compiler)
+    generator_platform = cache.get("CMAKE_GENERATOR_PLATFORM", ("", ""))[1]
+    if system.get("CMAKE_SYSTEM_NAME") == "Windows" and generator_platform.upper() == "ARM64":
+        options["CMAKE_GENERATOR_PLATFORM"] = generator_platform
+        options["CMAKE_CXX_COMPILER_ARCHITECTURE_ID"] = compiler_arch
+        if compiler_arch.upper() == "ARM64":
+            # CMAKE_SYSTEM_PROCESSOR may describe the host on Windows.
+            system["CMAKE_SYSTEM_PROCESSOR"] = options["CMAKE_SYSTEM_PROCESSOR"] = "arm64"
     if system.get("CMAKE_SYSTEM_NAME") == "Emscripten":
         options.update(web_define_options(build))
     identity = {
@@ -2013,6 +2025,22 @@ def configure_record(build: Path) -> dict:
 def gpu_skia_configure(data: dict) -> bool:
     identity = (data.get("configure") or {}).get("identity") or {}
     return identity.get("gpu") is True and identity.get("skia") is True
+
+
+def windows_arm64_platform_violations(manifest: dict) -> list[str]:
+    configure = manifest.get("configure") or {}
+    options = configure.get("options") or {}
+    identity = configure.get("identity") or {}
+    violations = []
+    if (
+        identity.get("system") != "Windows" or identity.get("processor") != "arm64"
+        or options.get("CMAKE_GENERATOR_PLATFORM", "").upper() != "ARM64"
+        or options.get("CMAKE_CXX_COMPILER_ARCHITECTURE_ID", "").upper() != "ARM64"
+    ):
+        violations.append("windows-arm64 closure requires a native Windows ARM64 generator and compiler target")
+    if not gpu_skia_configure(manifest):
+        violations.append("windows-arm64 closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA")
+    return violations
 
 
 def candidate_configure_violations(platform: str, data: dict, build: Path) -> list[str]:
@@ -2825,7 +2853,17 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 # record claim a reproducibility it does not have, so an image that is not
 # fully named is refused.
 UNNAMED_IMAGE = {"", "unknown", "none", "null", "n/a"}
-EXPORT_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9-]*|android-x86_64")
+EXPORT_SKIA_SELECTORS = {
+    "linux-x64": "linux-x64",
+    "linux-arm64": "linux-arm64",
+    "windows-x64": "windows-x64",
+    "windows-arm64": "windows-arm64",
+    "ios-device-arm64": "ios-device-arm64",
+    "ios-simulator-arm64": "ios-simulator-arm64-x86_64",
+    "android-arm64-v8a": "android-arm64-v8a",
+    "android-x86_64": "android-x86_64",
+    "wasm32": "wasm",
+}
 
 
 def os_release_image_name(text: str) -> str:
@@ -2850,7 +2888,9 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
     sha = folded.get("GITHUB_SHA", "")
     if not FULL_SHA_RE.match(sha):
         raise SystemExit("GITHUB_SHA is not a full commit id")
-    if not EXPORT_PLATFORM_RE.fullmatch(platform):
+    from fetch_skia_for_release import CANDIDATE_ARCHIVES
+
+    if platform not in EXPORT_SKIA_SELECTORS and platform not in CANDIDATE_ARCHIVES:
         raise SystemExit(f"{platform!r} is not a platform key")
     version = folded.get("IMAGEVERSION", "").strip()
     image_os = folded.get("IMAGEOS", "").strip()

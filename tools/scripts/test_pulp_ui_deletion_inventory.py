@@ -31,6 +31,8 @@ NEW_ROWS = {
     "apple": "unclassified",
     "tools/figma-plugin": "moves_to_vellum",
     "tools/import-validation": "moves_to_vellum",
+    "tools/figma-import": "moves_to_vellum",
+    "packages/pulp-import-ir": "moves_to_vellum",
     "tools/ui-build": "moves_to_vellum",
     "tools/harness/visual": "moves_to_vellum",
     "examples": "becomes_forwarder",
@@ -526,6 +528,64 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
                 self.assertEqual({row["target"] for row in dependencies[name]["consumers"]}, {target})
         self.assertEqual(dependencies["fastgltf"]["consumers"], [])
         self.assertEqual(dependencies["fastgltf"]["class"], "unclassified")
+
+    def test_cutover_census_rejects_each_remaining_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {
+                "app/main.cpp": '#include <pulp/render/gpu_compute.hpp>\n',
+                "app/CMakeLists.txt": "add_library(app main.cpp)\n",
+            })
+
+            def check(expected, **flags):
+                out = StringIO()
+                arg = "--census" if flags.get("report_only") else "--check-zero"
+                with patch("pulp_ui_deletion_inventory.ROOT", root), patch.object(
+                        sys, "argv", ["inventory", arg]), patch.object(sys, "stdout", out):
+                    self.assertEqual(main(), expected)
+                return json.loads(out.getvalue())
+
+            def stage(path, source):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(source, encoding="utf-8")
+                subprocess.run(["git", "add", "--", path], cwd=root, check=True)
+
+            subprocess.run(["git", "rm", "-q", "-f", "--", LEDGER], cwd=root, check=True)
+            clean = check(0)
+            self.assertEqual(set(clean["units"]), {"14", "15", "16", "17", "18"})
+            self.assertTrue(all(unit["zero_references"] for unit in clean["units"].values()))
+
+            route = LEDGER.rsplit("/", 1)[0]
+            cases = (
+                ("14", "app/legacy.cpp", '#include <pulp/render/skia_surface.hpp>\n',
+                 "include", "pulp/render/skia_surface.hpp"),
+                ("15", "app/legacy.cmake",
+                 "add_library(legacy INTERFACE)\nset(backend pulp::view)\n"
+                 "target_link_libraries(legacy INTERFACE $<LINK_ONLY:${backend}>)\n",
+                 "cmake_target", "pulp::view"),
+                ("16", "app/legacy.json", '{"entry":"../tools/import-validation/removed.py"}',
+                 "path", "tools/import-validation/removed.py"),
+                ("17", "app/legacy.cmake", f'include("${{CMAKE_CURRENT_LIST_DIR}}/../{route}/'
+                 'PulpVellumUiInTreeTests.cmake")\n', "path", LEDGER),
+                ("18", "app/legacy.cmake", "find_package(V8 REQUIRED)\n",
+                 "configuration", "V8"),
+            )
+            for unit, path, source, kind, reference in cases:
+                with self.subTest(unit=unit):
+                    stage(path, source)
+                    report = check(1)
+                    self.assertEqual(report, check(0, report_only=True))
+                    self.assertEqual({key for key, row in report["units"].items()
+                                      if not row["zero_references"]}, {unit})
+                    self.assertTrue(any(row["path"] == path and row["kind"] == kind
+                                        and reference in row["references"]
+                                        for row in report["units"][unit]["remaining_references"]))
+                    subprocess.run(["git", "rm", "-q", "-f", "--", path], cwd=root, check=True)
+                    self.assertEqual(check(0), clean)
+
+            stage("app/broken.cmake", "add_library(unclosed")
+            report = check(2)
+            self.assertIn("app/broken.cmake", report["unparsed_cmake"])
+            self.assertFalse(any(unit["zero_references"] for unit in report["units"].values()))
 
     def test_missing_ledger_is_a_clear_error(self):
         with tempfile.TemporaryDirectory() as directory:

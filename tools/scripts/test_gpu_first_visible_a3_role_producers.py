@@ -18,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent.parent
@@ -760,25 +761,51 @@ def make_git_root(path: Path) -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
 
 
-def process_is_live(pid: int) -> bool:
+def process_is_live(pid: int, fixture_tag: str) -> bool:
     completed = subprocess.run(
-        ["ps", "-p", str(pid), "-o", "stat="], text=True,
+        ["ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "args="], text=True,
         capture_output=True, check=False,
     )
-    state = completed.stdout.strip()
-    return bool(state) and not state.startswith("Z")
+    if completed.returncode == 1 and not completed.stdout and not completed.stderr:
+        return False
+    completed.check_returncode()
+    state, *command = completed.stdout.split(maxsplit=1)
+    if state.startswith("Z"):
+        return False
+    assert command, f"ps did not report arguments for PID {pid}"
+    # A recycled PID can still have a running process under it.
+    return command[0].rstrip().endswith(f" {fixture_tag}")
+
+
+def assert_cleanup_probe_matches_fixture() -> None:
+    fixture_tag = "pulp-a3-signal-fixture"
+    for status, args, expected in (
+        ("S", f"python3 signal-child.py {fixture_tag}", True),
+        ("S", f"python3 -c 'import time; time.sleep(60)' {fixture_tag}", True),
+        ("Z", "", False),
+        ("S", "python3 unrelated.py", False),
+        ("S", f"python3 unrelated.py {fixture_tag}-other", False),
+    ):
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=f"{status} {args}\n", stderr="",
+        )):
+            assert process_is_live(424242, fixture_tag) == expected, (status, args)
 
 
 def assert_signal_cleanup(root: Path) -> None:
     marker = root / "signal-child-pids.json"
     child = root / "signal-child.py"
+    fixture_tag = f"{root.name}-{child.stem}"
     child.write_text(
         "#!/usr/bin/env python3\n"
         "import json, os, pathlib, subprocess, sys, time\n"
         "grandchild = subprocess.Popen(\n"
-        "    [sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        "pathlib.Path(os.environ['PULP_A3_SIGNAL_MARKER']).write_text(\n"
+        "    [sys.executable, '-c', 'import time; time.sleep(60)', sys.argv[1]])\n"
+        "marker = pathlib.Path(os.environ['PULP_A3_SIGNAL_MARKER'])\n"
+        "pending_marker = marker.with_suffix('.tmp')\n"
+        "pending_marker.write_text(\n"
         "    json.dumps([os.getpid(), grandchild.pid]) + '\\n')\n"
+        "pending_marker.replace(marker)\n"
         "time.sleep(60)\n",
         encoding="utf-8",
     )
@@ -790,7 +817,7 @@ import gpu_first_visible_a3_role_producer as producer
 producer.install_signal_handlers()
 root = pathlib.Path(sys.argv[2])
 producer.bounded_run(
-    [sys.executable, sys.argv[3]], cwd=root, environment=dict(os.environ),
+    [sys.executable, sys.argv[3], sys.argv[4]], cwd=root, environment=dict(os.environ),
     timeout_seconds=60, stdout_path=root / "signal.stdout.log",
     stderr_path=root / "signal.stderr.log",
 )
@@ -798,7 +825,7 @@ producer.bounded_run(
     environment = dict(os.environ)
     environment["PULP_A3_SIGNAL_MARKER"] = str(marker)
     process = subprocess.Popen(
-        [sys.executable, "-c", helper, str(SCRIPT_DIR), str(root), str(child)],
+        [sys.executable, "-c", helper, str(SCRIPT_DIR), str(root), str(child), fixture_tag],
         env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     deadline = time.monotonic() + 5
@@ -810,23 +837,30 @@ producer.bounded_run(
         time.sleep(0.02)
     assert marker.is_file(), process.communicate(timeout=2)
     child_pids = json.loads(marker.read_text(encoding="utf-8"))
-    process.send_signal(signal.SIGTERM)
-    stdout, stderr = process.communicate(timeout=8)
+    try:
+        live_before_signal = all(process_is_live(pid, fixture_tag) for pid in child_pids)
+    finally:
+        process.send_signal(signal.SIGTERM)
+        stdout, stderr = process.communicate(timeout=8)
     assert process.returncode == 128 + signal.SIGTERM, (process.returncode, stdout, stderr)
+    assert live_before_signal, child_pids
     deadline = time.monotonic() + 3
-    while any(process_is_live(pid) for pid in child_pids) and time.monotonic() < deadline:
+    while time.monotonic() < deadline and any(
+        process_is_live(pid, fixture_tag) for pid in child_pids
+    ):
         time.sleep(0.05)
-    assert not any(process_is_live(pid) for pid in child_pids), child_pids
+    assert not any(process_is_live(pid, fixture_tag) for pid in child_pids), child_pids
 
 
 def assert_success_cleanup(root: Path) -> None:
     marker = root / "success-child-pids.json"
     child = root / "success-child.py"
+    fixture_tag = f"{root.name}-{child.stem}"
     child.write_text(
         "#!/usr/bin/env python3\n"
         "import json, os, pathlib, subprocess, sys\n"
         "grandchild = subprocess.Popen(\n"
-        "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "    [sys.executable, '-c', 'import time; time.sleep(60)', sys.argv[1]],\n"
         "    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
         "    stderr=subprocess.DEVNULL)\n"
         "pathlib.Path(os.environ['PULP_A3_SUCCESS_MARKER']).write_text(\n"
@@ -837,16 +871,18 @@ def assert_success_cleanup(root: Path) -> None:
     environment = dict(os.environ)
     environment["PULP_A3_SUCCESS_MARKER"] = str(marker)
     exit_code = producer_support.bounded_run(
-        [sys.executable, str(child)], cwd=root, environment=environment,
+        [sys.executable, str(child), fixture_tag], cwd=root, environment=environment,
         timeout_seconds=5, stdout_path=root / "success.stdout.log",
         stderr_path=root / "success.stderr.log",
     )
     assert exit_code == 0
     child_pids = json.loads(marker.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 3
-    while any(process_is_live(pid) for pid in child_pids) and time.monotonic() < deadline:
+    while time.monotonic() < deadline and any(
+        process_is_live(pid, fixture_tag) for pid in child_pids
+    ):
         time.sleep(0.05)
-    assert not any(process_is_live(pid) for pid in child_pids), child_pids
+    assert not any(process_is_live(pid, fixture_tag) for pid in child_pids), child_pids
 
 
 def live_hosts(pids: list[int], root: Path) -> list[int]:
@@ -1217,6 +1253,7 @@ def run_role(
 
 def main() -> int:
     assert_entrypoints_ignore_role_support_bytecode()
+    assert_cleanup_probe_matches_fixture()
     with tempfile.TemporaryDirectory(prefix="pulp-a3-role-producers-") as temporary:
         root = Path(temporary)
         evidence = root / "fixture"

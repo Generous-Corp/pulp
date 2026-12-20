@@ -606,6 +606,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpWam.cmake": "WAM WebAssembly helper, outside the native SDK",
     "tools/cmake/PulpWclap.cmake": "WebCLAP WebAssembly helper, outside the native SDK",
     "tools/cmake/PulpWebGpuLinkGuard.cmake": "configure-time check of native link closures, not shipped",
+    "tools/cmake/PulpWebOptions.cmake": "options shared by standalone web builds",
     "tools/cmake/PulpWebUi.cmake": "browser UI WebAssembly helper, outside the native SDK",
 }
 

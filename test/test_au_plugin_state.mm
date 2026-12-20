@@ -441,6 +441,26 @@ public:
     }
 };
 
+class TestAUMonoProcessor : public TestAUEffectProcessor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        auto d = TestAUEffectProcessor::descriptor();
+        d.input_buses = {{"Audio In", 1}};
+        d.output_buses = {{"Audio Out", 1}};
+        return d;
+    }
+};
+
+class TestAUMonoToStereoProcessor : public TestAUEffectProcessor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        auto d = TestAUEffectProcessor::descriptor();
+        d.input_buses = {{"Audio In", 1}};
+        d.output_buses = {{"Audio Out", 2}};
+        return d;
+    }
+};
+
 class TestAUSidechainEffectProcessor : public TestAUEffectProcessor {
 public:
     pulp::format::PluginDescriptor descriptor() const override {
@@ -546,6 +566,14 @@ std::unique_ptr<pulp::format::Processor> create_effect_processor() {
 
 std::unique_ptr<pulp::format::Processor> create_layout_processor() {
     return std::make_unique<TestAULayoutProcessor>();
+}
+
+std::unique_ptr<pulp::format::Processor> create_mono_processor() {
+    return std::make_unique<TestAUMonoProcessor>();
+}
+
+std::unique_ptr<pulp::format::Processor> create_mono_to_stereo_processor() {
+    return std::make_unique<TestAUMonoToStereoProcessor>();
 }
 
 std::unique_ptr<pulp::format::Processor> create_instrument_processor() {
@@ -2227,6 +2255,81 @@ TEST_CASE("AU adapters advertise descriptor-declared MPE support to the host",
     }
 }
 
+TEST_CASE("AU v3 channel capabilities derive the accepted main-bus pairs",
+          "[au][auv3][bus-layout][negotiation]") {
+    @autoreleasepool {
+        AudioComponentDescription desc{};
+        desc.componentType = kAudioUnitType_Effect;
+        desc.componentManufacturer = 'Plup';
+
+        SECTION("implicit mono") {
+            desc.componentSubType = 'TMon';
+            ScopedFactoryRegistration registration(create_mono_processor);
+            NSError* error = nil;
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
+            REQUIRE(unit != nil);
+            REQUIRE(error == nil);
+            NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
+            REQUIRE(capabilities.count == 8);
+            REQUIRE([capabilities[0] intValue] == 1);
+            REQUIRE([capabilities[1] intValue] == 1);
+            REQUIRE([capabilities[2] intValue] == 1);
+            REQUIRE([capabilities[3] intValue] == 2);
+            REQUIRE([capabilities[4] intValue] == 2);
+            REQUIRE([capabilities[5] intValue] == 1);
+            REQUIRE([capabilities[6] intValue] == 2);
+            REQUIRE([capabilities[7] intValue] == 2);
+            [unit release];
+        }
+
+        SECTION("implicit stereo") {
+            desc.componentSubType = 'TSte';
+            ScopedFactoryRegistration registration(create_effect_processor);
+            NSError* error = nil;
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
+            REQUIRE(unit != nil);
+            REQUIRE(error == nil);
+            NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
+            REQUIRE(capabilities.count == 8);
+            REQUIRE([capabilities[0] intValue] == 1);
+            REQUIRE([capabilities[1] intValue] == 1);
+            REQUIRE([capabilities[2] intValue] == 1);
+            REQUIRE([capabilities[3] intValue] == 2);
+            REQUIRE([capabilities[4] intValue] == 2);
+            REQUIRE([capabilities[5] intValue] == 1);
+            REQUIRE([capabilities[6] intValue] == 2);
+            REQUIRE([capabilities[7] intValue] == 2);
+            [unit release];
+        }
+
+        SECTION("implicit mono to stereo") {
+            desc.componentSubType = 'TWid';
+            ScopedFactoryRegistration registration(create_mono_to_stereo_processor);
+            NSError* error = nil;
+            PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                              options:0
+                                                                                error:&error];
+            REQUIRE(unit != nil);
+            REQUIRE(error == nil);
+            NSArray<NSNumber*>* capabilities = [unit channelCapabilities];
+            REQUIRE(capabilities.count == 8);
+            REQUIRE([capabilities[0] intValue] == 1);
+            REQUIRE([capabilities[1] intValue] == 1);
+            REQUIRE([capabilities[2] intValue] == 1);
+            REQUIRE([capabilities[3] intValue] == 2);
+            REQUIRE([capabilities[4] intValue] == 2);
+            REQUIRE([capabilities[5] intValue] == 1);
+            REQUIRE([capabilities[6] intValue] == 2);
+            REQUIRE([capabilities[7] intValue] == 2);
+            [unit release];
+        }
+    }
+}
+
 TEST_CASE("AU v3 channel capabilities expose only descriptor-declared layouts",
           "[au][auv3][bus-layout][negotiation]") {
     @autoreleasepool {
@@ -2250,6 +2353,14 @@ TEST_CASE("AU v3 channel capabilities expose only descriptor-declared layouts",
         REQUIRE([capabilities[1] intValue] == 2);
         REQUIRE([capabilities[2] intValue] == 1);
         REQUIRE([capabilities[3] intValue] == 1);
+        AVAudioFormat* mono = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000.0
+                                                                             channels:1];
+        AVAudioFormat* quad = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000.0
+                                                                             channels:4];
+        REQUIRE([unit shouldChangeToFormat:mono forBus:[unit inputBusses][0]] == YES);
+        REQUIRE([unit shouldChangeToFormat:quad forBus:[unit inputBusses][0]] == NO);
+        [mono release];
+        [quad release];
         [unit release];
     }
 }
@@ -4216,7 +4327,9 @@ TEST_CASE("AU v3 per-method audit invariants",
         // setCurrentPreset: through the base class's own preset store. Hosts
         // read this at scan time to decide whether to offer "Save Preset".
         REQUIRE([unit supportsUserPresets] == YES);
-        REQUIRE([unit canProcessInPlace] == YES);
+        // The render block always pulls input into adapter-owned storage and
+        // writes output into host-owned or adapter-owned output storage.
+        REQUIRE([unit canProcessInPlace] == NO);
         REQUIRE(unit.renderContextObserver != nil);
 
         // Bus topology — effect processor declares 1 input bus + 1 output
