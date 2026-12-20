@@ -57,10 +57,10 @@ selected merge-only check was skipped for budget, a required path family
 reached by the diff selected no test, or a test such a family selected did
 not run (excluded by label or absent); 0 otherwise (including when
 nothing was selected or only ordinary affected tests were deferred), 2 when an
-input could not be read. With `--unbuilt-not-checked` (the local pre-push mode;
-CI never sets it) a failure whose own batch report says a build artifact the
-build graph declares is missing is NOT CHECKED, not a failure: exit 77 when
-nothing else failed, 1 as before otherwise.
+input could not be read. Local pre-push uses `--unbuilt-not-checked` to defer
+tests with unbuilt declared targets before CTest runs. Those deferrals leave
+the exit status unchanged. A failure whose batch report names a missing build
+artifact is also NOT CHECKED and returns 77 if nothing else failed.
 """
 
 from __future__ import annotations
@@ -882,6 +882,60 @@ def declared_build_artifacts(build: Path) -> frozenset[str]:
     return frozenset(paths)
 
 
+def target_outputs_exist(name: str, targets: dict[str, inventory.Target]) -> bool:
+    # Aggregate targets have no artifact of their own.
+    pending = [name]
+    visited: set[str] = set()
+    outputs: set[str] = set()
+    while pending:
+        current = pending.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        target = targets.get(current)
+        if target is None:
+            return False
+        outputs.update(target.artifacts)
+        pending.extend(target.dependencies)
+    return bool(outputs) and all(Path(path).exists() for path in outputs)
+
+
+def tests_needing_targets(build: Path, tests: list[str]) -> dict[str, set[str]]:
+    entries = [
+        inventory.CTestEntry(test["name"], [], {p["name"]: p["value"]
+                                              for p in test.get("properties", [])})
+        for test in inventory.load_ctest_json(build)
+    ]
+    declarations = [(entry, inventory.declared_targets(entry)) for entry in entries]
+    declared = set().union(*(targets for _, targets in declarations))
+    if not declared:
+        return {}
+    try:
+        targets = inventory.load_codemodel_targets(build).targets
+    except (OSError, ValueError, inventory.InventoryError):
+        targets = {}
+    missing = {name for name in declared if not target_outputs_exist(name, targets)}
+    blocked: dict[str, set[str]] = {}
+    for entry, needed in declarations:
+        if needed & missing:
+            blocked.setdefault(entry.name, set()).update(needed & missing)
+    if not blocked:
+        return {}
+    # CTest can add fixture providers even when they are absent from the test list.
+    blocked_fixtures = any(entry.name in blocked and
+                           ("FIXTURES_SETUP" in entry.properties or "FIXTURES_CLEANUP" in entry.properties)
+                           for entry in entries)
+    if not blocked_fixtures:
+        return {name: blocked[name] for name in tests if name in blocked}
+    deferred = {}
+    for name in tests:
+        closure, _ = inventory.follow_fixtures({name}, entries, {})
+        needed = set().union(*(blocked[test] for test in closure if test in blocked))
+        if needed:
+            deferred[name] = needed
+    return deferred
+
+
 def unbuilt_prerequisite(output: str, declared: frozenset[str]) -> str | None:
     """The declared build artifact, missing on disk, that this output says is missing.
 
@@ -1182,9 +1236,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary-json", type=Path,
                         help="write the summary and the test lists here")
     parser.add_argument("--unbuilt-not-checked", action="store_true",
-                        help="report a failure caused by a missing build artifact as NOT "
-                             "CHECKED (exit 77) instead of a failure; for a local pre-push "
-                             "run on a tree that is configured but not built")
+                        help="defer tests with unbuilt declared targets and report failures "
+                             "caused by missing build artifacts as NOT CHECKED (local pre-push)")
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
     parser.add_argument("--check-diff-scoped", action="store_true",
                         help="only check that the diff-scoped checks carry PULP_DIFF_SCOPED")
@@ -1271,12 +1324,24 @@ def main(argv: list[str] | None = None) -> int:
     results = {"passed": [], "failed": [], "skipped": [], "notrun": [],
                "excluded_or_absent": [],
                "seconds": 0.0}
-    if plan["tests"]:
+    tests = plan["tests"]
+    deferred_targets = {}
+    if tests and args.unbuilt_not_checked:
+        try:
+            deferred_targets = tests_needing_targets(build, tests)
+        except (OSError, ValueError, subprocess.CalledProcessError, inventory.InventoryError) as exc:
+            print(f"pr-head-affected-tests: cannot read test prerequisites: {exc}", file=sys.stderr)
+            return 2
+    for test, targets in sorted(deferred_targets.items()):
+        print(f"NOT CHECKED locally: {test} (needs targets {', '.join(sorted(targets))} built; CI runs it)",
+              flush=True)
+    runnable = [test for test in tests if test not in deferred_targets]
+    if runnable:
         junit_dir = args.junit_dir or Path(tempfile.mkdtemp(prefix="pr-head-affected-"))
         junit_dir.mkdir(parents=True, exist_ok=True)
         chunk = args.chunk or max(8 * args.jobs, 16)
-        critical = priority_count(plan, plan["tests"])
-        results = run_budgeted(build, plan["tests"], budget, args.jobs,
+        critical = priority_count(plan, runnable)
+        results = run_budgeted(build, runnable, budget, args.jobs,
                                args.label_exclude, junit_dir, chunk, critical,
                                declared_build_artifacts(build) if args.unbuilt_not_checked
                                else frozenset())
@@ -1316,16 +1381,16 @@ def main(argv: list[str] | None = None) -> int:
     executed = (set(results["passed"]) | set(results["failed"]) | set(pre_existing)
                 | set(dropped) | set(blocking))
     executed |= fast_lane_executed(build, set(required_inputs), args.fast_junit)
-    # An unbuilt test is reported NOT CHECKED above, so it is neither executed
-    # nor "unexecuted": the exit code (77, not 1) and the diagnostics agree.
+    # The local diagnostics already account for these required tests.
     unexecuted_required = [t for t in required_inputs
-                           if t in names and t not in executed and t not in unbuilt]
+                           if t in names and t not in executed and t not in unbuilt
+                           and t not in deferred_targets]
     summary = {
         "schema": SCHEMA, "mode": plan["mode"], "reason": plan["reason"],
         "changed_files": plan["changed"], "families": plan["families"],
         "selected": len(plan["tests"]), "passed": len(results["passed"]),
         "failed": len(results["failed"]), "pre_existing_on_base": len(pre_existing),
-        "unbuilt_not_checked": len(unbuilt),
+        "unbuilt_not_checked": len(unbuilt) + len(deferred_targets),
         "skipped_for_budget": len(results["skipped"]),
         "merge_only_skipped_for_budget": len(blocking),
         "deferred_to_merge_queue": len(deferred),

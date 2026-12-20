@@ -453,13 +453,13 @@ class DeclaredTargets(unittest.TestCase):
             for command, args in at._cmake_commands(source.read_text(encoding="utf-8"))
             if command == "set_tests_properties" and args[1:2] == ["PROPERTIES"]
         }
-        probe = "cmake-rt-allocation-probe-sdk-consumer"
+        for name in ("cmake-rt-allocation-probe-sdk-consumer", "cmake-view-audio-sdk-consumer"):
+            self.assertEqual(at.declared_targets(at.CTestEntry(name, [], props[name])),
+                             {"pulp-sdk-install-dependencies"})
         control = "cmake-control-sdk-consumer"
-        self.assertEqual(at.declared_targets(at.CTestEntry(probe, [], props[probe])),
-                         {"pulp-sdk-install-dependencies"})
         self.assertEqual(at.declared_targets(at.CTestEntry(control, [], props[control])),
                          {"pulp-sdk-install-dependencies", "pulp-test-control-broker-daemon"})
-        self.assertIn("gui", props[control]["LABELS"].split(";"))
+        self.assertNotIn("gui", props[control]["LABELS"].split(";"))
 
     def test_sdk_staging_without_a_declaration_has_no_install_target(self) -> None:
         staging = at.CTestEntry("cmake-rt-allocation-probe-sdk-consumer", [], {})

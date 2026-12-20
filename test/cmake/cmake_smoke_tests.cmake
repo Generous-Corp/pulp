@@ -742,6 +742,7 @@ if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT AND NOT _pulp_retired)
     endif()
     set_tests_properties(cmake-view-audio-sdk-consumer PROPERTIES
         LABELS "${_view_audio_sdk_consumer_labels}"
+        PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
         COST 60
         TIMEOUT 600)
 endif()
@@ -818,7 +819,7 @@ if(PULP_ENABLE_INSPECTOR)
             # when its generated factory installs the script-inspector bridge, so
             # this test is also that install's end-to-end coverage.
             set_tests_properties(cmake-control-sdk-consumer PROPERTIES
-                LABELS "cmake;sdk;inspect;control;headless;runtime-eval;gui"
+                LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
                 PULP_SELECT_WITH_TARGETS
                     "pulp-sdk-install-dependencies;pulp-test-control-broker-daemon"
                 COST 60
