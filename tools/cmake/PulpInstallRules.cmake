@@ -491,22 +491,22 @@ endif()
 # `cmake --install` does not build its inputs. Keep the focused pre-push
 # selector able to materialize the complete SDK install closure before running
 # installed-consumer tests, including the third-party archives exported above.
-set(_pulp_sdk_install_dependencies ${PULP_SDK_TARGETS})
+add_custom_target(pulp-sdk-install-dependencies)
+foreach(_pulp_sdk_dependency IN LISTS PULP_SDK_TARGETS)
+    if(TARGET ${_pulp_sdk_dependency})
+        add_dependencies(pulp-sdk-install-dependencies ${_pulp_sdk_dependency})
+    endif()
+endforeach()
 foreach(_pulp_sdk_dependency IN ITEMS
         vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
         pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
         SDL3-static SDL3_Headers)
     if(TARGET ${_pulp_sdk_dependency})
-        list(APPEND _pulp_sdk_install_dependencies ${_pulp_sdk_dependency})
-    endif()
-endforeach()
-list(REMOVE_DUPLICATES _pulp_sdk_install_dependencies)
-add_custom_target(pulp-sdk-install-dependencies)
-foreach(_pulp_sdk_install_dependency IN LISTS _pulp_sdk_install_dependencies)
-    get_target_property(_pulp_sdk_install_imported
-        ${_pulp_sdk_install_dependency} IMPORTED)
-    if(NOT _pulp_sdk_install_imported)
-        add_dependencies(pulp-sdk-install-dependencies ${_pulp_sdk_install_dependency})
+        get_target_property(_pulp_sdk_dependency_imported
+            ${_pulp_sdk_dependency} IMPORTED)
+        if(NOT _pulp_sdk_dependency_imported)
+            add_dependencies(pulp-sdk-install-dependencies ${_pulp_sdk_dependency})
+        endif()
     endif()
 endforeach()
 
