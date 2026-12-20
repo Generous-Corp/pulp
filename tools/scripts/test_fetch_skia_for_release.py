@@ -148,6 +148,98 @@ class ExpectedLibraryPath(unittest.TestCase):
                 self.assertEqual(pathlib.PurePosixPath(asset["url"]).name, asset_name)
                 self.assertEqual(asset["sha256"], digest)
 
+
+    def test_m161_candidate_resolves_all_locked_assets_and_rejects_wrong_release_or_digest(self):
+        repo_root = SCRIPT.parents[2]
+        expected = {
+            "darwin-arm64": ("mac-arm64", "skia-build-mac-universal-gpu-release.zip", "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"),
+            "linux-x64": ("linux-x64", "skia-build-linux-x64-gpu-release.zip", "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd"),
+            "linux-arm64": ("linux-arm64", "skia-build-linux-arm64-gpu-release.zip", "28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c"),
+            "windows-x64": ("win-x64", "skia-build-win-x64-gpu-release.zip", "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883"),
+            "windows-arm64": ("win-arm64", "skia-build-win-arm64-gpu-release.zip", "e0c9cd3f7cd96adebee32e4ea02e89a5028be66e62d96a4fce0c79c2e68a8d87"),
+            "android-arm64-v8a": ("android-arm64-v8a", "skia-build-android-arm64-v8a-gpu-release.zip", "3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65"),
+            "android-x86_64": ("android-x86_64", "skia-build-android-x86_64-gpu-release.zip", "a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162"),
+            "ios-device-arm64": ("ios-device-arm64", "skia-build-ios-device-arm64-gpu-release.zip", "bd775440cc435c490d7447bf5168a773e11680f62d125e6ce6df550c242ef123"),
+            "ios-simulator-arm64": ("ios-simulator-arm64-x86_64", "skia-build-ios-simulator-arm64-x86_64-gpu-release.zip", "9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6"),
+        }
+        for platform, (key, name, digest) in expected.items():
+            with self.subTest(platform=platform):
+                manifest_key, asset = fetch_skia.manifest_asset(platform, repo_root, candidate_m161=True)
+                self.assertEqual(manifest_key, key)
+                self.assertEqual(pathlib.PurePosixPath(asset["url"]).name, name)
+                self.assertEqual(asset["sha256"], digest)
+        with tempfile.TemporaryDirectory() as td:
+            source_root = pathlib.Path(td)
+            record = source_root / fetch_skia.CANDIDATE_RECORD
+            record.parent.mkdir(parents=True)
+            original = (repo_root / fetch_skia.CANDIDATE_RECORD).read_text(encoding="utf-8")
+            broken = json.loads(original)
+            broken["skia"]["release_tag"] = "chrome/m161-attested.1"
+            record.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                fetch_skia.manifest_asset("linux-x64", source_root, candidate_m161=True)
+            broken["skia"]["release_tag"] = fetch_skia.CANDIDATE_RELEASE
+            broken["skia"]["release_assets"]["linux-x64"]["sha256"] = "0" * 64
+            record.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                fetch_skia.manifest_asset("linux-x64", source_root, candidate_m161=True)
+            for field, replacement in (("skia_commit", "1" * 40), ("built_dawn", "2" * 40)):
+                with self.subTest(revision=field):
+                    broken = json.loads(original)
+                    broken["skia"][field] = replacement
+                    record.write_text(json.dumps(broken), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "source revisions"):
+                        fetch_skia.candidate_renderer("linux-x64", source_root)
+
+    def test_candidate_platform_mapping_uses_the_canonical_simulator_selector(self):
+        self.assertEqual(fetch_skia.CANDIDATE_SKIA_SELECTORS["ios-simulator-arm64"],
+                         "ios-simulator-arm64-x86_64")
+        self.assertEqual(
+            fetch_skia.manifest_asset("ios-simulator-arm64", SCRIPT.parents[2], candidate_m161=True)[0],
+            fetch_skia.manifest_asset("ios-simulator-arm64-x86_64", SCRIPT.parents[2], candidate_m161=True)[0],
+        )
+
+    def test_candidate_simulator_alias_reaches_cache_and_staged_paths(self):
+        canonical = "ios-simulator-arm64-x86_64"
+        record = json.loads((SCRIPT.parents[2] / fetch_skia.CANDIDATE_RECORD).read_text(encoding="utf-8"))
+        with _in_tempdir() as td:
+            archive = td / "simulator.zip"
+            digest = _make_zip(archive, {
+                "build/ios-gpu/lib/Release/simulator-arm64/libskia.a": b"simulator",
+                "build/include/include/core/SkTypes.h": b"header",
+            })
+            record["skia"]["release_assets"][canonical]["sha256"] = digest
+            record_path = td / fetch_skia.CANDIDATE_RECORD
+            record_path.parent.mkdir(parents=True)
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+
+            def download(url, path, expected):
+                self.assertEqual(url, record["skia"]["release_assets"][canonical]["url"])
+                self.assertEqual(expected, digest)
+                path.write_bytes(archive.read_bytes())
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+            with mock.patch.dict(fetch_skia.CANDIDATE_ASSET_SHA256, {canonical: digest}), \
+                 mock.patch.object(fetch_skia, "obtain_release_asset", side_effect=download) as obtain:
+                dest = fetch_skia.keyed_cache_dest(str(td / "cache"), canonical, digest)
+                for selector in ("ios-simulator-arm64", canonical):
+                    with self.subTest(selector=selector):
+                        argv = ["fetch", selector, "--cache-root", str(td / "cache"), "--candidate-m161"]
+                        output = io.StringIO()
+                        with contextlib.redirect_stdout(output):
+                            self.assertEqual(fetch_skia.main(argv + ["--print-cache-dest"]), 0)
+                        self.assertEqual(output.getvalue().strip(), str(dest))
+                        self.assertEqual(fetch_skia.main(argv), 0)
+                        self.assertTrue(fetch_skia.cache_generation_valid(dest, canonical, digest))
+                        self.assertEqual(fetch_skia.expected_library_path(canonical, str(dest)).read_bytes(), b"simulator")
+                        stage = td / selector
+                        staged = ["fetch", selector, "--dest", str(stage)]
+                        self.assertEqual(fetch_skia.main(staged + ["--cache-lock-timeout", "1"], candidate_m161=True), 0)
+                        self.assertTrue(fetch_skia.cache_generation_valid(stage, canonical, digest))
+                        self.assertEqual(fetch_skia.main(staged + ["--validate-only"], candidate_m161=True), 0)
+                # One shared cache generation and one separate staged fetch per spelling.
+                self.assertEqual(obtain.call_count, 3)
+
     def test_darwin_arm64(self):
         p = fetch_skia.expected_library_path("darwin-arm64")
         self.assertEqual(
@@ -321,13 +413,15 @@ class ImmutableKeyedCache(unittest.TestCase):
             record_path = td / fetch_skia.CANDIDATE_RECORD
             candidate_url = (
                 "https://github.com/danielraffel/skia-builder/releases/download/"
-                "chrome/m161-attested.1/skia-build-mac-universal-gpu-release.zip"
+                "chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip"
             )
             record = {"schema": 1, "skia": {
-                "release_tag": "chrome/m161-attested.1", "skia_commit": "1" * 40, "built_dawn": "2" * 40,
+                "release_tag": "chrome/m161-attested.3", "skia_commit": fetch_skia.CANDIDATE_SKIA_COMMIT, "built_dawn": fetch_skia.CANDIDATE_DAWN_COMMIT,
                 "release_assets": {"mac-arm64": {"url": candidate_url, "sha256": candidate_sha}},
             }}
             root = td / "cache"
+            expected_candidate_sha = fetch_skia.CANDIDATE_ASSET_SHA256["mac-arm64"]
+            fetch_skia.CANDIDATE_ASSET_SHA256["mac-arm64"] = candidate_sha
             argv = ["fetch", "darwin-arm64", "--cache-root", str(root)]
             candidate_argv = argv + ["--candidate-m161"]
             self.assertEqual(fetch_skia.main(candidate_argv + ["--print-cache-dest"]), 1)
@@ -352,6 +446,7 @@ class ImmutableKeyedCache(unittest.TestCase):
             self.assertEqual(fetch_skia.main(candidate_argv), 1)
             self.assertEqual(fetch_skia.main(["fetch", "darwin-arm64", "--candidate-m161"]), 2)
             record_path.write_text('{"schema": 0, ' + json.dumps(record)[1:], encoding="utf-8")
+            fetch_skia.CANDIDATE_ASSET_SHA256["mac-arm64"] = expected_candidate_sha
             with self.assertRaisesRegex(ValueError, "duplicate candidate field"):
                 fetch_skia.candidate_renderer("darwin-arm64", td)
 
