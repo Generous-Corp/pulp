@@ -6,6 +6,7 @@
    "external/skia-build",
    "tools/deps",
    "tools/deps/manifest.json",
+   "tools/deps/render-toolchain-candidate.json",
    "tools/scripts",
    "tools/scripts/download_retry.py",
    "tools/scripts/fetch_skia_for_release.py",

@@ -107,3 +107,9 @@ tools/cmake/FindSkia.cmake :: Build a single arch: -DCMAKE_OSX_ARCHITECTURES=arm
 # Windows wgpu-native archive token is selected from the resolved Windows
 # TARGET. The adjacent x86_64-win branch selects the x86_64 archive.
 tools/cmake/PulpWindowsSkiaProvider.cmake :: set(_arch "aarch64")
+# M161 candidate archive pins are explicit release identities, with platform
+# selection performed by the matrix key before this fixed Darwin slice is used.
+tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": "darwin-arm64"
+tools/scripts/fetch_skia_for_release.py :: **{platform: platform for platform in CANDIDATE_SKIA_SELECTORS if platform != "darwin-arm64"}
+tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": "macos-arm64"
+tools/scripts/fetch_skia_for_release.py :: "mac-arm64": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
