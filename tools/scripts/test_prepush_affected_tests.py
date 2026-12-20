@@ -369,13 +369,13 @@ class PrepushAffectedTests(unittest.TestCase):
         with patch.object(
                 gate.subprocess, "run",
                 return_value=subprocess.CompletedProcess(
-                    ["ninja"], 0, query, "")):
+                    ["ninja"], 0, query, "")) as run:
             self.assertEqual(
                 gate.runner.ninja_target_outputs(self.build, "sdk-install"),
                 {(self.build / "libfixture.a").resolve(),
                  (self.build / "missing-everest.a").resolve()},
             )
-
+        self.assertEqual(run.call_args.kwargs.get("encoding"), "utf-8")
 
 
 if __name__ == "__main__":

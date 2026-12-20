@@ -911,7 +911,7 @@ def ninja_target_outputs(build: Path, name: str) -> set[Path] | None:
     try:
         result = subprocess.run(
             [ninja, "-C", str(build), "-t", "query", name],
-            capture_output=True, text=True, check=False,
+            capture_output=True, encoding="utf-8", check=False,
         )
     except OSError:
         return None
