@@ -416,6 +416,25 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
                 self.assertIsNotNone(broken)
                 self.assertIn(description, I.check(broken, inv, idiom, roles))
 
+    def test_stereo_output_roles_leave_internal_sources_available(self) -> None:
+        brief = ("Build a self-playing stereo drone with a sustained tone, "
+                 "gentle pitch variation, and slow modulation of stereo effects.")
+        captured = {}
+
+        def capture_inventory(inv, *args, **kwargs):
+            captured.update(inv)
+            raise LookupError("captured provider inventory")
+
+        with mock.patch.object(P, "catalog", return_value={}), \
+                mock.patch.object(P, "module_index", return_value={}), \
+                mock.patch.object(P, "find_claude", return_value="codex"), \
+                mock.patch.object(P, "render_inventory", side_effect=capture_inventory):
+            with self.assertRaisesRegex(LookupError, "captured provider inventory"):
+                P._generate(brief, inventory(), None)
+
+        self.assertIn("AudioInterface2", captured["Core"]["modules"])
+        self.assertIn("Syzygy", captured["CVfunkModulations"]["modules"])
+
     def test_explicit_fresh_request_refuses_before_provider_resolution(self) -> None:
         inv = inventory()
         with mock.patch.object(

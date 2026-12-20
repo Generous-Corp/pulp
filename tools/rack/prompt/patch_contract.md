@@ -18,11 +18,15 @@ Output **exactly two fenced blocks and nothing else** — no commentary:
 
 ## The patch
 
+The identifiers and parameter numbers in this example illustrate the JSON
+shape. Copy the exact plugin slug, module slug, jack IDs, and parameter IDs
+from the available modules below.
+
 ```jsonc
 {
   "version": "2.6.6",
   "modules": [
-    { "id": 1, "plugin": "ForgeModular", "model": "VCO",
+    { "id": 1, "plugin": "<plugin slug>", "model": "<module slug>",
       "pos": [0, 0],                    // [x, y] in HP columns and rack rows
       "params": [ { "id": 0, "value": 0.0 } ] }
   ],

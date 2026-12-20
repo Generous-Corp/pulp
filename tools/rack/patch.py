@@ -7869,6 +7869,13 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     if selected and "AudioInterface2" in (
             inv.get("Core", {}).get("modules") or {}):
         selected.add(("Core", "AudioInterface2"))
+    # Output-only idioms such as stereo spread constrain the destination,
+    # leaving the source open. Keep their output guidance without treating
+    # the interface choices as the entire inventory for a fresh patch.
+    if (base_patch is None and not named_intent["required"] and selected
+            and all(is_audio_interface({"plugin": plugin, "model": model})
+                    for plugin, model in selected)):
+        selected.clear()
     if exclusive_plugins:
         selected &= exclusive_allowed
         model_inventory = inventory_subset(
