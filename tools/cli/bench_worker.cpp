@@ -1,6 +1,7 @@
 #include "cmd_audio_plugin_common.hpp"
 #include "cmd_audio_render_step.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <choc/text/choc_JSON.h>
@@ -86,7 +87,15 @@ struct Stimulus {
 };
 Stimulus stimulus(const Plan& plan, Config config) {
     Stimulus result;
-    result.frames = std::max<std::uint64_t>(config.rate * 5ULL, config.block * 10000ULL);
+    // Keep the implicit five-second signal inside the worker's bounded sample
+    // budget even for large host blocks. Explicit stimulus frame counts remain
+    // subject to the strict dimensions check below.
+    constexpr std::uint64_t kMaxSamples = 32'000'000;
+    const auto max_default_frames =
+        kMaxSamples / static_cast<std::uint64_t>(result.inputs + result.outputs);
+    result.frames = std::min<std::uint64_t>(
+        std::max<std::uint64_t>(config.rate * 5ULL, config.block * 10000ULL),
+        std::min<std::uint64_t>(16'000'000, max_default_frames));
     Value document = choc::value::createObject("");
     if (!plan.stimulus.empty()) {
         document = choc::json::parse(read_file(plan.stimulus));
@@ -210,18 +219,19 @@ WorkerResult execute_worker(const std::string& request_document) {
             throw std::runtime_error("plugin load failed");
         const auto load_ms = std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
         SlotRelease release{*slot};
+        const auto restart_baseline = slot->restart_request_count();
+        const auto service_slot = [&] {
+            std::array<host::PluginParameterEdit, 1> edits{};
+            (void)slot->drain_parameter_edits(edits);
+            if (slot->restart_request_count() != restart_baseline)
+                throw std::runtime_error("plugin requested restart during benchmark");
+        };
         slot->set_preferred_channel_layout(spec.inputs, spec.outputs);
         const auto& state_path = use_b ? plan.state_b : plan.state_a;
-        std::optional<double> state_restore_ms;
-        std::optional<std::size_t> state_size;
         if (!state_path.empty()) {
             const auto bytes = read_file(state_path);
-            const auto restore_begin = Clock::now();
             if (!slot->restore_state(std::vector<std::uint8_t>(bytes.begin(), bytes.end())))
                 throw std::runtime_error("plugin state restore failed");
-            state_restore_ms =
-                std::chrono::duration<double, std::milli>(Clock::now() - restore_begin).count();
-            state_size = bytes.size();
             result.state_hash = runtime::sha256_hex(bytes);
         }
         // Startup controls target the existing instantiate metric, which is the
@@ -232,6 +242,7 @@ WorkerResult execute_worker(const std::string& request_document) {
             spin_for(20'000'000.0);
         if (!slot->prepare(config.rate, config.block))
             throw std::runtime_error("plugin prepare failed");
+        service_slot();
         const auto prepare_ms =
             std::chrono::duration<double, std::milli>(Clock::now() - prepare_begin).count();
         const auto parameters = slot->parameters();
@@ -270,20 +281,18 @@ WorkerResult execute_worker(const std::string& request_document) {
             const auto in = static_cast<const audio::Buffer<float>&>(warm_input).view();
             const auto begin = Clock::now();
             slot->process(out, in, midi_in, midi_out, parameter_events, config.block);
+            const auto callback_ms =
+                std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
+            const auto callback_ns =
+                std::chrono::duration<double, std::nano>(Clock::now() - begin).count();
+            if (slot->process_status() != host::PluginSlot::ProcessStatus::ok)
+                throw std::runtime_error("plugin process failed during warm-up");
+            calibration.push_back(callback_ns);
+            service_slot();
             if (!first_callback_ms)
-                first_callback_ms =
-                    std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
-            calibration.push_back(
-                std::chrono::duration<double, std::nano>(Clock::now() - begin).count());
+                first_callback_ms = callback_ms;
             if (plugin_lab::is_apple_audio_unit(*native_format))
                 events::MessageLoopIntegration::pump_main_loop_for(std::chrono::milliseconds(1));
-        }
-        for (const auto [id, value] : spec.parameters) {
-            const float actual = slot->get_parameter(id);
-            if (!std::isfinite(actual) ||
-                std::abs(actual - value) > 1e-5f * std::max(1.0f, std::abs(value)))
-                throw std::runtime_error(
-                    "stimulus parameter readback differs from requested value");
         }
         const double plant_ns = request.control == "cpu" && request.side == 'B'
                                     ? percentile(calibration, .5) * 2 * plan.margin
@@ -310,8 +319,12 @@ WorkerResult execute_worker(const std::string& request_document) {
                 slot->process(out, in, incoming, outgoing, params, n);
                 if (plant_ns > 0)
                     spin_for(plant_ns);
-                durations[index++] =
+                const auto duration =
                     std::chrono::duration<double, std::nano>(Clock::now() - start).count();
+                if (slot->process_status() != host::PluginSlot::ProcessStatus::ok)
+                    throw std::runtime_error("plugin process failed during render");
+                service_slot();
+                durations[index++] = duration;
                 if (plugin_lab::is_apple_audio_unit(*native_format))
                     events::MessageLoopIntegration::pump_main_loop_for(
                         std::chrono::milliseconds(1));
@@ -340,11 +353,11 @@ WorkerResult execute_worker(const std::string& request_document) {
         result.output_hash = runtime::sha256_hex(pcm.data(), pcm.size());
         result.rms = std::sqrt(sum / (output.num_samples() * output.num_channels()));
         const auto set = [&](const std::string& name, std::optional<double> value,
-                             const char* reason = "") {
+                             const char* reason = "", std::uint64_t sample_calls = calls) {
             auto found = std::find_if(result.samples.begin(), result.samples.end(),
                                       [&](const auto& s) { return s.metric == name; });
             if (found != result.samples.end())
-                *found = {name, value, calls, reason};
+                *found = {name, value, sample_calls, reason};
         };
         set("cpu.call_median", percentile(durations, .5));
         set("cpu.call_p99", percentile(durations, .99));
@@ -353,24 +366,25 @@ WorkerResult execute_worker(const std::string& request_document) {
             cpu_before && cpu_after ? std::optional((*cpu_after - *cpu_before) / audio_seconds)
                                     : std::nullopt,
             cpu_before && cpu_after ? "" : "process CPU counter unavailable");
-        set("startup.fresh.load", load_ms);
-        set("startup.fresh.instantiate", prepare_ms);
-        set("startup.fresh.first_output", first_callback_ms);
-        set("state.restore", state_restore_ms,
-            state_restore_ms ? "" : "state file not supplied");
-        set("state.size", state_size ? std::optional<double>(*state_size) : std::nullopt,
-            state_size ? "" : "state file not supplied");
+        set("startup.fresh.load", load_ms, "", 1);
+        set("startup.fresh.instantiate", prepare_ms, "", 1);
+        set("startup.fresh.first_output", first_callback_ms, "", 1);
         auto fairness = choc::value::createObject("");
-        fairness.setMember("bus_layout",
-                           std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs));
-        fairness.setMember("channel_layout",
-                           std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs));
+        const auto requested_layout =
+            std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs);
+        fairness.setMember("bus_layout", "requested:" + requested_layout);
+        fairness.setMember("channel_layout", "requested:" + requested_layout);
+        fairness.setMember("requested_bus_layout", requested_layout);
+        fairness.setMember("requested_channel_layout", requested_layout);
+        fairness.setMember("negotiated_layout", "unavailable");
         fairness.setMember("plugin_type",
                            slot->info().category.empty() ? Value{} : Value(slot->info().category));
         fairness.setMember("format", format);
         fairness.setMember("sample_rate", config.rate);
         fairness.setMember("block_size", config.block);
         fairness.setMember("parameter_count", static_cast<int>(parameters.size()));
+        fairness.setMember("parameter_readback",
+                           "not measured; slot get_parameter may be host-cache backed");
         fairness.setMember("latency",
                            result.reported_latency ? Value(*result.reported_latency) : Value{});
         fairness.setMember("state", result.state_hash.empty() ? Value{} : Value(result.state_hash));
