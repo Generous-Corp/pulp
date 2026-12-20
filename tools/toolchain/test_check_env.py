@@ -754,6 +754,10 @@ class ConfigureWiringTests(unittest.TestCase):
                                   defines=("-DPython3_FIND_FRAMEWORK=FIRST",))
         self.assertIn("FRAMEWORK=[FIRST]", explicit.stdout)
         self.assertIn("GENERIC_FRAMEWORK=[]", explicit.stdout)
+        generic = self.configure(0, after=self.SHOW, env_extra={"MISE_ENV": "toolchain"},
+                                 defines=("-DPython_FIND_FRAMEWORK=FIRST",))
+        self.assertIn("FRAMEWORK=[LAST]", generic.stdout, generic.stderr)
+        self.assertIn("GENERIC_FRAMEWORK=[FIRST]", generic.stdout, generic.stderr)
         executable = self.configure(0, after=self.SHOW, defines=(
             f"-DPython3_EXECUTABLE={sys.executable}", "-DAPPLE=TRUE"))
         self.assertIn("FRAMEWORK=[]", executable.stdout, executable.stderr)
