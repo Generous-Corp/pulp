@@ -114,7 +114,7 @@ endif()
 # Vellum editor adapter (ViewProcessor<>, ViewEditorFactory and the Updates
 # settings group). Core never links an integration package, so the in-tree
 # Vellum module adds that second link once the integrations are configured.
-if(PULP_UI_FROM_VELLUM_IN_TREE)
+if(PULP_UI_FROM_VELLUM_IN_TREE OR PULP_ANDROID_UI_OFF)
     target_compile_definitions(pulp-format-core PUBLIC PULP_FORMAT_LEGACY_VIEW=0)
     target_sources(pulp-format-view PRIVATE src/placeholder.cpp)
 else()
@@ -178,7 +178,7 @@ target_link_libraries(pulp-format-core
 #   * clap_adapter.cpp conditions on PULP_HAS_ARA and would otherwise never
 #     see it, compiling ARA support out of the CLAP adapter with nothing red.
 # The dependency is one-way: no core translation unit references pulp::view.
-if(PULP_UI_FROM_VELLUM_IN_TREE)
+if(PULP_UI_FROM_VELLUM_IN_TREE OR PULP_ANDROID_UI_OFF)
     target_link_libraries(pulp-format-view PUBLIC pulp::format-core)
 else()
     target_link_libraries(pulp-format-view
@@ -202,7 +202,7 @@ if(NOT DEFINED PULP_ENABLE_JS)
         "PULP_ENABLE_JS must be declared before core/format is configured; "
         "otherwise ViewBridge's scripted-UI static closure is order-dependent")
 endif()
-if(PULP_ENABLE_JS AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
+if(PULP_ENABLE_JS AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT PULP_ANDROID_UI_OFF)
     # ViewBridge's implementation reaches ScriptedUiSession. Keep that static
     # closure link-only so the final artifact chooses view-native or the legacy
     # WebView-capable view umbrella without inheriting both compositions.
@@ -314,7 +314,7 @@ endif()
 # no view type. When the UI comes from Vellum in tree there is no view layer
 # to build the GUI extension against, so pulp-format-view serves the view-free
 # adapter (pulp-format-clap-core, below) instead.
-if(PULP_HAS_CLAP AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
+if(PULP_HAS_CLAP AND NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT PULP_ANDROID_UI_OFF)
     target_sources(pulp-format-view PRIVATE
         src/clap_adapter.cpp
         src/clap_contract_gui.cpp
@@ -351,7 +351,7 @@ if(PULP_HAS_CLAP)
     if(PULP_HAS_AUSDK)
         set_target_properties(pulp-format-clap-core PROPERTIES CXX_STANDARD 23)
     endif()
-    if(PULP_UI_FROM_VELLUM_IN_TREE)
+    if(PULP_UI_FROM_VELLUM_IN_TREE OR PULP_ANDROID_UI_OFF)
         target_link_libraries(pulp-format-view PUBLIC pulp::format-clap-core)
     endif()
 endif()

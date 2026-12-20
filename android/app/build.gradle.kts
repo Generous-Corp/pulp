@@ -33,7 +33,8 @@ android {
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
                     "-DANDROID_ARM_NEON=TRUE",
-                    "-DPULP_ENABLE_GPU=ON",
+                    "-DPULP_ENABLE_GPU=OFF",
+                    "-DPULP_ANDROID_UI=OFF",
                     "-DSKIA_DIR=${rootProject.projectDir}/../external/skia-build",
                     "-DPULP_BUILD_TESTS=OFF",
                     "-DPULP_BUILD_EXAMPLES=OFF",

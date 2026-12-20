@@ -24,6 +24,10 @@ KOTLIN = (
     / "render" / "PulpSurfaceView.kt"
 ).read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
+UI_OFF_JNI = (ROOT / "core" / "platform" / "src" / "android" / "ui_off_jni.cpp").read_text(
+    encoding="utf-8"
+)
 
 
 class SurfaceRuntimeOwnershipContract(unittest.TestCase):
@@ -111,6 +115,22 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
             "surfaceDestroyed during init",
         ):
             self.assertIn(token, KOTLIN)
+
+    def test_ui_off_keeps_audio_jni_free_of_pulp_ui(self) -> None:
+        self.assertIn('option(PULP_ANDROID_UI "Build Pulp\'s legacy Android UI host" OFF)', ANDROID_OPTIONS)
+        self.assertIn("PULP_ANDROID_UI_OFF", CMAKE)
+        self.assertIn("core/platform/src/android/ui_off_jni.cpp", CMAKE)
+        jni_block = CMAKE[CMAKE.index("target_link_libraries(pulp-jni PRIVATE") :]
+        jni_block = jni_block[:jni_block.index(")", jni_block.index("target_link_libraries"))]
+        for forbidden in ("pulp::canvas", "pulp::view", "pulp::render"):
+            self.assertNotIn(forbidden, jni_block)
+        for name in (
+            "nativeOnSurfaceCreated",
+            "nativeOnSurfaceDestroyed",
+            "nativeOnTouchDown",
+            "nativeOnDrop",
+        ):
+            self.assertIn(f"Java_com_pulp_render_PulpSurfaceView_{name}", UI_OFF_JNI)
 
 
 if __name__ == "__main__":
