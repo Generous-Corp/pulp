@@ -2044,11 +2044,21 @@ def windows_arm64_platform_violations(manifest: dict) -> list[str]:
 
 
 def candidate_configure_violations(platform: str, data: dict, build: Path) -> list[str]:
-    system, processors = {
+    systems = {
         "darwin-arm64": ("Darwin", {"arm64"}),
         "linux-x64": ("Linux", {"x86_64", "amd64"}),
+        "linux-arm64": ("Linux", {"aarch64", "arm64"}),
         "windows-x64": ("Windows", {"x86_64", "amd64"}),
-    }[platform]
+        "windows-arm64": ("Windows", {"arm64", "aarch64"}),
+        "android-arm64-v8a": ("Android", {"aarch64", "arm64"}),
+        "android-x86_64": ("Android", {"x86_64", "amd64"}),
+        "ios-device-arm64": ("iOS", {"arm64"}),
+        "ios-simulator-arm64": ("iOS", {"arm64"}),
+    }
+    try:
+        system, processors = systems[platform]
+    except KeyError as error:
+        raise ValueError(f"unsupported M161 candidate platform {platform!r}") from error
     identity = data["configure"]["identity"]
     cache = cmake_cache_entries(build)
     violations = []
@@ -2058,6 +2068,10 @@ def candidate_configure_violations(platform: str, data: dict, build: Path) -> li
         violations.append("Darwin candidate configure must select only arm64")
     if platform == "windows-x64" and cache.get("CMAKE_GENERATOR_PLATFORM", "").lower() not in {"", "x64"}:
         violations.append("Windows candidate configure must use the x64 generator platform")
+    if platform == "windows-arm64" and cache.get("CMAKE_GENERATOR_PLATFORM", "").lower() != "arm64":
+        violations.append("Windows ARM64 candidate configure must use the ARM64 generator platform")
+    if platform.startswith("ios-") and cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
+        violations.append("iOS candidate configure must select only arm64")
     if not gpu_skia_configure(data):
         violations.append("candidate closure requires a GPU and Skia configure")
     return violations
@@ -2922,7 +2936,7 @@ def cmd_export_meta(args: argparse.Namespace) -> int:
     text = release.read_text(encoding="utf-8", errors="replace") if release.is_file() else ""
     document = export_metadata(dict(os.environ), args.platform, args.renderer_asset, args.image_name, text)
     if args.candidate_m161:
-        from fetch_skia_for_release import CANDIDATE_RECORD, candidate_renderer
+        from fetch_skia_for_release import CANDIDATE_EXPORT_KEYS, CANDIDATE_RECORD, candidate_renderer
 
         sha = document["pulp_sha"]
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, encoding="ascii").strip()
@@ -2935,6 +2949,7 @@ def cmd_export_meta(args: argparse.Namespace) -> int:
         asset = renderer.pop("asset")
         if asset["url"].rsplit("/", 1)[-1] != args.renderer_asset:
             raise SystemExit("export metadata renderer does not match the M161 candidate")
+        document["platform"] = CANDIDATE_EXPORT_KEYS[args.platform]
         document["candidate_toolchain"] = renderer | {"renderer_asset_sha256": asset["sha256"]}
     Path(args.output).write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"export_meta={args.output} image={document['runner_image']['name']} {document['runner_image']['version']}")
