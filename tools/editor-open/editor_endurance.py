@@ -18,7 +18,7 @@ REFUSAL = 77
 
 def _ps(pid: int, field: str) -> str:
     try:
-        return subprocess.check_output(["ps", "-o", f"{field}=", "-p", str(pid)], text=True).strip()
+        return subprocess.check_output(["ps", "-o", f"{field}=", "-p", str(pid)], text=True, encoding="utf-8").strip()
     except (OSError, subprocess.CalledProcessError):
         return ""
 
@@ -56,13 +56,13 @@ def diagnostic_reports(root: Path) -> set[Path]:
 
 
 def run_probe(cmd: list[str], timeout: float) -> tuple[int, str, str]:
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8")
     return proc.returncode, proc.stdout, proc.stderr
 
 
 def parse_probe_output(stdout: str, out_path: Path) -> dict:
     if out_path.exists():
-        return json.loads(out_path.read_text())
+        return json.loads(out_path.read_text(encoding="utf-8"))
     for line in reversed(stdout.splitlines()):
         try:
             value = json.loads(line)
@@ -143,7 +143,7 @@ def verdict(args: argparse.Namespace) -> dict:
             leak_text = stdout + stderr
             leak_code = code
         else:
-            leak = subprocess.run(args.leaks_command, shell=True, capture_output=True, text=True)
+            leak = subprocess.run(args.leaks_command, shell=True, capture_output=True, text=True, encoding="utf-8")
             leak_text = leak.stdout + leak.stderr
             leak_code = leak.returncode
         if leak_code != 0 or not leaks_clean(leak_text):
@@ -186,7 +186,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return REFUSAL
         raise
-    Path(args.verdict).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    Path(args.verdict).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(result, sort_keys=True))
     return 0 if result["pass"] else 1
 

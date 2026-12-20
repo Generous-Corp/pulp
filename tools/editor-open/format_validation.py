@@ -23,7 +23,7 @@ def check(plugin: Path, auval_id: str | None) -> dict:
         return {"plugin": str(plugin), "pass": False, "reason": f"unsupported format: {suffix}"}
     if not command or not command[0]:
         return {"plugin": str(plugin), "tool": command[0] if command else "unknown", "pass": False, "reason": "validator not installed"}
-    completed = subprocess.run(command, capture_output=True, text=True)
+    completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     return {"plugin": str(plugin), "tool": Path(command[0]).name, "command": command,
             "pass": completed.returncode == 0, "exit": completed.returncode,
             "output": (completed.stdout + completed.stderr)[-4000:]}
@@ -38,7 +38,7 @@ def main() -> int:
     checks = [check(p, args.auval_id) for p in args.plugins]
     result = {"schema": 1, "kind": "format-validation", "pass": all(c["pass"] for c in checks),
               "checks": checks, "reasons": [f'{c["plugin"]}: {c["reason"]}' for c in checks if not c["pass"] and "reason" in c]}
-    Path(args.verdict).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    Path(args.verdict).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(result, sort_keys=True))
     return 0 if result["pass"] else 1
 
