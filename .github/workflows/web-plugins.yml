@@ -403,8 +403,13 @@ jobs:
         run: |
           set -euo pipefail
           for entry in super-convolver-ui wasm-build/browser-test gpu-audio; do
-            emcmake cmake -S "examples/web-demos/$entry" -B "build-ui-off/$entry" \
-              -DCMAKE_BUILD_TYPE=Release -DPULP_WEB_UI=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON
+            ui_flag=OFF
+            # The shipped default must stay UI-off. Leave the first configure
+            # unforced so this proof catches an accidental default flip.
+            if [ "$entry" = super-convolver-ui ]; then ui_flag=DEFAULT; fi
+            args=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON)
+            if [ "$ui_flag" = OFF ]; then args+=(-DPULP_WEB_UI=OFF); fi
+            emcmake cmake -S "examples/web-demos/$entry" -B "build-ui-off/$entry" "${args[@]}"
           done
           node examples/web-demos/super-convolver-ui/browser-test/validate.mjs --check-headless \
             examples/web-demos/wasm-build/build examples/web-demos/wclap-build/build \

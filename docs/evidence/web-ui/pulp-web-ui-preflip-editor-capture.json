@@ -1,0 +1,73 @@
+{
+  "schema": "pulp.web-ui-preflip-capture.v1",
+  "capture_method": "non-browser-static-contract",
+  "purpose": "Pre-flip record of the Pulp editor seam before PULP_WEB_UI defaulted off.",
+  "editor_contract": {
+    "parameter_bridge": [
+      "pulp_ui_add_param",
+      "pulp_ui_set_param",
+      "pulp_ui_get_param",
+      "Module.onParamChange",
+      "Module.onGestureBegin",
+      "Module.onGestureEnd"
+    ],
+    "lifecycle": [
+      "pulp_ui_init",
+      "pulp_ui_resize",
+      "pulp_ui_shutdown"
+    ],
+    "capture_exports": [
+      "pulp_ui_capture_png",
+      "pulp_ui_widget_rect"
+    ]
+  },
+  "headless_paths": {
+    "wamv2": "examples/web-demos/wasm-build/wam_feature_runner.mjs",
+    "webclap": "core/format/src/wasm/wclap_host_runner.mjs",
+    "web_player_grid": "packages/pulp-web-player/test/custom-ui.test.mjs",
+    "worklet": "packages/pulp-web-player/src/vendor/pulp-wasm/wam-processor.js"
+  },
+  "source_files": [
+    {
+      "path": "examples/web-demos/super-convolver-ui/editor-contract.md",
+      "sha256": "b92e651a8af85ec76a592f00c9fff175787252e7c8ba21b907dc146bc8283d72",
+      "bytes": 3102
+    },
+    {
+      "path": "examples/web-demos/super-convolver-ui/ui_entry.cpp",
+      "sha256": "bc96ba2faa9f2f056251cdaf9f4fe910a8c9d8d652d447dc8cca6a7342d37a26",
+      "bytes": 18302
+    },
+    {
+      "path": "examples/web-demos/super-convolver-ui/browser-test/validate.mjs",
+      "sha256": "846d09ef8a4ab5623f34e3d0a867e95916041903977138e037a142cb98e9492c",
+      "bytes": 27057
+    },
+    {
+      "path": "packages/pulp-web-player/src/shell.js",
+      "sha256": "cf55b985d4412a8e702a80be06c91de4903b9e9f556bac74f279d250ef1355c4",
+      "bytes": 80084
+    },
+    {
+      "path": "packages/pulp-web-player/src/adapters/wam.js",
+      "sha256": "a98aec8979eab2a7f68296de3bd24f609b0a774d288122173db91ef8c93de229",
+      "bytes": 2157
+    },
+    {
+      "path": "packages/pulp-web-player/src/adapters/wclap.js",
+      "sha256": "e81fd0dbe395b37a66719f32e8deaf87e8b728b760ce72aff70d764d838bebd3",
+      "bytes": 14091
+    },
+    {
+      "path": "packages/pulp-web-player/src/vendor/pulp-wasm/wam-processor.js",
+      "sha256": "b8ac23b0676e8782a60b1e6c7cc17295d070b3dd35de98f4b57dc46bdc3401c6",
+      "bytes": 11081
+    },
+    {
+      "path": "packages/pulp-web-player/src/vendor/pulp-wasm/wclap-processor.js",
+      "sha256": "3b959fc88df9010ef366379ddd267c4aa30870abee732e9684aaa778d6846606",
+      "bytes": 69952
+    }
+  ],
+  "browser_capture": "Host browser check only. Browser launch is prohibited in this lane."
+}
