@@ -447,11 +447,19 @@ class DeclaredTargets(unittest.TestCase):
         self.assertEqual(at.declared_targets(entry), {"a", "b"})
 
     def test_sdk_staging_declares_its_install_closure(self) -> None:
-        staging = at.CTestEntry(
-            "cmake-rt-allocation-probe-sdk-consumer", [],
-            {"PULP_SELECT_WITH_TARGETS": "pulp-sdk-install-dependencies"},
-        )
-        self.assertEqual(at.declared_targets(staging), {"pulp-sdk-install-dependencies"})
+        source = SCRIPT_DIR.parents[1] / "test/cmake/cmake_smoke_tests.cmake"
+        props = {
+            args[0]: dict(zip(args[2::2], args[3::2]))
+            for command, args in at._cmake_commands(source.read_text(encoding="utf-8"))
+            if command == "set_tests_properties" and args[1:2] == ["PROPERTIES"]
+        }
+        probe = "cmake-rt-allocation-probe-sdk-consumer"
+        control = "cmake-control-sdk-consumer"
+        self.assertEqual(at.declared_targets(at.CTestEntry(probe, [], props[probe])),
+                         {"pulp-sdk-install-dependencies"})
+        self.assertEqual(at.declared_targets(at.CTestEntry(control, [], props[control])),
+                         {"pulp-sdk-install-dependencies", "pulp-test-control-broker-daemon"})
+        self.assertIn("gui", props[control]["LABELS"].split(";"))
 
     def test_sdk_staging_without_a_declaration_has_no_install_target(self) -> None:
         staging = at.CTestEntry("cmake-rt-allocation-probe-sdk-consumer", [], {})

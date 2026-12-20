@@ -818,9 +818,9 @@ if(PULP_ENABLE_INSPECTOR)
             # when its generated factory installs the script-inspector bridge, so
             # this test is also that install's end-to-end coverage.
             set_tests_properties(cmake-control-sdk-consumer PROPERTIES
-                LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
+                LABELS "cmake;sdk;inspect;control;headless;runtime-eval;gui"
                 PULP_SELECT_WITH_TARGETS
-                    "pulp-sdk-install-dependencies;pulp-control-broker;pulp-control-standalone-host"
+                    "pulp-sdk-install-dependencies;pulp-test-control-broker-daemon"
                 COST 60
                 TIMEOUT 300)
         endif()

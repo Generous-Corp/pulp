@@ -491,10 +491,14 @@ if(TARGET SDL3_Headers)
     install(TARGETS SDL3_Headers EXPORT PulpTargets)
 endif()
 
+# Staging the full prefix also installs third-party libraries and tools.
 foreach(_pulp_sdk_dependency IN ITEMS
         vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
         pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
-        SDL3-static SDL3_Headers)
+        SDL3-static SDL3_Headers
+        pulp-control-broker pulp-control-standalone-host pulp-cli pulp-mcp
+        pulp-au-instrument-probe pulp-au-effect-ab pulp-clap-conformance
+        pulp-clap-worker pulp-scan-worker pulp-import-design pulp_python)
     if(TARGET ${_pulp_sdk_dependency})
         get_target_property(_pulp_sdk_dependency_imported
             ${_pulp_sdk_dependency} IMPORTED)

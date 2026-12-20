@@ -170,6 +170,24 @@ class PrepushAffectedTests(unittest.TestCase):
         self.assertIn("NEEDS_COMPILED_TARGETS (78): tests: required test; targets: required",
                       output.getvalue())
 
+    def test_policy_selected_sdk_consumer_builds_declared_install_target(self) -> None:
+        target = "pulp-sdk-install-dependencies"
+        name = "cmake-rt-allocation-probe-sdk-consumer"
+        path = "tools/scripts/input.py"
+        model = inventory.CodeModel({target: inventory.Target(target, "UTILITY", "", "", [])},
+                                    str(self.root), str(self.build))
+        properties = {inventory.SELECT_WITH_TARGETS_PROPERTY: target}
+        command = ["cmake", "-P", str(self.root / "test_sdk_consumer.cmake")]
+        families = [{"name": "checks", "paths": [path], "tests": [name]}]
+        for declaration, required in ((properties, [target]), ({}, [])):
+            with self.subTest(declaration=declaration):
+                entry = inventory.CTestEntry(name, command, declaration)
+                plan = inventory.project_affected(
+                    model, [path], [], {}, [entry], 1.0, families=families)
+                self.assertEqual(plan.tests, [name])
+                self.assertEqual(plan.targets, required)
+                self.assertEqual(plan.source_tests, [] if required else [name])
+
     def test_source_only_plan_returns_the_script_result(self) -> None:
         script = self.root / "failure.py"
         script.write_text("raise SystemExit(1)\n", encoding="utf-8")
