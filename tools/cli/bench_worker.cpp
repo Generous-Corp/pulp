@@ -174,13 +174,15 @@ WorkerResult execute_worker(const std::string& request_document) {
         for (const auto& metric : metrics)
             result.samples.push_back({metric.id, {}, 0, "suite or counter unavailable"});
         const auto supported_suite = [](const std::string& suite) {
-            return suite == "cpu" || suite == "startup" || suite == "memory";
+            // Memory needs a time series with the editor open and closed. A
+            // single getrusage high-water mark cannot satisfy that contract.
+            return suite == "cpu" || suite == "startup";
         };
         if (std::any_of(plan.suites.begin(), plan.suites.end(), [&](const auto& suite) {
                 return !supported_suite(suite);
             })) {
             result.exit_code = 3;
-            result.reason = "worker supports CPU, startup, and memory suites only";
+            result.reason = "worker supports CPU and startup suites only; memory needs a footprint series";
             return result;
         }
         if (request.control != "comparison" && request.control != "aa" && request.control != "cpu" &&
@@ -210,13 +212,24 @@ WorkerResult execute_worker(const std::string& request_document) {
         SlotRelease release{*slot};
         slot->set_preferred_channel_layout(spec.inputs, spec.outputs);
         const auto& state_path = use_b ? plan.state_b : plan.state_a;
+        std::optional<double> state_restore_ms;
+        std::optional<std::size_t> state_size;
         if (!state_path.empty()) {
             const auto bytes = read_file(state_path);
+            const auto restore_begin = Clock::now();
             if (!slot->restore_state(std::vector<std::uint8_t>(bytes.begin(), bytes.end())))
                 throw std::runtime_error("plugin state restore failed");
+            state_restore_ms =
+                std::chrono::duration<double, std::milli>(Clock::now() - restore_begin).count();
+            state_size = bytes.size();
             result.state_hash = runtime::sha256_hex(bytes);
         }
+        // Startup controls target the existing instantiate metric, which is the
+        // measured prepare phase. Plant that phase directly so the control tests
+        // the intended startup path instead of inflating every audio callback.
         const auto prepare_begin = Clock::now();
+        if (request.control == "startup-delay" && request.side == 'B')
+            spin_for(20'000'000.0);
         if (!slot->prepare(config.rate, config.block))
             throw std::runtime_error("plugin prepare failed");
         const auto prepare_ms =
@@ -241,7 +254,11 @@ WorkerResult execute_worker(const std::string& request_document) {
         std::vector<double> calibration;
         const auto warm_calls = (config.rate + config.block - 1) / config.block;
         calibration.reserve(warm_calls);
-        std::optional<double> first_output_ms;
+        // This is the first completed plugin callback after load, state restore,
+        // prepare, and parameter setup. Keep the report's established
+        // startup.fresh.first_output metric while naming the local observation
+        // after what was actually timed.
+        std::optional<double> first_callback_ms;
         for (int i = 0; i < warm_calls; ++i) {
             const auto offset = (static_cast<std::uint64_t>(i) * config.block) % spec.frames;
             const auto available = std::min<std::uint64_t>(config.block, spec.frames - offset);
@@ -253,8 +270,9 @@ WorkerResult execute_worker(const std::string& request_document) {
             const auto in = static_cast<const audio::Buffer<float>&>(warm_input).view();
             const auto begin = Clock::now();
             slot->process(out, in, midi_in, midi_out, parameter_events, config.block);
-            if (!first_output_ms)
-                first_output_ms = std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
+            if (!first_callback_ms)
+                first_callback_ms =
+                    std::chrono::duration<double, std::milli>(Clock::now() - load_begin).count();
             calibration.push_back(
                 std::chrono::duration<double, std::nano>(Clock::now() - begin).count());
             if (plugin_lab::is_apple_audio_unit(*native_format))
@@ -267,8 +285,7 @@ WorkerResult execute_worker(const std::string& request_document) {
                 throw std::runtime_error(
                     "stimulus parameter readback differs from requested value");
         }
-        const double plant_ns = (request.control == "cpu" || request.control == "startup-delay") &&
-                                        request.side == 'B'
+        const double plant_ns = request.control == "cpu" && request.side == 'B'
                                     ? percentile(calibration, .5) * 2 * plan.margin
                                     : 0;
         auto content = choc::value::createObject("");
@@ -326,7 +343,8 @@ WorkerResult execute_worker(const std::string& request_document) {
                              const char* reason = "") {
             auto found = std::find_if(result.samples.begin(), result.samples.end(),
                                       [&](const auto& s) { return s.metric == name; });
-            *found = {name, value, calls, reason};
+            if (found != result.samples.end())
+                *found = {name, value, calls, reason};
         };
         set("cpu.call_median", percentile(durations, .5));
         set("cpu.call_p99", percentile(durations, .99));
@@ -337,16 +355,11 @@ WorkerResult execute_worker(const std::string& request_document) {
             cpu_before && cpu_after ? "" : "process CPU counter unavailable");
         set("startup.fresh.load", load_ms);
         set("startup.fresh.instantiate", prepare_ms);
-        set("startup.fresh.first_output", first_output_ms);
-#ifndef _WIN32
-        if (std::find(plan.suites.begin(), plan.suites.end(), "memory") != plan.suites.end()) {
-            rusage usage{};
-            if (getrusage(RUSAGE_SELF, &usage) == 0)
-                set("memory.peak", static_cast<double>(usage.ru_maxrss));
-            else
-                set("memory.peak", std::nullopt, "peak memory counter unavailable");
-        }
-#endif
+        set("startup.fresh.first_output", first_callback_ms);
+        set("state.restore", state_restore_ms,
+            state_restore_ms ? "" : "state file not supplied");
+        set("state.size", state_size ? std::optional<double>(*state_size) : std::nullopt,
+            state_size ? "" : "state file not supplied");
         auto fairness = choc::value::createObject("");
         fairness.setMember("bus_layout",
                            std::to_string(spec.inputs) + "-" + std::to_string(spec.outputs));
