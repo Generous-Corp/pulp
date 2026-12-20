@@ -1056,8 +1056,7 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
     # Ordinary stereo accepts a localized contribution, while still rejecting
     # two exact copies presented on separate output IDs.
     configured_maximum = spec.get("max_abs_correlation")
-    maximum = (configured_maximum if require_decorrelated
-               else (0.9999 if required >= 2 else None))
+    maximum = configured_maximum if require_decorrelated else None
     if maximum is not None and required >= 2:
         pair = next((item for item in measured.get("pairwise") or []
                      if item.get("left") == 0 and item.get("right") == 1), None)
@@ -1071,6 +1070,22 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
                 f"{idiom.get('slug')} left/right signals are effectively "
                 f"mono: abs correlation {abs(correlation):g} exceeds "
                 f"{float(maximum):g}")
+    if maximum is None and required >= 2:
+        pair = next((item for item in measured.get("pairwise") or []
+                     if item.get("left") == 0 and item.get("right") == 1), None)
+        correlation = _nested_number(pair or {}, "correlation")
+        left = _nested_number(by_source.get(labels[0]) or {}, "mean_abs_v")
+        right = _nested_number(by_source.get(labels[1]) or {}, "mean_abs_v")
+        level_delta_db = (20.0 * math.log10(left / right)
+                          if left and right else None)
+        if correlation is None or (abs(correlation) > 0.9999 and
+                                   (level_delta_db is None or
+                                    abs(level_delta_db) < 0.25)):
+            errors.append(
+                f"{idiom.get('slug')} ordinary stereo requires measurable "
+                "channel difference; exact or effectively identical lanes "
+                f"were measured (correlation={correlation!r}, "
+                f"level_delta_db={level_delta_db!r})")
     return errors
 
 
@@ -4502,7 +4517,7 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
         for clause in clauses)
     stereo = affirmed(
         r"\b(stereo|left\s*/?\s*right|independent left|decorrelated|spatial|"
-        r"extremely wide|wide on headphones)\b")
+        r"extremely wide|wide on headphones|wide image)\b")
     decorrelated_stereo = affirmed(
         r"\b(decorrelated|independent left|independent stereo|extremely wide|"
         r"wide on headphones|wide (?:stereo|field|soundstage))\b")
