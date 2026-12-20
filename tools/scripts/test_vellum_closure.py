@@ -3802,7 +3802,7 @@ class ExportMetadataTests(unittest.TestCase):
                          unittest.mock.patch.object(vellum_closure.subprocess, "check_output", side_effect=[head, record]), \
                          unittest.mock.patch.object(vellum_closure.subprocess, "run", return_value=Namespace(returncode=0)):
                         self.assertEqual(vellum_closure.cmd_export_meta(args), 0)
-                        self.assertEqual(json.loads(output.read_text())["platform"], "ios-simulator-arm64")
+                        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["platform"], "ios-simulator-arm64")
             finally:
                 os.chdir(cwd)
 

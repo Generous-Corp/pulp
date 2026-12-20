@@ -201,7 +201,7 @@ class ExpectedLibraryPath(unittest.TestCase):
 
     def test_candidate_simulator_alias_reaches_cache_and_staged_paths(self):
         canonical = "ios-simulator-arm64-x86_64"
-        record = json.loads((SCRIPT.parents[2] / fetch_skia.CANDIDATE_RECORD).read_text())
+        record = json.loads((SCRIPT.parents[2] / fetch_skia.CANDIDATE_RECORD).read_text(encoding="utf-8"))
         with _in_tempdir() as td:
             archive = td / "simulator.zip"
             digest = _make_zip(archive, {
@@ -211,7 +211,7 @@ class ExpectedLibraryPath(unittest.TestCase):
             record["skia"]["release_assets"][canonical]["sha256"] = digest
             record_path = td / fetch_skia.CANDIDATE_RECORD
             record_path.parent.mkdir(parents=True)
-            record_path.write_text(json.dumps(record))
+            record_path.write_text(json.dumps(record), encoding="utf-8")
 
             def download(url, path, expected):
                 self.assertEqual(url, record["skia"]["release_assets"][canonical]["url"])
