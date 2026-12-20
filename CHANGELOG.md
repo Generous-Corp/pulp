@@ -10,6 +10,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      for the full end-to-end flow. -->
 
 <a id="v13010"></a>
+## [1.301.2]
+
 ## [1.301.0] - 2026-12-19
 
 - release/version bump ([#13921](https://github.com/Generous-Corp/pulp/pull/13921))
