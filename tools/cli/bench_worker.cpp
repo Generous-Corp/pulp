@@ -353,11 +353,12 @@ WorkerResult execute_worker(const std::string& request_document) {
         result.output_hash = runtime::sha256_hex(pcm.data(), pcm.size());
         result.rms = std::sqrt(sum / (output.num_samples() * output.num_channels()));
         const auto set = [&](const std::string& name, std::optional<double> value,
-                             const char* reason = "", std::uint64_t sample_calls = calls) {
+                             const char* reason = "",
+                             std::optional<std::uint64_t> sample_calls = std::nullopt) {
             auto found = std::find_if(result.samples.begin(), result.samples.end(),
                                       [&](const auto& s) { return s.metric == name; });
             if (found != result.samples.end())
-                *found = {name, value, sample_calls, reason};
+                *found = {name, value, sample_calls.value_or(calls), reason};
         };
         set("cpu.call_median", percentile(durations, .5));
         set("cpu.call_p99", percentile(durations, .99));
@@ -377,6 +378,14 @@ WorkerResult execute_worker(const std::string& request_document) {
         fairness.setMember("requested_bus_layout", requested_layout);
         fairness.setMember("requested_channel_layout", requested_layout);
         fairness.setMember("negotiated_layout", "unavailable");
+        fairness.setMember(
+            "startup_phase_descriptions",
+            "load=PluginSlot::load; instantiate=prepare phase including host setup; "
+            "first_output=elapsed load start to first completed callback");
+        fairness.setMember(
+            "startup_phase_limitations",
+            "fresh lifecycle only; warm lifecycle unavailable; first_output includes state and "
+            "parameter setup");
         fairness.setMember("plugin_type",
                            slot->info().category.empty() ? Value{} : Value(slot->info().category));
         fairness.setMember("format", format);
