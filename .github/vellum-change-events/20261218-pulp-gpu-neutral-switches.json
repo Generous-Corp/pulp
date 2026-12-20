@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "event_id": "20261218-pulp-gpu-neutral-switches",
+  "kind": "change",
+  "created_at": "2026-12-18T23:55:42Z",
+  "slices": [
+    "canvas-kernel",
+    "render-skia-dawn"
+  ],
+  "rationale": "Pulp's GPU-neutral compatibility edit adds the GPU_CANVAS_GRAPHITE alias in core/canvas/include/pulp/canvas/skia_canvas.hpp and renames the corresponding GPU_HAS_SKIA, GPU_HAS_WEBGPU, and GPU_TRACE guards in core/render/src/gpu_surface_dawn.cpp. The edit preserves the existing branches and runtime behavior while allowing the Pulp build to use backend-neutral feature names. These files are frozen because Vellum's framework mirror is authoritative, so this time-bounded exception records the Pulp compatibility edit until the ownership follow-up is resolved.",
+  "tests": [
+    "Vellum freeze",
+    "Vellum trusted freeze",
+    "python3 tools/scripts/vellum_freeze_check.py --base origin/main --head HEAD --output /dev/null",
+    "python3 tools/scripts/vellum_watch_preflight.py --enforce"
+  ],
+  "disposition": "emergency-exception",
+  "owner": "@danielraffel",
+  "expiry": "2027-01-01",
+  "follow_up": "https://github.com/Generous-Corp/vellum/issues/496"
+}
