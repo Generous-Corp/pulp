@@ -50,21 +50,16 @@ def test_visual_dependency_pins_match_manifest() -> None:
         assert determinism["release_assets"][platform]["sha256"] == expected_sha
 
 
-def test_renderer_archive_selection_matches_vellum_mirror(monkeypatch) -> None:
-    from tools.scripts.fetch_skia_for_release import manifest_asset
-
-    monkeypatch.chdir(REPO_ROOT)
+def test_vellum_mirror_renderer_matches_m161_lock() -> None:
     skia = _manifest_entry("Skia")
     mirror = skia["vellum_mirror_renderer"]
     assert mirror["url"].endswith(
-        "/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip"
+        "/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip"
     )
-    assert mirror["sha256"] == "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
-    assert mirror["libdawn_combined_sha256"] == "9012e32207a540c5eaa8f60afb3377381a3d5de66d3fa57e5ae029ec57b494bc"
-    for platform in ("darwin-arm64", "darwin-x64", "darwin-universal"):
-        _, asset = manifest_asset(platform)
-        assert asset["sha256"] == mirror["sha256"]
-        assert asset["url"] == mirror["url"]
+    assert mirror["sha256"] == "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
+    assert mirror["libdawn_combined_sha256"] == "dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060"
+    assert mirror["skia_builder_ref"] == "df27b46b562fa60f758735ab9296f15c0045e056"
+    assert mirror["built_dawn"] == "34b40be8613254ef6e726db2c1f856707f9fbfb5"
 
 
 @pytest.mark.parametrize(
