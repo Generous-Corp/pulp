@@ -79,6 +79,18 @@ def main() -> int:
         print("FAIL two live exact copies passed as stereo")
         print(report)
         return 1
+    # A localized pan in an otherwise centered mix is valid ordinary stereo.
+    # The whole-mix correlation limit belongs to an explicit wide/decorrelated
+    # request, not to every prompt that asks for stereo output.
+    localized = P.idiom_runtime_contract_errors(
+        candidate, idiom, report, require_decorrelated=False)
+    if not any("VCA out 0 requires mean_abs_v" in error
+               for error in localized):
+        print("FAIL ordinary stereo did not retain live-lane checks")
+        return 1
+    if any("effectively mono" in error for error in localized):
+        print("FAIL ordinary stereo still applied the width-only correlation gate")
+        return 1
     print("2/2 real-Rack stereo negative controls passed")
     return 0
 

@@ -1006,7 +1006,9 @@ def module_runtime_contract_errors(patch: dict, inv: dict,
 
 
 def idiom_runtime_contract_errors(patch: dict, idiom: dict,
-                                  report: str) -> list[str]:
+                                  report: str,
+                                  require_decorrelated: bool = True
+                                  ) -> list[str]:
     """Measure data-declared runtime properties that topology cannot prove."""
     spec = idiom.get("runtime_contract") or {}
     if spec.get("kind") != "live_output_lanes":
@@ -1046,7 +1048,11 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
             errors.append(
                 f"{idiom.get('slug')} {label} requires mean_abs_v >= "
                 f"{floor:g}; measured {shown}")
-    maximum = spec.get("max_abs_correlation")
+    # A normal stereo-output request needs two audible lanes.  Only an
+    # explicit width/decorrelation request requires the whole mix to be
+    # decorrelated.  Centered voices plus one panned voice are valid stereo.
+    maximum = (spec.get("max_abs_correlation")
+               if require_decorrelated else None)
     if maximum is not None and required >= 2:
         pair = next((item for item in measured.get("pairwise") or []
                      if item.get("left") == 0 and item.get("right") == 1), None)
@@ -7588,7 +7594,8 @@ def output_repair_qualification_errors(
     runtime_idiom = idioms.get(
         diagnosis.built or effective_claimed.slug, {}) \
         if effective_claimed.gating else {}
-    errors += idiom_runtime_contract_errors(candidate, runtime_idiom, report)
+    errors += idiom_runtime_contract_errors(
+        candidate, runtime_idiom, report, quality_contract.decorrelated_stereo)
     if checkpoints:
         errors += long_horizon_evolution_errors(
             report, quality_contract,
@@ -8241,7 +8248,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             diagnosis.built or effective_claimed.slug, {}) \
             if effective_claimed.gating else {}
         runtime_errors += idiom_runtime_contract_errors(
-            patch, runtime_idiom, report)
+            patch, runtime_idiom, report, quality_contract.decorrelated_stereo)
         if runtime_errors:
             diagnosis = diagnosis._replace(
                 behaviour=diagnosis.behaviour + runtime_errors)
