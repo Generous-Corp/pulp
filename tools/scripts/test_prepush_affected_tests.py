@@ -377,6 +377,22 @@ class PrepushAffectedTests(unittest.TestCase):
             )
         self.assertEqual(run.call_args.kwargs.get("encoding"), "utf-8")
 
+    def test_aggregate_target_walks_nested_ninja_prerequisites(self) -> None:
+        queries = {
+            "sdk-install": "sdk-install:\n  input: phony\n    install-sdk\n  outputs:\n",
+            "install-sdk": "install-sdk:\n  input: phony\n    _deps/mbedtls-build/3rdparty/everest/libeverest.a\n  outputs:\n",
+        }
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            target = command[-1]
+            return subprocess.CompletedProcess(command, 0, queries[target], "")
+
+        with patch.object(gate.subprocess, "run", side_effect=run):
+            self.assertEqual(
+                gate.runner.ninja_target_outputs(self.build, "sdk-install"),
+                {(self.build / "_deps/mbedtls-build/3rdparty/everest/libeverest.a").resolve()},
+            )
+
     def test_extra_test_defers_an_unbuilt_aggregate_prerequisite(self) -> None:
         entry = inventory.CTestEntry(
             "consumer", [],

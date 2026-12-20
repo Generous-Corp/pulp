@@ -909,28 +909,55 @@ def ninja_target_outputs(build: Path, name: str) -> set[Path] | None:
     keeps the local check aligned with the build the gate will actually use.
     """
     ninja = os.environ.get("NINJA", "ninja")
-    try:
-        result = subprocess.run(
-            [ninja, "-C", str(build), "-t", "query", name],
-            capture_output=True, encoding="utf-8", check=False,
-        )
-    except OSError:
-        return None
-    if result.returncode != 0:
-        return None
-    outputs: set[Path] = set()
-    in_inputs = False
-    for line in result.stdout.splitlines():
-        if line.startswith("  input:"):
-            in_inputs = True
-            continue
-        if line.startswith("  ") and not line.startswith("    "):
-            in_inputs = False
-        if in_inputs and line.startswith("    "):
-            value = line.strip()
-            if value and value not in {"phony", "validations:"}:
-                outputs.add((build / value).resolve())
-    return outputs
+    visited: set[str] = set()
+
+    def query(target: str) -> tuple[set[str], bool]:
+        if target in visited:
+            return set(), True
+        visited.add(target)
+        try:
+            result = subprocess.run(
+                [ninja, "-C", str(build), "-t", "query", target],
+                capture_output=True, encoding="utf-8", check=False,
+            )
+        except OSError:
+            return set(), False
+        if result.returncode != 0:
+            return set(), False
+        inputs: set[str] = set()
+        in_inputs = False
+        for line in result.stdout.splitlines():
+            if line.startswith("  input:"):
+                in_inputs = True
+                continue
+            if line.startswith("  ") and not line.startswith("    "):
+                in_inputs = False
+            if in_inputs and line.startswith("    "):
+                value = line.strip()
+                if value and value not in {"phony", "validations:"}:
+                    inputs.add(value)
+        return inputs, True
+
+    def leaves(target: str) -> set[Path] | None:
+        inputs, found = query(target)
+        if not found:
+            return None
+        outputs: set[Path] = set()
+        for value in inputs:
+            path = (build / value).resolve()
+            # Ninja's query prints both paths and phony target names. Recurse
+            # through target-shaped names so an aggregate install target does
+            # not hide a missing archive behind another aggregate.
+            if ("/" not in value and "\\" not in value and
+                    Path(value).suffix == ""):
+                nested = leaves(value)
+                if nested is not None:
+                    outputs.update(nested)
+                    continue
+            outputs.add(path)
+        return outputs
+
+    return leaves(name)
 
 
 def tests_needing_targets(build: Path, tests: list[str]) -> dict[str, set[str]]:
