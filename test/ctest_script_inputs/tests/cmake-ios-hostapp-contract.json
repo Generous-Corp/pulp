@@ -1,0 +1,13 @@
+{
+ "name": "cmake-ios-hostapp-contract",
+ "record": {
+  "entry": "test/cmake/test_ios_hostapp_contract.sh",
+  "inputs": [
+   "templates/ios-auv3/HostApp/ContentView.swift",
+   "templates/ios-auv3/HostApp/Info.plist.in",
+   "test/cmake/test_ios_hostapp_contract.sh",
+   "tools/cmake/PulpIosHostApp.cmake"
+  ],
+  "kind": "shell"
+ }
+}
