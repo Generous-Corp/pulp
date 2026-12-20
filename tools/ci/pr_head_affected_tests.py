@@ -839,6 +839,7 @@ def junit_failure_evidence(path: Path) -> dict[str, str]:
 
 _MISSING_MARKERS = ("cannot find", "no such file", "not found", "does not exist")
 _PATH_CHARS = r"\w./+@%=,-"
+_MESSAGE_LINES = 3
 
 
 def junit_case_output(case: ET.Element) -> str:
@@ -981,19 +982,26 @@ def unbuilt_prerequisite(output: str, declared: frozenset[str]) -> str | None:
     A configured but unbuilt tree lacks artifacts a selected test installs or
     runs. Such a test could not run; it did not fail on the change. Three things
     must hold together: the complete normalized path is one the build graph
-    declares, it does not exist, and the same line says something is missing.
+    declares, it does not exist, and the same message (one line, or CMake's
+    wrapped block of up to three lines) says something is missing.
     A path the graph does not declare (a wrong library filename in an install
     script, say) is never matched, so a real regression stays a failure, and
     matching whole declared paths cannot cut a name at a space or comma.
     """
-    for line in output.splitlines():
-        lowered = line.lower()
+    lines = output.splitlines()
+    # CMake wraps a long message: "file INSTALL cannot find" on one line, the
+    # quoted path on the next and "No such file or directory." after it. The
+    # marker and the path must then fall inside one block of at most
+    # _MESSAGE_LINES consecutive lines.
+    for index in range(len(lines)):
+        block = " ".join(lines[index:index + _MESSAGE_LINES])
+        lowered = block.lower()
         if not any(marker in lowered for marker in _MISSING_MARKERS):
             continue
         for path in sorted(declared):
             if os.path.lexists(path):
                 continue
-            if re.search(rf"(?<![{_PATH_CHARS}])" + re.escape(path) + rf"(?![{_PATH_CHARS}])", line):
+            if re.search(rf"(?<![{_PATH_CHARS}])" + re.escape(path) + rf"(?![{_PATH_CHARS}])", block):
                 return path
     return None
 
