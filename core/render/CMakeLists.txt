@@ -110,7 +110,8 @@ else()
         src/gpu_proc_installer.cpp
         src/gpu_proc_installer_native.cpp
         src/gpu_startup_report.cpp
-            src/render_observer.cpp
+        src/gpu_surface_dawn.cpp
+        src/render_observer.cpp
         src/gpu_compute.cpp
     )
     target_link_libraries(pulp-gpu-device
