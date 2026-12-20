@@ -156,7 +156,7 @@ if [[ "${PULP_IOS_AUV3_SMOKE_BUILD:-1}" == "1" ]]; then
 
     build_log="${build_dir}/build.log"
     set +e
-    "${timeout_cmd[@]}" cmake --build "${build_dir}/build" \
+    "${timeout_cmd[@]}" "${pulp_root}/tools/ci/governed-build.sh" cmake --build "${build_dir}/build" \
         --target PulpSineSynth_AUv3 \
         --config Release \
         -- -sdk iphonesimulator \
@@ -218,7 +218,7 @@ if [[ "${PULP_IOS_AUV3_SMOKE_BUILD:-1}" == "1" ]]; then
     # AUv3 — the user installs the HostApp on iPad and GarageBand /
     # AUM never see the plugin in the Audio Unit picker. Build both
     # so the bundle is complete.
-    "${timeout_cmd[@]}" cmake --build "${build_dir}/build" \
+    "${timeout_cmd[@]}" "${pulp_root}/tools/ci/governed-build.sh" cmake --build "${build_dir}/build" \
         --target PulpSineSynth_HostApp \
         --target PulpSineSynth_HostApp_Embed \
         --config Release \

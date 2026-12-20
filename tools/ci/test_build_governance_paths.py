@@ -16,11 +16,59 @@ sys.path.insert(0, str(ROOT / "tools" / "local-ci"))
 from desktop_video_matrix_commands_cli import VIDEO_PROOF_DEMO_SCENARIOS  # noqa: E402
 
 
+def xcode_build_violations(source: str, relative: str = "fixture.sh") -> list[str]:
+    """Return uncapped build commands in a shell script that uses Xcode."""
+    uses_xcode_generator = re.search(r"-G\s+['\"]?Xcode\b", source)
+    has_direct_xcodebuild = re.search(r"\bxcodebuild\s+(?:build|archive)\b", source)
+    if not uses_xcode_generator and not has_direct_xcodebuild:
+        return []
+    violations = []
+    logical_lines = re.sub(r"\\\n\s*", " ", source).splitlines()
+    for line_number, line in enumerate(logical_lines, 1):
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+        if "cmake --build" not in line and "xcodebuild" not in line:
+            continue
+        if "governed-build.sh" in line:
+            continue
+        if re.search(r"(?:--parallel(?:=|\s+)|-j(?:\s*\S)|-jobs(?:=|\s+))", line):
+            continue
+        if re.search(r"xcodebuild\s+-(?:version|license)\b", line):
+            continue
+        violations.append(f"{relative}:{line_number}: {line.strip()}")
+    return violations
+
+
 def read_source(relative: str) -> str:
     return (ROOT / relative).read_text()
 
 
 class BuildGovernancePathTests(unittest.TestCase):
+    def test_xcode_generator_scripts_bound_every_build(self) -> None:
+        """Xcode defaults to all available cores unless the build is governed."""
+        violations = []
+        for root in (ROOT / "test", ROOT / "tools"):
+            for path in root.rglob("*.sh"):
+                violations.extend(xcode_build_violations(
+                    path.read_text(encoding="utf-8"), str(path.relative_to(ROOT))))
+        self.assertEqual(
+            [],
+            violations,
+            "Xcode-generator build is not fair-share governed:\n" + "\n".join(violations),
+        )
+
+    def test_xcode_generator_build_negative_control(self) -> None:
+        source = "cmake -S . -B build -G Xcode\ncmake --build build\n"
+        self.assertEqual(
+            ["fixture.sh:2: cmake --build build"],
+            xcode_build_violations(source),
+        )
+        self.assertEqual(
+            ["fixture.sh:1: xcodebuild build -project Pulp.xcodeproj"],
+            xcode_build_violations("xcodebuild build -project Pulp.xcodeproj\n"),
+        )
+
     def test_downstream_validation_recipes_route_every_build_through_governor(self) -> None:
         manifests = (
             "tools/validation/downstream/consumer-validation.json",
