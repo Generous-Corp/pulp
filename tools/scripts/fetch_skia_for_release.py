@@ -253,12 +253,35 @@ def cache_lock(dest_root: str, timeout_secs: float):
             print(f"WARNING: could not release Skia cache lock {lock_dir}: {error}", file=sys.stderr)
 
 
-CANDIDATE_RELEASE = "chrome/m161-attested.1"
+CANDIDATE_RELEASE = "chrome/m161-attested.3"
 CANDIDATE_RECORD = "tools/deps/render-toolchain-candidate.json"
+CANDIDATE_SKIA_COMMIT = "140960a2cd66c39054175e602f777a818bc24432"
+CANDIDATE_DAWN_COMMIT = "34b40be8613254ef6e726db2c1f856707f9fbfb5"
 CANDIDATE_ARCHIVES = {
     "darwin-arm64": "mac-universal",
     "linux-x64": "linux-x64",
+    "linux-arm64": "linux-arm64",
     "windows-x64": "win-x64",
+    "windows-arm64": "win-arm64",
+    "android-arm64-v8a": "android-arm64-v8a",
+    "android-x86_64": "android-x86_64",
+    "ios-device-arm64": "ios-device-arm64",
+    "ios-simulator-arm64": "ios-simulator-arm64-x86_64",
+}
+CANDIDATE_ASSET_SHA256 = {
+    "mac-arm64": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
+    "linux-x64": "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd",
+    "linux-arm64": "28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c",
+    "win-x64": "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883",
+    "win-arm64": "e0c9cd3f7cd96adebee32e4ea02e89a5028be66e62d96a4fce0c79c2e68a8d87",
+    "android-arm64-v8a": "3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65",
+    "android-x86_64": "a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162",
+    "ios-device-arm64": "bd775440cc435c490d7447bf5168a773e11680f62d125e6ce6df550c242ef123",
+    "ios-simulator-arm64-x86_64": "9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6",
+}
+CANDIDATE_EXPORT_KEYS = {
+    "darwin-arm64": "macos-arm64",
+    **{platform: platform for platform in CANDIDATE_ARCHIVES if platform != "darwin-arm64"},
 }
 
 
@@ -274,6 +297,8 @@ def _unique_candidate_fields(pairs: list[tuple[str, object]]) -> dict:
 def candidate_renderer(matrix_platform: str, source_root: Path = Path(".")) -> dict:
     """Resolve one platform in the checked-in M161 candidate record."""
     key = MATRIX_TO_MANIFEST.get(matrix_platform)
+    if matrix_platform == "ios-simulator-arm64":
+        key = "ios-simulator-arm64-x86_64"
     archive = CANDIDATE_ARCHIVES.get(matrix_platform)
     if archive is None:
         raise ValueError(f"M161 candidate closures do not support {matrix_platform!r}")
@@ -289,9 +314,11 @@ def candidate_renderer(matrix_platform: str, source_root: Path = Path(".")) -> d
         for field in ("skia_commit", "built_dawn"):
             if not re.fullmatch(r"[0-9a-f]{40}", skia[field]):
                 raise ValueError(f"invalid {field}")
+        if skia["skia_commit"] != CANDIDATE_SKIA_COMMIT or skia["built_dawn"] != CANDIDATE_DAWN_COMMIT:
+            raise ValueError("candidate source revisions do not match M161")
         name = f"skia-build-{archive}-gpu-release.zip"
         url = f"https://github.com/danielraffel/skia-builder/releases/download/{CANDIDATE_RELEASE}/{name}"
-        if asset["url"] != url or not re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]):
+        if asset["url"] != url or asset["sha256"] != CANDIDATE_ASSET_SHA256[key]:
             raise ValueError(f"invalid M161 archive pin for {key}")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f"{CANDIDATE_RECORD}: {error}") from error
@@ -304,7 +331,7 @@ def manifest_asset(matrix_platform: str, source_root: Path = Path("."),
     """Return the manifest key and exact release asset for one matrix platform."""
     if candidate_m161:
         renderer = candidate_renderer(matrix_platform, source_root)
-        return MATRIX_TO_MANIFEST[matrix_platform], renderer["asset"]
+        return ("ios-simulator-arm64-x86_64" if matrix_platform == "ios-simulator-arm64" else MATRIX_TO_MANIFEST[matrix_platform]), renderer["asset"]
     manifest_key = MATRIX_TO_MANIFEST[matrix_platform]
     manifest_path = source_root / "tools/deps/manifest.json"
     if not manifest_path.is_file():

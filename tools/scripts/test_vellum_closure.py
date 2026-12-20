@@ -2351,11 +2351,18 @@ class SkiaLinkInputTests(unittest.TestCase):
             for platform, system, processor in (
                 ("darwin-arm64", "Darwin", "arm64"),
                 ("linux-x64", "Linux", "x86_64"),
+                ("linux-arm64", "Linux", "aarch64"),
                 ("windows-x64", "Windows", "AMD64"),
+                ("windows-arm64", "Windows", "arm64"),
+                ("android-arm64-v8a", "Android", "aarch64"),
+                ("android-x86_64", "Android", "x86_64"),
+                ("ios-device-arm64", "iOS", "arm64"),
+                ("ios-simulator-arm64", "iOS", "arm64"),
             ):
                 with self.subTest(platform=platform):
+                    generator = "arm64" if platform == "windows-arm64" else "x64"
                     (build / "CMakeCache.txt").write_text(
-                        "CMAKE_OSX_ARCHITECTURES:STRING=arm64\nCMAKE_GENERATOR_PLATFORM:INTERNAL=x64\n",
+                        f"CMAKE_OSX_ARCHITECTURES:STRING=arm64\nCMAKE_GENERATOR_PLATFORM:INTERNAL={generator}\n",
                         encoding="utf-8")
                     good = gpu_configure(system=system, processor=processor)
                     self.assertEqual(candidate_configure_violations(platform, {"configure": good}, build), [])
