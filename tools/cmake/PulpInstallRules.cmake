@@ -338,9 +338,12 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS)
 endif()
 
+# Installed-consumer tests need the archives before running cmake --install.
+add_custom_target(pulp-sdk-install-dependencies)
 foreach(_sdk_target IN LISTS PULP_SDK_TARGETS)
     string(REPLACE "pulp-" "" _sdk_export_name "${_sdk_target}")
     set_target_properties(${_sdk_target} PROPERTIES EXPORT_NAME "${_sdk_export_name}")
+    add_dependencies(pulp-sdk-install-dependencies ${_sdk_target})
 endforeach()
 
 install(TARGETS ${PULP_SDK_TARGETS}
@@ -488,15 +491,6 @@ if(TARGET SDL3_Headers)
     install(TARGETS SDL3_Headers EXPORT PulpTargets)
 endif()
 
-# `cmake --install` does not build its inputs. Keep the focused pre-push
-# selector able to materialize the complete SDK install closure before running
-# installed-consumer tests, including the third-party archives exported above.
-add_custom_target(pulp-sdk-install-dependencies)
-foreach(_pulp_sdk_dependency IN LISTS PULP_SDK_TARGETS)
-    if(TARGET ${_pulp_sdk_dependency})
-        add_dependencies(pulp-sdk-install-dependencies ${_pulp_sdk_dependency})
-    endif()
-endforeach()
 foreach(_pulp_sdk_dependency IN ITEMS
         vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
         pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
