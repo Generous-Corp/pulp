@@ -229,7 +229,11 @@ elseif(SCENARIO STREQUAL "aax")
         return()
     endif()
     set(_call
-        "set(PULP_HAS_AAX TRUE)\n"
+        "set(PULP_ENABLE_AAX TRUE)\n"
+        "unset(PULP_HAS_AAX)\n"
+        "function(pulp_configure_aax_sdk)\n"
+        "    set(PULP_HAS_AAX TRUE PARENT_SCOPE)\n"
+        "endfunction()\n"
         "function(pulp_ensure_aax_sdk_targets)\nendfunction()\n"
         "file(WRITE \"\${CMAKE_BINARY_DIR}/aax_stub.cpp\" \"int pulp_aax_stub() { return 0; }\\n\")\n"
         "add_library(pulp-aax-library INTERFACE)\n"

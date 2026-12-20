@@ -13,6 +13,13 @@ requires:
 Use this when working on Pulp's optional AAX support or when guiding users who
 want to build and validate AAX plugins locally.
 
+For a first-time setup, start with [AAX Setup](../../../docs/guides/aax.md#first-build)
+and run `pulp doctor` before downloading anything. Reuse a detected external
+SDK or point `PULP_AAX_SDK_DIR` at its versioned root. The public guide links
+the authorized Avid toolkit and PACE/iLok steps. Build the requested AAX target,
+validate the exact bundle, and report Apple/PACE signing and Pro Tools testing
+separately. A standard Pulp project needs no product-specific SDK bootstrap.
+
 ## Scope
 
 - Supported hosts: macOS and Windows

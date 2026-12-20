@@ -742,7 +742,13 @@ function(pulp_add_plugin target)
             message(FATAL_ERROR
                 "pulp_add_plugin(${target}): AAX is only supported on macOS and Windows. "
                 "Remove AAX from FORMATS when configuring on Linux or Ubuntu.")
-        elseif(PULP_HAS_AAX)
+        endif()
+        # add_subdirectory(Pulp) detects the SDK in its own directory scope.
+        # A consumer invoking this function from a sibling must resolve it too.
+        if(PULP_ENABLE_AAX AND NOT PULP_HAS_AAX)
+            pulp_configure_aax_sdk()
+        endif()
+        if(PULP_HAS_AAX)
             if(NOT PLUGIN_MANUFACTURER_CODE OR NOT PLUGIN_AAX_PRODUCT_CODE OR NOT PLUGIN_AAX_NATIVE_CODE)
                 message(FATAL_ERROR
                     "pulp_add_plugin(${target}): AAX format requires "
