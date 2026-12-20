@@ -657,6 +657,7 @@ if(TARGET pulp-rt-allocation-probe)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_rt_allocation_probe_sdk_consumer.cmake)
         set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
             LABELS "cmake;sdk"
+            PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
             COST 60
             TIMEOUT 600)
     endif()
@@ -818,6 +819,8 @@ if(PULP_ENABLE_INSPECTOR)
             # this test is also that install's end-to-end coverage.
             set_tests_properties(cmake-control-sdk-consumer PROPERTIES
                 LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
+                PULP_SELECT_WITH_TARGETS
+                    "pulp-sdk-install-dependencies;pulp-control-broker;pulp-control-standalone-host"
                 COST 60
                 TIMEOUT 300)
         endif()

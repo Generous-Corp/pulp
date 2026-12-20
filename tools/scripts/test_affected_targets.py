@@ -446,6 +446,17 @@ class DeclaredTargets(unittest.TestCase):
         entry = at.CTestEntry("t", [], {"PULP_SELECT_WITH_TARGETS": "a;b"})
         self.assertEqual(at.declared_targets(entry), {"a", "b"})
 
+    def test_sdk_staging_declares_its_install_closure(self) -> None:
+        staging = at.CTestEntry(
+            "cmake-rt-allocation-probe-sdk-consumer", [],
+            {"PULP_SELECT_WITH_TARGETS": "pulp-sdk-install-dependencies"},
+        )
+        self.assertEqual(at.declared_targets(staging), {"pulp-sdk-install-dependencies"})
+
+    def test_sdk_staging_without_a_declaration_has_no_install_target(self) -> None:
+        staging = at.CTestEntry("cmake-rt-allocation-probe-sdk-consumer", [], {})
+        self.assertEqual(at.declared_targets(staging), set())
+
 
 class DependencyDatabase(unittest.TestCase):
     def test_ninja_deps_resolve_relative_to_build_dir(self) -> None:

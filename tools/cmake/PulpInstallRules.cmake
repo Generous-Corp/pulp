@@ -488,6 +488,28 @@ if(TARGET SDL3_Headers)
     install(TARGETS SDL3_Headers EXPORT PulpTargets)
 endif()
 
+# `cmake --install` does not build its inputs. Keep the focused pre-push
+# selector able to materialize the complete SDK install closure before running
+# installed-consumer tests, including the third-party archives exported above.
+set(_pulp_sdk_install_dependencies ${PULP_SDK_TARGETS})
+foreach(_pulp_sdk_dependency IN ITEMS
+        vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
+        pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
+        SDL3-static SDL3_Headers)
+    if(TARGET ${_pulp_sdk_dependency})
+        list(APPEND _pulp_sdk_install_dependencies ${_pulp_sdk_dependency})
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES _pulp_sdk_install_dependencies)
+add_custom_target(pulp-sdk-install-dependencies)
+foreach(_pulp_sdk_install_dependency IN LISTS _pulp_sdk_install_dependencies)
+    get_target_property(_pulp_sdk_install_imported
+        ${_pulp_sdk_install_dependency} IMPORTED)
+    if(NOT _pulp_sdk_install_imported)
+        add_dependencies(pulp-sdk-install-dependencies ${_pulp_sdk_install_dependency})
+    endif()
+endforeach()
+
 # Public headers for each SDK subsystem. Keep platform-conditional surfaces
 # aligned with the targets exported above: iOS deliberately has no pulp-host,
 # so it must not receive orphaned desktop-host headers either.
