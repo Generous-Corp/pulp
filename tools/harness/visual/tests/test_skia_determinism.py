@@ -18,6 +18,42 @@ if str(REPO_ROOT) not in sys.path:
 from tools.harness.visual import pins  # noqa: E402
 
 
+# Temporary mixed-version contract for pulp#13940 while vellum#1378 moves
+# gpu-runtime to m161. Only the Vellum mirror is m161; shipped macOS archives
+# remain m158 until the follow-up can move both contracts together.
+RENDERER_VERSION_TRANSITION = {
+    "name": "pulp#13940-vellum#1378",
+    "scope": "vellum_mirror_renderer",
+    "shipped_milestone": "chrome/m158-attested.2",
+    "mirror_milestone": "chrome/m161-attested.3",
+}
+
+SHIPPED_DARWIN_ASSETS = {
+    "darwin-arm64": {
+        "manifest_key": "mac-arm64",
+        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
+        "archive": "skia-build-mac-universal-gpu-release.zip",
+    },
+    "darwin-universal": {
+        "manifest_key": "mac-universal",
+        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
+        "archive": "skia-build-mac-universal-gpu-release.zip",
+    },
+    "darwin-x64": {
+        "manifest_key": "mac-x86_64",
+        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
+        "archive": "skia-build-mac-universal-gpu-release.zip",
+    },
+}
+
+MIRROR_RENDERER = {
+    "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
+    "libdawn_combined_sha256": "dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060",
+    "skia_builder_ref": "df27b46b562fa60f758735ab9296f15c0045e056",
+    "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+}
+
+
 def _manifest_entry(name: str) -> dict:
     manifest = json.loads((REPO_ROOT / "tools/deps/manifest.json").read_text())
     for dep in manifest["dependencies"]:
@@ -50,16 +86,42 @@ def test_visual_dependency_pins_match_manifest() -> None:
         assert determinism["release_assets"][platform]["sha256"] == expected_sha
 
 
-def test_vellum_mirror_renderer_matches_m161_lock() -> None:
-    skia = _manifest_entry("Skia")
+def _assert_renderer_archive_selection_matches_transition(skia: dict) -> None:
+    assert RENDERER_VERSION_TRANSITION["scope"] == "vellum_mirror_renderer"
+    assets = skia["determinism"]["release_assets"]
+    for _platform, expected in SHIPPED_DARWIN_ASSETS.items():
+        asset = assets[expected["manifest_key"]]
+        assert asset["url"] == (
+            f"{pins.SKIA_BUILDER_FORK}/releases/download/"
+            f"{RENDERER_VERSION_TRANSITION['shipped_milestone']}/{expected['archive']}"
+        )
+        assert asset["sha256"] == expected["sha256"]
+
     mirror = skia["vellum_mirror_renderer"]
     assert mirror["url"].endswith(
-        "/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip"
+        f"/{RENDERER_VERSION_TRANSITION['mirror_milestone']}/"
+        "skia-build-mac-universal-gpu-release.zip"
     )
-    assert mirror["sha256"] == "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
-    assert mirror["libdawn_combined_sha256"] == "dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060"
-    assert mirror["skia_builder_ref"] == "df27b46b562fa60f758735ab9296f15c0045e056"
-    assert mirror["built_dawn"] == "34b40be8613254ef6e726db2c1f856707f9fbfb5"
+    for field, expected in MIRROR_RENDERER.items():
+        assert mirror[field] == expected
+
+
+def test_renderer_archive_selection_matches_vellum_mirror() -> None:
+    _assert_renderer_archive_selection_matches_transition(_manifest_entry("Skia"))
+
+
+def test_renderer_transition_rejects_shipped_digest_drift() -> None:
+    skia = json.loads(json.dumps(_manifest_entry("Skia")))
+    skia["determinism"]["release_assets"]["mac-arm64"]["sha256"] = "0" * 64
+    with pytest.raises(AssertionError):
+        _assert_renderer_archive_selection_matches_transition(skia)
+
+
+def test_renderer_transition_rejects_mirror_digest_drift() -> None:
+    skia = json.loads(json.dumps(_manifest_entry("Skia")))
+    skia["vellum_mirror_renderer"]["sha256"] = "0" * 64
+    with pytest.raises(AssertionError):
+        _assert_renderer_archive_selection_matches_transition(skia)
 
 
 @pytest.mark.parametrize(
