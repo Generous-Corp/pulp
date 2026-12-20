@@ -722,7 +722,7 @@ def test_rack_crash_evidence_belongs_to_the_spawned_process() -> int:
                 "exception": {"signal": "SIGABRT"}, "faultingThread": 0,
                 "threads": [{"frames": [{"symbol": frame}]}],
             }
-            (reports / f"Rack-{name}.ips").write_text("{}\n" + json.dumps(body))
+            (reports / f"Rack-{name}.ips").write_text("{}\n" + json.dumps(body), encoding="utf-8")
 
         report("owned", 101, os.getpid(), "rtmidiInit")
         report("sibling", 103, os.getpid(), "audioThread")
