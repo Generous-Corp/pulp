@@ -26,7 +26,12 @@
     {
       "path": "test/test_playback_host_callback_continuity.cpp",
       "needles": [
-        "host callback continuity exposes an affine sample clock"
+        "rounded host callbacks keep a frame-exact sample clock",
+        "a confirmed host gap skips a block and reanchors",
+        "token refusal preserves retries with proven continuity",
+        "a stopped capture tail detects skipped host callbacks",
+        "fractional loop cuts clip events without stretching the sample clock",
+        "a refused host projection preserves the last accepted block"
       ]
     },
     {

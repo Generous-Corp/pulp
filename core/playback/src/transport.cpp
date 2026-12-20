@@ -1,6 +1,7 @@
 #include <pulp/playback/transport.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
+#include "host_sample_clock.hpp"
 #include "wide_unsigned.hpp"
 
 #include <algorithm>
@@ -290,20 +291,7 @@ host_mapped_document_sample_at_output_offset(const TransportRange& range,
     if (range.frame_count == 0)
         return static_cast<long double>(
             tempo_map.ticks_to_samples(range.timeline_tick_start).value);
-    const auto clamped = std::min(output_offset, range.frame_count);
-    const auto fraction =
-        static_cast<long double>(clamped) / static_cast<long double>(range.frame_count);
-    const auto tick_start = range.has_precise_host_ticks
-                                ? static_cast<long double>(range.host_tick_start)
-                                : static_cast<long double>(range.timeline_tick_start.value);
-    const auto tick_end = range.has_precise_host_ticks
-                              ? static_cast<long double>(range.host_tick_end)
-                              : static_cast<long double>(range.timeline_tick_end.value);
-    const auto fractional_tick =
-        range.host_ticks_per_frame > 0.0
-            ? static_cast<long double>(range.host_sample_tick_start) +
-                  clamped * static_cast<long double>(range.host_ticks_per_frame)
-            : tick_start + (tick_end - tick_start) * fraction;
+    const auto fractional_tick = detail::host_sample_tick(range, output_offset);
     if (fractional_tick <= static_cast<long double>(std::numeric_limits<std::int64_t>::min()))
         return static_cast<long double>(
             tempo_map.ticks_to_samples({std::numeric_limits<std::int64_t>::min()}).value);
