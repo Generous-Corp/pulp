@@ -403,8 +403,13 @@ jobs:
         run: |
           set -euo pipefail
           for entry in super-convolver-ui wasm-build/browser-test gpu-audio; do
-            emcmake cmake -S "examples/web-demos/$entry" -B "build-ui-off/$entry" \
-              -DCMAKE_BUILD_TYPE=Release -DPULP_WEB_UI=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON
+            ui_flag=OFF
+            # The shipped default must stay UI-off. Leave the first configure
+            # unforced so this proof catches an accidental default flip.
+            if [ "$entry" = super-convolver-ui ]; then ui_flag=DEFAULT; fi
+            args=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON)
+            if [ "$ui_flag" = OFF ]; then args+=(-DPULP_WEB_UI=OFF); fi
+            emcmake cmake -S "examples/web-demos/$entry" -B "build-ui-off/$entry" "${args[@]}"
           done
           node examples/web-demos/super-convolver-ui/browser-test/validate.mjs --check-headless \
             examples/web-demos/wasm-build/build examples/web-demos/wclap-build/build \
@@ -441,7 +446,7 @@ jobs:
         if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
-          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
+          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DSKIA_DIR="$SKIA_DIR" \
             -DPULP_WEBUI_GANESH_TEST=ON \
@@ -491,7 +496,7 @@ jobs:
         if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
-          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp \
+          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release
           tools/ci/governed-build.sh cmake --build build-gpu-dsp
 
@@ -599,7 +604,7 @@ jobs:
           # gpu-audio-macos runs on the shared self-hosted Studios (see runs-on),
           # so build with a governed lease share, not every core.
           tools/ci/governed-build.sh cmake --build build-wclap --target SuperConvolverGpu-wclap SuperConvolver-wclap
-          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp \
+          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release
           tools/ci/governed-build.sh cmake --build build-gpu-dsp
 
@@ -710,7 +715,7 @@ jobs:
           set -euo pipefail
           # The page's status strip is a Label in Pulp's own view tree, so the GPU page
           # cannot be assembled without the UI module — there is nothing to report into.
-          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
+          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release -DSKIA_DIR="$SKIA_WASM_ROOT" \
             -DPULP_WEBUI_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           tools/ci/governed-build.sh cmake --build build-webui
