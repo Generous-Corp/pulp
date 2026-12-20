@@ -7,6 +7,10 @@
 #include <pulp/render/gpu_startup_report.hpp>
 #include <pulp/runtime/trace.hpp>
 
+#if defined(PULP_TEST_SKIA_IN_PROVIDER)
+#include <gpu_runtime/gpu_host_hooks.hpp>
+#endif
+
 #include "support/stderr_capture.hpp"
 #include "support/portable_env.hpp"
 
@@ -36,10 +40,15 @@ using pulp::test::StderrCapture;
 namespace {
 
 void set_opt_in(const char* value) {
+#if defined(PULP_TEST_SKIA_IN_PROVIDER)
+    constexpr auto variable = "VELLUM_GPU_LOG_BRIDGE";
+#else
+    constexpr auto variable = "PULP_GPU_LOG_BRIDGE";
+#endif
     if (value == nullptr) {
-        pulp::test::unset_env_var("PULP_GPU_LOG_BRIDGE");
+        pulp::test::unset_env_var(variable);
     } else {
-        pulp::test::set_env_var("PULP_GPU_LOG_BRIDGE", value);
+        pulp::test::set_env_var(variable, value);
     }
 }
 
@@ -147,12 +156,16 @@ TEST_CASE("the Skia log-bridge opt-in follows the environment", "[gpu][diagnosti
     set_opt_in("off");
     REQUIRE_FALSE(skia_log_bridge_enabled());
 
-    // An unparseable value is not an opt-in signal; the build default stands.
+#if defined(PULP_TEST_SKIA_IN_PROVIDER)
+    const bool default_enabled = gpu_runtime::trace_sink_installed();
+#else
+    constexpr bool default_enabled = pulp::runtime::kTracingEnabled;
+#endif
     set_opt_in("maybe");
-    REQUIRE(skia_log_bridge_enabled() == pulp::runtime::kTracingEnabled);
+    REQUIRE(skia_log_bridge_enabled() == default_enabled);
 
     set_opt_in(nullptr);
-    REQUIRE(skia_log_bridge_enabled() == pulp::runtime::kTracingEnabled);
+    REQUIRE(skia_log_bridge_enabled() == default_enabled);
 }
 
 TEST_CASE("an absent opt-in declines without installing", "[gpu][diagnostics]") {

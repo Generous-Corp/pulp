@@ -9,6 +9,33 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13010"></a>
+## [1.301.2]
+
+## [1.301.0] - 2026-12-19
+
+- release/version bump ([#13921](https://github.com/Generous-Corp/pulp/pull/13921))
+- lane/pulp auv3 adapter findings b ([#13915](https://github.com/Generous-Corp/pulp/pull/13915))
+- lane/pulp win arm64 closure ([#13919](https://github.com/Generous-Corp/pulp/pull/13919))
+- lane/pulp convolver verbatim taps ([#13913](https://github.com/Generous-Corp/pulp/pull/13913))
+- fix/rack intent constraint ([#13916](https://github.com/Generous-Corp/pulp/pull/13916))
+- lane/pulp cov sdk consumer debug ([#13904](https://github.com/Generous-Corp/pulp/pull/13904))
+
+<a id="v13004"></a>
+## [1.300.4] - 2026-12-19
+
+- release/version bump ([#13911](https://github.com/Generous-Corp/pulp/pull/13911))
+- lane/pulp web ui contract ([#13908](https://github.com/Generous-Corp/pulp/pull/13908))
+- lane/pulp skia skill feature scan ([#13907](https://github.com/Generous-Corp/pulp/pull/13907))
+- fix/refinement source preservation ([#13906](https://github.com/Generous-Corp/pulp/pull/13906))
+- lead/pulp react lock npm10 ([#13903](https://github.com/Generous-Corp/pulp/pull/13903))
+- lane/pulp shared deletion inventory ([#13905](https://github.com/Generous-Corp/pulp/pull/13905))
+- lane/pulp sdk consumer red ([#13902](https://github.com/Generous-Corp/pulp/pull/13902))
+- lane/pulp react lockfile sync ([#13901](https://github.com/Generous-Corp/pulp/pull/13901))
+- lane/pulp ledger test git maint ([#13900](https://github.com/Generous-Corp/pulp/pull/13900))
+- lane/pulp m161 webui simd ([#13898](https://github.com/Generous-Corp/pulp/pull/13898))
+- lane/pulp ganesh abandon ([#13896](https://github.com/Generous-Corp/pulp/pull/13896))
+
 <a id="v13003"></a>
 ## [1.300.3] - 2026-12-18
 
@@ -14931,6 +14958,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.301.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.0
+[1.300.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.4
 [1.300.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.3
 [1.300.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.2
 [1.300.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.1

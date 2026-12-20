@@ -857,6 +857,13 @@ def run_against(root: Path, build_dir: Path, args: argparse.Namespace) -> int:
                   "--build-dir <gate-build> --check` after regeneration.",
                   file=sys.stderr)
             return 2
+        if args.check:
+            gate_build = gate_profile_build(root, args.build_dir)
+            if gate_build is not None:
+                print(f"changed-surface script families: rerunning against gate-profile build "
+                      f"{gate_build} (requested build {args.build_dir} is not gate-profile)")
+                args.build_dir = gate_build
+                return run_against(root, gate_build, args)
         print(f"changed-surface script families: SKIP: {args.build_dir} is not a gate-profile "
               f"build ({reasons}); the families file holds the gate's and is checked on one")
         return SKIP_EXIT
@@ -994,6 +1001,57 @@ def outside_gate_profile(build_dir: Path, tests: dict | None = None) -> list[str
     if platform:
         reasons.append(platform)
     return reasons
+
+
+def gate_profile_build(root: Path, current: Path) -> Path | None:
+    """Find a configured sibling build that can authoritatively run the gate check."""
+    def configure_stamp(build: Path) -> float:
+        cache_stamp = (build / "CMakeCache.txt").stat().st_mtime
+        reply_stamp = inventory.codemodel_reply_mtime(build)
+        return max(cache_stamp, reply_stamp or 0)
+
+    candidates: list[Path] = []
+    current = current.resolve()
+    cmake_inputs: list[Path] | None = []
+    cmake_inputs_error: str | None = None
+    try:
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True,
+                                 capture_output=True).stdout.decode("utf-8", "replace").split("\0")
+        cmake_inputs = [root / rel for rel in tracked
+                        if rel == "CMakeLists.txt" or rel.endswith("/CMakeLists.txt")
+                        or rel.endswith(".cmake")]
+    except (OSError, subprocess.CalledProcessError) as error:
+        cmake_inputs = None
+        cmake_inputs_error = str(error)
+    for candidate in sorted(root.glob("build*")):
+        if not candidate.is_dir() or candidate.resolve() == current:
+            continue
+        if not (candidate / "CTestTestfile.cmake").is_file():
+            continue
+        if not inventory.codemodel_reply_available(candidate):
+            continue
+        if outside_gate_profile(candidate):
+            continue
+        cache = candidate / "CMakeCache.txt"
+        if not cache.is_file():
+            print(f"changed-surface script families: rejecting gate-profile candidate "
+                  f"{candidate}: missing CMakeCache.txt")
+            continue
+        if cmake_inputs is None:
+            print(f"changed-surface script families: rejecting gate-profile candidate "
+                  f"{candidate}: cannot enumerate tracked CMake inputs ({cmake_inputs_error})")
+            continue
+        stamp = configure_stamp(candidate)
+        stale_input = next((path for path in cmake_inputs
+                            if path.is_file() and path.stat().st_mtime > stamp), None)
+        if stale_input is not None:
+            print(f"changed-surface script families: rejecting gate-profile candidate "
+                  f"{candidate}: configure stamp predates tracked CMake input {stale_input}")
+            continue
+        candidates.append(candidate.resolve())
+    if not candidates:
+        return None
+    return max(candidates, key=configure_stamp)
 
 
 def describe_drift(current: str, regenerated: str) -> list[str]:
