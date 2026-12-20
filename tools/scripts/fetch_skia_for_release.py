@@ -297,6 +297,7 @@ CANDIDATE_ASSET_SHA256 = {
 CANDIDATE_EXPORT_KEYS = {
     "darwin-arm64": "macos-arm64",
     **{platform: platform for platform in CANDIDATE_SKIA_SELECTORS if platform != "darwin-arm64"},
+    "ios-simulator-arm64-x86_64": "ios-simulator-arm64",
 }
 
 
@@ -956,6 +957,9 @@ def _main(argv: list[str], *, candidate_m161: bool = False) -> int:
     if candidate_m161 and matrix_platform not in CANDIDATE_ARCHIVES:
         print(f"ERROR: M161 candidate closures do not support {matrix_platform!r}", file=sys.stderr)
         return 2
+
+    if candidate_m161:
+        matrix_platform = CANDIDATE_SKIA_SELECTORS.get(matrix_platform, matrix_platform)
 
     if validate_only and cache_root is not None:
         print("ERROR: --validate-only requires an explicit --dest", file=sys.stderr)

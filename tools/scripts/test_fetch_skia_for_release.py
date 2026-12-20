@@ -199,6 +199,47 @@ class ExpectedLibraryPath(unittest.TestCase):
             fetch_skia.manifest_asset("ios-simulator-arm64-x86_64", SCRIPT.parents[2], candidate_m161=True)[0],
         )
 
+    def test_candidate_simulator_alias_reaches_cache_and_staged_paths(self):
+        canonical = "ios-simulator-arm64-x86_64"
+        record = json.loads((SCRIPT.parents[2] / fetch_skia.CANDIDATE_RECORD).read_text())
+        with _in_tempdir() as td:
+            archive = td / "simulator.zip"
+            digest = _make_zip(archive, {
+                "build/ios-gpu/lib/Release/simulator-arm64/libskia.a": b"simulator",
+                "build/include/include/core/SkTypes.h": b"header",
+            })
+            record["skia"]["release_assets"][canonical]["sha256"] = digest
+            record_path = td / fetch_skia.CANDIDATE_RECORD
+            record_path.parent.mkdir(parents=True)
+            record_path.write_text(json.dumps(record))
+
+            def download(url, path, expected):
+                self.assertEqual(url, record["skia"]["release_assets"][canonical]["url"])
+                self.assertEqual(expected, digest)
+                path.write_bytes(archive.read_bytes())
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+
+            with mock.patch.dict(fetch_skia.CANDIDATE_ASSET_SHA256, {canonical: digest}), \
+                 mock.patch.object(fetch_skia, "obtain_release_asset", side_effect=download) as obtain:
+                dest = fetch_skia.keyed_cache_dest(str(td / "cache"), canonical, digest)
+                for selector in ("ios-simulator-arm64", canonical):
+                    with self.subTest(selector=selector):
+                        argv = ["fetch", selector, "--cache-root", str(td / "cache"), "--candidate-m161"]
+                        output = io.StringIO()
+                        with contextlib.redirect_stdout(output):
+                            self.assertEqual(fetch_skia.main(argv + ["--print-cache-dest"]), 0)
+                        self.assertEqual(output.getvalue().strip(), str(dest))
+                        self.assertEqual(fetch_skia.main(argv), 0)
+                        self.assertTrue(fetch_skia.cache_generation_valid(dest, canonical, digest))
+                        self.assertEqual(fetch_skia.expected_library_path(canonical, str(dest)).read_bytes(), b"simulator")
+                        stage = td / selector
+                        staged = ["fetch", selector, "--dest", str(stage)]
+                        self.assertEqual(fetch_skia.main(staged + ["--cache-lock-timeout", "1"], candidate_m161=True), 0)
+                        self.assertTrue(fetch_skia.cache_generation_valid(stage, canonical, digest))
+                        self.assertEqual(fetch_skia.main(staged + ["--validate-only"], candidate_m161=True), 0)
+                # One shared cache generation and one separate staged fetch per spelling.
+                self.assertEqual(obtain.call_count, 3)
+
     def test_darwin_arm64(self):
         p = fetch_skia.expected_library_path("darwin-arm64")
         self.assertEqual(

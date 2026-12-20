@@ -3787,6 +3787,20 @@ class ExportMetadataTests(unittest.TestCase):
             self.assertEqual(document["candidate_toolchain"]["renderer_asset_sha256"],
                              CANDIDATE_ASSET_SHA256["mac-arm64"])
 
+    def test_candidate_export_meta_accepts_both_simulator_selectors(self):
+        with tempfile.TemporaryDirectory() as td:
+            head = "a" * 40
+            record = (REPO_ROOT / "tools/deps/render-toolchain-candidate.json").read_bytes()
+            for selector in ("ios-simulator-arm64", "ios-simulator-arm64-x86_64"):
+                output = Path(td) / "export.json"
+                args = Namespace(platform=selector, renderer_asset="skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
+                                 image_name="macos-26", output=str(output), candidate_m161=True)
+                with self.subTest(selector=selector), unittest.mock.patch.dict(os.environ, {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0"}), \
+                     unittest.mock.patch.object(vellum_closure.subprocess, "check_output", side_effect=[head, record]), \
+                     unittest.mock.patch.object(vellum_closure.subprocess, "run", return_value=Namespace(returncode=0)):
+                    self.assertEqual(vellum_closure.cmd_export_meta(args), 0)
+                self.assertEqual(json.loads(output.read_text())["platform"], "ios-simulator-arm64")
+
     def test_a_hosted_image_is_recorded_with_its_os_and_version(self):
         document = self.meta()
         self.assertEqual(document["runner_image"], {"name": "ubuntu-26.04", "version": "20261111.196.1"})
