@@ -23,11 +23,15 @@ and controlling parameters — but is not yet hosted in a browser.
 
 ## Building without the browser editor
 
-The standalone web CMake projects default to `PULP_WEB_UI=ON`. Configure
-with `-DPULP_WEB_UI=OFF` to skip the C++ browser editor and raster benchmark.
-This also skips the optional WebGPU audio worker because it uses
-`core/render`. WAM and WebCLAP still build their DSP modules and worklets,
-and the web-player shell can render its generated parameter grid.
+The standalone web CMake projects default to `PULP_WEB_UI=OFF`. This keeps Pulp's
+web target headless while Vellum's web host is being built. WAM and WebCLAP still
+build their DSP modules and worklets, and the web-player shell renders its
+generated parameter grid.
+
+The Pulp browser editor and the optional WebGPU audio worker remain available
+for the existing contract by configuring with `-DPULP_WEB_UI=ON`. That opt-in
+keeps the editor module and raster benchmark available until Vellum's host
+replaces them.
 
 The [browser editor contract](../../examples/web-demos/super-convolver-ui/editor-contract.md)
 describes the parameter bridge and editor module exports.

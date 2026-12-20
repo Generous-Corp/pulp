@@ -32,7 +32,7 @@
 // so crossOriginIsolated holds under /example-plugins/** and /classic-effects/**
 // (WebCLAP imports a shared WebAssembly.Memory → needs cross-origin isolation).
 //
-// Usage:  node assemble-gallery.mjs [--build <dir>] [--out <dir>]
+// Usage:  node assemble-gallery.mjs [--build <dir>] [--out <dir>] [--ui-off]
 // Defaults: --build ../build   --out ./public
 import { mkdir, copyFile, readFile, writeFile, cp } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -364,6 +364,7 @@ const WAM_BUILD = resolve(HERE, arg("--wam-build", "../../wasm-build/build"));
 // falls back on when it rejects (a UI module that only fails asynchronously and
 // reports nothing would leave an empty panel).
 const UI_BUILD = resolve(HERE, arg("--ui-build", "../../super-convolver-ui/build-webui"));
+const UI_OFF = process.argv.includes("--ui-off");
 const UI_SRC = resolve(REPO, "examples/web-demos/super-convolver-ui");
 const UI_MODULE = "PulpSuperConvolverUi";
 
@@ -1175,6 +1176,7 @@ async function copyUiFile(f, srcDir, destDir) {
 }
 
 async function emitSuperConvolverGpu() {
+  if (UI_OFF) return 0;
   if (!GPU_IR_HANDOFF_WIRED) {
     console.warn("assemble-gallery: NOT emitting super-convolver-gpu — the IR handoff " +
                  "is unwired (nothing sets window.__scGpuIr), so the page's GPU engine " +
@@ -1232,8 +1234,8 @@ async function emitSuperConvolver() {
   // icudtl.dat, which SkUnicode needs for text shaping — a page without it draws
   // no text). All three, or the pages fall back to the generated grid.
   const uiFiles = UI_FILES;
-  const withUi = uiFiles.every((f) => existsSync(join(UI_BUILD, f)));
-  if (!withUi)
+  const withUi = !UI_OFF && uiFiles.every((f) => existsSync(join(UI_BUILD, f)));
+  if (!withUi && !UI_OFF)
     console.warn(`assemble-gallery: super-convolver — no Pulp UI module in ${UI_BUILD} ` +
                  "(--ui-build); the pages will use the generated parameter grid.");
 
