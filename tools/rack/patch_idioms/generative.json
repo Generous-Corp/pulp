@@ -170,11 +170,8 @@
         "krell"
       ],
       "implies": [
-        "plays itself",
-        "self playing",
         "each note chooses the next",
-        "random note lengths",
-        "generates its own rhythm"
+        "random note lengths"
       ],
       "is": "A random voltage sampled to set an envelope's time, with the envelope's end-of-cycle retriggering it — so the patch plays itself and each note chooses how long the next one waits.",
       "sounds_right_when": "notes arrive at uneven, unpredictable intervals and never settle into a loop; the gaps vary as much as the notes.",
