@@ -1,4 +1,3 @@
-#include <pulp/playback/metronome.hpp>
 #include <pulp/playback/transport.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
@@ -332,28 +331,6 @@ bool host_mapped_output_offset_for_tick(const TransportRange& range,
     // into the current block. Gates can also address the end boundary.
     output_offset = std::min(range.frame_count - 1, project_host_range_frame(document, range));
     return true;
-}
-
-std::uint32_t click_window_output_offset(const TransportRange& range,
-                                         const timebase::CompiledTempoMap& tempo_map,
-                                         timebase::SamplePosition sample) noexcept {
-    if (!range.host_beat_mapping) {
-        return static_cast<std::uint32_t>(std::min<std::uint64_t>(
-            distance(range.timeline_sample_start, sample), range.frame_count));
-    }
-    if (!range.has_precise_host_ticks)
-        return 0;
-    return project_host_range_frame(tempo_map.fractional_samples_to_ticks(sample.value), range);
-}
-
-std::uint32_t click_tick_output_offset(const TransportRange& range,
-                                       const timebase::CompiledTempoMap& tempo_map,
-                                       timebase::TickPosition tick) noexcept {
-    if (!range.host_beat_mapping)
-        return click_window_output_offset(range, tempo_map, tempo_map.ticks_to_samples(tick));
-    if (!range.has_precise_host_ticks)
-        return 0;
-    return project_host_range_frame(static_cast<long double>(tick.value), range);
 }
 
 struct MasterTransport::BlockProjection {
