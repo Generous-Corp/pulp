@@ -377,6 +377,24 @@ class PrepushAffectedTests(unittest.TestCase):
             )
         self.assertEqual(run.call_args.kwargs.get("encoding"), "utf-8")
 
+    def test_extra_test_defers_an_unbuilt_aggregate_prerequisite(self) -> None:
+        entry = inventory.CTestEntry(
+            "consumer", [],
+            {inventory.SELECT_WITH_TARGETS_PROPERTY: "sdk-install"},
+        )
+        model = inventory.CodeModel(
+            {"sdk-install": inventory.Target("sdk-install", "UTILITY", "", "", [])},
+            str(self.root), str(self.build),
+        )
+        missing = (self.build / "libeverest.a").resolve()
+        with (patch.object(inventory, "load_projection_ctest_entries", return_value=[entry]),
+              patch.object(inventory, "load_codemodel_targets", return_value=model),
+              patch.object(gate.runner, "ninja_target_outputs", return_value={missing})):
+            self.assertEqual(
+                gate.runner.tests_needing_targets(self.build, ["consumer"]),
+                {"consumer": {"sdk-install"}},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
