@@ -1336,7 +1336,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             assets = {key: {"url": prefix + f"skia-build-{archive}-gpu-release.zip", "sha256": sha}
                       for key, archive, sha in (("mac-arm64", "mac-universal", "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"),
                                                 ("linux-x64", "linux-x64", "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd"),
-                                                ("win-x64", "win-x64", "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883"))}
+                                                ("win-x64", "win-x64", "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883"),
+                                                ("ios-simulator-arm64-x86_64", "ios-simulator-arm64-x86_64", "9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6"))}
             record.write_text(json.dumps({"schema": 1, "skia": {
                 "release_tag": "chrome/m161-attested.3", "skia_commit": "140960a2cd66c39054175e602f777a818bc24432", "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
                 "release_assets": assets,
@@ -1359,6 +1360,14 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                                       if line.startswith("artifact=")]
                     self.assertEqual(artifact_lines[-1], f"artifact=vellum-closure-{artifact_key}")
                     self.assertIn(f"renderer_sha256={sha}", output.read_text(encoding="utf-8"))
+            for platform in ("ios-simulator-arm64", "ios-simulator-arm64-x86_64"):
+                with self.subTest(platform=platform):
+                    result = check_inputs(platform)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual(resolved["platform"], "ios-simulator-arm64")
+                    self.assertEqual(resolved["skia_platform"], "ios-simulator-arm64-x86_64")
+                    self.assertEqual(resolved["artifact"], "vellum-closure-ios-simulator-arm64")
             self.assertNotEqual(check_inputs("linux-arm64").returncode, 0)
             self.assertNotEqual(check_inputs("linux-x64", "other-release.zip").returncode, 0)
             record.unlink()
@@ -1414,6 +1423,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
                     self.assertEqual(resolved, {
+                        "platform": platform,
                         "artifact": f"vellum-closure-{platform}",
                         "skia_platform": selector,
                         "renderer_asset": filename,

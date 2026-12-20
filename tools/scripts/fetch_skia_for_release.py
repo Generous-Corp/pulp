@@ -280,6 +280,7 @@ CANDIDATE_SKIA_SELECTORS = {
     "android-x86_64": "android-x86_64",
     "ios-device-arm64": "ios-device-arm64",
     "ios-simulator-arm64": "ios-simulator-arm64-x86_64",
+    "ios-simulator-arm64-x86_64": "ios-simulator-arm64-x86_64",
 }
 # The CLI also accepts the canonical selector emitted by the workflow.
 CANDIDATE_ARCHIVES["ios-simulator-arm64-x86_64"] = CANDIDATE_ARCHIVES["ios-simulator-arm64"]
@@ -299,6 +300,10 @@ CANDIDATE_EXPORT_KEYS = {
     **{platform: platform for platform in CANDIDATE_SKIA_SELECTORS if platform != "darwin-arm64"},
     "ios-simulator-arm64-x86_64": "ios-simulator-arm64",
 }
+CANDIDATE_WORKFLOW_KEYS = {
+    platform: platform for platform in CANDIDATE_SKIA_SELECTORS
+}
+CANDIDATE_WORKFLOW_KEYS["ios-simulator-arm64-x86_64"] = "ios-simulator-arm64"
 
 
 def _unique_candidate_fields(pairs: list[tuple[str, object]]) -> dict:
