@@ -900,6 +900,38 @@ def target_outputs_exist(name: str, targets: dict[str, inventory.Target]) -> boo
     return bool(outputs) and all(Path(path).exists() for path in outputs)
 
 
+def ninja_target_outputs(build: Path, name: str) -> set[Path] | None:
+    """Return the generated Ninja inputs for a declared target when available.
+
+    Aggregate CMake targets can have install prerequisites represented by the
+    Ninja edge rather than by file-API target dependencies. Reading that edge
+    keeps the local check aligned with the build the gate will actually use.
+    """
+    ninja = os.environ.get("NINJA", "ninja")
+    try:
+        result = subprocess.run(
+            [ninja, "-C", str(build), "-t", "query", name],
+            capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    outputs: set[Path] = set()
+    in_inputs = False
+    for line in result.stdout.splitlines():
+        if line.startswith("  input:"):
+            in_inputs = True
+            continue
+        if line.startswith("  ") and not line.startswith("    "):
+            in_inputs = False
+        if in_inputs and line.startswith("    "):
+            value = line.strip()
+            if value and value not in {"phony", "validations:"}:
+                outputs.add((build / value).resolve())
+    return outputs
+
+
 def tests_needing_targets(build: Path, tests: list[str]) -> dict[str, set[str]]:
     entries = [
         inventory.CTestEntry(test["name"], [], {p["name"]: p["value"]
@@ -914,7 +946,14 @@ def tests_needing_targets(build: Path, tests: list[str]) -> dict[str, set[str]]:
         targets = inventory.load_codemodel_targets(build).targets
     except (OSError, ValueError, inventory.InventoryError):
         targets = {}
-    missing = {name for name in declared if not target_outputs_exist(name, targets)}
+    missing = set()
+    for name in declared:
+        ninja_outputs = ninja_target_outputs(build, name)
+        if ninja_outputs is not None:
+            if not ninja_outputs or not all(path.exists() for path in ninja_outputs):
+                missing.add(name)
+        elif not target_outputs_exist(name, targets):
+            missing.add(name)
     blocked: dict[str, set[str]] = {}
     for entry, needed in declarations:
         if needed & missing:

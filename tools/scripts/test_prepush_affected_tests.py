@@ -364,6 +364,19 @@ class PrepushAffectedTests(unittest.TestCase):
         self.assertEqual((result["passed"], result["failed"], result["unbuilt_not_checked"]),
                          (0, 0, 1))
 
+    def test_aggregate_target_uses_generated_ninja_inputs(self) -> None:
+        query = """sdk-install:\n  input: phony\n    libfixture.a\n    missing-everest.a\n  outputs:\n"""
+        with patch.object(
+                gate.subprocess, "run",
+                return_value=subprocess.CompletedProcess(
+                    ["ninja"], 0, query, "")):
+            self.assertEqual(
+                gate.runner.ninja_target_outputs(self.build, "sdk-install"),
+                {(self.build / "libfixture.a").resolve(),
+                 (self.build / "missing-everest.a").resolve()},
+            )
+
+
 
 if __name__ == "__main__":
     unittest.main()
