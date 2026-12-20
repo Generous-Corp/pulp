@@ -30,11 +30,6 @@ on:
   # and a required check that is path-filtered leaves unrelated PRs stuck forever on
   # "Expected — Waiting for status". The job therefore always reports, but its first
   # step classifies the PR diff and skips the expensive proof for unrelated changes.
-  # Relevant core/web changes still catch the real silent-breakage risk this lane exists for:
-  # the wasm UI build hand-lists its sources (PulpWebUi.cmake), so a CORE refactor
-  # (core/view/**, core/canvas/**) that splits a TU breaks the link with nothing under
-  # examples/web-demos/** touched — invisible to a path-filtered lane. Deploy stays
-  # owner-gated + main-only, so a PR run builds + proves and never deploys.
   pull_request:
   # Run this required check on queued merge groups so a merge queue on `main` can
   # land PRs. `merge_group` does not honour a paths filter (like the pull_request
@@ -342,13 +337,6 @@ jobs:
             exit 1
           fi
 
-      # ── The three Emscripten trees the SuperConvolver pages are built from ──────
-      #
-      # Without these the assembler SKIPS /super-convolver/{wam,wclap}/ and
-      # /super-convolver-gpu/ — quietly, with a one-line note — and the deploy then
-      # publishes a site with those pages MISSING. Since the deploy replaces the whole
-      # site, "skipped" means DELETED from the live URL, not "left as it was". That is a
-      # far worse failure than the loud one it replaced, so they are built here.
       - name: Set up Emscripten
         if: steps.relevance.outputs.run == 'true'
         uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
@@ -372,10 +360,8 @@ jobs:
 
       # The slice is kept as its release archive, named by the pinned sha256
       # from tools/deps/manifest.json, and checked against that digest on every
-      # run, whether it was downloaded now or left on the host. It unpacks into
-      # this job's temp dir, so a host that keeps $HOME between jobs never
-      # builds against an older pin. This job deploys, so it restores no
-      # actions/cache; it only saves one (test_release_cache_isolation.py).
+      # run. The deploy publishes the archive cache for the editor proof in
+      # web-plugins.yml.
       - name: Resolve the Skia wasm slice pin
         if: steps.relevance.outputs.run == 'true'
         id: skia-pin
@@ -409,11 +395,6 @@ jobs:
             verify "$archive.$$"
             mv -f "$archive.$$" "$archive"
           fi
-          root="$RUNNER_TEMP/skia-wasm"
-          rm -rf "$root"
-          mkdir -p "$root"
-          unzip -q "$archive" -d "$root"
-          echo "SKIA_WASM_ROOT=$root" >> "$GITHUB_ENV"
 
       # Write-only: publishes the verified archive from main for web-plugins.yml's
       # PR runs to restore (and re-verify). This job never restores it.
@@ -424,7 +405,7 @@ jobs:
           path: ~/.cache/pulp/skia-wasm/${{ steps.skia-pin.outputs.sha256 }}.zip
           key: skia-wasm-archive-${{ steps.skia-pin.outputs.sha256 }}
 
-      - name: Build the WAM, Pulp-UI and WebGPU-DSP modules
+      - name: Build the WAM modules
         if: steps.relevance.outputs.run == 'true'
         run: |
           set -euo pipefail
@@ -435,24 +416,6 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DPULP_WAM_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build examples/web-demos/wasm-build/build
 
-          # Pulp's own GPU UI, compiled to wasm. Both SuperConvolver pages mount it.
-          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
-            -DCMAKE_BUILD_TYPE=Release -DSKIA_DIR="$SKIA_WASM_ROOT"
-          bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build build-webui
-
-          # The Skia-free WebGPU DSP module the GPU page's worker instantiates. Guarded:
-          # the GPU-audio lane does not exist on every branch this workflow runs from, and
-          # the assembler already omits /super-convolver-gpu/ when its tree is absent. A
-          # bare `cmake -S` on a missing dir is a hard error, which would take the whole
-          # deploy down for a page that is legitimately not there.
-          if [ -d examples/web-demos/gpu-audio ]; then
-            emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp \
-              -DCMAKE_BUILD_TYPE=Release
-            bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build build-gpu-dsp
-          else
-            echo "note: examples/web-demos/gpu-audio is not in this tree — /super-convolver-gpu/ will not be emitted."
-          fi
-
       - name: Assemble self-contained deploy dir
         if: steps.relevance.outputs.run == 'true'
         working-directory: examples/web-demos/wclap-build/cloudflare
@@ -460,29 +423,12 @@ jobs:
           set -euo pipefail
           node assemble.mjs                 # single-plugin isolation proof (/)
           node assemble-player.mjs          # shared-player WebCLAP demo (/player/)
-          gpu_args=""
-          [ -d "$GITHUB_WORKSPACE/build-gpu-dsp" ] && gpu_args="--gpu-build $GITHUB_WORKSPACE/build-gpu-dsp"
-          # shellcheck disable=SC2086
-          node assemble-gallery.mjs \
-            --wam-build "$GITHUB_WORKSPACE/examples/web-demos/wasm-build/build" \
-            --ui-build  "$GITHUB_WORKSPACE/build-webui" \
-            $gpu_args
+          node assemble-gallery.mjs --ui-off \
+            --wam-build "$GITHUB_WORKSPACE/examples/web-demos/wasm-build/build"
 
-          # A page the assembler SKIPPED is a page this deploy DELETES from the live site
-          # — the deploy replaces the whole thing, so "not emitted" and "removed" are the
-          # same event, and the assembler only says so in a one-line note nobody reads.
-          # Fail loudly instead. If one of these is genuinely being retired, remove it from
-          # this list in the same change.
-          #
-          # /super-convolver-gpu/ is deliberately NOT listed: it is emitted conditionally
-          # (GPU_IR_HANDOFF_WIRED), so requiring it here would hard-fail every deploy made
-          # while that page is legitimately withheld. Add it to this list in the same
-          # change that makes it unconditional.
           for p in super-convolver/wam super-convolver/wclap; do
             [ -f "public/$p/index.html" ] || {
-              echo "::error::$p was NOT assembled — deploying now would delete it from the" \
-                   "live site. Its build tree (--wam-build / --ui-build / --gpu-build) is" \
-                   "missing or empty; see the assembler's skip note above for which."
+              echo "::error::Missing $p. Check the WAM and WebCLAP build outputs."
               exit 1
             }
           done
@@ -499,18 +445,8 @@ jobs:
         run: |
           set -euo pipefail
           node gen-og-images.mjs
-          # The second pass MUST get the same build trees as the first. Run bare, it cannot
-          # find them, SKIPS every page that needs one — /super-convolver-gpu/ among them —
-          # and therefore never rewrites that page's HTML, which is the only thing this pass
-          # exists to do. The og.png was shot correctly and then never referenced: the page
-          # shipped with no og:image at all and unfurled bare.
-          gpu_args=""
-          [ -d "$GITHUB_WORKSPACE/build-gpu-dsp" ] && gpu_args="--gpu-build $GITHUB_WORKSPACE/build-gpu-dsp"
-          # shellcheck disable=SC2086
-          node assemble-gallery.mjs \
-            --wam-build "$GITHUB_WORKSPACE/examples/web-demos/wasm-build/build" \
-            --ui-build  "$GITHUB_WORKSPACE/build-webui" \
-            $gpu_args
+          node assemble-gallery.mjs --ui-off \
+            --wam-build "$GITHUB_WORKSPACE/examples/web-demos/wasm-build/build"
 
       - name: Guard — every demo page has a fresh OG image
         if: steps.relevance.outputs.run == 'true'

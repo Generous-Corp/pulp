@@ -75,11 +75,11 @@ Mac, that alone moved the submit → readback-resolve round trip from ~2.0 ms to
 message (nesting level 0) before arming each timer, which restores the requested
 interval.
 
-## What shipped
+## Opt-in GPU demo
 
 | | |
 |---|---|
-| `/super-convolver-gpu/` | **Shipped.** The IR handoff is wired (see below), so the page's GPU engine actually runs — proven on the assembled page, in a real browser, by `browser-test/page-gpu.mjs`: the Engine toggle only exists once the plugin's IR has reached the worker, and with GPU selected the worker's own counters advance (measured: **0 of 192 blocks missed** in the steady-state window). `GPU_IR_HANDOFF_WIRED` in `assemble-gallery.mjs` remains the switch — set it false the moment the page could no longer honestly claim a running shader. The two shipped pages, `/super-convolver/wam/` and `/super-convolver/wclap/`, are unchanged and sha256-pinned by `gallery-smoke.mjs`. |
+| `/super-convolver-gpu/` | Available in the opt-in gallery with the Pulp editor and GPU worker built. `browser-test/page-gpu.mjs` checks the Engine toggle after the worker receives the plugin's IR and measures its steady-state miss counters. The Cloudflare deploy uses the generated controls on the WAM and WebCLAP pages. |
 | Engine CPU/GPU toggle | Rendered **only** when the handshake succeeds AND the worklet really attached the ring (`descriptor.gpuLane`). Where it fails the toggle is **not rendered at all** and the page names the reason. An inert control is the "inert and misleading" failure the `PULP_WASM` compile-out already fixed once. |
 | Status strip | One `Label` in Pulp's own view tree, repainted from `pulp_ui_set_gpu_status(json)` at 10 Hz on a **`setInterval`, not `requestAnimationFrame`** — rAF is throttled in a background tab, exactly when misses are most interesting. `budget_us` and `rt_percent` are derived on the page by the same arithmetic native `gpu_status()` uses, so the browser and the native build print the same numbers computed the same way. |
 
@@ -207,7 +207,7 @@ cmake -S examples/web-demos/wclap-build -B build-wclap \
 cmake --build build-wclap --target SuperConvolverGpu SuperConvolver
 
 # 2. the Skia-free WebGPU DSP module the worker instantiates
-emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp -DCMAKE_BUILD_TYPE=Release
+emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp -DCMAKE_BUILD_TYPE=Release -DPULP_WEB_UI=ON
 cmake --build build-gpu-dsp
 
 # 3. the proof (exit 0 = PASS; PULP_REQUIRE_WEBGPU=1 makes a null adapter fatal)

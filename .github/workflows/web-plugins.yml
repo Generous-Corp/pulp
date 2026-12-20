@@ -43,6 +43,7 @@ on:
       - "tools/scripts/*web_timeline_source_closure_check.py"
       - "tools/cmake/PulpWebUi.cmake"
       - "tools/cmake/PulpWebOptions.cmake"
+      - "tools/cmake/PulpWebOptions.cmake"
       - "core/render/src/skia_surface_ganesh.cpp"
       # The browser window host PulpWebUi.cmake compiles.
       - "integrations/legacy-platform-hosts/web/**"
@@ -446,7 +447,7 @@ jobs:
         if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
-          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
+          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DSKIA_DIR="$SKIA_DIR" \
             -DPULP_WEBUI_GANESH_TEST=ON \
@@ -496,7 +497,7 @@ jobs:
         if: matrix.web_ui == 'ON'
         run: |
           set -euo pipefail
-          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp \
+          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release
           tools/ci/governed-build.sh cmake --build build-gpu-dsp
 
@@ -604,7 +605,7 @@ jobs:
           # gpu-audio-macos runs on the shared self-hosted Studios (see runs-on),
           # so build with a governed lease share, not every core.
           tools/ci/governed-build.sh cmake --build build-wclap --target SuperConvolverGpu-wclap SuperConvolver-wclap
-          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp \
+          emcmake cmake -S examples/web-demos/gpu-audio -B build-gpu-dsp -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release
           tools/ci/governed-build.sh cmake --build build-gpu-dsp
 
@@ -715,7 +716,7 @@ jobs:
           set -euo pipefail
           # The page's status strip is a Label in Pulp's own view tree, so the GPU page
           # cannot be assembled without the UI module — there is nothing to report into.
-          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
+          emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui -DPULP_WEB_UI=ON \
             -DCMAKE_BUILD_TYPE=Release -DSKIA_DIR="$SKIA_WASM_ROOT" \
             -DPULP_WEBUI_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           tools/ci/governed-build.sh cmake --build build-webui

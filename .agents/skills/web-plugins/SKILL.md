@@ -29,16 +29,16 @@ use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 
 ## Browser editor build option
 
-Standalone web builds default to `PULP_WEB_UI=ON`. With
-`-DPULP_WEB_UI=OFF`, WAM and WebCLAP still build with the parameter bridge
-and generated web-player controls. The C++ editor, raster benchmark and
-optional WebGPU audio worker are omitted. The worker depends on
-`core/render`.
+Standalone web builds default to `PULP_WEB_UI=OFF`. WAM and WebCLAP build
+with the parameter bridge and generated web-player controls. Pass
+`-DPULP_WEB_UI=ON` to build the C++ editor, raster benchmark or optional
+WebGPU audio worker. The worker depends on `core/render`.
 
 See [the browser editor contract](../../../examples/web-demos/super-convolver-ui/editor-contract.md)
 for the HostAdapter parameter bridge and module exports. The Web Plugins
 workflow runs the format fixtures in both modes and checks the UI-off
-compile databases for editor sources.
+compile databases for editor sources. The Cloudflare deploy passes `--ui-off`
+on both gallery assembly passes so both SuperConvolver pages use the grid.
 
 ## WebCLAP adapter dependencies are separate from native linking
 

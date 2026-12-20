@@ -28,7 +28,7 @@ WebGPU (emdawnwebgpu) and lives in a separate, Skia-free module.
 ```sh
 source ~/emsdk/emsdk_env.sh
 emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
-    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_BUILD_TYPE=Release -DPULP_WEB_UI=ON \
     -DSKIA_DIR=<wasm Skia slice root> \
     -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>
 tools/ci/governed-build.sh cmake --build build-webui
