@@ -776,6 +776,10 @@ Ordinary words such as `quantizer` and `sampler` remain useful cues, not
 surprise preflight refusals. Keep these checks after parsing and linting so a
 model cannot claim compliance in prose while returning the wrong patch.
 
+“Self-playing” describes how a patch starts and runs. Krell inference needs
+a specific cue such as random note lengths. A bell playing a fixed motif
+from an internal clock does not need envelope end-of-cycle feedback.
+
 ## Generated artefacts and the panel shaper
 
 `plugin.json`, `plugin.cpp`, `plugin.hpp`, `generated_modules.hpp` and every
