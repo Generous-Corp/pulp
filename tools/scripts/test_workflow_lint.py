@@ -1263,7 +1263,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
 
     def test_closure_passes_the_ios_platform_architecture_to_cmake(self) -> None:
         step = next(step for step in self.steps if step.get("name") == "Configure")
-        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        self.assertEqual(step["env"]["PLATFORM"], "${{ steps.inputs.outputs.platform }}")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cmake = root / "cmake"
