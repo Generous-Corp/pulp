@@ -1334,7 +1334,9 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
         self.assertLess(install_index, configure_index)
         self.assertEqual(install["env"]["NDK_REVISION"], "${{ steps.inputs.outputs.ndk_revision }}")
         self.assertIn('sdkmanager_bin" --install "ndk;$NDK_REVISION"', install["run"])
-        self.assertIn('yes | "$sdkmanager_bin" --licenses', install["run"])
+        self.assertIn('{ yes || true; } | "$sdkmanager_bin" --licenses', install["run"])
+        # An unguarded `yes |` exits 141 on SIGPIPE and fails the step under pipefail.
+        self.assertNotRegex(install["run"], r'(?m)^\s*yes \|')
         self.assertIn('from vellum_closure import ANDROID_NDK_REVISION',
                       next(step for step in self.steps if step.get("id") == "inputs")["run"])
         self.assertEqual(configure["env"]["NDK_REVISION"], "${{ steps.inputs.outputs.ndk_revision }}")

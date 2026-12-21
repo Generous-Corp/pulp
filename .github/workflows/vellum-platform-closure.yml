@@ -275,7 +275,9 @@ jobs:
                 echo "Android sdkmanager is required to install NDK $NDK_REVISION" >&2
                 exit 1
               fi
-              yes | "$sdkmanager_bin" --licenses >/dev/null
+              # yes ends on SIGPIPE (141) once sdkmanager exits; under pipefail that
+              # would fail the step, so only the consumer's status may count.
+              { yes || true; } | "$sdkmanager_bin" --licenses >/dev/null
               "$sdkmanager_bin" --install "ndk;$NDK_REVISION"
             fi
           fi
