@@ -119,7 +119,7 @@ class GatesModeTests(unittest.TestCase):
 
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
-                                       cwd=self.root, env=self.env, text=True).strip()
+                                       cwd=self.root, env=self.env, text=True, encoding="utf-8").strip()
 
     def commit_all(self):
         self.git("add", "-A")
@@ -133,7 +133,7 @@ class GatesModeTests(unittest.TestCase):
 
     def run_gates(self, *flags, base="origin/main"):
         return subprocess.run(["bash", "tools/scripts/gates.sh", *flags, base], cwd=self.root,
-                              env=self.env, capture_output=True, text=True, timeout=30)
+                              env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     def test_requires_compiles_before_preflight_unless_exact_head_is_attested(self):
         (self.root / "compile me.cpp").touch()
