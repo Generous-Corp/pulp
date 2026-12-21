@@ -11,7 +11,7 @@ permissions:
 jobs:
   future-clock:
     name: Python tools at real and future clocks
-    if: github.event_name != 'schedule' || github.repository == 'danielraffel/pulp'
+    if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
