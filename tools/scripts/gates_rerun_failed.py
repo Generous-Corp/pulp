@@ -26,6 +26,13 @@ def main() -> int:
         isinstance(gate, str) and gate for gate in failed_gates
     ):
         return refuse("summary has no valid failed_gates")
+    recording_errors = summary.get("ctest_failure_recording_errors", [])
+    if not isinstance(recording_errors, list) or any(
+        not isinstance(error, str) or not error for error in recording_errors
+    ):
+        return refuse("summary has invalid CTest failure recording errors")
+    if recording_errors:
+        return refuse("; ".join(recording_errors))
     failures = summary.get("ctest_failures")
     if not isinstance(failures, list) or not failures:
         return refuse("summary has no failed CTest tests")
@@ -51,8 +58,9 @@ def main() -> int:
         build_dir = candidates[0] if candidates else None
     if build_dir is None or not build_dir.is_dir():
         return refuse("no configured build directory; set PULP_GATES_BUILD_DIR")
-    pattern = "^(?:" + "|".join(re.escape(name) for name in names) + ")$"
-    command = ["ctest", "--test-dir", str(build_dir), "-R", pattern, "--output-on-failure"]
+    pattern = "^(" + "|".join(re.escape(name) for name in names) + ")$"
+    command = ["ctest", "--test-dir", str(build_dir), "-R", pattern,
+               "--output-on-failure", "--no-tests=error"]
     print("▸ rerunning timed-out checks: " + ", ".join(names), file=sys.stderr)
     result = subprocess.run(command, cwd=args.repo_root, check=False)
     if result.returncode == 0:

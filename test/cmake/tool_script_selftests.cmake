@@ -96,6 +96,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-named-failures-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_named_failures.py")
     set_tests_properties(gates-named-failures-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME gates-rerun-failed-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_rerun_failed.py")
+    set_tests_properties(gates-rerun-failed-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME gates-preflight-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_preflight.py")
     set_tests_properties(gates-preflight-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)

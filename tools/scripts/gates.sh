@@ -304,19 +304,40 @@ gate_fail() { fail=1; failed_gates+=("$1"); }
 # Every suite a lane could not run locally, collected for the summary.
 not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
 ctest_failure_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-failures.XXXXXX")"
+ctest_failure_recording_error_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-recording-errors.XXXXXX")"
 record_ctest_failures() {
-    local suite="$1" log="$2" line name status
-    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test #[0-9]+: (.+)[[:space:]]+(\.+[^*]*\*\*\*.*|\*\*\*.*)$'
-    local timeout_pattern='^\.*\*\*\*Timeout[[:space:]]+[0-9]+(\.[0-9]+)?[[:space:]]+sec[[:space:]]*$'
+    local suite="$1" log="$2" ctest_rc="$3" line name status result
+    local recorded_count=0 summary_count="" error=""
+    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test[[:space:]]+#[0-9]+:[[:space:]]+(.+)(\*\*\*.*)$'
+    local summary_pattern='^[[:space:]]*[0-9]+% tests passed, ([0-9]+) tests failed out of [0-9]+[[:space:]]*$'
+    local timeout_pattern='^\*\*\*Timeout[[:space:]]+[0-9]+(\.[0-9]+)?[[:space:]]+sec[[:space:]]*$'
     while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ $summary_pattern ]]; then
+            [ -z "$summary_count" ] || error="found multiple CTest summaries"
+            summary_count="${BASH_REMATCH[1]}"
+        fi
         [[ "$line" =~ $failure_pattern ]] || continue
         name="${BASH_REMATCH[1]}"
+        result="${BASH_REMATCH[2]}"
+        name="$(printf '%s' "$name" | sed 's/[[:space:]]\{1,\}\.\{1,\}[[:space:]]*Subprocess aborted$//; s/[[:space:]]\{1,\}\.\{1,\}[[:space:]]*$//; s/[[:space:]]*$//')"
+        [ -n "$name" ] || continue
         status=failed
-        if [[ "${BASH_REMATCH[2]}" =~ $timeout_pattern ]]; then
+        if [[ "$result" =~ $timeout_pattern ]]; then
             status=timeout
         fi
         printf '%s\t%s\t%s\n' "$suite" "$status" "$name" >>"$ctest_failure_log"
+        recorded_count=$((recorded_count + 1))
     done <"$log"
+    if [ "$ctest_rc" -ne 0 ]; then
+        if [ -z "$summary_count" ]; then
+            error='exited without an "N tests failed out of M" summary'
+        elif [ "$recorded_count" -ne "$summary_count" ]; then
+            error="reported $summary_count failed tests but recorded $recorded_count"
+        fi
+        if [ -n "$error" ]; then
+            printf '%s: %s. Run the full gates.\n' "$suite" "$error" | tee -a "$ctest_failure_recording_error_log" >&2
+        fi
+    fi
 }
 if [ "$gates_preflight_skipped" -eq 1 ]; then
     echo "[preflight] NOT CHECKED: prerequisites (PULP_GATES_SKIP_PREFLIGHT=1); a gate below can fail on a missing SDK, package, merge driver or history" >>"$not_checked_log"
@@ -325,7 +346,7 @@ if [ "$gate_host_builds_skipped" -eq 1 ]; then
     # Listed in the summary, so the verdict reads "not a full pass" here.
     echo "[gate-host] NOT CHECKED: $gate_host_skipped_what — refused on this gate host (TARTCI_ROLE=${PULP_GATE_HOST_ROLE:-unknown}); run tools/scripts/gates.sh $BASE on a TARTCI_ROLE=light host (m1) or a disposable VM" >>"$not_checked_log"
 fi
-trap 'rm -f "$not_checked_log" "$ctest_failure_log"' EXIT
+trap 'rm -f "$not_checked_log" "$ctest_failure_log" "$ctest_failure_recording_error_log"' EXIT
 
 # yaml-guard begin
 # A gate whose checker imports PyYAML runs only when "$PYTHON" has it. Without
@@ -849,8 +870,8 @@ if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.
             tail -n 40 "$src_selftest_log" >&2
             echo "  $src_lane: failing — CI runs these; fix before pushing." >&2
             gate_fail "$src_lane"
+            record_ctest_failures "$src_lane" "$src_selftest_log" "$src_rc"
         fi
-        record_ctest_failures "$src_lane" "$src_selftest_log"
         # A suite that did not run is not a pass; the summary lists every one.
         sed -n "s/^source-selftests: \(NOT CHECKED locally: .*\)/[$src_lane] \1/p; s/^source-selftests: \(NO USABLE BUILD: .*\)/[$src_lane] \1/p" \
             "$src_selftest_log" >>"$not_checked_log"
@@ -1465,9 +1486,9 @@ done
 write_gate_summary() {
     local result="$1" summary="$ROOT/build/gates-last-run.json"
     mkdir -p "${summary%/*}"
-    "$PYTHON" - "$summary" "$BASE" "$result" "$ctest_failure_log" "${failed_gates[*]-}" <<'PY_SUMMARY'
+    "$PYTHON" - "$summary" "$BASE" "$result" "$ctest_failure_log" "$ctest_failure_recording_error_log" "${failed_gates[*]-}" <<'PY_SUMMARY'
 import json, pathlib, subprocess, sys
-summary, base, result, failures, failed_gates_text = sys.argv[1:]
+summary, base, result, failures, recording_errors, failed_gates_text = sys.argv[1:]
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 items = []
 path = pathlib.Path(failures)
@@ -1479,8 +1500,11 @@ failed_gates = failed_gates_text.split() if failed_gates_text else []
 suites = [{"name": "gates", "result": result}]
 for suite in sorted({item["suite"] for item in items}):
     suites.append({"name": suite, "type": "ctest", "result": "failed"})
+error_path = pathlib.Path(recording_errors)
+errors = error_path.read_text(encoding="utf-8").splitlines() if error_path.exists() else []
 out = {"base": base, "head": head, "suites": suites,
-       "failed_gates": failed_gates, "ctest_failures": items, "result": result}
+       "failed_gates": failed_gates, "ctest_failures": items,
+       "ctest_failure_recording_errors": errors, "result": result}
 pathlib.Path(summary).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
 PY_SUMMARY
 }
