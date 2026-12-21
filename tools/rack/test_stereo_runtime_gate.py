@@ -55,6 +55,20 @@ def main() -> int:
         print("FAIL one live side masked the silent stereo side")
         print(report)
         return 1
+    # Two independently tuned oscillators have the same printed port name.
+    # The live report must keep both instances and their correlation distinct.
+    same_model = copy.deepcopy(candidate)
+    same_model["modules"][1].update(model="VCO", params=[{"id": 0, "value": -1.25}])
+    same_model, lint_errors = P.prepare_and_lint(same_model, inv)
+    if lint_errors:
+        print("FAIL same-model fixture does not lint: " + "; ".join(lint_errors))
+        return 1
+    verdict, report = P.audibility(same_model)
+    if verdict != P.AUDIBLE or P.idiom_runtime_contract_errors(same_model, idiom, report):
+        print("FAIL distinct live stereo lanes with the same port label did not qualify")
+        print(report)
+        return 1
+
     mono = {"version": "2.6.6", "modules": [
         {"id": 1, "plugin": "ForgeModular", "model": "VCO",
          "pos": [0, 0], "params": [{"id": 0, "value": -2.0}]},
@@ -112,7 +126,7 @@ def main() -> int:
         print("FAIL localized mix bypassed explicit width qualification")
         print(localized_report)
         return 1
-    print("3/3 real DSP stereo controls passed")
+    print("4/4 real DSP stereo controls passed")
     return 0
 
 
