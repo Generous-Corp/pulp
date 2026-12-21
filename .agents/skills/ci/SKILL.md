@@ -95,6 +95,10 @@ on a real PR. Do them in order.
    `tools/ci/sync_job_parity.json` names what `gates.sh` runs itself, and
    `tools/scripts/test_gates_sync_parity.py` fails when the workflow and
    `gates.sh` disagree.
+   A finisher can pass `--require-compiles` to return 75 before preflight on
+   a compiled diff when the host refuses compiles. The compile attestation
+   must match the full current HEAD. For a pull request to main, pair it with
+   `--local-only` to leave the covered suites to required CI.
    The pre-push hook and `local_diff_cover.sh` (exit 4) refuse the
    diff-coverage build the same way, and the hook ends "gates clean except
    diff coverage: NOT CHECKED". Run the full set on m1 (`light`) or a

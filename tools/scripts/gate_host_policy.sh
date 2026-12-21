@@ -63,6 +63,24 @@ pulp_gate_host_builds_reserved() {
     [ "$role" != "light" ]
 }
 
+# Read both sides of renames and keep Git errors distinct from an empty diff.
+pulp_gate_host_diff_needs_compiles() {
+    local base path diff_status needed=1
+    base="$(git merge-base "$1" "$2")" || return 2
+    git diff --no-renames --name-only -z "$base" "$2" -- | (
+        while IFS= read -r -d '' path; do
+            case "$path" in
+                *.c|*.cc|*.cpp|*.m|*.mm|*.h|*.hpp|*.inl|*.cmake|CMakeLists.txt|*/CMakeLists.txt)
+                    needed=0 ;;
+            esac
+        done
+        exit "$needed"
+    )
+    diff_status=("${PIPESTATUS[@]}")
+    [ "${diff_status[0]}" -eq 0 ] || return 2
+    return "${diff_status[1]}"
+}
+
 # The one local CMake run a reserved host still allows: a configure-only tree
 # for the generated test manifests (the changed-surface families, the script
 # inputs, the source-selftest manifest, the consumption census), which their
