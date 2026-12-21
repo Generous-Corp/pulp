@@ -1385,12 +1385,12 @@ def _run_parallel() -> int:
     ids = [test_id.removeprefix("__main__.") for test_id in _test_ids(suite)]
     jobs = max(1, min(4, int(os.environ.get("PULP_COMBINED_INSTALLER_JOBS", "4"))))
     chunks = [ids[index::jobs] for index in range(jobs) if ids[index::jobs]]
-    env = {**os.environ, "PULP_COMBINED_INSTALLER_WORKER": "1"}
+    env = {**os.environ, "PULP_COMBINED_INSTALLER_WORKER": "1", "PYTHONIOENCODING": "utf-8"}
 
     def run_chunk(chunk: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, __file__, *chunk], cwd=ROOT, env=env,
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             check=False,
         )
 
