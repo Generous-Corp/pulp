@@ -90,12 +90,15 @@
 #     ./tools/scripts/gates.sh                     # uses origin/main as base
 #     ./tools/scripts/gates.sh main                # custom base
 #     ./tools/scripts/gates.sh --bootstrap         # also install what preflight finds missing
+#     ./tools/scripts/gates.sh --require-compiles # exit 75 if host policy refuses a compiled diff
+#     ./tools/scripts/gates.sh --local-only       # leave covered suites to required CI
 #     PULP_GATES_BASE=develop ./tools/scripts/gates.sh
 #
 # Exit codes:
 #   0 — all gates pass
 #   1 — one or more gates failed; output above shows which
 #   2 — internal error (script couldn't find the gate tools)
+#  75 - --require-compiles needs a host that allows compiles
 
 set -u
 
@@ -111,13 +114,49 @@ cd "$ROOT" || exit 2
 # fixes. PULP_GATES_SKIP_PREFLIGHT=1 skips it and is listed as NOT CHECKED.
 gates_bootstrap_args=()
 gates_positional=()
+require_compiles=0
+local_only=0
 for gates_arg in "$@"; do
     case "$gates_arg" in
         --bootstrap) gates_bootstrap_args+=(--bootstrap) ;;
+        --require-compiles) require_compiles=1 ;;
+        --local-only) local_only=1 ;;
         *) gates_positional+=("$gates_arg") ;;
     esac
 done
 set -- ${gates_positional[@]+"${gates_positional[@]}"}
+BASE="${1:-${PULP_GATES_BASE:-origin/main}}"
+
+refresh_base() {
+    if git remote get-url origin >/dev/null 2>&1 && ! git fetch --quiet origin main; then
+        echo "gates.sh: could not refresh origin/main; refusing to validate a stale base" >&2
+        exit 2
+    fi
+}
+
+base_refreshed=0
+early_compile_policy=unchecked
+if [ "$require_compiles" -eq 1 ]; then
+    source "$ROOT/tools/scripts/gate_host_policy.sh" || exit 2
+    early_compile_policy=allowed
+    if pulp_gate_host_builds_reserved; then
+        early_compile_policy=reserved
+        head_sha="$(git rev-parse --verify HEAD)" || exit 2
+        if [ "${LANE_FINISHER_COMPILES_ATTESTED:-}" != "$head_sha" ]; then
+            refresh_base
+            base_refreshed=1
+            pulp_gate_host_diff_needs_compiles "$BASE" "$head_sha"
+            case "$?" in
+                0)
+                    echo "gates: NOT CHECKED: compiles; --require-compiles needs a host that allows compiles" >&2
+                    exit 75 ;;
+                1) ;;
+                *) echo "gates: could not determine whether the diff needs compiles" >&2; exit 2 ;;
+            esac
+        fi
+    fi
+fi
+
 if [ -f "$ROOT/tools/scripts/pick_yaml_python.sh" ]; then
     # shellcheck source=pick_yaml_python.sh
     source "$ROOT/tools/scripts/pick_yaml_python.sh"
@@ -137,19 +176,29 @@ if [ "${PULP_GATES_SKIP_PREFLIGHT:-}" = "1" ]; then
     gates_preflight_skipped=1
 elif [ -f "$ROOT/tools/scripts/gates_preflight.py" ]; then
     "${PYTHON:-python3}" "$ROOT/tools/scripts/gates_preflight.py" --repo-root "$ROOT" \
-        --base "${1:-${PULP_GATES_BASE:-origin/main}}" \
+        --base "$BASE" \
         ${gates_bootstrap_args[@]+"${gates_bootstrap_args[@]}"} || exit $?
 fi
 
-if git remote get-url origin >/dev/null 2>&1; then
-    if ! git fetch --quiet origin main; then
-        echo "gates.sh: could not refresh origin/main; refusing to validate a stale base" >&2
-        exit 2
-    fi
-fi
+[ "$base_refreshed" -eq 1 ] || refresh_base
 
 PYTHON="${PYTHON:-python3}"
-BASE="${1:-${PULP_GATES_BASE:-origin/main}}"
+
+ci_covered_suites=""
+if [ "$local_only" -eq 1 ]; then
+    ci_covered_suites="$("$PYTHON" "$ROOT/tools/ci/ci_covered_suites.py" "$BASE")" || exit 2
+fi
+
+covered_by_required_ci() {
+    local suite job
+    while IFS=$'\t' read -r suite job; do
+        if [ "$suite" = "$1" ]; then
+            printf '%s: skipped: covered by required CI job %s\n' "$suite" "$job" >&2
+            return 0
+        fi
+    done <<<"$ci_covered_suites"
+    return 1
+}
 
 MERGE_TREE_SCRIPT_STATE="$ROOT/tools/scripts/merge_tree_script_state.py"
 if [ -f "$MERGE_TREE_SCRIPT_STATE" ]; then
@@ -179,7 +228,8 @@ gate_host_python_lanes=1
 gate_host_cap_s="${PULP_GATES_GATE_HOST_CAP_S:-600}"
 gate_python_runner=()
 gate_python_jobs=()
-if pulp_gate_host_builds_reserved; then
+if [ "${early_compile_policy:-unchecked}" = reserved ] ||
+        { [ "${early_compile_policy:-unchecked}" = unchecked ] && pulp_gate_host_builds_reserved; }; then
     gate_host_builds_skipped=1
     if [ "${PULP_GATES_GATE_HOST_PYTHON:-1}" = "0" ]; then
         gate_host_python_lanes=0
@@ -772,6 +822,7 @@ fi
 # failing test inside that suite still fails. PULP_SKIP_SOURCE_SELFTESTS=1 skips both.
 if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
     for src_lane in manifest workflow-lint pr-fast ctest-python; do
+        if covered_by_required_ci "$src_lane"; then continue; fi
         echo "" >&2
         src_lane_args=()
         case "$src_lane" in
@@ -836,7 +887,7 @@ fi
 # nice 19 under the wall-time cap; unless PULP_GATES_GATE_HOST_PYTHON=0, which
 # keeps the checks (a second each) and lists the fixture tests NOT CHECKED.
 # PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
-if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
+if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && ! covered_by_required_ci sync-job; then
     echo "" >&2
     sync_job_args=()
     if [ "$gate_host_python_lanes" -eq 0 ]; then
@@ -1452,7 +1503,11 @@ if [ "$fail" -eq 0 ] && { [ "$not_checked" -gt 0 ] || [ -n "$no_build" ]; }; the
     diff_cover_hint
     exit 0
 elif [ "$fail" -eq 0 ]; then
-    echo "gates: ✓ all gates pass — safe to push." >&2
+    if [ "$local_only" -eq 1 ]; then
+        echo "gates: local checks passed" >&2
+    else
+        echo "gates: ✓ all gates pass — safe to push." >&2
+    fi
     echo "" >&2
     diff_cover_hint
     exit 0

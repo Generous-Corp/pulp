@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "suites": {
+    "manifest": {
+      "workflow": "version-skill-check.yml",
+      "required_job": "enforce",
+      "context": "Enforce version & skill sync",
+      "selection": "tools/ci/source_selftests.json",
+      "commands": {
+        "version-skill-check": ["python3 tools/ci/source_selftests.py run --min-count 130 --part shared ${IMPACT_BASE:+--impact-scope \"$IMPACT_BASE\"}"],
+        "exclusive-selftests": ["python3 tools/ci/source_selftests.py run --min-count 130 --part exclusive --shard ${{ matrix.shard }}/2 ${IMPACT_BASE:+--impact-scope \"$IMPACT_BASE\"}"]
+      }
+    },
+    "workflow-lint": {
+      "workflow": "workflow-lint.yml",
+      "required_job": "workflow-lint",
+      "context": "workflow-lint",
+      "selection": ".github/workflows/workflow-lint.yml",
+      "scope": "tools/ci/workflow_lint_paths.txt",
+      "commands": {
+        "lint": ["python3 tools/scripts/test_workflow_lint.py"],
+        "generated-version-bump-contract": ["python3 tools/scripts/test_generated_version_bump_check.py"]
+      }
+    },
+    "pr-fast": {
+      "workflow": "drift-fast.yml",
+      "required_job": "drift-fast",
+      "context": "drift-fast",
+      "selection": "tools/ci/drift_fast.json",
+      "commands": {
+        "drift-fast": [
+          "python3 tools/ci/drift_fast.py run --build-dir \"$PULP_BUILD_DIR\"",
+          "python3 tools/ci/drift_fast.py run-source --base \"$IMPACT_BASE\""
+        ]
+      }
+    },
+    "sync-job": {
+      "workflow": "version-skill-check.yml",
+      "required_job": "enforce",
+      "context": "Enforce version & skill sync",
+      "selection": "tools/ci/sync_job_parity.json",
+      "commands": {
+        "version-skill-check": ["python3 tools/scripts/test_gates.py", "python3 tools/scripts/test_gates_sync_parity.py"]
+      }
+    }
+  }
+}
