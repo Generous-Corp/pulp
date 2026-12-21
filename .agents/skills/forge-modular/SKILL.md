@@ -834,6 +834,8 @@ CARTOG still writes `lights`, `displays` and `type` that nothing reads.
 is a decision rather than an oversight, and fails on one that appears without
 one.
 
+A gated Bogaudio FM-OP carrier on version 2.6.47 needs **Level follows envelope** enabled when its internal ADSR should shape the audible level. A wired gate and written ADSR values can otherwise produce a continuous tone. The installed-version affordance seed supplies this guidance without changing the module default. An external VCA can supply the articulation instead.
+
 ## The port map is merged, so entries outlive their scanner
 
 CARTOG writes `~/Library/Application Support/Rack2/forge-portmap.json` and each
