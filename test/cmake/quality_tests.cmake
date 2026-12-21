@@ -2121,10 +2121,8 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(clean-worktree-planning-selftest PROPERTIES TIMEOUT 300)
         set_property(TEST clean-worktree-planning-selftest APPEND PROPERTY LABELS environment-bound)
 
-        # clean_worktrees.sh removes whole worktrees, so its guard is the one
-        # that must never be merely present: the suite stages a live process and
-        # asserts the busy tree survives. That case fails when the guard
-        # regresses, which is what makes registering it worth the runtime.
+        # The suite feeds process listings to the removal guard and checks that
+        # busy worktrees survive while clean idle worktrees are removed.
         add_test(NAME clean-worktrees-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktrees
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")

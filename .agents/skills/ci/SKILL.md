@@ -6240,9 +6240,10 @@ bisectable.
   `wam_feature_runner.mjs` — so a regression in the state codec or chain runtime
   fails here rather than only in a browser.
   The WAM and WebCLAP fixtures run with `PULP_WEB_UI` on and off. The off job
-  checks the compile databases for editor sources. Only the on job fetches
-  Skia and runs the editor and GPU-worker browser fixtures. The SuperConvolver
-  UI fixture configures `PULP_WEBUI_GANESH_TEST=ON` and runs with
+  checks the compile databases for editor sources and configures SuperConvolver
+  without setting `PULP_WEB_UI` to verify the default. Editor and GPU-worker
+  fixtures set `PULP_WEB_UI=ON` explicitly. The SuperConvolver UI fixture also
+  sets `PULP_WEBUI_GANESH_TEST=ON` and runs with
   `--require-ganesh-test` so CI fails if the test export is missing.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root

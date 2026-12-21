@@ -189,3 +189,24 @@ the fallback path.
 Observations outside this smoke include display present
 pacing, frame intervals, GPU memory, DPI transitions, audio, and time spent painting outside
 the input handler.
+
+## macOS soak checks
+
+Run these commands from a foreground child of a cmux shell on m5. The probe keeps
+its editor windows off-screen, and the driver records one receipt per cycle.
+
+```sh
+python3 tools/editor-open/editor_endurance.py \
+  --probe build/tools/editor-open/pulp-editor-ab-probe \
+  --plugin /path/to/Spectr.clap --cycles 200 \
+  --leaks-command 'leaks --atExit -- {probe}' \
+  --verdict soak/spectr-editor-endurance.json
+python3 tools/editor-open/format_validation.py \
+  --verdict soak/format-start.json /path/to/Spectr.clap /path/to/Meru.clap
+# Repeat format_validation.py at the end of the soak, writing soak/format-end.json.
+```
+
+The endurance verdict passes only with no probe crash, no new DiagnosticReports
+`.ips` file, an RSS slope below 1 MB/h after cycle one, and clean `leaks` output.
+Format validation uses `clap-validator`, `auval`, or `pluginval` according to the
+bundle suffix. Supply `--auval-id` for an AU component.

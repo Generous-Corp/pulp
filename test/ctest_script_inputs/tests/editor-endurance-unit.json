@@ -1,0 +1,12 @@
+{
+ "name": "editor-endurance-unit",
+ "record": {
+  "entry": "tools/editor-open/test_editor_endurance.py",
+  "inputs": [
+   "tools/editor-open/editor_endurance.py",
+   "tools/editor-open/format_validation.py",
+   "tools/editor-open/test_editor_endurance.py"
+  ],
+  "kind": "python"
+ }
+}

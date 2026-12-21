@@ -9,6 +9,32 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13012"></a>
+## [1.301.2] - 2026-12-20
+
+- lane/pulp release vellum 028 ([#13939](https://github.com/Generous-Corp/pulp/pull/13939))
+- lane/pulp prepush sdk consumer deps ([#13938](https://github.com/Generous-Corp/pulp/pull/13938))
+- fix/claim timestamp punctuation 20261220 ([#13937](https://github.com/Generous-Corp/pulp/pull/13937))
+- bot/vellum pin v0.2.8 ([#13927](https://github.com/Generous-Corp/pulp/pull/13927))
+
+<a id="v13011"></a>
+## [1.301.1] - 2026-12-20
+
+- release/version bump ([#13935](https://github.com/Generous-Corp/pulp/pull/13935))
+- lane/pulp m161 closure exporter ([#13932](https://github.com/Generous-Corp/pulp/pull/13932))
+- drain lead/test timeouts quiet ([#13926](https://github.com/Generous-Corp/pulp/pull/13926))
+- lane/pulp prepush selfskip ([#13925](https://github.com/Generous-Corp/pulp/pull/13925))
+
+<a id="v13010"></a>
+## [1.301.0] - 2026-12-19
+
+- release/version bump ([#13921](https://github.com/Generous-Corp/pulp/pull/13921))
+- lane/pulp auv3 adapter findings b ([#13915](https://github.com/Generous-Corp/pulp/pull/13915))
+- lane/pulp win arm64 closure ([#13919](https://github.com/Generous-Corp/pulp/pull/13919))
+- lane/pulp convolver verbatim taps ([#13913](https://github.com/Generous-Corp/pulp/pull/13913))
+- fix/rack intent constraint ([#13916](https://github.com/Generous-Corp/pulp/pull/13916))
+- lane/pulp cov sdk consumer debug ([#13904](https://github.com/Generous-Corp/pulp/pull/13904))
+
 <a id="v13004"></a>
 ## [1.300.4] - 2026-12-19
 
@@ -14946,6 +14972,9 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.301.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.2
+[1.301.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.1
+[1.301.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.0
 [1.300.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.4
 [1.300.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.3
 [1.300.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.300.2

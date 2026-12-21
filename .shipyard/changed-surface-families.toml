@@ -12541,6 +12541,7 @@ tests = [
   "ci-routing-digest-selftest",
   "classify-changes-selftest",
   "claude-plugin-command-discovery-selftest",
+  "cmake-ios-hostapp-contract",
   "configure-only-selftest",
   "consumption-census-profiles-selftest",
   "control-product-b-absence",

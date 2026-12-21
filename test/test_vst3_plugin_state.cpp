@@ -210,6 +210,7 @@ struct TestVst3Config {
     // Most cases here inspect the sample-accurate event queue.
     bool sample_accurate_params = true;
     int latency_samples = 0;
+    bool latency_from_saved_profile = false;
     // When set, declare a real plug-in parameter whose ID lands inside the
     // reserved MIDI-controller range, to exercise the collision-aware
     // diversion predicate.
@@ -315,6 +316,9 @@ class TestVst3Processor : public pulp::format::Processor {
     void prepare(const pulp::format::PrepareContext& context) override {
         ++prepare_count;
         last_prepare = context;
+        if (config_.latency_from_saved_profile) {
+            prepared_profile_latency_ = plugin_state == "compensated" ? config_.latency_samples : 0;
+        }
     }
 
     void release() override { ++release_count; }
@@ -329,7 +333,10 @@ class TestVst3Processor : public pulp::format::Processor {
                  pulp::midi::MidiBuffer& midi_out,
                  const pulp::format::ProcessContext& context) override;
 
-    int latency_samples() const override { return config_.latency_samples; }
+    int latency_samples() const override {
+        return config_.latency_from_saved_profile ? prepared_profile_latency_
+                                                  : config_.latency_samples;
+    }
 
     // When set, the processor's own bytes also carry the gain value and
     // restore it, so the host state may leave the parameter store out.
@@ -407,6 +414,7 @@ class TestVst3Processor : public pulp::format::Processor {
 
 private:
     TestVst3Config config_;
+    int prepared_profile_latency_ = 0;
     mutable int bus_layout_check_count_ = 0;
     pulp::state::ListenerToken automation_listener_;
 };
@@ -4350,6 +4358,15 @@ TEST_CASE("VST3 bypass pass-through delays the dry signal by the reported latenc
     TestVst3Config config;
     config.add_bypass_param = true;
     config.latency_samples = kLatency;
+    int expected_latency = kLatency;
+    SECTION("latency known during setup") {}
+    SECTION("latency changes when a restored profile activates") {
+        config.latency_from_saved_profile = true;
+    }
+    SECTION("a low-latency profile takes effect on reactivation") {
+        config.latency_from_saved_profile = true;
+        expected_latency = 0;
+    }
     reset_test_processor(config);
 
     HostApp host_app;
@@ -4366,7 +4383,27 @@ TEST_CASE("VST3 bypass pass-through delays the dry signal by the reported latenc
     setup.symbolicSampleSize = Steinberg::Vst::kSample32;
     setup.maxSamplesPerBlock = kBlock;
     setup.sampleRate = 48000.0;
+    auto* fixture = TestVst3Processor::g_last_processor;
+    REQUIRE(fixture != nullptr);
+    if (expected_latency == 0)
+        fixture->plugin_state = "compensated";
     REQUIRE(processor.setupProcessing(setup) == Steinberg::kResultOk);
+    if (config.latency_from_saved_profile) {
+        const auto initial_profile = fixture->plugin_state;
+        REQUIRE(processor.getLatencySamples() == (expected_latency == 0 ? kLatency : 0));
+        if (expected_latency == 0) {
+            REQUIRE(processor.setActive(true) == Steinberg::kResultOk);
+            REQUIRE(processor.setActive(false) == Steinberg::kResultOk);
+        }
+        fixture->plugin_state = expected_latency == 0 ? "tracking" : "compensated";
+        VectorStream saved;
+        REQUIRE(processor.getState(&saved) == Steinberg::kResultOk);
+        fixture->plugin_state = initial_profile;
+        VectorStream restore(saved.take());
+        REQUIRE(processor.setState(&restore) == Steinberg::kResultOk);
+        REQUIRE(processor.setActive(true) == Steinberg::kResultOk);
+        REQUIRE(processor.getLatencySamples() == expected_latency);
+    }
 
     // A monotonically rising input makes any misalignment obvious: a 0-delay
     // copy would yield output[n] == input[n], not input[n - kLatency].
@@ -4419,14 +4456,14 @@ TEST_CASE("VST3 bypass pass-through delays the dry signal by the reported latenc
         }
     }
 
-    // Steady state (past the warm-up): output[n] == input[n - kLatency].
-    for (int n = kLatency; n < kTotal; ++n) {
-        REQUIRE_THAT(captured_l[n], WithinAbs(source[n - kLatency], 1e-6f));
-        REQUIRE_THAT(captured_r[n], WithinAbs(-source[n - kLatency], 1e-6f));
+    // Steady state (past the warm-up): output[n] == input[n - expected_latency].
+    for (int n = expected_latency; n < kTotal; ++n) {
+        REQUIRE_THAT(captured_l[n], WithinAbs(source[n - expected_latency], 1e-6f));
+        REQUIRE_THAT(captured_r[n], WithinAbs(-source[n - expected_latency], 1e-6f));
     }
     // Warm-up: the first kLatency samples carry the pre-bypass (silent) delay
     // contents, not the input — confirming the delay is real, not a no-op copy.
-    for (int n = 0; n < kLatency; ++n) {
+    for (int n = 0; n < expected_latency; ++n) {
         REQUIRE_THAT(captured_l[n], WithinAbs(0.0f, 1e-6f));
     }
 }
