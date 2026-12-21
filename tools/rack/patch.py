@@ -4414,6 +4414,7 @@ class RuntimeQualityContract(NamedTuple):
     stereo: bool = False
     decorrelated_stereo: bool = False
     duration_seconds: float | None = None
+    no_melody: bool = False
 
 
 def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
@@ -4450,10 +4451,18 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
 
     sustained = affirmed(
         r"\b(drone|sustain(?:ed|ing)?|continuous|long[- ]form|holds? for)\b")
+    sequence_clauses = [
+        part for clause in clauses for part in re.split(
+            r"\band\s+(?=keep\b|add\b|include\b|use\b|preserve\b)", clause)]
     no_obvious_sequence = any(
         re.search(r"\b(?:no|not|without|avoid|do not|don't)\b[^,]{0,80}"
-                  r"\b(?:obvious )?(?:sequenc|arpeggi|melod|drum|rhythm)", clause)
-        or re.search(r"\bless\b[^,]{0,40}\b(?:sequenc|melod|rhythm)", clause)
+                  r"\b(?:obvious )?(?:sequenc|arpeggi|drum|rhythm)", clause)
+        or re.search(r"\bless\b[^,]{0,40}\b(?:sequenc|rhythm)", clause)
+        for clause in sequence_clauses)
+    no_melody = any(
+        re.search(r"\b(?:no|without|avoid)\s+"
+                  r"(?:(?:a|any|an|obvious|recognizable|pitched)\s+)*"
+                  r"(?:melod(?:y|ies)|melodic lines?)\b", clause)
         for clause in clauses)
     layer_match = next((match for clause in clauses for match in re.finditer(
         r"\b(multiple|several|complementary|contrasting|independent|two|three|"
@@ -4499,6 +4508,7 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
     return RuntimeQualityContract(
         sustained=sustained,
         no_obvious_sequence=no_obvious_sequence,
+        no_melody=no_melody,
         multiple_audible_layers=multiple_audible_layers,
         minimum_audible_layers=minimum_audible_layers,
         spectral_evolution=spectral_evolution,
@@ -4538,12 +4548,18 @@ def runtime_quality_contract_prompt(contract: RuntimeQualityContract) -> str:
             "measured evolution" if contract.evolving else
             "measured behavior") +
             f" across {contract.duration_seconds:g} seconds")
-    if not requirements:
-        return ""
-    return ("\n---\n\n## Measured runtime quality contract\n\n"
-            "These requirements came directly from the request and are checked "
-            "from real Rack DSP, not inferred from module names or cables:\n" +
-            "\n".join(f"  - {item}." for item in requirements) + "\n")
+    prompt = ""
+    if requirements:
+        prompt = ("\n---\n\n## Measured runtime quality contract\n\n"
+                  "These requirements came directly from the request and are checked "
+                  "from real Rack DSP, not inferred from module names or cables:\n" +
+                  "\n".join(f"  - {item}." for item in requirements) + "\n")
+    if contract.no_melody:
+        prompt += ("\n## Musical direction\n\n"
+                   "Avoid a recognizable pitched melody. Preserve any rhythm or "
+                   "modulation requested in the brief. Pitch movement alone is "
+                   "not evidence of a melody.\n")
+    return prompt
 
 
 def runtime_quality_layer_paths(patch: dict, inv: dict) -> list[set]:
