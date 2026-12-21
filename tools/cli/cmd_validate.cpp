@@ -336,10 +336,12 @@ int cmd_validate(const std::vector<std::string>& args) {
 #ifdef _WIN32
         return std::string("set \"PULP_DISABLE_PLUGIN_EDITOR=1\" && "
                            "set \"PULP_HEADLESS=1\" && "
+                           "set \"PULP_AUDIO_DEVICE=null\" && "
                            "set \"PULP_TEST_MODE=1\" && ") + cmd;
 #else
         return std::string("PULP_DISABLE_PLUGIN_EDITOR=1 "
                            "PULP_HEADLESS=1 "
+                           "PULP_AUDIO_DEVICE=null "
                            "PULP_TEST_MODE=1 ") + cmd;
 #endif
     };

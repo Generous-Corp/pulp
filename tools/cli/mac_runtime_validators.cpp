@@ -224,7 +224,7 @@ ValidatorResult run_standalone_validator(const fs::path& bundle,
     }
 #endif
     std::ostringstream cmd;
-    cmd << "PULP_DISABLE_PLUGIN_EDITOR=1 PULP_HEADLESS=1 "
+    cmd << "PULP_DISABLE_PLUGIN_EDITOR=1 PULP_HEADLESS=1 PULP_AUDIO_DEVICE=null "
         << "PULP_SCREENSHOT=" << sh_quote(screenshot_path) << " "
         << q(exe);
     auto [rc, out] = env.run_capture(cmd.str());
