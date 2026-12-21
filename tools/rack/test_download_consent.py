@@ -133,6 +133,61 @@ class DownloadConsentTests(unittest.TestCase):
         free = self.library_brief_under(self.settings_with(), {})
         self.assertIn("fetched automatically", free)
 
+    def paid_brief(self, prompt, *, installed=None, owned=(), **options):
+        cat = {"ThoowRhythmicon": {"brand": "Thoow", "name": "Thoow Rhythmicon",
+                                  "premium": True},
+               "ThoowShapes": {"brand": "Thoow", "name": "Thoow Shapes"}}
+        midx = {"ThoowRhythmicon": {"Rhythmicon": {"name": "Rhythmicon"}}}
+        out = io.StringIO()
+        with mock.patch.object(patch, "catalog", return_value=cat), \
+                mock.patch.object(patch, "module_index", return_value=midx), \
+                mock.patch.object(patch, "entitlements_cached", return_value=set(owned)), \
+                mock.patch.object(patch, "installable_here", return_value=True), \
+                mock.patch.object(patch, "rack_library_token", return_value=None), \
+                mock.patch.object(patch, "settings", return_value=self.settings_with()), \
+                mock.patch.object(patch, "_SAID_UNAVAILABLE", False), \
+                mock.patch.object(patch, "install_module") as install, \
+                contextlib.redirect_stdout(out):
+            brief = patch.library_brief(prompt, installed or {}, **options)
+            install.assert_not_called()
+        return brief, out.getvalue()
+
+    def test_rhythmic_prose_does_not_report_a_paid_maker(self):
+        brief, note = self.paid_brief(
+            "Build a self-playing stereo suspended chord with three continuous "
+            "voices at D3, A3 and E4. Keep those pitches fixed, with no melody, "
+            "rhythmic retriggering or external input.", mentions={})
+        self.assertNotIn("### NOT available", brief)
+        self.assertNotIn("Thoow", note)
+
+    def test_affirmed_paid_maker_is_reported_but_excluded_maker_is_not(self):
+        brief, note = self.paid_brief("Use @Thoow in this chord.")
+        self.assertIn("### NOT available", brief)
+        self.assertIn("Thoow is paid", note)
+
+        brief, note = self.paid_brief("Build a chord without @Thoow.")
+        self.assertNotIn("### NOT available", brief)
+        self.assertNotIn("Thoow", note)
+
+    def test_paid_module_is_reported_even_with_an_installed_sibling(self):
+        for reference in ("ThoowRhythmicon/Rhythmicon", "@Rhythmicon"):
+            with self.subTest(reference=reference):
+                brief, note = self.paid_brief(
+                    f"Use {reference} for the clock.", installed={"ThoowShapes": {}})
+                unavailable = brief.split("### NOT available")[1]
+                self.assertIn("Thoow Rhythmicon", unavailable)
+                self.assertIn("Thoow Rhythmicon is paid", note)
+
+    def test_removed_or_owned_module_has_no_paid_unavailable_notice(self):
+        brief, note = self.paid_brief("Remove @Rhythmicon.")
+        self.assertNotIn("### NOT available", brief)
+        self.assertFalse(note)
+
+        brief, note = self.paid_brief("Use @Rhythmicon.", owned={"ThoowRhythmicon"})
+        self.assertIn("### Owned, not yet installed", brief)
+        self.assertNotIn("### NOT available", brief)
+        self.assertFalse(note)
+
     def test_the_new_values_are_writable(self):
         with tempfile.TemporaryDirectory() as home:
             path = os.path.join(home, "settings.json")
