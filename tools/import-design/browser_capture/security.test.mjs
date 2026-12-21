@@ -24,6 +24,7 @@ import {
   isPublicAddress,
   maskSecretText,
   normalizeSvgTemplateAttributes,
+  prepareAuthorizedHtml,
   normalizeDeclaredHttpsOrigins,
   sanitizeCaptureError,
   sanitizeSnapshot,
@@ -42,6 +43,13 @@ test("normalizes only unresolved SVG numeric template attributes", () => {
 test("preserves ordinary static SVG attributes byte-for-byte", () => {
   const source = '<line x1="0" y1="1" x2="2" y2="3" />';
   assert.equal(normalizeSvgTemplateAttributes(source), source);
+});
+
+test("prepares dynamic SVG HTML with reversible runtime restoration", () => {
+  const prepared = prepareAuthorizedHtml('<html><head></head><body><line y1="{{c.sy}}"></body></html>');
+  assert.match(prepared, /data-pulp-template-y1="\{\{c\.sy\}\}" y1="0"/);
+  assert.match(prepared, /data-vellum-svg-template-restore/);
+  assert.match(prepared, /removeAttribute\(attribute\)/);
 });
 
 const execFileAsync = promisify(execFile);
@@ -65,7 +73,7 @@ test("authorized loopback server resolves sibling assets but no escapes",
     const outside = path.join(tree, "outside.txt");
     await mkdir(path.join(staged, "assets"), { recursive: true });
     await writeFile(path.join(staged, "index.html"),
-      '<script src="./assets/support.js"></script>');
+      '<html><head></head><body><line y1="{{c.sy}}"></body></html>');
     await writeFile(path.join(staged, "assets", "support.js"), "support();");
     await writeFile(outside, "secret");
     if (process.platform !== "win32") {
@@ -79,7 +87,9 @@ test("authorized loopback server resolves sibling assets but no escapes",
     try {
       const entry = await fetch(served.entryUrl);
       assert.equal(entry.status, 200);
-      assert.match(await entry.text(), /support\.js/);
+      const entryText = await entry.text();
+      assert.match(entryText, /data-pulp-template-y1="\{\{c\.sy\}\}" y1="0"/);
+      assert.match(entryText, /data-vellum-svg-template-restore/);
 
       const sibling = await fetch(`${served.privatePrefix}assets/support.js`);
       assert.equal(sibling.status, 200);
