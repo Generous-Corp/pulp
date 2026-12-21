@@ -1,0 +1,24 @@
+name: tools future-clock canary
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  future-clock:
+    name: Python tools at real and future clocks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Run tools suites at real and future clocks
+        run: python3 tools/ci/run_future_clock_tests.py

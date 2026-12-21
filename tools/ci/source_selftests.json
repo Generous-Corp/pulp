@@ -350,6 +350,12 @@
       ]
     },
     {
+      "name": "future-clock-canary-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_future_clock_tests.py"
+      ]
+    },
+    {
       "name": "clock-only-temp-key-guard",
       "argv": [
         "{repo}/tools/scripts/clock_only_temp_key_guard.py"
