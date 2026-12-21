@@ -215,15 +215,21 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
             "Slew": {"tags": ["Slew limiter"], "inputs": ["CV"],
                      "roles_in": ["Cv"], "outputs": ["CV"],
                      "roles_out": ["Cv"]},
-            "Clock": {"tags": ["Clock generator"], "outputs": ["Clock"]},
+            "Clock": {"tags": ["Clock generator"], "outputs": ["Clock"],
+                      "roles_out": ["Clock"]},
             "Steps": {"tags": ["Sequencer"], "inputs": ["Clock"],
                       "outputs": ["CV", "Gate"]},
             "Envelope": {"tags": ["Envelope generator"], "inputs": ["Gate"],
                          "outputs": ["CV"]},
             "Amp": {"tags": ["Voltage-controlled amplifier"],
-                    "inputs": ["Audio", "CV"], "outputs": ["Audio"]},
+                    "inputs": ["Audio", "CV"], "roles_in": ["Audio", "Cv"],
+                    "outputs": ["Audio"], "roles_out": ["Audio"]},
             "Filter": {"tags": ["Filter"], "inputs": ["Audio"],
-                       "outputs": ["Low-pass"]},
+                       "roles_in": ["Audio"], "outputs": ["Low-pass"],
+                       "roles_out": ["Audio"]},
+        }}
+        inv["Unrelated"] = {"modules": {
+            f"Utility{index}": {"tags": ["Utility"]} for index in range(100)
         }}
         prompt = (
             "Create a self-playing 1970s-style analog lead. Play A3, E4, C4, G3 "
@@ -238,6 +244,7 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
         def check_inventory(model_inventory, *_args, **_kwargs):
             self.assertEqual(set(inv["Library"]["modules"]),
                              set(model_inventory["Library"]["modules"]))
+            self.assertNotIn("Unrelated", model_inventory)
             raise InventoryRendered
 
         with mock.patch.object(P, "catalog", return_value={}), \
