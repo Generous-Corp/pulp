@@ -6728,7 +6728,8 @@ def ensure_named_installed(prompt: str, inv: dict, cat: dict, midx: dict,
 
 
 def library_brief(prompt: str, inv: dict, limit: int = 70,
-                  mentions: dict | None = None) -> str:
+                  mentions: dict | None = None, *,
+                  midx: dict | None = None) -> str:
     """What this machine can actually use, written for the model.
 
     THE MODEL WAS BLIND. It received a task and a vocabulary and no inventory,
@@ -6743,11 +6744,31 @@ def library_brief(prompt: str, inv: dict, limit: int = 70,
     named outright is resolved by lookup elsewhere, which costs no tokens.
     """
     cat = catalog()
+    midx = module_index() if midx is None else midx
+    if mentions is None:
+        mentions = brand_mentions(prompt, cat)
+    resolution = getattr(mentions, "resolution", None)
+    named_makers = {slug for maker in mentions.values() for slug in maker["slugs"]}
+    named_modules = (module_mentions(prompt, cat, midx, inv, mentions, resolution)
+                     if "@" in prompt or "/" in prompt else {})
+    if resolution is not None:
+        for slug in excluded_maker_plugins(resolution):
+            named_modules.pop(slug, None)
+    # Reuse the same module intent as refinement when the prompt names an exact
+    # identity. Display-name @ mentions are still resolved by module_mentions().
+    named_ids = {(plugin, qualified.split("/", 1)[1])
+                 for plugin, qualified in named_modules.items()}
+    if named_ids:
+        intent = named_module_intent(prompt, named_ids)
+        for plugin, _ in intent["absent"] | intent["decrease"] | intent["nonincreasing"]:
+            named_modules.pop(plugin, None)
+
     owned = entitlements_cached()
     words = {w.strip(".,:;()").lower()
              for w in prompt.split() if len(w.strip(".,:;()")) > 3}
 
     installed, owned_missing, fetchable, unavailable = [], [], [], []
+    unavailable_modules = []
     for slug, p in sorted(cat.items()):
         brand = p.get("brand") or p.get("name") or slug
         if slug in inv:
@@ -6755,28 +6776,29 @@ def library_brief(prompt: str, inv: dict, limit: int = 70,
             continue
         if not installable_here(p):
             continue                    # no build for this machine, at any price
-        # Cheap relevance: does the prompt reach for this by brand or name?
-        hay = f"{brand} {p.get('name','')} {slug}".lower()
-        wanted = any(w in hay or hay.startswith(w) for w in words)
         if p.get("premium"):
-            # Owned is the only distinction that matters. "In the library" is
-            # true of free plugins too, so keying the paid-for list on
-            # membership alone would tell the model this user had bought
-            # things they had not.
-            (owned_missing if slug in owned else
-             (unavailable if wanted else [])).append(brand)
+            # Keyword relevance can prioritize a free suggestion, but a paid
+            # warning must name something the request actually references.
+            if slug in owned:
+                owned_missing.append(brand)
+            elif slug in named_modules:
+                unavailable_modules.append(p.get("name") or slug)
+            elif slug in named_makers:
+                unavailable.append(brand)
         else:
+            hay = f"{brand} {p.get('name','')} {slug}".lower()
+            wanted = slug in named_makers or slug in named_modules or any(
+                word in hay for word in words)
             # (rank, brand): brands the prompt reached for sort first, so the
             # cut below can never drop one the user named. Filling this list
             # alphabetically put Valley, Sapphire, Squinky and Stoermelder --
             # all named in the prompt, all free -- behind "+51 more".
             fetchable.append((0 if wanted else 1, brand))
 
-    # A brand can be both: one free plugin installed, one premium plugin not
-    # owned. Saying "not available" about something already on the disk is
-    # just wrong, so installed wins.
+    # An installed sibling satisfies a generic maker request. A named module
+    # can still be unavailable, so retain its specific plugin notice.
     have = set(installed)
-    unavailable = [b for b in unavailable if b not in have]
+    unavailable = [b for b in unavailable if b not in have] + unavailable_modules
 
     def block(title, names, note, ranked=False):
         if not names:
@@ -6865,7 +6887,7 @@ def library_brief(prompt: str, inv: dict, limit: int = 70,
     # A maker the prompt named, expanded into that maker's modules. Last,
     # because it is the most specific thing said about this request and the
     # closest to the task that follows it.
-    out.append(brand_brief(prompt, inv, cat, module_index(), mentions))
+    out.append(brand_brief(prompt, inv, cat, midx, mentions))
     return "".join(out)
 
 
@@ -8047,7 +8069,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     for attempt in range(attempts):
         parts = [contract, module_plan,
                  runtime_quality_contract_prompt(quality_contract),
-                 library_brief(prompt, inv, mentions=mentions),
+                 library_brief(prompt, inv, mentions=mentions, midx=midx),
                  intent_context.render_tag_context(tag_references, model_inventory)]
         if base_patch is not None:
             parts.append(
