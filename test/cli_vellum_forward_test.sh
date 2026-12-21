@@ -36,6 +36,13 @@ PULP_VELLUM_CLI="$work/missing-vellum" PATH=/usr/bin:/bin \
 [ "$status" = 2 ] || fail "pulp ui without vellum returned $status, expected 2"
 grep -q "provided by the Vellum CLI, which was not found" "$work/out" ||
   fail "missing-vellum message absent: $(cat "$work/out")"
+
+status=0
+PULP_VELLUM_CLI="$work/missing-vellum" PATH=/usr/bin:/bin \
+  "$work/bin/pulp-cpp" import-design --project "$work/project" --from html --file panel.html > "$work/out" 2>&1 || status=$?
+[ "$status" = 2 ] || fail "import-design without Vellum returned $status, expected 2"
+grep -q "pulp import-design: this command is provided by the Vellum CLI, which was not found" "$work/out" ||
+  fail "import-design missing-vellum message absent: $(cat "$work/out")"
 grep -qF "sh \"\$bootstrap_dir/install.sh\" --version $pin" "$work/out" ||
   fail "missing-vellum message does not name the pinned install command: $(cat "$work/out")"
 
