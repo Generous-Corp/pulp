@@ -1006,7 +1006,9 @@ def module_runtime_contract_errors(patch: dict, inv: dict,
 
 
 def idiom_runtime_contract_errors(patch: dict, idiom: dict,
-                                  report: str) -> list[str]:
+                                  report: str,
+                                  require_decorrelated: bool = True
+                                  ) -> list[str]:
     """Measure data-declared runtime properties that topology cannot prove."""
     spec = idiom.get("runtime_contract") or {}
     if spec.get("kind") != "live_output_lanes":
@@ -1046,7 +1048,15 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
             errors.append(
                 f"{idiom.get('slug')} {label} requires mean_abs_v >= "
                 f"{floor:g}; measured {shown}")
-    maximum = spec.get("max_abs_correlation")
+    # A normal stereo-output request needs two audible lanes.  Only an
+    # explicit width/decorrelation request requires the whole mix to be
+    # decorrelated.  Centered voices plus one panned voice are valid stereo.
+    # Every stereo contract needs measurable channel differentiation.  An
+    # explicit width/decorrelation request uses its tighter configured limit.
+    # Ordinary stereo accepts a localized contribution, while still rejecting
+    # two exact copies presented on separate output IDs.
+    configured_maximum = spec.get("max_abs_correlation")
+    maximum = configured_maximum if require_decorrelated else None
     if maximum is not None and required >= 2:
         pair = next((item for item in measured.get("pairwise") or []
                      if item.get("left") == 0 and item.get("right") == 1), None)
@@ -1060,6 +1070,22 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
                 f"{idiom.get('slug')} left/right signals are effectively "
                 f"mono: abs correlation {abs(correlation):g} exceeds "
                 f"{float(maximum):g}")
+    if maximum is None and required >= 2:
+        pair = next((item for item in measured.get("pairwise") or []
+                     if item.get("left") == 0 and item.get("right") == 1), None)
+        correlation = _nested_number(pair or {}, "correlation")
+        left = _nested_number(by_source.get(labels[0]) or {}, "mean_abs_v")
+        right = _nested_number(by_source.get(labels[1]) or {}, "mean_abs_v")
+        level_delta_db = (20.0 * math.log10(left / right)
+                          if left and right else None)
+        if correlation is None or (abs(correlation) > 0.9999 and
+                                   (level_delta_db is None or
+                                    abs(level_delta_db) < 0.25)):
+            errors.append(
+                f"{idiom.get('slug')} ordinary stereo requires measurable "
+                "channel difference; exact or effectively identical lanes "
+                f"were measured (correlation={correlation!r}, "
+                f"level_delta_db={level_delta_db!r})")
     return errors
 
 
@@ -4414,6 +4440,7 @@ class RuntimeQualityContract(NamedTuple):
     stereo: bool = False
     decorrelated_stereo: bool = False
     duration_seconds: float | None = None
+    no_melody: bool = False
 
 
 def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
@@ -4450,10 +4477,18 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
 
     sustained = affirmed(
         r"\b(drone|sustain(?:ed|ing)?|continuous|long[- ]form|holds? for)\b")
+    sequence_clauses = [
+        part for clause in clauses for part in re.split(
+            r"\band\s+(?=keep\b|add\b|include\b|use\b|preserve\b)", clause)]
     no_obvious_sequence = any(
         re.search(r"\b(?:no|not|without|avoid|do not|don't)\b[^,]{0,80}"
-                  r"\b(?:obvious )?(?:sequenc|arpeggi|melod|drum|rhythm)", clause)
-        or re.search(r"\bless\b[^,]{0,40}\b(?:sequenc|melod|rhythm)", clause)
+                  r"\b(?:obvious )?(?:sequenc|arpeggi|drum|rhythm)", clause)
+        or re.search(r"\bless\b[^,]{0,40}\b(?:sequenc|rhythm)", clause)
+        for clause in sequence_clauses)
+    no_melody = any(
+        re.search(r"\b(?:no|without|avoid)\s+"
+                  r"(?:(?:a|any|an|obvious|recognizable|pitched)\s+)*"
+                  r"(?:melod(?:y|ies)|melodic lines?)\b", clause)
         for clause in clauses)
     layer_match = next((match for clause in clauses for match in re.finditer(
         r"\b(multiple|several|complementary|contrasting|independent|two|three|"
@@ -4507,14 +4542,15 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
         for clause in clauses)
     stereo = affirmed(
         r"\b(stereo|left\s*/?\s*right|independent left|decorrelated|spatial|"
-        r"extremely wide|wide on headphones)\b")
+        r"extremely wide|wide on headphones|wide image)\b")
     decorrelated_stereo = affirmed(
         r"\b(decorrelated|independent left|independent stereo|extremely wide|"
-        r"wide on headphones|wide (?:stereo|field|soundstage))\b")
+        r"wide on headphones|wide (?:stereo|field|image|soundstage))\b")
     stereo = stereo or decorrelated_stereo
     return RuntimeQualityContract(
         sustained=sustained,
         no_obvious_sequence=no_obvious_sequence,
+        no_melody=no_melody,
         multiple_audible_layers=multiple_audible_layers,
         minimum_audible_layers=minimum_audible_layers,
         spectral_evolution=spectral_evolution,
@@ -4554,12 +4590,18 @@ def runtime_quality_contract_prompt(contract: RuntimeQualityContract) -> str:
             "measured evolution" if contract.evolving else
             "measured behavior") +
             f" across {contract.duration_seconds:g} seconds")
-    if not requirements:
-        return ""
-    return ("\n---\n\n## Measured runtime quality contract\n\n"
-            "These requirements came directly from the request and are checked "
-            "from real Rack DSP, not inferred from module names or cables:\n" +
-            "\n".join(f"  - {item}." for item in requirements) + "\n")
+    prompt = ""
+    if requirements:
+        prompt = ("\n---\n\n## Measured runtime quality contract\n\n"
+                  "These requirements came directly from the request and are checked "
+                  "from real Rack DSP, not inferred from module names or cables:\n" +
+                  "\n".join(f"  - {item}." for item in requirements) + "\n")
+    if contract.no_melody:
+        prompt += ("\n## Musical direction\n\n"
+                   "Avoid a recognizable pitched melody. Preserve any rhythm or "
+                   "modulation requested in the brief. Pitch movement alone is "
+                   "not evidence of a melody.\n")
+    return prompt
 
 
 def runtime_quality_layer_paths(patch: dict, inv: dict) -> list[set]:
@@ -4778,6 +4820,7 @@ def long_horizon_evolution_errors(
     material_layer_roots: list[set] = []
     sustained_failures: list[float] = []
     decorrelation_failures: list[tuple[float, float | None]] = []
+    stereo_difference_failures: list[float] = []
     for checkpoint in checkpoints:
         start = checkpoint.get("start_seconds")
         cables = ((checkpoint.get("report") or {}).get("cables") or [])
@@ -4856,21 +4899,27 @@ def long_horizon_evolution_errors(
         centroids.append(
             sum(hz * amount for hz, amount in weighted if hz > 0.0) / weight
             if weight > 0.0 else 0.0)
-        if len(cables) >= 2 and all(
+        both_live = len(cables) >= 2 and all(
                 float(cables[index].get("mean_abs_v") or 0.0) >= material_floor
-                for index in (0, 1)):
+                for index in (0, 1))
+        if both_live:
             left = float(cables[0].get("mean_abs_v") or 0.0)
             right = float(cables[1].get("mean_abs_v") or 0.0)
             balances.append(20.0 * math.log10(left / right))
-        if contract.decorrelated_stereo:
+        if contract.stereo:
             pair = next((item for item in
                          (checkpoint.get("report") or {}).get("pairwise") or []
                          if item.get("left") == 0 and item.get("right") == 1),
                         None)
             correlation = _nested_number(pair or {}, "correlation")
-            if correlation is None or abs(correlation) > 0.95:
-                decorrelation_failures.append(
-                    (float(start or 0.0), correlation))
+            if contract.decorrelated_stereo:
+                if correlation is None or abs(correlation) > 0.95:
+                    decorrelation_failures.append(
+                        (float(start or 0.0), correlation))
+            elif both_live and (correlation is None or
+                                (abs(correlation) > 0.9999 and
+                                 abs(balances[-1]) < 0.25)):
+                stereo_difference_failures.append(float(start or 0.0))
 
     positive_levels = [value for value in levels if value > 0.0]
     level_span_db = (20.0 * math.log10(max(positive_levels) /
@@ -4933,6 +4982,11 @@ def long_horizon_evolution_errors(
         errors.append(
             "runtime quality FAIL: stereo was requested, but a left/right "
             "lane fell more than 20 dB below the dominant output")
+    if stereo_difference_failures:
+        shown = ", ".join(f"{start:g}s" for start in stereo_difference_failures[:4])
+        errors.append(
+            "runtime quality FAIL: ordinary stereo requires measurable left/right "
+            f"difference; effectively identical or unmeasured near {shown}")
     if contract.decorrelated_stereo and decorrelation_failures:
         shown = ", ".join(
             f"{start:g}s={'UNMEASURED' if value is None else f'{abs(value):.3f}'}"
@@ -7604,7 +7658,8 @@ def output_repair_qualification_errors(
     runtime_idiom = idioms.get(
         diagnosis.built or effective_claimed.slug, {}) \
         if effective_claimed.gating else {}
-    errors += idiom_runtime_contract_errors(candidate, runtime_idiom, report)
+    errors += idiom_runtime_contract_errors(
+        candidate, runtime_idiom, report, quality_contract.decorrelated_stereo)
     if checkpoints:
         errors += long_horizon_evolution_errors(
             report, quality_contract,
@@ -7858,7 +7913,12 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             "instrument. Do not add the generic multi-module topology for "
             "that idiom. The versioned authoring, cable, parameter, and "
             "runtime requirements in the inventory remain mandatory.\n")
-    tag_modules = required_tag_candidate_allowlist(inv, narrowed=bool(selected))
+    output_only_fresh = (
+        base_patch is None and not named_intent["required"] and selected
+        and all(is_audio_interface({"plugin": plugin, "model": model})
+                for plugin, model in selected))
+    tag_modules = required_tag_candidate_allowlist(
+        inv, narrowed=bool(selected) and not output_only_fresh)
     if allowed_modules is not None:
         tag_modules &= allowed_modules
     required_tag_additions = tag_references if base_patch is None else \
@@ -7885,6 +7945,11 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     if selected and "AudioInterface2" in (
             inv.get("Core", {}).get("modules") or {}):
         selected.add(("Core", "AudioInterface2"))
+    # Output-only idioms such as stereo spread constrain the destination,
+    # leaving the source open. Keep their output guidance without treating
+    # the interface choices as the entire inventory for a fresh patch.
+    if output_only_fresh:
+        selected.clear()
     if exclusive_plugins:
         selected &= exclusive_allowed
         model_inventory = inventory_subset(
@@ -8250,7 +8315,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             diagnosis.built or effective_claimed.slug, {}) \
             if effective_claimed.gating else {}
         runtime_errors += idiom_runtime_contract_errors(
-            patch, runtime_idiom, report)
+            patch, runtime_idiom, report, quality_contract.decorrelated_stereo)
         if runtime_errors:
             diagnosis = diagnosis._replace(
                 behaviour=diagnosis.behaviour + runtime_errors)

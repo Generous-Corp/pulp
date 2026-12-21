@@ -448,6 +448,13 @@ same at distant checkpoints. Keep those event-scale requests in the brief.
 Use long-horizon evolution checks for material change over time or across
 repetitions, including when a repeating phrase is also requested.
 
+A request for no melody can still call for rhythmic percussion or tremolo.
+Keep the melody exclusion in the generated brief and apply sequencing
+rejection only when that structure is separately excluded. Raw note counts
+from rendered audio can mistake continuous glides for discrete notes.
+A noise burst alone does not establish a snare or a finite trigger train.
+Reserve those hard topology claims for their specific language.
+
 ## What the model knows about a module
 
 An explicit `#Tag` and a claimed idiom are two independent constraints. The
@@ -990,10 +997,16 @@ from the map like a library with nothing in it:
 - *Rack aborts inside its MIDI init.* `rack::rtmidiInit` → `MidiInCore` →
   `getCoreMidiClientSingleton` throws, the exception crosses a `noexcept`
   boundary, and the process aborts about 170ms in — before any patch is
-  parsed and before any of our code is reachable. **It is sporadic, and the
-  retry is the entire remedy.** Two confident explanations for it have now
-  been measured and both are wrong, so do not reach for a third without
-  numbers:
+  parsed and before any of our code is reachable. The fidelity runner retries
+  only when the launched child's isolated log or a PID- and parent-matched
+  macOS report confirms the pre-load MIDI abort. Stop on an unexplained exit
+  or any sign the patch started loading. The retry recovers intermittent
+  failures. Preventing the abort requires the Rack dependency to propagate
+  the MIDI client creation error to the driver's catch handler. Fault
+  injection against Rack 2.6.6's pinned RtMidi verified that removing the
+  conflicting exception declaration lets both input and output creation
+  failures reach that handler. Two proposed explanations for the intermittent
+  client creation failure did not match the measurements:
 
   | explanation | prediction | measured |
   |---|---|---|
