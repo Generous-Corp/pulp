@@ -46,8 +46,8 @@ void print_help() {
            "active project build. Arguments after `--` are passed to the launched\n"
            "application.\n\n"
            "Options:\n"
-           "  --headless              Run without a window; render offscreen.\n"
-           "                          (Forwarded as --headless and PULP_HEADLESS=1.)\n"
+           "  --headless              Render offscreen with no speaker output by default.\n"
+           "                          Set PULP_AUDIO_DEVICE explicitly to override.\n"
            "  --screenshot <file>     Save a PNG screenshot to <file> after rendering.\n"
            "                          (Forwarded as --screenshot <file> and\n"
            "                          PULP_SCREENSHOT=<file>. Implies --headless.)\n"
@@ -299,7 +299,11 @@ int cmd_run(const std::vector<std::string>& args) {
 
     // Set env vars so binaries that prefer env over argv (or that can't
     // be modified to parse new flags) still pick up the headless mode.
-    if (opts.headless) set_env(kHeadlessEnv, "1");
+    if (opts.headless) {
+        set_env(kHeadlessEnv, "1");
+        const char* device = std::getenv("PULP_AUDIO_DEVICE");
+        if (!device || !*device) set_env("PULP_AUDIO_DEVICE", "null");
+    }
     if (!opts.screenshot_path.empty()) set_env(kScreenshotEnv, opts.screenshot_path);
     if (opts.frames != 1) set_env(kFramesEnv, std::to_string(opts.frames));
     if (opts.audio_inspector) set_env(kAudioInspectorEnv, "1");
