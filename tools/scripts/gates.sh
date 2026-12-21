@@ -91,6 +91,7 @@
 #     ./tools/scripts/gates.sh main                # custom base
 #     ./tools/scripts/gates.sh --bootstrap         # also install what preflight finds missing
 #     PULP_GATES_BASE=develop ./tools/scripts/gates.sh
+#     ./tools/scripts/gates.sh --rerun-failed build/gates-last-run.json
 #
 # Exit codes:
 #   0 — all gates pass
@@ -105,6 +106,27 @@ if [ -z "$ROOT" ]; then
     exit 2
 fi
 cd "$ROOT" || exit 2
+
+# A rerun is handled before preflight and all other gates. The helper validates
+# the exact HEAD and refuses any non-timeout failure.
+rerun_summary=""
+next_args=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --rerun-failed)
+            [ "$#" -ge 2 ] || { echo "gates.sh: --rerun-failed needs a summary file" >&2; exit 2; }
+            rerun_summary="$2"
+            shift 2 ;;
+        *) next_args+=("$1"); shift ;;
+    esac
+done
+if [ -z "$rerun_summary" ] && [ -n "${PULP_GATES_RERUN_FAILED:-}" ]; then
+    rerun_summary="$PULP_GATES_RERUN_FAILED"
+fi
+if [ -n "$rerun_summary" ]; then
+    exec "${PYTHON:-python3}" "$ROOT/tools/scripts/gates_rerun_failed.py" "$rerun_summary" --repo-root "$ROOT"
+fi
+set -- "${next_args[@]}"
 
 # Every prerequisite is checked once, up front, and reported as one list with
 # its fix command (gates_preflight.py); --bootstrap also performs the safe
@@ -281,6 +303,16 @@ failed_gates=()
 gate_fail() { fail=1; failed_gates+=("$1"); }
 # Every suite a lane could not run locally, collected for the summary.
 not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
+ctest_failure_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-failures.XXXXXX")"
+record_ctest_failures() {
+    local suite="$1" log="$2" line name status
+    while IFS= read -r line; do
+        name="$(sed -E 's/^.*Test #[0-9]+: (.*) \.\.\.\*\*\*(Timeout|Failed).*/\1/' <<<"$line")"
+        status="$(sed -E 's/^.*\.\.\.\*\*\*(Timeout|Failed).*/\1/' <<<"$line" | tr '[:upper:]' '[:lower:]')"
+        [ "$name" = "$line" ] && continue
+        printf '%s\t%s\t%s\n' "$suite" "$status" "$name" >>"$ctest_failure_log"
+    done < <(grep -E 'Test #[0-9]+: .*\.\.\.\*\*\*(Timeout|Failed)' "$log" || true)
+}
 if [ "$gates_preflight_skipped" -eq 1 ]; then
     echo "[preflight] NOT CHECKED: prerequisites (PULP_GATES_SKIP_PREFLIGHT=1); a gate below can fail on a missing SDK, package, merge driver or history" >>"$not_checked_log"
 fi
@@ -288,7 +320,7 @@ if [ "$gate_host_builds_skipped" -eq 1 ]; then
     # Listed in the summary, so the verdict reads "not a full pass" here.
     echo "[gate-host] NOT CHECKED: $gate_host_skipped_what — refused on this gate host (TARTCI_ROLE=${PULP_GATE_HOST_ROLE:-unknown}); run tools/scripts/gates.sh $BASE on a TARTCI_ROLE=light host (m1) or a disposable VM" >>"$not_checked_log"
 fi
-trap 'rm -f "$not_checked_log"' EXIT
+trap 'rm -f "$not_checked_log" "$ctest_failure_log"' EXIT
 
 # yaml-guard begin
 # A gate whose checker imports PyYAML runs only when "$PYTHON" has it. Without
@@ -813,6 +845,7 @@ if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.
             echo "  $src_lane: failing — CI runs these; fix before pushing." >&2
             gate_fail "$src_lane"
         fi
+        record_ctest_failures "$src_lane" "$src_selftest_log"
         # A suite that did not run is not a pass; the summary lists every one.
         sed -n "s/^source-selftests: \(NOT CHECKED locally: .*\)/[$src_lane] \1/p; s/^source-selftests: \(NO USABLE BUILD: .*\)/[$src_lane] \1/p" \
             "$src_selftest_log" >>"$not_checked_log"
@@ -1424,6 +1457,24 @@ for local_gate in migration_note_guard.py text_encoding_lint.py script_inputs_pr
 done
 
 # ── Summary ────────────────────────────────────────────────────────────────
+write_gate_summary() {
+    local result="$1" summary="$ROOT/build/gates-last-run.json"
+    mkdir -p "${summary%/*}"
+    "$PYTHON" - "$summary" "$BASE" "$result" "$ctest_failure_log" <<'PY_SUMMARY'
+import json, pathlib, subprocess, sys
+summary, base, result, failures = sys.argv[1:]
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+items = []
+path = pathlib.Path(failures)
+if path.exists():
+    for line in path.read_text(encoding="utf-8").splitlines():
+        suite, status, name = line.split("\t", 2)
+        items.append({"suite": suite, "status": status, "name": name})
+out = {"base": base, "head": head, "suites": [{"name": "gates", "result": result}],
+       "ctest_failures": items, "result": result}
+pathlib.Path(summary).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+PY_SUMMARY
+}
 diff_cover_hint() {
     if [ "$gate_host_builds_skipped" -eq 1 ]; then
         echo "  Diff-coverage NOT run, and refused on this gate host. Run it on a" >&2
@@ -1449,14 +1500,17 @@ if [ "$fail" -eq 0 ] && { [ "$not_checked" -gt 0 ] || [ -n "$no_build" ]; }; the
         echo "       Configure one with Ninja (pulp build), or set PULP_GATES_BUILD_DIR." >&2
     fi
     echo "" >&2
+    write_gate_summary "passed-with-not-checked"
     diff_cover_hint
     exit 0
 elif [ "$fail" -eq 0 ]; then
     echo "gates: ✓ all gates pass — safe to push." >&2
     echo "" >&2
+    write_gate_summary "passed"
     diff_cover_hint
     exit 0
 else
+    write_gate_summary "failed"
     failed_gates_joined=$(printf '%s, ' ${failed_gates[@]+"${failed_gates[@]}"})
     failed_gates_joined=${failed_gates_joined%, }
     echo "gates: failed: ${failed_gates_joined}" >&2
