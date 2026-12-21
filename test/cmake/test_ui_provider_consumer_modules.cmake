@@ -229,7 +229,11 @@ elseif(SCENARIO STREQUAL "aax")
         return()
     endif()
     set(_call
-        "set(PULP_HAS_AAX TRUE)\n"
+        "set(PULP_ENABLE_AAX TRUE)\n"
+        "unset(PULP_HAS_AAX)\n"
+        "function(pulp_configure_aax_sdk)\n"
+        "    set(PULP_HAS_AAX TRUE PARENT_SCOPE)\n"
+        "endfunction()\n"
         "function(pulp_ensure_aax_sdk_targets)\nendfunction()\n"
         "file(WRITE \"\${CMAKE_BINARY_DIR}/aax_stub.cpp\" \"int pulp_aax_stub() { return 0; }\\n\")\n"
         "add_library(pulp-aax-library INTERFACE)\n"
@@ -341,10 +345,12 @@ elseif(SCENARIO STREQUAL "standalone")
         "endforeach()\n"
         "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpRuntimeStaging.cmake\")\n")
     string(JOIN "" _hosts ${_hosts})
+    # Fontconfig discovery adds a platform library independent of host selection.
     set(_call
         "pulp_add_plugin(Papp BUNDLE_ID dev.pulp.app UI ui-pkg FORMATS Standalone)\n"
         "get_target_property(_bundle Papp_Standalone MACOSX_BUNDLE)\n"
         "get_target_property(_links Papp_Standalone LINK_LIBRARIES)\n"
+        "list(REMOVE_ITEM _links PkgConfig::_PULP_Papp_Standalone_FONTCONFIG)\n"
         "message(STATUS \"standalone-bundle=[\${_bundle}] links=[\${_links}]\")\n")
     string(JOIN "" _call ${_call})
     foreach(_mode pulp vellum)
@@ -364,6 +370,7 @@ elseif(SCENARIO STREQUAL "standalone")
     set(_default
         "pulp_add_plugin(Pdef BUNDLE_ID dev.pulp.def FORMATS Standalone)\n"
         "get_target_property(_links Pdef_Standalone LINK_LIBRARIES)\n"
+        "list(REMOVE_ITEM _links PkgConfig::_PULP_Pdef_Standalone_FONTCONFIG)\n"
         "message(STATUS \"default-links=[\${_links}]\")\n")
     string(JOIN "" _default ${_default})
     _expect_pass(vellum default "${_hosts}${_default}")
