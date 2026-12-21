@@ -74,6 +74,9 @@ VERSION_SKILL_CHECK = REPO_ROOT / ".github" / "workflows" / "version-skill-check
 VERSION_AT_LAND = REPO_ROOT / ".github" / "workflows" / "version-at-land.yml"
 RELEASE_SIGNING_HELPER = REPO_ROOT / "tools" / "scripts" / "configure_release_bot_ssh_signing.sh"
 SHIPYARD_CONFIG = REPO_ROOT / ".shipyard" / "config.toml"
+RENDER_TOOLCHAIN_SKILL = (
+    REPO_ROOT / ".agents" / "skills" / "render-toolchain-update" / "SKILL.md"
+)
 
 
 def unix_package_source(case: unittest.TestCase) -> str:
@@ -1965,6 +1968,44 @@ class SingleOwnerReleasePublication(unittest.TestCase):
                     "published, or a re-dispatch will try to write to an "
                     "immutable release.",
                 )
+
+    def test_finalizer_rejects_public_release_created_by_this_job(self) -> None:
+        """A create step that leaves a public release must fail closed.
+
+        The create action is third-party and can publish despite its draft input.
+        A public release created by this job must therefore go through the same
+        asset and checksum verification as a draft, rather than becoming a
+        successful no-op.
+        """
+        steps = self.workflow["jobs"]["release"]["steps"]
+        by_name = {step.get("name"): step for step in steps}
+        marker = by_name.get("Record release creation")
+        self.assertIsNotNone(marker)
+        self.assertEqual(marker["id"], "create_release_marker")
+        self.assertIn('echo "ran=true" >> "$GITHUB_OUTPUT"', marker["run"])
+
+        finalizer = by_name["Verify assets, generate SHA256SUMS, publish"]
+        self.assertEqual(
+            finalizer["env"]["CREATE_RAN"],
+            "${{ steps.create_release_marker.outputs.ran || 'false' }}",
+        )
+        run_block = finalizer["run"]
+        public_branch = run_block[run_block.index('if [ "${state}" = "false" ]'):]
+        self.assertIn('[ "${CREATE_RAN}" = "true" ]', public_branch)
+        self.assertIn("refusing to skip verification", public_branch)
+        self.assertIn("exit 1", public_branch)
+
+    def test_render_toolchain_skill_describes_text_level_finalizer_check(self) -> None:
+        """Keep the skill's release-test claim aligned with its implementation."""
+        skill = RENDER_TOOLCHAIN_SKILL.read_text(encoding="utf-8")
+        self.assertIn(
+            "checks the finalizer's workflow text",
+            skill,
+        )
+        self.assertNotIn(
+            "executes the finalizer against a fake `gh`",
+            skill,
+        )
 
     def test_runs_are_serialized_on_the_TAG_not_the_dispatch_ref(self) -> None:
         """Same-tag runs must share one concurrency group.
