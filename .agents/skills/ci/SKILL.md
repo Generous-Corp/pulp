@@ -295,6 +295,11 @@ be absent without appearing in that field. Configure against the immutable
 Skia cache generation so the manifest can identify the pinned Skia link input.
 Apply `external_link_violations` before uploading the manifests.
 
+The Android rows install the NDK that the closure pins into the SDK-managed
+layout when the runner lacks it, check for its toolchain file, and only then
+export its root. `test_workflow_lint.py` checks the install order and the reuse
+of the pin.
+
 ## A `run:` step stops at the first failing command
 
 GitHub's default shell for `run:` is `bash -e {0}` (no pipefail), so a step
@@ -315,6 +320,10 @@ fixtures all passed, with `printf: write error: Broken pipe` one line above.
 Search a captured variable with a here-string (`grep -Fq "$m" <<<"$output"`)
 instead of piping `printf` into it. `tools/ci/test_android_fixture_lane.py`
 reproduces the case through a fake `adb` (marker first, then 200k lines).
+
+A writer that never ends has the same problem: `yes | sdkmanager --licenses`
+fails with status 141 once `sdkmanager` exits. Write `{ yes || true; } |` so
+only the consumer's status counts, as `vellum-platform-closure.yml` does.
 
 ## Build emitters always use the governor
 
