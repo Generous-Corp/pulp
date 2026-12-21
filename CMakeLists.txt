@@ -1496,6 +1496,8 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND TARGET PulpGain_CLAP)
                 -P ${CMAKE_SOURCE_DIR}/test/cmake/plugin_lab_clap_roundtrip.cmake)
         set_tests_properties(plugin-lab-clap-roundtrip PROPERTIES
             LABELS "validation;clap;cli;plugin-lab"
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             TIMEOUT 60)
     endif()
 endif()

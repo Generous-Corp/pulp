@@ -519,7 +519,9 @@ if(PULP_BUILD_TESTS)
                 "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/cli-only-install"
                 -P "${CMAKE_SOURCE_DIR}/test/cmake/test_cli_only_install_launches.cmake")
         set_tests_properties(cli-only-install-launches PROPERTIES
-            LABELS "cli;install" TIMEOUT 120)
+            LABELS "cli;install" TIMEOUT 120
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
     endif()
 
     if(NOT WIN32)
@@ -528,6 +530,8 @@ if(PULP_BUILD_TESTS)
                 "$<TARGET_FILE:pulp-cli>" "${_pulp_cli_vellum_version}")
         set_tests_properties(cli-vellum-forward PROPERTIES
             LABELS "cli"
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
             PASS_REGULAR_EXPRESSION "PASS: pulp ui forwards to vellum")
     endif()
@@ -603,6 +607,8 @@ if(PULP_BUILD_TESTS)
                 -P ${CMAKE_SOURCE_DIR}/test/cmake/gpu_probe_cli_tests.cmake)
         set_tests_properties(cli-gpu-probe-contract PROPERTIES
             LABELS "gpu;gpu-probe;cli"
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             RESOURCE_LOCK pulp_gpu)
 
         if(APPLE AND PULP_ENABLE_PROJECT_PACKAGE)
@@ -635,6 +641,8 @@ if(PULP_BUILD_TESTS)
             # reports the other test's window as a dirty checkout.
             set_tests_properties(cli-gpu-clean-agent-preparer-contract PROPERTIES
                 LABELS "gpu;gpu-probe;cli;clean-agent-preparer"
+                PULP_SELECT_WITH_TARGETS "pulp-cli"
+                REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
                 RESOURCE_LOCK "pulp_gpu;agent-capability-manifest-source")
             if(_pulp_gpu_clean_agent_multi_config)
                 set_tests_properties(cli-gpu-clean-agent-preparer-contract PROPERTIES
@@ -801,6 +809,8 @@ if(PULP_BUILD_TESTS)
                 "-DEXPECTED_REGEX=pulp host: failed to load"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/check_cli_host_error.cmake")
         set_tests_properties("cli-host-missing-path-${_pulp_host_format}" PROPERTIES
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             PASS_REGULAR_EXPRESSION "verified CLI host contract")
     endforeach()
 
@@ -1028,6 +1038,21 @@ if(PULP_BUILD_TESTS)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_cli_error.cmake")
     set_tests_properties(cli-audio-excerpt-find-invalid-min-score PROPERTIES
         PASS_REGULAR_EXPRESSION "verified CLI failure contract")
+
+    set_tests_properties(
+        cli-forge-catalog-write
+        cli-cache-status-subdir
+        cli-host-help
+        cli-host-missing-args
+        cli-host-missing-path-auv3-short-format
+        cli-host-missing-path-with-id
+        cli-host-missing-path-rescan-hint
+        cli-dsp-capabilities-write
+        cli-audio-excerpt-find-invalid-top
+        cli-audio-excerpt-find-invalid-min-score
+        PROPERTIES
+        PULP_SELECT_WITH_TARGETS "pulp-cli"
+        REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
 
     # Verify 'new' alias is removed — should print unknown command
     add_test(NAME cli-no-new-alias

@@ -50,7 +50,9 @@ if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
                 -DNODE=${_node} "-DTYPE=${_type}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/g11_notation_refusal.cmake)
         set_tests_properties(${_example}-notation-refusal PROPERTIES
-            LABELS "graph;g11;notation" TIMEOUT 60)
+            LABELS "graph;g11;notation" TIMEOUT 60
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "${_g11_cli}")
     endforeach()
 
     foreach(_control OFF ON)
@@ -66,6 +68,9 @@ if(NOT ANDROID AND NOT IOS AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
                 "-DWORK_DIR=${CMAKE_BINARY_DIR}/graph-guide-format-version-${_control}"
                 -DSTALE_CONTROL=${_control}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/graph_guide_format_version.cmake)
-        set_tests_properties(${_name} PROPERTIES LABELS "graph;docs" TIMEOUT 60)
+        set_tests_properties(${_name} PROPERTIES
+            LABELS "graph;docs" TIMEOUT 60
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "${_g11_cli}")
     endforeach()
 endif()
