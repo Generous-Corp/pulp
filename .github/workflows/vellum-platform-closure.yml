@@ -36,7 +36,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: 'Platform key: linux-x64, linux-arm64, windows-x64, windows-arm64, ios-device-arm64, ios-simulator-arm64, android-arm64-v8a, android-x86_64 or wasm32'
+        description: 'Platform key: darwin-arm64, linux-x64, linux-arm64, windows-x64, windows-arm64, ios-device-arm64, ios-simulator-arm64, android-arm64-v8a, android-x86_64 or wasm32'
         required: false
         type: string
         default: linux-x64
@@ -297,7 +297,7 @@ jobs:
           set -euo pipefail
           args=()
           case "$PLATFORM" in
-            ios-device-arm64|ios-simulator-arm64)
+            darwin-arm64|ios-device-arm64|ios-simulator-arm64)
               args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64")
               ;;
             android-arm64-v8a|android-x86_64)
@@ -330,11 +330,11 @@ jobs:
           if [[ "$PLATFORM" == windows-arm64 ]]; then
             args+=(-A ARM64 "-DPULP_SKIA_AUTOFETCH=OFF")
           fi
-          if [[ "${CANDIDATE_M161:-false}" == true ]]; then
+          if [[ "${CANDIDATE_M161:-false}" == true || "$PLATFORM" == darwin-arm64 ]]; then
             args+=("-DPULP_SKIA_AUTOFETCH=OFF")
             if [[ "$PLATFORM" == darwin-arm64 ]]; then
               # The pinned Vellum GPU runtime accepts only its active renderer.
-              args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64" "-DPULP_USE_GPU_RUNTIME=OFF")
+              args+=("-DPULP_USE_GPU_RUNTIME=OFF")
             fi
           fi
           # CMake reads file-api query files before processing CMakeLists.txt.
@@ -373,7 +373,8 @@ jobs:
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
           from vellum_closure import (
               ANDROID_PLATFORM_ABI, IOS_PLATFORM_SDK, android_platform_violations,
-              candidate_configure_violations, configure_violations, external_link_violations, gpu_skia_configure,
+              candidate_configure_violations, configure_violations, darwin_arm64_platform_violations,
+              external_link_violations, gpu_skia_configure,
               ios_build_violations, ios_platform_violations, windows_arm64_platform_violations,
           )
 
@@ -387,9 +388,12 @@ jobs:
           candidate = platform if os.environ.get("CANDIDATE_M161") == "true" else None
           violations = external_link_violations(
               manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"], candidate_platform=candidate,
+              renderer_platform=platform if platform == "darwin-arm64" and not candidate else None,
           )
           if candidate:
               violations.extend(candidate_configure_violations(platform, manifest, Path("build-closure")))
+          elif platform == "darwin-arm64":
+              violations.extend(darwin_arm64_platform_violations(manifest, Path("build-closure")))
           names = {target["name"] for target in manifest["targets"]}
           if platform in IOS_PLATFORM_SDK:
               violations.extend(ios_platform_violations(platform, manifest["configure"]))

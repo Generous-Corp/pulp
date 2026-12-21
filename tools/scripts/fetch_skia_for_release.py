@@ -358,6 +358,11 @@ def manifest_asset(matrix_platform: str, source_root: Path = Path("."),
     if not manifest_path.is_file():
         raise ValueError(f"{manifest_path} not found (run from repo root)")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (matrix_platform == "darwin-arm64" and
+            manifest.get("render_toolchain_candidates", {}).get("chrome/m161") and
+            (source_root / CANDIDATE_RECORD).is_file()):
+        renderer = candidate_renderer(matrix_platform, source_root)
+        return MATRIX_TO_MANIFEST[matrix_platform], renderer["asset"]
     skia_entry = next(
         (entry for entry in manifest.get("dependencies", [])
          if isinstance(entry, dict) and entry.get("name", "").lower() == "skia"),
