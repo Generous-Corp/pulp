@@ -7,14 +7,19 @@
 # enforce mode a difference exits 1 and stops the configure. A GitHub Actions
 # leg runs the same check as its own step, so it is skipped there.
 #
-# In the pinned environment (MISE_ENV=toolchain), find_package(Python3) must
-# take the pinned interpreter mise puts first on PATH. On macOS FindPython
-# searches Python.framework installs before PATH by default, so a Homebrew
-# framework Python otherwise wins over it. A build dir configured before this
-# keeps its cached Python3_EXECUTABLE; configure it fresh.
-if(PROJECT_IS_TOP_LEVEL AND "$ENV{MISE_ENV}" STREQUAL "toolchain"
+# On macOS FindPython searches Python.framework installs before PATH by
+# default. Prefer the interpreter on PATH, which is the pinned mise
+# interpreter in the toolchain environment and the selected Homebrew
+# interpreter outside it. A build dir configured before this keeps its cached
+# Python3_EXECUTABLE; configure it fresh.
+if(PROJECT_IS_TOP_LEVEL
+   AND (APPLE OR "$ENV{MISE_ENV}" STREQUAL "toolchain")
+   AND NOT DEFINED Python3_EXECUTABLE
    AND NOT DEFINED Python3_FIND_FRAMEWORK)
     set(Python3_FIND_FRAMEWORK LAST)
+    if(NOT DEFINED Python_FIND_FRAMEWORK)
+        set(Python_FIND_FRAMEWORK LAST)
+    endif()
 endif()
 if(NOT PROJECT_IS_TOP_LEVEL OR DEFINED ENV{GITHUB_ACTIONS}
    OR NOT EXISTS "${PULP_ROOT_DIR}/tools/toolchain/check_env.py")
@@ -24,6 +29,13 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(NOT Python3_Interpreter_FOUND)
     message(STATUS "toolchain-check: no Python interpreter found; the check did not run")
     return()
+endif()
+if(Python3_VERSION VERSION_LESS "3.11")
+    message(WARNING
+        "Pulp requires Python 3.11 or newer for its configure and gate tooling, "
+        "but CMake selected ${Python3_EXECUTABLE} (${Python3_VERSION}). "
+        "Set Python3_EXECUTABLE to a supported interpreter, such as the Python "
+        "3.11+ python3 on PATH, and configure again.")
 endif()
 execute_process(
     COMMAND "${Python3_EXECUTABLE}"

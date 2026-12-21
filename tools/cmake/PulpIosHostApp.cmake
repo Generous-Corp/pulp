@@ -193,6 +193,13 @@ function(pulp_add_ios_host_app target)
     set(_host_entitlements_out  "${CMAKE_BINARY_DIR}/AUv3/${target}.entitlements")
 
     configure_file("${_host_plist_template}" "${_host_plist_out}" @ONLY)
+    file(READ "${_host_plist_out}" _host_plist_contents)
+    string(FIND "${_host_plist_contents}" "<key>UIApplicationSceneManifest</key>" _scene_manifest_pos)
+    if(_scene_manifest_pos EQUAL -1)
+        message(FATAL_ERROR
+            "pulp_add_ios_host_app(${target}): generated Info.plist must "
+            "declare UIApplicationSceneManifest for the UIScene lifecycle.")
+    endif()
     if(EXISTS "${_host_entitlements_template}")
         configure_file("${_host_entitlements_template}" "${_host_entitlements_out}" @ONLY)
     endif()

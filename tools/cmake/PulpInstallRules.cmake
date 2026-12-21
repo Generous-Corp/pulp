@@ -338,9 +338,12 @@ if(PULP_UI_FROM_VELLUM_IN_TREE)
     pulp_vellum_in_tree_drop_unbuilt_targets(PULP_SDK_TARGETS)
 endif()
 
+# Installed-consumer tests need the archives before running cmake --install.
+add_custom_target(pulp-sdk-install-dependencies)
 foreach(_sdk_target IN LISTS PULP_SDK_TARGETS)
     string(REPLACE "pulp-" "" _sdk_export_name "${_sdk_target}")
     set_target_properties(${_sdk_target} PROPERTIES EXPORT_NAME "${_sdk_export_name}")
+    add_dependencies(pulp-sdk-install-dependencies ${_sdk_target})
 endforeach()
 
 install(TARGETS ${PULP_SDK_TARGETS}
@@ -487,6 +490,23 @@ if(TARGET SDL3_Headers)
     set_target_properties(SDL3_Headers PROPERTIES EXPORT_NAME sdl3-headers)
     install(TARGETS SDL3_Headers EXPORT PulpTargets)
 endif()
+
+# Staging the full prefix also installs third-party libraries and tools.
+foreach(_pulp_sdk_dependency IN ITEMS
+        vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
+        pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
+        SDL3-static SDL3_Headers
+        pulp-control-broker pulp-control-standalone-host pulp-cli pulp-mcp
+        pulp-au-instrument-probe pulp-au-effect-ab pulp-clap-conformance
+        pulp-clap-worker pulp-scan-worker pulp-import-design pulp_python)
+    if(TARGET ${_pulp_sdk_dependency})
+        get_target_property(_pulp_sdk_dependency_imported
+            ${_pulp_sdk_dependency} IMPORTED)
+        if(NOT _pulp_sdk_dependency_imported)
+            add_dependencies(pulp-sdk-install-dependencies ${_pulp_sdk_dependency})
+        endif()
+    endif()
+endforeach()
 
 # Public headers for each SDK subsystem. Keep platform-conditional surfaces
 # aligned with the targets exported above: iOS deliberately has no pulp-host,
