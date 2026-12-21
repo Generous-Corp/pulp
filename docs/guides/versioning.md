@@ -906,3 +906,5 @@ The hosted macOS Coverage workflow is advisory and runs on the main schedule or
 through an arm-time `workflow_dispatch` of the approved PR head. It does not
 start for every pull request push; the required version and skill checks remain
 unchanged.
+
+The required version and skill synchronization workflow also runs the CI coverage parity test for the local gate suite. This keeps the finisher's optional CI-covered-suite mode aligned with the required workflow jobs.
