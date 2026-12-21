@@ -3033,7 +3033,8 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
                        selected: set[tuple[str, str]] | None = None,
                        allowed: set[tuple[str, str]] | None = None,
                        module_source: str = "balanced",
-                       maker_resolution: maker_intent.Resolution | None = None) -> str:
+                       maker_resolution: maker_intent.Resolution | None = None,
+                       include_portamento_voice: bool = False) -> str:
     """Port-complete installed choices for a deterministically claimed idiom.
 
     Tags answer what a module broadly is; they do not prove it has every jack
@@ -3060,6 +3061,18 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
         if target and target != "any":
             needs.setdefault(target, []).append(("in", req.get("to_port",
                                                                  "any_in")))
+    optional_voice_roles = {}
+    if include_portamento_voice and read.primary.slug == "portamento":
+        # The idiom proves the pitch transition. A complete voice can also
+        # need a clock, note source, articulation, and timbre shaping.
+        optional_voice_roles = {
+            "clock": [("out", "clock_out")],
+            "sequencer": [("in", "clock_in"), ("out", "cv_out")],
+            "envelope": [("in", "gate_in"), ("out", "cv_out")],
+            "amplifier": [("in", "audio_in"), ("in", "cv_in"),
+                          ("out", "audio_out")],
+            "filter": [("in", "audio_in"), ("out", "audio_out")],
+        }
     raw_needs = {role: list(required) for role, required in needs.items()}
     # Ordinary outputs may fan out, so repeating the same role in topology is
     # one required jack unless the idiom explicitly says the lanes are
@@ -3219,7 +3232,7 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
         slug for maker in maker_intent.excluded(maker_resolution)
         for slug in maker.slugs}
 
-    for role, required in sorted(needs.items()):
+    for role, required in sorted((optional_voice_roles | needs).items()):
         choices = []
         for plugin, package in inv.items():
             if plugin in excluded_maker_slugs:
@@ -3270,9 +3283,11 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
         shown = [f"{plugin}/{model}" for _, _, plugin, model in choices]
         ports = ", ".join(f"{side}:{kind}" for side, kind in required)
         if not choices:
-            lines.append(f"- {role} ({ports}): NO port-complete installed choice")
+            if role in needs:
+                lines.append(f"- {role} ({ports}): NO port-complete installed choice")
         else:
-            lines.append(f"- {role} ({ports}): " + ", ".join(shown))
+            label = f"optional {role}" if role in optional_voice_roles else role
+            lines.append(f"- {label} ({ports}): " + ", ".join(shown))
     if selected is not None and selected and \
             "AudioInterface2" in (inv.get("Core", {}).get("modules") or {}):
         selected.add(("Core", "AudioInterface2"))
@@ -7904,7 +7919,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             prompt, inv, idioms, selected,
             allowed=allowed_modules,
             module_source=settings().get("module_source", "prefer_existing"),
-            maker_resolution=maker_resolution)
+            maker_resolution=maker_resolution,
+            include_portamento_voice=base_patch is None and not closed_named)
     else:
         module_plan = (
             "\n---\n\n## Verified module capability for this structure\n\n"
