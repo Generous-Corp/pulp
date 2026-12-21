@@ -117,6 +117,27 @@ def check_long_horizon_contract() -> tuple[int, int]:
     else:
         print("  ok     direct evolving language gets a bounded 60-second proof")
 
+    bell = ("Make a self-playing two-operator FM bell voice with a clear attack "
+            "and a short decaying tail, striking about every two seconds. "
+            "Give it a repeating three-note motif with small changes in "
+            "overtone brightness. Use only installed modules.")
+    local_variation = P.compile_runtime_quality_contract(bell)
+    per_note = P.compile_runtime_quality_contract(
+        "The timbre evolves within each note.")
+    long_variation = P.compile_runtime_quality_contract(
+        bell + " Over the next five minutes the brightness gradually shifts.")
+    same_clause = P.compile_runtime_quality_contract(
+        "A repeating note pattern whose brightness gradually shifts over minutes")
+    if (local_variation.evolving or P.runtime_quality_seconds(local_variation)
+            or per_note.evolving
+            or not long_variation.spectral_evolution
+            or not same_clause.spectral_evolution):
+        bad += 1
+        print("  WRONG  per-note or repeating-motif variation confused with "
+              "long-term spectral evolution")
+    else:
+        print("  ok     repeating phrasing and long-term evolution stay independent")
+
     never_repeat = P.compile_runtime_quality_contract(
         "An ambient generative drone that never repeats")
     if not never_repeat.sustained or not never_repeat.nonrepeating or \

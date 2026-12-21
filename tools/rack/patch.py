@@ -4437,9 +4437,9 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
         r"[.;\n]+|\bbut\b", lower)
         if part.strip()]
 
-    def affirmed(pattern: str) -> bool:
+    def affirmed(pattern: str, scope: list[str] = clauses) -> bool:
         """A property mention is not a request when its local clause negates it."""
-        for clause in clauses:
+        for clause in scope:
             for match in re.finditer(pattern, clause):
                 prefix = clause[:match.start()].rsplit(",", 1)[-1]
                 if not re.search(
@@ -4469,17 +4469,33 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
                   r"breathe|density)\b"):
         minimum_audible_layers = 2
     multiple_audible_layers = minimum_audible_layers >= 2
+    # Timbre motion within a note or repeating phrase belongs to that
+    # event or phrase. Far-apart windows can contain the same phrase even
+    # when its notes have clear timbral differences.
+    event_scope = (
+        r"\b(?:per[- ](?:note|strike|step)|(?:for|within|on) each "
+        r"(?:note|strike|step)|note[- ]to[- ]note|"
+        r"repeating\b[^,]{0,35}\b(?:motif|phrase|pattern|sequence|riff|ostinato))\b")
+    long_scope = (
+        r"\b(?:over time|long[- ]term|across (?:repetitions|cycles)|"
+        r"over\b[^,]{0,28}\b(?:minutes?|hours?))\b")
+    evolution_clauses = [
+        clause for clause in clauses
+        if not re.search(event_scope, clause) or re.search(long_scope, clause)]
     spectral_evolution = affirmed(
         r"\b(?:spectr|timbr|harmonic|resonan|brightness|texture)\w*\b"
-        r"[^,]{0,70}\b(?:evol|mov|chang|shift|sweep|bloom|transform)") or affirmed(
+        r"[^,]{0,70}\b(?:evol|mov|chang|shift|sweep|bloom|transform)",
+        evolution_clauses) or affirmed(
         r"\b(?:evol|mov|chang|shift|sweep|bloom|transform)\w*\b"
-        r"[^,]{0,70}\b(?:spectr|timbr|harmonic|resonan|brightness|texture)\w*\b")
+        r"[^,]{0,70}\b(?:spectr|timbr|harmonic|resonan|brightness|texture)\w*\b",
+        evolution_clauses)
     evolving = spectral_evolution or bool(
         affirmed(r"\b(?:evolving|evolves?|evolved|changes? over time|"
-                  r"transforming|transforms?)\b")
+                  r"transforming|transforms?)\b", evolution_clauses)
         or affirmed(
-        r"\b(?:slow|continuous|long[- ]term|gradual|microscopic|geological)\w*\b"
-        r"[^,]{0,65}\b(?:evol|mov|chang|shift|transform|arc|breathe)\w*\b"))
+            r"\b(?:slow|continuous|long[- ]term|gradual|microscopic|geological)\w*\b"
+            r"[^,]{0,65}\b(?:evol|mov|chang|shift|transform|arc|breathe)\w*\b",
+            evolution_clauses))
     nonrepeating = any(
         re.search(
             r"\b(?:never\s+repeat\w*|non[- ]?repeat(?:ing)?|"

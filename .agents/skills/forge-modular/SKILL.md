@@ -443,6 +443,11 @@ sweep, a decaying tone and silence, and asserts each measures as itself.
 **fails when an expectation set describes nothing in particular** — which is how
 a suite that measures nothing goes green. It caught one on its first run.
 
+A repeated motif can change brightness from note to note while sounding the
+same at distant checkpoints. Keep those event-scale requests in the brief.
+Use long-horizon evolution checks for material change over time or across
+repetitions, including when a repeating phrase is also requested.
+
 ## What the model knows about a module
 
 An explicit `#Tag` and a claimed idiom are two independent constraints. The
