@@ -129,7 +129,11 @@ fi
 if [ -n "$rerun_summary" ]; then
     exec "${PYTHON:-python3}" "$ROOT/tools/scripts/gates_rerun_failed.py" "$rerun_summary" --repo-root "$ROOT"
 fi
-set -- "${next_args[@]}"
+if [ "${#next_args[@]}" -gt 0 ]; then
+    set -- "${next_args[@]}"
+else
+    set --
+fi
 
 # Every prerequisite is checked once, up front, and reported as one list with
 # its fix command (gates_preflight.py); --bootstrap also performs the safe
