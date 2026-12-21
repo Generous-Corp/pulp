@@ -454,6 +454,13 @@ lint still rejects the missing tag. That contradiction spends a provider call
 on a patch that cannot pass. An impossible combination fails before the call;
 never weaken the final tag check to make a narrowed prompt agree with itself.
 
+A fresh portamento request with an open module set keeps the eligible
+inventory. Its role guidance covers the transition but does not supply the
+clock, note source, articulation, or timbre. Maker and closed-set restrictions
+still apply. For ForgeModular/SLEWRF 2.0.0, fixed-duration glides use Slope law
+raw 2 (Constant time). The default Linear mode uses a fixed rate, so a shorter
+pitch interval finishes sooner than the knob's nominal duration.
+
 ### Installed does not mean authorable from a fresh patch
 
 An exact qualified module identity in a request is an output contract, not
