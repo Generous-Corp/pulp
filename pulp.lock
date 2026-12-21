@@ -1,22 +1,22 @@
 {
   "schema": "pulp.lock.v2",
   "vellum": {
-    "tag": "v0.2.6",
-    "sha": "b6d1d4b25398e8c346c0e1354c8461a18c631229",
+    "tag": "v0.2.8",
+    "sha": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835",
     "sdk": {
       "darwin-arm64": {
-        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.6/vellum-sdk-0.2.6-darwin-arm64.tar.gz",
-        "digest": "a31cd335d70a03c1235a648e79d64263a7e5cf0708ef2389df64bd03cac66aee",
-        "manifest_digest": "6faf118837c07feca021b350dfb1a39a5e325aa49ebf13de4dc503580c08f135"
+        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.8/vellum-sdk-0.2.8-darwin-arm64.tar.gz",
+        "digest": "8ebecac18a4423b2aa58a443b7232aeb25134cc5090003eb7908ca492c9852e8",
+        "manifest_digest": "9dcd4d22d70f888b8302958af4ad9de079879f18818686ef777d876323202f5d"
       }
     },
     "gpu_runtime": {
       "darwin-arm64": {
-        "digest": "917d6e64bf76b09dcab91858f4e8c79dfae25e66e0461f3752396bfcb168b7e2"
+        "digest": "8ff36823fab0506c72a3e3368436ddf03e69d2b205d7c358152c5024ab5980b1"
       }
     }
   },
   "render_toolchain": {
-    "lock_digest": "c1e44364d854bd5e5a01e0103b95dca4239fa402b0088422df92f8f4af8d68d1"
+    "lock_digest": "a3543ba2fe5d07aa001891e30aa8e33d0935aa661845c4214082a7b609266c53"
   }
 }

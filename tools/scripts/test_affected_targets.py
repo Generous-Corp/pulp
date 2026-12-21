@@ -446,6 +446,25 @@ class DeclaredTargets(unittest.TestCase):
         entry = at.CTestEntry("t", [], {"PULP_SELECT_WITH_TARGETS": "a;b"})
         self.assertEqual(at.declared_targets(entry), {"a", "b"})
 
+    def test_sdk_staging_declares_its_install_closure(self) -> None:
+        source = SCRIPT_DIR.parents[1] / "test/cmake/cmake_smoke_tests.cmake"
+        props = {
+            args[0]: dict(zip(args[2::2], args[3::2]))
+            for command, args in at._cmake_commands(source.read_text(encoding="utf-8"))
+            if command == "set_tests_properties" and args[1:2] == ["PROPERTIES"]
+        }
+        for name in ("cmake-rt-allocation-probe-sdk-consumer", "cmake-view-audio-sdk-consumer"):
+            self.assertEqual(at.declared_targets(at.CTestEntry(name, [], props[name])),
+                             {"pulp-sdk-install-dependencies"})
+        control = "cmake-control-sdk-consumer"
+        self.assertEqual(at.declared_targets(at.CTestEntry(control, [], props[control])),
+                         {"pulp-sdk-install-dependencies", "pulp-test-control-broker-daemon"})
+        self.assertNotIn("gui", props[control]["LABELS"].split(";"))
+
+    def test_sdk_staging_without_a_declaration_has_no_install_target(self) -> None:
+        staging = at.CTestEntry("cmake-rt-allocation-probe-sdk-consumer", [], {})
+        self.assertEqual(at.declared_targets(staging), set())
+
 
 class DependencyDatabase(unittest.TestCase):
     def test_ninja_deps_resolve_relative_to_build_dir(self) -> None:

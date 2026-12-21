@@ -51,7 +51,7 @@ on:
         type: string
         default: auto
       candidate_m161:
-        description: 'Export with the recorded M161 candidate on Darwin arm64, Linux x64 or Windows x64'
+        description: 'Export with the recorded M161 candidate on all supported closure platforms'
         type: boolean
         default: false
       skia_platform:
@@ -160,14 +160,18 @@ jobs:
           from urllib.parse import urlsplit
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from fetch_skia_for_release import CANDIDATE_ARCHIVES, manifest_asset
+          from fetch_skia_for_release import (
+              CANDIDATE_ARCHIVES, CANDIDATE_EXPORT_KEYS, CANDIDATE_SKIA_SELECTORS,
+              CANDIDATE_WORKFLOW_KEYS, manifest_asset,
+          )
           from vellum_closure import EXPORT_SKIA_SELECTORS
 
           platform = os.environ["PLATFORM"]
           candidate = os.environ.get("CANDIDATE_M161") == "true"
-          if platform not in (CANDIDATE_ARCHIVES if candidate else EXPORT_SKIA_SELECTORS):
+          if platform not in (CANDIDATE_SKIA_SELECTORS if candidate else EXPORT_SKIA_SELECTORS):
               raise SystemExit(f"{platform!r} is not a platform a closure is exported for")
-          selector = platform if candidate else EXPORT_SKIA_SELECTORS[platform]
+          workflow_platform = CANDIDATE_WORKFLOW_KEYS[platform] if candidate else platform
+          selector = CANDIDATE_SKIA_SELECTORS[platform] if candidate else EXPORT_SKIA_SELECTORS[platform]
           if os.environ["SKIA_PLATFORM"] not in {"", selector}:
               raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
           _, pin = manifest_asset(selector, candidate_m161=candidate)
@@ -187,8 +191,9 @@ jobs:
           if unknown:
               raise SystemExit(f"units not in tools/scripts/vellum_d3_units.json: {unknown}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              suffix = "-candidate-m161" if candidate else ""
-              print(f"artifact=vellum-closure-{platform}{suffix}", file=output)
+              artifact_key = CANDIDATE_EXPORT_KEYS[platform] if candidate else platform
+              print(f"platform={workflow_platform}", file=output)
+              print(f"artifact=vellum-closure-{artifact_key}", file=output)
               print(f"skia_platform={selector}", file=output)
               print(f"renderer_asset={name}", file=output)
               print(f"renderer_sha256={digest}", file=output)
@@ -198,7 +203,7 @@ jobs:
         if: inputs.toolchain_command != '' || inputs.platform == 'windows-arm64'
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           TOOLCHAIN_COMMAND: ${{ inputs.toolchain_command }}
         run: |
           set -euo pipefail
@@ -244,7 +249,7 @@ jobs:
       - name: Configure
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           CONFIGURE_ARGS: ${{ inputs.configure_args }}
         run: |
           set -euo pipefail
@@ -303,7 +308,7 @@ jobs:
       - name: Export one closure manifest per unit
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           UNITS: ${{ inputs.units }}
           SKIA_ASSET_SHA256: ${{ steps.inputs.outputs.renderer_sha256 }}
         run: |
@@ -365,7 +370,7 @@ jobs:
       - name: Describe the export
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           RENDERER_ASSET: ${{ steps.inputs.outputs.renderer_asset }}
           IMAGE_NAME_INPUT: ${{ inputs.platform == 'windows-arm64' && 'windows-11-arm' || inputs.runner_image_name }}
         run: |

@@ -133,6 +133,7 @@
         "tools/cmake/PulpPatchChoc.cmake",
         "external/skia-build/**",
         "tools/cmake/PulpAndroid.cmake",
+        "tools/cmake/PulpAndroidOptions.cmake",
         "tools/cmake/PulpConsumerClosure.cmake",
         "tools/cmake/PulpDependencies.cmake",
         "tools/cmake/PulpFloatingPointContraction.cmake",

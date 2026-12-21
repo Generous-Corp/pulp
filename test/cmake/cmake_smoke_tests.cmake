@@ -1,6 +1,14 @@
 # CMake, install-layout, SDK, signing, and configure smoke tests.
 # Included by test/CMakeLists.txt; keep related test registrations here.
 
+# Shared iOS HostApp source contract. This runs without an SDK and catches
+# regressions that would otherwise require launching a Simulator app.
+add_test(NAME cmake-ios-hostapp-contract
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_ios_hostapp_contract.sh
+            ${CMAKE_SOURCE_DIR})
+set_tests_properties(cmake-ios-hostapp-contract PROPERTIES
+    LABELS "cmake;ios" TIMEOUT 60)
+
 # iOS AUv3 helper configure smoke (macOS host only; skipped when iOS SDK absent).
 # A fresh checkout pays the FetchContent bootstrap cost (~5–7 min on CI macs).
 # Local self-hosted runners can exceed that during cache churn, so leave
@@ -657,6 +665,7 @@ if(TARGET pulp-rt-allocation-probe)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_rt_allocation_probe_sdk_consumer.cmake)
         set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
             LABELS "cmake;sdk"
+            PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
             COST 60
             TIMEOUT 600)
     endif()
@@ -741,6 +750,7 @@ if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT AND NOT _pulp_retired)
     endif()
     set_tests_properties(cmake-view-audio-sdk-consumer PROPERTIES
         LABELS "${_view_audio_sdk_consumer_labels}"
+        PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
         COST 60
         TIMEOUT 600)
 endif()
@@ -818,6 +828,8 @@ if(PULP_ENABLE_INSPECTOR)
             # this test is also that install's end-to-end coverage.
             set_tests_properties(cmake-control-sdk-consumer PROPERTIES
                 LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
+                PULP_SELECT_WITH_TARGETS
+                    "pulp-sdk-install-dependencies;pulp-test-control-broker-daemon"
                 COST 60
                 TIMEOUT 300)
         endif()
