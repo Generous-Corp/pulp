@@ -35,6 +35,8 @@ RESOLUTIONS = [
     ("vco oscillator quantied in key of C through an arpeggiator", "quantized-voice"),
     # Implied, not named. Most people do not know the word "krell".
     ("something that plays itself with random note lengths", "krell"),
+    ("make a self-playing two-operator FM bell that strikes every two seconds", None),
+    ("make a self-playing bass sequence", None),
     ("give me a fat bassline", "sub-bass-voice"),
     ("a patch that keeps changing and never repeats", "wandering-drone"),
     ("make it stay in key", "quantized-voice"),
