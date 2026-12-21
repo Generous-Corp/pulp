@@ -67,6 +67,14 @@ never holds on the notice, so CI, agents and the CLI keep following
 `auto_download` as before. `patch.py install <slug>` is an explicit request
 and is never held. `test_download_consent.py` holds the matrix.
 
+
+`library_brief()` reports an unavailable paid plugin when the prompt affirms
+its maker or resolves an explicit module reference to that plugin. Keyword
+relevance still ranks free suggestions. In a sustained chord brief, “rhythmic”
+used to match “Rhythmicon” and print a notice about an unrequested maker.
+Keep the paid notice tied to resolved identity, especially when the prompt names
+a paid module whose maker already has another plugin installed.
+
 ## The Claude pass runs with no tools and no MCP servers
 
 `patch.ask_model` is the only `claude -p` builder; `generate.ask_model` calls
