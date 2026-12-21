@@ -4520,7 +4520,7 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
         r"extremely wide|wide on headphones|wide image)\b")
     decorrelated_stereo = affirmed(
         r"\b(decorrelated|independent left|independent stereo|extremely wide|"
-        r"wide on headphones|wide (?:stereo|field|soundstage))\b")
+        r"wide on headphones|wide (?:stereo|field|image|soundstage))\b")
     stereo = stereo or decorrelated_stereo
     return RuntimeQualityContract(
         sustained=sustained,
@@ -4788,6 +4788,7 @@ def long_horizon_evolution_errors(
     material_layer_roots: list[set] = []
     sustained_failures: list[float] = []
     decorrelation_failures: list[tuple[float, float | None]] = []
+    stereo_difference_failures: list[float] = []
     for checkpoint in checkpoints:
         start = checkpoint.get("start_seconds")
         cables = ((checkpoint.get("report") or {}).get("cables") or [])
@@ -4866,21 +4867,27 @@ def long_horizon_evolution_errors(
         centroids.append(
             sum(hz * amount for hz, amount in weighted if hz > 0.0) / weight
             if weight > 0.0 else 0.0)
-        if len(cables) >= 2 and all(
+        both_live = len(cables) >= 2 and all(
                 float(cables[index].get("mean_abs_v") or 0.0) >= material_floor
-                for index in (0, 1)):
+                for index in (0, 1))
+        if both_live:
             left = float(cables[0].get("mean_abs_v") or 0.0)
             right = float(cables[1].get("mean_abs_v") or 0.0)
             balances.append(20.0 * math.log10(left / right))
-        if contract.decorrelated_stereo:
+        if contract.stereo:
             pair = next((item for item in
                          (checkpoint.get("report") or {}).get("pairwise") or []
                          if item.get("left") == 0 and item.get("right") == 1),
                         None)
             correlation = _nested_number(pair or {}, "correlation")
-            if correlation is None or abs(correlation) > 0.95:
-                decorrelation_failures.append(
-                    (float(start or 0.0), correlation))
+            if contract.decorrelated_stereo:
+                if correlation is None or abs(correlation) > 0.95:
+                    decorrelation_failures.append(
+                        (float(start or 0.0), correlation))
+            elif both_live and (correlation is None or
+                                (abs(correlation) > 0.9999 and
+                                 abs(balances[-1]) < 0.25)):
+                stereo_difference_failures.append(float(start or 0.0))
 
     positive_levels = [value for value in levels if value > 0.0]
     level_span_db = (20.0 * math.log10(max(positive_levels) /
@@ -4943,6 +4950,11 @@ def long_horizon_evolution_errors(
         errors.append(
             "runtime quality FAIL: stereo was requested, but a left/right "
             "lane fell more than 20 dB below the dominant output")
+    if stereo_difference_failures:
+        shown = ", ".join(f"{start:g}s" for start in stereo_difference_failures[:4])
+        errors.append(
+            "runtime quality FAIL: ordinary stereo requires measurable left/right "
+            f"difference; effectively identical or unmeasured near {shown}")
     if contract.decorrelated_stereo and decorrelation_failures:
         shown = ", ".join(
             f"{start:g}s={'UNMEASURED' if value is None else f'{abs(value):.3f}'}"

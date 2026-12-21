@@ -418,7 +418,14 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
 
     def test_stereo_output_roles_leave_internal_sources_available(self) -> None:
         brief = ("Build a self-playing stereo drone with a sustained tone, "
-                 "gentle pitch variation, and slow modulation of stereo effects.")
+                 "gentle pitch variation, and slow modulation of stereo effects. "
+                 "Use a #Reverb module.")
+        inv = inventory()
+        inv["EffectsFixture"] = {"modules": {"Room": {
+            "tags": ["Reverb"], "inputs": ["Left", "Right"],
+            "outputs": ["Left", "Right"],
+            "roles_in": ["Audio", "Audio"], "roles_out": ["Audio", "Audio"],
+        }}}
         captured = {}
 
         def capture_inventory(inv, *args, **kwargs):
@@ -430,10 +437,11 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
                 mock.patch.object(P, "find_claude", return_value="codex"), \
                 mock.patch.object(P, "render_inventory", side_effect=capture_inventory):
             with self.assertRaisesRegex(LookupError, "captured provider inventory"):
-                P._generate(brief, inventory(), None)
+                P._generate(brief, inv, None)
 
         self.assertIn("AudioInterface2", captured["Core"]["modules"])
         self.assertIn("Syzygy", captured["CVfunkModulations"]["modules"])
+        self.assertIn("Room", captured["EffectsFixture"]["modules"])
 
     def test_explicit_fresh_request_refuses_before_provider_resolution(self) -> None:
         inv = inventory()
