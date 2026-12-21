@@ -41,6 +41,9 @@ set(_PULP_UI_PACKAGE_TARGET_SUFFIXES
 # today. A UI package plug-in links no Pulp view layer, so a format missing
 # here builds with no editor at all, and pulp_add_plugin says so.
 set(_PULP_CONTRACT_EDITOR_FORMATS VST3 CLAP AU AUv3 Standalone)
+if(APPLE)
+    list(APPEND _PULP_CONTRACT_EDITOR_FORMATS AAX)
+endif()
 
 # Warn, naming them, when a UI package plug-in builds formats whose adapter
 # does not open contract editors yet.

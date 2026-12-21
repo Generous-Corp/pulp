@@ -182,17 +182,17 @@ PULP_AAX_PLUGIN(my_namespace::create_my_processor)
 PULP_AAX_PLUGIN_WITH_GUI(my_namespace::create_my_processor)
 ```
 
-`PULP_AAX_PLUGIN` is the default, and scaffolds from `pulp create` use it. The
-parameter strip is plain, but it works and it is the only AAX UI any Pulp plugin
-has shipped with, so rebuilding never trades it away on its own.
+On macOS, `pulp create` registers the custom AAX editor for projects
+generated with Vellum. Projects that use the host's parameter strip use
+`PULP_AAX_PLUGIN`. Existing projects choose their editor in `aax_entry.cpp`.
+Open the signed build in Pro Tools before shipping and check that the custom
+editor opens, responds to controls, and reopens after session recall.
 
-`PULP_AAX_PLUGIN_WITH_GUI` is a deliberate opt-in. The custom editor has not
-been validated in Pro Tools itself — no Avid SDK runs in Pulp's CI, and no Pulp
-plugin has been loaded into Pro Tools with the editor registered — so choosing
-it means choosing an unproven path over a working one. It also needs a
-Skia-enabled build: without Skia the Windows host falls back to the no-op
-factory and the plugin loads with no editor at all. If you opt in, validate in
-Pro Tools yourself before shipping.
+Generated effects and gain plug-ins advertise stereo-to-stereo and
+mono-to-mono inserts in `supported_bus_layouts`. For an effect designed for
+one layout, declare only that layout. For a released plug-in, keep the
+existing layouts in their original order and append new ones. Layout order
+determines AAX component IDs used by saved sessions.
 
 A processor that supplies `Processor::editor_factory()` can use that editor
 through the custom AAX GUI on macOS. The contract editor follows the host
