@@ -3010,8 +3010,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".github/workflows/release-cli.yml",
           "state": "pulp-owned-retained",
-          "revision": "37ab3be9a605a9e612bc0705f769c259ad79a99c",
-          "object_id": "08b4dc1369e0c4563e527f8de895ef5ddbd965f5",
+          "revision": "6371c5e168bf81c5e24f806dcb44341673f83416",
+          "object_id": "f128bc87bf4df0cd89860dbee3bc204a191c10e8",
           "object_type": "blob"
         },
         {
