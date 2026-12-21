@@ -1,0 +1,10 @@
+{
+ "name": "future-clock-canary-selftest",
+ "record": {
+  "entry": "tools/ci/test_future_clock_tests.py",
+  "inputs": [
+   "tools/ci/test_future_clock_tests.py"
+  ],
+  "kind": "python"
+ }
+}

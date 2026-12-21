@@ -134,12 +134,6 @@
       ]
     },
     {
-      "name": "toolchain-guard-selftest",
-      "argv": [
-        "{repo}/tools/scripts/test_toolchain_guard.py"
-      ]
-    },
-    {
       "name": "build-speed-scorecard-selftest",
       "argv": [
         "-m",
@@ -347,12 +341,6 @@
       "name": "clock-in-tests-lint-selftest",
       "argv": [
         "{repo}/tools/scripts/test_clock_in_tests_lint.py"
-      ]
-    },
-    {
-      "name": "future-clock-canary-selftest",
-      "argv": [
-        "{repo}/tools/ci/test_future_clock_tests.py"
       ]
     },
     {
@@ -763,6 +751,13 @@
         "{repo}/tools/scripts/framework_neutrality_check.py",
         "--selftest"
       ]
+    },
+    {
+      "name": "future-clock-canary-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_future_clock_tests.py"
+      ],
+      "timeout": 60.0
     },
     {
       "name": "gallery-diff-selftest",
@@ -2115,6 +2110,12 @@
       "name": "toolchain-check_env-selftest",
       "argv": [
         "{repo}/tools/toolchain/test_check_env.py"
+      ]
+    },
+    {
+      "name": "toolchain-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_toolchain_guard.py"
       ]
     },
     {
