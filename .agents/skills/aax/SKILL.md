@@ -957,3 +957,9 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+## AAX signing versus copy protection
+
+Keep these workflows separate. Pulp can build and validate a free AAX plug-in without adding iLok authorization or product copy protection. A normal public Pro Tools installation still requires the final AAX bundle to be PACE-wrapped/signed. Treat that as a release-signing input, not as a product licensing feature.
+
+For release packaging, accept a pre-wrapped and pre-signed AAX bundle, verify it, and never run an ordinary outer `codesign --force` after PACE wrapping. If `wraptool` reports a missing PACE entitlement, report an AAX code-signing-tool access problem and direct the developer to Avid Developer Support. Do not tell them to buy or enable commercial PACE Fusion, and do not add iLok copy protection unless they explicitly want product licensing.
