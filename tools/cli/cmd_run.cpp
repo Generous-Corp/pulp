@@ -63,20 +63,17 @@ void print_help() {
            "                          Write the live probe metrics as JSON to <file>\n"
            "                          after rendering, then exit. (Forwarded as\n"
            "                          --audio-probe-json <file> and\n"
-           "                          PULP_AUDIO_PROBE_JSON=<file>. Implies --headless,\n"
-           "                          but still uses the live audio device.)\n"
+           "                          PULP_AUDIO_PROBE_JSON=<file>. Implies --headless.)\n"
            "  --audio-scope-json <file>\n"
            "                          Write a live scope capture JSON file after\n"
            "                          rendering, then exit. Use --audio-scope-window,\n"
            "                          --audio-scope-trigger, and --audio-scope-channel\n"
-           "                          to control acquisition. Implies --headless but\n"
-           "                          still uses the live audio device.\n"
+           "                          to control acquisition. Implies --headless.\n"
            "  --audio-capture-wav <file>\n"
            "                          Capture the live output to a WAV file after\n"
            "                          rendering, then exit, so `pulp audio validate` can\n"
            "                          analyze it. --audio-capture-frames <n> sets the ring\n"
-           "                          window. Implies --headless but still uses the live\n"
-           "                          audio device. NOTE: captures the earliest window\n"
+           "                          window. Implies --headless. Captures the earliest window\n"
            "                          after start (int16) — best for summarize/assert.\n"
            "  --audio-capture-rolling <file>\n"
            "                          Capture the live output to a float WAV after\n"
@@ -86,7 +83,7 @@ void print_help() {
            "                          --audio-capture-rolling-frames <n> sets the window;\n"
            "                          --audio-capture-rolling-format float|int24 picks the\n"
            "                          sample format (default float; int24 = smaller, integer,\n"
-           "                          ~-144 dBFS floor). Implies --headless; uses the live device.\n"
+           "                          ~-144 dBFS floor). Implies --headless.\n"
            "  PULP_RUN_AUDIO_NOTICE=0\n"
            "                          Suppress the pre-launch notice that the\n"
            "                          standalone may activate system audio output.\n"
@@ -130,7 +127,7 @@ void print_live_audio_notice(const pulp_cli::ParseRunResult& opts) {
     std::cerr
         << "Notice: launching a standalone may activate the system audio output";
     if (opts.headless) {
-        std::cerr << "; headless hides UI but does not guarantee silence";
+        std::cerr << "; headless mode requests the null device unless explicitly overridden";
     }
     std::cerr
         << ". Use Audio Doctor/HeadlessHost for no-speaker offline checks. "
@@ -302,7 +299,8 @@ int cmd_run(const std::vector<std::string>& args) {
     if (opts.headless) {
         set_env(kHeadlessEnv, "1");
         const char* device = std::getenv("PULP_AUDIO_DEVICE");
-        if (!device || !*device) set_env("PULP_AUDIO_DEVICE", "null");
+        if (!device || !*device)
+            set_env("PULP_AUDIO_DEVICE", "null");
     }
     if (!opts.screenshot_path.empty()) set_env(kScreenshotEnv, opts.screenshot_path);
     if (opts.frames != 1) set_env(kFramesEnv, std::to_string(opts.frames));

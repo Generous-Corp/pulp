@@ -479,12 +479,14 @@ ReportEntry ValidationHarness::run_validator(
         return std::string("set \"PULP_DISABLE_PLUGIN_EDITOR=1\" && "
                            "set \"PULP_HEADLESS=1\" && "
                            "set \"PULP_AUDIO_DEVICE=null\" && "
-                           "set \"PULP_TEST_MODE=1\" && ") + inner;
+                           "set \"PULP_TEST_MODE=1\" && ") +
+               inner;
 #else
         return std::string("PULP_DISABLE_PLUGIN_EDITOR=1 "
                            "PULP_HEADLESS=1 "
                            "PULP_AUDIO_DEVICE=null "
-                           "PULP_TEST_MODE=1 ") + inner;
+                           "PULP_TEST_MODE=1 ") +
+               inner;
 #endif
     };
 
