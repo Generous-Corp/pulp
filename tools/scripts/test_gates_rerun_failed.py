@@ -26,13 +26,73 @@ class RerunTests(unittest.TestCase):
             "suites":[{"name":gate,"type":"ctest","result":"failed"} for gate in failed_gates],
             "failed_gates":failed_gates, "ctest_failures":failures,
             "result":"failed"}), encoding="utf-8")
+        return self.run_rerun()
+
+    def run_rerun(self):
         env = {**os.environ, "PATH":f"{self.bin}:{os.environ['PATH']}", "CTEST_ARGS":str(self.path / "args"),
                "PULP_GATES_BUILD_DIR":str(self.build)}
         return subprocess.run(["bash", str(ROOT / "tools/scripts/gates.sh"), "--rerun-failed", str(self.summary)],
                               cwd=ROOT, env=env, capture_output=True, text=True)
+
+    def record_ctest_log(self, output):
+        log = self.path / "ctest.log"
+        log.write_text(output, encoding="utf-8")
+        source = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        functions = []
+        for name in ("record_ctest_failures", "write_gate_summary"):
+            start = source.index(f"\n{name}() {{") + 1
+            end = source.index("\n}\n", start) + len("\n}")
+            functions.append(source[start:end])
+        command = "\n".join([*functions, """
+ROOT="$1"
+BASE=origin/main
+PYTHON=python3
+ctest_failure_log="$ROOT/ctest-failures"
+: >"$ctest_failure_log"
+failed_gates=(source-selftests)
+record_ctest_failures source-selftests "$2"
+write_gate_summary failed
+"""])
+        subprocess.run(["bash", "-c", command, "gates", str(self.path), str(log)],
+                       cwd=ROOT, check=True)
+        self.summary = self.build / "gates-last-run.json"
+        return json.loads(self.summary.read_text(encoding="utf-8"))["ctest_failures"]
+
+    def test_ctest_non_timeout_results_are_recorded(self):
+        cases = {
+            "b": "2/5 Test #2: b ................................***Exception: SegFault  0.00 sec",
+            "abort": "3/5 Test #3: abort ............................Subprocess aborted***Exception:   0.00 sec",
+            "missing": "4/5 Test #4: missing ..........................***Not Run   0.00 sec",
+        }
+        for name, line in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.record_ctest_log(line + "\n"), [
+                    {"suite": "source-selftests", "name": name, "status": "failed"},
+                ])
+
+    def test_timeout_and_segfault_in_same_suite_refuse_rerun(self):
+        self.record_ctest_log(
+            "1/3 Test #1: a ...***Timeout 60.0 sec\n"
+            "2/3 Test #2: b ...***Exception: SegFault  0.1 sec\n"
+        )
+        result = self.run_rerun()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("summary contains a non-timeout failure", result.stderr)
+        self.assertFalse((self.path / "args").exists())
+
+    def test_failed_suite_without_ctest_failures_refuses_rerun(self):
+        self.assertEqual(self.record_ctest_log("No tests were found\n"), [])
+        result = self.run_rerun()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("summary has no failed CTest tests", result.stderr)
+
     def test_timeout_entries_are_selected_exactly_and_anchored(self):
-        result = self.execute([{"suite":"source-selftests", "name":"combined-installer-selftest", "status":"timeout"},
-                           {"suite":"source-selftests", "name":"cxx-library-portability", "status":"timeout"}])
+        self.record_ctest_log(
+            "1/3 Test #1: combined-installer-selftest ..........***Timeout   0.10 sec\n"
+            "2/3 Test #2: cxx-library-portability .............***Timeout   0.10 sec\n"
+            "3/3 Test #3: pass .............................   Passed    0.00 sec\n"
+        )
+        result = self.run_rerun()
         self.assertEqual(result.returncode, 0, result.stderr)
         args = (self.path / "args").read_text()
         self.assertIn("-R ^(?:combined\\-installer\\-selftest|cxx\\-library\\-portability)$", args)

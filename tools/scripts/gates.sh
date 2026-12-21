@@ -306,12 +306,17 @@ not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
 ctest_failure_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-failures.XXXXXX")"
 record_ctest_failures() {
     local suite="$1" log="$2" line name status
-    while IFS= read -r line; do
-        name="$(sed -E 's/^.*Test #[0-9]+: (.*) \.\.\.\*\*\*(Timeout|Failed).*/\1/' <<<"$line")"
-        status="$(sed -E 's/^.*\.\.\.\*\*\*(Timeout|Failed).*/\1/' <<<"$line" | tr '[:upper:]' '[:lower:]')"
-        [ "$name" = "$line" ] && continue
+    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test #[0-9]+: (.+) (\.+[^*]*\*\*\*.*)$'
+    local timeout_pattern='^\.+\*\*\*Timeout[[:space:]]+[0-9]+(\.[0-9]+)?[[:space:]]+sec[[:space:]]*$'
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ $failure_pattern ]] || continue
+        name="${BASH_REMATCH[1]}"
+        status=failed
+        if [[ "${BASH_REMATCH[2]}" =~ $timeout_pattern ]]; then
+            status=timeout
+        fi
         printf '%s\t%s\t%s\n' "$suite" "$status" "$name" >>"$ctest_failure_log"
-    done < <(grep -E 'Test #[0-9]+: .*\.\.\.\*\*\*(Timeout|Failed)' "$log" || true)
+    done <"$log"
 }
 if [ "$gates_preflight_skipped" -eq 1 ]; then
     echo "[preflight] NOT CHECKED: prerequisites (PULP_GATES_SKIP_PREFLIGHT=1); a gate below can fail on a missing SDK, package, merge driver or history" >>"$not_checked_log"
