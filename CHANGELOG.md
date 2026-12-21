@@ -9,6 +9,19 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13020"></a>
+## [1.302.0] - 2026-12-21
+
+- release/version bump ([#13956](https://github.com/Generous-Corp/pulp/pull/13956))
+- lane/pulp ios gate governed ([#13955](https://github.com/Generous-Corp/pulp/pull/13955))
+- lane/pulp ios probe crashes ([#13947](https://github.com/Generous-Corp/pulp/pull/13947))
+- lane/pulp cmake python framework last ([#13948](https://github.com/Generous-Corp/pulp/pull/13948))
+- lane/pulp two selftests ([#13950](https://github.com/Generous-Corp/pulp/pull/13950))
+- lane/pulp android ui off ([#13946](https://github.com/Generous-Corp/pulp/pull/13946))
+- fix/vst3 refresh bypass on activation ([#13943](https://github.com/Generous-Corp/pulp/pull/13943))
+- lane/pulp web ui off ([#13945](https://github.com/Generous-Corp/pulp/pull/13945))
+- lane/pulp editor endurance driver ([#13944](https://github.com/Generous-Corp/pulp/pull/13944))
+
 <a id="v13012"></a>
 ## [1.301.2] - 2026-12-20
 
@@ -14972,6 +14985,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.302.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.0
 [1.301.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.2
 [1.301.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.1
 [1.301.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.0
