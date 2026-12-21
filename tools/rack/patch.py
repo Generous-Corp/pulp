@@ -1015,36 +1015,56 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
         return []
     modules = {module.get("id"): module
                for module in patch.get("modules") or []}
-    lanes = []
+    endpoint_fields = ("outputModuleId", "outputId", "inputModuleId", "inputId")
+    lanes = {}
     for cable in patch.get("cables") or []:
         source = modules.get(cable.get("outputModuleId"))
         target = modules.get(cable.get("inputModuleId"))
         if source and target and is_audio_interface(target):
-            lanes.append((source.get("id"), source.get("model"),
-                          cable.get("outputId")))
-    lanes = list(dict.fromkeys(lanes))
+            endpoint = tuple(cable.get(field) for field in endpoint_fields)
+            # Two cables fed by one output are still one independent lane.
+            lanes.setdefault(endpoint[:2], (endpoint, source.get("model")))
     required = len(spec.get("requirements") or [])
     if len(lanes) < required:
         return [f"{idiom.get('slug')} runtime behavior requires {required} "
                 f"independent live output lanes; found {len(lanes)}"]
     measured = _behaviour_json(report)
+    unmeasured = f"{idiom.get('slug')} runtime behavior is UNMEASURED: "
     if measured is None:
-        return [f"{idiom.get('slug')} runtime behavior is UNMEASURED: the "
-                "real DSP gate returned no structured lane measurements"]
-    labels = [f"{model} out {output}" for _, model, output in lanes]
-    if len(set(labels)) != len(labels):
-        return [f"{idiom.get('slug')} runtime behavior is UNMEASURED: the "
-                "DSP report cannot identify same-named output instances"]
-    by_source = {item.get("source"): item
-                 for item in measured.get("cables") or []
-                 if isinstance(item, dict)}
+        return [unmeasured + "the real DSP gate returned no structured lane measurements"]
+    cables = measured.get("cables")
+    if not isinstance(cables, list) or not all(isinstance(item, dict) for item in cables):
+        return [unmeasured + "the DSP report has invalid cable measurements"]
+    selected = list(lanes.values())[:required]
+    labels = [f"{model} out {endpoint[1]}" for endpoint, model in selected]
+    if "cable_endpoints" in measured:
+        endpoints = measured["cable_endpoints"]
+        if (not isinstance(endpoints, list) or len(endpoints) != len(cables)
+                or any(not isinstance(item, dict)
+                       or any(type(item.get(field)) is not int
+                              for field in endpoint_fields)
+                       for item in endpoints)):
+            return [unmeasured + "the DSP report has invalid cable endpoint identities"]
+        identities = [tuple(item[field] for field in endpoint_fields)
+                      for item in endpoints]
+        requested = [endpoint for endpoint, _ in selected]
+    else:
+        # Old reports are still useful when each selected display name
+        # identifies exactly one cable in both the patch and report.
+        all_labels = [f"{model} out {endpoint[1]}" for endpoint, model in lanes.values()]
+        if any(all_labels.count(label) != 1 for label in labels):
+            return [unmeasured + "the DSP report cannot identify same-named output instances"]
+        identities = [item.get("source") for item in cables]
+        requested = labels
+    if any(identities.count(identity) != 1 for identity in requested):
+        return [unmeasured + "no unique DSP measurement for every selected lane"]
+    indices = [identities.index(identity) for identity in requested]
+    levels = [_nested_number(cables[index], "mean_abs_v") for index in indices]
     floor = float(spec.get("min_mean_abs_v", 0.0001))
     errors = []
-    for label in labels[:required]:
-        got = by_source.get(label)
-        value = _nested_number(got or {}, "mean_abs_v")
-        if value is None or value < floor:
-            shown = "UNMEASURED" if value is None else f"{value:g}"
+    for label, value in zip(labels, levels):
+        if value is None or not math.isfinite(value) or value < floor:
+            shown = "UNMEASURED" if value is None or not math.isfinite(value) else f"{value:g}"
             errors.append(
                 f"{idiom.get('slug')} {label} requires mean_abs_v >= "
                 f"{floor:g}; measured {shown}")
@@ -1057,10 +1077,20 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
     # two exact copies presented on separate output IDs.
     configured_maximum = spec.get("max_abs_correlation")
     maximum = configured_maximum if require_decorrelated else None
+    correlation = None
+    if required >= 2:
+        left_index, right_index = sorted(indices[:2])
+        pairs = measured.get("pairwise")
+        matching_pairs = [item for item in pairs if isinstance(item, dict)
+                          and type(item.get("left")) is int
+                          and type(item.get("right")) is int
+                          and item["left"] == left_index
+                          and item["right"] == right_index] if isinstance(pairs, list) else []
+        if len(matching_pairs) == 1:
+            value = _nested_number(matching_pairs[0], "correlation")
+            if value is not None and math.isfinite(value) and abs(value) <= 1:
+                correlation = value
     if maximum is not None and required >= 2:
-        pair = next((item for item in measured.get("pairwise") or []
-                     if item.get("left") == 0 and item.get("right") == 1), None)
-        correlation = _nested_number(pair or {}, "correlation")
         if correlation is None:
             errors.append(
                 f"{idiom.get('slug')} stereo difference is UNMEASURED: no "
@@ -1071,13 +1101,11 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
                 f"mono: abs correlation {abs(correlation):g} exceeds "
                 f"{float(maximum):g}")
     if maximum is None and required >= 2:
-        pair = next((item for item in measured.get("pairwise") or []
-                     if item.get("left") == 0 and item.get("right") == 1), None)
-        correlation = _nested_number(pair or {}, "correlation")
-        left = _nested_number(by_source.get(labels[0]) or {}, "mean_abs_v")
-        right = _nested_number(by_source.get(labels[1]) or {}, "mean_abs_v")
-        level_delta_db = (20.0 * math.log10(left / right)
-                          if left and right else None)
+        left, right = levels[:2]
+        level_delta_db = (20.0 * (math.log10(left) - math.log10(right))
+                          if left is not None and right is not None
+                          and left > 0 and right > 0
+                          and math.isfinite(left) and math.isfinite(right) else None)
         if correlation is None or (abs(correlation) > 0.9999 and
                                    (level_delta_db is None or
                                     abs(level_delta_db) < 0.25)):

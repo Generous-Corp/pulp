@@ -1488,6 +1488,53 @@ def test_stereo_runtime_requires_two_live_lanes() -> int:
     return bad
 
 
+def test_stereo_runtime_correlates_exact_report_lanes() -> int:
+    idiom = {"slug": "stereo-spread", "runtime_contract": {
+        "kind": "live_output_lanes", "requirements": ["left", "right"],
+        "max_abs_correlation": 0.995}}
+    left = {"outputModuleId": 10, "outputId": 0, "inputModuleId": 30, "inputId": 0}
+    right = dict(left, outputModuleId=20, inputId=1)
+    other = dict(left, inputId=2)
+    patch = {"modules": [
+        {"id": 10, "plugin": "ForgeModular", "model": "MIX"},
+        {"id": 20, "plugin": "ForgeModular", "model": "MIX"},
+        {"id": 30, "plugin": "Core", "model": "AudioInterface16"},
+    ], "cables": [left, right, other]}
+    lane = {"source": "MIX out 0", "mean_abs_v": 0.2}
+    report = {"schema": 1, "cables": [dict(lane) for _ in range(3)],
+              "cable_endpoints": [other, right, left], "pairwise": [
+                  {"left": 0, "right": 1, "correlation": 1.0},
+                  {"left": 1, "right": 2, "correlation": 0.2},
+              ]}
+
+    def validate(data):
+        return P.idiom_runtime_contract_errors(
+            patch, idiom, "BEHAVIOUR_JSON " + json.dumps(data))
+
+    bad = check(not validate(report),
+                "same-model stereo uses exact endpoints and correlation indices")
+    silent = copy.deepcopy(report)
+    silent["cables"][1]["mean_abs_v"] = 0.0
+    bad += check(any("requires mean_abs_v" in error for error in validate(silent)),
+                 "a silent same-named output cannot borrow another output's level")
+    mono = copy.deepcopy(report)
+    mono["pairwise"][1]["correlation"] = 1.0
+    bad += check(any("effectively mono" in error for error in validate(mono)),
+                 "same-model endpoints alone do not certify mono copies as stereo")
+    missing_pair = dict(report, pairwise=report["pairwise"][:1])
+    bad += check(any("no left/right correlation" in error
+                     for error in validate(missing_pair)),
+                 "a correlation for another pair cannot qualify the requested pair")
+    stale = dict(report, cable_endpoints=[other, right, other])
+    bad += check(any("no unique DSP measurement" in error for error in validate(stale)),
+                 "stale or duplicated endpoint IDs cannot certify the requested lanes")
+    legacy = dict(report)
+    del legacy["cable_endpoints"]
+    bad += check(any("cannot identify same-named" in error for error in validate(legacy)),
+                 "legacy reports fail closed on same-model labels")
+    return bad
+
+
 def main() -> int:
     bad = sum(test() for test in (
         test_port_complete_plan,
@@ -1511,6 +1558,7 @@ def main() -> int:
         test_generation_defaults_to_one_model_call,
         test_refinement_preserves_internal_source_contract,
         test_stereo_runtime_requires_two_live_lanes,
+        test_stereo_runtime_correlates_exact_report_lanes,
         test_broken_override_registry_fails_closed,
         test_rack_integer_identity_types_fail_closed,
     ))
