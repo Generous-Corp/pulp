@@ -504,6 +504,24 @@ def check_long_horizon_contract() -> tuple[int, int]:
     else:
         print("  ok     decorrelated stereo rejects byte-identical lanes")
 
+    ran += 1
+    ordinary_stereo = P.compile_runtime_quality_contract("Make a stereo texture")
+    wide_image = P.compile_runtime_quality_contract("Give the texture a wide image")
+    localized = json.loads(dual_mono_report.split(P.LONG_HORIZON_MARKER, 1)[1])
+    for checkpoint in localized["checkpoints"]:
+        checkpoint["report"]["cables"][1]["mean_abs_v"] *= 0.8
+    localized_report = P.LONG_HORIZON_MARKER + json.dumps(localized)
+    if (not wide_image.stereo or not wide_image.decorrelated_stereo
+            or P.long_horizon_evolution_errors(localized_report, ordinary_stereo)
+            or not any("correlation" in error for error in
+                       P.long_horizon_evolution_errors(localized_report, wide_image))
+            or not any("measurable left/right difference" in error for error in
+                       P.long_horizon_evolution_errors(dual_mono_report, ordinary_stereo))):
+        bad += 1
+        print("  WRONG  ordinary stereo and explicit width did not distinguish the lane fixtures")
+    else:
+        print("  ok     localized stereo passes, identical lanes fail, and wide image checks correlation")
+
     brief = P.runtime_quality_contract_prompt(contract)
     if not all(term in brief for term in
                ("sustained", "sequenced", "source", "spectrally", "stereo", "600")):
