@@ -57,10 +57,18 @@ function diagnosticUrl(value) {
   }
 }
 
+function isPreMountTemplateSvgDiagnostic(message) {
+  const text = String(message || "");
+  return text.includes("{{") &&
+    (/Expected (?:length|number|moveto path command|coordinate)/i.test(text) ||
+     /attribute (?:x|x1|x2|y|y1|y2|cx|cy|d|r|rx|ry)/i.test(text));
+}
+
 export function installCaptureHealthMonitor(cdp) {
   const health = {
     runtime_exceptions: [],
     log_errors: [],
+    pre_mount_template_warnings: [],
     failed_responses: [],
   };
   cdp.on("Runtime.exceptionThrown", (event) => {
@@ -68,7 +76,10 @@ export function installCaptureHealthMonitor(cdp) {
   });
   cdp.on("Log.entryAdded", ({ entry }) => {
     if (entry?.level === "error") {
-      health.log_errors.push(String(entry.text || "browser error").slice(0, 1000));
+      const message = String(entry.text || "browser error").slice(0, 1000);
+      if (isPreMountTemplateSvgDiagnostic(message))
+        health.pre_mount_template_warnings.push(message);
+      else health.log_errors.push(message);
     }
   });
   cdp.on("Network.responseReceived", ({ response }) => {
@@ -122,6 +133,7 @@ export async function verifyCaptureHealth(
     failed_fonts: Array.isArray(visual.failed_fonts) ? visual.failed_fonts : [],
     runtime_exceptions: monitor.runtime_exceptions,
     log_errors: monitor.log_errors,
+    pre_mount_template_warnings: monitor.pre_mount_template_warnings,
     failed_responses: monitor.failed_responses,
   };
   if (!healthy || !executionComplete) {
