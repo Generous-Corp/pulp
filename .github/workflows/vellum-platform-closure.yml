@@ -316,7 +316,8 @@ jobs:
               [[ "$PLATFORM" == "android-x86_64" ]] && abi="x86_64"
               args+=("-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain"
                      "-DANDROID_ABI:STRING=$abi"
-                     "-DANDROID_PLATFORM:STRING=android-26")
+                     "-DANDROID_PLATFORM:STRING=android-26"
+                     "-DPULP_ANDROID_UI=ON")
               {
                 echo "ANDROID_NDK_REVISION=$expected_ndk"
                 echo "ANDROID_API_LEVEL=26"
