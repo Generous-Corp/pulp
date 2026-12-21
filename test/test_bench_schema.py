@@ -20,6 +20,10 @@ if "--cli" in sys.argv:
 SCHEMA = json.loads((ROOT / "tools/bench/schemas/report-v1.schema.json").read_text(encoding="utf-8"))
 
 
+def cli_available(path):
+    return bool(path) and Path(path).is_file()
+
+
 def schema(name):
     return {"$defs": SCHEMA["$defs"], "$ref": "#/$defs/" + name}
 
@@ -56,6 +60,11 @@ def fixture():
 
 
 class BenchSchema(unittest.TestCase):
+    def test_cli_availability_requires_a_built_file(self):
+        self.assertFalse(cli_available(ROOT / "build" / "missing-pulp-cpp"))
+        with tempfile.NamedTemporaryFile() as executable:
+            self.assertTrue(cli_available(executable.name))
+
     def test_protocol_and_negative_controls(self):
         plan, rows = fixture()
         self.assertEqual(validate(plan, schema("plan")), [])
@@ -73,6 +82,8 @@ class BenchSchema(unittest.TestCase):
 
     @unittest.skipUnless(CLI, "host CLI execution not requested")
     def test_actual_report_schema_replay_and_exit_codes(self):
+        if not cli_available(CLI):
+            self.skipTest("host CLI has not been built")
         plan, rows = fixture()
         with tempfile.TemporaryDirectory(prefix="pulp-bench-schema-") as temp:
             directory = Path(temp)
