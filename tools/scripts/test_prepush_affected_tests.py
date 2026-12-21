@@ -415,14 +415,14 @@ include("{registration.as_posix()}")
             encoding="utf-8",
         )
         subprocess.run(["cmake", "-S", str(self.root), "-B", str(self.build), "-G", "Ninja"],
-                       check=True, capture_output=True, text=True)
+                       check=True, capture_output=True, encoding="utf-8")
 
         self.assertEqual(gate.runner.tests_needing_targets(self.build, [name]),
                          {name: {"pulp-cli"}})
         missing = subprocess.run(
             ["ctest", "--test-dir", str(self.build), "-LE", "gui", "-R", f"^{name}$",
              "--output-on-failure"],
-            capture_output=True, text=True, check=False,
+            capture_output=True, encoding="utf-8", check=False,
         )
         self.assertIn("***Not Run", missing.stdout)
         self.assertIn("Unable to find required file:", missing.stdout + missing.stderr)
