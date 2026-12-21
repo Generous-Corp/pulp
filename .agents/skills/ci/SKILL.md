@@ -231,6 +231,12 @@ on a real PR. Do them in order.
    together; do not hand-raise one number. A timed-out leg is re-run once by
    the release reconciler (`rerun-failed-jobs`), so a hang no longer waits for
    the drought alarm. See `docs/guides/release-watchdog.md`.
+
+   `release-cli.yml` pins `softprops/action-gh-release` to the full upstream
+   tag commit, currently v3.0.6 at
+   `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+   exact upstream tag commit and add the corresponding Vellum expansion watch
+   event before merging.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
 4. **Read `mergeStateStatus` correctly:**
