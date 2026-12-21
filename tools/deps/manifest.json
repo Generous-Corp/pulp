@@ -1644,11 +1644,11 @@
       "link_targets": ["skia::skia"],
       "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Linux, Windows, Android closure exports and all three macOS selectors use chrome/m158-attested.2, matching the assets in gpu-runtime's renderer lock. The universal macOS archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. iOS and Wasm use the chrome/m158 source revisions, with iOS archives from chrome/m158-attested.2. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
       "vellum_mirror_renderer": {
-        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
-        "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba",
-        "libdawn_combined_sha256": "9012e32207a540c5eaa8f60afb3377381a3d5de66d3fa57e5ae029ec57b494bc",
-        "skia_builder_ref": "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2",
-        "built_dawn": "1716e88cc9e58398fab5d4473f7f2e858667b677"
+        "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip",
+        "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
+        "libdawn_combined_sha256": "dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060",
+        "skia_builder_ref": "df27b46b562fa60f758735ab9296f15c0045e056",
+        "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5"
       },
       "vellum_renderer_drift_check": {
         "note": "tools/deps/audit.py --strict reads gpu-runtime's renderer lock at this commit, which must equal vellum-gpu-runtime's upstream.commit, and fails unless its macos-arm64 sha256 equals release_assets.mac-universal.sha256, every other mac-* release asset carries that same digest (an x86_64-only or arm64-only macOS build forwards to gpu-runtime too, and its lock pins one macOS asset), and its milestone equals this entry's version. PULP_VELLUM_CHECKOUT=<vellum checkout> reads the same commit from a local clone instead of raw.githubusercontent.com.",
