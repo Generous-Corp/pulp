@@ -252,7 +252,7 @@ def _run_one(
         env[key] = expand(value, repo)
     timeout = float(entry.get("timeout") or DEFAULT_TIMEOUT)
     held = [locks[name] for name in sorted(entry.get("resource_lock") or [])]
-    result: dict[str, Any] = {"name": entry["name"], "attempts": 0}
+    result: dict[str, Any] = {"name": entry["name"], "attempts": 0, "timeout": timeout}
     taken = slots.take(int(entry.get("processors") or 1)) if slots else 0
     for lock in held:
         lock.acquire()
@@ -1658,6 +1658,12 @@ def base_verdict(branch: dict[str, Any], base: dict[str, Any] | None,
     """
     if base is None:
         return False, "the suite does not exist on the base"
+    branch_timeout = branch.get("returncode") is None
+    cap = float(branch.get("timeout") or DEFAULT_TIMEOUT)
+    base_seconds = float(base.get("seconds") or 0.0)
+    if branch_timeout and base_seconds >= cap * 0.8:
+        return False, (f"load timeout: the base also used {base_seconds:.2f}s of its "
+                       f"{cap:g}s cap")
     if base["returncode"] == 0:
         return False, "passes on the base"
     if branch["returncode"] is None or base["returncode"] is None:
@@ -1934,6 +1940,9 @@ def _run_and_report(args: argparse.Namespace, parser: argparse.ArgumentParser,
                 preexisting.append(res["name"])
                 print(f"source-selftests: PRE-EXISTING ON BASE: {res['name']} fails on "
                       f"{args.changed_from} too — not caused by this branch ({why})",
+                      flush=True)
+            elif why.startswith("load timeout:"):
+                print(f"source-selftests: LOAD TIMEOUT: {res['name']} ({why})",
                       flush=True)
             else:
                 print(f"source-selftests: CAUSED BY THIS BRANCH: {res['name']} ({why})",
