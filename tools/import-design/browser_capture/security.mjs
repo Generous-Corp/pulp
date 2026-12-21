@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { createReadStream } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -41,30 +41,6 @@ export function normalizeSvgTemplateAttributes(html) {
   return html.replace(SVG_TEMPLATE_ATTRIBUTE_RE,
     (_match, name, _quote, expression) =>
       `data-pulp-template-${name}="{{${expression}}}" ${name}="0"`);
-}
-
-const SVG_TEMPLATE_RESTORE_SCRIPT = `<script data-vellum-svg-template-restore>(() => {
-  const restore = (root) => {
-    for (const element of root.querySelectorAll?.('[data-pulp-template-x],[data-pulp-template-x1],[data-pulp-template-x2],[data-pulp-template-y],[data-pulp-template-y1],[data-pulp-template-y2],[data-pulp-template-cx],[data-pulp-template-cy],[data-pulp-template-r],[data-pulp-template-rx],[data-pulp-template-ry],[data-pulp-template-width],[data-pulp-template-height],[data-pulp-template-stroke-width],[data-pulp-template-opacity]') ?? []) {
-      for (const attribute of element.getAttributeNames()) {
-        if (attribute.startsWith('data-pulp-template-')) {
-          element.setAttribute(attribute.slice('data-pulp-template-'.length), element.getAttribute(attribute));
-          element.removeAttribute(attribute);
-        }
-      }
-    }
-  };
-  new MutationObserver((records) => records.forEach((record) => restore(record.target))).observe(document, {subtree: true, childList: true, attributes: true});
-  restore(document);
-})();</script>`;
-
-export function prepareAuthorizedHtml(html) {
-  const normalized = normalizeSvgTemplateAttributes(html);
-  if (normalized === html) return html;
-  const marker = normalized.toLowerCase().lastIndexOf('</head>');
-  return marker < 0
-    ? SVG_TEMPLATE_RESTORE_SCRIPT + normalized
-    : normalized.slice(0, marker) + SVG_TEMPLATE_RESTORE_SCRIPT + normalized.slice(marker);
 }
 
 export function isPathInside(root, candidate) {
@@ -177,13 +153,9 @@ export async function serveAuthorizedRoot(root, relativeEntry) {
         response.end();
         return;
       }
-      const isEntry = served.resolved === authorizedEntry;
-      const content = isEntry && request.method !== "HEAD"
-        ? prepareAuthorizedHtml((await readFile(served.resolved)).toString("utf8"))
-        : null;
       response.writeHead(200, {
         "Cache-Control": "no-store",
-        "Content-Length": String(content === null ? served.size : Buffer.byteLength(content)),
+        "Content-Length": String(served.size),
         "Content-Type": servedContentType(
           request, served.resolved, authorizedEntry),
         "X-Content-Type-Options": "nosniff",
@@ -192,8 +164,7 @@ export async function serveAuthorizedRoot(root, relativeEntry) {
         response.end();
         return;
       }
-      if (content === null) createReadStream(served.resolved).pipe(response);
-      else response.end(content);
+      createReadStream(served.resolved).pipe(response);
     } catch (error) {
       response.writeHead(500);
       // This server handles authored input. Never reflect an exception: it can
