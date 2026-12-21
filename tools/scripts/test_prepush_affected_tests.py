@@ -347,10 +347,58 @@ class PrepushAffectedTests(unittest.TestCase):
         self.assertEqual((result["passed"], result["failed"], result["unbuilt_not_checked"]),
                          (0, 0, 1))
 
+    def test_installed_sdk_test_declares_full_install_prerequisite(self) -> None:
+        quality = (ROOT / "test/cmake/quality_tests.cmake").read_text(encoding="utf-8")
+        registration = quality.split("add_test(NAME agent-capability-installed-sdk", 1)[1]
+        properties = registration.split("unset(_pulp_agent_capability_installed_args)", 1)[0]
+        self.assertIn('PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"', properties)
+
     def test_extra_test_with_built_targets_runs(self) -> None:
         output, result = self.run_extra_test(declared=True, built=True)
         self.assertNotIn("NOT CHECKED locally: consumer", output)
         self.assertEqual(result["passed_tests"], ["consumer"])
+
+    def test_extra_test_with_built_targets_still_reports_a_real_failure(self) -> None:
+        script = self.root / "broken-consumer.py"
+        script.write_text("raise SystemExit(1)\n", encoding="utf-8")
+        (self.build / "libfixture.a").touch()
+        (self.build / "fixture-daemon").touch()
+        (self.build / "CTestTestfile.cmake").write_text(
+            f'add_test(consumer "{sys.executable}" "{script}")\n'
+            'set_tests_properties(consumer PROPERTIES '
+            'PULP_SELECT_WITH_TARGETS "sdk-install;daemon")\n',
+            encoding="utf-8",
+        )
+        model = inventory.CodeModel({
+            "sdk-install": inventory.Target("sdk-install", "UTILITY", "", "", [],
+                                             dependencies=["fixture"]),
+            "fixture": inventory.Target("fixture", "STATIC_LIBRARY", "", "", [],
+                                         artifacts=[str(self.build / "libfixture.a")]),
+            "daemon": inventory.Target("daemon", "EXECUTABLE", "", "", [],
+                                       artifacts=[str(self.build / "fixture-daemon")]),
+        }, str(self.root), str(self.build))
+        selection = SimpleNamespace(mode="all", tests=[], source_tests=[], targets=[],
+                                    target_sources=[])
+        plan = {"tests": ["consumer"], "mode": "all", "reason": "build system changed",
+                "families": {}, "changed": [], "required_input_tests": ["consumer"],
+                "required_family_tests": ["consumer"], "merge_only": ["consumer"]}
+        summary = self.build / "broken-summary.json"
+        output = io.StringIO()
+        with (patch.object(affected_targets, "policy_families", return_value=[]),
+              patch.object(inventory, "project_working_diff", return_value=selection),
+              patch.object(inventory, "load_codemodel_targets", return_value=model),
+              patch.object(gate.runner, "diff_paths", return_value=[]),
+              patch.object(gate.runner, "select", return_value=plan),
+              patch.object(gate.runner, "label_base_failures", return_value={}),
+              contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
+            self.assertEqual(gate.runner.main([
+                "--build-dir", str(self.build),
+                "--label-exclude", "gui",
+                "--junit-dir", str(self.build), "--summary-json", str(summary),
+                "--unbuilt-not-checked",
+            ]), 1, output.getvalue())
+        result = json.loads(summary.read_text(encoding="utf-8"))
+        self.assertEqual(result["failed_tests"], ["consumer"])
 
     def test_extra_test_without_declared_targets_runs(self) -> None:
         output, result = self.run_extra_test(declared=False, built=False)
