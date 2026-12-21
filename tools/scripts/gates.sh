@@ -306,9 +306,9 @@ not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
 ctest_failure_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-failures.XXXXXX")"
 ctest_failure_recording_error_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-recording-errors.XXXXXX")"
 record_ctest_failures() {
-    local suite="$1" log="$2" ctest_rc="$3" line name status result
+    local suite="$1" log="$2" ctest_rc="$3" line payload name status result
     local recorded_count=0 summary_count="" error=""
-    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test[[:space:]]+#[0-9]+:[[:space:]]+(.+)(\*\*\*.*)$'
+    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test[[:space:]]+#[0-9]+:[[:space:]]+(.*)$'
     local summary_pattern='^[[:space:]]*[0-9]+% tests passed, ([0-9]+) tests failed out of [0-9]+[[:space:]]*$'
     local timeout_pattern='^\*\*\*Timeout[[:space:]]+[0-9]+(\.[0-9]+)?[[:space:]]+sec[[:space:]]*$'
     while IFS= read -r line || [ -n "$line" ]; do
@@ -317,9 +317,17 @@ record_ctest_failures() {
             summary_count="${BASH_REMATCH[1]}"
         fi
         [[ "$line" =~ $failure_pattern ]] || continue
-        name="${BASH_REMATCH[1]}"
-        result="${BASH_REMATCH[2]}"
-        name="$(printf '%s' "$name" | sed 's/[[:space:]]\{1,\}\.\{1,\}[[:space:]]*Subprocess aborted$//; s/[[:space:]]\{1,\}\.\{1,\}[[:space:]]*$//; s/[[:space:]]*$//')"
+        payload="${BASH_REMATCH[1]}"
+        case "$payload" in
+            *'***'*) ;;
+            *) continue ;;
+        esac
+        name="${payload%%\*\*\**}"
+        result="${payload#"$name"}"
+        case "$name" in
+            *'Subprocess aborted') name="${name%Subprocess aborted}" ;;
+        esac
+        name="$(printf '%s' "$name" | sed 's/[.[:space:]]*$//')"
         [ -n "$name" ] || continue
         status=failed
         if [[ "$result" =~ $timeout_pattern ]]; then

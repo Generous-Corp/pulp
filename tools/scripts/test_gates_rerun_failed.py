@@ -34,10 +34,10 @@ class RerunTests(unittest.TestCase):
         return subprocess.run(["/bin/bash", str(ROOT / "tools/scripts/gates.sh"), "--rerun-failed", str(self.summary)],
                               cwd=ROOT, env=env, capture_output=True, text=True)
 
-    def record_ctest_log(self, output, rc=1):
+    def record_ctest_log(self, output, rc=1, source=None):
         log = self.path / "ctest.log"
         log.write_text(output, encoding="utf-8")
-        source = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        source = source or (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
         functions = []
         for name in ("record_ctest_failures", "write_gate_summary"):
             start = source.index(f"\n{name}() {{") + 1
@@ -81,6 +81,20 @@ write_gate_summary failed
             "93% tests passed, 1 tests failed out of 14\n"), [
                 {"suite": "source-selftests", "name": "foo-bar", "status": "timeout"},
             ])
+
+    def test_padded_number_negative_control_fails_without_spacing_fix(self):
+        source = (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8")
+        weakened = source.replace("Test[[:space:]]+#", "Test #", 1)
+        failures = self.record_ctest_log(
+            "    1/26183 Test  #9643: GpuMultiConvolver status declares silence with no fallback ......   ***Failed  0.01 sec\n"
+            "50% tests passed, 1 tests failed out of 2\n",
+            source=weakened,
+        )
+        self.assertNotEqual(failures, [{
+            "suite": "source-selftests",
+            "name": "GpuMultiConvolver status declares silence with no fallback",
+            "status": "failed",
+        }])
 
     def test_timeout_and_segfault_in_same_suite_refuse_rerun(self):
         self.record_ctest_log(
