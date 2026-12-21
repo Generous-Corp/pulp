@@ -609,6 +609,10 @@ Builds the `.appex` only. iOS App-Store policy requires the `.appex` to ship ins
 
 `pulp_add_ios_host_app(...)` (in `tools/cmake/PulpIosHostApp.cmake`) builds a SwiftUI HostApp `.app` and embeds the AUv3 `.appex` into `${target}.app/PlugIns/`.
 
+The generated HostApp plist declares `UIApplicationSceneManifest` for the SwiftUI `WindowGroup`. For custom UIKit app sources, supply a scene delegate and register it in the scene configuration.
+
+Keep `AVAudioEngine.inputNode` out of AUv3 discovery. Reading it can initialize RemoteIO and abort a Simulator app before playback. Connect it only when starting an instantiated effect with an input bus.
+
 ```cmake
 pulp_add_ios_host_app(PulpSineSynth_HostApp
     AUV3_EXTENSION    PulpSineSynth_AUv3        # must exist; pulp_add_ios_auv3 sets up
