@@ -1322,6 +1322,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             self.assertIn(f"-DCMAKE_TOOLCHAIN_FILE:FILEPATH={toolchain}", args)
             self.assertIn("-DANDROID_ABI:STRING=arm64-v8a", args)
             self.assertIn("-DANDROID_PLATFORM:STRING=android-26", args)
+            self.assertIn("-DPULP_ANDROID_UI=ON", args)
             self.assertEqual(env_file.read_text(encoding="utf-8").splitlines(),
                              ["ANDROID_NDK_REVISION=30.0.14904198", "ANDROID_API_LEVEL=26"])
 
