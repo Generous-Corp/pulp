@@ -7828,9 +7828,15 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     if excluded_plugins:
         allowed_modules = (nonexcluded_allowed if allowed_modules is None
                            else allowed_modules & nonexcluded_allowed)
+    # Portamento specifies the pitch transition, leaving the note source,
+    # articulation and timbre to the rest of the brief. Its role shortlist
+    # alone cannot supply a complete fresh voice.
+    open_portamento_inventory = (
+        base_patch is None and not closed_named
+        and claimed.gating and claimed.slug == "portamento")
     if module_idiom_contract is None:
         module_plan = intent_module_plan(
-            prompt, inv, idioms, selected,
+            prompt, inv, idioms, None if open_portamento_inventory else selected,
             allowed=allowed_modules,
             module_source=settings().get("module_source", "prefer_existing"),
             maker_resolution=maker_resolution)
@@ -7842,7 +7848,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             "instrument. Do not add the generic multi-module topology for "
             "that idiom. The versioned authoring, cable, parameter, and "
             "runtime requirements in the inventory remain mandatory.\n")
-    tag_modules = required_tag_candidate_allowlist(inv, narrowed=bool(selected))
+    tag_modules = required_tag_candidate_allowlist(
+        inv, narrowed=bool(selected) and not open_portamento_inventory)
     if allowed_modules is not None:
         tag_modules &= allowed_modules
     required_tag_additions = tag_references if base_patch is None else \
@@ -7869,7 +7876,10 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     if selected and "AudioInterface2" in (
             inv.get("Core", {}).get("modules") or {}):
         selected.add(("Core", "AudioInterface2"))
-    if exclusive_plugins:
+    if open_portamento_inventory:
+        model_inventory = (inv if allowed_modules is None
+                           else inventory_subset(inv, allowed_modules))
+    elif exclusive_plugins:
         selected &= exclusive_allowed
         model_inventory = inventory_subset(
             inv, selected if selected else exclusive_allowed)
