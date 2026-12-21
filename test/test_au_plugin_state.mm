@@ -4323,10 +4323,11 @@ TEST_CASE("AU v3 per-method audit invariants",
         // update. Pinning them prevents a future edit from silently
         // flipping the bus model or preset support, which would change
         // what hosts assume about Pulp plugins at scan time.
-        // YES since the adapter restores a negative (user) preset number in
-        // setCurrentPreset: through the base class's own preset store. Hosts
-        // read this at scan time to decide whether to offer "Save Preset".
-        REQUIRE([unit supportsUserPresets] == YES);
+        // Hosts read this at scan time to offer their own preset store.
+        if (@available(macOS 27.0, *))
+            REQUIRE([unit supportsUserPresets] == NO);
+        else
+            REQUIRE([unit supportsUserPresets] == YES);
         // The render block always pulls input into adapter-owned storage and
         // writes output into host-owned or adapter-owned output storage.
         REQUIRE([unit canProcessInPlace] == NO);
@@ -4774,10 +4775,8 @@ TEST_CASE("AU v3 advertises bundled factory presets and selecting one moves stat
         REQUIRE_THAT(processor->state().get_value(1), WithinAbs(-9.0, 0.01));
         REQUIRE(unit.currentPreset.number == 0);
 
-        // A user preset (negative number) routes to the base class's own store
-        // instead of the factory table. Nothing was ever saved here, so the
-        // lookup fails and the adapter must fail closed rather than fall
-        // through to the factory path and index with a negative number.
+        // An unavailable user preset leaves the parameters and selection
+        // intact whether the host store is disabled or the preset is absent.
         AUAudioUnitPreset* user = [[AUAudioUnitPreset alloc] init];
         user.number = -1;
         user.name = @"NeverSaved";
