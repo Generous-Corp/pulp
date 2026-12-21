@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 
@@ -73,13 +74,45 @@ def main() -> int:
     if lint_errors:
         print("FAIL mono-copy fixture does not lint: " + "; ".join(lint_errors))
         return 1
-    verdict, report = P.audibility(mono)
+    verdict, report = P.audibility(mono, checkpoints=[0.0, 6.0, 12.0])
+    mono_report = report
     errors = P.idiom_runtime_contract_errors(mono, idiom, report)
     if verdict != P.AUDIBLE or not any("effectively mono" in e for e in errors):
         print("FAIL two live exact copies passed as stereo")
         print(report)
         return 1
-    print("2/2 real-Rack stereo negative controls passed")
+    ordinary = P.compile_runtime_quality_contract("Make a stereo output")
+    wide = P.compile_runtime_quality_contract("Give the patch a wide image")
+    if not any("measurable left/right difference" in error
+               for error in P.long_horizon_evolution_errors(mono_report, ordinary)):
+        print("FAIL ordinary runtime qualification accepted two identical lanes")
+        print(mono_report)
+        return 1
+
+    # A centered source with material left/right gain difference is valid
+    # ordinary stereo, while its high correlation does not prove width.
+    localized = copy.deepcopy(candidate)
+    vca = inv["ForgeModular"]["modules"]["VCA"]
+    audio_input = vca["roles_in"].index("Audio")
+    localized["cables"].append({
+        "id": 3, "outputModuleId": 1, "outputId": 0,
+        "inputModuleId": 2, "inputId": audio_input, "color": "#a131be",
+    })
+    localized, lint_errors = P.prepare_and_lint(localized, inv)
+    if lint_errors:
+        print("FAIL localized fixture does not lint: " + "; ".join(lint_errors))
+        return 1
+    verdict, localized_report = P.audibility(localized, checkpoints=[0.0, 6.0, 12.0])
+    if verdict != P.AUDIBLE or P.long_horizon_evolution_errors(localized_report, ordinary):
+        print("FAIL localized mix did not qualify for ordinary stereo")
+        print(localized_report)
+        return 1
+    if not any("correlation" in error
+               for error in P.long_horizon_evolution_errors(localized_report, wide)):
+        print("FAIL localized mix bypassed explicit width qualification")
+        print(localized_report)
+        return 1
+    print("3/3 real DSP stereo controls passed")
     return 0
 
 
