@@ -732,22 +732,42 @@ class ConfigureWiringTests(unittest.TestCase):
         env.update(env_extra or {})
         self.ran = fake / "tools/toolchain/ran"
         return subprocess.run(
-            ["cmake", "-S", str(source), "-B", str(root / "build"), f"-DPython3_EXECUTABLE={sys.executable}",
-             *defines],
+            ["cmake", "-S", str(source), "-B", str(root / "build"), *defines],
             env=env, capture_output=True, text=True, encoding="utf-8", check=False)
 
-    SHOW = 'message(STATUS "FRAMEWORK=[${Python3_FIND_FRAMEWORK}]")\n'
+    SHOW = ('message(STATUS "FRAMEWORK=[${Python3_FIND_FRAMEWORK}]")\n'
+            'message(STATUS "GENERIC_FRAMEWORK=[${Python_FIND_FRAMEWORK}]")\n')
 
     def test_the_pinned_environment_prefers_the_path_python(self) -> None:
         # macOS FindPython otherwise takes a framework Python before the pinned
         # one mise puts first on PATH.
         pinned = self.configure(0, after=self.SHOW, env_extra={"MISE_ENV": "toolchain"})
         self.assertIn("FRAMEWORK=[LAST]", pinned.stdout, pinned.stderr)
-        # Controls: outside the pinned environment, and an explicit choice, are untouched.
-        self.assertIn("FRAMEWORK=[]", self.configure(0, after=self.SHOW).stdout)
+        self.assertIn("GENERIC_FRAMEWORK=[LAST]", pinned.stdout, pinned.stderr)
+        # Outside the pinned environment, macOS still prefers PATH. Explicit
+        # caller choices remain untouched.
+        outside = self.configure(0, after=self.SHOW, env_extra={"MISE_ENV": ""},
+                                 defines=("-DAPPLE=TRUE",))
+        self.assertIn("FRAMEWORK=[LAST]", outside.stdout, outside.stderr)
+        self.assertIn("GENERIC_FRAMEWORK=[LAST]", outside.stdout, outside.stderr)
         explicit = self.configure(0, after=self.SHOW, env_extra={"MISE_ENV": "toolchain"},
                                   defines=("-DPython3_FIND_FRAMEWORK=FIRST",))
         self.assertIn("FRAMEWORK=[FIRST]", explicit.stdout)
+        self.assertIn("GENERIC_FRAMEWORK=[]", explicit.stdout)
+        generic = self.configure(0, after=self.SHOW, env_extra={"MISE_ENV": "toolchain"},
+                                 defines=("-DPython_FIND_FRAMEWORK=FIRST",))
+        self.assertIn("FRAMEWORK=[LAST]", generic.stdout, generic.stderr)
+        self.assertIn("GENERIC_FRAMEWORK=[FIRST]", generic.stdout, generic.stderr)
+        executable = self.configure(0, after=self.SHOW, defines=(
+            f"-DPython3_EXECUTABLE={sys.executable}", "-DAPPLE=TRUE"))
+        self.assertIn("FRAMEWORK=[]", executable.stdout, executable.stderr)
+        self.assertIn("GENERIC_FRAMEWORK=[]", executable.stdout, executable.stderr)
+
+    def test_an_old_selected_python_is_named_loudly(self) -> None:
+        text = (REPO / "tools/cmake/PulpToolchainCheck.cmake").read_text(encoding="utf-8")
+        self.assertIn('Python3_VERSION VERSION_LESS "3.11"', text)
+        self.assertIn("message(WARNING", text)
+        self.assertIn("${Python3_EXECUTABLE}", text)
 
     def test_the_module_runs_before_anything_finds_python(self) -> None:
         text = (REPO / "CMakeLists.txt").read_text(encoding="utf-8")
