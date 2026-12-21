@@ -502,12 +502,13 @@ class Run:
     """What one launch produced. `why` is empty only when everything landed."""
 
     def __init__(self, engine: dict | None, signal: dict | None,
-                 frames: list | None, log: str, why: str):
+                 frames: list | None, log: str, why: str, *, pid: int | None = None):
         self.engine = engine
         self.signal = signal
         self.frames = frames or []
         self.log = log
         self.why = why
+        self.pid = pid
 
 
 def launch_once(rack: str, patch_path: str, probe_dir: str,
@@ -552,7 +553,7 @@ def launch_once(rack: str, patch_path: str, probe_dir: str,
                 break
             if proc.poll() is not None:
                 why = ("Rack aborted in CoreMIDI before it reached the patch"
-                       if mr.aborted_in_coremidi(log)
+                       if not loading and mr.aborted_in_coremidi(log)
                        else "Rack exited before the probe wrote anything")
                 break
             now = time.time()
@@ -577,7 +578,7 @@ def launch_once(rack: str, patch_path: str, probe_dir: str,
                 proc.kill()
                 proc.wait(timeout=10)
         drop_scratch(scratch)
-    return Run(engine, signal, frames, log, why)
+    return Run(engine, signal, frames, log, why, pid=proc.pid)
 
 
 def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
@@ -589,24 +590,34 @@ def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
     stack: a retry loop that swallows real crashes would turn a patch that
     kills Rack into a patch that merely takes a while to fail.
     """
-    aborts = 0
     last = Run(None, None, None, "", "no attempt was made")
     for attempt in range(1, attempts + 1):
         mark = crash_watch.now()
         last = launch_once(rack, patch_path, probe_dir, seconds)
         if not last.why:
             return last
-        crashes = crash_watch.since(mark)
+        crashes = (crash_watch.since(mark, pid=last.pid, parent_pid=os.getpid())
+                   if last.pid is not None else [])
         fatal = [c for c in crashes if not c.retryable]
         if fatal:
             last.why = f"{last.why}; {fatal[0].summary}"
             return last
-        if crashes:
-            aborts += 1
-            if aborts >= ABORT_ATTEMPTS:
-                last.why = (f"{aborts} launches died in CoreMIDI before "
-                            f"reaching the patch")
-                return last
+        # DiagnosticReports can arrive after the child has already exited.
+        # The isolated scratch log is child-specific and can confirm the same
+        # startup signature without waiting for the system report.
+        before_load = last.engine is None and not (
+            patch_path in last.log and mr.LOADING in last.log
+        )
+        startup_abort = (
+            last.why == "Rack aborted in CoreMIDI before it reached the patch"
+            or bool(crashes)
+        )
+        if not before_load or not startup_abort:
+            return last
+        if attempt >= ABORT_ATTEMPTS:
+            last.why = (f"{attempt} launches died in CoreMIDI before "
+                        f"reaching the patch")
+            return last
         if attempt < attempts:
             print(f"    launch {attempt}: {last.why} — retrying", flush=True)
             time.sleep(2.0)
