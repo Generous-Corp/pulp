@@ -1246,7 +1246,7 @@
    "prompt": "a4017ef5b989"
   },
   "ForgeModular/SLEWRF": {
-   "advice": "Patch a stepped or gate signal in and open the rise and fall times until the jumps become audible glides, then use the end-of-rise gate to trigger something else when the climb finishes.",
+   "advice": "For a specified glide duration across different pitch intervals, set Slope law (raw parameter 2) to Constant time (raw 2), then set Rise and Fall time to the requested duration in milliseconds using their physical conversion. The default Linear mode is fixed rate, so small pitch intervals take a fraction of the knob time.",
    "module": [
     "shape",
     "time"
