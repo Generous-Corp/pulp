@@ -21,18 +21,30 @@ def main() -> int:
                           capture_output=True, text=True).stdout.strip()
     if summary.get("head") != head:
         return refuse(f"summary head {summary.get('head', '<missing>')} differs from HEAD {head}")
+    failed_gates = summary.get("failed_gates")
+    if not isinstance(failed_gates, list) or not failed_gates or not all(
+        isinstance(gate, str) and gate for gate in failed_gates
+    ):
+        return refuse("summary has no valid failed_gates")
     failures = summary.get("ctest_failures")
     if not isinstance(failures, list) or not failures:
         return refuse("summary has no failed CTest tests")
     names: list[str] = []
+    failures_by_suite: dict[str, list[dict]] = {}
     for failure in failures:
         if not isinstance(failure, dict) or failure.get("status") != "timeout":
             return refuse("summary contains a non-timeout failure")
+        suite = failure.get("suite")
+        if not isinstance(suite, str) or not suite:
+            return refuse("summary contains a CTest failure without a suite")
         name = failure.get("name")
         if not isinstance(name, str) or not name or "\n" in name:
             return refuse("summary contains an invalid CTest name")
+        failures_by_suite.setdefault(suite, []).append(failure)
         if name not in names:
             names.append(name)
+    if set(failures_by_suite) != set(failed_gates):
+        return refuse("every failed gate must be a CTest suite with recorded timeout failures")
     build_dir = Path(os.environ["PULP_GATES_BUILD_DIR"]) if os.environ.get("PULP_GATES_BUILD_DIR") else None
     if build_dir is None:
         candidates = sorted(args.repo_root.glob("build*/"), key=lambda p: p.stat().st_mtime, reverse=True)

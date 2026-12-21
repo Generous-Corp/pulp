@@ -1460,9 +1460,9 @@ done
 write_gate_summary() {
     local result="$1" summary="$ROOT/build/gates-last-run.json"
     mkdir -p "${summary%/*}"
-    "$PYTHON" - "$summary" "$BASE" "$result" "$ctest_failure_log" <<'PY_SUMMARY'
+    "$PYTHON" - "$summary" "$BASE" "$result" "$ctest_failure_log" "${failed_gates[*]-}" <<'PY_SUMMARY'
 import json, pathlib, subprocess, sys
-summary, base, result, failures = sys.argv[1:]
+summary, base, result, failures, failed_gates_text = sys.argv[1:]
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 items = []
 path = pathlib.Path(failures)
@@ -1470,8 +1470,12 @@ if path.exists():
     for line in path.read_text(encoding="utf-8").splitlines():
         suite, status, name = line.split("\t", 2)
         items.append({"suite": suite, "status": status, "name": name})
-out = {"base": base, "head": head, "suites": [{"name": "gates", "result": result}],
-       "ctest_failures": items, "result": result}
+failed_gates = failed_gates_text.split() if failed_gates_text else []
+suites = [{"name": "gates", "result": result}]
+for suite in sorted({item["suite"] for item in items}):
+    suites.append({"name": suite, "type": "ctest", "result": "failed"})
+out = {"base": base, "head": head, "suites": suites,
+       "failed_gates": failed_gates, "ctest_failures": items, "result": result}
 pathlib.Path(summary).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
 PY_SUMMARY
 }
