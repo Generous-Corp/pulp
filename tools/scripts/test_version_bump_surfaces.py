@@ -548,6 +548,7 @@ COMPILED_SDK_MODULES = {
     "core/view/cmake/PulpViewPlatform.cmake": "defines the pulp-view-platform library",
     "core/view/cmake/PulpViewSources.cmake": "lists the native view sources compiled into pulp-view",
     "tools/cmake/PulpAndroid.cmake": "adds the Android platform sources and Oboe audio to the SDK libraries",
+    "tools/cmake/PulpAndroidOptions.cmake": "selects the Android UI host mode used by the SDK's native target",
     "tools/cmake/PulpDependencies.cmake": "pins the CHOC fork, WebGPU, wgpu and resolves the Skia archive",
     "tools/cmake/PulpFloatingPointContraction.cmake": "sets the FP contraction flags every SDK library compiles with",
     "tools/cmake/PulpForgeCatalogInstall.cmake": "installs the Forge catalog export into the SDK",
