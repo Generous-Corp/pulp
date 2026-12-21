@@ -357,6 +357,11 @@ the format-layer projection from playback snapshots to `ProcessContext`.
   rejects an active sync source: scrubbing owns a private repeated-window clock
   and cannot share authority with a network beat mapping. The audio-thread guard
   rejects any impossible mixed state defensively as well.
+- Keep the affine host sample clock separate from the half-open event tick
+  window. A fractional loop crossing clips the event window while preserving
+  the sample clock slope. A confirmed callback gap reanchors the projection.
+  If rounded host timestamps cannot establish continuity, skip a block index
+  so capture cancels the take.
 - Both document-tempo and session-tempo blocks publish through the same
   canonical block/range projection pipeline. Keep flags, meter anchoring,
   monotonic ticks, host mapping, and previous-state publication there; source
