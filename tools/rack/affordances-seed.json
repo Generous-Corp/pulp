@@ -680,6 +680,13 @@
    "plugin_version": "2.0.8",
    "prompt": "a4017ef5b989"
   },
+  "Bogaudio/Bogaudio-FMOp": {
+   "advice": "For a struck bell or gated carrier using the internal envelope, connect Gate and set Level follows envelope (raw parameter 9) to 1. With its default 0, Attack, Decay, Sustain, and Release do not shape the signal level. An external VCA can provide the articulation instead.",
+   "module": [],
+   "params": {},
+   "plugin_version": "2.6.47",
+   "prompt": "a4017ef5b989"
+  },
   "Core/AudioInterface2": {
    "advice": "Patch your final mix into the two device outputs and use Level to set how loud it reaches your speakers, keeping it low until you know the patch is not screaming.",
    "module": [
