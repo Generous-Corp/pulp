@@ -26,6 +26,18 @@ DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs
 
 
 class CICoverageParityTests(unittest.TestCase):
+    def test_sync_job_installs_yaml_before_coverage_suite(self):
+        workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
+                             Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["version-skill-check"]["steps"]
+        install = next(i for i, step in enumerate(steps)
+                       if "pip install" in step.get("run", "") and "PyYAML==6.0.2" in step["run"])
+        suite = next(i for i, step in enumerate(steps)
+                     if "python3 tools/scripts/test_gates_ci_coverage.py" in step.get("run", ""))
+        self.assertLess(install, suite)
+        self.assertNotIn("if", steps[install])
+        self.assertNotIn("continue-on-error", steps[install])
+
     def test_required_suites_match_their_workflows(self):
         required = set(required_contexts(ROOT))
         selections = {"manifest": lane.MANIFEST, "sync-job": lane.SYNC_PARITY,

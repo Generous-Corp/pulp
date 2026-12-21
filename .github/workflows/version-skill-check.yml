@@ -335,6 +335,10 @@ jobs:
         run: |
           python3 tools/scripts/framework_neutrality_check.py
 
+      - name: Install gate fixture dependency
+        run: |
+          tools/ci/net-retry.sh python3 -m pip install --quiet 'PyYAML==6.0.2'
+
       - name: Gate-script fixture tests
         run: |
           python3 tools/scripts/test_gates.py
@@ -411,7 +415,6 @@ jobs:
         if: vars.PULP_CLASSIFY_WIDE_NON_NATIVE == '1'
         timeout-minutes: 15
         run: |
-          tools/ci/net-retry.sh python3 -m pip install --quiet 'PyYAML==6.0.2'
           python3 tools/ci/source_selftests.py run \
             --manifest tools/ci/wide_non_native_checks.json --min-count 7
 
