@@ -447,6 +447,8 @@ A request for no melody can still call for rhythmic percussion or tremolo.
 Keep the melody exclusion in the generated brief and apply sequencing
 rejection only when that structure is separately excluded. Raw note counts
 from rendered audio can mistake continuous glides for discrete notes.
+A noise burst alone does not establish a snare or a finite trigger train.
+Reserve those hard topology claims for their specific language.
 
 ## What the model knows about a module
 
