@@ -25,7 +25,7 @@
 //  │ MIDIOutputNames                          │ NSArray   │ main         │ YES (build)  │
 //  │ latency                                  │ seconds   │ KVO/main     │ NO           │
 //  │ tailTime                                 │ seconds   │ KVO/main     │ NO           │
-//  │ supportsUserPresets                      │ BOOL=YES  │ main         │ NO (const)   │
+//  │ supportsUserPresets                      │ BOOL      │ main         │ NO (const)   │
 //  │ factoryPresets                           │ NSArray   │ main         │ YES (build)  │
 //  │ currentPreset                            │ AUAudio…  │ main         │ NO (ivar)    │
 //  │ setCurrentPreset:                        │ void      │ main         │ YES (load)   │
@@ -60,7 +60,7 @@
 #import <AudioToolbox/AUAudioUnitImplementation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudioKit/CoreAudioKit.h>
-#import <objc/runtime.h>
+#import <TargetConditionals.h>
 #include <array>
 #include <algorithm>
 #include <atomic>
@@ -899,14 +899,14 @@ struct ScopedAuV3HostWriting {
     return tail > 0 ? static_cast<double>(tail) / _bridge.sample_rate : 0.0;
 }
 
-// User presets are stored by AUAudioUnit itself — `userPresets`,
-// `saveUserPreset:error:`, `deleteUserPreset:error:` and `presetStateFor:error:`
-// all have base-class implementations backed by an internal location Apple
-// owns. A plug-in opts in by answering YES here and by restoring a negative
-// preset number in `setCurrentPreset:`, which is what the two below do. Pulp
-// needs no writable store of its own: `fullState` already round-trips the
-// StateStore plus any processor-owned payload.
+// AUAudioUnit manages host user presets through its own store.
 - (BOOL)supportsUserPresets {
+#if TARGET_OS_OSX
+    // On macOS 27, the remote AU extension context can terminate on
+    // presetStateFor:reply:. Avoid advertising that host preset path.
+    if (@available(macOS 27.0, *))
+        return NO;
+#endif
     return YES;
 }
 - (BOOL)canProcessInPlace {
@@ -986,17 +986,8 @@ struct ScopedAuV3HostWriting {
         if (!loaded)
             return;
     } else {
-        // AUv3 hosts may proxy AUAudioUnit through an out-of-process remote
-        // extension object. That proxy does not expose the user-preset state
-        // selector on every macOS release even when supportsUserPresets is
-        // advertised. Treat the capability as optional and fail closed rather
-        // than sending an unrecognized selector across XPC.
-        const auto presetStateSelector = @selector(presetStateFor:error:);
-        if (![self respondsToSelector:presetStateSelector]
-            || class_getInstanceMethod(object_getClass(self), presetStateSelector) == nullptr) {
-            pulp::runtime::log_warn("AU: host does not expose user-preset state");
+        if (![self supportsUserPresets])
             return;
-        }
         NSError* error = nil;
         NSDictionary<NSString*, id>* state = [self presetStateFor:currentPreset error:&error];
         if (state == nil) {
