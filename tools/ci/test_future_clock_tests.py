@@ -24,11 +24,12 @@ class FutureClockShimTests(unittest.TestCase):
             [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(HELPER.parent)!r}); "
              "import future_clock_sitecustomize; " + code],
             cwd=ROOT, env=env, check=True, capture_output=True, text=True,
+            encoding="utf-8",
         )
-        self.assertGreater(float(result.stdout.strip()) - time.time(), 29 * 86400)
+        self.assertGreater(float(result.stdout.strip()) - time.time(), 29 * 86400)  # clock-ok: compare shim offset
 
     def test_runner_has_real_then_future_cases(self):
-        runner = (ROOT / "tools" / "ci" / "run_future_clock_tests.py").read_text()
+        runner = (ROOT / "tools" / "ci" / "run_future_clock_tests.py").read_text(encoding="utf-8")
         self.assertIn("shifted=False", runner)
         self.assertIn("shifted=True", runner)
         self.assertIn("30 days ahead", runner)

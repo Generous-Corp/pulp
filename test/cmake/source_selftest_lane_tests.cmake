@@ -34,6 +34,13 @@ add_test(NAME drift-fast-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_drift_fast.py")
 
+# The future-clock canary runs the tools suites twice and belongs to the
+# build-free required lane so fixed-date fixtures cannot reach main.
+add_test(NAME future-clock-canary-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_future_clock_tests.py")
+set_tests_properties(future-clock-canary-selftest PROPERTIES TIMEOUT 60)
+
 # shipyard-target-defaults-selftest keeps the local Shipyard `mac` lane opt-in:
 # a plain `shipyard pr` must resolve no default target, so the required GitHub
 # checks own the verdict, while `--target mac` still runs the Debug,
