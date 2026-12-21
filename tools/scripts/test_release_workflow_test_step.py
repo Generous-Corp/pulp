@@ -74,6 +74,9 @@ VERSION_SKILL_CHECK = REPO_ROOT / ".github" / "workflows" / "version-skill-check
 VERSION_AT_LAND = REPO_ROOT / ".github" / "workflows" / "version-at-land.yml"
 RELEASE_SIGNING_HELPER = REPO_ROOT / "tools" / "scripts" / "configure_release_bot_ssh_signing.sh"
 SHIPYARD_CONFIG = REPO_ROOT / ".shipyard" / "config.toml"
+RENDER_TOOLCHAIN_SKILL = (
+    REPO_ROOT / ".agents" / "skills" / "render-toolchain-update" / "SKILL.md"
+)
 
 
 def unix_package_source(case: unittest.TestCase) -> str:
@@ -1991,6 +1994,18 @@ class SingleOwnerReleasePublication(unittest.TestCase):
         self.assertIn('[ "${CREATE_RAN}" = "true" ]', public_branch)
         self.assertIn("refusing to skip verification", public_branch)
         self.assertIn("exit 1", public_branch)
+
+    def test_render_toolchain_skill_describes_text_level_finalizer_check(self) -> None:
+        """Keep the skill's release-test claim aligned with its implementation."""
+        skill = RENDER_TOOLCHAIN_SKILL.read_text(encoding="utf-8")
+        self.assertIn(
+            "checks the finalizer's workflow text",
+            skill,
+        )
+        self.assertNotIn(
+            "executes the finalizer against a fake `gh`",
+            skill,
+        )
 
     def test_runs_are_serialized_on_the_TAG_not_the_dispatch_ref(self) -> None:
         """Same-tag runs must share one concurrency group.
