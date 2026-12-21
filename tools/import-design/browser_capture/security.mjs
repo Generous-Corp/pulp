@@ -28,21 +28,6 @@ const MIME_TYPES = new Map([
   [".woff2", "font/woff2"],
 ]);
 
-const SVG_TEMPLATE_ATTRIBUTE_RE =
-  /\b(x|x1|x2|y|y1|y2|cx|cy|r|rx|ry|width|height|stroke-width|opacity)\s*=\s*(["'])\{\{([^{}]+)\}\}\2/gi;
-
-/**
- * Make SVG numeric attributes parseable by Chromium while retaining the
- * original binding for the browser capture runtime. This is deliberately a
- * pure source transform. Callers must record the returned source hash and the
- * original source hash in the capture receipt.
- */
-export function normalizeSvgTemplateAttributes(html) {
-  return html.replace(SVG_TEMPLATE_ATTRIBUTE_RE,
-    (_match, name, _quote, expression) =>
-      `data-pulp-template-${name}="{{${expression}}}" ${name}="0"`);
-}
-
 export function isPathInside(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative === "" ||

@@ -23,26 +23,12 @@ import {
   installNetworkGuard,
   isPublicAddress,
   maskSecretText,
-  normalizeSvgTemplateAttributes,
   normalizeDeclaredHttpsOrigins,
   sanitizeCaptureError,
   sanitizeSnapshot,
   serveAuthorizedRoot,
   serveDenyProxy,
 } from "./security.mjs";
-
-test("normalizes only unresolved SVG numeric template attributes", () => {
-  const source = '<line y1="{{c.sy}}" x2="{{c.end}}" stroke="{{c.col}}" />';
-  const normalized = normalizeSvgTemplateAttributes(source);
-  assert.match(normalized, /data-pulp-template-y1="\{\{c\.sy\}\}" y1="0"/);
-  assert.match(normalized, /data-pulp-template-x2="\{\{c\.end\}\}" x2="0"/);
-  assert.match(normalized, /stroke="\{\{c\.col\}\}"/);
-});
-
-test("preserves ordinary static SVG attributes byte-for-byte", () => {
-  const source = '<line x1="0" y1="1" x2="2" y2="3" />';
-  assert.equal(normalizeSvgTemplateAttributes(source), source);
-});
 
 const execFileAsync = promisify(execFile);
 const captureScript = fileURLToPath(
