@@ -443,6 +443,18 @@ sweep, a decaying tone and silence, and asserts each measures as itself.
 **fails when an expectation set describes nothing in particular** — which is how
 a suite that measures nothing goes green. It caught one on its first run.
 
+A repeated motif can change brightness from note to note while sounding the
+same at distant checkpoints. Keep those event-scale requests in the brief.
+Use long-horizon evolution checks for material change over time or across
+repetitions, including when a repeating phrase is also requested.
+
+A request for no melody can still call for rhythmic percussion or tremolo.
+Keep the melody exclusion in the generated brief and apply sequencing
+rejection only when that structure is separately excluded. Raw note counts
+from rendered audio can mistake continuous glides for discrete notes.
+A noise burst alone does not establish a snare or a finite trigger train.
+Reserve those hard topology claims for their specific language.
+
 ## What the model knows about a module
 
 An explicit `#Tag` and a claimed idiom are two independent constraints. The
@@ -453,6 +465,13 @@ can say both "required" and "no installed module carries this tag", while final
 lint still rejects the missing tag. That contradiction spends a provider call
 on a patch that cannot pass. An impossible combination fails before the call;
 never weaken the final tag check to make a narrowed prompt agree with itself.
+
+A fresh portamento request with an open module set adds eligible, optional
+clock, sequencer, envelope, amplifier, and filter choices to the pitch
+transition shortlist. Missing optional roles do not block generation. Maker
+and closed-set restrictions still apply. For ForgeModular/SLEWRF 2.0.0, fixed-duration glides use Slope law
+raw 2 (Constant time). The default Linear mode uses a fixed rate, so a shorter
+pitch interval finishes sooner than the knob's nominal duration.
 
 ### Installed does not mean authorable from a fresh patch
 
@@ -776,6 +795,10 @@ Ordinary words such as `quantizer` and `sampler` remain useful cues, not
 surprise preflight refusals. Keep these checks after parsing and linting so a
 model cannot claim compliance in prose while returning the wrong patch.
 
+“Self-playing” describes how a patch starts and runs. Krell inference needs
+a specific cue such as random note lengths. A bell playing a fixed motif
+from an internal clock does not need envelope end-of-cycle feedback.
+
 ## Generated artefacts and the panel shaper
 
 `plugin.json`, `plugin.cpp`, `plugin.hpp`, `generated_modules.hpp` and every
@@ -826,6 +849,8 @@ CARTOG still writes `lights`, `displays` and `type` that nothing reads.
 `tools/rack/test_portmap_fields.py` lists them with reasons so a dropped field
 is a decision rather than an oversight, and fails on one that appears without
 one.
+
+A gated Bogaudio FM-OP carrier on version 2.6.47 needs **Level follows envelope** enabled when its internal ADSR should shape the audible level. A wired gate and written ADSR values can otherwise produce a continuous tone. The installed-version affordance seed supplies this guidance without changing the module default. An external VCA can supply the articulation instead.
 
 ## The port map is merged, so entries outlive their scanner
 

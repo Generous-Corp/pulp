@@ -35,6 +35,8 @@ RESOLUTIONS = [
     ("vco oscillator quantied in key of C through an arpeggiator", "quantized-voice"),
     # Implied, not named. Most people do not know the word "krell".
     ("something that plays itself with random note lengths", "krell"),
+    ("make a self-playing two-operator FM bell that strikes every two seconds", None),
+    ("make a self-playing bass sequence", None),
     ("give me a fat bassline", "sub-bass-voice"),
     ("a patch that keeps changing and never repeats", "wandering-drone"),
     ("make it stay in key", "quantized-voice"),
@@ -48,6 +50,11 @@ RESOLUTIONS = [
     # than to whatever matched loosest. A checker that always finds an idiom
     # would gate every patch against something arbitrary.
     ("just make some interesting sounds", None),
+    ("Clock a short dry noise burst twice per second with no recognizable melody.", None),
+    ("Build a trigger burst that fires a finite run of triggers.", "trigger-burst"),
+    ("Make a burst of hits on each trigger.", "trigger-burst"),
+    ("Make a drum roll that stops after the trigger train.", "trigger-burst"),
+    ("Make a snare drum with a short noise burst.", "snare-drum"),
 ]
 
 

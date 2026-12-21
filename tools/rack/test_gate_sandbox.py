@@ -21,21 +21,71 @@ import generate
 
 CANARY = r'''
 #include <arpa/inet.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
+#include <unistd.h>
 extern char** environ;
 int main(int argc, char** argv) {
     const char* what = argv[1];
     if (!strcmp(what, "net")) {
         int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s < 0) {
+            std::fprintf(stderr, "socket: %d\n", errno);
+            return 3;
+        }
         sockaddr_in a{};
         a.sin_family = AF_INET;
         a.sin_port = htons(443);
-        inet_pton(AF_INET, "1.1.1.1", &a.sin_addr);
-        return connect(s, (sockaddr*)&a, sizeof a) == 0 ? 0 : 3;
+        const char* address = argc > 2 ? argv[2] : "1.1.1.1";
+        if (inet_pton(AF_INET, address, &a.sin_addr) != 1) {
+            std::fprintf(stderr, "inet_pton: %d\n", errno);
+            close(s);
+            return 3;
+        }
+        int flags = fcntl(s, F_GETFL, 0);
+        if (flags < 0 || fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0) {
+            std::fprintf(stderr, "fcntl: %d\n", errno);
+            close(s);
+            return 3;
+        }
+        int result = connect(s, (sockaddr*)&a, sizeof a);
+        if (result == 0) {
+            close(s);
+            return 0;
+        }
+        if (errno != EINPROGRESS) {
+            std::fprintf(stderr, "connect: %d\n", errno);
+            close(s);
+            return 3;
+        }
+        pollfd pfd{s, POLLOUT, 0};
+        result = poll(&pfd, 1, 5000);
+        if (result == 0) {
+            close(s);
+            return 4;
+        }
+        if (result < 0) {
+            std::fprintf(stderr, "poll: %d\n", errno);
+            close(s);
+            return 3;
+        }
+        int error = 0;
+        socklen_t error_size = sizeof error;
+        if (getsockopt(s, SOL_SOCKET, SO_ERROR, &error, &error_size) < 0) {
+            std::fprintf(stderr, "getsockopt: %d\n", errno);
+            close(s);
+            return 3;
+        }
+        close(s);
+        if (error == 0) return 0;
+        std::fprintf(stderr, "connect: %d\n", error);
+        return 3;
     }
     if (!strcmp(what, "write")) return fopen(argv[2], "w") ? 0 : 3;
     if (!strcmp(what, "read")) return fopen(argv[2], "r") ? 0 : 3;
@@ -114,9 +164,12 @@ class GateSandboxTests(unittest.TestCase):
 
     def run_canary(self, scratch, *args):
         argv, env = generate.gate_launch(self.exe, scratch)
-        return subprocess.run(argv + list(args), capture_output=True,
-                              text=True, encoding="utf-8", env=env,
-                              timeout=30).returncode
+        try:
+            return subprocess.run(argv + list(args), capture_output=True,
+                                  text=True, encoding="utf-8", env=env,
+                                  timeout=10).returncode
+        except subprocess.TimeoutExpired as exc:
+            self.fail(f"sandboxed canary exceeded 10 seconds: {exc}")
 
     def test_writes_stay_in_scratch(self):
         with tempfile.TemporaryDirectory() as scratch, \
@@ -129,16 +182,20 @@ class GateSandboxTests(unittest.TestCase):
             self.assertFalse(os.path.exists(outside))
 
     def run_unsandboxed(self, *args):
-        return subprocess.run([self.exe, *args], capture_output=True,
-                              timeout=30).returncode
+        try:
+            return subprocess.run([self.exe, *args], capture_output=True,
+                                  timeout=10).returncode
+        except subprocess.TimeoutExpired:
+            return 4
 
     def test_no_network(self):
         # Positive control first: an offline machine refuses the connect
         # with or without the sandbox, which would prove nothing.
-        if self.run_unsandboxed("net") != 0:
-            self.skipTest("no network here, so a refusal would prove nothing")
+        control = self.run_unsandboxed("net")
+        if control != 0:
+            self.skipTest("no network here, so a refusal or timeout would prove nothing")
         with tempfile.TemporaryDirectory() as scratch:
-            self.assertNotEqual(self.run_canary(scratch, "net"), 0)
+            self.assertEqual(self.run_canary(scratch, "net"), 3)
 
     def test_other_temp_files_are_not_readable(self):
         # The per-user temp and Darwin dirs, /private/tmp and other places on

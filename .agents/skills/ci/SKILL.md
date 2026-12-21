@@ -227,6 +227,12 @@ on a real PR. Do them in order.
    together; do not hand-raise one number. A timed-out leg is re-run once by
    the release reconciler (`rerun-failed-jobs`), so a hang no longer waits for
    the drought alarm. See `docs/guides/release-watchdog.md`.
+
+   `release-cli.yml` pins `softprops/action-gh-release` to the full upstream
+   tag commit, currently v3.0.6 at
+   `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+   exact upstream tag commit and add the corresponding Vellum expansion watch
+   event before merging.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
 4. **Read `mergeStateStatus` correctly:**
@@ -295,6 +301,11 @@ be absent without appearing in that field. Configure against the immutable
 Skia cache generation so the manifest can identify the pinned Skia link input.
 Apply `external_link_violations` before uploading the manifests.
 
+The Android rows install the NDK that the closure pins into the SDK-managed
+layout when the runner lacks it, check for its toolchain file, and only then
+export its root. `test_workflow_lint.py` checks the install order and the reuse
+of the pin.
+
 ## A `run:` step stops at the first failing command
 
 GitHub's default shell for `run:` is `bash -e {0}` (no pipefail), so a step
@@ -315,6 +326,10 @@ fixtures all passed, with `printf: write error: Broken pipe` one line above.
 Search a captured variable with a here-string (`grep -Fq "$m" <<<"$output"`)
 instead of piping `printf` into it. `tools/ci/test_android_fixture_lane.py`
 reproduces the case through a fake `adb` (marker first, then 200k lines).
+
+A writer that never ends has the same problem: `yes | sdkmanager --licenses`
+fails with status 141 once `sdkmanager` exits. Write `{ yes || true; } |` so
+only the consumer's status counts, as `vellum-platform-closure.yml` does.
 
 ## Build emitters always use the governor
 
