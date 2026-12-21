@@ -2379,8 +2379,9 @@ jobs:
           fi
 
       - name: Create release
+        id: create_release
         if: steps.existing.outputs.published != 'true'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           # Bare tag name (owner: drop the "Pulp CLI" prefix — one product, one
@@ -2426,6 +2427,11 @@ jobs:
           # claiming "latest" here would regress /releases/latest.
           make_latest: false
 
+      - name: Record release creation
+        id: create_release_marker
+        if: steps.existing.outputs.published != 'true'
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
       # The finalizer. Tag pushes AND manual backfills both land here, so a
       # recovery dispatch is held to the same asset contract as an automatic
       # release rather than publishing straight past the checks.
@@ -2438,6 +2444,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           SOURCE_REF: ${{ inputs.source_ref || '' }}
+          CREATE_RAN: ${{ steps.create_release_marker.outputs.ran || 'false' }}
           # A manual dispatch is usually an OLD-tag backfill, so it must opt in
           # before it may claim the latest-release pointer.
           ALLOW_LATEST: ${{ github.event_name != 'workflow_dispatch' || inputs.make_latest }}
@@ -2446,6 +2453,10 @@ jobs:
 
           state=$(gh release view "${TAG}" --repo "${REPO}" --json isDraft --jq .isDraft 2>/dev/null || echo "missing")
           if [ "${state}" = "false" ]; then
+            if [ "${CREATE_RAN}" = "true" ]; then
+              echo "::error::release ${TAG} became public after this job created it; refusing to skip verification."
+              exit 1
+            fi
             echo "::notice::${TAG} is already published — nothing to do."
             exit 0
           fi
