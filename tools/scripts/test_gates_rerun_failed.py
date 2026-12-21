@@ -8,7 +8,7 @@ HELPER = ROOT / "tools/scripts/gates_rerun_failed.py"
 
 class RerunTests(unittest.TestCase):
     def setUp(self):
-        self.head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        self.head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, encoding="utf-8").strip()
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name)
         self.build = self.path / "build"
@@ -32,7 +32,7 @@ class RerunTests(unittest.TestCase):
         env = {**os.environ, "PATH":f"{self.bin}:{os.environ['PATH']}", "CTEST_ARGS":str(self.path / "args"),
                "PULP_GATES_BUILD_DIR":str(self.build)}
         return subprocess.run(["/bin/bash", str(ROOT / "tools/scripts/gates.sh"), "--rerun-failed", str(self.summary)],
-                              cwd=ROOT, env=env, capture_output=True, text=True)
+                              cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
 
     def record_ctest_log(self, output, rc=1, source=None):
         log = self.path / "ctest.log"
@@ -56,7 +56,7 @@ record_ctest_failures source-selftests "$2" "$3"
 write_gate_summary failed
 """])
         subprocess.run(["/bin/bash", "-c", command, "gates", str(self.path), str(log), str(rc)],
-                       cwd=ROOT, check=True, capture_output=True, text=True)
+                       cwd=ROOT, check=True, capture_output=True, encoding="utf-8")
         self.summary = self.build / "gates-last-run.json"
         return json.loads(self.summary.read_text(encoding="utf-8"))["ctest_failures"]
 
@@ -128,7 +128,7 @@ write_gate_summary failed
         )
         result = self.run_rerun()
         self.assertEqual(result.returncode, 0, result.stderr)
-        args = (self.path / "args").read_text()
+        args = (self.path / "args").read_text(encoding="utf-8")
         self.assertIn("-R ^(combined\\-installer\\-selftest|cxx\\-library\\-portability)$", args)
 
     @unittest.skipUnless(shutil.which("ctest"), "CTest is unavailable")
@@ -160,7 +160,7 @@ write_gate_summary failed
                "CTEST_ARGS":str(self.path / "args"), "PULP_GATES_BUILD_DIR":str(self.build)}
         result = subprocess.run(["/bin/bash", str(ROOT / "tools/scripts/gates.sh"),
                                  "--rerun-failed", str(self.summary)], cwd=ROOT,
-                                env=env, capture_output=True, text=True)
+                                env=env, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 2)
         self.assertIn("every failed gate must be a CTest suite", result.stderr)
     def test_head_check_is_present_and_revert_control_is_explicit(self):
@@ -175,7 +175,7 @@ write_gate_summary failed
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
                "CTEST_ARGS": str(self.path / "args"), "PULP_GATES_BUILD_DIR": str(self.build)}
         result = subprocess.run(["python3", str(candidate), str(self.summary), "--repo-root", str(ROOT)],
-                                cwd=ROOT, env=env, capture_output=True, text=True)
+                                cwd=ROOT, env=env, capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, "the negative control must demonstrate why the head check matters")
 
     def test_failed_gate_refusal_has_a_revert_check(self):
@@ -191,7 +191,7 @@ write_gate_summary failed
                "CTEST_ARGS":str(self.path / "args"), "PULP_GATES_BUILD_DIR":str(self.build)}
         result = subprocess.run(["python3", str(candidate), str(self.summary),
                                  "--repo-root", str(ROOT)], cwd=ROOT, env=env,
-                                capture_output=True, text=True)
+                                capture_output=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0,
                          "the negative control must demonstrate why failed_gates validation matters")
 

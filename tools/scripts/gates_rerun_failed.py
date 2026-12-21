@@ -18,7 +18,7 @@ def main() -> int:
     except (OSError, json.JSONDecodeError) as exc:
         return refuse(f"cannot read summary: {exc}")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=args.repo_root, check=False,
-                          capture_output=True, text=True).stdout.strip()
+                          capture_output=True, encoding="utf-8").stdout.strip()
     if summary.get("head") != head:
         return refuse(f"summary head {summary.get('head', '<missing>')} differs from HEAD {head}")
     failed_gates = summary.get("failed_gates")
