@@ -401,6 +401,14 @@ what was ASKED for, and the request is not in that process.
   pitch was trackable for 8% of the run) comes back unmeasured, because
   rejecting on a number that was never really measured teaches the model to
   satisfy the number instead of the request.
+- **Qualify stereo with exact cable endpoints.** Two MIX instances can
+  both print `MIX out 0`. The optional `cable_endpoints` array in each
+  DSP report carries source and destination module IDs and port indices
+  in `cables` order. Use those identities to find the measured row indices
+  and the corresponding `pairwise` correlation. For legacy reports, use
+  display labels only when the requested lanes resolve uniquely. Ambiguous
+  or missing evidence remains `UNMEASURED`. Keep independent silence and
+  mono-copy controls when changing this path.
 - **Read `voiced_fraction` before believing `distinct_pitches`.** A staccato
   patch whose notes are shorter than `min_note_windows` (2 windows = 100 ms)
   reports far fewer pitches than it plays. That is the measurement being
