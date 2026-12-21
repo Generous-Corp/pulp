@@ -938,7 +938,22 @@ def mirror_image_checks(exe_libs: list[str], ui_imports: list[tuple[str, str]],
 
 def objc_classes(binary: Path) -> set[str]:
     out = run("nm", "-U", str(binary))
-    return {m.group(1) for m in re.finditer(r"_OBJC_CLASS_\$_(\w+)", out)}
+    classes = {m.group(1) for m in re.finditer(r"_OBJC_CLASS_\$_(\w+)", out)}
+
+    # Vellum's Release provider strips local symbols with ld's -x, while the
+    # Objective-C runtime class list remains in the dylib. Read that metadata
+    # so the control checks the classes the image actually registers.
+    metadata = run("otool", "-ov", str(binary))
+    in_classlist = False
+    for line in metadata.splitlines():
+        if line.startswith("Contents of "):
+            in_classlist = "__objc_classlist" in line
+            continue
+        if in_classlist:
+            match = re.match(r"\s+name\s+0x[0-9a-fA-F]+\s+(\w+)$", line)
+            if match:
+                classes.add(match.group(1))
+    return classes
 
 
 def census_executable(name: str, exe: Path, link_map: Path) -> None:
