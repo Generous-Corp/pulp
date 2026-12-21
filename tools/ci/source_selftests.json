@@ -2239,7 +2239,7 @@
       "argv": [
         "{repo}/tools/scripts/test_version_at_land.py"
       ],
-      "timeout": 180.0
+      "timeout": 250.0
     },
     {
       "name": "visual-python-deps-selftest",

@@ -23,7 +23,8 @@
 #
 # Run it by hand (workflow_dispatch) or call it from another workflow
 # (workflow_call). The defaults describe linux-x64. Another platform passes its
-# own platform key, runner and toolchain command.
+# own platform key, runner and toolchain command. Windows ARM64 always uses
+# the standard windows-11-arm image.
 # Android dispatches use toolchain_command: ':' with the runner-provided NDK.
 # The workflow accepts NDK 30.0.14904198 and uses the Android API floor 26.
 #
@@ -40,17 +41,17 @@ on:
         type: string
         default: linux-x64
       runs_on_json:
-        description: 'Runner labels as a JSON array'
+        description: 'Runner labels as a JSON array (windows-arm64 uses windows-11-arm)'
         required: false
         type: string
         default: '["ubuntu-latest"]'
       toolchain_command:
-        description: 'Run from the repository root before configure: installs the platform packages and bootstraps dependencies'
+        description: 'Command to install dependencies before configure, or auto for the default bootstrap'
         required: false
         type: string
-        default: 'python3 tools/ci/install_linux_build_deps.py --profile native --extra-packages "libx11-dev libdbus-1-dev ccache" && ./setup.sh --ci --deps-only'
+        default: auto
       candidate_m161:
-        description: 'Export with the recorded M161 candidate on Darwin arm64, Linux x64 or Windows x64'
+        description: 'Export with the recorded M161 candidate on all supported closure platforms'
         type: boolean
         default: false
       skia_platform:
@@ -121,7 +122,7 @@ concurrency:
 jobs:
   export:
     name: export ${{ inputs.platform }} closure
-    runs-on: ${{ fromJSON(inputs.runs_on_json) }}
+    runs-on: ${{ inputs.platform == 'windows-arm64' && fromJSON('["windows-11-arm"]') || fromJSON(inputs.runs_on_json) }}
     timeout-minutes: 120
     env:
       CANDIDATE_M161: ${{ inputs.candidate_m161 }}
@@ -159,18 +160,18 @@ jobs:
           from urllib.parse import urlsplit
 
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
-          from fetch_skia_for_release import CANDIDATE_ARCHIVES, manifest_asset
+          from fetch_skia_for_release import (
+              CANDIDATE_ARCHIVES, CANDIDATE_EXPORT_KEYS, CANDIDATE_SKIA_SELECTORS,
+              CANDIDATE_WORKFLOW_KEYS, manifest_asset,
+          )
+          from vellum_closure import EXPORT_SKIA_SELECTORS
 
-          platforms = {
-              "linux-x64", "linux-arm64", "windows-x64", "windows-arm64",
-              "ios-device-arm64", "ios-simulator-arm64",
-              "android-arm64-v8a", "android-x86_64", "wasm32",
-          }
           platform = os.environ["PLATFORM"]
           candidate = os.environ.get("CANDIDATE_M161") == "true"
-          if platform not in (CANDIDATE_ARCHIVES if candidate else platforms):
+          if platform not in (CANDIDATE_SKIA_SELECTORS if candidate else EXPORT_SKIA_SELECTORS):
               raise SystemExit(f"{platform!r} is not a platform a closure is exported for")
-          selector = {"ios-simulator-arm64": "ios-simulator-arm64-x86_64", "wasm32": "wasm"}.get(platform, platform)
+          workflow_platform = CANDIDATE_WORKFLOW_KEYS[platform] if candidate else platform
+          selector = CANDIDATE_SKIA_SELECTORS[platform] if candidate else EXPORT_SKIA_SELECTORS[platform]
           if os.environ["SKIA_PLATFORM"] not in {"", selector}:
               raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
           _, pin = manifest_asset(selector, candidate_m161=candidate)
@@ -190,21 +191,35 @@ jobs:
           if unknown:
               raise SystemExit(f"units not in tools/scripts/vellum_d3_units.json: {unknown}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              suffix = "-candidate-m161" if candidate else ""
-              print(f"artifact=vellum-closure-{platform}{suffix}", file=output)
+              artifact_key = CANDIDATE_EXPORT_KEYS[platform] if candidate else platform
+              print(f"platform={workflow_platform}", file=output)
+              print(f"artifact=vellum-closure-{artifact_key}", file=output)
               print(f"skia_platform={selector}", file=output)
               print(f"renderer_asset={name}", file=output)
               print(f"renderer_sha256={digest}", file=output)
           PY
 
       - name: Install the platform toolchain
-        if: inputs.toolchain_command != ''
+        if: inputs.toolchain_command != '' || inputs.platform == 'windows-arm64'
         shell: bash
         env:
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           TOOLCHAIN_COMMAND: ${{ inputs.toolchain_command }}
         run: |
           set -euo pipefail
-          bash -c "$TOOLCHAIN_COMMAND"
+          case "$TOOLCHAIN_COMMAND" in
+            ''|auto)
+              if [[ "$PLATFORM" == windows-arm64 ]]; then
+                # The locked Skia archive supplies Dawn in the next step.
+                PULP_UI=none ./setup.sh --ci --deps-only
+              else
+                python3 tools/ci/install_linux_build_deps.py --profile native \
+                  --extra-packages "libx11-dev libdbus-1-dev ccache"
+                ./setup.sh --ci --deps-only
+              fi
+              ;;
+            *) bash -c "$TOOLCHAIN_COMMAND" ;;
+          esac
 
       - name: Fetch the locked Skia and Dawn
         shell: bash
@@ -226,6 +241,7 @@ jobs:
           python3 tools/scripts/fetch_skia_for_release.py "$SKIA_PLATFORM" \
             --cache-root "$cache_root" --cache-lock-timeout 300 ${candidate[@]+"${candidate[@]}"}
           if [[ "$RUNNER_OS" == Windows ]]; then
+            skia_dir="${skia_dir%$'\r'}"
             skia_dir="${skia_dir//\\//}"
           fi
           echo "SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"
@@ -233,7 +249,7 @@ jobs:
       - name: Configure
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           CONFIGURE_ARGS: ${{ inputs.configure_args }}
         run: |
           set -euo pipefail
@@ -268,6 +284,9 @@ jobs:
           while IFS= read -r line; do
             if [ -n "$line" ]; then args+=("$line"); fi
           done <<< "$CONFIGURE_ARGS"
+          if [[ "$PLATFORM" == windows-arm64 ]]; then
+            args+=(-A ARM64 "-DPULP_SKIA_AUTOFETCH=OFF")
+          fi
           if [[ "${CANDIDATE_M161:-false}" == true ]]; then
             args+=("-DPULP_SKIA_AUTOFETCH=OFF")
             if [[ "$PLATFORM" == darwin-arm64 ]]; then
@@ -289,7 +308,7 @@ jobs:
       - name: Export one closure manifest per unit
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           UNITS: ${{ inputs.units }}
           SKIA_ASSET_SHA256: ${{ steps.inputs.outputs.renderer_sha256 }}
         run: |
@@ -312,7 +331,7 @@ jobs:
           from vellum_closure import (
               ANDROID_PLATFORM_ABI, IOS_PLATFORM_SDK, android_platform_violations,
               candidate_configure_violations, configure_violations, external_link_violations, gpu_skia_configure,
-              ios_build_violations, ios_platform_violations,
+              ios_build_violations, ios_platform_violations, windows_arm64_platform_violations,
           )
 
           path = Path(sys.argv[1])
@@ -336,9 +355,11 @@ jobs:
                   violations.append("iOS closure requires PULP_ENABLE_GPU and PULP_HAS_SKIA")
           if platform in ANDROID_PLATFORM_ABI:
               violations.extend(android_platform_violations(platform, manifest))
-          if platform in IOS_PLATFORM_SDK or "pulp-canvas" in names:
+          if platform == "windows-arm64":
+              violations.extend(windows_arm64_platform_violations(manifest))
+          if platform in IOS_PLATFORM_SDK or platform == "windows-arm64" or "pulp-canvas" in names:
               violations.extend(configure_violations(manifest))
-          if "pulp-canvas" in names and platform not in IOS_PLATFORM_SDK:
+          if "pulp-canvas" in names and platform not in IOS_PLATFORM_SDK and platform != "windows-arm64":
               if not gpu_skia_configure(manifest):
                   violations.append("canvas closure comes from a non-GPU or non-Skia configure")
           if violations:
@@ -349,9 +370,9 @@ jobs:
       - name: Describe the export
         shell: bash
         env:
-          PLATFORM: ${{ inputs.platform }}
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
           RENDERER_ASSET: ${{ steps.inputs.outputs.renderer_asset }}
-          IMAGE_NAME_INPUT: ${{ inputs.runner_image_name }}
+          IMAGE_NAME_INPUT: ${{ inputs.platform == 'windows-arm64' && 'windows-11-arm' || inputs.runner_image_name }}
         run: |
           set -euo pipefail
           candidate=()

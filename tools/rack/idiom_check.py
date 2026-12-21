@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 from typing import NamedTuple
@@ -358,6 +359,21 @@ def check_any(patch: dict, inv: dict, slugs, idioms: dict | None = None,
     return None, problems
 
 
+def _explicitly_negated(text: str, phrase: str) -> bool:
+    """Return true when a matched request phrase is explicitly prohibited.
+
+    Idiom names are matched as short phrases. A source constraint such as
+    ``no external audio input`` therefore used to look like a direct request
+    for the ``external-audio-processing`` idiom. Keep this deliberately
+    narrow so ordinary positive requests remain unchanged.
+    """
+    escaped = re.escape(" ".join(phrase.lower().replace("-", " ").split()))
+    return bool(re.search(
+        rf"\b(?:no|without|avoid|never|not|don't|doesn't|cannot|can't)"
+        rf"(?:\s+\w+){{0,3}}\s+{escaped}\b", text))
+
+
+
 def resolve_exact(prompt: str, idioms: dict | None = None) -> str | None:
     """Which idiom a prompt is asking for, decided here and not by the model.
 
@@ -384,13 +400,15 @@ def resolve_exact(prompt: str, idioms: dict | None = None) -> str | None:
     for slug, idiom in idioms.items():
         rank = 0 if idiom.get("kind") == "fragment" else 1
         for name in idiom.get("names", []):
-            if f" {name.lower()} " in text:
+            if (f" {name.lower()} " in text and
+                    not _explicitly_negated(text, name)):
                 # A name is a direct request and outranks any description.
                 score = (1000 + len(name), rank)
                 if best is None or score > best[0]:
                     best = (score, slug)
         for phrase in idiom.get("implies", []):
-            if f" {phrase.lower()} " in text:
+            if (f" {phrase.lower()} " in text and
+                    not _explicitly_negated(text, phrase)):
                 score = (len(phrase), rank)
                 if best is None or score > best[0]:
                     best = (score, slug)

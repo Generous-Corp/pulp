@@ -42,11 +42,14 @@ RESOLUTIONS = [
     ("delay repeats that build on themselves", "feedback-delay-texture"),
     ("a dub-inspired feedback texture", "dub-feedback-texture"),
     ("a tuned marimba roll whose speed I can change", "marimba-roll"),
+    ("a playable stereo rhythm with no external audio input", "stereo-spread"),
+    ("process external audio through the rack", "external-audio-processing"),
     # Nothing claimed: a request with no idiom must resolve to nothing rather
     # than to whatever matched loosest. A checker that always finds an idiom
     # would gate every patch against something arbitrary.
     ("just make some interesting sounds", None),
 ]
+
 
 
 

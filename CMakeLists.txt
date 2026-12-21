@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.300.3
+    VERSION 1.302.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -79,6 +79,8 @@ elseif(UNIX)
     set(PULP_LINUX TRUE)
     set(PULP_PLATFORM "linux")
 endif()
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpAndroidOptions.cmake)
 
 # ARM64EC is a mixed-ABI target: every translation unit, including C-only
 # FetchContent dependencies such as Brotli and miniz, must be compiled with
@@ -153,6 +155,10 @@ option(PULP_CHANGED_SURFACE_INVENTORY_TARGET
        "Validate the exact filtered CTest inventory for Shipyard's declared shadow-selection target"
        OFF)
 option(PULP_ENABLE_GPU "Enable GPU rendering (Dawn/Skia)" ON)
+if(PULP_ANDROID_UI_OFF)
+    set(PULP_ENABLE_GPU OFF CACHE BOOL "Enable GPU rendering (Dawn/Skia)" FORCE)
+    message(STATUS "Pulp: Android UI-off build disables Pulp GPU rendering")
+endif()
 # PULP_UI / PULP_VELLUM: find or fetch the Vellum SDK when a Vellum option asks
 # for it, before any of those options is read.
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpVellumResolve.cmake)
@@ -595,12 +601,14 @@ add_subdirectory(core/dataplane)
 add_subdirectory(core/graph)
 add_subdirectory(core/format)
 add_subdirectory(core/sequence)
-_pulp_add_ui_subdirectory(core/canvas)
+if(NOT PULP_ANDROID_UI_OFF)
+    _pulp_add_ui_subdirectory(core/canvas)
+endif()
 if(PULP_ENABLE_SCENE3D)
     add_subdirectory(core/scene)
 endif()
 # Render must come before view so pulp-view can link pulp-render via if(TARGET)
-if(PULP_ENABLE_GPU)
+if(PULP_ENABLE_GPU AND NOT PULP_ANDROID_UI_OFF)
     # The shared GPU device layer the render and GPU-audio device targets
     # forward to on macOS (sets PULP_HAS_GPU_RUNTIME).
     include(tools/cmake/PulpGpuRuntime.cmake)
@@ -611,7 +619,9 @@ endif()
 add_subdirectory(core/gpu_audio)
 # The view-free editor bridge comes before core/view, whose tooling layer links it.
 add_subdirectory(core/editor_bridge)
-_pulp_add_ui_subdirectory(core/view)
+if(NOT PULP_ANDROID_UI_OFF)
+    _pulp_add_ui_subdirectory(core/view)
+endif()
 # The Windows, Linux and iOS UI hosts, kept as porting reference until each
 # platform's Vellum host lands. The package adds their sources to the
 # core/view targets, so core/view names none of them. It returns at once when
@@ -631,7 +641,9 @@ if(APPLE AND NOT IOS AND PULP_HAS_SKIA AND NOT PULP_UI_FROM_VELLUM_IN_TREE
 endif()
 # The arranger rung sits above both the editor kernel and the view stack, so it
 # is added after core/view rather than beside core/timeline_editor.
-_pulp_add_ui_subdirectory(core/timeline_view)
+if(NOT PULP_ANDROID_UI_OFF)
+    _pulp_add_ui_subdirectory(core/timeline_view)
+endif()
 add_subdirectory(core/osc)
 add_subdirectory(core/native-components)
 # pulp-host is a plugin HOST library — iOS App Store policy disallows dlopen
@@ -694,6 +706,9 @@ endif()
 set(_pulp_standalone_sources ${_pulp_standalone_core_sources} ${_pulp_standalone_view_sources})
 add_library(pulp-standalone STATIC ${_pulp_standalone_sources})
 add_library(pulp::standalone ALIAS pulp-standalone)
+if(PULP_ANDROID_UI_OFF)
+    set_property(TARGET pulp-standalone PROPERTY EXCLUDE_FROM_ALL TRUE)
+endif()
 # The native standalone links pulp::view-native, which a Vellum-backed tree does
 # not define (PulpVellumUiInTree.cmake).
 if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
@@ -731,8 +746,10 @@ function(_pulp_configure_standalone_target target view_target)
         target_link_libraries(${target} PUBLIC "-framework Security")
     endif()
 endfunction()
-_pulp_configure_standalone_target(pulp-standalone pulp::view)
-if(NOT PULP_UI_FROM_VELLUM_IN_TREE)
+if(NOT PULP_ANDROID_UI_OFF)
+    _pulp_configure_standalone_target(pulp-standalone pulp::view)
+endif()
+if(NOT PULP_UI_FROM_VELLUM_IN_TREE AND NOT PULP_ANDROID_UI_OFF)
     _pulp_configure_standalone_target(pulp-standalone-native pulp::view-native)
 endif()
 
@@ -764,7 +781,9 @@ add_subdirectory(tools/cli/gpu_health)
 # The control manifest and protocol registry are CPU-only audit data and remain
 # available even when live Inspector support is disabled. inspect/CMakeLists.txt
 # returns after that foundation in production-stripped configurations.
-add_subdirectory(inspect)
+if(NOT PULP_ANDROID_UI_OFF)
+    add_subdirectory(inspect)
+endif()
 
 unset(_pulp_standalone_sources)
 add_subdirectory(ship)
@@ -784,7 +803,9 @@ if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tools/testing/rt_allocation_probe)
     # Test-only texture-upload recorder (HARN-5); never linked into a shipped target.
     add_subdirectory(tools/testing/texture_upload_recorder)
-    add_subdirectory(tools/design-ab)
+    if(NOT PULP_ANDROID_UI_OFF)
+        add_subdirectory(tools/design-ab)
+    endif()
     # Offline driver that asks a built LV2 module to describe itself into its
     # bundle. Host-side, so it is useless when the modules it would run are
     # built for another machine.
@@ -1360,7 +1381,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 # ── Appearance Audit Tool ─────────────────────────────────────────────────
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL AND NOT PULP_ANDROID_UI_OFF)
     add_subdirectory(tools/appearance)
 endif()
 
@@ -1385,7 +1406,7 @@ endif()
 # compiled out leaves the `all` target unlinkable — which broke the option's
 # own documented "release/ship OFF" configuration. The tool wraps the
 # subsystem, so building it without the subsystem has no meaning.
-if(PROJECT_IS_TOP_LEVEL AND PULP_ENABLE_DESIGN_IMPORT)
+if(PROJECT_IS_TOP_LEVEL AND PULP_ENABLE_DESIGN_IMPORT AND NOT PULP_ANDROID_UI_OFF)
     add_subdirectory(tools/import-design)
 endif()
 
@@ -1528,9 +1549,14 @@ endif()
 if(ANDROID)
     add_library(pulp-jni SHARED
         core/platform/src/android/jni_bridge.cpp
-        integrations/legacy-platform-hosts/android/src/jni_motion.cpp
         core/audio/platform/android/audio_jni.cpp
     )
+    if(NOT PULP_ANDROID_UI_OFF)
+        target_sources(pulp-jni PRIVATE
+            integrations/legacy-platform-hosts/android/src/jni_motion.cpp)
+    else()
+        target_sources(pulp-jni PRIVATE core/platform/src/android/ui_off_jni.cpp)
+    endif()
     set_target_properties(pulp-jni PROPERTIES OUTPUT_NAME "pulp")
     target_include_directories(pulp-jni PRIVATE
         ${PULP_ROOT_DIR}/core/platform/include
@@ -1544,12 +1570,9 @@ if(ANDROID)
         pulp::midi
         pulp::signal
         pulp::format
-        pulp::canvas
-        pulp::view
         pulp::osc
         pulp::host
         pulp::dsl
-        pulp::standalone
         oboe
         android
         log
@@ -1557,7 +1580,7 @@ if(ANDROID)
     # The Android app shell: it owns the GPU surface, drives the view hierarchy
     # and the widget bridge, and plays the demo synth, so it sits at the top of
     # the closure with the JNI bridge rather than inside pulp-render.
-    if(TARGET pulp-render AND PULP_ENABLE_GPU)
+    if(TARGET pulp-render AND PULP_ENABLE_GPU AND NOT PULP_ANDROID_UI_OFF)
         target_sources(pulp-jni PRIVATE
             integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp
             integrations/legacy-platform-hosts/android/src/gpu_surface_android_jni.cpp
@@ -1585,7 +1608,8 @@ if(ANDROID)
     # containing object file. This preserves just the JNI exports without
     # dragging SDL3 into the JNI closure. Without this the app hits
     # UnsatisfiedLinkError the first time TalkBack walks the node tree.
-    foreach(_a11y_sym IN ITEMS
+    if(NOT PULP_ANDROID_UI_OFF)
+      foreach(_a11y_sym IN ITEMS
         Java_com_pulp_accessibility_PulpAccessibilityDelegate_nativeGetAccessibilityNodeCount
         Java_com_pulp_accessibility_PulpAccessibilityDelegate_nativeGetNodeColumnCount
         Java_com_pulp_accessibility_PulpAccessibilityDelegate_nativeGetNodeLabel
@@ -1597,7 +1621,8 @@ if(ANDROID)
         Java_com_pulp_accessibility_PulpAccessibilityDelegate_nativePerformAction
     )
         target_link_options(pulp-jni PRIVATE "-Wl,--undefined=${_a11y_sym}")
-    endforeach()
+      endforeach()
+    endif()
 endif()
 
 # ── SDK Install Rules ──────────────────────────────────────────────────────

@@ -18,10 +18,19 @@ if(NOT _rc EQUAL 0)
 endif()
 set(_flags "${PULP_PARENT_CXX_FLAGS} ${PULP_PARENT_INSTRUMENTATION_CXX_FLAGS}")
 set(_link "${PULP_PARENT_EXE_LINKER_FLAGS} ${PULP_PARENT_INSTRUMENTATION_LINKER_FLAGS}")
+string(TOLOWER "${PULP_PARENT_BUILD_TYPE}" _producer_config_lower)
+set(_debug_sdk_arg)
+if(_producer_config_lower STREQUAL "debug")
+    # Coverage and sanitizer providers are Debug SDKs by design. Acknowledge
+    # that in this test-only external consumer while keeping the SDK guard
+    # enforced for ordinary consumers.
+    set(_debug_sdk_arg -DPULP_ALLOW_DEBUG_SDK=ON)
+endif()
 execute_process(COMMAND "${CMAKE_COMMAND}"
     -S "${PULP_SOURCE_DIR}/examples/a3-spectral-replay-consumer" -B "${_build}" -G Ninja
     "-DPulp_DIR=${_prefix}/lib/cmake/Pulp" "-DCMAKE_PREFIX_PATH=${_prefix}"
     "-DCMAKE_BUILD_TYPE=${PULP_PARENT_BUILD_TYPE}"
+    ${_debug_sdk_arg}
     "-DCMAKE_CXX_FLAGS=${_flags}" "-DCMAKE_EXE_LINKER_FLAGS=${_link}"
     "-DA3_REPLAY_FIXTURE=${_fixture}"
     RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)

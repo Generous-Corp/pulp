@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 from argparse import Namespace
 from vellum_closure_test_support import fixture_driver, make_sdk, PULP_APPLE_FLAGS
+import vellum_closure
 from vellum_closure import (
     is_host_absolute,
     ExternalResolver,
@@ -2351,11 +2352,18 @@ class SkiaLinkInputTests(unittest.TestCase):
             for platform, system, processor in (
                 ("darwin-arm64", "Darwin", "arm64"),
                 ("linux-x64", "Linux", "x86_64"),
+                ("linux-arm64", "Linux", "aarch64"),
                 ("windows-x64", "Windows", "AMD64"),
+                ("windows-arm64", "Windows", "arm64"),
+                ("android-arm64-v8a", "Android", "aarch64"),
+                ("android-x86_64", "Android", "x86_64"),
+                ("ios-device-arm64", "iOS", "arm64"),
+                ("ios-simulator-arm64", "iOS", "arm64"),
             ):
                 with self.subTest(platform=platform):
+                    generator = "arm64" if platform == "windows-arm64" else "x64"
                     (build / "CMakeCache.txt").write_text(
-                        "CMAKE_OSX_ARCHITECTURES:STRING=arm64\nCMAKE_GENERATOR_PLATFORM:INTERNAL=x64\n",
+                        f"CMAKE_OSX_ARCHITECTURES:STRING=arm64\nCMAKE_GENERATOR_PLATFORM:INTERNAL={generator}\n",
                         encoding="utf-8")
                     good = gpu_configure(system=system, processor=processor)
                     self.assertEqual(candidate_configure_violations(platform, {"configure": good}, build), [])
@@ -2363,6 +2371,19 @@ class SkiaLinkInputTests(unittest.TestCase):
                     self.assertTrue(candidate_configure_violations(platform, {"configure": bad}, build))
                     bad = gpu_configure(system=system, processor=processor, skia=False)
                     self.assertTrue(candidate_configure_violations(platform, {"configure": bad}, build))
+                    if platform == "windows-arm64":
+                        (build / "CMakeCache.txt").write_text(
+                            "CMAKE_OSX_ARCHITECTURES:STRING=arm64\nCMAKE_GENERATOR_PLATFORM:INTERNAL=x64\n",
+                            encoding="utf-8")
+                        self.assertTrue(candidate_configure_violations(platform, {"configure": good}, build))
+                    if platform.startswith("ios-"):
+                        for architecture in ("", "x86_64"):
+                            with self.subTest(platform=platform, architecture=architecture):
+                                (build / "CMakeCache.txt").write_text(
+                                    f"CMAKE_OSX_ARCHITECTURES:STRING={architecture}\n"
+                                    "CMAKE_GENERATOR_PLATFORM:INTERNAL=x64\n",
+                                    encoding="utf-8")
+                                self.assertTrue(candidate_configure_violations(platform, {"configure": good}, build))
 
     def test_link_input_must_name_the_archive_by_path_and_digest(self):
         from vellum_closure import external_link_violations, fetchcontent_pins
@@ -3680,6 +3701,42 @@ class PlatformManifestTests(unittest.TestCase):
             self.assertNotIn("source_roots", manifest)
 
 
+class WindowsArm64ConfigureTests(unittest.TestCase):
+    def test_export_requires_native_arm64_compiler_and_gpu_skia(self):
+        from vellum_closure import configure_record, windows_arm64_platform_violations
+
+        for generator, compiler, gpu, skia, valid in (
+            ("ARM64", "ARM64", "ON", "1", True),
+            ("ARM64", "ARM64EC", "ON", "1", False),
+            ("ARM64", "x64", "ON", "1", False),
+            ("ARM64", "", "ON", "1", False),
+            ("x64", "ARM64", "ON", "1", False),
+            ("", "ARM64", "ON", "1", False),
+            ("ARM64", "ARM64", "OFF", "1", False),
+            ("ARM64", "ARM64", "ON", "0", False),
+        ):
+            with self.subTest(generator=generator, compiler=compiler, gpu=gpu, skia=skia), \
+                    tempfile.TemporaryDirectory() as tmp:
+                build = Path(tmp)
+                (build / "CMakeCache.txt").write_text(
+                    f"CMAKE_GENERATOR_PLATFORM:INTERNAL={generator}\n"
+                    f"PULP_ENABLE_GPU:BOOL={gpu}\nPULP_HAS_SKIA:INTERNAL={skia}\n", encoding="utf-8",
+                )
+                cmake_files = build / "CMakeFiles/4.4.3"
+                cmake_files.mkdir(parents=True)
+                (cmake_files / "CMakeSystem.cmake").write_text(
+                    'set(CMAKE_SYSTEM_NAME "Windows")\nset(CMAKE_SYSTEM_PROCESSOR "AMD64")\n', encoding="utf-8",
+                )
+                (cmake_files / "CMakeCXXCompiler.cmake").write_text(
+                    'set(CMAKE_CXX_COMPILER_ID "MSVC")\n'
+                    f'set(CMAKE_CXX_COMPILER_ARCHITECTURE_ID "{compiler}")\n', encoding="utf-8",
+                )
+                configure = configure_record(build)
+                self.assertEqual(not windows_arm64_platform_violations({"configure": configure}), valid)
+                if valid:
+                    self.assertEqual(configure["identity"]["processor"], "arm64")
+
+
 class ExportMetadataTests(unittest.TestCase):
     SHA = "a" * 40
     ENV = {"GITHUB_SHA": SHA, "ImageVersion": "20261111.196.1", "ImageOS": "ubuntu26"}
@@ -3701,6 +3758,53 @@ class ExportMetadataTests(unittest.TestCase):
             )
             self.assertEqual(hashlib.sha256(output.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
                              "aef8ac53793b59f2ace9c7103e049a92832d162dcb213432a97d0cfc994486ac")
+
+    def test_candidate_export_meta_platform_matches_darwin_artifact_key(self):
+        from fetch_skia_for_release import CANDIDATE_ASSET_SHA256, CANDIDATE_EXPORT_KEYS
+
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "export.json"
+            head = "a" * 40
+            record = (REPO_ROOT / "tools/deps/render-toolchain-candidate.json").read_bytes()
+            args = Namespace(platform="darwin-arm64", renderer_asset="skia-build-mac-universal-gpu-release.zip",
+                             image_name="macos-26", output=str(output), candidate_m161=True)
+            cwd = Path.cwd()
+            try:
+                os.chdir(REPO_ROOT)
+                with unittest.mock.patch.dict(os.environ, {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0",
+                                                           "ImageOS": "macos26"}, clear=False), \
+                     unittest.mock.patch.object(vellum_closure.subprocess, "check_output",
+                                                side_effect=[head, record]), \
+                     unittest.mock.patch.object(vellum_closure.subprocess, "run",
+                                                return_value=Namespace(returncode=0)):
+                    self.assertEqual(vellum_closure.cmd_export_meta(args), 0)
+            finally:
+                os.chdir(cwd)
+            document = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(document["platform"], CANDIDATE_EXPORT_KEYS["darwin-arm64"])
+            self.assertEqual(f"vellum-closure-{document['platform']}",
+                             "vellum-closure-macos-arm64")
+            self.assertEqual(document["candidate_toolchain"]["renderer_asset_sha256"],
+                             CANDIDATE_ASSET_SHA256["mac-arm64"])
+
+    def test_candidate_export_meta_accepts_both_simulator_selectors(self):
+        with tempfile.TemporaryDirectory() as td:
+            head = "a" * 40
+            record = (REPO_ROOT / "tools/deps/render-toolchain-candidate.json").read_bytes()
+            cwd = Path.cwd()
+            try:
+                os.chdir(REPO_ROOT)
+                for selector in ("ios-simulator-arm64", "ios-simulator-arm64-x86_64"):
+                    output = Path(td) / "export.json"
+                    args = Namespace(platform=selector, renderer_asset="skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
+                                     image_name="macos-26", output=str(output), candidate_m161=True)
+                    with self.subTest(selector=selector), unittest.mock.patch.dict(os.environ, {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0"}), \
+                         unittest.mock.patch.object(vellum_closure.subprocess, "check_output", side_effect=[head, record]), \
+                         unittest.mock.patch.object(vellum_closure.subprocess, "run", return_value=Namespace(returncode=0)):
+                        self.assertEqual(vellum_closure.cmd_export_meta(args), 0)
+                        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["platform"], "ios-simulator-arm64")
+            finally:
+                os.chdir(cwd)
 
     def test_a_hosted_image_is_recorded_with_its_os_and_version(self):
         document = self.meta()

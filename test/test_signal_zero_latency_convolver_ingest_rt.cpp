@@ -1,6 +1,48 @@
 #include "test_signal_zero_latency_convolver_support.hpp"
 
+#include <array>
+#include <bit>
 #include <numbers>
+
+TEST_CASE("Convolver can ingest session-rate taps verbatim", "[signal][convolution][ingest]") {
+    // The last two taps equal the mean, so DC removal leaves a silent tail.
+    constexpr std::array taps{1.0f, -0.25f, 0.5f, 0.25f, 0.375f, 0.375f};
+    const float* channels[] = {taps.data()};
+    const std::vector<double> ir(taps.begin(), taps.end());
+    const int ir_length = static_cast<int>(ir.size());
+    ZeroLatencyConvolver conv;
+    std::vector<float> input(2 * kBlock, 0.0f);
+    input[0] = 1.0f;
+    input[kBlock - 1] = 0.5f;
+
+    SECTION("Verbatim ingest preserves the taps and matches a direct FIR bit for bit") {
+        conv.prepare(kFs, kBlock, 1, pulp::signal::IrIngestMode::verbatim);
+        REQUIRE(conv.load_impulse_response(channels, 1, ir_length, kFs));
+        REQUIRE_FALSE(conv.load_impulse_response(channels, 1, ir_length, 44100.0));
+        REQUIRE(conv.prepared_ir_length() == ir_length);
+        for (int i = 0; i < ir_length; ++i)
+            REQUIRE(std::bit_cast<std::uint32_t>(conv.prepared_ir(0)[i]) ==
+                    std::bit_cast<std::uint32_t>(taps[i]));
+
+        const auto expected = direct_convolve(std::vector<double>(input.begin(), input.end()), ir);
+        const auto actual = render_mono(conv, input, kBlock);
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            CAPTURE(i);
+            REQUIRE(std::bit_cast<std::uint32_t>(actual[i]) ==
+                    std::bit_cast<std::uint32_t>(static_cast<float>(expected[i])));
+        }
+    }
+
+    SECTION("Default ingest alters the DC-biased taps and fades the retained tail") {
+        conv.prepare(kFs, kBlock, 1);
+        REQUIRE(conv.load_impulse_response(channels, 1, ir_length, kFs));
+        REQUIRE(conv.prepared_ir_length() == 4);
+        const auto actual = render_mono(conv, input, kBlock);
+        REQUIRE(actual[0] != taps[0]);
+        REQUIRE(actual[3] == 0.0f);
+        REQUIRE(actual[4] == 0.0f);
+    }
+}
 
 TEST_CASE("Normalization modes do what they say", "[signal][convolution][ingest]") {
     const auto ir = decaying_noise_ir(5000, 3.0, 0x40);
@@ -21,7 +63,7 @@ TEST_CASE("Normalization modes do what they say", "[signal][convolution][ingest]
         REQUIRE_THAT(p, Catch::Matchers::WithinRel(1.0, 1e-9));
     }
 
-    SECTION("none leaves the file alone apart from DC and trim") {
+    SECTION("none skips amplitude normalization") {
         ZeroLatencyConvolver64 conv;
         prepare_mono(conv, ir, IrNormalizeMode::none);
         const auto taps = prepared_taps(conv);

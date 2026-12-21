@@ -376,6 +376,13 @@ class AuAlreadyInstalled(unittest.TestCase):
     still refuses.
     """
 
+    def setUp(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for key in ("SSH_CONNECTION", "SSH_TTY"):
+            os.environ.pop(key, None)
+
     def _prep(self, plugin_path):
         import argparse
         args = argparse.Namespace(format="au", plugin_path=str(plugin_path),
@@ -419,6 +426,22 @@ class AuAlreadyInstalled(unittest.TestCase):
                 rc = rs.ReaperSession.place_plugin(smoke)
             self.assertEqual(rc, rs.EXIT_FAIL,
                              "a DIFFERENT build must still not clobber an install")
+
+    def test_ssh_skips_before_installing(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = pathlib.Path(home)
+            plugin = root / "build/Forge Modular.component"
+            plugin.mkdir(parents=True)
+            smoke = self._prep(plugin)
+            smoke.portable = root / "portable"
+            smoke.scan_dir = root / "scan"
+            smoke.portable.mkdir()
+            smoke.scan_dir.mkdir()
+            for key in ("SSH_CONNECTION", "SSH_TTY"):
+                with self.subTest(key=key), mock.patch.dict(os.environ, {"HOME": home, key: "fixture"}):
+                    self.assertEqual(smoke.place_plugin(), rs.EXIT_SKIP)
+                    self.assertIsNone(smoke.au_installed)
+                    self.assertFalse((root / "Library/Audio/Plug-Ins/Components").exists())
 
 
 class EditorBuildMode(unittest.TestCase):

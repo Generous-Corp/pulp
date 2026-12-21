@@ -39,10 +39,15 @@ convolver.load_impulse_response(ir_channels, ir_channel_count,
 convolver.process(input_channels, output_channels, num_frames);
 ```
 
-`prepare()` and `load_impulse_response()` allocate and perform design work; call
-both off the audio thread. `process()` accepts any `n <= max_block` and remains
-allocation-free. IR resampling, trim/fade, normalization, filters, and true
-stereo routing are resolved at load time or through the documented controls.
+Call `prepare()` and `load_impulse_response()` off the audio thread while
+processing is stopped. `process()` accepts any `n <= max_block` and remains
+allocation-free.
+
+By default, ingest resamples the IR to the session rate, removes DC, trims and
+fades the tail, and applies the selected normalization. For calibrated kernels,
+pass `pulp::signal::IrIngestMode::verbatim` as the fourth argument to
+`prepare()`. Load taps at the session rate to preserve their values and length.
+A rate mismatch returns `false` and keeps the previous IR.
 
 `latency_samples()` is zero by construction. Predelay is an artistic delay and
 is exposed separately through `predelay_samples()`. The per-level scheduling

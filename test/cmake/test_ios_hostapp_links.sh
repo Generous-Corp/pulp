@@ -104,14 +104,14 @@ fi
 # bundle ships without an embedded AUv3 extension.
 set +e
 if [[ ${#timeout_cmd[@]} -gt 0 ]]; then
-    "${timeout_cmd[@]}" 1500 cmake --build "${build_dir}/build" \
+    "${timeout_cmd[@]}" 1500 "${pulp_root}/tools/ci/governed-build.sh" cmake --build "${build_dir}/build" \
         --target PulpSineSynth_HostApp \
         --target PulpSineSynth_HostApp_Embed \
         --config Release \
         -- -sdk iphonesimulator \
         >"${build_log}" 2>&1
 else
-    cmake --build "${build_dir}/build" \
+    "${pulp_root}/tools/ci/governed-build.sh" cmake --build "${build_dir}/build" \
         --target PulpSineSynth_HostApp \
         --target PulpSineSynth_HostApp_Embed \
         --config Release \

@@ -238,6 +238,10 @@
       "reason": "pre-existing"
     },
     {
+      "target": "format-core-public-headers-ui-free-closure",
+      "reason": "Compiles every public format-core header to prove the closure stays UI-free; 111-112s alone on m1, so it needs more than the 120s default. Kept on the required gate rather than labelled slow."
+    },
+    {
       "target": "gate-python-imports",
       "reason": "pre-existing"
     },

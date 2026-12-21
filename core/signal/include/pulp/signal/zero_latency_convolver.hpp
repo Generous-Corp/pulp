@@ -17,12 +17,15 @@ namespace pulp::signal {
 /// `set_true_stereo(true)` is engaged.
 template <typename SampleType = float>
 class ZeroLatencyConvolverT : public ZeroLatencyConvolverDesign {
-public:
+  public:
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
     /// Size the engine. May allocate. `channels` is the audio channel count
     /// (1 or 2); the IR channel count is independent and arrives with the IR.
-    void prepare(double sample_rate, int max_block, int channels) {
+    /// The ingest mode applies to subsequent IR loads.
+    void prepare(double sample_rate, int max_block, int channels,
+                 IrIngestMode ingest_mode = IrIngestMode::processed) {
+        ingest_mode_ = ingest_mode;
         sample_rate_ = (std::isfinite(sample_rate) && sample_rate > 0.0) ? sample_rate
                                                                          : 48000.0;
         max_block_ = std::max(1, max_block);
@@ -51,15 +54,15 @@ public:
         is_prepared_ = true;
     }
 
-    /// Ingest an impulse response. Worker / prepare context — MAY allocate.
+    /// Call off the audio thread while processing is stopped. May allocate.
     ///
-    /// Pipeline, in order: channel map, resample to the session rate with
-    /// broadband energy preserved by measurement, DC removal, Schroeder tail
-    /// trim plus raised-cosine fade, amplitude normalization, then the
-    /// partition spectra and the cached L1 norms.
+    /// Processed mode resamples with energy preservation, removes DC, trims
+    /// and fades the tail, and applies amplitude normalization.
+    /// Verbatim mode requires the session sample rate and preserves every tap.
+    /// Both modes build the partition spectra and cache the L1 norms.
     ///
-    /// A channel count other than 1, 2, or 4 is a load error: the previous IR
-    /// is kept and `false` is returned.
+    /// Invalid input returns false and keeps the previous IR. Supported IR
+    /// channel counts are 1, 2, and 4.
     bool load_impulse_response(const SampleType* const* ir_channels,
                                int ir_channel_count,
                                int ir_length,
@@ -67,6 +70,11 @@ public:
         if (!is_prepared_) return false;
         if (ir_channels == nullptr || ir_length <= 0) return false;
         if (ir_channel_count != 1 && ir_channel_count != 2 && ir_channel_count != 4)
+            return false;
+        const bool verbatim = ingest_mode_ == IrIngestMode::verbatim;
+        if (!verbatim && ingest_mode_ != IrIngestMode::processed)
+            return false;
+        if (verbatim && ir_sample_rate != sample_rate_)
             return false;
         if (!valid_resample_geometry(ir_length, ir_sample_rate, sample_rate_,
                                      resample_taps_))
@@ -77,38 +85,30 @@ public:
                 if (!std::isfinite(static_cast<double>(ir_channels[c][i]))) return false;
         }
 
-        // 1. Channel map into double working buffers. The whole ingest runs in
-        //    double so the prepared IR is not shaped by the sample type.
         std::vector<std::vector<double>> work(static_cast<std::size_t>(ir_channel_count));
-        for (int c = 0; c < ir_channel_count; ++c) {
-            auto& dst = work[static_cast<std::size_t>(c)];
-            dst.resize(static_cast<std::size_t>(ir_length));
-            for (int i = 0; i < ir_length; ++i)
-                dst[static_cast<std::size_t>(i)] = static_cast<double>(ir_channels[c][i]);
+        for (int c = 0; c < ir_channel_count; ++c)
+            work[static_cast<std::size_t>(c)].assign(ir_channels[c], ir_channels[c] + ir_length);
+
+        if (!verbatim) {
+            if (std::abs(ir_sample_rate - sample_rate_) > 1e-9)
+                for (auto& channel : work)
+                    channel = resample_energy_preserving(channel, ir_sample_rate, sample_rate_);
+
+            for (auto& channel : work) {
+                if (channel.empty())
+                    continue;
+                double mean = 0.0;
+                for (double v : channel)
+                    mean += v;
+                mean /= static_cast<double>(channel.size());
+                for (double& v : channel)
+                    v -= mean;
+            }
+
+            trim_tail(work);
+            normalize(work, ir_channel_count);
         }
 
-        // 2. Resample, preserving broadband energy by measurement.
-        if (ir_sample_rate > 0.0 && std::abs(ir_sample_rate - sample_rate_) > 1e-9)
-            for (auto& channel : work)
-                channel = resample_energy_preserving(channel, ir_sample_rate, sample_rate_);
-
-        // 3. DC removal — measurement DC would otherwise integrate in the wet
-        //    sum. Per channel, since the offset is a property of the capture.
-        for (auto& channel : work) {
-            if (channel.empty()) continue;
-            double mean = 0.0;
-            for (double v : channel) mean += v;
-            mean /= static_cast<double>(channel.size());
-            for (double& v : channel) v -= mean;
-        }
-
-        // 4. Schroeder tail trim + raised-cosine fade-out.
-        trim_tail(work);
-
-        // 5. Amplitude normalization.
-        normalize(work, ir_channel_count);
-
-        // 6/7. Publish: taps, L1 norms, partition schedule, spectra.
         publish(work, ir_channel_count);
         return true;
     }
@@ -1100,6 +1100,7 @@ private:
     double hp_coef_ = 1.0;
     double lp_coef_ = 1.0;
 
+    IrIngestMode ingest_mode_ = IrIngestMode::processed;
     IrNormalizeMode normalize_mode_ = IrNormalizeMode::energy;
     double tail_trim_db_ = kTailTrimDbDefault;
     double tail_fade_ms_ = kTailFadeMsDefault;

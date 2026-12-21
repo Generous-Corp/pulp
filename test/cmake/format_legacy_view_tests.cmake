@@ -660,8 +660,10 @@ add_test(NAME format-core-public-headers-ui-free-closure
         ${_ui_free_closure_arch_args}
         "--flag=$<JOIN:$<TARGET_PROPERTY:pulp-test-format-core-ui-free-headers,COMPILE_OPTIONS>,;--flag=>"
     COMMAND_EXPAND_LISTS)
+# Compiles every public format-core header; 111-112s alone on m1 at load 6-11
+# (3 runs), so 240s keeps a 2x margin. Stays on the required gate, unlabelled.
 set_tests_properties(format-core-public-headers-ui-free-closure PROPERTIES
-    LABELS "format" TIMEOUT 120
+    LABELS "format" TIMEOUT 240
     RESOURCE_LOCK pulp_python_heavy_selftests
     PULP_SELECT_WITH_TARGETS "pulp-format-core")
 unset(_ui_free_header_args)

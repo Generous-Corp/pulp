@@ -1894,7 +1894,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/zero_latency_convolver.hpp",
-        "fingerprint": "sha256:8b48ec3c8df0ff7f8cac45f71468f29bf045452815393b2987253cf76e939db9",
+        "fingerprint": "sha256:e3acca664df810a5465b0d33088783b16f1c15e00d203096d11d8281b55b831f",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
@@ -1907,7 +1907,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/zero_latency_convolver_support.hpp",
-        "fingerprint": "sha256:8a70ab86dcf8dcdd7df62d8d7c6720ec3d71f947866d1310ee5675a3a158c815",
+        "fingerprint": "sha256:bac85695236bd9401d9b3e9e489c22ed06b7edc1032873dc07870994e57f5db6",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (

@@ -1066,6 +1066,9 @@ if(Python3_Interpreter_FOUND)
             ${_pulp_diff_scoped_retired_args})
         set_tests_properties(pr-head-diff-scoped-registrations PROPERTIES TIMEOUT 60)
         set_tests_properties(governed-build-selftest PROPERTIES TIMEOUT 120)
+        add_test(NAME coverage-sdk-consumer-config-selftest COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/ci/test_coverage_sdk_consumer_config.py")
+        set_tests_properties(coverage-sdk-consumer-config-selftest PROPERTIES TIMEOUT 30)
         # Shadow flake-exoneration verdict the merge-group macos job annotates
         # after a failed ctest (OCCURS_ON_OTHER_CLS from other heads' ctest-logs
         # artifacts; never exonerating a test that also fails on main).
@@ -1924,8 +1927,10 @@ if(Python3_Interpreter_FOUND)
     # transaction cases drive concurrent drains through one: sequential git
     # subprocess work, 39.06s on the required gate against the 120s it would
     # otherwise inherit. 3x the worst run observed on 2026-09-13, rounded up.
+    # On m1 (quiet host, load 6-23) the same test measured 121.6-123.0s alone,
+    # so 250s keeps a 2x margin there.
     set_tests_properties(version-at-land-selftest PROPERTIES
-        TIMEOUT 180)
+        TIMEOUT 250)
 
     # The release bot's bump: build.yml's classify step reports whether the
     # exact-generated-bump fast path was taken (run in Bash with a fake
@@ -2116,10 +2121,8 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(clean-worktree-planning-selftest PROPERTIES TIMEOUT 300)
         set_property(TEST clean-worktree-planning-selftest APPEND PROPERTY LABELS environment-bound)
 
-        # clean_worktrees.sh removes whole worktrees, so its guard is the one
-        # that must never be merely present: the suite stages a live process and
-        # asserts the busy tree survives. That case fails when the guard
-        # regresses, which is what makes registering it worth the runtime.
+        # The suite feeds process listings to the removal guard and checks that
+        # busy worktrees survive while clean idle worktrees are removed.
         add_test(NAME clean-worktrees-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktrees
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")

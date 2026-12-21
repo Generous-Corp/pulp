@@ -1127,7 +1127,88 @@ class WorkflowLintWorkflowTests(unittest.TestCase):
 class VellumPlatformClosureWorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
         path = REPO_ROOT / ".github/workflows/vellum-platform-closure.yml"
-        self.steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]["steps"]
+        self.job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["export"]
+        self.steps = self.job["steps"]
+
+    def test_windows_arm64_export_uses_the_standard_hosted_runner(self) -> None:
+        self.assertEqual(
+            self.job["runs-on"],
+            '${{ inputs.platform == \'windows-arm64\' && fromJSON(\'["windows-11-arm"]\') || fromJSON(inputs.runs_on_json) }}',
+        )
+        describe = next(step for step in self.steps if step.get("name") == "Describe the export")
+        self.assertEqual(
+            describe["env"]["IMAGE_NAME_INPUT"],
+            "${{ inputs.platform == 'windows-arm64' && 'windows-11-arm' || inputs.runner_image_name }}",
+        )
+
+    def test_windows_arm64_configure_selects_native_arm64_and_the_locked_renderer(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Configure")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmake = root / "cmake"
+            cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            cmake.chmod(0o755)
+            for platform in ("windows-arm64", "windows-x64"):
+                with self.subTest(platform=platform):
+                    result = subprocess.run(
+                        ["bash", "-c", step["run"]], cwd=root, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30, check=True,
+                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                             "PLATFORM": platform, "CONFIGURE_ARGS": "", "CANDIDATE_M161": "false",
+                             "SKIA_DIR": "C:/runner/Skia generation"},
+                    )
+                    args = result.stdout.splitlines()
+                    if platform == "windows-arm64":
+                        self.assertEqual(args[args.index("-A") + 1], "ARM64")
+                        self.assertIn("-DPULP_SKIA_AUTOFETCH=OFF", args)
+                    else:
+                        self.assertNotIn("-A", args)
+                    self.assertIn("-DSKIA_DIR:PATH=C:/runner/Skia generation", args)
+
+    def test_windows_arm64_export_checks_the_configured_target(self) -> None:
+        export = next(step for step in self.steps if step.get("name") == "Export one closure manifest per unit")
+        self.assertIn('if platform == "windows-arm64":', export["run"])
+        self.assertIn('violations.extend(windows_arm64_platform_violations(manifest))', export["run"])
+
+    def test_windows_arm64_bootstrap_does_not_install_linux_packages(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Install the platform toolchain")
+        self.assertEqual(step["if"], "inputs.toolchain_command != '' || inputs.platform == 'windows-arm64'")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, result in (("setup.sh", 'printf "%s\\n" "$PULP_UI" "$@"'), ("python3", "exit 99")):
+                script = root / name
+                script.write_text(f"#!/bin/bash\n{result}\n", encoding="utf-8")
+                script.chmod(0o755)
+            for command in ("", "auto"):
+                with self.subTest(command=command):
+                    result = subprocess.run(
+                        ["bash", "-c", step["run"]], cwd=root, capture_output=True,
+                        text=True, encoding="utf-8", timeout=30, check=True,
+                        env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                             "PLATFORM": "windows-arm64", "TOOLCHAIN_COMMAND": command, "PULP_UI": "vellum"},
+                    )
+                    self.assertEqual(result.stdout.splitlines(), ["none", "--ci", "--deps-only"])
+
+    def test_windows_fetch_exports_a_cmake_path_without_carriage_return(self) -> None:
+        step = next(step for step in self.steps if step.get("name") == "Fetch the locked Skia and Dawn")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = {
+                "cygpath": 'printf "%s\\n" "$2"',
+                "python3": r"""case "$*" in *--print-cache-dest*) printf '%s\r\n' 'C:\cache root\skia';; esac""",
+            }
+            for name, body in scripts.items():
+                script = root / name
+                script.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+                script.chmod(0o755)
+            github_env = root / "env"
+            subprocess.run(
+                ["bash", "-c", step["run"]], cwd=root, timeout=30, check=True,
+                env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                     "RUNNER_OS": "Windows", "RUNNER_TEMP": tmp, "GITHUB_ENV": str(github_env),
+                     "SKIA_PLATFORM": "windows-arm64", "CANDIDATE_M161": "false"},
+            )
+            self.assertEqual(github_env.read_bytes(), b"SKIA_DIR=C:/cache root/skia\n")
 
     def test_closure_checkout_keeps_committed_line_endings(self) -> None:
         # A Windows runner checks out with core.autocrlf=true, which makes the
@@ -1182,7 +1263,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
 
     def test_closure_passes_the_ios_platform_architecture_to_cmake(self) -> None:
         step = next(step for step in self.steps if step.get("name") == "Configure")
-        self.assertEqual(step["env"]["PLATFORM"], "${{ inputs.platform }}")
+        self.assertEqual(step["env"]["PLATFORM"], "${{ steps.inputs.outputs.platform }}")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cmake = root / "cmake"
@@ -1251,13 +1332,14 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             record = root / CANDIDATE_RECORD
             record.parent.mkdir(parents=True)
             (root / "tools/scripts").symlink_to(REPO_ROOT / "tools/scripts", target_is_directory=True)
-            prefix = "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.1/"
-            assets = {key: {"url": prefix + f"skia-build-{archive}-gpu-release.zip", "sha256": sha * 64}
-                      for key, archive, sha in (("mac-arm64", "mac-universal", "a"),
-                                                ("linux-x64", "linux-x64", "b"),
-                                                ("win-x64", "win-x64", "c"))}
+            prefix = "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/"
+            assets = {key: {"url": prefix + f"skia-build-{archive}-gpu-release.zip", "sha256": sha}
+                      for key, archive, sha in (("mac-arm64", "mac-universal", "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"),
+                                                ("linux-x64", "linux-x64", "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd"),
+                                                ("win-x64", "win-x64", "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883"),
+                                                ("ios-simulator-arm64-x86_64", "ios-simulator-arm64-x86_64", "9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6"))}
             record.write_text(json.dumps({"schema": 1, "skia": {
-                "release_tag": "chrome/m161-attested.1", "skia_commit": "1" * 40, "built_dawn": "2" * 40,
+                "release_tag": "chrome/m161-attested.3", "skia_commit": "140960a2cd66c39054175e602f777a818bc24432", "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
                 "release_assets": assets,
             }}), encoding="utf-8")
             output = root / "outputs"
@@ -1273,8 +1355,19 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     result = check_inputs(platform)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     sha = assets[key]["sha256"]
-                    self.assertIn(f"artifact=vellum-closure-{platform}-candidate-m161", output.read_text(encoding="utf-8"))
+                    artifact_key = "macos-arm64" if platform == "darwin-arm64" else platform
+                    artifact_lines = [line for line in output.read_text(encoding="utf-8").splitlines()
+                                      if line.startswith("artifact=")]
+                    self.assertEqual(artifact_lines[-1], f"artifact=vellum-closure-{artifact_key}")
                     self.assertIn(f"renderer_sha256={sha}", output.read_text(encoding="utf-8"))
+            for platform in ("ios-simulator-arm64", "ios-simulator-arm64-x86_64"):
+                with self.subTest(platform=platform):
+                    result = check_inputs(platform)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+                    self.assertEqual(resolved["platform"], "ios-simulator-arm64")
+                    self.assertEqual(resolved["skia_platform"], "ios-simulator-arm64-x86_64")
+                    self.assertEqual(resolved["artifact"], "vellum-closure-ios-simulator-arm64")
             self.assertNotEqual(check_inputs("linux-arm64").returncode, 0)
             self.assertNotEqual(check_inputs("linux-x64", "other-release.zip").returncode, 0)
             record.unlink()
@@ -1330,6 +1423,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     resolved = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
                     self.assertEqual(resolved, {
+                        "platform": platform,
                         "artifact": f"vellum-closure-{platform}",
                         "skia_platform": selector,
                         "renderer_asset": filename,
