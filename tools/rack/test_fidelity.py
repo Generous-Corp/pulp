@@ -742,6 +742,22 @@ def test_rack_crash_evidence_belongs_to_the_spawned_process() -> int:
             result = F.run("/fake/Rack", "fixture.vcv", "probe", 1)
         bad += check(launch.call_count == 1 and "unrecognised stack" in result.why,
                      "an unexplained crash of the current child still stops the retry")
+        (reports / "Rack-owned.ips").unlink()
+        startup = "Rack aborted in CoreMIDI before it reached the patch"
+        for log, why, count in (
+            ("", startup, 2),
+            ("", "Rack exited before the probe wrote anything", 1),
+            (f"{F.mr.LOADING} fixture.vcv", startup, 1),
+        ):
+            failed = F.Run(None, None, None, log, why, pid=101)
+            with (patch.object(F.crash_watch, "REPORT_DIR", reports),
+                  patch.object(F.crash_watch, "now", return_value=0),
+                  patch.object(F.time, "sleep"),
+                  patch.object(F, "launch_once", side_effect=[failed, captured]) as launch):
+                result = F.run("/fake/Rack", "fixture.vcv", "probe", 1)
+            bad += check(launch.call_count == count and result is (captured if count == 2 else failed),
+                         f"isolated log retry is restricted to proven startup aborts: {log!r}, {why}")
+
         return bad
 
 
