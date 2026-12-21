@@ -175,7 +175,10 @@ jobs:
           selector = CANDIDATE_SKIA_SELECTORS[platform] if candidate else EXPORT_SKIA_SELECTORS[platform]
           if os.environ["SKIA_PLATFORM"] not in {"", selector}:
               raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
-          _, pin = manifest_asset(selector, candidate_m161=candidate)
+          _, pin = manifest_asset(
+              selector, candidate_m161=candidate,
+              closure_m161=platform == "darwin-arm64" and not candidate,
+          )
           if not pin:
               raise SystemExit(f"no Skia asset is pinned for {selector}")
           name = urlsplit(pin["url"]).path.rsplit("/", 1)[-1]
@@ -232,6 +235,8 @@ jobs:
           candidate=()
           if [[ "${CANDIDATE_M161:-false}" == true ]]; then
             candidate+=(--candidate-m161)
+          elif [[ "$SKIA_PLATFORM" == darwin-arm64 ]]; then
+            candidate+=(--closure-m161)
           fi
           cache_root="$RUNNER_TEMP/skia"
           if [[ "$RUNNER_OS" == Windows ]]; then

@@ -1436,7 +1436,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             )
 
         for platform, (selector, key) in platforms.items():
-            pin_key, asset = manifest_asset(selector, REPO_ROOT)
+            pin_key, asset = manifest_asset(
+                selector, REPO_ROOT, closure_m161=platform == "darwin-arm64")
             self.assertEqual(pin_key, key)
             filename = asset["url"].rsplit("/", 1)[-1]
             for selector_input, legacy in [("", ""), (selector, ""), (selector, filename)]:
