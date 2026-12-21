@@ -25,8 +25,8 @@
 # (workflow_call). The defaults describe linux-x64. Another platform passes its
 # own platform key, runner and toolchain command. Windows ARM64 always uses
 # the standard windows-11-arm image.
-# Android dispatches use toolchain_command: ':' with the runner-provided NDK.
-# The workflow accepts NDK 30.0.14904198 and uses the Android API floor 26.
+# Android dispatches use toolchain_command: ':' with the pinned NDK.
+# The workflow uses the Android API floor 26.
 #
 # This workflow only reads the repository. It holds no credential beyond the
 # read-only default token and publishes nothing but the artifact.
@@ -165,6 +165,7 @@ jobs:
               CANDIDATE_WORKFLOW_KEYS, manifest_asset,
           )
           from vellum_closure import EXPORT_SKIA_SELECTORS
+          from vellum_closure import ANDROID_NDK_REVISION
 
           platform = os.environ["PLATFORM"]
           candidate = os.environ.get("CANDIDATE_M161") == "true"
@@ -197,6 +198,7 @@ jobs:
               print(f"skia_platform={selector}", file=output)
               print(f"renderer_asset={name}", file=output)
               print(f"renderer_sha256={digest}", file=output)
+              print(f"ndk_revision={ANDROID_NDK_REVISION}", file=output)
           PY
 
       - name: Install the platform toolchain
@@ -246,11 +248,49 @@ jobs:
           fi
           echo "SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"
 
+      - name: Install the pinned Android NDK
+        if: inputs.platform == 'android-arm64-v8a' || inputs.platform == 'android-x86_64'
+        shell: bash
+        env:
+          NDK_REVISION: ${{ steps.inputs.outputs.ndk_revision }}
+        run: |
+          set -euo pipefail
+          ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ -z "$ndk_root" || "$(basename "$ndk_root")" != "$NDK_REVISION" ||
+                ! -f "$ndk_root/build/cmake/android.toolchain.cmake" ]]; then
+            sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+            if [[ -z "$sdk_root" ]]; then
+              echo "Android SDK root is required to install NDK $NDK_REVISION" >&2
+              exit 1
+            fi
+            ndk_root="$sdk_root/ndk/$NDK_REVISION"
+            if [[ ! -f "$ndk_root/build/cmake/android.toolchain.cmake" ]]; then
+              if command -v sdkmanager >/dev/null 2>&1; then
+                sdkmanager_bin="$(command -v sdkmanager)"
+              elif [[ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+                sdkmanager_bin="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+              elif [[ -x "$sdk_root/tools/bin/sdkmanager" ]]; then
+                sdkmanager_bin="$sdk_root/tools/bin/sdkmanager"
+              else
+                echo "Android sdkmanager is required to install NDK $NDK_REVISION" >&2
+                exit 1
+              fi
+              yes | "$sdkmanager_bin" --licenses >/dev/null
+              "$sdkmanager_bin" --install "ndk;$NDK_REVISION"
+            fi
+          fi
+          if [[ ! -f "$ndk_root/build/cmake/android.toolchain.cmake" ]]; then
+            echo "Android NDK toolchain file is missing: $ndk_root/build/cmake/android.toolchain.cmake" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+
       - name: Configure
         shell: bash
         env:
           PLATFORM: ${{ steps.inputs.outputs.platform }}
           CONFIGURE_ARGS: ${{ inputs.configure_args }}
+          NDK_REVISION: ${{ steps.inputs.outputs.ndk_revision }}
         run: |
           set -euo pipefail
           args=()
@@ -260,7 +300,7 @@ jobs:
               ;;
             android-arm64-v8a|android-x86_64)
               ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
-              expected_ndk="30.0.14904198"
+              expected_ndk="$NDK_REVISION"
               if [[ -z "$ndk_root" || "$(basename "$ndk_root")" != "$expected_ndk" ]]; then
                 echo "Android closure requires NDK $expected_ndk from ANDROID_NDK_ROOT or ANDROID_NDK_LATEST_HOME" >&2
                 exit 1

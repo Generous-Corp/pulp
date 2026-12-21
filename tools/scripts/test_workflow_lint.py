@@ -1313,7 +1313,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                      "PLATFORM": "android-arm64-v8a", "CONFIGURE_ARGS": "-G\nNinja",
                      "SKIA_DIR": str(root / "Skia generation"), "GITHUB_ENV": str(env_file),
-                     "ANDROID_NDK_ROOT": str(ndk), "ANDROID_NDK_LATEST_HOME": ""},
+                     "ANDROID_NDK_ROOT": str(ndk), "ANDROID_NDK_LATEST_HOME": "",
+                     "NDK_REVISION": "30.0.14904198"},
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             args = result.stdout.splitlines()
@@ -1322,6 +1323,22 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             self.assertIn("-DANDROID_PLATFORM:STRING=android-26", args)
             self.assertEqual(env_file.read_text(encoding="utf-8").splitlines(),
                              ["ANDROID_NDK_REVISION=30.0.14904198", "ANDROID_API_LEVEL=26"])
+
+    def test_closure_installs_android_ndk_before_configure_and_reuses_the_pin(self) -> None:
+        install_index = next(index for index, step in enumerate(self.steps)
+                             if step.get("name") == "Install the pinned Android NDK")
+        configure_index = next(index for index, step in enumerate(self.steps)
+                               if step.get("name") == "Configure")
+        install = self.steps[install_index]
+        configure = self.steps[configure_index]
+        self.assertLess(install_index, configure_index)
+        self.assertEqual(install["env"]["NDK_REVISION"], "${{ steps.inputs.outputs.ndk_revision }}")
+        self.assertIn('sdkmanager_bin" --install "ndk;$NDK_REVISION"', install["run"])
+        self.assertIn('yes | "$sdkmanager_bin" --licenses', install["run"])
+        self.assertIn('from vellum_closure import ANDROID_NDK_REVISION',
+                      next(step for step in self.steps if step.get("id") == "inputs")["run"])
+        self.assertEqual(configure["env"]["NDK_REVISION"], "${{ steps.inputs.outputs.ndk_revision }}")
+        self.assertNotIn('expected_ndk="30.0.14904198"', configure["run"])
 
     def test_candidate_inputs_accept_only_the_recorded_platform_asset(self) -> None:
         from fetch_skia_for_release import CANDIDATE_RECORD
@@ -1428,6 +1445,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         "skia_platform": selector,
                         "renderer_asset": filename,
                         "renderer_sha256": asset["sha256"],
+                        "ndk_revision": "30.0.14904198",
                     })
                     closure = Path(tmp) / "closure"
                     closure.mkdir()
