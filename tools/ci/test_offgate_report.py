@@ -366,12 +366,16 @@ class FakeHeartbeatApi:
     def call(self, method, path, body=None, query=None):
         FakeHeartbeatApi.calls.append((method, path, body, query))
         if method == "GET" and path.endswith("/runs"):
+            # Date the runs relative to now so they stay inside the lane's max_hours on any day.
+            now = dt.datetime.now(dt.timezone.utc)  # clock-ok: cmd_heartbeat reads the real clock
+            failed_at = (now - dt.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            passed_at = (now - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
             if self.empty:
                 return {"workflow_runs": []}
             if (query or {}).get("event") == "schedule":
-                return {"workflow_runs": [{"created_at": "2026-12-19T10:00:00Z", "conclusion": "failure",
+                return {"workflow_runs": [{"created_at": failed_at, "conclusion": "failure",
                                            "head_sha": "a" * 40, "html_url": "https://example.test/runs/7"}]}
-            return {"workflow_runs": [{"created_at": "2026-12-19T23:00:00Z", "conclusion": "success",
+            return {"workflow_runs": [{"created_at": passed_at, "conclusion": "success",
                                        "head_sha": "b" * 40, "html_url": "https://example.test/runs/9"}]}
         return None
 
