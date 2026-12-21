@@ -37,6 +37,7 @@ def block(pattern: str) -> str:
 
 
 HEAD = block(r"^gate_host_builds_skipped=0\n.*?^fi$")
+COVERED = block(r"^covered_by_required_ci\(\) \{.*?^\}$")
 SRC_LANES = block(r'^if \[ "\$gate_host_python_lanes" -eq 1 \] && \[ -f "\$ROOT/tools/ci/source_selftests.py".*?^fi$')
 SYNC_JOB = block(r'^if \[ -f "\$ROOT/tools/ci/sync_job_parity.json" \].*?^fi$')
 
@@ -95,6 +96,8 @@ class GateHostPythonLanes(unittest.TestCase):
             source "$ROOT/tools/scripts/gate_host_policy.sh"
             fail=0; failed_gates=(); gate_fail() {{ fail=1; failed_gates+=("$1"); }}
             not_checked_log="$(mktemp)"
+            ci_covered_suites=""
+            {COVERED}
             {HEAD}
             {SRC_LANES}
             {SYNC_JOB}

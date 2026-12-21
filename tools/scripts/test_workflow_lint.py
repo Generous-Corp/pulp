@@ -41,6 +41,7 @@ from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
 import x11_diagnosis
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
+from test_gates_ci_coverage import CICoverageParityTests, GatesModeTests  # noqa: F401
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
