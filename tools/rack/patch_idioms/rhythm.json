@@ -216,7 +216,6 @@
         "snare drum"
       ],
       "implies": [
-        "noise burst",
         "backbeat",
         "snare sound"
       ],
@@ -509,7 +508,6 @@
     {
       "slug": "trigger-burst",
       "names": [
-        "burst",
         "trigger burst",
         "roll"
       ],
