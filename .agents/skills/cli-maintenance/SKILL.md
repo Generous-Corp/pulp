@@ -21,8 +21,7 @@ exit code. Verify strict import against a Vellum CLI that provides
 
 Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
-settings. `pulp run --headless` also defaults to the null device and honors an
-explicit `PULP_AUDIO_DEVICE` choice.
+settings.
 
 ## Plugin benchmark delegation
 
