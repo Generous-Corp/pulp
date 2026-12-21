@@ -250,3 +250,21 @@ Pulp now handles AAX as a first-class optional format:
 - `pulp validate` uses the validator when present and explains what to install when it is not
 
 That keeps the day-to-day developer UX clear without bundling any Avid code.
+
+## Signing, copy protection, and packaging
+
+AAX signing and product copy protection are separate concerns.
+
+- An unsigned AAX can be used with an Avid developer build of Pro Tools.
+- A normal public Pro Tools installation requires the AAX bundle to carry PACE's AAX code signature.
+- A product does not need to add iLok authorization or copy-protection behavior just because it ships an AAX plug-in.
+- A product that does use copy protection has an additional licensing and activation workflow. Pulp does not require that workflow for AAX builds.
+
+Pulp builds and validates the AAX bundle locally. The release package accepts an already PACE-wrapped and signed AAX bundle through the `aax` plugin input. It must not run ordinary outer `codesign --force` after PACE wrapping, because that can invalidate the PACE seal.
+
+A typical free AAX release therefore has two paths:
+
+1. Build with the Avid SDK and run DigiShell/AAX Validator.
+2. Have the developer-supplied AAX code-signing toolchain wrap/sign the final bundle, then pass that bundle to the installer recipe for Apple signing, notarization, and packaging.
+
+If `wraptool` reports a missing PACE entitlement, that is a signing-tool access issue. It does not mean the product needs iLok copy protection. Request AAX code-signing-tool access from Avid Developer Support and describe the exact `wraptool` error. Do not request a commercial PACE product or add an iLok authorization flow unless the product independently requires copy protection.
