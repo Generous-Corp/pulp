@@ -2420,6 +2420,18 @@ ones and continues:
 - a Vellum-enabled build dir is never chosen as the gate build dir and is never
   moved.
 
+For a pull request to main, `tools/scripts/gates.sh --local-only origin/main`
+leaves the suites in `tools/ci/ci_covered_suites.json` to required CI and names
+the required job for each skip. It runs workflow-lint locally when CI's path
+scope does not cover the diff. The pre-push hook still runs on push.
+
+`tools/scripts/gates.sh --require-compiles origin/main` returns 75 before
+preflight when host policy refuses compiles and the committed diff touches a
+compiled source, header or CMake input. An attestation in
+`LANE_FINISHER_COMPILES_ATTESTED` applies to the full current HEAD only. Pass
+both flags to the finisher to defer a compile-refusing round and avoid
+repeating the covered suites on the next host.
+
 Knobs, each of which prints NOT CHECKED when it skips something:
 `PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
 lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
