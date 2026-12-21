@@ -9,6 +9,18 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13022"></a>
+## [1.302.2] - 2026-12-21
+
+- release/version bump ([#13972](https://github.com/Generous-Corp/pulp/pull/13972))
+- lane/pulp gates local only ([#13970](https://github.com/Generous-Corp/pulp/pull/13970))
+- lane/pulp closure android ndk ([#13969](https://github.com/Generous-Corp/pulp/pull/13969))
+- lead/offgate heartbeat fresh runs ([#13971](https://github.com/Generous-Corp/pulp/pull/13971))
+- fix/rack portamento inventory ([#13958](https://github.com/Generous-Corp/pulp/pull/13958))
+- lane/pulp rack canary net timeout ([#13968](https://github.com/Generous-Corp/pulp/pull/13968))
+- fix/rack self playing intent ([#13960](https://github.com/Generous-Corp/pulp/pull/13960))
+- lane/pulp gh release bump ([#13930](https://github.com/Generous-Corp/pulp/pull/13930))
+
 <a id="v13021"></a>
 ## [1.302.1] - 2026-12-21
 
@@ -14996,6 +15008,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.302.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.2
 [1.302.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.1
 [1.302.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.0
 [1.301.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.301.2
