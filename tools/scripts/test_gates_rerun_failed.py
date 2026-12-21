@@ -63,6 +63,7 @@ write_gate_summary failed
             "b": "2/5 Test #2: b ................................***Exception: SegFault  0.00 sec",
             "abort": "3/5 Test #3: abort ............................Subprocess aborted***Exception:   0.00 sec",
             "missing": "4/5 Test #4: missing ..........................***Not Run   0.00 sec",
+            "plain": "5/5 Test #5: plain ***Not Run   0.00 sec",
         }
         for name, line in cases.items():
             with self.subTest(name=name):

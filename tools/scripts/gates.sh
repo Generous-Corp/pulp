@@ -306,8 +306,8 @@ not_checked_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-not-checked.XXXXXX")"
 ctest_failure_log="$(mktemp "${TMPDIR:-/tmp}/pulp-gates-ctest-failures.XXXXXX")"
 record_ctest_failures() {
     local suite="$1" log="$2" line name status
-    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test #[0-9]+: (.+) (\.+[^*]*\*\*\*.*)$'
-    local timeout_pattern='^\.+\*\*\*Timeout[[:space:]]+[0-9]+(\.[0-9]+)?[[:space:]]+sec[[:space:]]*$'
+    local failure_pattern='^[[:space:]]*[0-9]+/[0-9]+[[:space:]]+Test #[0-9]+: (.+)[[:space:]]+(\.+[^*]*\*\*\*.*|\*\*\*.*)$'
+    local timeout_pattern='^\.*\*\*\*Timeout[[:space:]]+[0-9]+(\.[0-9]+)?[[:space:]]+sec[[:space:]]*$'
     while IFS= read -r line || [ -n "$line" ]; do
         [[ "$line" =~ $failure_pattern ]] || continue
         name="${BASH_REMATCH[1]}"
