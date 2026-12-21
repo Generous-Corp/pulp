@@ -214,16 +214,34 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         by_path = {}
         for row in rows:
             by_path.setdefault(row["path"], row)
-        self.assertEqual(by_path["inspect/CMakeLists.txt"]["disposition"], "blocks_deletion")
+        self.assertEqual(by_path["inspect/CMakeLists.txt"]["disposition"], "becomes_forwarder")
         self.assertEqual(by_path["integrations/legacy-platform-hosts/win/editor.cpp"]["platforms"],
                          ["windows-x64", "windows-arm64"])
         self.assertEqual(by_path["integrations/legacy-platform-hosts/win/editor.cpp"]["disposition"],
                          "blocks_deletion")
         self.assertEqual(by_path["integrations/legacy-platform-hosts/web/src/ui.cpp"]["disposition"],
                          "deleted_with_it")
-        # Retained code in the same subsystem still depends on the candidate (f1).
+        # The bridge is consumed by inspect's relocated runtime copy (f1).
         self.assertEqual(by_path["core/view/src/script_inspector_bridge.cpp"]["disposition"],
-                         "blocks_deletion")
+                         "moves_to_vellum")
+
+    def test_mac_plugin_host_view_and_canvas_edges_are_forwarders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {
+                "core/view/include/pulp/view/panel.hpp": "#pragma once\n",
+                "core/canvas/include/pulp/canvas/cg_canvas.hpp": "#pragma once\n",
+                "core/view/platform/mac/plugin_view_host_mac.mm": (
+                    "#include <pulp/view/panel.hpp>\n"
+                    "#include <pulp/canvas/cg_canvas.hpp>\n"
+                ),
+            })
+            document = inventory(root)
+        view_rows = document["subsystems"]["core/view"]
+        canvas_rows = document["subsystems"]["core/canvas"]
+        self.assertTrue(view_rows)
+        self.assertTrue(canvas_rows)
+        self.assertTrue(all(row["disposition"] == "becomes_forwarder"
+                            for row in view_rows + canvas_rows))
 
     def test_retained_renderer_include_of_2d_candidate_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:

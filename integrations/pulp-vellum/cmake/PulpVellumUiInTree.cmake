@@ -130,7 +130,6 @@ set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
     "pulp/inspect/inspector_window.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view and render headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
     "pulp/inspect/motion_inspector.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
     "pulp/inspect/motion_scrubber.hpp|row 11 (b)|pulp-inspect's header, which includes Pulp's view headers only when PULP_INSPECT_VELLUM_SPELLING is unset, and Pulp::inspect sets it in this mode"
-    "pulp/view/editor_bridge.hpp|row 11 (b)|libpulp-editor-bridge.a's header, which includes editor_bridge_attach.hpp only under PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS, which only Pulp's own pulp::view-tooling sets"
 )
 
 # Removes PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS from an install of this tree.
