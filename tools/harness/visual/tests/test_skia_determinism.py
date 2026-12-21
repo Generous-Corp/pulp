@@ -18,11 +18,13 @@ if str(REPO_ROOT) not in sys.path:
 from tools.harness.visual import pins  # noqa: E402
 
 
-# Temporary mixed-version contract for pulp#13940 while vellum#1378 moves
-# gpu-runtime to m161. Only the Vellum mirror is m161; shipped macOS archives
-# remain m158 until the follow-up can move both contracts together.
+# Mixed-version contract while Vellum's gpu-runtime moves to m161. Only the
+# Vellum mirror is m161. Shipped macOS archives remain m158 until both
+# contracts can move together.
 RENDERER_VERSION_TRANSITION = {
-    "name": "pulp#13940-vellum#1378",
+    "name": "pulp-vellum-m161-renderer-pin",
+    "pulp_issue": "13940",
+    "vellum_issue": "1378",
     "scope": "vellum_mirror_renderer",
     "shipped_milestone": "chrome/m158-attested.2",
     "mirror_milestone": "chrome/m161-attested.3",
@@ -55,7 +57,9 @@ MIRROR_RENDERER = {
 
 
 def _manifest_entry(name: str) -> dict:
-    manifest = json.loads((REPO_ROOT / "tools/deps/manifest.json").read_text())
+    manifest = json.loads(
+        (REPO_ROOT / "tools/deps/manifest.json").read_text(encoding="utf-8")
+    )
     for dep in manifest["dependencies"]:
         if dep["name"] == name:
             return dep
