@@ -443,6 +443,11 @@ sweep, a decaying tone and silence, and asserts each measures as itself.
 **fails when an expectation set describes nothing in particular** — which is how
 a suite that measures nothing goes green. It caught one on its first run.
 
+A repeated motif can change brightness from note to note while sounding the
+same at distant checkpoints. Keep those event-scale requests in the brief.
+Use long-horizon evolution checks for material change over time or across
+repetitions, including when a repeating phrase is also requested.
+
 A request for no melody can still call for rhythmic percussion or tremolo.
 Keep the melody exclusion in the generated brief and apply sequencing
 rejection only when that structure is separately excluded. Raw note counts
@@ -782,6 +787,10 @@ to the model, and require at least one final module for each explicit tag.
 Ordinary words such as `quantizer` and `sampler` remain useful cues, not
 surprise preflight refusals. Keep these checks after parsing and linting so a
 model cannot claim compliance in prose while returning the wrong patch.
+
+“Self-playing” describes how a patch starts and runs. Krell inference needs
+a specific cue such as random note lengths. A bell playing a fixed motif
+from an internal clock does not need envelope end-of-cycle feedback.
 
 ## Generated artefacts and the panel shaper
 
