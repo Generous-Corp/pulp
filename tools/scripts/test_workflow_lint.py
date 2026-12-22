@@ -1271,6 +1271,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
             cmake.chmod(0o755)
             for platform, candidate, architectures in [
+                ("darwin-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
                 ("ios-device-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
                 ("ios-simulator-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
                 ("linux-x64", False, []),
@@ -1293,7 +1294,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual([arg for arg in args if arg.startswith("-DCMAKE_OSX_ARCHITECTURES")],
                                      architectures)
                     self.assertEqual(args[args.index("-G") + 1], "Ninja")
-                    self.assertEqual("-DPULP_SKIA_AUTOFETCH=OFF" in args, candidate)
+                    self.assertEqual("-DPULP_SKIA_AUTOFETCH=OFF" in args,
+                                     candidate or platform == "darwin-arm64")
                     self.assertEqual("-DPULP_USE_GPU_RUNTIME=OFF" in args, platform == "darwin-arm64")
 
     def test_closure_passes_the_android_ndk_target_to_cmake(self) -> None:
@@ -1412,6 +1414,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             self.assertFalse(legacy.get("default"))
 
         platforms = {
+            "darwin-arm64": ("darwin-arm64", "mac-arm64"),
             "linux-x64": ("linux-x64", "linux-x64"),
             "linux-arm64": ("linux-arm64", "linux-arm64"),
             "windows-x64": ("windows-x64", "win-x64"),
@@ -1433,7 +1436,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             )
 
         for platform, (selector, key) in platforms.items():
-            pin_key, asset = manifest_asset(selector, REPO_ROOT)
+            pin_key, asset = manifest_asset(
+                selector, REPO_ROOT, closure_m161=platform == "darwin-arm64")
             self.assertEqual(pin_key, key)
             filename = asset["url"].rsplit("/", 1)[-1]
             for selector_input, legacy in [("", ""), (selector, ""), (selector, filename)]:
