@@ -17,6 +17,12 @@ interaction plan and strict unresolved-binding flag as well as Vellum's
 exit code. Verify strict import against a Vellum CLI that provides
 `--fail-on-unbound-interactions`; older bundles lack that flag.
 
+## Silent validation
+
+Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
+validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
+settings.
+
 ## Plugin benchmark delegation
 
 `pulp bench` is C++-owned. Both front ends dispatch it before update or broker
@@ -4849,3 +4855,8 @@ The repository publishes non-SDK prereleases (`artifact/<name>/<sha>`) alongside
 ## A forced importer reinstall moves the old install aside first
 
 `install_importer` renames the existing `tools/<id>/<version>` directory to `<version>.previous` before extracting, and restores it on every failure after that point (refused archive, missing skill source, skill or record write error); only a fully successful install deletes the `.previous` copy. A new failure path added after the extraction step must call `restore_previous()` before returning, or a failed `--force` leaves an empty install directory. The skill file is not rolled back if the record write is the step that fails.
+
+
+## AAX scaffold substitution
+
+When pulp create emits an AAX entry point, keep the AAX_ENTRY substitution in both the template verifier's known-variable set and cmd_create.cpp's substitution map. The Vellum choice is resolved per platform and should not leave an unresolved template token in generated projects.
