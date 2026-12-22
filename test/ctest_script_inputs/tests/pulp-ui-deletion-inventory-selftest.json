@@ -4,11 +4,13 @@
   "entry": "tools/scripts/test_pulp_ui_deletion_inventory.py",
   "inputs": [
    ".github/vellum-export-receipt",
+   ".github/vellum-export-receipt/pin.json",
    ".github/workflows",
    "core/authoring_capsule",
    "core/authoring_capsule/CMakeLists.txt",
    "core/canvas",
    "core/canvas/CMakeLists.txt",
+   "core/canvas/include/pulp/canvas/canvas.hpp",
    "core/editor_bridge",
    "core/editor_bridge/CMakeLists.txt",
    "core/editor_bridge/include/pulp/view/editor_bridge.hpp",
