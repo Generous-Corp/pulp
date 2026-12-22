@@ -8177,8 +8177,15 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         print(f"  retained model response: {retained_response}", flush=True)
         if code != 0:
             raise SystemExit(model_failure(said, errors))
-        pj = re.search(r"```(?:json patch|json)\s*\n(.*?)```", said, re.S)
-        wj = re.search(r"```json why\s*\n(.*?)```", said, re.S)
+        # Some providers place the block label on its own line inside a JSON
+        # fence. Accept that spelling without changing the JSON payload.
+        pj = re.search(
+            r"```json(?![ \t]*\r?\nwhy[ \t]*\r?\n)"
+            r"(?:(?:[ \t]+|[ \t]*\r?\n)patch)?[ \t]*\r?\n(.*?)```",
+            said, re.S)
+        wj = re.search(
+            r"```json(?:[ \t]+|[ \t]*\r?\n)why[ \t]*\r?\n(.*?)```",
+            said, re.S)
         if not pj:
             ctx = "Your reply did not contain a ```json patch block."
             continue
@@ -8186,6 +8193,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             patch = json.loads(pj.group(1))
         except json.JSONDecodeError as e:
             ctx = f"The patch block was not valid JSON: {e}"
+            continue
+        if not isinstance(patch, dict):
+            ctx = "The patch block must contain a JSON object."
             continue
         named_errors = named_module_errors(
             patch, named_intent["required"],
@@ -8224,7 +8234,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         why = {}
         if wj:
             try:
-                why = json.loads(wj.group(1))
+                notes = json.loads(wj.group(1))
+                if isinstance(notes, dict):
+                    why = notes
             except json.JSONDecodeError:
                 pass                       # prose is optional; the patch is not
         if claimed.slug == "acid-voice" and module_idiom_contract is None:
@@ -8609,7 +8621,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # classifies as an ending. What changes is that the failure arrives holding
     # something.
     if best is None:
-        raise SystemExit(f"{GAVE_UP} {calls} attempts")
+        reason = f"\n  {ctx.splitlines()[0]}" if ctx else ""
+        raise SystemExit(f"{GAVE_UP} {calls} attempts{reason}")
     best.tried = calls
     return best.patch, best.why, best
 
