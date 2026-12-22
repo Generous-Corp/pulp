@@ -788,6 +788,13 @@
       "timeout": 120.0
     },
     {
+      "name": "gates-rerun-failed-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_gates_rerun_failed.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "gates-sh-fail-flag-selftest",
       "argv": [
         "{repo}/tools/scripts/test_gates_lint_blocks.py"
