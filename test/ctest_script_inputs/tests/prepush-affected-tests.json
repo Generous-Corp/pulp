@@ -13,6 +13,7 @@
    "inspect/src",
    "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/cmake/pr_fast_tests.cmake",
+   "test/cmake/quality_tests.cmake",
    "test/ctest_script_inputs",
    "test/fixtures",
    "test/fixtures/perfetto-gpu",
