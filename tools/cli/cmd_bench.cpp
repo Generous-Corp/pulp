@@ -42,8 +42,7 @@ void usage() {
            "  env [--json]                              Environment and quiet gate\n\n"
            "Exit: 0 report produced, 1 void, 2 bad input/worker missing, 3 instrument "
            "unavailable.\n"
-           "Platform worker suites are unavailable in this build. No plugin verdict is "
-           "fabricated.\n";
+           "For env: 0 quiet, 1 gate failed, 3 required probes unavailable.\n";
 }
 std::optional<std::string> read(const fs::path& p) {
     std::error_code ec;
@@ -203,16 +202,23 @@ int cmd_bench(const std::vector<std::string>& args) {
             for (const auto& reason : bench::gate_failures({}, gate))
                 failures.addArrayElement(reason);
             v.setMember("gate_failures", failures);
-            v.setMember("gate_passed", failures.size() == 0);
+            const bool gate_passed = failures.size() == 0;
+            const bool probes_available = gate.load && gate.idle_seconds && gate.free_bytes &&
+                                          gate.ac && gate.low_power && gate.thermal_nominal;
+            v.setMember("gate_passed", gate_passed);
             v.setMember("cli_version", std::string(PULP_SDK_VERSION));
             auto hash = hash_path(current_executable_path());
             v.setMember("worker_binary_hash", hash ? Value(*hash) : Value{});
-            if (options->json)
-                std::cout << choc::json::toString(v, true) << '\n';
-            else
-                std::cout << "Environment probes unavailable; quiet gate failed closed.\n"
-                          << choc::json::toString(v, true) << '\n';
-            return 3;
+            if (!options->json) {
+                if (!probes_available)
+                    std::cout << "Required environment probes unavailable.\n";
+                else if (gate_passed)
+                    std::cout << "Quiet gate passed.\n";
+                else
+                    std::cout << "Quiet gate failed.\n";
+            }
+            std::cout << choc::json::toString(v, true) << '\n';
+            return !probes_available ? 3 : (gate_passed ? 0 : 1);
         }
         const fs::path dir = fs::absolute(options->output);
         std::error_code ec;
