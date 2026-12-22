@@ -54,8 +54,10 @@ to_guest(){ # copy host file $1 to guest home-relative path $2
 }
 sha256_of(){ shasum -a 256 "$1" | awk '{print $1}'; }
 
-# The [mise] table, read with the same python3 tart-provision.sh uses.
-MISE_VARS="$(python3 - "$MANIFEST" <<'PY'
+if ! CI_PYTHON="$(python3 "$ROOT/tools/ci/find_python311.py" 2>/dev/null)"; then
+  die "Python 3.11 or newer with tomllib is required to read $MANIFEST"
+fi
+MISE_VARS="$("$CI_PYTHON" - "$MANIFEST" <<'PY'
 import shlex, sys, tomllib
 m = tomllib.load(open(sys.argv[1], "rb")).get("mise")
 if not isinstance(m, dict):

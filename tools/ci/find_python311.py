@@ -18,7 +18,7 @@ def compatible_executable(candidate: str) -> str | None:
             [
                 candidate,
                 "-c",
-                "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)",
+                "import sys; import tomllib; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)",
             ],
             capture_output=True,
             text=True,
@@ -61,7 +61,7 @@ def main() -> int:
         if resolved:
             print(resolved)
             return 0
-        print("PULP_CI_PYTHON must be Python 3.11 or newer", file=sys.stderr)
+        print("PULP_CI_PYTHON must be Python 3.11 or newer with tomllib", file=sys.stderr)
         return 1
 
     candidates = [
@@ -77,7 +77,7 @@ def main() -> int:
         if resolved:
             print(resolved)
             return 0
-    print("Pulp CI requires Python 3.11 or newer (or an installed uv 3.12 runtime)", file=sys.stderr)
+    print("Pulp CI requires Python 3.11 or newer with tomllib (or an installed uv 3.12 runtime)", file=sys.stderr)
     return 1
 
 
