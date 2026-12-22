@@ -7,6 +7,8 @@ if(TARGET pulp-design-ab)
         add_test(NAME pulp.design-ab-forward
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/design_ab_forward_test.sh"
                     $<TARGET_FILE:pulp-design-ab>)
+        # The script runs the built tool, so a tree without it leaves this test to CI.
+        set_property(TEST pulp.design-ab-forward PROPERTY PULP_SELECT_WITH_TARGETS pulp-design-ab)
     endif()
 endif()
 
