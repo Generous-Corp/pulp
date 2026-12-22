@@ -9,6 +9,18 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13040"></a>
+## [1.304.0] - 2026-12-22
+
+- release/version bump ([#13989](https://github.com/Generous-Corp/pulp/pull/13989))
+- fix/aax scaffold editor layouts ([#13987](https://github.com/Generous-Corp/pulp/pull/13987))
+- fix/rack response fences ([#13984](https://github.com/Generous-Corp/pulp/pull/13984))
+- fix/silent sdk validation ([#13985](https://github.com/Generous-Corp/pulp/pull/13985))
+- lane/pulp combined installer selftest cap ([#13983](https://github.com/Generous-Corp/pulp/pull/13983))
+- lane/pulp closure m161 attested3 ([#13982](https://github.com/Generous-Corp/pulp/pull/13982))
+- fix/rack stereo instance identity ([#13981](https://github.com/Generous-Corp/pulp/pull/13981))
+- fix/rack paid maker notice ([#13980](https://github.com/Generous-Corp/pulp/pull/13980))
+
 <a id="v13030"></a>
 ## [1.303.0] - 2026-12-21
 
@@ -15020,6 +15032,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.304.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.304.0
 [1.303.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.303.0
 [1.302.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.2
 [1.302.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.1
