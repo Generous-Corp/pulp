@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Iterable
 
@@ -103,9 +104,12 @@ def verdict(args: argparse.Namespace) -> dict:
     reasons: list[str] = []
     cycles: list[dict] = []
     plugin = str(Path(args.plugin).resolve())
+    output_root = Path(args.out_dir)
+    output_root.mkdir(parents=True, exist_ok=True)
+    # A fresh directory prevents earlier runs from filling a missing cycle.
+    run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=output_root))
     for index in range(1, args.cycles + 1):
-        out_path = Path(args.out_dir) / f"cycle-{index:04d}.json"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path = run_dir / f"cycle-{index:04d}.json"
         cmd = [args.probe, "--format", "clap", "--plugin", plugin, "--out", str(out_path)]
         run_cmd = cmd
         if index == args.cycles and args.leaks_command and "{probe}" in args.leaks_command:
@@ -156,11 +160,14 @@ def verdict(args: argparse.Namespace) -> dict:
         "kind": "editor-endurance",
         "pass": not reasons,
         "cycles": cycles,
+        "requested_cycles": args.cycles,
+        "receipt_dir": str(run_dir.resolve()),
         "rss_slope_mb_per_hour": slope,
         "max_rss_slope_mb_per_hour": args.max_slope_mb_per_hour,
         "new_ips": [str(p) for p in new_reports],
         "leaks_clean": bool(args.leaks_command) and leaks_clean(leak_text),
         "started_at": started,
+        "finished_at": time.time(),
         "reasons": reasons,
     }
 
@@ -179,6 +186,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--responsible-process", help=argparse.SUPPRESS)
     parser.add_argument("--verdict", required=True)
     args = parser.parse_args(argv)
+    if args.cycles < 1:
+        parser.error("--cycles must be positive")
     try:
         result = verdict(args)
     except SystemExit as exc:

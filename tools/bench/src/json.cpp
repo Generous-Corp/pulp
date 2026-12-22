@@ -294,6 +294,32 @@ std::string request_json(const Plan& p, const Request& r) {
     v.setMember("request", request_value(r));
     return dump(v);
 }
+std::optional<std::pair<Plan, Request>> parse_request(const std::string& input,
+                                                      std::string& error) {
+    using namespace json_detail;
+    try {
+        error.clear();
+        auto root = parse(input);
+        if (text(member(root, "schema")) != "pulp.bench.request.v1")
+            throw std::invalid_argument("worker request version mismatch");
+        auto plan = parse_plan(dump(member(root, "plan")), error);
+        if (!plan)
+            return {};
+        auto request = read_request(member(root, "request"));
+        if (request.config < 0 || request.config >= static_cast<int>(plan->configs.size()) ||
+            request.pair < 0 || request.pair >= plan->pairs || request.timeout_ms < 1 ||
+            request.timeout_ms > plan->worker_timeout_ms)
+            throw std::invalid_argument("worker request out of range");
+        const auto controls = required_controls(*plan);
+        if (request.control != "comparison" &&
+            std::find(controls.begin(), controls.end(), request.control) == controls.end())
+            throw std::invalid_argument("unknown worker control");
+        return std::pair{std::move(*plan), std::move(request)};
+    } catch (const std::exception& e) {
+        error = e.what();
+        return {};
+    }
+}
 std::string worker_json(const WorkerResult& w) {
     return json_detail::dump(worker_value(w));
 }

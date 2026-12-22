@@ -1295,18 +1295,20 @@ def header_owners(build_dir: Path, model: CodeModel, headers: set[str]) -> dict[
 # ── ctest inventory for projection ──
 
 
-def projection_ctest_entries(tests: Iterable[dict[str, Any]],
-                             graph: Any = None) -> list[CTestEntry]:
-    """The authoritative corpus (same name/label exclusions as the exact-head
-    plan) as lightweight entries; malformed registrations are skipped rather
-    than refused, because a build command must not fail on inventory shape."""
+def projection_ctest_entries(tests: Iterable[dict[str, Any]], graph: Any = None,
+                             *, include_excluded: bool = False) -> list[CTestEntry]:
+    """Convert registrations to lightweight entries, skipping malformed ones.
+
+    Build projection uses the authoritative corpus by default. A prerequisite
+    check can include registrations selected through other paths.
+    """
     entries: list[CTestEntry] = []
     for test in tests:
         try:
-            kept = authoritative_tests([test])
+            excluded = excluded_from_inventory(test)
         except InventoryError:
             continue
-        if not kept:
+        if excluded and not include_excluded:
             continue
         props: dict[str, Any] = {}
         for prop in test.get("properties", []) or []:
@@ -1320,10 +1322,12 @@ def projection_ctest_entries(tests: Iterable[dict[str, Any]],
     return entries
 
 
-def load_projection_ctest_entries(build_dir: Path) -> list[CTestEntry] | None:
+def load_projection_ctest_entries(build_dir: Path, *,
+                                  include_excluded: bool = False) -> list[CTestEntry] | None:
     try:
         tests = load_ctest_json(build_dir)
-        return projection_ctest_entries(tests, getattr(tests, "backtrace_graph", None))
+        return projection_ctest_entries(tests, getattr(tests, "backtrace_graph", None),
+                                        include_excluded=include_excluded)
     except (OSError, subprocess.CalledProcessError, json.JSONDecodeError, InventoryError):
         return None
 
