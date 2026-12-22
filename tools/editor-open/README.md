@@ -194,6 +194,11 @@ the input handler.
 
 Run these commands from a foreground child of a cmux shell on m5. The probe keeps
 its editor windows off-screen, and the driver records one receipt per cycle.
+Each invocation creates a fresh subdirectory under `--out-dir`; `receipt_dir`
+in the verdict identifies it. Earlier receipts cannot fill a missing cycle.
+The verdict also records `requested_cycles` and start/end timestamps.
+A passing driver run alone does not establish an exact SDK pin, paired A/B
+acceptance, or the required three-day soak.
 
 ```sh
 python3 tools/editor-open/editor_endurance.py \
