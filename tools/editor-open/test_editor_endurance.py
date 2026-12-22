@@ -16,6 +16,7 @@ import json, pathlib, sys
 out = pathlib.Path(sys.argv[sys.argv.index("--out") + 1])
 mode = {mode!r}
 if mode == "crash": sys.exit(9)
+if mode == "silent": sys.exit(0)
 if mode == "ips": pathlib.Path({str(path / "new.ips")!r}).write_text("crash", encoding="utf-8")
 p = pathlib.Path({str(path / "count")!r})
 count = int(p.read_text(encoding="utf-8"))
@@ -46,6 +47,33 @@ class EnduranceTests(unittest.TestCase):
             completed, result = self.run_driver(Path(tmp))
             self.assertEqual(completed.returncode, 0)
             self.assertTrue(result["pass"])
+            self.assertEqual(result["requested_cycles"], 3)
+            self.assertLessEqual(result["started_at"], result["finished_at"])
+            receipts = Path(result["receipt_dir"])
+            self.assertEqual(len(list(receipts.glob("cycle-*.json"))), 3)
+            again, repeated = self.run_driver(Path(tmp))
+            self.assertEqual(again.returncode, 0)
+            self.assertNotEqual(result["receipt_dir"], repeated["receipt_dir"])
+            self.assertTrue(receipts.is_dir())
+
+    def test_stale_receipts_cannot_fill_skipped_cycles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "out").mkdir()
+            for index in range(1, 4):
+                (root / "out" / f"cycle-{index:04d}.json").write_text(
+                    json.dumps({"max_rss_bytes": 100 * 1024 * 1024}), encoding="utf-8")
+            completed, result = self.run_driver(root, "silent")
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertFalse(result["pass"])
+            self.assertEqual(result["cycles"], [])
+
+    def test_nonpositive_cycle_count_is_rejected(self):
+        for count in ("0", "-1"):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                completed, result = self.run_driver(Path(tmp), extra=("--cycles", count))
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIsNone(result)
 
     def test_crash_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
