@@ -501,6 +501,11 @@ for presence and instance-count checks. Prove this offline with
 identity and an identity-only mutation control, before spending another model
 call.
 
+Rack response replay accepts `patch` and `why` labels on the opening JSON
+fence or on the next line. The retained response remains byte-identical and
+the decoded patch still goes through normal lint and runtime checks. An
+exhausted run without a candidate reports the last rejection category.
+
 Some Rack modules depend on opaque state stored in a saved patch that cannot be
 reconstructed from the public parameter and port inventory. Record these as an
 exact plugin-version `fresh_generation = unsupported` contract in
