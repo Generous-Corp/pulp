@@ -25,8 +25,8 @@
 # (workflow_call). The defaults describe linux-x64. Another platform passes its
 # own platform key, runner and toolchain command. Windows ARM64 always uses
 # the standard windows-11-arm image.
-# Android dispatches use toolchain_command: ':' with the runner-provided NDK.
-# The workflow accepts NDK 30.0.14904198 and uses the Android API floor 26.
+# Android dispatches use toolchain_command: ':' with the pinned NDK.
+# The workflow uses the Android API floor 26.
 #
 # This workflow only reads the repository. It holds no credential beyond the
 # read-only default token and publishes nothing but the artifact.
@@ -36,7 +36,7 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: 'Platform key: linux-x64, linux-arm64, windows-x64, windows-arm64, ios-device-arm64, ios-simulator-arm64, android-arm64-v8a, android-x86_64 or wasm32'
+        description: 'Platform key: darwin-arm64, linux-x64, linux-arm64, windows-x64, windows-arm64, ios-device-arm64, ios-simulator-arm64, android-arm64-v8a, android-x86_64 or wasm32'
         required: false
         type: string
         default: linux-x64
@@ -165,6 +165,7 @@ jobs:
               CANDIDATE_WORKFLOW_KEYS, manifest_asset,
           )
           from vellum_closure import EXPORT_SKIA_SELECTORS
+          from vellum_closure import ANDROID_NDK_REVISION
 
           platform = os.environ["PLATFORM"]
           candidate = os.environ.get("CANDIDATE_M161") == "true"
@@ -174,7 +175,10 @@ jobs:
           selector = CANDIDATE_SKIA_SELECTORS[platform] if candidate else EXPORT_SKIA_SELECTORS[platform]
           if os.environ["SKIA_PLATFORM"] not in {"", selector}:
               raise SystemExit(f"skia_platform must be {selector!r} for {platform}")
-          _, pin = manifest_asset(selector, candidate_m161=candidate)
+          _, pin = manifest_asset(
+              selector, candidate_m161=candidate,
+              closure_m161=platform == "darwin-arm64" and not candidate,
+          )
           if not pin:
               raise SystemExit(f"no Skia asset is pinned for {selector}")
           name = urlsplit(pin["url"]).path.rsplit("/", 1)[-1]
@@ -197,6 +201,7 @@ jobs:
               print(f"skia_platform={selector}", file=output)
               print(f"renderer_asset={name}", file=output)
               print(f"renderer_sha256={digest}", file=output)
+              print(f"ndk_revision={ANDROID_NDK_REVISION}", file=output)
           PY
 
       - name: Install the platform toolchain
@@ -230,6 +235,8 @@ jobs:
           candidate=()
           if [[ "${CANDIDATE_M161:-false}" == true ]]; then
             candidate+=(--candidate-m161)
+          elif [[ "$SKIA_PLATFORM" == darwin-arm64 ]]; then
+            candidate+=(--closure-m161)
           fi
           cache_root="$RUNNER_TEMP/skia"
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -246,21 +253,61 @@ jobs:
           fi
           echo "SKIA_DIR=$skia_dir" >> "$GITHUB_ENV"
 
+      - name: Install the pinned Android NDK
+        if: inputs.platform == 'android-arm64-v8a' || inputs.platform == 'android-x86_64'
+        shell: bash
+        env:
+          NDK_REVISION: ${{ steps.inputs.outputs.ndk_revision }}
+        run: |
+          set -euo pipefail
+          ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ -z "$ndk_root" || "$(basename "$ndk_root")" != "$NDK_REVISION" ||
+                ! -f "$ndk_root/build/cmake/android.toolchain.cmake" ]]; then
+            sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+            if [[ -z "$sdk_root" ]]; then
+              echo "Android SDK root is required to install NDK $NDK_REVISION" >&2
+              exit 1
+            fi
+            ndk_root="$sdk_root/ndk/$NDK_REVISION"
+            if [[ ! -f "$ndk_root/build/cmake/android.toolchain.cmake" ]]; then
+              if command -v sdkmanager >/dev/null 2>&1; then
+                sdkmanager_bin="$(command -v sdkmanager)"
+              elif [[ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]]; then
+                sdkmanager_bin="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+              elif [[ -x "$sdk_root/tools/bin/sdkmanager" ]]; then
+                sdkmanager_bin="$sdk_root/tools/bin/sdkmanager"
+              else
+                echo "Android sdkmanager is required to install NDK $NDK_REVISION" >&2
+                exit 1
+              fi
+              # yes ends on SIGPIPE (141) once sdkmanager exits; under pipefail that
+              # would fail the step, so only the consumer's status may count.
+              { yes || true; } | "$sdkmanager_bin" --licenses >/dev/null
+              "$sdkmanager_bin" --install "ndk;$NDK_REVISION"
+            fi
+          fi
+          if [[ ! -f "$ndk_root/build/cmake/android.toolchain.cmake" ]]; then
+            echo "Android NDK toolchain file is missing: $ndk_root/build/cmake/android.toolchain.cmake" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+
       - name: Configure
         shell: bash
         env:
           PLATFORM: ${{ steps.inputs.outputs.platform }}
           CONFIGURE_ARGS: ${{ inputs.configure_args }}
+          NDK_REVISION: ${{ steps.inputs.outputs.ndk_revision }}
         run: |
           set -euo pipefail
           args=()
           case "$PLATFORM" in
-            ios-device-arm64|ios-simulator-arm64)
+            darwin-arm64|ios-device-arm64|ios-simulator-arm64)
               args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64")
               ;;
             android-arm64-v8a|android-x86_64)
               ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
-              expected_ndk="30.0.14904198"
+              expected_ndk="$NDK_REVISION"
               if [[ -z "$ndk_root" || "$(basename "$ndk_root")" != "$expected_ndk" ]]; then
                 echo "Android closure requires NDK $expected_ndk from ANDROID_NDK_ROOT or ANDROID_NDK_LATEST_HOME" >&2
                 exit 1
@@ -274,7 +321,8 @@ jobs:
               [[ "$PLATFORM" == "android-x86_64" ]] && abi="x86_64"
               args+=("-DCMAKE_TOOLCHAIN_FILE:FILEPATH=$toolchain"
                      "-DANDROID_ABI:STRING=$abi"
-                     "-DANDROID_PLATFORM:STRING=android-26")
+                     "-DANDROID_PLATFORM:STRING=android-26"
+                     "-DPULP_ANDROID_UI=ON")
               {
                 echo "ANDROID_NDK_REVISION=$expected_ndk"
                 echo "ANDROID_API_LEVEL=26"
@@ -287,11 +335,11 @@ jobs:
           if [[ "$PLATFORM" == windows-arm64 ]]; then
             args+=(-A ARM64 "-DPULP_SKIA_AUTOFETCH=OFF")
           fi
-          if [[ "${CANDIDATE_M161:-false}" == true ]]; then
+          if [[ "${CANDIDATE_M161:-false}" == true || "$PLATFORM" == darwin-arm64 ]]; then
             args+=("-DPULP_SKIA_AUTOFETCH=OFF")
             if [[ "$PLATFORM" == darwin-arm64 ]]; then
               # The pinned Vellum GPU runtime accepts only its active renderer.
-              args+=("-DCMAKE_OSX_ARCHITECTURES:STRING=arm64" "-DPULP_USE_GPU_RUNTIME=OFF")
+              args+=("-DPULP_USE_GPU_RUNTIME=OFF")
             fi
           fi
           # CMake reads file-api query files before processing CMakeLists.txt.
@@ -330,7 +378,8 @@ jobs:
           sys.path.insert(0, str(Path("tools/scripts").resolve()))
           from vellum_closure import (
               ANDROID_PLATFORM_ABI, IOS_PLATFORM_SDK, android_platform_violations,
-              candidate_configure_violations, configure_violations, external_link_violations, gpu_skia_configure,
+              candidate_configure_violations, configure_violations, darwin_arm64_platform_violations,
+              external_link_violations, gpu_skia_configure,
               ios_build_violations, ios_platform_violations, windows_arm64_platform_violations,
           )
 
@@ -344,9 +393,12 @@ jobs:
           candidate = platform if os.environ.get("CANDIDATE_M161") == "true" else None
           violations = external_link_violations(
               manifest, skia_asset_sha256=os.environ["SKIA_ASSET_SHA256"], candidate_platform=candidate,
+              renderer_platform=platform if platform == "darwin-arm64" and not candidate else None,
           )
           if candidate:
               violations.extend(candidate_configure_violations(platform, manifest, Path("build-closure")))
+          elif platform == "darwin-arm64":
+              violations.extend(darwin_arm64_platform_violations(manifest, Path("build-closure")))
           names = {target["name"] for target in manifest["targets"]}
           if platform in IOS_PLATFORM_SDK:
               violations.extend(ios_platform_violations(platform, manifest["configure"]))

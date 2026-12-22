@@ -69,12 +69,15 @@ goldens use too, so hosts and VMs share ccache). ccache prints `4.14` for a
 `.0` release; the pin is always `x.y.z`. conda-forge has no windows-arm64
 ccache, so that lock platform is `unlocked`, as for clang-format.
 
-Read the versions a build actually used from its CMakeCache and configure log
-(`CMAKE_COMMAND`, `CMAKE_MAKE_PROGRAM`, `Found Python3`), not from the profile.
-On macOS, CMake's FindPython prefers a Python.framework install over PATH; the
-configure of a Pulp checkout sets `Python3_FIND_FRAMEWORK=LAST` when
-`MISE_ENV=toolchain` is set so the pinned interpreter wins. A build directory
-configured before opting in keeps its cached interpreter: configure a fresh one.
+Read the tool versions from the build's CMake cache and configure log
+(`CMAKE_COMMAND`, `CMAKE_MAKE_PROGRAM`, `Found Python3`). On macOS, a top-level
+Pulp configure defaults `Python3_FIND_FRAMEWORK` and `Python_FIND_FRAMEWORK`
+to `LAST` both inside and outside `MISE_ENV=toolchain`, so CMake searches PATH
+before the Command Line Tools Python framework. An explicit
+`Python3_EXECUTABLE` or `Python3_FIND_FRAMEWORK` takes precedence. If configure
+warns that the selected Python is older than 3.11, set `Python3_EXECUTABLE` to
+the absolute path of a supported interpreter or configure a fresh build
+directory with a supported Python on PATH.
 
 ## Bringing a host up to the pins
 

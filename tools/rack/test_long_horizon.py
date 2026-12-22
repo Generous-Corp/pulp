@@ -117,6 +117,27 @@ def check_long_horizon_contract() -> tuple[int, int]:
     else:
         print("  ok     direct evolving language gets a bounded 60-second proof")
 
+    bell = ("Make a self-playing two-operator FM bell voice with a clear attack "
+            "and a short decaying tail, striking about every two seconds. "
+            "Give it a repeating three-note motif with small changes in "
+            "overtone brightness. Use only installed modules.")
+    local_variation = P.compile_runtime_quality_contract(bell)
+    per_note = P.compile_runtime_quality_contract(
+        "The timbre evolves within each note.")
+    long_variation = P.compile_runtime_quality_contract(
+        bell + " Over the next five minutes the brightness gradually shifts.")
+    same_clause = P.compile_runtime_quality_contract(
+        "A repeating note pattern whose brightness gradually shifts over minutes")
+    if (local_variation.evolving or P.runtime_quality_seconds(local_variation)
+            or per_note.evolving
+            or not long_variation.spectral_evolution
+            or not same_clause.spectral_evolution):
+        bad += 1
+        print("  WRONG  per-note or repeating-motif variation confused with "
+              "long-term spectral evolution")
+    else:
+        print("  ok     repeating phrasing and long-term evolution stay independent")
+
     never_repeat = P.compile_runtime_quality_contract(
         "An ambient generative drone that never repeats")
     if not never_repeat.sustained or not never_repeat.nonrepeating or \
@@ -503,6 +524,44 @@ def check_long_horizon_contract() -> tuple[int, int]:
         print("  WRONG  dual mono satisfied decorrelated/wide stereo")
     else:
         print("  ok     decorrelated stereo rejects byte-identical lanes")
+
+    ran += 1
+    nonmelodic = [
+        P.compile_runtime_quality_contract(text) for text in (
+            "Make an unpitched percussion groove with no recognizable melody.",
+            "Make continuous noise with fast tremolo and no melody.",
+            "Use no melody and keep the rhythm steady.",
+        )
+    ]
+    unsequenced = P.compile_runtime_quality_contract("Make a texture without obvious sequencing.")
+    combined = P.compile_runtime_quality_contract("Use no melody or obvious sequencing.")
+    if (any(not item.no_melody or item.no_obvious_sequence for item in nonmelodic)
+            or not unsequenced.no_obvious_sequence or unsequenced.no_melody
+            or not combined.no_melody or not combined.no_obvious_sequence
+            or "Preserve any rhythm" not in P.runtime_quality_contract_prompt(nonmelodic[0])
+            or "Measured runtime" in P.runtime_quality_contract_prompt(nonmelodic[0])):
+        bad += 1
+        print("  WRONG  no-melody direction was treated as a rhythm rejection or omitted")
+    else:
+        print("  ok     no-melody direction preserves rhythm and explicit sequence checks")
+
+    ran += 1
+    ordinary_stereo = P.compile_runtime_quality_contract("Make a stereo texture")
+    wide_image = P.compile_runtime_quality_contract("Give the texture a wide image")
+    localized = json.loads(dual_mono_report.split(P.LONG_HORIZON_MARKER, 1)[1])
+    for checkpoint in localized["checkpoints"]:
+        checkpoint["report"]["cables"][1]["mean_abs_v"] *= 0.8
+    localized_report = P.LONG_HORIZON_MARKER + json.dumps(localized)
+    if (not wide_image.stereo or not wide_image.decorrelated_stereo
+            or P.long_horizon_evolution_errors(localized_report, ordinary_stereo)
+            or not any("correlation" in error for error in
+                       P.long_horizon_evolution_errors(localized_report, wide_image))
+            or not any("measurable left/right difference" in error for error in
+                       P.long_horizon_evolution_errors(dual_mono_report, ordinary_stereo))):
+        bad += 1
+        print("  WRONG  ordinary stereo and explicit width did not distinguish the lane fixtures")
+    else:
+        print("  ok     localized stereo passes, identical lanes fail, and wide image checks correlation")
 
     brief = P.runtime_quality_contract_prompt(contract)
     if not all(term in brief for term in

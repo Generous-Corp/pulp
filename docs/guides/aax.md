@@ -2,6 +2,23 @@
 
 AAX is an optional plugin format for Pro Tools. Pulp supports AAX Native targets on macOS and Windows when you provide the Avid AAX SDK locally. The SDK is not bundled — your local AAX toolchain stays outside the repo.
 
+## First build
+
+1. Run `pulp doctor` from the plugin workspace. If it finds the SDK and validator,
+   reuse those installations. Otherwise follow [What To Download](#what-to-download)
+   and set the two paths below. Existing out-of-tree SDK copies can be reused
+   across projects on the machine.
+2. For a new project, run `pulp create` with the SDK installed so it scaffolds the
+   AAX target. For an existing plugin, add the AAX entry, format and identifiers
+   listed in [Build Workflow](#build-workflow). AAX works with the installed Pulp
+   SDK or a source checkout. Only the Avid SDK needs to come from the developer.
+3. Build the AAX target and run `pulp validate`. Use the host parameter strip for a
+   first audio test. A product that needs custom file pickers or graphics should
+   verify its editor separately in Pro Tools.
+4. For a distributable macOS bundle, use PACE signing and verify the final bundle
+   with PACE and Apple tooling. Then test the same binary in Pro Tools. Signing
+   setup is separate from building and validating with DigiShell.
+
 ## Platform Scope
 
 - Supported: macOS and Windows
@@ -18,6 +35,14 @@ Sign in at <https://developer.avid.com/aax/> and download:
 
 - `AAX SDK`
 - `DigiShell and AAX Validator` for your platform
+
+For Pro Tools testing and release signing, use the same Avid developer page to
+find Pro Tools Developer, the developer iLok authorization request, and the AAX
+PACE signing tools application. Use [PACE’s iLok License Manager](https://www.ilok.com/#!license-manager)
+to manage the iLok license. Agents can check paths, configure projects and run
+validation. Complete any Avid/PACE sign-in, agreement, or iLok activation in the
+developer’s own account before continuing. Keep the SDK, signing configuration,
+and credentials outside source control.
 
 Optional:
 
@@ -77,11 +102,11 @@ $env:PULP_AAX_VALIDATOR_DIR="$env:USERPROFILE\SDKs\avid\aax-validator\current"
 The Avid downloads unzip to a *versioned* directory, so it is easy to end up one
 level too deep. `current/` must **be** the root, not contain a wrapper folder.
 
-Concretely, with the latest releases (`AAX SDK 2.9.0` and
-`DigiShell and AAX Validator 24.6 Arm (Mac)`) the archives expand to:
+Concretely, with `AAX SDK 2.10.0` and
+`DigiShell and AAX Validator 24.6 Arm (Mac)`, the archives expand to:
 
 ```text
-aax-sdk-2-9-0/                                   ← SDK root (has Interfaces/, Libs/)
+aax-sdk-2-10-0/                                  ← SDK root (has Interfaces/, Libs/)
 aax-validator-dsh-2024-6-0-…-mac-arm64/          ← validator root (has CommandLineTools/, Frameworks/)
 ```
 
@@ -92,12 +117,12 @@ versioned dir plus a `current` symlink:
 mkdir -p ~/SDKs/avid/aax-sdk ~/SDKs/avid/aax-validator
 
 # Option A — move the unpacked root into place as `current`
-mv ~/Downloads/aax-sdk-2-9-0                       ~/SDKs/avid/aax-sdk/current
+mv ~/Downloads/aax-sdk-2-10-0                      ~/SDKs/avid/aax-sdk/current
 mv ~/Downloads/aax-validator-dsh-2024-6-0-*-arm64  ~/SDKs/avid/aax-validator/current
 
 # Option B — keep the version and symlink (lets you swap versions later)
-mv ~/Downloads/aax-sdk-2-9-0 ~/SDKs/avid/aax-sdk/2.9.0
-ln -s 2.9.0 ~/SDKs/avid/aax-sdk/current
+mv ~/Downloads/aax-sdk-2-10-0 ~/SDKs/avid/aax-sdk/2.10.0
+ln -s 2.10.0 ~/SDKs/avid/aax-sdk/current
 ```
 
 Verify the layout — both of these must exist (not one folder deeper):
@@ -125,6 +150,8 @@ cmake -S . -B build \
   -DPULP_AAX_SDK_DIR=$HOME/SDKs/avid/aax-sdk/current
 cmake --build build --target MyPlugin_AAX
 ```
+
+In a Pulp source checkout, run the build through `tools/ci/governed-build.sh`.
 
 Projects that want AAX must include `AAX` in `FORMATS` and provide:
 
@@ -155,17 +182,17 @@ PULP_AAX_PLUGIN(my_namespace::create_my_processor)
 PULP_AAX_PLUGIN_WITH_GUI(my_namespace::create_my_processor)
 ```
 
-`PULP_AAX_PLUGIN` is the default, and scaffolds from `pulp create` use it. The
-parameter strip is plain, but it works and it is the only AAX UI any Pulp plugin
-has shipped with, so rebuilding never trades it away on its own.
+On macOS, `pulp create` registers the custom AAX editor for projects
+generated with Vellum. Projects that use the host's parameter strip use
+`PULP_AAX_PLUGIN`. Existing projects choose their editor in `aax_entry.cpp`.
+Open the signed build in Pro Tools before shipping and check that the custom
+editor opens, responds to controls, and reopens after session recall.
 
-`PULP_AAX_PLUGIN_WITH_GUI` is a deliberate opt-in. The custom editor has not
-been validated in Pro Tools itself — no Avid SDK runs in Pulp's CI, and no Pulp
-plugin has been loaded into Pro Tools with the editor registered — so choosing
-it means choosing an unproven path over a working one. It also needs a
-Skia-enabled build: without Skia the Windows host falls back to the no-op
-factory and the plugin loads with no editor at all. If you opt in, validate in
-Pro Tools yourself before shipping.
+Generated effects and gain plug-ins advertise stereo-to-stereo and
+mono-to-mono inserts in `supported_bus_layouts`. For an effect designed for
+one layout, declare only that layout. For a released plug-in, keep the
+existing layouts in their original order and append new ones. Layout order
+determines AAX component IDs used by saved sessions.
 
 A processor that supplies `Processor::editor_factory()` can use that editor
 through the custom AAX GUI on macOS. The contract editor follows the host
@@ -223,3 +250,27 @@ Pulp now handles AAX as a first-class optional format:
 - `pulp validate` uses the validator when present and explains what to install when it is not
 
 That keeps the day-to-day developer UX clear without bundling any Avid code.
+
+## Signing, copy protection, and packaging
+
+AAX signing and product copy protection are separate concerns.
+
+- An unsigned AAX can be used with an Avid developer build of Pro Tools.
+- A normal public Pro Tools installation requires the AAX bundle to carry PACE's AAX code signature.
+- A product does not need to add iLok authorization or copy-protection behavior just because it ships an AAX plug-in.
+- A product that does use copy protection has an additional licensing and activation workflow. Pulp does not require that workflow for AAX builds.
+
+Pulp builds and validates the AAX bundle locally. The release package accepts a
+PACE-signed AAX bundle through the `aax` plug-in input. Preserve the bundle's
+signature during packaging. Running outer `codesign --force` after PACE signs
+the bundle can invalidate the PACE seal.
+
+For an AAX plug-in whose users need no product activation:
+
+1. Build with the Avid SDK and run DigiShell/AAX Validator.
+2. Use PACE's `wraptool sign` operation to sign the final bundle. Verify it with
+   `wraptool verify` and Apple's strict signature check.
+3. Pass that signed bundle to the installer recipe for packaging and Apple
+   notarization, then test the installed bundle in retail Pro Tools.
+
+If `wraptool` reports a missing PACE entitlement, that is a signing-tool access issue. It does not mean the product needs iLok copy protection. Request AAX code-signing-tool access from Avid Developer Support and describe the exact `wraptool` error. Do not request a commercial PACE product or add an iLok authorization flow unless the product independently requires copy protection.

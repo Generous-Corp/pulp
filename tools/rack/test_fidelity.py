@@ -26,6 +26,8 @@ import os
 import sys
 import tempfile
 import wave
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -708,6 +710,57 @@ def test_with_rack(probe: str) -> int:
     return bad
 
 
+def test_rack_crash_evidence_belongs_to_the_spawned_process() -> int:
+    failed = F.Run(None, None, None, "", "Rack aborted before the capture", pid=101)
+    captured = F.Run({}, {"sampleRate": 44100}, [[0.1]], "", "", pid=102)
+    with tempfile.TemporaryDirectory() as directory:
+        reports = Path(directory)
+
+        def report(name, pid, parent_pid, frame):
+            body = {
+                "pid": pid, "parentPid": parent_pid,
+                "exception": {"signal": "SIGABRT"}, "faultingThread": 0,
+                "threads": [{"frames": [{"symbol": frame}]}],
+            }
+            (reports / f"Rack-{name}.ips").write_text("{}\n" + json.dumps(body), encoding="utf-8")
+
+        report("owned", 101, os.getpid(), "rtmidiInit")
+        report("sibling", 103, os.getpid(), "audioThread")
+        report("different-parent", 101, os.getpid() + 1, "audioThread")
+        with (patch.object(F.crash_watch, "REPORT_DIR", reports),
+              patch.object(F.crash_watch, "now", return_value=0),
+              patch.object(F.time, "sleep"),
+              patch.object(F, "launch_once", side_effect=[failed, captured]) as launch):
+            result = F.run("/fake/Rack", "fixture.vcv", "probe", 1)
+        bad = check(launch.call_count == 2 and result is captured,
+                    "unrelated crashes cannot veto the current Rack retry")
+
+        report("owned", 101, os.getpid(), "audioThread")
+        with (patch.object(F.crash_watch, "REPORT_DIR", reports),
+              patch.object(F.crash_watch, "now", return_value=0),
+              patch.object(F, "launch_once", return_value=failed) as launch):
+            result = F.run("/fake/Rack", "fixture.vcv", "probe", 1)
+        bad += check(launch.call_count == 1 and "unrecognised stack" in result.why,
+                     "an unexplained crash of the current child still stops the retry")
+        (reports / "Rack-owned.ips").unlink()
+        startup = "Rack aborted in CoreMIDI before it reached the patch"
+        for log, why, count in (
+            ("", startup, 2),
+            ("", "Rack exited before the probe wrote anything", 1),
+            (f"{F.mr.LOADING} fixture.vcv", startup, 1),
+        ):
+            failed = F.Run(None, None, None, log, why, pid=101)
+            with (patch.object(F.crash_watch, "REPORT_DIR", reports),
+                  patch.object(F.crash_watch, "now", return_value=0),
+                  patch.object(F.time, "sleep"),
+                  patch.object(F, "launch_once", side_effect=[failed, captured]) as launch):
+                result = F.run("/fake/Rack", "fixture.vcv", "probe", 1)
+            bad += check(launch.call_count == count and result is (captured if count == 2 else failed),
+                         f"isolated log retry is restricted to proven startup aborts: {log!r}, {why}")
+
+        return bad
+
+
 def test_audio_artifact_contains_only_audio_taps() -> int:
     """The Quality Lab artifact must not accidentally include pitch CV."""
     with tempfile.TemporaryDirectory() as d:
@@ -783,6 +836,7 @@ def main(argv: list[str]) -> int:
                test_scatter_is_not_reported_as_mistuning,
                test_a_capture_is_read_back_channel_by_channel,
                test_a_silent_first_audio_tap_is_not_replaced_by_a_later_channel,
+               test_rack_crash_evidence_belongs_to_the_spawned_process,
                test_audio_artifact_contains_only_audio_taps):
         print(f"{fn.__name__}:")
         bad += fn()

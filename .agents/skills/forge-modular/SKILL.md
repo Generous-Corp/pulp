@@ -67,6 +67,14 @@ never holds on the notice, so CI, agents and the CLI keep following
 `auto_download` as before. `patch.py install <slug>` is an explicit request
 and is never held. `test_download_consent.py` holds the matrix.
 
+
+`library_brief()` reports an unavailable paid plugin when the prompt affirms
+its maker or resolves an explicit module reference to that plugin. Keyword
+relevance still ranks free suggestions. In a sustained chord brief, “rhythmic”
+used to match “Rhythmicon” and print a notice about an unrequested maker.
+Keep the paid notice tied to resolved identity, especially when the prompt names
+a paid module whose maker already has another plugin installed.
+
 ## The Claude pass runs with no tools and no MCP servers
 
 `patch.ask_model` is the only `claude -p` builder; `generate.ask_model` calls
@@ -401,6 +409,14 @@ what was ASKED for, and the request is not in that process.
   pitch was trackable for 8% of the run) comes back unmeasured, because
   rejecting on a number that was never really measured teaches the model to
   satisfy the number instead of the request.
+- **Qualify stereo with exact cable endpoints.** Two MIX instances can
+  both print `MIX out 0`. The optional `cable_endpoints` array in each
+  DSP report carries source and destination module IDs and port indices
+  in `cables` order. Use those identities to find the measured row indices
+  and the corresponding `pairwise` correlation. For legacy reports, use
+  display labels only when the requested lanes resolve uniquely. Ambiguous
+  or missing evidence remains `UNMEASURED`. Keep independent silence and
+  mono-copy controls when changing this path.
 - **Read `voiced_fraction` before believing `distinct_pitches`.** A staccato
   patch whose notes are shorter than `min_note_windows` (2 windows = 100 ms)
   reports far fewer pitches than it plays. That is the measurement being
@@ -443,6 +459,18 @@ sweep, a decaying tone and silence, and asserts each measures as itself.
 **fails when an expectation set describes nothing in particular** — which is how
 a suite that measures nothing goes green. It caught one on its first run.
 
+A repeated motif can change brightness from note to note while sounding the
+same at distant checkpoints. Keep those event-scale requests in the brief.
+Use long-horizon evolution checks for material change over time or across
+repetitions, including when a repeating phrase is also requested.
+
+A request for no melody can still call for rhythmic percussion or tremolo.
+Keep the melody exclusion in the generated brief and apply sequencing
+rejection only when that structure is separately excluded. Raw note counts
+from rendered audio can mistake continuous glides for discrete notes.
+A noise burst alone does not establish a snare or a finite trigger train.
+Reserve those hard topology claims for their specific language.
+
 ## What the model knows about a module
 
 An explicit `#Tag` and a claimed idiom are two independent constraints. The
@@ -453,6 +481,13 @@ can say both "required" and "no installed module carries this tag", while final
 lint still rejects the missing tag. That contradiction spends a provider call
 on a patch that cannot pass. An impossible combination fails before the call;
 never weaken the final tag check to make a narrowed prompt agree with itself.
+
+A fresh portamento request with an open module set adds eligible, optional
+clock, sequencer, envelope, amplifier, and filter choices to the pitch
+transition shortlist. Missing optional roles do not block generation. Maker
+and closed-set restrictions still apply. For ForgeModular/SLEWRF 2.0.0, fixed-duration glides use Slope law
+raw 2 (Constant time). The default Linear mode uses a fixed rate, so a shorter
+pitch interval finishes sooner than the knob's nominal duration.
 
 ### Installed does not mean authorable from a fresh patch
 
@@ -465,6 +500,11 @@ for presence and instance-count checks. Prove this offline with
 `--response-file`, including a retained response that omits the requested
 identity and an identity-only mutation control, before spending another model
 call.
+
+Rack response replay accepts `patch` and `why` labels on the opening JSON
+fence or on the next line. The retained response remains byte-identical and
+the decoded patch still goes through normal lint and runtime checks. An
+exhausted run without a candidate reports the last rejection category.
 
 Some Rack modules depend on opaque state stored in a saved patch that cannot be
 reconstructed from the public parameter and port inventory. Record these as an
@@ -776,6 +816,10 @@ Ordinary words such as `quantizer` and `sampler` remain useful cues, not
 surprise preflight refusals. Keep these checks after parsing and linting so a
 model cannot claim compliance in prose while returning the wrong patch.
 
+“Self-playing” describes how a patch starts and runs. Krell inference needs
+a specific cue such as random note lengths. A bell playing a fixed motif
+from an internal clock does not need envelope end-of-cycle feedback.
+
 ## Generated artefacts and the panel shaper
 
 `plugin.json`, `plugin.cpp`, `plugin.hpp`, `generated_modules.hpp` and every
@@ -826,6 +870,8 @@ CARTOG still writes `lights`, `displays` and `type` that nothing reads.
 `tools/rack/test_portmap_fields.py` lists them with reasons so a dropped field
 is a decision rather than an oversight, and fails on one that appears without
 one.
+
+A gated Bogaudio FM-OP carrier on version 2.6.47 needs **Level follows envelope** enabled when its internal ADSR should shape the audible level. A wired gate and written ADSR values can otherwise produce a continuous tone. The installed-version affordance seed supplies this guidance without changing the module default. An external VCA can supply the articulation instead.
 
 ## The port map is merged, so entries outlive their scanner
 
@@ -981,10 +1027,16 @@ from the map like a library with nothing in it:
 - *Rack aborts inside its MIDI init.* `rack::rtmidiInit` → `MidiInCore` →
   `getCoreMidiClientSingleton` throws, the exception crosses a `noexcept`
   boundary, and the process aborts about 170ms in — before any patch is
-  parsed and before any of our code is reachable. **It is sporadic, and the
-  retry is the entire remedy.** Two confident explanations for it have now
-  been measured and both are wrong, so do not reach for a third without
-  numbers:
+  parsed and before any of our code is reachable. The fidelity runner retries
+  only when the launched child's isolated log or a PID- and parent-matched
+  macOS report confirms the pre-load MIDI abort. Stop on an unexplained exit
+  or any sign the patch started loading. The retry recovers intermittent
+  failures. Preventing the abort requires the Rack dependency to propagate
+  the MIDI client creation error to the driver's catch handler. Fault
+  injection against Rack 2.6.6's pinned RtMidi verified that removing the
+  conflicting exception declaration lets both input and output creation
+  failures reach that handler. Two proposed explanations for the intermittent
+  client creation failure did not match the measurements:
 
   | explanation | prediction | measured |
   |---|---|---|

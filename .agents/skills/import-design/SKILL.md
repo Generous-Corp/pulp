@@ -140,6 +140,11 @@ runs the capture runtime staged beside its own binary
 copy the importer next to a runtime holding the edit, and check that the
 captures actually differ before reading any score.
 
+### Headless browser capture is silent
+
+Pass `--mute-audio` to both full Chromium and the headless shell. Replayed
+gestures can start Web Audio in an interactive source even in a headless browser.
+
 ### Browser capture provenance is an import boundary
 
 The native importer validates `capture.json` before lowering the browser tree
@@ -8713,3 +8718,13 @@ Chromium records canonical asset paths; an aliased base (such as macOS `/var`
 versus `/private/var`) otherwise rejects valid images at the lexical containment
 check. Resolve the capture directory before validation, without relaxing the
 reader's checks for absolute escapes or symlinks that point outside it.
+
+## Inert Claude SVG templates are a browser health condition
+
+Claude Design exports can contain `{{...}}` expressions in SVG numeric
+attributes inside an inert `<x-dc>` template. Chromium may log parser errors
+for those placeholders before the runtime replaces the template, even when the
+mounted design is healthy. Classify only the exact placeholder parser form as
+`pre_mount_template_warnings` and retain it in the capture receipt. Runtime
+exceptions, unresolved mounted bindings, failed resources, and malformed SVG
+without the placeholder form remain blocking capture errors.

@@ -23,6 +23,9 @@ if(TARGET pulp-bench)
             add_test(NAME bench-report-schema-shellout
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_bench_schema.py
                     --cli $<TARGET_FILE:pulp-cli>)
+            # The test runs the built CLI, so the focused pre-push build must make it.
+            set_tests_properties(bench-report-schema-shellout PROPERTIES
+                PULP_SELECT_WITH_TARGETS "pulp-cli")
         endif()
     endif()
 endif()

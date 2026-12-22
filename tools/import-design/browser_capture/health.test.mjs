@@ -68,6 +68,32 @@ test("capture health accepts a meaningfully painted document", async () => {
   assert.equal(report.layout_count, 30);
 });
 
+test("capture health records inert template SVG parser diagnostics without refusing",
+    async () => {
+      const cdp = fakeCdp({
+        visible_elements: 24,
+        visible_text_characters: 120,
+        painted_surfaces: 8,
+      });
+      const monitor = installCaptureHealthMonitor(cdp);
+      cdp.listeners.get("Log.entryAdded")({
+        entry: { level: "error", text: 'Error: <line> attribute y1: Expected length, "{{c.sy}}"' },
+      });
+      const report = await verifyCaptureHealth(cdp, snapshot(30), monitor, []);
+      assert.equal(report.status, "healthy");
+      assert.equal(report.log_errors.length, 0);
+      assert.equal(report.pre_mount_template_warnings.length, 1);
+});
+
+test("capture health still rejects unrelated SVG parser errors", async () => {
+  const cdp = fakeCdp({ visible_elements: 24, visible_text_characters: 120, painted_surfaces: 8 });
+  const monitor = installCaptureHealthMonitor(cdp);
+  cdp.listeners.get("Log.entryAdded")({
+    entry: { level: "error", text: "Error: <line> attribute y1: Expected length, bad-value" },
+  });
+  await assert.rejects(verifyCaptureHealth(cdp, snapshot(30), monitor, []));
+});
+
 test("capture health rejects a visible shell with execution failures",
     async () => {
       const cdp = fakeCdp({

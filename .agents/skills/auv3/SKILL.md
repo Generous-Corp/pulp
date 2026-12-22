@@ -365,17 +365,22 @@ it wrong is the trap here:
 - **number >= 0 — a factory preset.** Load it from the table. It must
   actually move `StateStore` values; a host that only sees the name
   change will look like it is working.
-- **number < 0 — a user preset.** Ask `super`'s
-  `presetStateFor:error:` and assign the result to `fullState`. Never
-  index the factory table with it.
+- **User preset (number < 0).** When `supportsUserPresets` is true,
+  load `presetStateFor:error:` into `fullState`.
 
-`supportsUserPresets` therefore returns **YES**. Pulp owns no writable
-preset store: `userPresets`, `saveUserPreset:error:`,
-`deleteUserPreset:error:` and `presetStateFor:error:` all have
-AUAudioUnit base-class implementations backed by a location Apple
-manages, and `fullState` already round-trips the StateStore plus any
-processor-owned payload. The two things a plug-in must supply are the
-`YES` and the negative-number branch above.
+AUAudioUnit manages the host preset store through `userPresets`,
+`saveUserPreset:error:`, `deleteUserPreset:error:` and
+`presetStateFor:error:`. `supportsUserPresets` returns YES on iOS and
+on macOS before 27. On macOS 27 and later it returns NO and the
+negative-number branch exits before asking the store. On macOS 27.3,
+the AUv3 remote extension context terminates on the missing
+`presetStateFor:reply:` selector. `fullState` still round-trips the
+StateStore and processor-owned payload.
+
+To verify the workaround, register the app containing the signed
+extension, run both `auval -v` and `auval -oop -v`, and compare
+extension crash reports before and after. Standard validation can
+report success while the extension process terminates.
 
 Both branches are wrapped in
 `will/didChangeValueForKey:@"allParameterValues"` — that pseudo-property

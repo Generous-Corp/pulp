@@ -1006,51 +1006,91 @@ def module_runtime_contract_errors(patch: dict, inv: dict,
 
 
 def idiom_runtime_contract_errors(patch: dict, idiom: dict,
-                                  report: str) -> list[str]:
+                                  report: str,
+                                  require_decorrelated: bool = True
+                                  ) -> list[str]:
     """Measure data-declared runtime properties that topology cannot prove."""
     spec = idiom.get("runtime_contract") or {}
     if spec.get("kind") != "live_output_lanes":
         return []
     modules = {module.get("id"): module
                for module in patch.get("modules") or []}
-    lanes = []
+    endpoint_fields = ("outputModuleId", "outputId", "inputModuleId", "inputId")
+    lanes = {}
     for cable in patch.get("cables") or []:
         source = modules.get(cable.get("outputModuleId"))
         target = modules.get(cable.get("inputModuleId"))
         if source and target and is_audio_interface(target):
-            lanes.append((source.get("id"), source.get("model"),
-                          cable.get("outputId")))
-    lanes = list(dict.fromkeys(lanes))
+            endpoint = tuple(cable.get(field) for field in endpoint_fields)
+            # Two cables fed by one output are still one independent lane.
+            lanes.setdefault(endpoint[:2], (endpoint, source.get("model")))
     required = len(spec.get("requirements") or [])
     if len(lanes) < required:
         return [f"{idiom.get('slug')} runtime behavior requires {required} "
                 f"independent live output lanes; found {len(lanes)}"]
     measured = _behaviour_json(report)
+    unmeasured = f"{idiom.get('slug')} runtime behavior is UNMEASURED: "
     if measured is None:
-        return [f"{idiom.get('slug')} runtime behavior is UNMEASURED: the "
-                "real DSP gate returned no structured lane measurements"]
-    labels = [f"{model} out {output}" for _, model, output in lanes]
-    if len(set(labels)) != len(labels):
-        return [f"{idiom.get('slug')} runtime behavior is UNMEASURED: the "
-                "DSP report cannot identify same-named output instances"]
-    by_source = {item.get("source"): item
-                 for item in measured.get("cables") or []
-                 if isinstance(item, dict)}
+        return [unmeasured + "the real DSP gate returned no structured lane measurements"]
+    cables = measured.get("cables")
+    if not isinstance(cables, list) or not all(isinstance(item, dict) for item in cables):
+        return [unmeasured + "the DSP report has invalid cable measurements"]
+    selected = list(lanes.values())[:required]
+    labels = [f"{model} out {endpoint[1]}" for endpoint, model in selected]
+    if "cable_endpoints" in measured:
+        endpoints = measured["cable_endpoints"]
+        if (not isinstance(endpoints, list) or len(endpoints) != len(cables)
+                or any(not isinstance(item, dict)
+                       or any(type(item.get(field)) is not int
+                              for field in endpoint_fields)
+                       for item in endpoints)):
+            return [unmeasured + "the DSP report has invalid cable endpoint identities"]
+        identities = [tuple(item[field] for field in endpoint_fields)
+                      for item in endpoints]
+        requested = [endpoint for endpoint, _ in selected]
+    else:
+        # Old reports are still useful when each selected display name
+        # identifies exactly one cable in both the patch and report.
+        all_labels = [f"{model} out {endpoint[1]}" for endpoint, model in lanes.values()]
+        if any(all_labels.count(label) != 1 for label in labels):
+            return [unmeasured + "the DSP report cannot identify same-named output instances"]
+        identities = [item.get("source") for item in cables]
+        requested = labels
+    if any(identities.count(identity) != 1 for identity in requested):
+        return [unmeasured + "no unique DSP measurement for every selected lane"]
+    indices = [identities.index(identity) for identity in requested]
+    levels = [_nested_number(cables[index], "mean_abs_v") for index in indices]
     floor = float(spec.get("min_mean_abs_v", 0.0001))
     errors = []
-    for label in labels[:required]:
-        got = by_source.get(label)
-        value = _nested_number(got or {}, "mean_abs_v")
-        if value is None or value < floor:
-            shown = "UNMEASURED" if value is None else f"{value:g}"
+    for label, value in zip(labels, levels):
+        if value is None or not math.isfinite(value) or value < floor:
+            shown = "UNMEASURED" if value is None or not math.isfinite(value) else f"{value:g}"
             errors.append(
                 f"{idiom.get('slug')} {label} requires mean_abs_v >= "
                 f"{floor:g}; measured {shown}")
-    maximum = spec.get("max_abs_correlation")
+    # A normal stereo-output request needs two audible lanes.  Only an
+    # explicit width/decorrelation request requires the whole mix to be
+    # decorrelated.  Centered voices plus one panned voice are valid stereo.
+    # Every stereo contract needs measurable channel differentiation.  An
+    # explicit width/decorrelation request uses its tighter configured limit.
+    # Ordinary stereo accepts a localized contribution, while still rejecting
+    # two exact copies presented on separate output IDs.
+    configured_maximum = spec.get("max_abs_correlation")
+    maximum = configured_maximum if require_decorrelated else None
+    correlation = None
+    if required >= 2:
+        left_index, right_index = sorted(indices[:2])
+        pairs = measured.get("pairwise")
+        matching_pairs = [item for item in pairs if isinstance(item, dict)
+                          and type(item.get("left")) is int
+                          and type(item.get("right")) is int
+                          and item["left"] == left_index
+                          and item["right"] == right_index] if isinstance(pairs, list) else []
+        if len(matching_pairs) == 1:
+            value = _nested_number(matching_pairs[0], "correlation")
+            if value is not None and math.isfinite(value) and abs(value) <= 1:
+                correlation = value
     if maximum is not None and required >= 2:
-        pair = next((item for item in measured.get("pairwise") or []
-                     if item.get("left") == 0 and item.get("right") == 1), None)
-        correlation = _nested_number(pair or {}, "correlation")
         if correlation is None:
             errors.append(
                 f"{idiom.get('slug')} stereo difference is UNMEASURED: no "
@@ -1060,6 +1100,20 @@ def idiom_runtime_contract_errors(patch: dict, idiom: dict,
                 f"{idiom.get('slug')} left/right signals are effectively "
                 f"mono: abs correlation {abs(correlation):g} exceeds "
                 f"{float(maximum):g}")
+    if maximum is None and required >= 2:
+        left, right = levels[:2]
+        level_delta_db = (20.0 * (math.log10(left) - math.log10(right))
+                          if left is not None and right is not None
+                          and left > 0 and right > 0
+                          and math.isfinite(left) and math.isfinite(right) else None)
+        if correlation is None or (abs(correlation) > 0.9999 and
+                                   (level_delta_db is None or
+                                    abs(level_delta_db) < 0.25)):
+            errors.append(
+                f"{idiom.get('slug')} ordinary stereo requires measurable "
+                "channel difference; exact or effectively identical lanes "
+                f"were measured (correlation={correlation!r}, "
+                f"level_delta_db={level_delta_db!r})")
     return errors
 
 
@@ -3007,7 +3061,8 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
                        selected: set[tuple[str, str]] | None = None,
                        allowed: set[tuple[str, str]] | None = None,
                        module_source: str = "balanced",
-                       maker_resolution: maker_intent.Resolution | None = None) -> str:
+                       maker_resolution: maker_intent.Resolution | None = None,
+                       include_portamento_voice: bool = False) -> str:
     """Port-complete installed choices for a deterministically claimed idiom.
 
     Tags answer what a module broadly is; they do not prove it has every jack
@@ -3034,6 +3089,18 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
         if target and target != "any":
             needs.setdefault(target, []).append(("in", req.get("to_port",
                                                                  "any_in")))
+    optional_voice_roles = {}
+    if include_portamento_voice and read.primary.slug == "portamento":
+        # The idiom proves the pitch transition. A complete voice can also
+        # need a clock, note source, articulation, and timbre shaping.
+        optional_voice_roles = {
+            "clock": [("out", "clock_out")],
+            "sequencer": [("in", "clock_in"), ("out", "cv_out")],
+            "envelope": [("in", "gate_in"), ("out", "cv_out")],
+            "amplifier": [("in", "audio_in"), ("in", "cv_in"),
+                          ("out", "audio_out")],
+            "filter": [("in", "audio_in"), ("out", "audio_out")],
+        }
     raw_needs = {role: list(required) for role, required in needs.items()}
     # Ordinary outputs may fan out, so repeating the same role in topology is
     # one required jack unless the idiom explicitly says the lanes are
@@ -3193,7 +3260,7 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
         slug for maker in maker_intent.excluded(maker_resolution)
         for slug in maker.slugs}
 
-    for role, required in sorted(needs.items()):
+    for role, required in sorted((optional_voice_roles | needs).items()):
         choices = []
         for plugin, package in inv.items():
             if plugin in excluded_maker_slugs:
@@ -3244,9 +3311,11 @@ def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
         shown = [f"{plugin}/{model}" for _, _, plugin, model in choices]
         ports = ", ".join(f"{side}:{kind}" for side, kind in required)
         if not choices:
-            lines.append(f"- {role} ({ports}): NO port-complete installed choice")
+            if role in needs:
+                lines.append(f"- {role} ({ports}): NO port-complete installed choice")
         else:
-            lines.append(f"- {role} ({ports}): " + ", ".join(shown))
+            label = f"optional {role}" if role in optional_voice_roles else role
+            lines.append(f"- {label} ({ports}): " + ", ".join(shown))
     if selected is not None and selected and \
             "AudioInterface2" in (inv.get("Core", {}).get("modules") or {}):
         selected.add(("Core", "AudioInterface2"))
@@ -4414,6 +4483,7 @@ class RuntimeQualityContract(NamedTuple):
     stereo: bool = False
     decorrelated_stereo: bool = False
     duration_seconds: float | None = None
+    no_melody: bool = False
 
 
 def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
@@ -4437,9 +4507,9 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
         r"[.;\n]+|\bbut\b", lower)
         if part.strip()]
 
-    def affirmed(pattern: str) -> bool:
+    def affirmed(pattern: str, scope: list[str] = clauses) -> bool:
         """A property mention is not a request when its local clause negates it."""
-        for clause in clauses:
+        for clause in scope:
             for match in re.finditer(pattern, clause):
                 prefix = clause[:match.start()].rsplit(",", 1)[-1]
                 if not re.search(
@@ -4450,10 +4520,18 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
 
     sustained = affirmed(
         r"\b(drone|sustain(?:ed|ing)?|continuous|long[- ]form|holds? for)\b")
+    sequence_clauses = [
+        part for clause in clauses for part in re.split(
+            r"\band\s+(?=keep\b|add\b|include\b|use\b|preserve\b)", clause)]
     no_obvious_sequence = any(
         re.search(r"\b(?:no|not|without|avoid|do not|don't)\b[^,]{0,80}"
-                  r"\b(?:obvious )?(?:sequenc|arpeggi|melod|drum|rhythm)", clause)
-        or re.search(r"\bless\b[^,]{0,40}\b(?:sequenc|melod|rhythm)", clause)
+                  r"\b(?:obvious )?(?:sequenc|arpeggi|drum|rhythm)", clause)
+        or re.search(r"\bless\b[^,]{0,40}\b(?:sequenc|rhythm)", clause)
+        for clause in sequence_clauses)
+    no_melody = any(
+        re.search(r"\b(?:no|without|avoid)\s+"
+                  r"(?:(?:a|any|an|obvious|recognizable|pitched)\s+)*"
+                  r"(?:melod(?:y|ies)|melodic lines?)\b", clause)
         for clause in clauses)
     layer_match = next((match for clause in clauses for match in re.finditer(
         r"\b(multiple|several|complementary|contrasting|independent|two|three|"
@@ -4469,17 +4547,33 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
                   r"breathe|density)\b"):
         minimum_audible_layers = 2
     multiple_audible_layers = minimum_audible_layers >= 2
+    # Timbre motion within a note or repeating phrase belongs to that
+    # event or phrase. Far-apart windows can contain the same phrase even
+    # when its notes have clear timbral differences.
+    event_scope = (
+        r"\b(?:per[- ](?:note|strike|step)|(?:for|within|on) each "
+        r"(?:note|strike|step)|note[- ]to[- ]note|"
+        r"repeating\b[^,]{0,35}\b(?:motif|phrase|pattern|sequence|riff|ostinato))\b")
+    long_scope = (
+        r"\b(?:over time|long[- ]term|across (?:repetitions|cycles)|"
+        r"over\b[^,]{0,28}\b(?:minutes?|hours?))\b")
+    evolution_clauses = [
+        clause for clause in clauses
+        if not re.search(event_scope, clause) or re.search(long_scope, clause)]
     spectral_evolution = affirmed(
         r"\b(?:spectr|timbr|harmonic|resonan|brightness|texture)\w*\b"
-        r"[^,]{0,70}\b(?:evol|mov|chang|shift|sweep|bloom|transform)") or affirmed(
+        r"[^,]{0,70}\b(?:evol|mov|chang|shift|sweep|bloom|transform)",
+        evolution_clauses) or affirmed(
         r"\b(?:evol|mov|chang|shift|sweep|bloom|transform)\w*\b"
-        r"[^,]{0,70}\b(?:spectr|timbr|harmonic|resonan|brightness|texture)\w*\b")
+        r"[^,]{0,70}\b(?:spectr|timbr|harmonic|resonan|brightness|texture)\w*\b",
+        evolution_clauses)
     evolving = spectral_evolution or bool(
         affirmed(r"\b(?:evolving|evolves?|evolved|changes? over time|"
-                  r"transforming|transforms?)\b")
+                  r"transforming|transforms?)\b", evolution_clauses)
         or affirmed(
-        r"\b(?:slow|continuous|long[- ]term|gradual|microscopic|geological)\w*\b"
-        r"[^,]{0,65}\b(?:evol|mov|chang|shift|transform|arc|breathe)\w*\b"))
+            r"\b(?:slow|continuous|long[- ]term|gradual|microscopic|geological)\w*\b"
+            r"[^,]{0,65}\b(?:evol|mov|chang|shift|transform|arc|breathe)\w*\b",
+            evolution_clauses))
     nonrepeating = any(
         re.search(
             r"\b(?:never\s+repeat\w*|non[- ]?repeat(?:ing)?|"
@@ -4491,14 +4585,15 @@ def compile_runtime_quality_contract(prompt: str) -> RuntimeQualityContract:
         for clause in clauses)
     stereo = affirmed(
         r"\b(stereo|left\s*/?\s*right|independent left|decorrelated|spatial|"
-        r"extremely wide|wide on headphones)\b")
+        r"extremely wide|wide on headphones|wide image)\b")
     decorrelated_stereo = affirmed(
         r"\b(decorrelated|independent left|independent stereo|extremely wide|"
-        r"wide on headphones|wide (?:stereo|field|soundstage))\b")
+        r"wide on headphones|wide (?:stereo|field|image|soundstage))\b")
     stereo = stereo or decorrelated_stereo
     return RuntimeQualityContract(
         sustained=sustained,
         no_obvious_sequence=no_obvious_sequence,
+        no_melody=no_melody,
         multiple_audible_layers=multiple_audible_layers,
         minimum_audible_layers=minimum_audible_layers,
         spectral_evolution=spectral_evolution,
@@ -4538,12 +4633,18 @@ def runtime_quality_contract_prompt(contract: RuntimeQualityContract) -> str:
             "measured evolution" if contract.evolving else
             "measured behavior") +
             f" across {contract.duration_seconds:g} seconds")
-    if not requirements:
-        return ""
-    return ("\n---\n\n## Measured runtime quality contract\n\n"
-            "These requirements came directly from the request and are checked "
-            "from real Rack DSP, not inferred from module names or cables:\n" +
-            "\n".join(f"  - {item}." for item in requirements) + "\n")
+    prompt = ""
+    if requirements:
+        prompt = ("\n---\n\n## Measured runtime quality contract\n\n"
+                  "These requirements came directly from the request and are checked "
+                  "from real Rack DSP, not inferred from module names or cables:\n" +
+                  "\n".join(f"  - {item}." for item in requirements) + "\n")
+    if contract.no_melody:
+        prompt += ("\n## Musical direction\n\n"
+                   "Avoid a recognizable pitched melody. Preserve any rhythm or "
+                   "modulation requested in the brief. Pitch movement alone is "
+                   "not evidence of a melody.\n")
+    return prompt
 
 
 def runtime_quality_layer_paths(patch: dict, inv: dict) -> list[set]:
@@ -4762,6 +4863,7 @@ def long_horizon_evolution_errors(
     material_layer_roots: list[set] = []
     sustained_failures: list[float] = []
     decorrelation_failures: list[tuple[float, float | None]] = []
+    stereo_difference_failures: list[float] = []
     for checkpoint in checkpoints:
         start = checkpoint.get("start_seconds")
         cables = ((checkpoint.get("report") or {}).get("cables") or [])
@@ -4840,21 +4942,27 @@ def long_horizon_evolution_errors(
         centroids.append(
             sum(hz * amount for hz, amount in weighted if hz > 0.0) / weight
             if weight > 0.0 else 0.0)
-        if len(cables) >= 2 and all(
+        both_live = len(cables) >= 2 and all(
                 float(cables[index].get("mean_abs_v") or 0.0) >= material_floor
-                for index in (0, 1)):
+                for index in (0, 1))
+        if both_live:
             left = float(cables[0].get("mean_abs_v") or 0.0)
             right = float(cables[1].get("mean_abs_v") or 0.0)
             balances.append(20.0 * math.log10(left / right))
-        if contract.decorrelated_stereo:
+        if contract.stereo:
             pair = next((item for item in
                          (checkpoint.get("report") or {}).get("pairwise") or []
                          if item.get("left") == 0 and item.get("right") == 1),
                         None)
             correlation = _nested_number(pair or {}, "correlation")
-            if correlation is None or abs(correlation) > 0.95:
-                decorrelation_failures.append(
-                    (float(start or 0.0), correlation))
+            if contract.decorrelated_stereo:
+                if correlation is None or abs(correlation) > 0.95:
+                    decorrelation_failures.append(
+                        (float(start or 0.0), correlation))
+            elif both_live and (correlation is None or
+                                (abs(correlation) > 0.9999 and
+                                 abs(balances[-1]) < 0.25)):
+                stereo_difference_failures.append(float(start or 0.0))
 
     positive_levels = [value for value in levels if value > 0.0]
     level_span_db = (20.0 * math.log10(max(positive_levels) /
@@ -4917,6 +5025,11 @@ def long_horizon_evolution_errors(
         errors.append(
             "runtime quality FAIL: stereo was requested, but a left/right "
             "lane fell more than 20 dB below the dominant output")
+    if stereo_difference_failures:
+        shown = ", ".join(f"{start:g}s" for start in stereo_difference_failures[:4])
+        errors.append(
+            "runtime quality FAIL: ordinary stereo requires measurable left/right "
+            f"difference; effectively identical or unmeasured near {shown}")
     if contract.decorrelated_stereo and decorrelation_failures:
         shown = ", ".join(
             f"{start:g}s={'UNMEASURED' if value is None else f'{abs(value):.3f}'}"
@@ -6643,7 +6756,8 @@ def ensure_named_installed(prompt: str, inv: dict, cat: dict, midx: dict,
 
 
 def library_brief(prompt: str, inv: dict, limit: int = 70,
-                  mentions: dict | None = None) -> str:
+                  mentions: dict | None = None, *,
+                  midx: dict | None = None) -> str:
     """What this machine can actually use, written for the model.
 
     THE MODEL WAS BLIND. It received a task and a vocabulary and no inventory,
@@ -6658,11 +6772,31 @@ def library_brief(prompt: str, inv: dict, limit: int = 70,
     named outright is resolved by lookup elsewhere, which costs no tokens.
     """
     cat = catalog()
+    midx = module_index() if midx is None else midx
+    if mentions is None:
+        mentions = brand_mentions(prompt, cat)
+    resolution = getattr(mentions, "resolution", None)
+    named_makers = {slug for maker in mentions.values() for slug in maker["slugs"]}
+    named_modules = (module_mentions(prompt, cat, midx, inv, mentions, resolution)
+                     if "@" in prompt or "/" in prompt else {})
+    if resolution is not None:
+        for slug in excluded_maker_plugins(resolution):
+            named_modules.pop(slug, None)
+    # Reuse the same module intent as refinement when the prompt names an exact
+    # identity. Display-name @ mentions are still resolved by module_mentions().
+    named_ids = {(plugin, qualified.split("/", 1)[1])
+                 for plugin, qualified in named_modules.items()}
+    if named_ids:
+        intent = named_module_intent(prompt, named_ids)
+        for plugin, _ in intent["absent"] | intent["decrease"] | intent["nonincreasing"]:
+            named_modules.pop(plugin, None)
+
     owned = entitlements_cached()
     words = {w.strip(".,:;()").lower()
              for w in prompt.split() if len(w.strip(".,:;()")) > 3}
 
     installed, owned_missing, fetchable, unavailable = [], [], [], []
+    unavailable_modules = []
     for slug, p in sorted(cat.items()):
         brand = p.get("brand") or p.get("name") or slug
         if slug in inv:
@@ -6670,28 +6804,29 @@ def library_brief(prompt: str, inv: dict, limit: int = 70,
             continue
         if not installable_here(p):
             continue                    # no build for this machine, at any price
-        # Cheap relevance: does the prompt reach for this by brand or name?
-        hay = f"{brand} {p.get('name','')} {slug}".lower()
-        wanted = any(w in hay or hay.startswith(w) for w in words)
         if p.get("premium"):
-            # Owned is the only distinction that matters. "In the library" is
-            # true of free plugins too, so keying the paid-for list on
-            # membership alone would tell the model this user had bought
-            # things they had not.
-            (owned_missing if slug in owned else
-             (unavailable if wanted else [])).append(brand)
+            # Keyword relevance can prioritize a free suggestion, but a paid
+            # warning must name something the request actually references.
+            if slug in owned:
+                owned_missing.append(brand)
+            elif slug in named_modules:
+                unavailable_modules.append(p.get("name") or slug)
+            elif slug in named_makers:
+                unavailable.append(brand)
         else:
+            hay = f"{brand} {p.get('name','')} {slug}".lower()
+            wanted = slug in named_makers or slug in named_modules or any(
+                word in hay for word in words)
             # (rank, brand): brands the prompt reached for sort first, so the
             # cut below can never drop one the user named. Filling this list
             # alphabetically put Valley, Sapphire, Squinky and Stoermelder --
             # all named in the prompt, all free -- behind "+51 more".
             fetchable.append((0 if wanted else 1, brand))
 
-    # A brand can be both: one free plugin installed, one premium plugin not
-    # owned. Saying "not available" about something already on the disk is
-    # just wrong, so installed wins.
+    # An installed sibling satisfies a generic maker request. A named module
+    # can still be unavailable, so retain its specific plugin notice.
     have = set(installed)
-    unavailable = [b for b in unavailable if b not in have]
+    unavailable = [b for b in unavailable if b not in have] + unavailable_modules
 
     def block(title, names, note, ranked=False):
         if not names:
@@ -6780,7 +6915,7 @@ def library_brief(prompt: str, inv: dict, limit: int = 70,
     # A maker the prompt named, expanded into that maker's modules. Last,
     # because it is the most specific thing said about this request and the
     # closest to the task that follows it.
-    out.append(brand_brief(prompt, inv, cat, module_index(), mentions))
+    out.append(brand_brief(prompt, inv, cat, midx, mentions))
     return "".join(out)
 
 
@@ -7588,7 +7723,8 @@ def output_repair_qualification_errors(
     runtime_idiom = idioms.get(
         diagnosis.built or effective_claimed.slug, {}) \
         if effective_claimed.gating else {}
-    errors += idiom_runtime_contract_errors(candidate, runtime_idiom, report)
+    errors += idiom_runtime_contract_errors(
+        candidate, runtime_idiom, report, quality_contract.decorrelated_stereo)
     if checkpoints:
         errors += long_horizon_evolution_errors(
             report, quality_contract,
@@ -7833,7 +7969,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             prompt, inv, idioms, selected,
             allowed=allowed_modules,
             module_source=settings().get("module_source", "prefer_existing"),
-            maker_resolution=maker_resolution)
+            maker_resolution=maker_resolution,
+            include_portamento_voice=base_patch is None and not closed_named)
     else:
         module_plan = (
             "\n---\n\n## Verified module capability for this structure\n\n"
@@ -7842,7 +7979,12 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             "instrument. Do not add the generic multi-module topology for "
             "that idiom. The versioned authoring, cable, parameter, and "
             "runtime requirements in the inventory remain mandatory.\n")
-    tag_modules = required_tag_candidate_allowlist(inv, narrowed=bool(selected))
+    output_only_fresh = (
+        base_patch is None and not named_intent["required"] and selected
+        and all(is_audio_interface({"plugin": plugin, "model": model})
+                for plugin, model in selected))
+    tag_modules = required_tag_candidate_allowlist(
+        inv, narrowed=bool(selected) and not output_only_fresh)
     if allowed_modules is not None:
         tag_modules &= allowed_modules
     required_tag_additions = tag_references if base_patch is None else \
@@ -7869,6 +8011,11 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     if selected and "AudioInterface2" in (
             inv.get("Core", {}).get("modules") or {}):
         selected.add(("Core", "AudioInterface2"))
+    # Output-only idioms such as stereo spread constrain the destination,
+    # leaving the source open. Keep their output guidance without treating
+    # the interface choices as the entire inventory for a fresh patch.
+    if output_only_fresh:
+        selected.clear()
     if exclusive_plugins:
         selected &= exclusive_allowed
         model_inventory = inventory_subset(
@@ -7950,7 +8097,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     for attempt in range(attempts):
         parts = [contract, module_plan,
                  runtime_quality_contract_prompt(quality_contract),
-                 library_brief(prompt, inv, mentions=mentions),
+                 library_brief(prompt, inv, mentions=mentions, midx=midx),
                  intent_context.render_tag_context(tag_references, model_inventory)]
         if base_patch is not None:
             parts.append(
@@ -8030,8 +8177,15 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         print(f"  retained model response: {retained_response}", flush=True)
         if code != 0:
             raise SystemExit(model_failure(said, errors))
-        pj = re.search(r"```(?:json patch|json)\s*\n(.*?)```", said, re.S)
-        wj = re.search(r"```json why\s*\n(.*?)```", said, re.S)
+        # Some providers place the block label on its own line inside a JSON
+        # fence. Accept that spelling without changing the JSON payload.
+        pj = re.search(
+            r"```json(?![ \t]*\r?\nwhy[ \t]*\r?\n)"
+            r"(?:(?:[ \t]+|[ \t]*\r?\n)patch)?[ \t]*\r?\n(.*?)```",
+            said, re.S)
+        wj = re.search(
+            r"```json(?:[ \t]+|[ \t]*\r?\n)why[ \t]*\r?\n(.*?)```",
+            said, re.S)
         if not pj:
             ctx = "Your reply did not contain a ```json patch block."
             continue
@@ -8039,6 +8193,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             patch = json.loads(pj.group(1))
         except json.JSONDecodeError as e:
             ctx = f"The patch block was not valid JSON: {e}"
+            continue
+        if not isinstance(patch, dict):
+            ctx = "The patch block must contain a JSON object."
             continue
         named_errors = named_module_errors(
             patch, named_intent["required"],
@@ -8077,7 +8234,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         why = {}
         if wj:
             try:
-                why = json.loads(wj.group(1))
+                notes = json.loads(wj.group(1))
+                if isinstance(notes, dict):
+                    why = notes
             except json.JSONDecodeError:
                 pass                       # prose is optional; the patch is not
         if claimed.slug == "acid-voice" and module_idiom_contract is None:
@@ -8234,7 +8393,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             diagnosis.built or effective_claimed.slug, {}) \
             if effective_claimed.gating else {}
         runtime_errors += idiom_runtime_contract_errors(
-            patch, runtime_idiom, report)
+            patch, runtime_idiom, report, quality_contract.decorrelated_stereo)
         if runtime_errors:
             diagnosis = diagnosis._replace(
                 behaviour=diagnosis.behaviour + runtime_errors)
@@ -8462,7 +8621,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # classifies as an ending. What changes is that the failure arrives holding
     # something.
     if best is None:
-        raise SystemExit(f"{GAVE_UP} {calls} attempts")
+        reason = f"\n  {ctx.splitlines()[0]}" if ctx else ""
+        raise SystemExit(f"{GAVE_UP} {calls} attempts{reason}")
     best.tried = calls
     return best.patch, best.why, best
 

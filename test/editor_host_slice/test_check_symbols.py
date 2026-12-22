@@ -44,6 +44,25 @@ class ReferencesTheSdksMirror(unittest.TestCase):
                                  "typeinfo for vellum::view::View"], BOUNDARY)
         self.assertTrue(all(got.values()), got)
 
+
+class ObjectiveCClassCensus(unittest.TestCase):
+    def test_reads_runtime_classlist_when_release_symbols_are_stripped(self):
+        def tool_output(tool, *args, **kwargs):
+            if tool == "nm":
+                return ""
+            if tool == "otool":
+                return (
+                    "Contents of (__DATA_CONST,__objc_classlist) section\n"
+                    "    name       0x1234 VellumProviderClass\n"
+                    "Contents of (__DATA,__objc_classrefs) section\n"
+                    "    0x5678 _OBJC_CLASS_$_ReferencedOnly\n"
+                )
+            raise AssertionError((tool, args))
+
+        with patch.object(cs, "run", side_effect=tool_output):
+            self.assertEqual(cs.objc_classes(Path("libvellum-provider.dylib")),
+                             {"VellumProviderClass"})
+
     def test_a_pulp_sdk_library_that_references_pulp_view_passes(self):
         got = results("pulp", ["pulp::view::View::layout_children()",
                                "vtable for pulp::canvas::Canvas"], BOUNDARY)

@@ -41,6 +41,7 @@ from vellum_closure_test_support import PULP_APPLE_FLAGS, make_sdk
 import x11_diagnosis
 
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
+from test_gates_ci_coverage import CICoverageParityTests, GatesModeTests  # noqa: F401
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -1270,6 +1271,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             cmake.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
             cmake.chmod(0o755)
             for platform, candidate, architectures in [
+                ("darwin-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
                 ("ios-device-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
                 ("ios-simulator-arm64", False, ["-DCMAKE_OSX_ARCHITECTURES:STRING=arm64"]),
                 ("linux-x64", False, []),
@@ -1292,7 +1294,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual([arg for arg in args if arg.startswith("-DCMAKE_OSX_ARCHITECTURES")],
                                      architectures)
                     self.assertEqual(args[args.index("-G") + 1], "Ninja")
-                    self.assertEqual("-DPULP_SKIA_AUTOFETCH=OFF" in args, candidate)
+                    self.assertEqual("-DPULP_SKIA_AUTOFETCH=OFF" in args,
+                                     candidate or platform == "darwin-arm64")
                     self.assertEqual("-DPULP_USE_GPU_RUNTIME=OFF" in args, platform == "darwin-arm64")
 
     def test_closure_passes_the_android_ndk_target_to_cmake(self) -> None:
@@ -1313,15 +1316,35 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                      "PLATFORM": "android-arm64-v8a", "CONFIGURE_ARGS": "-G\nNinja",
                      "SKIA_DIR": str(root / "Skia generation"), "GITHUB_ENV": str(env_file),
-                     "ANDROID_NDK_ROOT": str(ndk), "ANDROID_NDK_LATEST_HOME": ""},
+                     "ANDROID_NDK_ROOT": str(ndk), "ANDROID_NDK_LATEST_HOME": "",
+                     "NDK_REVISION": "30.0.14904198"},
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             args = result.stdout.splitlines()
             self.assertIn(f"-DCMAKE_TOOLCHAIN_FILE:FILEPATH={toolchain}", args)
             self.assertIn("-DANDROID_ABI:STRING=arm64-v8a", args)
             self.assertIn("-DANDROID_PLATFORM:STRING=android-26", args)
+            self.assertIn("-DPULP_ANDROID_UI=ON", args)
             self.assertEqual(env_file.read_text(encoding="utf-8").splitlines(),
                              ["ANDROID_NDK_REVISION=30.0.14904198", "ANDROID_API_LEVEL=26"])
+
+    def test_closure_installs_android_ndk_before_configure_and_reuses_the_pin(self) -> None:
+        install_index = next(index for index, step in enumerate(self.steps)
+                             if step.get("name") == "Install the pinned Android NDK")
+        configure_index = next(index for index, step in enumerate(self.steps)
+                               if step.get("name") == "Configure")
+        install = self.steps[install_index]
+        configure = self.steps[configure_index]
+        self.assertLess(install_index, configure_index)
+        self.assertEqual(install["env"]["NDK_REVISION"], "${{ steps.inputs.outputs.ndk_revision }}")
+        self.assertIn('sdkmanager_bin" --install "ndk;$NDK_REVISION"', install["run"])
+        self.assertIn('{ yes || true; } | "$sdkmanager_bin" --licenses', install["run"])
+        # An unguarded `yes |` exits 141 on SIGPIPE and fails the step under pipefail.
+        self.assertNotRegex(install["run"], r'(?m)^\s*yes \|')
+        self.assertIn('from vellum_closure import ANDROID_NDK_REVISION',
+                      next(step for step in self.steps if step.get("id") == "inputs")["run"])
+        self.assertEqual(configure["env"]["NDK_REVISION"], "${{ steps.inputs.outputs.ndk_revision }}")
+        self.assertNotIn('expected_ndk="30.0.14904198"', configure["run"])
 
     def test_candidate_inputs_accept_only_the_recorded_platform_asset(self) -> None:
         from fetch_skia_for_release import CANDIDATE_RECORD
@@ -1391,6 +1414,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             self.assertFalse(legacy.get("default"))
 
         platforms = {
+            "darwin-arm64": ("darwin-arm64", "mac-arm64"),
             "linux-x64": ("linux-x64", "linux-x64"),
             "linux-arm64": ("linux-arm64", "linux-arm64"),
             "windows-x64": ("windows-x64", "win-x64"),
@@ -1412,7 +1436,8 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
             )
 
         for platform, (selector, key) in platforms.items():
-            pin_key, asset = manifest_asset(selector, REPO_ROOT)
+            pin_key, asset = manifest_asset(
+                selector, REPO_ROOT, closure_m161=platform == "darwin-arm64")
             self.assertEqual(pin_key, key)
             filename = asset["url"].rsplit("/", 1)[-1]
             for selector_input, legacy in [("", ""), (selector, ""), (selector, filename)]:
@@ -1428,6 +1453,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         "skia_platform": selector,
                         "renderer_asset": filename,
                         "renderer_sha256": asset["sha256"],
+                        "ndk_revision": "30.0.14904198",
                     })
                     closure = Path(tmp) / "closure"
                     closure.mkdir()

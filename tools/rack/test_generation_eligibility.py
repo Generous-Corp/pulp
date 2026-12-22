@@ -206,6 +206,54 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
             "WarpDrive",
             P.render_inventory(inventory(), fresh_generation=False))
 
+    def test_fresh_portamento_keeps_the_rest_of_the_voice_available(self) -> None:
+        inv = inventory()
+        inv["Library"] = {"modules": {
+            "Osc": {"tags": ["Oscillator"], "inputs": ["V/Oct"],
+                    "roles_in": ["Pitch"], "outputs": ["Pulse"],
+                    "roles_out": ["Audio"]},
+            "Slew": {"tags": ["Slew limiter"], "inputs": ["CV"],
+                     "roles_in": ["Cv"], "outputs": ["CV"],
+                     "roles_out": ["Cv"]},
+            "Clock": {"tags": ["Clock generator"], "outputs": ["Clock"],
+                      "roles_out": ["Clock"]},
+            "Steps": {"tags": ["Sequencer"], "inputs": ["Clock"],
+                      "outputs": ["CV", "Gate"]},
+            "Envelope": {"tags": ["Envelope generator"], "inputs": ["Gate"],
+                         "outputs": ["CV"]},
+            "Amp": {"tags": ["Voltage-controlled amplifier"],
+                    "inputs": ["Audio", "CV"], "roles_in": ["Audio", "Cv"],
+                    "outputs": ["Audio"], "roles_out": ["Audio"]},
+            "Filter": {"tags": ["Filter"], "inputs": ["Audio"],
+                       "roles_in": ["Audio"], "outputs": ["Low-pass"],
+                       "roles_out": ["Audio"]},
+        }}
+        inv["Unrelated"] = {"modules": {
+            f"Utility{index}": {"tags": ["Utility"]} for index in range(100)
+        }}
+        prompt = (
+            "Create a self-playing 1970s-style analog lead. Play A3, E4, C4, G3 "
+            "in order and repeat, one note every 0.75 seconds. Use portamento "
+            "of roughly 100 milliseconds up and down. Use a pulse-wave voice, "
+            "a rounded low-pass timbre, short gaps and an internal clock."
+        )
+
+        class InventoryRendered(Exception):
+            pass
+
+        def check_inventory(model_inventory, *_args, **_kwargs):
+            self.assertEqual(set(inv["Library"]["modules"]),
+                             set(model_inventory["Library"]["modules"]))
+            self.assertNotIn("Unrelated", model_inventory)
+            raise InventoryRendered
+
+        with mock.patch.object(P, "catalog", return_value={}), \
+                mock.patch.object(P, "module_index", return_value={}), \
+                mock.patch.object(P, "find_claude", return_value="unused"), \
+                mock.patch.object(P, "render_inventory", side_effect=check_inventory):
+            with self.assertRaises(InventoryRendered):
+                P._generate(prompt, inv, None)
+
     def test_generic_drone_shortlist_keeps_audible_entropy_candidate(self) -> None:
         inv = inventory()
         selected: set[tuple[str, str]] = set()
@@ -415,6 +463,33 @@ class FreshGenerationEligibilityTest(unittest.TestCase):
                 broken = I.apply_mistake(patch, mistake, inv, roles)
                 self.assertIsNotNone(broken)
                 self.assertIn(description, I.check(broken, inv, idiom, roles))
+
+    def test_stereo_output_roles_leave_internal_sources_available(self) -> None:
+        brief = ("Build a self-playing stereo drone with a sustained tone, "
+                 "gentle pitch variation, and slow modulation of stereo effects. "
+                 "Use a #Reverb module.")
+        inv = inventory()
+        inv["EffectsFixture"] = {"modules": {"Room": {
+            "tags": ["Reverb"], "inputs": ["Left", "Right"],
+            "outputs": ["Left", "Right"],
+            "roles_in": ["Audio", "Audio"], "roles_out": ["Audio", "Audio"],
+        }}}
+        captured = {}
+
+        def capture_inventory(inv, *args, **kwargs):
+            captured.update(inv)
+            raise LookupError("captured provider inventory")
+
+        with mock.patch.object(P, "catalog", return_value={}), \
+                mock.patch.object(P, "module_index", return_value={}), \
+                mock.patch.object(P, "find_claude", return_value="codex"), \
+                mock.patch.object(P, "render_inventory", side_effect=capture_inventory):
+            with self.assertRaisesRegex(LookupError, "captured provider inventory"):
+                P._generate(brief, inv, None)
+
+        self.assertIn("AudioInterface2", captured["Core"]["modules"])
+        self.assertIn("Syzygy", captured["CVfunkModulations"]["modules"])
+        self.assertIn("Room", captured["EffectsFixture"]["modules"])
 
     def test_explicit_fresh_request_refuses_before_provider_resolution(self) -> None:
         inv = inventory()

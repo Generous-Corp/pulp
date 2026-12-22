@@ -2783,8 +2783,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "77e25cd3ab2b94ee8e0b1b1e5a883a5f0d826b78",
-          "object_id": "f848c6bfe7095a42d72bd9ccd0d3aa2af13c35c2",
+          "revision": "b78ada00e812541857a916c9cc7cc4432292e8fe",
+          "object_id": "b5d4ee40412f10dadebbe6a0fc0d92753c5e3714",
           "object_type": "blob"
         },
         {
@@ -3010,8 +3010,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".github/workflows/release-cli.yml",
           "state": "pulp-owned-retained",
-          "revision": "37ab3be9a605a9e612bc0705f769c259ad79a99c",
-          "object_id": "08b4dc1369e0c4563e527f8de895ef5ddbd965f5",
+          "revision": "6371c5e168bf81c5e24f806dcb44341673f83416",
+          "object_id": "f128bc87bf4df0cd89860dbee3bc204a191c10e8",
           "object_type": "blob"
         },
         {

@@ -95,6 +95,10 @@ on a real PR. Do them in order.
    `tools/ci/sync_job_parity.json` names what `gates.sh` runs itself, and
    `tools/scripts/test_gates_sync_parity.py` fails when the workflow and
    `gates.sh` disagree.
+   A finisher can pass `--require-compiles` to return 75 before preflight on
+   a compiled diff when the host refuses compiles. The compile attestation
+   must match the full current HEAD. For a pull request to main, pair it with
+   `--local-only` to leave the covered suites to required CI.
    The pre-push hook and `local_diff_cover.sh` (exit 4) refuse the
    diff-coverage build the same way, and the hook ends "gates clean except
    diff coverage: NOT CHECKED". Run the full set on m1 (`light`) or a
@@ -227,6 +231,12 @@ on a real PR. Do them in order.
    together; do not hand-raise one number. A timed-out leg is re-run once by
    the release reconciler (`rerun-failed-jobs`), so a hang no longer waits for
    the drought alarm. See `docs/guides/release-watchdog.md`.
+
+   `release-cli.yml` pins `softprops/action-gh-release` to the full upstream
+   tag commit, currently v3.0.6 at
+   `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
+   exact upstream tag commit and add the corresponding Vellum expansion watch
+   event before merging.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
 4. **Read `mergeStateStatus` correctly:**
@@ -295,6 +305,11 @@ be absent without appearing in that field. Configure against the immutable
 Skia cache generation so the manifest can identify the pinned Skia link input.
 Apply `external_link_violations` before uploading the manifests.
 
+The Android rows install the NDK that the closure pins into the SDK-managed
+layout when the runner lacks it, check for its toolchain file, and only then
+export its root. `test_workflow_lint.py` checks the install order and the reuse
+of the pin.
+
 ## A `run:` step stops at the first failing command
 
 GitHub's default shell for `run:` is `bash -e {0}` (no pipefail), so a step
@@ -315,6 +330,10 @@ fixtures all passed, with `printf: write error: Broken pipe` one line above.
 Search a captured variable with a here-string (`grep -Fq "$m" <<<"$output"`)
 instead of piping `printf` into it. `tools/ci/test_android_fixture_lane.py`
 reproduces the case through a fake `adb` (marker first, then 200k lines).
+
+A writer that never ends has the same problem: `yes | sdkmanager --licenses`
+fails with status 141 once `sdkmanager` exits. Write `{ yes || true; } |` so
+only the consumer's status counts, as `vellum-platform-closure.yml` does.
 
 ## Build emitters always use the governor
 
@@ -6240,9 +6259,10 @@ bisectable.
   `wam_feature_runner.mjs` — so a regression in the state codec or chain runtime
   fails here rather than only in a browser.
   The WAM and WebCLAP fixtures run with `PULP_WEB_UI` on and off. The off job
-  checks the compile databases for editor sources. Only the on job fetches
-  Skia and runs the editor and GPU-worker browser fixtures. The SuperConvolver
-  UI fixture configures `PULP_WEBUI_GANESH_TEST=ON` and runs with
+  checks the compile databases for editor sources and configures SuperConvolver
+  without setting `PULP_WEB_UI` to verify the default. Editor and GPU-worker
+  fixtures set `PULP_WEB_UI=ON` explicitly. The SuperConvolver UI fixture also
+  sets `PULP_WEBUI_GANESH_TEST=ON` and runs with
   `--require-ganesh-test` so CI fails if the test export is missing.
 - **`web-plugins.yml` also hosts a non-browser job: `Timeline fixture corpus
   (WASM)`.** It builds `pulp-fixture-runner` through the Emscripten-only root

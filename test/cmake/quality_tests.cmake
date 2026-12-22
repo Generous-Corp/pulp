@@ -1457,7 +1457,10 @@ if(Python3_Interpreter_FOUND)
     if(APPLE)
         add_test(NAME combined-installer-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_combined_installer.py")
-        set_tests_properties(combined-installer-selftest PROPERTIES COST 45)
+        # Three idle runs measured 22.56-22.94s after the heartbeat helper
+        # stopped waiting on its cancelled sleep. Keep more than 2x headroom
+        # for ordinary host load.
+        set_tests_properties(combined-installer-selftest PROPERTIES TIMEOUT 90 COST 45)
         # Product projection over the shared recipe: a current exact Forge
         # build contributes only Modular AU/VST3/CLAP/Standalone, and the
         # expanded-package check rejects sibling Forge product bundles.
@@ -2121,10 +2124,8 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(clean-worktree-planning-selftest PROPERTIES TIMEOUT 300)
         set_property(TEST clean-worktree-planning-selftest APPEND PROPERTY LABELS environment-bound)
 
-        # clean_worktrees.sh removes whole worktrees, so its guard is the one
-        # that must never be merely present: the suite stages a live process and
-        # asserts the busy tree survives. That case fails when the guard
-        # regresses, which is what makes registering it worth the runtime.
+        # The suite feeds process listings to the removal guard and checks that
+        # busy worktrees survive while clean idle worktrees are removed.
         add_test(NAME clean-worktrees-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktrees
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")

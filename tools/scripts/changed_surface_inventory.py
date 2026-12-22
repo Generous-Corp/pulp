@@ -863,7 +863,9 @@ def source_script_command(entry: CTestEntry, model: CodeModel) -> bool:
     """Recognize a source script entry point without a build-tree argument."""
     command = entry.command
     build = Path(model.build_root)
-    if not command or any(Path(ref).is_relative_to(build) for ref in command_path_refs(command)):
+    if not command or declared_targets(entry) or any(
+        Path(ref).is_relative_to(build) for ref in command_path_refs(command)
+    ):
         return False
     working_dir = entry.properties.get("WORKING_DIRECTORY", model.build_root)
     if not isinstance(working_dir, str):
@@ -1965,7 +1967,8 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
             # Path-selected tests may consume artifacts whose sources did not change.
             run_entries = [entry for entry in inventory if entry.name in tests]
             direct_targets = {
-                target for entry in run_entries for target in command_owners(entry.command, index)
+                target for entry in run_entries
+                for target in command_owners(entry.command, index) | declared_targets(entry)
             } - fixture_targets
             selected |= direct_targets
             source_tests = tests - {
