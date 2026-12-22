@@ -13,9 +13,9 @@ std::vector<std::string> gate_failures(const GateProfile& p, const GateReading& 
     const auto number = [](auto v) { return v && std::isfinite(*v) && *v >= 0; };
     if (!number(r.load) || *r.load > p.max_load)
         failures.emplace_back("load");
-    if (!number(r.idle_seconds) || *r.idle_seconds < p.min_idle_seconds)
+    if (p.min_idle_seconds > 0 && (!number(r.idle_seconds) || *r.idle_seconds < p.min_idle_seconds))
         failures.emplace_back("input-idle");
-    if (!number(r.free_bytes) || *r.free_bytes < p.min_free_bytes)
+    if (p.min_free_bytes > 0 && (!number(r.free_bytes) || *r.free_bytes < p.min_free_bytes))
         failures.emplace_back("free-disk");
     if (p.require_ac && r.ac != true)
         failures.emplace_back("AC power");

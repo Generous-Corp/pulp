@@ -961,11 +961,9 @@ def ninja_target_outputs(build: Path, name: str) -> set[Path] | None:
 
 
 def tests_needing_targets(build: Path, tests: list[str]) -> dict[str, set[str]]:
-    # Use the same generated CTest projection as changed-surface selection.
-    # It preserves custom PULP_SELECT_WITH_TARGETS properties and the fixture
-    # relationships from the configured build instead of reconstructing a
-    # partial inventory here.
-    entries = inventory.load_projection_ctest_entries(build)
+    # Explicit selection can reach tests and fixture providers outside the
+    # authoritative corpus, including slow-affected SDK tests.
+    entries = inventory.load_projection_ctest_entries(build, include_excluded=True)
     if entries is None:
         raise inventory.InventoryError("configured CTest selection data is unavailable")
     declarations = [(entry, inventory.declared_targets(entry)) for entry in entries]
