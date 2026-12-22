@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import concurrent.futures
 from pathlib import Path
 import plistlib
 import re
@@ -1362,5 +1363,46 @@ class CombinedInstallerTest(unittest.TestCase):
         self.assertIn('hostArchitectures="x86_64"', xml)
 
 
+def _test_ids(suite: unittest.TestSuite) -> list[str]:
+    ids: list[str] = []
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            ids.extend(_test_ids(item))
+        else:
+            ids.append(item.id())
+    return ids
+
+
+def _run_parallel() -> int:
+    """Run isolated installer cases concurrently to keep the graph test short.
+
+    Every case creates its own temporary toolchain and payload tree, so process
+    workers preserve the same coverage while avoiding a serial minute-long
+    queue of shell packaging invocations. A worker re-enters this file with a
+    fixed list of test IDs and therefore uses unittest's normal failure output.
+    """
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    ids = [test_id.removeprefix("__main__.") for test_id in _test_ids(suite)]
+    jobs = max(1, min(4, int(os.environ.get("PULP_COMBINED_INSTALLER_JOBS", "4"))))
+    chunks = [ids[index::jobs] for index in range(jobs) if ids[index::jobs]]
+    env = {**os.environ, "PULP_COMBINED_INSTALLER_WORKER": "1", "PYTHONIOENCODING": "utf-8"}
+
+    def run_chunk(chunk: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, __file__, *chunk], cwd=ROOT, env=env,
+            encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            check=False,
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+        results = list(pool.map(run_chunk, chunks))
+    for result in results:
+        if result.stdout:
+            print(result.stdout, end="")
+    return 0 if all(result.returncode == 0 for result in results) else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if os.environ.get("PULP_COMBINED_INSTALLER_WORKER") == "1":
+        unittest.main()
+    raise SystemExit(_run_parallel())
