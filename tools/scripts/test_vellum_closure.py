@@ -2344,6 +2344,22 @@ class SkiaLinkInputTests(unittest.TestCase):
                 self.assertTrue(external_link_violations(document(stale), candidate_platform=platform))
             self.assertTrue(external_link_violations(good | {"external_inputs": []}, candidate_platform=platform))
 
+    def test_normal_darwin_link_uses_the_m161_renderer_tuple(self):
+        from vellum_closure import external_link_violations, fetchcontent_pins
+
+        renderer = {"skia_commit": "1" * 40, "asset": {"sha256": "2" * 64}}
+        active = fetchcontent_pins(REPO_ROOT)["skia"]
+        with unittest.mock.patch("fetch_skia_for_release.candidate_renderer", return_value=renderer) as resolve:
+            darwin = fetchcontent_pins(REPO_ROOT, renderer_platform="darwin-arm64")["skia"]
+            self.assertEqual(darwin, {**active, "pin": "1" * 40, "assets": ["2" * 64]})
+            resolve.assert_called_once_with("darwin-arm64", REPO_ROOT)
+            link = skia_link(darwin)
+            document = {"targets": [{"name": "pulp-canvas", "compile_definitions": ["PULP_HAS_SKIA=1"],
+                                     "external_link_inputs": [link]}],
+                        "external_inputs": [skia_input(darwin)]}
+            self.assertEqual(external_link_violations(document, renderer_platform="darwin-arm64"), [])
+            self.assertTrue(external_link_violations(document))
+
     def test_candidate_configure_rejects_a_different_target_or_missing_gpu(self):
         from vellum_closure import candidate_configure_violations
 
@@ -2384,6 +2400,21 @@ class SkiaLinkInputTests(unittest.TestCase):
                                     "CMAKE_GENERATOR_PLATFORM:INTERNAL=x64\n",
                                     encoding="utf-8")
                                 self.assertTrue(candidate_configure_violations(platform, {"configure": good}, build))
+
+    def test_normal_darwin_configure_requires_native_arm64_gpu(self):
+        from vellum_closure import darwin_arm64_platform_violations
+
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "CMakeCache.txt").write_text(
+                "CMAKE_OSX_ARCHITECTURES:STRING=arm64\n", encoding="utf-8")
+            good = gpu_configure(system="Darwin", processor="arm64")
+            self.assertEqual(darwin_arm64_platform_violations({"configure": good}, build), [])
+            bad = gpu_configure(system="Darwin", processor="x86_64")
+            self.assertTrue(darwin_arm64_platform_violations({"configure": bad}, build))
+            (build / "CMakeCache.txt").write_text(
+                "CMAKE_OSX_ARCHITECTURES:STRING=x86_64\n", encoding="utf-8")
+            self.assertTrue(darwin_arm64_platform_violations({"configure": good}, build))
 
     def test_link_input_must_name_the_archive_by_path_and_digest(self):
         from vellum_closure import external_link_violations, fetchcontent_pins
