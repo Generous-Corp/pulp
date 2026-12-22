@@ -452,6 +452,7 @@ if(Python3_Interpreter_FOUND)
     # which PROCESSORS declares (tools/scripts/ctest_scheduling_policy.py).
     set_tests_properties(agent-capability-installed-sdk PROPERTIES
         LABELS "slow-affected;agent-capability-installed-sdk"
+        PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
         RESOURCE_LOCK agent-capability-manifest-source
         COST 200
         PROCESSORS 2)
