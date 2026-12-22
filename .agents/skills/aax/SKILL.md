@@ -963,3 +963,8 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 Keep these workflows separate. Pulp can build and validate a free AAX plug-in without adding iLok authorization or product copy protection. A normal public Pro Tools installation still requires the final AAX bundle to be PACE-wrapped/signed. Treat that as a release-signing input, not as a product licensing feature.
 
 For release packaging, accept a pre-wrapped and pre-signed AAX bundle, verify it, and never run an ordinary outer `codesign --force` after PACE wrapping. If `wraptool` reports a missing PACE entitlement, report an AAX code-signing-tool access problem and direct the developer to Avid Developer Support. Do not tell them to buy or enable commercial PACE Fusion, and do not add iLok copy protection unless they explicitly want product licensing.
+
+
+## Scaffold defaults and layout IDs
+
+On macOS, a Vellum scaffold registers the custom AAX editor so Pro Tools matches the AU, VST3 and CLAP editor. Scaffolds that use the host parameter strip keep the generic AAX entry. Effects and gain templates declare mono and stereo inserts. Preserve the first existing layout when adding another layout because AAX component IDs follow declaration order.
