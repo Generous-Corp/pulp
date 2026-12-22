@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -228,6 +230,45 @@ class LayerTests(unittest.TestCase):
         for line in calls:
             self.assertTrue(line.endswith("locked=1 auto_install=0"), line)
 
+    def python_path_without_tomllib(self) -> Path:
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "python3"
+        stub.write_text(
+            "#!/bin/sh\n"
+            "case \"$*\" in\n"
+            "  '-c import sys; print(sys.executable)') printf '%s\\n' \"$0\"; exit 0;;\n"
+            "  *'import tomllib'*|'- '*'.toml') echo \"No module named 'tomllib'\" >&2; exit 1;;\n"
+            "esac\n"
+            f"exec {shlex.quote(sys.executable)} \"$@\"\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        return bin_dir
+
+    def test_selects_python_with_tomllib_when_python3_lacks_it(self) -> None:
+        bin_dir = self.python_path_without_tomllib()
+        (bin_dir / "python3.12").symlink_to(sys.executable)
+
+        out = self.run_layer(self.manifest(), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                             PULP_CI_PYTHON="")
+
+        self.assertEqual(0, out.returncode, out.stderr)
+
+    def test_reports_missing_tomllib_once_when_no_python_has_it(self) -> None:
+        bin_dir = self.python_path_without_tomllib()
+        for name in ("bash", "dirname"):
+            (bin_dir / name).symlink_to(shutil.which(name) or f"/usr/bin/{name}")
+        manifest = self.manifest()
+
+        out = self.run_layer(manifest, PATH=str(bin_dir), PULP_CI_PYTHON="")
+
+        self.assertEqual(1, out.returncode)
+        self.assertEqual(
+            [f"mise-golden-layer: Python 3.11 or newer with tomllib is required to read {manifest}"],
+            out.stderr.splitlines(),
+        )
+
     def test_installs_the_locked_toolchain_and_rust_by_name_and_reports(self) -> None:
         out = self.run_layer(self.manifest())
         self.assertEqual(0, out.returncode, out.stderr)
@@ -301,6 +342,7 @@ class LayerTests(unittest.TestCase):
         repo = self.tmp / "repo"
         (repo / "tools/ci").mkdir(parents=True)
         shutil.copy2(LAYER, repo / "tools/ci/mise-golden-layer.sh")
+        shutil.copy2(ROOT / "tools/ci/find_python311.py", repo / "tools/ci/find_python311.py")
         (repo / "tools/toolchain").mkdir(parents=True)
         for name in (".mise.toml", ".mise.toolchain.toml", "mise.toolchain.lock", "tools/toolchain/expected.json"):
             shutil.copy2(ROOT / name, repo / name)
