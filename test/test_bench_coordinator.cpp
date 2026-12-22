@@ -230,3 +230,30 @@ TEST_CASE("Bench does not seal a chunk whose begin record was never persisted",
     REQUIRE(append_throws.releases == 1);
     REQUIRE_FALSE(journal_has_end(append_throws.journal));
 }
+
+TEST_CASE("Bench worker requests validate plan bounds and control identity",
+          "[bench-coordinator]") {
+    bench_fixture::Harness harness;
+    Request request{0, 0, 'A', "cpu", 500};
+    std::string error;
+    const auto parsed = parse_request(request_json(harness.batch.plan, request), error);
+    REQUIRE(parsed);
+    CHECK(parsed->second.control == "cpu");
+    CHECK(parsed->second.side == 'A');
+    request.config = static_cast<int>(harness.batch.plan.configs.size());
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.config = -1;
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.config = 0;
+    request.pair = -1;
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.pair = 0;
+    request.control = "unknown";
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.control = "aa";
+    request.side = 'Z';
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.side = 'A';
+    request.timeout_ms = harness.batch.plan.worker_timeout_ms + 1;
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+}

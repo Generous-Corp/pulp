@@ -109,9 +109,21 @@ class BenchSchema(unittest.TestCase):
             self.assertEqual(run("env", "--json").returncode, 3)
             bundle = directory / "fixture.clap"
             bundle.write_bytes(b"fixture, never loaded")
-            missing = run("ab", "--a", str(bundle), "--b", str(bundle))
+            gate = directory / "gate.json"
+            gate.write_text(json.dumps({
+                "max_load": 100.0,
+                "min_idle_seconds": 0.0,
+                "min_free_bytes": 0.0,
+                "require_ac": False,
+                "require_low_power_off": False,
+                "require_nominal_thermal": False,
+            }), encoding="utf-8")
+            missing = run("ab", "--a", str(bundle), "--b", str(bundle),
+                          "--suite", "cpu", "--rates", "48000", "--blocks", "64",
+                          "--pairs", "30", "--gate-profile", str(gate),
+                          "--out", str(directory / "missing-out"))
             self.assertEqual(missing.returncode, 2)
-            self.assertIn("worker missing", missing.stderr)
+            self.assertIn("plugin load failed", missing.stderr)
 
 
 if __name__ == "__main__":

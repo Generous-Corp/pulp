@@ -1,5 +1,6 @@
 #include "support/bench_fixture.hpp"
 #include "tools/bench/src/analysis_detail.hpp"
+#include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace pulp::bench;
@@ -136,6 +137,37 @@ TEST_CASE("Bench fairness-only report exits 0 after a successful fairness captur
     REQUIRE(run_chunk(h.batch, h.hooks()).finished);
     const auto report = make_report(h.batch);
     REQUIRE(report.exit_code == 0);
+}
+
+TEST_CASE("Bench report keeps fresh startup verdicts when warm startup is unavailable",
+          "[bench-report]") {
+    bench_fixture::Harness h;
+    h.batch.plan.suites = {"startup"};
+    auto hooks = h.hooks();
+    hooks.worker = [](const auto& p, const auto& r) {
+        auto w = bench_fixture::worker(p, r);
+        for (auto& sample : w.samples) {
+            if (sample.metric.starts_with("startup.warm.")) {
+                sample.value = std::nullopt;
+                sample.unavailable_reason = "worker does not measure warm lifecycle";
+            } else if (r.control == "startup-delay" && r.side == 'B' &&
+                       sample.metric == "startup.fresh.instantiate") {
+                sample.value = 120.0 + r.pair;
+            }
+        }
+        return w;
+    };
+    REQUIRE(run_chunk(h.batch, hooks).finished);
+    const auto report = make_report(h.batch);
+    REQUIRE(report.exit_code == 0);
+    const auto document = choc::json::parse(report.json);
+    bool fresh_verdict = false;
+    for (const auto metric : document["metrics"])
+        if (metric["metric"].getString() == "startup.fresh.instantiate") {
+            fresh_verdict = metric["verdict"].getString() != "unavailable";
+            break;
+        }
+    REQUIRE(fresh_verdict);
 }
 
 TEST_CASE("Bench controls-only report exits 0 when every control passes", "[bench-report]") {
