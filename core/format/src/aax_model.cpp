@@ -95,7 +95,9 @@ uint32_t derive_native_plugin_id(uint32_t base_id, std::size_t variant_index) {
 
     auto text = fourcc_string(base_id);
     if (variant_index < kSuffixes.size()) {
-        text[3] = kSuffixes[variant_index];
+        const char suffix = kSuffixes[variant_index];
+        // Index zero keeps the original ID and never uses the generated '0'.
+        text[3] = text[3] == suffix ? kSuffixes.front() : suffix;
         return fourcc(text);
     }
 

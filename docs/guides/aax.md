@@ -182,17 +182,17 @@ PULP_AAX_PLUGIN(my_namespace::create_my_processor)
 PULP_AAX_PLUGIN_WITH_GUI(my_namespace::create_my_processor)
 ```
 
-`PULP_AAX_PLUGIN` is the default, and scaffolds from `pulp create` use it. The
-parameter strip is plain, but it works and it is the only AAX UI any Pulp plugin
-has shipped with, so rebuilding never trades it away on its own.
+On macOS, `pulp create` registers the custom AAX editor for projects
+generated with Vellum. Projects that use the host's parameter strip use
+`PULP_AAX_PLUGIN`. Existing projects choose their editor in `aax_entry.cpp`.
+Open the signed build in Pro Tools before shipping and check that the custom
+editor opens, responds to controls, and reopens after session recall.
 
-`PULP_AAX_PLUGIN_WITH_GUI` is a deliberate opt-in. The custom editor has not
-been validated in Pro Tools itself — no Avid SDK runs in Pulp's CI, and no Pulp
-plugin has been loaded into Pro Tools with the editor registered — so choosing
-it means choosing an unproven path over a working one. It also needs a
-Skia-enabled build: without Skia the Windows host falls back to the no-op
-factory and the plugin loads with no editor at all. If you opt in, validate in
-Pro Tools yourself before shipping.
+Generated effects and gain plug-ins advertise stereo-to-stereo and
+mono-to-mono inserts in `supported_bus_layouts`. For an effect designed for
+one layout, declare only that layout. For a released plug-in, keep the
+existing layouts in their original order and append new ones. Layout order
+determines AAX component IDs used by saved sessions.
 
 A processor that supplies `Processor::editor_factory()` can use that editor
 through the custom AAX GUI on macOS. The contract editor follows the host
@@ -260,11 +260,17 @@ AAX signing and product copy protection are separate concerns.
 - A product does not need to add iLok authorization or copy-protection behavior just because it ships an AAX plug-in.
 - A product that does use copy protection has an additional licensing and activation workflow. Pulp does not require that workflow for AAX builds.
 
-Pulp builds and validates the AAX bundle locally. The release package accepts an already PACE-wrapped and signed AAX bundle through the `aax` plugin input. It must not run ordinary outer `codesign --force` after PACE wrapping, because that can invalidate the PACE seal.
+Pulp builds and validates the AAX bundle locally. The release package accepts a
+PACE-signed AAX bundle through the `aax` plug-in input. Preserve the bundle's
+signature during packaging. Running outer `codesign --force` after PACE signs
+the bundle can invalidate the PACE seal.
 
-A typical free AAX release therefore has two paths:
+For an AAX plug-in whose users need no product activation:
 
 1. Build with the Avid SDK and run DigiShell/AAX Validator.
-2. Have the developer-supplied AAX code-signing toolchain wrap/sign the final bundle, then pass that bundle to the installer recipe for Apple signing, notarization, and packaging.
+2. Use PACE's `wraptool sign` operation to sign the final bundle. Verify it with
+   `wraptool verify` and Apple's strict signature check.
+3. Pass that signed bundle to the installer recipe for packaging and Apple
+   notarization, then test the installed bundle in retail Pro Tools.
 
 If `wraptool` reports a missing PACE entitlement, that is a signing-tool access issue. It does not mean the product needs iLok copy protection. Request AAX code-signing-tool access from Avid Developer Support and describe the exact `wraptool` error. Do not request a commercial PACE product or add an iLok authorization flow unless the product independently requires copy protection.

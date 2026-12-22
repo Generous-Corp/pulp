@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
-// {{PLUGIN_NAME}} — Stereo gain plugin with bypass
+// {{PLUGIN_NAME}} — Gain plugin with bypass
 
 namespace {{NAMESPACE}} {
 
@@ -24,6 +24,10 @@ inline pulp::format::PluginDescriptor make_descriptor() {
         .bundle_id = "{{BUNDLE_ID}}",
         .version = "{{VERSION}}",
         .category = pulp::format::PluginCategory::Effect,
+        .supported_bus_layouts = {
+            {.inputs = {2}, .outputs = {2}, .name = ""},
+            {.inputs = {1}, .outputs = {1}, .name = ""},
+        },
     };
 }
 
