@@ -81,6 +81,43 @@ class BenchSchema(unittest.TestCase):
         self.assertTrue(validate(broken, schema("plan")))
 
     @unittest.skipUnless(CLI, "host CLI execution not requested")
+    def test_worker_uses_reference_for_both_control_sides(self):
+        if not cli_available(CLI):
+            self.skipTest("host CLI has not been built")
+
+        def run(*args):
+            return subprocess.run([CLI, "bench", *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
+
+        environment = json.loads(run("env", "--json").stdout)
+        if not environment["worker_available"]:
+            self.skipTest("native benchmark worker is unavailable")
+
+        plan, _ = fixture()
+        # Distinct load refusals identify the selected bundle without a live plug-in.
+        plan.update(a="A.component", b="B.unknown", format="", suites=["cpu"])
+        with tempfile.TemporaryDirectory(prefix="pulp-bench-routing-") as temp:
+            request = Path(temp) / "request.json"
+            result = Path(temp) / "result.json"
+            for control, side, expected in (
+                ("aa", "A", "AU worker unavailable"),
+                ("aa", "B", "AU worker unavailable"),
+                ("cpu", "B", "AU worker unavailable"),
+                ("comparison", "A", "AU worker unavailable"),
+                ("comparison", "B", "cannot infer plugin format"),
+            ):
+                with self.subTest(control=control, side=side):
+                    request.write_text(json.dumps({
+                        "schema": "pulp.bench.request.v1",
+                        "plan": plan,
+                        "request": dict(config=0, pair=0, side=side, control=control, timeout_ms=60000),
+                    }), encoding="utf-8")
+                    if result.exists():
+                        result.unlink()
+                    process = run("__worker", "--request", request, "--result", result)
+                    self.assertNotEqual(process.returncode, 0)
+                    self.assertIn(expected, json.loads(result.read_text(encoding="utf-8"))["reason"])
+
+    @unittest.skipUnless(CLI, "host CLI execution not requested")
     def test_actual_report_schema_replay_and_exit_codes(self):
         if not cli_available(CLI):
             self.skipTest("host CLI has not been built")
@@ -106,7 +143,15 @@ class BenchSchema(unittest.TestCase):
             bad = run("report", temp, "--json")
             self.assertEqual(bad.returncode, 2)
             self.assertIn("torn journal", bad.stderr)
-            self.assertEqual(run("env", "--json").returncode, 3)
+            environment = run("env", "--json")
+            reading = json.loads(environment.stdout)
+            probes = ("load", "idle_seconds", "free_bytes", "ac", "low_power", "thermal_nominal")
+            if any(reading["gate"].get(name) is None for name in probes):
+                self.assertFalse(reading["gate_passed"])
+                self.assertEqual(environment.returncode, 3)
+            else:
+                self.assertEqual(environment.returncode, 0 if reading["gate_passed"] else 1)
+            self.assertEqual(reading["gate_passed"], not reading["gate_failures"])
             bundle = directory / "fixture.clap"
             bundle.write_bytes(b"fixture, never loaded")
             gate = directory / "gate.json"
