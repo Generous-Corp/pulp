@@ -207,6 +207,10 @@ portable; never blanket-exempt the containing Rack or packaging file.
 The control-shipping artifact scanner is one such contract: its non-Apple
 validation accepts both x86 and ARM spellings emitted by native inspection
 tools, so its paired ARM predicates are narrowly allowlisted.
+The closure-only M161 renderer opt-in in `fetch_skia_for_release.py`
+(`closure_m161 and matrix_platform == "darwin-arm64"`) is another: it applies
+only when the Vellum platform-closure workflow passes `--closure-m161` for the
+darwin-arm64 export, and never picks the assets ordinary Pulp builds fetch.
 
 An allowlist entry that suppresses no finding in a scanned file is reported
 as class C6 (stale exemption): delete it when the code it excused goes away,

@@ -113,3 +113,5 @@ tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": "darwin-arm64"
 tools/scripts/fetch_skia_for_release.py :: **{platform: platform for platform in CANDIDATE_SKIA_SELECTORS if platform != "darwin-arm64"}
 tools/scripts/fetch_skia_for_release.py :: "darwin-arm64": "macos-arm64"
 tools/scripts/fetch_skia_for_release.py :: "mac-arm64": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
+# Closure-only M161 selector is explicitly scoped by the workflow flag and does not choose ordinary Pulp assets.
+tools/scripts/fetch_skia_for_release.py :: closure_m161 and matrix_platform == "darwin-arm64"

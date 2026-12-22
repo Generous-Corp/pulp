@@ -191,6 +191,33 @@ class ExpectedLibraryPath(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "source revisions"):
                         fetch_skia.candidate_renderer("linux-x64", source_root)
 
+    def test_default_darwin_keeps_the_normal_manifest_asset(self):
+        repo_root = SCRIPT.parents[2]
+        _, asset = fetch_skia.manifest_asset("darwin-arm64", repo_root)
+        self.assertIn("chrome/m158-attested.2/", asset["url"])
+
+    def test_darwin_closure_resolves_m161_attested3_and_rejects_digest_mismatch(self):
+        repo_root = SCRIPT.parents[2]
+        manifest_key, asset = fetch_skia.manifest_asset(
+            "darwin-arm64", repo_root, closure_m161=True)
+        self.assertEqual(manifest_key, "mac-arm64")
+        self.assertEqual(pathlib.PurePosixPath(asset["url"]).name,
+                         "skia-build-mac-universal-gpu-release.zip")
+        self.assertIn("chrome/m161-attested.3/", asset["url"])
+        self.assertEqual(asset["sha256"], fetch_skia.CANDIDATE_ASSET_SHA256["mac-arm64"])
+
+        with tempfile.TemporaryDirectory() as td:
+            source_root = pathlib.Path(td)
+            record = source_root / fetch_skia.CANDIDATE_RECORD
+            record.parent.mkdir(parents=True)
+            broken = json.loads((repo_root / fetch_skia.CANDIDATE_RECORD).read_text(encoding="utf-8"))
+            broken["skia"]["release_assets"]["mac-arm64"]["sha256"] = "0" * 64
+            record.write_text(json.dumps(broken), encoding="utf-8")
+            (source_root / "tools/deps/manifest.json").write_text(
+                json.dumps({"render_toolchain_candidates": {"chrome/m161": {"skia": {}}}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid M161 archive pin"):
+                fetch_skia.manifest_asset("darwin-arm64", source_root, closure_m161=True)
+
     def test_candidate_platform_mapping_uses_the_canonical_simulator_selector(self):
         self.assertEqual(fetch_skia.CANDIDATE_SKIA_SELECTORS["ios-simulator-arm64"],
                          "ios-simulator-arm64-x86_64")
