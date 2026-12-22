@@ -11,7 +11,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pulp_ui_deletion_inventory import LEDGER, ROOT, inventory, main, render_json, render_summary
+from pulp_ui_deletion_inventory import (
+    LEDGER,
+    ROOT,
+    canvas_removal_readiness,
+    inventory,
+    main,
+    render_json,
+    render_summary,
+)
 
 
 LEGACY_ROWS = {
@@ -614,6 +622,43 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
             with self.assertRaises(SystemExit) as raised:
                 inventory(root)
         self.assertIn(LEDGER, str(raised.exception))
+
+    def test_canvas_removal_readiness_rejects_platform_edges_and_unpinned_exports(self):
+        def check(extra=None, receipt_files=None, frozen=None):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                files = {
+                    LEDGER: "",
+                    ".github/vellum-export-receipt/pin.json": json.dumps({
+                        "receipt_path": ".github/vellum-export-receipt/receipt.json",
+                        "frozen_paths": frozen or [],
+                    }),
+                    ".github/vellum-export-receipt/receipt.json": json.dumps({
+                        "files": receipt_files or [],
+                    }),
+                }
+                files.update(extra or {})
+                for name, contents in files.items():
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(contents, encoding="utf-8")
+                subprocess.run(["git", "init", "-q", str(root)], check=True)
+                subprocess.run(["git", "add", "--", *files], cwd=root, check=True)
+                return canvas_removal_readiness(root)
+
+        self.assertTrue(check()["ready"])
+
+        report = check({
+            "core/canvas/include/pulp/canvas/canvas.hpp": "#pragma once\n",
+            "integrations/legacy-platform-hosts/win/editor.cpp":
+                "#include <pulp/canvas/canvas.hpp>\n",
+        })
+        self.assertFalse(report["ready"])
+        self.assertIn("platform UI edges remain", report["problems"])
+
+        report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp"}])
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["unpinned_export_sources"], ["core/canvas/src/canvas.cpp"])
 
 
 if __name__ == "__main__":

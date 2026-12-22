@@ -30,6 +30,7 @@ from pulp_ui_render_boundary import RENDER_2D, RENDER_HOLD, RenderBoundary
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
+PIN_PATH = ".github/vellum-export-receipt/pin.json"
 ORIGINAL_SUBSYSTEMS = (
     "core/canvas", "core/render", "core/view", "core/view/js",
     "core/timeline_view", "tools/import-design", "tools/design-ab", "tools/design",
@@ -753,6 +754,55 @@ def deletion_census(paths, texts, parsed, unparsed, render, scope, target_tokens
     }
 
 
+def canvas_removal_readiness(root: Path) -> dict:
+    """Refuse Canvas/2D deletion while platform UI or export pins remain."""
+    census = inventory(root, census=True)
+    platform_edges = []
+    for row in census["units"]["14"]["remaining_references"]:
+        if row["path"].startswith(HOST_ROOT):
+            platform_edges.append(row)
+
+    problems = []
+    if platform_edges:
+        problems.append("platform UI edges remain")
+
+    pin_file = root / PIN_PATH
+    unpinned = []
+    if not pin_file.is_file():
+        unpinned.append(PIN_PATH)
+    else:
+        try:
+            pin = json.loads(pin_file.read_text(encoding="utf-8"))
+            frozen = pin["frozen_paths"]
+            receipt_path = pin["receipt_path"]
+            receipt = json.loads((root / receipt_path).read_text(encoding="utf-8"))
+            exported = [row["pulp_path"] for row in receipt["files"]]
+            if not isinstance(frozen, list) or not isinstance(exported, list):
+                raise (TypeError("pin and receipt paths must be arrays"))
+            for path in exported:
+                if not (path.startswith("core/canvas/") or
+                        (path.startswith("core/render/") and
+                         PurePosixPath(path).stem in RENDER_2D)):
+                    continue
+                if not any(path == item or item.endswith("/") and path.startswith(item)
+                           for item in frozen):
+                    unpinned.append(path)
+        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            unpinned.append(f"{PIN_PATH}: {error}")
+    if unpinned:
+        problems.append("exported Canvas/2D sources are not pinned")
+
+    return {
+        "schema_version": 1,
+        "regenerate": f"{COMMAND} --check-canvas-removal",
+        "platform_ui_edges": platform_edges,
+        "unpinned_export_sources": unpinned,
+        "census": census,
+        "ready": not problems,
+        "problems": problems,
+    }
+
+
 def inventory(root: Path, *, census=False) -> dict:
     paths = tracked_files(root)
     texts = {
@@ -1153,8 +1203,14 @@ def main() -> int:
                       help="list references that remain for deletion units 14 through 18")
     mode.add_argument("--check-zero", action="store_true",
                       help="print the census and fail if any unit has a remaining reference or scan error")
+    mode.add_argument("--check-canvas-removal", action="store_true",
+                      help="fail while platform UI edges or unpinned Canvas/2D exports remain")
     args = parser.parse_args()
-    if args.census or args.check_zero:
+    if args.census or args.check_zero or args.check_canvas_removal:
+        if args.check_canvas_removal:
+            document = canvas_removal_readiness(ROOT)
+            sys.stdout.write(json.dumps(document, indent=2) + "\n")
+            return int(not document["ready"])
         document = inventory(ROOT, census=True)
         sys.stdout.write(json.dumps(document, indent=2) + "\n")
         if args.check_zero:
