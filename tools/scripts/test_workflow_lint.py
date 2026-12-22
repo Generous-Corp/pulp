@@ -1326,6 +1326,38 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "lock digest.*b{64}.*f{64}"):
                     helper.prepare(source, "darwin-arm64", commit, "f" * 64)
 
+    def test_gpu_runtime_commit_rewrites_only_the_vellum_pins_of_the_checked_in_files(self) -> None:
+        import prepare_vellum_gpu_runtime as helper
+        commit, digest = "c" * 40, "d" * 64
+        remote = {"gpu-runtime/renderer-lock.json": json.dumps({"platforms": {"macos-arm64": {"sha256": digest}}}),
+                  "CMakeLists.txt": "project(vellum\n    VERSION 9.8.7\n    LANGUAGES CXX)\n"}
+        paths = ("pulp.lock", "tools/deps/manifest.json")
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td)
+            (source / "tools/deps").mkdir(parents=True)
+            for path in paths:
+                shutil.copyfile(REPO_ROOT / path, source / path)
+            before = {path: (source / path).read_text(encoding="utf-8") for path in paths}
+            pinned = json.loads(before["pulp.lock"])["vellum"]["sha"]
+            with mock.patch.object(helper, "read_remote", side_effect=lambda _commit, path: remote[path]):
+                self.assertEqual((pinned, "9.8.7"), helper.prepare(source, "darwin-arm64", "", digest))
+                self.assertEqual(before, {path: (source / path).read_text(encoding="utf-8") for path in paths})
+                self.assertEqual((commit, "9.8.7"), helper.prepare(source, "darwin-arm64", commit, digest))
+            after = {path: (source / path).read_text(encoding="utf-8") for path in paths}
+        lock = json.loads(before["pulp.lock"])
+        lock["vellum"].update(tag="v9.8.7", sha=commit)
+        self.assertEqual(lock, json.loads(after["pulp.lock"]))
+        # Comparing the whole manifest also proves the neighbouring rows, two of
+        # which pin the same Vellum repository, are left alone.
+        manifest = json.loads(before["tools/deps/manifest.json"])
+        row, = (row for row in manifest["dependencies"] if row["name"] == "vellum-gpu-runtime")
+        row["version"] = f"9.8.7 ({commit[:8]})"
+        row["upstream"].update(ref=commit, commit=commit)
+        self.assertEqual(manifest, json.loads(after["tools/deps/manifest.json"]))
+        for path, changed in zip(paths, (2, 3)):
+            pairs = list(zip(before[path].splitlines(), after[path].splitlines(), strict=True))
+            self.assertEqual(changed, sum(old != new for old, new in pairs), path)
+
     def test_darwin_configure_rejects_explicit_gpu_runtime_off(self) -> None:
         from vellum_closure import darwin_arm64_platform_violations
         with tempfile.TemporaryDirectory() as td:
