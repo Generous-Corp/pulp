@@ -159,9 +159,15 @@ struct GpuConvolver::SharedIoState {
 #if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
 namespace {
 bool expected_dawn_revision_available() noexcept {
+#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+    // Vellum owns the Dawn proc table and authenticates its revision at
+    // runtime. The installed SDK has no Pulp-side revision literal.
+    return PULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER;
+#else
     constexpr std::string_view value = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA;
     return PULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER && !value.empty() &&
            value != "unknown";
+#endif
 }
 
 // Bounded completion wait for each shared-path service step: a quarter block,
