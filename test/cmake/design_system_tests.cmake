@@ -2,9 +2,12 @@
 # Included by test/CMakeLists.txt; keep related test registrations here.
 
 if(TARGET pulp-design-ab)
-    add_test(NAME pulp.design-ab-forward
-        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/design_ab_forward_test.sh"
-                $<TARGET_FILE:pulp-design-ab>)
+    pulp_test_retired_in_vellum_mode(pulp.design-ab-forward _pulp_retired)
+    if(NOT _pulp_retired)
+        add_test(NAME pulp.design-ab-forward
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/design_ab_forward_test.sh"
+                    $<TARGET_FILE:pulp-design-ab>)
+    endif()
 endif()
 
 # One executable for this manifest's pulp::view suites. Each member keeps its
