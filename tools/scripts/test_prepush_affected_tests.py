@@ -274,7 +274,8 @@ class PrepushAffectedTests(unittest.TestCase):
         self.assertIn("--unbuilt-not-checked", seen[-1])
 
     def run_extra_test(self, *, declared: bool, built: bool,
-                       fixture: bool = False) -> tuple[str, dict]:
+                       fixture: bool = False, slow: bool = False,
+                       broken_install: bool = False) -> tuple[str, dict]:
         name = "consumer"
         archive = self.build / "libfixture.a"
         daemon = self.build / "fixture-daemon"
@@ -285,9 +286,17 @@ class PrepushAffectedTests(unittest.TestCase):
         script = self.root / "consumer.py"
         body = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
         if declared:
-            body += f"assert Path({str(archive)!r}).is_file()\n"
+            install_input = archive.with_name("wrong-name.a") if broken_install else archive
+            (self.build / "cmake_install.cmake").write_text(
+                f'file(INSTALL DESTINATION "${{CMAKE_INSTALL_PREFIX}}/lib" '
+                f'TYPE STATIC_LIBRARY FILES "{install_input}")\n', encoding="utf-8",
+            )
+            install = ["cmake", "--install", str(self.build), "--prefix", str(self.build / "sdk")]
+            body += f"import subprocess\nsubprocess.run({install!r}, check=True)\n"
         script.write_text(body, encoding="utf-8")
         registration = f'add_test({name} "{sys.executable}" "{script}")\n'
+        if slow:
+            registration += f'set_tests_properties({name} PROPERTIES LABELS "slow-affected")\n'
         prerequisite_test = name
         if fixture:
             prerequisite_test = "setup"
@@ -335,13 +344,21 @@ class PrepushAffectedTests(unittest.TestCase):
               patch.object(gate.runner, "label_base_failures", return_value={}),
               patch.object(gate.subprocess, "run", side_effect=dispatch),
               contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
-            self.assertEqual(gate.main(["--root", str(self.root)]), 0, output.getvalue())
+            self.assertEqual(gate.main(["--root", str(self.root)]), int(broken_install),
+                             output.getvalue())
         result = json.loads(summary.read_text(encoding="utf-8"))
-        self.assertEqual(marker.is_file(), result["passed"] == 1)
+        self.assertEqual(marker.is_file(), result["passed"] + result["failed"] == 1)
         return output.getvalue(), result
 
     def test_extra_test_with_unbuilt_targets_is_not_checked(self) -> None:
         output, result = self.run_extra_test(declared=True, built=False)
+        self.assertIn("NOT CHECKED locally: consumer (needs targets sdk-install built; CI runs it)",
+                      output)
+        self.assertEqual((result["passed"], result["failed"], result["unbuilt_not_checked"]),
+                         (0, 0, 1))
+
+    def test_slow_affected_install_with_unbuilt_targets_is_not_checked(self) -> None:
+        output, result = self.run_extra_test(declared=True, built=False, slow=True)
         self.assertIn("NOT CHECKED locally: consumer (needs targets sdk-install built; CI runs it)",
                       output)
         self.assertEqual((result["passed"], result["failed"], result["unbuilt_not_checked"]),
@@ -359,46 +376,12 @@ class PrepushAffectedTests(unittest.TestCase):
         self.assertEqual(result["passed_tests"], ["consumer"])
 
     def test_extra_test_with_built_targets_still_reports_a_real_failure(self) -> None:
-        script = self.root / "broken-consumer.py"
-        script.write_text("raise SystemExit(1)\n", encoding="utf-8")
-        (self.build / "libfixture.a").touch()
-        (self.build / "fixture-daemon").touch()
-        (self.build / "CTestTestfile.cmake").write_text(
-            f'add_test(consumer "{sys.executable}" "{script}")\n'
-            'set_tests_properties(consumer PROPERTIES '
-            'PULP_SELECT_WITH_TARGETS "sdk-install;daemon")\n',
-            encoding="utf-8",
-        )
-        model = inventory.CodeModel({
-            "sdk-install": inventory.Target("sdk-install", "UTILITY", "", "", [],
-                                             dependencies=["fixture"]),
-            "fixture": inventory.Target("fixture", "STATIC_LIBRARY", "", "", [],
-                                         artifacts=[str(self.build / "libfixture.a")]),
-            "daemon": inventory.Target("daemon", "EXECUTABLE", "", "", [],
-                                       artifacts=[str(self.build / "fixture-daemon")]),
-        }, str(self.root), str(self.build))
-        selection = SimpleNamespace(mode="all", tests=[], source_tests=[], targets=[],
-                                    target_sources=[])
-        plan = {"tests": ["consumer"], "mode": "all", "reason": "build system changed",
-                "families": {}, "changed": [], "required_input_tests": ["consumer"],
-                "required_family_tests": ["consumer"], "merge_only": ["consumer"]}
-        summary = self.build / "broken-summary.json"
-        output = io.StringIO()
-        with (patch.object(affected_targets, "policy_families", return_value=[]),
-              patch.object(inventory, "project_working_diff", return_value=selection),
-              patch.object(inventory, "load_codemodel_targets", return_value=model),
-              patch.object(gate.runner, "diff_paths", return_value=[]),
-              patch.object(gate.runner, "select", return_value=plan),
-              patch.object(gate.runner, "label_base_failures", return_value={}),
-              contextlib.redirect_stdout(output), contextlib.redirect_stderr(output)):
-            self.assertEqual(gate.runner.main([
-                "--build-dir", str(self.build),
-                "--label-exclude", "gui",
-                "--junit-dir", str(self.build), "--summary-json", str(summary),
-                "--unbuilt-not-checked",
-            ]), 1, output.getvalue())
-        result = json.loads(summary.read_text(encoding="utf-8"))
+        _, result = self.run_extra_test(declared=True, built=True, slow=True, broken_install=True)
+        log = (self.build / "Testing/Temporary/LastTest.log").read_text(encoding="utf-8")
+        self.assertIn("file INSTALL cannot find", log)
+        self.assertIn("wrong-name.a", log)
         self.assertEqual(result["failed_tests"], ["consumer"])
+        self.assertEqual(result["unbuilt_not_checked"], 0)
 
     def test_extra_test_without_declared_targets_runs(self) -> None:
         output, result = self.run_extra_test(declared=False, built=False)
