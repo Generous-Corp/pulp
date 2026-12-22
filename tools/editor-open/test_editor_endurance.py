@@ -50,7 +50,11 @@ class EnduranceTests(unittest.TestCase):
             self.assertEqual(result["requested_cycles"], 3)
             self.assertLessEqual(result["started_at"], result["finished_at"])
             receipts = Path(result["receipt_dir"])
-            self.assertEqual(len(list(receipts.glob("cycle-*.json"))), 3)
+            receipt_names = [
+                path.name for path in receipts.iterdir()
+                if path.name.startswith("cycle-") and path.name.endswith(".json")
+            ]
+            self.assertEqual(len(receipt_names), 3)
             again, repeated = self.run_driver(Path(tmp))
             self.assertEqual(again.returncode, 0)
             self.assertNotEqual(result["receipt_dir"], repeated["receipt_dir"])
