@@ -1,0 +1,12 @@
+{
+ "name": "gates-rerun-failed-selftest",
+ "record": {
+  "entry": "tools/scripts/test_gates_rerun_failed.py",
+  "inputs": [
+   "tools/scripts/gates.sh",
+   "tools/scripts/gates_rerun_failed.py",
+   "tools/scripts/test_gates_rerun_failed.py"
+  ],
+  "kind": "python"
+ }
+}
