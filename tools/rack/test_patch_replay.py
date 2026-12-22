@@ -39,9 +39,16 @@ class PatchResponseReplay(unittest.TestCase):
 
     def test_saved_response_runs_normal_gates_without_provider_resolution(self):
         document = {"version": "2.6.6", "modules": [], "cables": []}
-        response_text = (
-            "```json patch\n" + json.dumps(document) + "\n```\n"
-            "```json why\n{}\n```\n")
+        notes = {"purpose": "replay wiring"}
+        for label in ("json patch", "json", "json\npatch"):
+            with self.subTest(label=label):
+                # A split why block before the patch must not be read as a
+                # generic unlabelled patch block.
+                response = (f"```json\nwhy\n{json.dumps(notes)}\n```\n"
+                            f"```{label}\n{json.dumps(document)}\n```\n")
+                self._assert_saved_response(response, document, notes)
+
+    def _assert_saved_response(self, response_text, document, notes):
         with tempfile.TemporaryDirectory() as root:
             response = pathlib.Path(root) / "response.txt"
             response.write_text(response_text)
@@ -60,10 +67,27 @@ class PatchResponseReplay(unittest.TestCase):
                     response_file=str(response))
 
             self.assertEqual(document, got)
-            self.assertEqual({}, why)
+            self.assertEqual(notes, why)
             self.assertIsNone(shortfall)
             retained = pathlib.Path(root) / "attempt01-model-response.txt"
             self.assertEqual(response_text, retained.read_text())
+
+    def test_malformed_response_reports_reason_without_running_audio(self):
+        responses = [
+            ("```json\npatch\n{oops}\n```\n", "not valid JSON"),
+            ("```json patch\n[]\n```\n", "must contain a JSON object"),
+        ]
+        for body, reason in responses:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as root:
+                response = pathlib.Path(root) / "response.txt"
+                response.write_text(body)
+                with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                        mock.patch.object(patch, "audibility") as audio:
+                    with self.assertRaisesRegex(
+                            SystemExit, rf"gave up after 1 attempts\s+.*{reason}"):
+                        patch.generate("a simple utility patch", {}, None,
+                                       response_file=str(response))
+                audio.assert_not_called()
 
     def test_retained_m5_response_repairs_silence_without_provider_call(self):
         final_patch = json.loads(
