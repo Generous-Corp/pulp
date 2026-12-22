@@ -54,9 +54,13 @@ pulp_run_with_heartbeat() {
     # outliving it and printing into a log nobody owns.
     local _hb_parent=$$
     (
+        local _hb_sleep_pid=0
+        trap 'kill "$_hb_sleep_pid" 2>/dev/null || true; exit 0' TERM INT
         _t=0
         while :; do
-            sleep "$_hb_interval"
+            sleep "$_hb_interval" &
+            _hb_sleep_pid=$!
+            wait "$_hb_sleep_pid" || exit 0
             kill -0 "$_hb_parent" 2>/dev/null || exit 0
             _t=$(( _t + _hb_interval ))
             printf '[heartbeat] %s in progress (%ss elapsed) — not hung\n' "$_hb_label" "$_t"
