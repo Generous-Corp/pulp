@@ -32,8 +32,10 @@ TEST_CASE("Bench shell command preserves help and failure exits", "[bench-cli]")
     REQUIRE(bad.exit_code == 2);
     REQUIRE(bad.stderr_output.find("both --a and --b are required") != std::string::npos);
     auto environment = pulp::platform::exec(PULP_BENCH_CLI, {"bench", "env", "--json"});
-    REQUIRE(environment.exit_code == 3);
-    REQUIRE(environment.stdout_output.find("unavailable") != std::string::npos);
+    REQUIRE(
+        (environment.exit_code == 0 || environment.exit_code == 1 || environment.exit_code == 3));
+    REQUIRE(environment.stdout_output.find("\"gate_passed\"") != std::string::npos);
+    REQUIRE(environment.stdout_output.find("\"gate_failures\"") != std::string::npos);
 }
 #endif
 
