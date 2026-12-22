@@ -676,16 +676,29 @@ int main(int argc, char** argv) {
     std::printf("  --    behaviour over %.1f s:\n", seconds);
     for (const patch_behaviour::Behaviour& b : behaviours)
         std::printf("%s", patch_behaviour::cable_summary(b).c_str());
-    auto with_pairwise = [](std::string behaviour_json,
-                            const std::vector<std::vector<float>>& series) {
+    auto with_lane_details = [&to_audio](std::string behaviour_json,
+                                         const std::vector<std::vector<float>>& series) {
         if (behaviour_json.empty() || behaviour_json.back() != '}')
             return behaviour_json;
         behaviour_json.pop_back();
-        behaviour_json += ",\"pairwise\":[";
+        // Endpoint rows and pairwise indices share the report's cable order.
+        // Display names alone cannot distinguish two instances of one model.
+        behaviour_json += ",\"cable_endpoints\":[";
+        for (std::size_t k = 0; k < to_audio.size(); ++k) {
+            if (k != 0)
+                behaviour_json += ',';
+            const Cable& cable = *to_audio[k];
+            behaviour_json += "{\"outputModuleId\":" + std::to_string(cable.from) +
+                              ",\"outputId\":" + std::to_string(cable.from_port) +
+                              ",\"inputModuleId\":" + std::to_string(cable.to) +
+                              ",\"inputId\":" + std::to_string(cable.to_port) + "}";
+        }
+        behaviour_json += "],\"pairwise\":[";
         bool first_pair = true;
         for (std::size_t left = 0; left < series.size(); ++left) {
             for (std::size_t right = left + 1; right < series.size(); ++right) {
-                if (!first_pair) behaviour_json += ',';
+                if (!first_pair)
+                    behaviour_json += ',';
                 first_pair = false;
                 const double corr = centered_correlation(
                     series[left], series[right]);
@@ -702,9 +715,8 @@ int main(int argc, char** argv) {
         behaviour_json += "]}";
         return behaviour_json;
     };
-    std::string behaviour_json = with_pairwise(
-        patch_behaviour::report_json(
-            behaviours, settings, getenv("PATCH_GATE_SERIES") != nullptr),
+    std::string behaviour_json = with_lane_details(
+        patch_behaviour::report_json(behaviours, settings, getenv("PATCH_GATE_SERIES") != nullptr),
         recorded);
     std::printf("%s%s\n", patch_behaviour::kJsonMarker,
                 behaviour_json.c_str());
@@ -721,11 +733,11 @@ int main(int argc, char** argv) {
                 measured.push_back(patch_behaviour::measure(
                     checkpoint_recorded[checkpoint][cable], settings,
                     names[cable]));
-            checkpoint_json += "{\"start_seconds\":" +
-                std::to_string(checkpoints[checkpoint]) +
-                ",\"report\":" + with_pairwise(
-                    patch_behaviour::report_json(measured, settings, false),
-                    checkpoint_recorded[checkpoint]) + "}";
+            checkpoint_json +=
+                "{\"start_seconds\":" + std::to_string(checkpoints[checkpoint]) + ",\"report\":" +
+                with_lane_details(patch_behaviour::report_json(measured, settings, false),
+                                  checkpoint_recorded[checkpoint]) +
+                "}";
         }
         checkpoint_json += "]}";
         std::printf("%s%s\n", kCheckpointJsonMarker,
