@@ -1296,7 +1296,48 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                     self.assertEqual(args[args.index("-G") + 1], "Ninja")
                     self.assertEqual("-DPULP_SKIA_AUTOFETCH=OFF" in args,
                                      candidate or platform == "darwin-arm64")
-                    self.assertEqual("-DPULP_USE_GPU_RUNTIME=OFF" in args, platform == "darwin-arm64")
+                    self.assertEqual("-DPULP_USE_GPU_RUNTIME=ON" in args, platform == "darwin-arm64")
+
+    def test_darwin_gpu_runtime_input_is_declared_and_validated_before_configure(self) -> None:
+        workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/vellum-platform-closure.yml").read_text(encoding="utf-8"))
+        triggers = workflow.get("on", workflow.get(True))
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            self.assertIn("gpu_runtime_commit", triggers[trigger]["inputs"])
+        names = [step.get("name") for step in self.steps]
+        self.assertLess(names.index("Validate the Darwin gpu-runtime pin"), names.index("Configure"))
+
+    def test_gpu_runtime_commit_rejects_bad_commit_platform_and_renderer_lock(self) -> None:
+        import prepare_vellum_gpu_runtime as helper
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td)
+            (source / "tools/deps").mkdir(parents=True)
+            (source / "pulp.lock").write_text(json.dumps({"vellum": {"tag": "v0.2.8", "sha": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835"}}), encoding="utf-8")
+            (source / "tools/deps/manifest.json").write_text(json.dumps({"dependencies": [{"name": "vellum-gpu-runtime", "version": "0.2.8 (9b6edb5f)", "source_kind": "fetchcontent", "repository": "https://github.com/Generous-Corp/vellum.git", "upstream": {"ref": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835", "commit": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835"}}]}), encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "full 40-hex"):
+                helper.prepare(source, "darwin-arm64", "branch-name", "a" * 64)
+            with self.assertRaisesRegex(SystemExit, "only for darwin-arm64"):
+                helper.prepare(source, "linux-x64", "a" * 40, "a" * 64)
+            commit = "a" * 40
+            remote = {
+                (commit, "gpu-runtime/renderer-lock.json"): json.dumps({"platforms": {"macos-arm64": {"sha256": "b" * 64}}}),
+                (commit, "CMakeLists.txt"): "    VERSION 0.2.9\n",
+            }
+            with mock.patch.object(helper, "read_remote", side_effect=lambda c, path: remote[(c, path)]):
+                with self.assertRaisesRegex(SystemExit, "lock digest.*b{64}.*f{64}"):
+                    helper.prepare(source, "darwin-arm64", commit, "f" * 64)
+
+    def test_darwin_configure_rejects_explicit_gpu_runtime_off(self) -> None:
+        from vellum_closure import darwin_arm64_platform_violations
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "CMakeCache.txt").write_text("CMAKE_OSX_ARCHITECTURES:STRING=arm64\n", encoding="utf-8")
+            options = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_SYSTEM_NAME": "Darwin", "CMAKE_SYSTEM_PROCESSOR": "arm64",
+                       "PULP_ENABLE_GPU": "ON", "PULP_HAS_SKIA": "TRUE", "PULP_USE_GPU_RUNTIME": "OFF"}
+            from vellum_closure import configure_options_sha256
+            data = {"configure": {"options": options, "options_sha256": configure_options_sha256(options),
+                                  "identity": {"gpu": True, "skia": True, "system": "Darwin", "processor": "arm64",
+                                               "build_type": "Release", "text_shaping": False}}}
+            self.assertTrue(darwin_arm64_platform_violations(data, build))
 
     def test_closure_passes_the_android_ndk_target_to_cmake(self) -> None:
         step = next(step for step in self.steps if step.get("name") == "Configure")
@@ -1462,6 +1503,7 @@ class VellumPlatformClosureWorkflowTests(unittest.TestCase):
                         text=True, encoding="utf-8", timeout=30,
                         env={**os.environ, "PLATFORM": platform, "RENDERER_ASSET": resolved["renderer_asset"],
                              "IMAGE_NAME_INPUT": "fixture", "ImageVersion": "20261208.1",
+                             "GPU_RUNTIME_COMMIT": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835" if platform == "darwin-arm64" else "",
                              "GITHUB_SHA": "a" * 40, "RUNNER_TEMP": tmp,
                              "ANDROID_NDK_REVISION": "30.0.14904198" if platform.startswith("android-") else "",
                              "ANDROID_API_LEVEL": "26" if platform.startswith("android-") else ""},

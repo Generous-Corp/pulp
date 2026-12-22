@@ -54,6 +54,10 @@ on:
         description: 'Export with the recorded M161 candidate on all supported closure platforms'
         type: boolean
         default: false
+      gpu_runtime_commit:
+        description: 'Optional full Vellum commit for the macOS gpu-runtime layer'
+        required: false
+        type: string
       skia_platform:
         description: 'Optional Skia fetch selector. Must match the platform pin if supplied'
         required: false
@@ -91,6 +95,10 @@ on:
       candidate_m161:
         type: boolean
         default: false
+      gpu_runtime_commit:
+        description: 'Optional full Vellum commit for the macOS gpu-runtime layer'
+        type: string
+        default: ''
       skia_platform:
         description: 'Optional Skia fetch selector. Must match the platform pin if supplied'
         type: string
@@ -152,6 +160,7 @@ jobs:
           SKIA_PLATFORM: ${{ inputs.skia_platform }}
           RENDERER_ASSET: ${{ inputs.renderer_asset }}
           UNITS: ${{ inputs.units }}
+          GPU_RUNTIME_COMMIT: ${{ inputs.gpu_runtime_commit }}
         run: |
           set -euo pipefail
           python3 -I - <<'PY'
@@ -169,6 +178,9 @@ jobs:
 
           platform = os.environ["PLATFORM"]
           candidate = os.environ.get("CANDIDATE_M161") == "true"
+          gpu_runtime_commit = os.environ.get("GPU_RUNTIME_COMMIT", "")
+          if gpu_runtime_commit and (platform != "darwin-arm64" or re.fullmatch(r"[0-9a-f]{40}", gpu_runtime_commit) is None):
+              raise SystemExit("gpu_runtime_commit must be a full 40-hex commit and is valid only for darwin-arm64")
           if platform not in (CANDIDATE_SKIA_SELECTORS if candidate else EXPORT_SKIA_SELECTORS):
               raise SystemExit(f"{platform!r} is not a platform a closure is exported for")
           workflow_platform = CANDIDATE_WORKFLOW_KEYS[platform] if candidate else platform
@@ -292,6 +304,19 @@ jobs:
           fi
           echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
 
+      - name: Validate the Darwin gpu-runtime pin
+        if: inputs.platform == 'darwin-arm64'
+        shell: bash
+        env:
+          PLATFORM: ${{ steps.inputs.outputs.platform }}
+          GPU_RUNTIME_COMMIT_INPUT: ${{ inputs.gpu_runtime_commit }}
+          RENDERER_SHA256: ${{ steps.inputs.outputs.renderer_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 tools/scripts/prepare_vellum_gpu_runtime.py \
+            --source-root . --platform "$PLATFORM" --commit "$GPU_RUNTIME_COMMIT_INPUT" \
+            --renderer-sha256 "$RENDERER_SHA256" --github-env "$GITHUB_ENV"
+
       - name: Configure
         shell: bash
         env:
@@ -338,8 +363,7 @@ jobs:
           if [[ "${CANDIDATE_M161:-false}" == true || "$PLATFORM" == darwin-arm64 ]]; then
             args+=("-DPULP_SKIA_AUTOFETCH=OFF")
             if [[ "$PLATFORM" == darwin-arm64 ]]; then
-              # The pinned Vellum GPU runtime accepts only its active renderer.
-              args+=("-DPULP_USE_GPU_RUNTIME=OFF")
+              args+=("-DPULP_USE_GPU_RUNTIME=ON")
             fi
           fi
           # CMake reads file-api query files before processing CMakeLists.txt.
@@ -424,6 +448,7 @@ jobs:
         env:
           PLATFORM: ${{ steps.inputs.outputs.platform }}
           RENDERER_ASSET: ${{ steps.inputs.outputs.renderer_asset }}
+          GPU_RUNTIME_COMMIT: ${{ env.GPU_RUNTIME_COMMIT }}
           IMAGE_NAME_INPUT: ${{ inputs.platform == 'windows-arm64' && 'windows-11-arm' || inputs.runner_image_name }}
         run: |
           set -euo pipefail
@@ -437,6 +462,7 @@ jobs:
           python3 tools/scripts/vellum_closure.py export-meta \
             --platform "$PLATFORM" --renderer-asset "$RENDERER_ASSET" \
             --image-name "$IMAGE_NAME_INPUT" \
+            --gpu-runtime-commit "${GPU_RUNTIME_COMMIT:-}" \
             --output "$RUNNER_TEMP/closure/export.json" ${candidate[@]+"${candidate[@]}"}
 
       - name: Upload the manifests
