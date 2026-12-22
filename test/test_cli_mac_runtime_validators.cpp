@@ -181,6 +181,7 @@ TEST_CASE("standalone validator passes PULP_SCREENSHOT alongside "
     const auto& cmd = s.commands_run.back();
     REQUIRE(cmd.find("PULP_SCREENSHOT=") != std::string::npos);
     REQUIRE(cmd.find("PULP_HEADLESS=1") != std::string::npos);
+    REQUIRE(cmd.find("PULP_AUDIO_DEVICE=null") != std::string::npos);
 }
 
 // A `.app` bundle that exists but has no runnable binary inside is a packaging
