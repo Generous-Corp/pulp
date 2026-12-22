@@ -274,6 +274,14 @@ branch to this repository's head owner, and emits an Actions error plus a
 failing status when the description GET or PATCH fails; the next drain retries
 the reconciliation.
 
+## Rerun CTest timeouts from a local gate report
+
+Run `tools/scripts/gates.sh --rerun-failed <summary.json>` at the commit that
+produced the report. Set `PULP_GATES_BUILD_DIR` to the original configured
+build. The rerun selects the recorded test names only when every failed gate
+reported CTest timeouts and each failure count matches its CTest summary.
+Run the full gates if the report is incomplete or includes another failure.
+
 ## A fresh worktree links the VST3/AU SDKs itself; a raw configure without them only warns
 
 `external/vst3sdk` and `external/AudioUnitSDK` are symlinks into the shared
