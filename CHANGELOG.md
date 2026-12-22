@@ -9,6 +9,18 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13030"></a>
+## [1.303.0] - 2026-12-21
+
+- release/version bump ([#13979](https://github.com/Generous-Corp/pulp/pull/13979))
+- lane/pulp design import rehome ([#13978](https://github.com/Generous-Corp/pulp/pull/13978))
+- fix/vellum svg template import ([#13977](https://github.com/Generous-Corp/pulp/pull/13977))
+- docs/aax signing vs copy protection ([#13976](https://github.com/Generous-Corp/pulp/pull/13976))
+- codex/auv3 preset capability 20261218 ([#13961](https://github.com/Generous-Corp/pulp/pull/13961))
+- lane/pulp editor host objc control ([#13975](https://github.com/Generous-Corp/pulp/pull/13975))
+- lane/pulp closure android ui on ([#13974](https://github.com/Generous-Corp/pulp/pull/13974))
+- lane/pulp 13524 P2a ([#13910](https://github.com/Generous-Corp/pulp/pull/13910))
+
 <a id="v13022"></a>
 ## [1.302.2] - 2026-12-21
 
@@ -15008,6 +15020,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.303.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.303.0
 [1.302.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.2
 [1.302.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.1
 [1.302.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.0
