@@ -11,6 +11,9 @@
 namespace pulp::bench {
 namespace {
 using namespace json_detail;
+bool optional_startup_metric(const std::string& metric) {
+    return metric.starts_with("startup.warm.");
+}
 std::string md(std::string s) {
     std::string result;
     for (char c : s) {
@@ -105,7 +108,8 @@ Report make_report(const Batch& batch) {
                 // controls invalidate the batch even if a journal says complete.
                 if (chunk.status == "complete" && check.status == "blind")
                     voided = true;
-                if (chunk.status == "complete" && check.status == "unavailable")
+                if (chunk.status == "complete" && check.status == "unavailable" &&
+                    !optional_startup_metric(check.metric))
                     unavailable = true;
                 evaluated.push_back(check);
             }
@@ -155,7 +159,9 @@ Report make_report(const Batch& batch) {
                             (check.control == "startup-delay" && metric.suite == "startup") ||
                             ((check.control == "editor-delay" || check.control == "occluded") &&
                              metric.suite == "editor");
-                        if (applies && check.status != "pass")
+                        if (applies && check.status != "pass" &&
+                            !(optional_startup_metric(check.metric) &&
+                              check.status == "unavailable"))
                             calibrated = false;
                     }
                     if (!metric.tail) {
@@ -318,7 +324,8 @@ Report make_report(const Batch& batch) {
             auto& a = analyses[i];
             // Controls-only and fairness-only reports carry no comparison verdicts, so
             // comparison unavailability must not force exit 3 for them.
-            if (a.outcome == "unavailable" && !plan.controls_only && !plan.fairness_only)
+            if (a.outcome == "unavailable" && !optional_startup_metric(a.metric.id) &&
+                !plan.controls_only && !plan.fairness_only)
                 unavailable = true;
             if (a.estimate && !incomplete && !voided &&
                 std::find(a.flags.begin(), a.flags.end(), "descriptive-only") == a.flags.end())

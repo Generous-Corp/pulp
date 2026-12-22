@@ -452,6 +452,7 @@ if(Python3_Interpreter_FOUND)
     # which PROCESSORS declares (tools/scripts/ctest_scheduling_policy.py).
     set_tests_properties(agent-capability-installed-sdk PROPERTIES
         LABELS "slow-affected;agent-capability-installed-sdk"
+        PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
         RESOURCE_LOCK agent-capability-manifest-source
         COST 200
         PROCESSORS 2)
@@ -1457,7 +1458,10 @@ if(Python3_Interpreter_FOUND)
     if(APPLE)
         add_test(NAME combined-installer-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_combined_installer.py")
-        set_tests_properties(combined-installer-selftest PROPERTIES COST 45)
+        # Three idle runs measured 22.56-22.94s after the heartbeat helper
+        # stopped waiting on its cancelled sleep. Keep more than 2x headroom
+        # for ordinary host load.
+        set_tests_properties(combined-installer-selftest PROPERTIES TIMEOUT 90 COST 45)
         # Product projection over the shared recipe: a current exact Forge
         # build contributes only Modular AU/VST3/CLAP/Standalone, and the
         # expanded-package check rejects sibling Forge product bundles.

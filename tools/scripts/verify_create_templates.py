@@ -66,6 +66,7 @@ KNOWN_TEMPLATE_VARS = frozenset({
     "PLUGIN_URI",
     "NAMESPACE",
     "FACTORY_NAME",
+    "AAX_ENTRY",
     "HEADER_NAME",
     "SOURCE_NAME",
     "TARGET_NAME",
