@@ -335,13 +335,18 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = capture.read_text().splitlines()
                 # A post-cutover arm64 source builds the Vellum-mode recipe:
-                # both GPU-audio proof capabilities OFF, host GPU convolution
-                # ON. A pre-cutover arm64 source keeps its own recipe: both
+                # exact provider proof OFF, shared convolver ON, and host GPU
+                # convolution ON. A pre-cutover arm64 source keeps its own recipe: both
                 # ON, host GPU convolution ON, the Vellum bridge from the
                 # extracted archive, and no Vellum UI mode.
                 arm64_pre = platform == "darwin-arm64" and pre_cutover == "1"
-                state = "ON" if arm64_pre else "OFF"
-                for name in ("EXACT_PROVIDER_PROOF", "ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER"):
+                expected = {
+                    "EXACT_PROVIDER_PROOF": "ON" if arm64_pre else "OFF",
+                    "ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER": "ON"
+                    if platform == "darwin-arm64"
+                    else "OFF",
+                }
+                for name, state in expected.items():
                     self.assertIn(f"-DPULP_GPU_AUDIO_{name}={state}", args)
                     self.assertEqual(sum(arg.startswith(f"-DPULP_GPU_AUDIO_{name}=") for arg in args), 1)
                 if platform == "darwin-arm64":
