@@ -22,6 +22,11 @@ The Rust front end forwards the original arguments to its matching `pulp-cpp`
 companion before broker startup or update checks. Neither front end starts
 background services on a bench invocation.
 
+`pulp bench env` exits 0 when the default quiet gate passes, 1 when measured
+conditions fail the gate, and 3 when a required observation is unavailable.
+With `--json`, it returns the observations and failed checks for all three
+outcomes. This command checks the host. It does not load a plug-in.
+
 ## Measurement and analysis
 
 A plan fixes bundles, input hashes, worker binary, stimulus, state, content
