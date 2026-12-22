@@ -890,11 +890,11 @@ int cmd_create(const std::vector<std::string>& args) {
     vars.emplace_back("VELLUM_EDITOR_LINE", vellum_editor);
     const std::string aax_factory = ns + "::create_" + factory;
     const std::string aax_generic_entry = "PULP_AAX_PLUGIN(" + aax_factory + ")";
-    vars.emplace_back("AAX_ENTRY",
-        ui == "vellum"
-            ? "#if defined(__APPLE__)\nPULP_AAX_PLUGIN_WITH_GUI(" + aax_factory +
-                  ")\n#else\n" + aax_generic_entry + "\n#endif"
-            : aax_generic_entry);
+    vars.emplace_back("AAX_ENTRY", ui == "vellum"
+                                       ? "#if defined(__APPLE__)\nPULP_AAX_PLUGIN_WITH_GUI(" +
+                                             aax_factory + ")\n#else\n" + aax_generic_entry +
+                                             "\n#endif"
+                                       : aax_generic_entry);
 
     fs::create_directories(out_dir);
     if (standalone_mode) {

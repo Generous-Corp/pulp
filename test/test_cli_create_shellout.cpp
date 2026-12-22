@@ -263,14 +263,14 @@ TEST_CASE("pulp-cpp create emits AAX codes only for AAX formats",
     write_file(sdk / "Interfaces" / "AAX.h", "");
     write_file(sdk / "Interfaces" / "AAX_Exports.cpp", "");
     ScopedEnvVar aax_sdk("PULP_AAX_SDK_DIR", native_path_string(sdk).c_str());
-    for (const auto& [type, ui] : {std::pair{"bare", "none"},
-                                   std::pair{"effect", "none"},
-                                   std::pair{"effect", "vellum"}}) {
+    for (const auto& [type, ui] :
+         {std::pair{"bare", "none"}, std::pair{"effect", "none"}, std::pair{"effect", "vellum"}}) {
         CAPTURE(type, ui);
         const auto out_dir = tmp.path / (std::string(type) + "-" + ui);
-        const auto r = run_create({"create", "Echo Gain", "--type", type, "--template", "effect",
-                                   "--ui", ui, "--ci", "--no-build", "--output", native_path_string(out_dir)},
-                                  source_root(), true, PULP_CLI_BINARY);
+        const auto r =
+            run_create({"create", "Echo Gain", "--type", type, "--template", "effect", "--ui", ui,
+                        "--ci", "--no-build", "--output", native_path_string(out_dir)},
+                       source_root(), true, PULP_CLI_BINARY);
         INFO(r.stdout_output << r.stderr_output);
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code == 0);
@@ -292,7 +292,8 @@ TEST_CASE("pulp-cpp create emits AAX codes only for AAX formats",
         if (has_aax) {
             const auto entry = read_file(entry_path);
             CHECK(entry.find("PULP_AAX_PLUGIN(") != std::string::npos);
-            const auto custom_editor = entry.find("#if defined(__APPLE__)\nPULP_AAX_PLUGIN_WITH_GUI(");
+            const auto custom_editor =
+                entry.find("#if defined(__APPLE__)\nPULP_AAX_PLUGIN_WITH_GUI(");
             CHECK((custom_editor != std::string::npos) == (std::string_view(ui) == "vellum"));
             const auto processor = read_file(out_dir / "src" / "echo_gain.hpp");
             const auto stereo = processor.find(".inputs = {2}, .outputs = {2}");
