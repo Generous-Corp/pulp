@@ -477,6 +477,13 @@ TEST_CASE("AAX model validates fourcc and native plugin id derivation helpers", 
     REQUIRE(pulp::format::aax::fourcc_string(pulp::format::aax::derive_native_plugin_id(base, 36)) == "ABCa");
     REQUIRE(pulp::format::aax::fourcc_string(pulp::format::aax::derive_native_plugin_id(base, 61)) == "ABCz");
 
+    const auto released_stereo = pulp::format::aax::fourcc("PGN1");
+    REQUIRE(pulp::format::aax::derive_native_plugin_id(released_stereo, 0) == released_stereo);
+    REQUIRE(pulp::format::aax::fourcc_string(
+                pulp::format::aax::derive_native_plugin_id(released_stereo, 1)) == "PGN0");
+    REQUIRE(pulp::format::aax::fourcc_string(
+                pulp::format::aax::derive_native_plugin_id(released_stereo, 2)) == "PGN2");
+
     const auto hashed = pulp::format::aax::derive_native_plugin_id(base, 62);
     REQUIRE(hashed == (base ^ static_cast<uint32_t>(62u * 0x45d9f3bu)));
 }

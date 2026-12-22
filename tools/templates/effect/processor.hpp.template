@@ -19,6 +19,10 @@ inline pulp::format::PluginDescriptor make_descriptor() {
         .bundle_id = "{{BUNDLE_ID}}",
         .version = "{{VERSION}}",
         .category = pulp::format::PluginCategory::Effect,
+        .supported_bus_layouts = {
+            {.inputs = {2}, .outputs = {2}, .name = ""},
+            {.inputs = {1}, .outputs = {1}, .name = ""},
+        },
     };
 }
 
