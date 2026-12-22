@@ -248,7 +248,8 @@ def unit_public_headers(targets: dict, names: Iterable[str], source: Path,
     return files, declared
 
 
-def fetchcontent_pins(source: Path, *, candidate_platform: str | None = None) -> dict[str, dict]:
+def fetchcontent_pins(source: Path, *, candidate_platform: str | None = None,
+                      renderer_platform: str | None = None) -> dict[str, dict]:
     """Return repository and checked-in commit pins keyed by dependency name.
 
     The pin is the 40-hex commit the dependency must be built from: the
@@ -299,10 +300,10 @@ def fetchcontent_pins(source: Path, *, candidate_platform: str | None = None) ->
             pin = str(upstream["commit"])
         if name and repository and pin:
             pins[name] = {"source": str(repository), "pin": pin}
-    if candidate_platform is not None:
+    if candidate_platform is not None or renderer_platform is not None:
         from fetch_skia_for_release import candidate_renderer
 
-        renderer = candidate_renderer(candidate_platform, source)
+        renderer = candidate_renderer(candidate_platform or renderer_platform, source)
         pins["skia"] = {"source": pins["skia"]["source"], "pin": renderer["skia_commit"],
                         "assets": [renderer["asset"]["sha256"]]}
     return pins
@@ -2077,6 +2078,20 @@ def candidate_configure_violations(platform: str, data: dict, build: Path) -> li
     return violations
 
 
+def darwin_arm64_platform_violations(data: dict, build: Path) -> list[str]:
+    """Require the native arm64 GPU configure used by the Darwin export."""
+    identity = data["configure"]["identity"]
+    cache = cmake_cache_entries(build)
+    violations = []
+    if identity["system"] != "Darwin" or identity["processor"].lower() != "arm64":
+        violations.append("Darwin arm64 closure requires a native arm64 configure")
+    if cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
+        violations.append("Darwin arm64 closure must select only arm64")
+    if not gpu_skia_configure(data):
+        violations.append("Darwin arm64 closure requires a GPU and Skia configure")
+    return violations
+
+
 def configure_violations(data: dict) -> list[str]:
     """A recorded configure must agree with its own options and its targets."""
     configure = data.get("configure")
@@ -2130,9 +2145,11 @@ def skia_archive_bound(link: dict, skia: dict) -> bool:
 
 
 def external_link_violations(data: dict, *, skia_asset_sha256: str | None = None,
-                             candidate_platform: str | None = None) -> list[str]:
+                             candidate_platform: str | None = None,
+                             renderer_platform: str | None = None) -> list[str]:
     """A target that compiles against Skia records Skia as a link input, and only then."""
-    pins = fetchcontent_pins(Path(__file__).resolve().parents[2], candidate_platform=candidate_platform)
+    pins = fetchcontent_pins(Path(__file__).resolve().parents[2], candidate_platform=candidate_platform,
+                             renderer_platform=renderer_platform)
     skia = pins.get("skia") or {}
     # The export verified each archive against its generation receipt and listed it as an external
     # input; a link input must agree with that row, so a path and digest cannot be written by hand.
@@ -2868,6 +2885,7 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 # fully named is refused.
 UNNAMED_IMAGE = {"", "unknown", "none", "null", "n/a"}
 EXPORT_SKIA_SELECTORS = {
+    "darwin-arm64": "darwin-arm64",
     "linux-x64": "linux-x64",
     "linux-arm64": "linux-arm64",
     "windows-x64": "windows-x64",
