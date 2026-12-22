@@ -263,12 +263,14 @@ TEST_CASE("pulp-cpp create emits AAX codes only for AAX formats",
     write_file(sdk / "Interfaces" / "AAX.h", "");
     write_file(sdk / "Interfaces" / "AAX_Exports.cpp", "");
     ScopedEnvVar aax_sdk("PULP_AAX_SDK_DIR", native_path_string(sdk).c_str());
-    for (const std::string type : {"bare", "effect"}) {
-        CAPTURE(type);
-        const auto out_dir = tmp.path / type;
-        const auto r = run_create({"create", "Echo Gain", "--type", type, "--template", "effect",
-                                   "--ci", "--no-build", "--output", native_path_string(out_dir)},
-                                  source_root(), true, PULP_CLI_BINARY);
+    for (const auto& [type, ui] :
+         {std::pair{"bare", "none"}, std::pair{"effect", "none"}, std::pair{"effect", "vellum"}}) {
+        CAPTURE(type, ui);
+        const auto out_dir = tmp.path / (std::string(type) + "-" + ui);
+        const auto r =
+            run_create({"create", "Echo Gain", "--type", type, "--template", "effect", "--ui", ui,
+                        "--ci", "--no-build", "--output", native_path_string(out_dir)},
+                       source_root(), true, PULP_CLI_BINARY);
         INFO(r.stdout_output << r.stderr_output);
         REQUIRE_FALSE(r.timed_out);
         REQUIRE(r.exit_code == 0);
@@ -276,7 +278,7 @@ TEST_CASE("pulp-cpp create emits AAX codes only for AAX formats",
         std::smatch formats;
         REQUIRE(std::regex_search(cmake, formats, std::regex(R"(FORMATS +([^\r\n]+))")));
 #if defined(__APPLE__) || defined(_WIN32)
-        const bool has_aax = type == "effect";
+        const bool has_aax = std::string_view(type) == "effect";
 #else
         const bool has_aax = false;
 #endif
@@ -285,6 +287,20 @@ TEST_CASE("pulp-cpp create emits AAX codes only for AAX formats",
               std::string::npos);
         CHECK(cmake.find(has_aax ? "AAX_NATIVE_CODE \"Echo\"" : "AAX_NATIVE_CODE \"\"") !=
               std::string::npos);
+        const auto entry_path = out_dir / "src" / "entry" / "aax_entry.cpp";
+        CHECK(fs::exists(entry_path) == has_aax);
+        if (has_aax) {
+            const auto entry = read_file(entry_path);
+            CHECK(entry.find("PULP_AAX_PLUGIN(") != std::string::npos);
+            const auto custom_editor =
+                entry.find("#if defined(__APPLE__)\nPULP_AAX_PLUGIN_WITH_GUI(");
+            CHECK((custom_editor != std::string::npos) == (std::string_view(ui) == "vellum"));
+            const auto processor = read_file(out_dir / "src" / "echo_gain.hpp");
+            const auto stereo = processor.find(".inputs = {2}, .outputs = {2}");
+            const auto mono = processor.find(".inputs = {1}, .outputs = {1}");
+            CHECK(stereo < mono);
+            CHECK(mono != std::string::npos);
+        }
     }
 }
 #endif
