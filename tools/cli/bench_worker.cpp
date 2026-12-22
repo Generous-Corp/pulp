@@ -24,6 +24,10 @@
 #endif
 
 namespace pulp::bench {
+#ifdef PULP_BENCH_MACOS_GATE
+void capture_macos_gate(GateReading& reading);
+#endif
+
 namespace {
 using Clock = std::chrono::steady_clock;
 using Value = choc::value::Value;
@@ -199,7 +203,9 @@ WorkerResult execute_worker(const std::string& request_document) {
             request.control != "memory")
             throw std::runtime_error("unsupported CPU control");
         const auto config = plan.configs[request.config];
-        const bool use_b = request.side == 'B';
+        // Keep both control sides on the reference. Side B selects the wrapper
+        // perturbation for planted controls, and the candidate only for A/B.
+        const bool use_b = request.control == "comparison" && request.side == 'B';
         const std::string& bundle = use_b ? plan.b : plan.a;
         std::string format = plan.format;
         if (format.empty()) {
@@ -424,6 +430,9 @@ GateReading capture_gate(const std::filesystem::path& volume) {
     if (getloadavg(&load, 1) == 1)
         reading.load = load;
 #endif
+#ifdef PULP_BENCH_MACOS_GATE
+    capture_macos_gate(reading);
+#endif
     return reading;
 }
 std::string capture_environment() {
@@ -431,8 +440,13 @@ std::string capture_environment() {
     environment.setMember("logical_cores", static_cast<int>(std::thread::hardware_concurrency()));
     environment.setMember("analysis_version", std::string(kAnalysisVersion));
     environment.setMember("worker_available", true);
+#ifdef PULP_BENCH_MACOS_GATE
+    environment.setMember("platform_probes",
+                          std::string("macOS CoreGraphics, IOKit and Foundation"));
+#else
     environment.setMember("platform_probes",
                           std::string("power, input-idle and thermal unavailable"));
+#endif
     return json(environment);
 }
 } // namespace pulp::bench
