@@ -140,6 +140,11 @@ runs the capture runtime staged beside its own binary
 copy the importer next to a runtime holding the edit, and check that the
 captures actually differ before reading any score.
 
+### Headless browser capture is silent
+
+Pass `--mute-audio` to both full Chromium and the headless shell. Replayed
+gestures can start Web Audio in an interactive source even in a headless browser.
+
 ### Browser capture provenance is an import boundary
 
 The native importer validates `capture.json` before lowering the browser tree
