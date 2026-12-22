@@ -27,15 +27,19 @@ bool executable_file(const fs::path& path) {
 
 fs::path path_runner() {
     const char* path_env = std::getenv("PATH");
-    if (!path_env) return {};
+    if (!path_env)
+        return {};
     std::string paths(path_env);
     size_t start = 0;
     while (start <= paths.size()) {
         const size_t end = paths.find(':', start);
         const auto directory = paths.substr(start, end == std::string::npos ? end : end - start);
-        const fs::path candidate = fs::path(directory.empty() ? "." : directory) / "vellum-design-ab";
-        if (executable_file(candidate)) return candidate;
-        if (end == std::string::npos) break;
+        const fs::path candidate =
+            fs::path(directory.empty() ? "." : directory) / "vellum-design-ab";
+        if (executable_file(candidate))
+            return candidate;
+        if (end == std::string::npos)
+            break;
         start = end + 1;
     }
     return {};
@@ -44,21 +48,26 @@ fs::path path_runner() {
 fs::path bundled_runner(const char* argv0) {
     std::error_code ec;
     const auto executable = fs::canonical(argv0, ec);
-    if (ec || executable.empty()) return {};
-    const auto sdk = executable.parent_path().parent_path() / "share" / "pulp" /
-                     "vellum-sdk" / PULP_VELLUM_PINNED_VERSION / "sdk";
+    if (ec || executable.empty())
+        return {};
+    const auto sdk = executable.parent_path().parent_path() / "share" / "pulp" / "vellum-sdk" /
+                     PULP_VELLUM_PINNED_VERSION / "sdk";
     const auto root = fs::canonical(sdk, ec);
-    if (ec || root != sdk || !fs::is_directory(root, ec)) return {};
+    if (ec || root != sdk || !fs::is_directory(root, ec))
+        return {};
     const auto runner = fs::canonical(root / "bin" / "vellum-design-ab", ec);
-    if (ec || runner.parent_path() != root / "bin" || !executable_file(runner)) return {};
+    if (ec || runner.parent_path() != root / "bin" || !executable_file(runner))
+        return {};
     return runner;
 }
 
 std::string shell_quote(const std::string& value) {
     std::string quoted("'");
     for (const char ch : value) {
-        if (ch == '\'') quoted += "'\\''";
-        else quoted += ch;
+        if (ch == '\'')
+            quoted += "'\\''";
+        else
+            quoted += ch;
     }
     quoted += '\'';
     return quoted;
@@ -70,12 +79,14 @@ int run_runner(const fs::path& runner, int argc, char** argv) {
     std::vector<const char*> arguments;
     arguments.reserve(static_cast<size_t>(argc) + 1);
     arguments.push_back(runner_string.c_str());
-    for (int i = 1; i < argc; ++i) arguments.push_back(argv[i]);
+    for (int i = 1; i < argc; ++i)
+        arguments.push_back(argv[i]);
     arguments.push_back(nullptr);
     return _spawnv(_P_WAIT, runner_string.c_str(), arguments.data());
 #else
     std::string command = shell_quote(runner.string());
-    for (int i = 1; i < argc; ++i) command += " " + shell_quote(argv[i]);
+    for (int i = 1; i < argc; ++i)
+        command += " " + shell_quote(argv[i]);
     return std::system(command.c_str());
 #endif
 }
@@ -84,11 +95,14 @@ int run_runner(const fs::path& runner, int argc, char** argv) {
 
 int main(int argc, char** argv) {
     fs::path runner;
-    if (const char* explicit_runner = std::getenv("PULP_DESIGN_AB"); explicit_runner && *explicit_runner) {
-        if (executable_file(explicit_runner)) runner = explicit_runner;
+    if (const char* explicit_runner = std::getenv("PULP_DESIGN_AB");
+        explicit_runner && *explicit_runner) {
+        if (executable_file(explicit_runner))
+            runner = explicit_runner;
     } else {
         runner = path_runner();
-        if (runner.empty()) runner = bundled_runner(argv[0]);
+        if (runner.empty())
+            runner = bundled_runner(argv[0]);
     }
     if (runner.empty()) {
         std::cerr << "pulp-design-ab: the installed Vellum design A/B runner was not found.\n"
@@ -100,8 +114,10 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     return status;
 #else
-    if (WIFEXITED(status)) return WEXITSTATUS(status);
-    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    if (WIFEXITED(status))
+        return WEXITSTATUS(status);
+    if (WIFSIGNALED(status))
+        return 128 + WTERMSIG(status);
     return 1;
 #endif
 }

@@ -1,6 +1,12 @@
 # Design tool, style pack, window manager, design system, and web-compat tests.
 # Included by test/CMakeLists.txt; keep related test registrations here.
 
+if(TARGET pulp-design-ab)
+    add_test(NAME pulp.design-ab-forward
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/design_ab_forward_test.sh"
+                $<TARGET_FILE:pulp-design-ab>)
+endif()
+
 # One executable for this manifest's pulp::view suites. Each member keeps its
 # own registration, labels and properties (pulp_add_test_group in
 # tools/cmake/PulpTestSuite.cmake); only the binary behind them is shared.
