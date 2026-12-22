@@ -9,6 +9,16 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13050"></a>
+## [1.305.0] - 2026-12-22
+
+- release/version bump ([#13996](https://github.com/Generous-Corp/pulp/pull/13996))
+- fix/benchmark macos reference controls ([#13995](https://github.com/Generous-Corp/pulp/pull/13995))
+- feat/bench worker reusable 20261220 ([#13942](https://github.com/Generous-Corp/pulp/pull/13942))
+- lane/pulp installed sdk partial build ([#13993](https://github.com/Generous-Corp/pulp/pull/13993))
+- lane/cutover macos soak ([#13992](https://github.com/Generous-Corp/pulp/pull/13992))
+- lane/pulp mise layer python ([#13991](https://github.com/Generous-Corp/pulp/pull/13991))
+
 <a id="v13040"></a>
 ## [1.304.0] - 2026-12-22
 
@@ -15032,6 +15042,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.305.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.0
 [1.304.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.304.0
 [1.303.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.303.0
 [1.302.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.302.2
