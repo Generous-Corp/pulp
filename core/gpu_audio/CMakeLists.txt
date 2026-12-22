@@ -81,9 +81,9 @@ set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA 1 CACHE INTERNAL
 set(PULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER OFF CACHE BOOL
     "Enable the experimental shared-I/O realtime path inside GpuConvolver")
 if(PULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER)
-    if(NOT PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF)
+    if(NOT PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
         message(FATAL_ERROR
-            "Experimental shared-I/O convolver requires PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON")
+            "Experimental shared-I/O convolver requires exact provider proof, or Vellum's authenticated provider")
     endif()
     target_compile_definitions(pulp-gpu-audio PRIVATE
         PULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=1)
