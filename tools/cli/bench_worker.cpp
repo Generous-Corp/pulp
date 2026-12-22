@@ -199,7 +199,7 @@ WorkerResult execute_worker(const std::string& request_document) {
             request.control != "memory")
             throw std::runtime_error("unsupported CPU control");
         const auto config = plan.configs[request.config];
-        const bool use_b = request.control == "comparison" && request.side == 'B';
+        const bool use_b = request.side == 'B';
         const std::string& bundle = use_b ? plan.b : plan.a;
         std::string format = plan.format;
         if (format.empty()) {
