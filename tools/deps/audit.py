@@ -1718,7 +1718,8 @@ def _source_mode_problems(root: Path, source: str, run: GpuRuntimeRun, sha: str,
 
 
 def gpu_runtime_cmake_problems(root: Path, source: str, *,
-                               required_platforms: tuple[str, ...] = ()) -> list[str]:
+                               required_platforms: tuple[str, ...] = (),
+                               _probes: tuple[str, ...] = ()) -> list[str]:
     """Assert, by running it with real CMake, that `source` builds gpu-runtime from pulp.lock.
 
     tools/deps/gpu_runtime_driver.cmake evaluates `source` in a stub configure,
@@ -1821,6 +1822,16 @@ def gpu_runtime_cmake_problems(root: Path, source: str, *,
                 run_gpu_runtime_driver, root, source, version, prefix=True, platform=platform,
                 cmake=cmake)
             prefix_expectations[label] = (root / "pulp.lock", platform, sha, version, row["digest"])
+        # Mutated test fixtures can select the probes that exercise their edit.
+        # The audit evaluates the complete plan.
+        if _probes:
+            selected = set(_probes)
+            if selected & {"fetched version above", "fetched version below"}:
+                selected.add("source")
+            unknown = selected - run_plan.keys()
+            if unknown:
+                raise ValueError(f"unknown gpu-runtime probes: {sorted(unknown)}")
+            run_plan = {label: call for label, call in run_plan.items() if label in selected}
         # Independent configures: run together, keep the labels in order.
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             futures = {label: pool.submit(call) for label, call in run_plan.items()}
@@ -1859,25 +1870,22 @@ def gpu_runtime_cmake_problems(root: Path, source: str, *,
                                     "PulpGpuRuntimeRecord.cmake and FetchContent")
         if problems:
             return problems
-        problems += _source_mode_problems(root, source, runs["source"], sha, root / "pulp.lock",
-                                          "source")
-        problems += _source_mode_problems(root, source, runs["probe lock"], probe_sha, probe_lock,
-                                          "probe lock")
-        # Behaviour, not text: the pin file's own selection, run against a shared
-        # cache the audit prepared. A clean checkout of the pin is used; a checkout
-        # of another commit, or one with a file git does not track, stops configure
-        # with a FATAL_ERROR before anything is declared or made available. A call
-        # that never runs, an emptied check or a second definition of it all leave
-        # the stale checkout accepted.
-        problems += _source_mode_problems(root, source, runs["pinned shared source"],
-                                          shared["pinned"][2], locks["pinned"],
-                                          "pinned shared source", shared["pinned"][1])
-        problems += _shared_source_acceptance_problems(
-            source, runs["pinned shared source"], shared["pinned"][1], "pinned shared source")
+        for label, pin, lock_path in (("source", sha, root / "pulp.lock"),
+                                      ("probe lock", probe_sha, probe_lock)):
+            if label in runs:
+                problems += _source_mode_problems(root, source, runs[label], pin, lock_path, label)
+        if "pinned shared source" in runs:
+            _, checkout, pinned_sha = shared["pinned"]
+            run = runs["pinned shared source"]
+            problems += _source_mode_problems(root, source, run, pinned_sha, locks["pinned"],
+                                              "pinned shared source", checkout)
+            problems += _shared_source_acceptance_problems(
+                source, run, checkout, "pinned shared source")
         for label, want in (("dirty shared source", shared["dirty"][2]),
                             ("stale shared source", sha),
                             ("stale shared source, probe lock", probe_sha)):
-            problems += _shared_source_refusal_problems(source, runs[label], want, label)
+            if label in runs:
+                problems += _shared_source_refusal_problems(source, runs[label], want, label)
 
         # The version check. These runs differ from the source run only in
         # the fetched project's version. Each must stop with FATAL_ERROR
@@ -1885,8 +1893,10 @@ def gpu_runtime_cmake_problems(root: Path, source: str, *,
         # executed exactly the same pin-file commands up to that message() and
         # then done something else: the stop depends on the version and
         # nothing else.
-        same = runs["source"]
         for label in ("fetched version above", "fetched version below"):
+            if label not in runs:
+                continue
+            same = runs["source"]
             wrong = runs[label]
             reads = [i for i, args in wrong.named("get_directory_property")
                      if args[1:] == ["DIRECTORY", GPU_RUNTIME_FETCHED_DIR, "DEFINITION",
@@ -1906,6 +1916,8 @@ def gpu_runtime_cmake_problems(root: Path, source: str, *,
                                 f"from the lock's tag ({label})")
 
         for label, (lock_path, platform, want_sha, want_version, want_digest) in prefix_expectations.items():
+            if label not in runs:
+                continue
             run = runs[label]
             lock_reads = [args for _, args in run.named("lock")]
             if (len(lock_reads) != 1 or len(lock_reads[0]) != 2
@@ -2531,7 +2543,8 @@ def gpu_runtime_tree_problems(root: Path) -> list[str]:
 
 
 def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT, *,
-                              required_platforms: tuple[str, ...] = ()) -> list[str]:
+                              required_platforms: tuple[str, ...] = (),
+                              _probes: tuple[str, ...] = ()) -> list[str]:
     """The build must fetch and version-check gpu-runtime from pulp.lock.
 
     tools/cmake/PulpGpuRuntime.cmake is what configure reads and the manifest
@@ -2567,7 +2580,8 @@ def gpu_runtime_pin_agreement(manifest: list[dict], root: Path = ROOT, *,
         # Static tree findings, returned before the CMake driver runs: they are
         # not probe evidence, so say so.
         return [f"static tree scan: {problem}" for problem in tree_problems]
-    return gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms)
+    return gpu_runtime_cmake_problems(root, sources[0], required_platforms=required_platforms,
+                                      _probes=_probes)
 
 
 
