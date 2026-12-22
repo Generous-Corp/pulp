@@ -242,7 +242,12 @@ TEST_CASE("Bench worker requests validate plan bounds and control identity",
     CHECK(parsed->second.side == 'A');
     request.config = static_cast<int>(harness.batch.plan.configs.size());
     CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.config = -1;
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
     request.config = 0;
+    request.pair = -1;
+    CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
+    request.pair = 0;
     request.control = "unknown";
     CHECK_FALSE(parse_request(request_json(harness.batch.plan, request), error));
     request.control = "aa";

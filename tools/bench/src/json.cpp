@@ -306,8 +306,8 @@ std::optional<std::pair<Plan, Request>> parse_request(const std::string& input,
         if (!plan)
             return {};
         auto request = read_request(member(root, "request"));
-        if (request.config >= static_cast<int>(plan->configs.size()) ||
-            request.pair >= plan->pairs || request.timeout_ms < 1 ||
+        if (request.config < 0 || request.config >= static_cast<int>(plan->configs.size()) ||
+            request.pair < 0 || request.pair >= plan->pairs || request.timeout_ms < 1 ||
             request.timeout_ms > plan->worker_timeout_ms)
             throw std::invalid_argument("worker request out of range");
         const auto controls = required_controls(*plan);
