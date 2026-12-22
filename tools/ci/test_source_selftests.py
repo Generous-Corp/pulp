@@ -966,6 +966,24 @@ class BaseFailureTests(unittest.TestCase):
             with self.subTest(branch=branch, base=base):
                 self.assertFalse(lane.base_verdict(branch, base)[0])
 
+    def test_timeout_near_the_cap_is_reported_as_host_load(self) -> None:
+        branch = self._r(None, "\nTIMEOUT after 120s\n")
+        branch.update(timeout=120, seconds=120.0)
+        base = self._r(0, "")
+        base["seconds"] = 101.0
+        on_base, why = lane.base_verdict(branch, base)
+        self.assertFalse(on_base)
+        self.assertIn("load timeout", why)
+
+    def test_timeout_with_a_quick_base_keeps_branch_attribution(self) -> None:
+        branch = self._r(None, "\nTIMEOUT after 120s\n")
+        branch.update(timeout=120, seconds=120.0)
+        base = self._r(0, "")
+        base["seconds"] = 20.0
+        on_base, why = lane.base_verdict(branch, base)
+        self.assertFalse(on_base)
+        self.assertEqual(why, "passes on the base")
+
     def test_an_unnamed_failure_identical_on_base_is_pre_existing(self) -> None:
         branch = self._r(1, "[Errno 2] No such file: /work/branch/planning/plan.md (0.08s)")
         base = self._r(1, "[Errno 2] No such file: /work/base/planning/plan.md (0.11s)")
