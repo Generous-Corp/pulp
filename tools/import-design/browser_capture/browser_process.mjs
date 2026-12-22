@@ -756,11 +756,11 @@ export async function createEmptyProfile(profileArg) {
 }
 
 // chrome-headless-shell is headless by construction; only the full browser
-// needs the headless-mode flag.
+// needs the headless-mode flag. Both suppress speaker output during capture.
 export function headlessModeArguments(browserPath) {
   const name = path.basename(String(browserPath ?? ""));
   return name === "chrome-headless-shell" || name === "chrome-headless-shell.exe"
-    ? [] : ["--headless=new"];
+    ? ["--mute-audio"] : ["--headless=new", "--mute-audio"];
 }
 
 export async function launchBrowser(

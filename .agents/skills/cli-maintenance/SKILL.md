@@ -17,6 +17,12 @@ interaction plan and strict unresolved-binding flag as well as Vellum's
 exit code. Verify strict import against a Vellum CLI that provides
 `--fail-on-unbound-interactions`; older bundles lack that flag.
 
+## Silent validation
+
+Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
+validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
+settings.
+
 ## Plugin benchmark delegation
 
 `pulp bench` is C++-owned. Both front ends dispatch it before update or broker
