@@ -20,6 +20,10 @@ target_link_libraries(pulp-bench-worker-stub PUBLIC pulp::bench)
 target_include_directories(pulp-bench-worker-stub PRIVATE ${choc_SOURCE_DIR})
 
 # Shared worker object is also compilable in CPU-only development builds.
-add_library(pulp-bench-cpu-worker STATIC ../cli/bench_worker.cpp)
-target_link_libraries(pulp-bench-cpu-worker PUBLIC pulp::bench pulp::host pulp::events)
-target_include_directories(pulp-bench-cpu-worker PRIVATE ${choc_SOURCE_DIR})
+# Plugin hosting is intentionally absent from iOS, so omit this desktop-only
+# worker there while retaining the host-free bench library and stub.
+if(TARGET pulp::host)
+    add_library(pulp-bench-cpu-worker STATIC ../cli/bench_worker.cpp)
+    target_link_libraries(pulp-bench-cpu-worker PUBLIC pulp::bench pulp::host pulp::events)
+    target_include_directories(pulp-bench-cpu-worker PRIVATE ${choc_SOURCE_DIR})
+endif()
