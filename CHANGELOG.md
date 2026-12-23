@@ -9,6 +9,13 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13052"></a>
+## [1.305.2] - 2026-12-22
+
+- release/version bump ([#14006](https://github.com/Generous-Corp/pulp/pull/14006))
+- lane/deps audit selftest speed ([#14004](https://github.com/Generous-Corp/pulp/pull/14004))
+- fix/vellum shared convolver provider ([#14002](https://github.com/Generous-Corp/pulp/pull/14002))
+
 <a id="v13051"></a>
 ## [1.305.1] - 2026-12-22
 
@@ -15049,6 +15056,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.305.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.2
 [1.305.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.1
 [1.305.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.0
 [1.304.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.304.0
