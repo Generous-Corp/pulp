@@ -376,10 +376,14 @@ verify_presigned_aax() {
   }
   local wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
   if [[ -x "$wraptool" ]]; then
-    "$wraptool" verify -i "$b" || {
-      echo "error: $b fails wraptool verify; Pro Tools will not load it" >&2
-      exit 2
-    }
+    if ! "$wraptool" verify -i "$b"; then
+      if [[ "$ALLOW_UNVERIFIED_AAX_WRAP" == 1 ]]; then
+        echo "  warning: AAX has a valid Apple signature but no PACE copy-protection wrap; continuing (--allow-unverified-aax-wrap)" >&2
+      else
+        echo "error: $b fails wraptool verify; Pro Tools will not load it" >&2
+        exit 2
+      fi
+    fi
   elif [[ "$ALLOW_UNVERIFIED_AAX_WRAP" == 1 ]]; then
     echo "  warning: wraptool not installed; PACE wrap NOT verified for $(basename "$b") (--allow-unverified-aax-wrap)" >&2
   else
@@ -661,7 +665,13 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     au|vst3|clap)
       p="$(stage_stripped_plugin "$k" "$p")" || exit 2
       deep_sign "$p";;
-    aax) verify_presigned_aax "$p";;
+    aax)
+      verify_presigned_aax "$p"
+      # Apple signatures are embedded in the bundle. Remove Finder/provenance
+      # metadata before pkgbuild serializes the payload, including for AAX
+      # bundles that were signed outside this script.
+      if command -v xattr >/dev/null 2>&1; then xattr -rc "$p"; fi
+      ;;
     *) echo "bad plugin kind: $k" >&2; exit 2;;
   esac
   # Capture the identity only after signing/verification.  pkgbuild below
@@ -684,6 +694,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   plugin_dest="$plugin_root$install_dir/$(basename "$p")"
   mkdir -p "$(dirname "$plugin_dest")"
   ditto --norsrc "$p" "$plugin_dest"
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$plugin_root"; fi
   SCRIPT_ARGS=()
   for ((s=0; s<${#PS_KIND[@]}; s++)); do
     [[ "${PS_KIND[$s]}" == "$k" && "${PS_TITLE[$s]}" == "$pname" ]] || continue
