@@ -822,7 +822,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
         self.assertFalse(
             marker.exists(),
             f"preflight invoked an expensive/post-proof command: "
-            f"{marker.read_text(encoding="utf-8") if marker.exists() else ''}",
+            f"{marker.read_text(encoding='utf-8') if marker.exists() else ''}",
         )
 
     def test_cpp_header_and_template_additions_retain_coverage(self) -> None:
