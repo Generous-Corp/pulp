@@ -317,6 +317,23 @@ TEST_CASE("Standalone without a screenshot still opens the audio device",
     CHECK(calls.closed == 1);
 }
 
+TEST_CASE("Standalone keeps an injected audio factory in offscreen mode",
+          "[format][standalone][audio-device][null-device]") {
+    ScopedEnv test_env("PULP_TEST_OFFSCREEN", "1");
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+    app.set_config(base_config());
+
+    REQUIRE(app.start());
+    CHECK(calls.systems_created == 1);
+    CHECK(calls.devices_created == 1);
+    CHECK(dynamic_cast<detail::NullAudioDevice*>(StandaloneAudioDeviceTestAccess::device(app)) ==
+          nullptr);
+
+    app.stop();
+}
+
 TEST_CASE("Standalone dual-device input owns a separate lifecycle",
           "[format][standalone][audio-device][external-input]") {
     DeviceCalls calls;
