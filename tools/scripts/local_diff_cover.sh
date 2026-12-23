@@ -68,6 +68,7 @@ GOVERNED_BUILD="${REPO_ROOT}/tools/ci/governed-build.sh"
 
 # shellcheck source=../../scripts/coverage_ctest_policy.sh
 source "${REPO_ROOT}/scripts/coverage_ctest_policy.sh"
+source "${SCRIPT_DIR}/gate_host_policy.sh"
 
 # Diff coverage is a local pre-push mirror of the required PR gate, not the
 # full/nightly test lane. Source the same CTest policy as run_coverage.sh so
@@ -87,6 +88,13 @@ run_coverage_ctest() {
     local build_dir="$1"
     local test_regex="${2:-}"
     local tests_file="${3:-}"
+    if [ -n "${LEASED_BUILD_ID:-}${PULP_GATE_CALLER_LEASE:-}" ]; then
+        if pulp_gate_host_use_lease; then
+            DIFF_COVER_TEST_JOBS="$PULP_BUILD_JOBS"
+        elif pulp_gate_host_builds_reserved; then
+            return 75
+        fi
+    fi
     # Match scripts/run_coverage.sh and the primary CI lanes: enough parallelism
     # to avoid launching nearly 19k discovered Catch2 cases serially, without
     # oversubscribing memory on M1/M3 or SSH/self-hosted builders.
@@ -115,6 +123,13 @@ run_coverage_ctest() {
 # nothing, so deciding costs milliseconds. Returns 0 (and says so, loudly) when
 # the build should be skipped.
 starved_host_skip() {
+    if [ -n "${LEASED_BUILD_ID:-}${PULP_GATE_CALLER_LEASE:-}" ]; then
+        if pulp_gate_host_use_lease; then
+            return 1
+        elif pulp_gate_host_builds_reserved; then
+            exit 75
+        fi
+    fi
     [ "${PULP_DIFF_COVER_SKIP_WHEN_STARVED:-0}" = "1" ] || return 1
     [ "${PULP_DIFF_COVER_IGNORE_STARVATION:-0}" != "1" ] || return 1
     local max_jobs="${PULP_DIFF_COVER_STARVED_MAX_JOBS:-2}"
@@ -250,7 +265,7 @@ merge_coverage_profiles() {
     (
         cd "${profraw_dir}"
         find . -maxdepth 1 -type f -name 'pulp-*.profraw' -print | LC_ALL=C sort > "${profile_list}"
-        llvm-profdata merge -sparse --failure-mode=all \
+        llvm-profdata merge ${LEASED_BUILD_ID:+--num-threads=1} -sparse --failure-mode=all \
             --input-files="${profile_list}" -o "${profdata}" 2>"${merge_log}"
     )
 }
@@ -1325,7 +1340,7 @@ PROBED=()
 prev=""
 for tok in "${BINARIES[@]}"; do
     if [[ "${prev}" == "-object" ]]; then
-        if llvm-cov report -object="${tok}" -instr-profile="${PROFDATA}" \
+        if llvm-cov report ${LEASED_BUILD_ID:+--num-threads=1} -object="${tok}" -instr-profile="${PROFDATA}" \
                 >/dev/null 2>&1; then
             PROBED+=("-object" "${tok}")
         fi
@@ -1363,7 +1378,7 @@ if [ ! -f "${LCOV_COBERTURA}" ]; then
 fi
 
 echo "=== llvm-cov export → LCOV ==="
-llvm-cov export --format=lcov \
+llvm-cov export ${LEASED_BUILD_ID:+--num-threads=1} --format=lcov \
     "${BINARIES[@]}" \
     -instr-profile="${PROFDATA}" \
     -ignore-filename-regex="${COVERAGE_IGNORE_REGEX}" \
@@ -1380,7 +1395,7 @@ if command -v lcov >/dev/null 2>&1; then
     # is too old to recognize `--filter region` (lcov 1.x), fall back
     # to a straight copy and print a hint.
     if ! lcov --remove "${RAW_LCOV_FILE}" '/__pulp_unmatched__/*' \
-              --output-file "${LCOV_FILE}" \
+              --output-file "${LCOV_FILE}" ${LEASED_BUILD_ID:+--parallel 1} \
               --filter region \
               --ignore-errors unused \
               --rc branch_coverage=1 \

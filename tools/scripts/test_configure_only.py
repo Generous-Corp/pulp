@@ -96,7 +96,7 @@ class ConfigureOnlyTests(unittest.TestCase):
         self.governor_log = self.tmp / "governor.log"
 
     def env(self, **extra: str) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("PULP_", "FAKE_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PULP_", "FAKE_", "LEASED_BUILD_"))}
         env.update(CMAKE=str(self.bin / "cmake"), FAKE_CMAKE_LOG=str(self.cmake_log),
                    FAKE_GOVERNOR_LOG=str(self.governor_log), PULP_GATES_SETUP="",
                    PULP_CONFIGURE_ONLY_GOVERNOR=str(self.governor), PULP_CONFIGURE_ONLY_NPM="0")
@@ -356,7 +356,7 @@ class RealConfigureTests(unittest.TestCase):
             "  'objects_anywhere': sorted(str(p.relative_to(b)) for p in b.rglob('*.o')),\n"
             "}))\n", encoding="utf-8")
         out = tmp / "out.json"
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PULP_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PULP_", "LEASED_BUILD_"))}
         env.update(PULP_GATES_SETUP="", PULP_CONFIGURE_ONLY_GOVERNOR="", PULP_CONFIGURE_ONLY_NPM="0")
         r = subprocess.run([sys.executable, str(SCRIPT), "--repo-root", str(tmp), "--",
                             sys.executable, str(checker), "{build}", str(out)],
@@ -469,7 +469,7 @@ class RealGovernorTermTests(unittest.TestCase):
 
     def env(self) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("PULP_", "FAKE_", "TARTCI_", "GITHUB_"))}
+               if not k.startswith(("PULP_", "FAKE_", "TARTCI_", "GITHUB_", "LEASED_BUILD_"))}
         env.update(PULP_TARTCI_BIN=str(self.tartci), FAKE_TARTCI_LOG=str(self.tartci_log),
                    CMAKE=str(self.cmake), FAKE_CMAKE_LOG=str(self.tmp / "cmake.log"),
                    PULP_GATES_SETUP="", PULP_CONFIGURE_ONLY_NPM="0", PULP_BUILD_METRICS="0",

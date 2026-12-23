@@ -26,6 +26,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gates_preflight as pre  # noqa: E402
 
+# Admission state belongs to the outer gate, not these fixture subprocesses.
+for _key in list(os.environ):
+    if _key.startswith(("LEASED_BUILD_", "PULP_GATE_CALLER_LEASE", "PULP_TARTCI_LEASE_")) or _key in (
+        "PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL",
+        "CARGO_BUILD_JOBS", "PULP_DIFF_COVER_TEST_JOBS",
+    ):
+        os.environ.pop(_key)
+
 SYSTEM = platform.system().lower()
 MACHINE = platform.machine().lower()
 JSX = Path("tools/import-design/jsx-runtime")
@@ -233,6 +241,25 @@ class PreflightTests(unittest.TestCase):
                 self.assertFalse((self.base / "cmake.log").exists(), "cmake must never run on the kept build dir")
                 self.assertFalse(pre.has_codemodel_reply(build))
                 self.assertFalse((build / pre.CODEMODEL_QUERY).exists(), "the query is not even touched")
+
+    def test_bootstrap_never_reconfigures_with_a_lost_caller_lease(self) -> None:
+        root = self.reserved_host("dev-overflow")
+        build = self.make_build(root, "build", reply=False)
+        self.env["PULP_GATE_CALLER_LEASE"] = "1"
+        self.env["LEASED_BUILD_ID"] = ""
+        write(self.bin / "cmake", FAKE_CMAKE + f'echo "$@" >> "{self.base / "cmake.log"}"\n', executable=True)
+        self.assertTrue(pre.host_is_reserved(root, self.env))
+        proc = self.run_cli(root, "--bootstrap")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse((self.base / "cmake.log").exists())
+        self.assertFalse((build / pre.CODEMODEL_QUERY).exists())
+
+    def test_only_policy_exit_one_means_not_reserved(self) -> None:
+        root = self.reserved_host("light")
+        for status in (0, 1, 2, 75):
+            with self.subTest(status=status), mock.patch.object(pre.subprocess, "run") as run:
+                run.return_value.returncode = status
+                self.assertEqual(pre.host_is_reserved(root, self.env), status != 1)
 
     def test_control_a_light_host_does_reconfigure_the_kept_build_dir(self) -> None:
         root = self.reserved_host("light")

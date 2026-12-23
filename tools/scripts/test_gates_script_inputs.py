@@ -255,7 +255,7 @@ class GatesScriptInputsTests(unittest.TestCase):
 
     def env(self, **extra: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("PULP_GATES", "PULP_SCRIPT_INPUTS", "GITHUB_"))}
+               if not k.startswith(("PULP_GATE", "PULP_SCRIPT_INPUTS", "GITHUB_", "LEASED_BUILD_", "PULP_TARTCI_LEASE_"))}
         env.update(PATH=f"{self.bin}{os.pathsep}{env.get('PATH', '')}", FAKE_ROOT=str(self.root.resolve()),
                    FAKE_CTEST_INVENTORY=str(self.inventory), FAKE_CMAKE_LOG=str(self.cmake_log),
                    PYTHON=str(self.bin / "python"), PULP_GATES_SETUP="",

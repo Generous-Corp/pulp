@@ -254,6 +254,7 @@ gate_host_python_lanes=1
 gate_host_cap_s="${PULP_GATES_GATE_HOST_CAP_S:-600}"
 gate_python_runner=()
 gate_python_jobs=()
+if [ -n "${LEASED_BUILD_ID:-}" ]; then gate_python_jobs=(--jobs 1); fi
 if [ "${early_compile_policy:-unchecked}" = reserved ] ||
         { [ "${early_compile_policy:-unchecked}" = unchecked ] && pulp_gate_host_builds_reserved; }; then
     gate_host_builds_skipped=1
