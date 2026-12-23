@@ -152,13 +152,14 @@ def entries(inv: dict | None = None,
 
 
 def export(dest: str, local_path: str | None = None) -> dict:
-    """Write a seed holding every locally measured entry that carries ranges.
+    """Write a seed holding locally measured ports or parameter ranges.
 
-    Entries without ranges are dropped rather than shipped empty: they would
-    occupy space, match on version, and deliver nothing, while shadowing
-    nothing they could usefully replace.
+    Modules without knobs can still have important port indices. Drop only
+    rows with neither named ports nor measured ranges.
     """
-    kept = [e for e in _read(local_path or resolved_local_path()) if has_ranges(e)]
+    kept = [e for e in _read(local_path or resolved_local_path())
+            if has_ranges(e) or any(p.get("name") for key in ("inputs", "outputs")
+                                    for p in (e.get(key) or []) if isinstance(p, dict))]
     kept.sort(key=lambda e: (e.get("plugin") or "", e.get("model") or ""))
     params = sum(len([p for p in e.get("params") or [] if "minValue" in p])
                  for e in kept)
