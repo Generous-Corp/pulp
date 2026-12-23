@@ -44,6 +44,57 @@
 # the wrapper then exports the final share under that name.
 set -euo pipefail
 
+# Read-only verification for the lease owned by ~/bin/leased-build. The caller
+# renews and releases it. An id is accepted only when its live owner is an
+# ancestor of this process.
+held_lease_jobs() {
+  python3 - "${PULP_TARTCI_BIN:-$(command -v tartci 2>/dev/null || true)}" <<'PY'
+import json, os, subprocess, sys
+try:
+    tartci = sys.argv[1]
+    if not tartci:
+        raise ValueError("tartci unavailable")
+    def call(*args):
+        return subprocess.check_output(args, text=True, timeout=10).strip()
+    status = json.loads(call(tartci, "leases", "status", "--json"))
+    rows = [row for row in status.get("leases", [])
+            if row.get("id") == os.environ.get("LEASED_BUILD_ID")]
+    if len(rows) != 1:
+        raise ValueError("lease absent or ambiguous")
+    row = rows[0]
+    jobs = row.get("lease_size_cores")
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("invalid lease size")
+    profile = dict(line.split("=", 1) for line in
+                   call(tartci, "host-profile").splitlines() if "=" in line)
+    if profile.get("TARTCI_ROLE") in ("dedicated-builder", "dev-overflow"):
+        if row.get("build_class") != "background":
+            raise ValueError("reserved host requires a background lease")
+        cap = int(profile.get("TARTCI_AGENT_BUILD_CAP_CORES", "0"))
+        if cap < 1:
+            raise ValueError("reserved host has no agent cap")
+        jobs = min(jobs, cap)
+    pid = os.getpid()
+    for _ in range(64):
+        parent, start = call("ps", "-p", str(pid), "-o", "ppid=", "-o", "lstart=").split(None, 1)
+        if pid == row.get("pid") and start == row.get("process_start_time"):
+            print(jobs)
+            raise SystemExit(0)
+        pid = int(parent)
+        if pid <= 1:
+            break
+    raise ValueError("lease owner is not a live ancestor")
+except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    print("governed-build: held lease refused: " + str(error), file=sys.stderr)
+    raise SystemExit(75)
+PY
+}
+
+if [ "${1:-}" = "--held-lease-jobs" ]; then
+  held_lease_jobs
+  exit $?
+fi
+
 if [ "$#" -eq 0 ]; then
   echo "governed-build: usage: governed-build.sh <build command...>" >&2
   exit 2
@@ -698,12 +749,26 @@ fi
 
 profile=""
 profile_rc=""
-if [ -n "$TARTCI_BIN" ]; then
+if [ -n "${LEASED_BUILD_ID:-}" ]; then
+  if jobs="$(held_lease_jobs)"; then
+    export PULP_BUILD_JOBS="$jobs" PULP_TARTCI_LEASE_HELD=1
+    qos=normal
+    profile_rc=held
+  else
+    exit 75
+  fi
+elif [ -n "${PULP_TARTCI_LEASE_HELD:-}" ]; then
+  exit 75
+fi
+
+if [ -n "$TARTCI_BIN" ] && [ -z "${PULP_TARTCI_LEASE_HELD:-}" ]; then
   profile_rc=0
   profile="$("$TARTCI_BIN" host-profile 2>/dev/null)" || profile_rc=$?
 fi
 
-if [ "$profile_rc" = 0 ]; then
+if [ "$profile_rc" = held ]; then
+  :
+elif [ "$profile_rc" = 0 ]; then
   # Child validation can exercise the exact lease implementation on which this
   # invocation relied, even when tartci was found outside the child's PATH.
   export PULP_GOVERNED_TARTCI_BIN="$TARTCI_BIN"

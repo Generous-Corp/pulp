@@ -524,3 +524,7 @@ The generated VM-image toolchain blocks are refreshed by
 `tools/toolchain/generate.py` when Pulp updates its pinned Shipyard release.
 Keep those generated files in sync with the manifest and digest; no separate
 TartCI behavior change is implied.
+Reserved-host gates reuse a verified background lease from
+`~/bin/leased-build -- tools/scripts/gates.sh origin/main`. The gate clamps all
+compile, coverage and affected-test jobs to that grant and never creates a
+second lease.

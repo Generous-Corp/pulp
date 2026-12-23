@@ -1678,6 +1678,39 @@ class BuildClassTests(unittest.TestCase):
         self.assertIn("unknown PULP_BUILD_CLASS=urgent", r.stderr)
         self.assertIn("interactive lease acquired", r.stderr)
 
+    def test_caller_lease_is_verified_and_clamped(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            try:
+                start = subprocess.check_output(
+                    ["ps", "-p", str(os.getpid()), "-o", "lstart="], text=True
+                ).strip()
+            except PermissionError:
+                self.skipTest("sandbox denies process identity; run on host")
+            tartci = root / "tartci"
+            tartci.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = host-profile ]; then\n"
+                "  echo TARTCI_ROLE=dev-overflow; echo TARTCI_AGENT_BUILD_CAP_CORES=3\n"
+                "elif [ \"$2\" = status ]; then\n"
+                f"  printf '%s\\n' '{{\"leases\":[{{\"id\":\"caller\",\"pid\":{os.getpid()},\"process_start_time\":\"{start}\",\"lease_size_cores\":8,\"build_class\":\"background\"}}]}}'\n"
+                "else exit 1; fi\n",
+                encoding="utf-8",
+            )
+            tartci.chmod(0o755)
+            env = dict(os.environ, PULP_TARTCI_BIN=str(tartci), LEASED_BUILD_ID="caller")
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "sh", "-c", "printf '%s/%s/%s/%s' \"$CMAKE_BUILD_PARALLEL_LEVEL\" \"$CTEST_PARALLEL_LEVEL\" \"$CARGO_BUILD_JOBS\" \"$PULP_BUILD_JOBS\""],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("3/3/3/3", result.stdout)
+
+            forged = subprocess.run(["bash", str(SCRIPT), "true"],
+                                    env=dict(env, LEASED_BUILD_ID="forged"),
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(forged.returncode, 75)
+
 
 if __name__ == "__main__":
     unittest.main()

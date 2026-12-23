@@ -60,7 +60,39 @@ pulp_gate_host_builds_reserved() {
     esac
     role="$(pulp_gate_host_profile_value TARTCI_ROLE "$profile")"
     PULP_GATE_HOST_ROLE="${role:-unknown}"
-    [ "$role" != "light" ]
+    if [ "$role" = "light" ]; then
+        return 1
+    fi
+    if [ -n "${LEASED_BUILD_ID:-}" ] && pulp_gate_host_use_lease; then
+        return 1
+    fi
+    return 0
+}
+
+# A gate may borrow a caller-owned background lease. Verification is delegated
+# to governed-build.sh, which also clamps the grant to the reserved-host cap.
+pulp_gate_host_use_lease() {
+    [ -n "${LEASED_BUILD_ID:-}" ] || return 1
+    local tartci jobs
+    tartci="$(pulp_gate_host_tartci)" || return 1
+    jobs="$(PULP_TARTCI_BIN="$tartci" bash "$(dirname "${BASH_SOURCE[0]}")/../ci/governed-build.sh" --held-lease-jobs)" || return 1
+    export PULP_TARTCI_BIN="$tartci" PULP_TARTCI_LEASE_HELD=1 PULP_GATE_CALLER_LEASE=1
+    export PULP_BUILD_JOBS="$jobs" CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
+    export CTEST_PARALLEL_LEVEL="$jobs" CARGO_BUILD_JOBS="$jobs"
+    export PULP_DIFF_COVER_TEST_JOBS="$jobs"
+    return 0
+}
+
+pulp_gate_host_compiles_possible() {
+    local profile role
+    profile="$(pulp_gate_host_profile)" || return 1
+    role="$(pulp_gate_host_profile_value TARTCI_ROLE "$profile")"
+    case "$role" in
+        light) return 0 ;;
+        dedicated-builder|dev-overflow)
+            [ -x "$HOME/bin/leased-build" ] && command -v tartci >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
 }
 
 # Read both sides of renames and keep Git errors distinct from an empty diff.
