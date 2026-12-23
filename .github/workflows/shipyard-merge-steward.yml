@@ -60,16 +60,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/steward"
+          attempt_report="$RUNNER_TEMP/steward/attempt.json"
           args=(runner steward --repo "$GITHUB_REPOSITORY" --base main --json)
           run_steward_with_retry() {
             local attempt status
             for attempt in 1 2 3; do
-              if "$@"; then
+              if "$@" >"$attempt_report"; then
+                cat "$attempt_report"
                 return 0
               else
                 status=$?
               fi
               if [ "$attempt" -eq 3 ]; then
+                cat "$attempt_report"
                 return "$status"
               fi
               sleep "$attempt"

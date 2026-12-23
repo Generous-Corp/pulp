@@ -1861,6 +1861,8 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertNotIn('all(test("waiting_head_approval|waiting_required"))', text)
         self.assertIn('report = json.load(open(sys.argv[1], encoding="utf-8"))', text)
         self.assertIn("report must contain a repos array", text)
+        self.assertIn('>"$attempt_report"', text)
+        self.assertIn('cat "$attempt_report"', text)
 
 
 class X11DiagnosisTests(unittest.TestCase):
