@@ -2444,7 +2444,6 @@ risk_class = "low"
 name = "script-readers-test_build_combined_installer"
 paths = [
   "tools/scripts/test_build_combined_installer.py",
-  "tools/scripts/test_build_combined_installer_aax.py",
 ]
 tests = [
   "a2t-repin-selftest",
@@ -12830,7 +12829,6 @@ paths = [
   "tools/scripts/test_auto_release_decision_extra.py",
   "tools/scripts/test_bench_diff.py",
   "tools/scripts/test_build_combined_installer.py",
-  "tools/scripts/test_build_combined_installer_aax.py",
   "tools/scripts/test_build_dir_sentinel.py",
   "tools/scripts/test_build_fetch_resilience.py",
   "tools/scripts/test_build_macos_workflow_dispatch.py",
@@ -13522,7 +13520,6 @@ paths = [
   "tools/scripts/test_auto_release_decision_extra.py",
   "tools/scripts/test_bench_diff.py",
   "tools/scripts/test_build_combined_installer.py",
-  "tools/scripts/test_build_combined_installer_aax.py",
   "tools/scripts/test_build_dir_sentinel.py",
   "tools/scripts/test_build_fetch_resilience.py",
   "tools/scripts/test_build_macos_workflow_dispatch.py",
