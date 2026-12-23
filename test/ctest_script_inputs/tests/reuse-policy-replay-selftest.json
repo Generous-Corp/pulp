@@ -35,6 +35,7 @@
    "test/cmake/test_icu_beside_executable.cmake",
    "test/cmake/x9_hosted_format_receipt.cmake",
    "test/ctest_script_inputs",
+   "test/design_ab_forward_test.sh",
    "test/fixtures",
    "test/fixtures/timeline",
    "test/gpu_health_scene3d_acceptance.cpp",
