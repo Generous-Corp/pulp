@@ -106,16 +106,16 @@ def main() -> int:
     check(len(got) == 1,
           "with no inventory to check against, shipped entries are still read")
 
-    # export must not ship entries that carry no ranges: they would match on
-    # version and deliver nothing while shadowing nothing.
+    port_only = entry("A", "PortOnly", "1.0", 5)
+    port_only["outputs"] = [{"index": 0, "name": "White noise"}]
     write(local, [entry("A", "WithRange", "1.0", 4, -5.0),
-                  entry("A", "NoRange", "1.0", 4)])
+                  entry("A", "NoRange", "1.0", 4), port_only])
     out = os.path.join(tmp, "exported.json")
     got = portmap_seed.export(out, local)
-    kept = json.load(open(out))["modules"]
-    check(got["modules"] == 1 and len(kept) == 1
-          and kept[0]["model"] == "WithRange",
-          "export drops entries that carry no ranges")
+    with open(out) as stream:
+        kept = json.load(stream)["modules"]
+    check(got["modules"] == 2 and [row["model"] for row in kept] == ["PortOnly", "WithRange"],
+          "export retains measured port-only rows and drops empty rows")
 
     # A corrupt map is a reason to have no shipped ranges, never a crash in
     # the middle of building an inventory.
