@@ -73,6 +73,7 @@ verify_presigned_aax "$1"
                 "PULP_AAX_WRAPTOOL": str(self.wraptool),
             },
             text=True,
+            encoding="utf-8",
             capture_output=True,
             check=False,
         )
@@ -105,6 +106,7 @@ clear_bundle_xattrs "$2"
             ["bash", "-c", harness, "xattrs", str(self.bundle), str(staged)],
             env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "XATTR_LOG": str(log)},
             text=True,
+            encoding="utf-8",
             capture_output=True,
             check=False,
         )
