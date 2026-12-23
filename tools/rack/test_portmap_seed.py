@@ -112,7 +112,7 @@ def main() -> int:
                   entry("A", "NoRange", "1.0", 4), port_only])
     out = os.path.join(tmp, "exported.json")
     got = portmap_seed.export(out, local)
-    with open(out) as stream:
+    with open(out, encoding="utf-8") as stream:
         kept = json.load(stream)["modules"]
     check(got["modules"] == 2 and [row["model"] for row in kept] == ["PortOnly", "WithRange"],
           "export retains measured port-only rows and drops empty rows")
