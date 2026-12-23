@@ -9,6 +9,8 @@ import urllib.request
 from pathlib import Path
 
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+# The files stage_pins rewrites, relative to the source root.
+PINNED_FILES = ("pulp.lock", "tools/deps/manifest.json")
 VERSION_RE = re.compile(r"^    VERSION ([0-9]+\.[0-9]+\.[0-9]+)$", re.MULTILINE)
 
 

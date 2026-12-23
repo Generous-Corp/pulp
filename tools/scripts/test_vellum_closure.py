@@ -3825,6 +3825,59 @@ class ExportMetadataTests(unittest.TestCase):
             self.assertEqual(document["candidate_toolchain"]["renderer_asset_sha256"],
                              CANDIDATE_ASSET_SHA256["mac-arm64"])
 
+    def test_candidate_export_meta_accepts_only_the_staged_gpu_runtime_pins(self):
+        from fetch_skia_for_release import CANDIDATE_RECORD
+        from prepare_vellum_gpu_runtime import PINNED_FILES, stage_pins
+
+        commit, version = "c" * 40, "9.8.7"
+        cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as td:
+            tree, output = Path(td) / "tree", Path(td) / "export.json"
+            for name in (*PINNED_FILES, CANDIDATE_RECORD):
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO_ROOT / name, tree / name)
+            (tree / "other.txt").write_text("committed\n", encoding="utf-8")
+            git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                   "-c", "core.autocrlf=false", "-c", "commit.gpgSign=false", "-c", "gc.auto=0"]
+            for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "fixture"]):
+                subprocess.run([*git, *command], check=True)
+            head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+            def export(named=commit, staged_version=version):
+                args = Namespace(platform="darwin-arm64",
+                                 renderer_asset="skia-build-mac-universal-gpu-release.zip",
+                                 image_name="macos-15", output=str(output), candidate_m161=True,
+                                 gpu_runtime_commit=named)
+                env = {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0",
+                       "GPU_RUNTIME_VERSION": staged_version}
+                with unittest.mock.patch.dict(os.environ, env):
+                    return vellum_closure.cmd_export_meta(args)
+
+            def refused(**kwargs):
+                with self.assertRaisesRegex(SystemExit, "tracked tree at GITHUB_SHA"):
+                    export(**kwargs)
+
+            try:
+                os.chdir(tree)
+                self.assertEqual(export(), 0)
+                stage_pins(tree, commit, version)
+                self.assertEqual(export(), 0)
+                self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["gpu_runtime_commit"], commit)
+                refused(named="d" * 40)
+                refused(staged_version="9.8.6")
+                refused(staged_version="")
+
+                (tree / "other.txt").write_text("edited\n", encoding="utf-8")
+                refused()
+                (tree / "other.txt").write_text("committed\n", encoding="utf-8")
+                self.assertEqual(export(), 0)
+
+                lock = tree / "pulp.lock"
+                lock.write_bytes(lock.read_bytes() + b"\n")
+                refused()
+            finally:
+                os.chdir(cwd)
+
     def test_candidate_export_meta_accepts_both_simulator_selectors(self):
         with tempfile.TemporaryDirectory() as td:
             head = "a" * 40
