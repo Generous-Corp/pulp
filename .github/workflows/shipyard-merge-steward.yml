@@ -53,35 +53,14 @@ jobs:
           ./tools/install-shipyard.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Configure queue mutation authority
-        id: configure
-        env:
-          GH_TOKEN: ${{ steps.shipyard-app-token.outputs.token }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.config/shipyard" "$RUNNER_TEMP/steward"
-          printf '%s\n' '[merge_queue]' 'mutation_machine = "github-actions"' \
-            > "$HOME/.config/shipyard/config.toml"
-          shipyard runner tag --set github-actions
-          shipyard merge-queue status --json | tee "$RUNNER_TEMP/steward/authority.json"
-          python3 - "$RUNNER_TEMP/steward/authority.json" <<'PY'
-          import json
-          import sys
-          status = json.load(open(sys.argv[1], encoding="utf-8"))
-          assert status["authority_configured"] is True
-          assert status["authority_matches"] is True
-          assert status["machine"] == "github-actions"
-          assert status["mutation_machine"] == "github-actions"
-          PY
-
-      - name: Reconcile and feed the native queue
+      - name: Report steward admission
         id: reconcile
-        if: steps.configure.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.shipyard-app-token.outputs.token }}
         run: |
           set -euo pipefail
-          args=(runner steward --repo "$GITHUB_REPOSITORY" --base main --arm-unqueued --json)
+          mkdir -p "$RUNNER_TEMP/steward"
+          args=(runner steward --repo "$GITHUB_REPOSITORY" --base main --json)
           run_steward_with_retry() {
             local attempt status
             for attempt in 1 2 3; do
@@ -101,14 +80,40 @@ jobs:
           steward_status=${PIPESTATUS[0]}
           set -e
           if [ "$steward_status" -ne 0 ]; then
-            # A policy refusal for one PR is expected during a mixed backlog;
-            # transport, malformed-output, and mutation errors remain fatal.
-            if jq -e '
-              ([.repos[]?.errors[]?, .repos[]?.prs[]?.error?]
-                | map(select(. != null and . != ""))) as $errors
-              | ($errors | length > 0)
-              and ($errors | all(test("waiting_head_approval|waiting_required")))
-            ' "$RUNNER_TEMP/steward/report.json" >/dev/null; then
+            if python3 - "$RUNNER_TEMP/steward/report.json" <<'PY'
+          import json
+          import sys
+
+          allowed = {"waiting_head_approval", "waiting_required"}
+          try:
+              report = json.load(open(sys.argv[1], encoding="utf-8"))
+              if not isinstance(report, dict) or not isinstance(report.get("repos"), list):
+                  raise ValueError("report must contain a repos array")
+              repos = report["repos"]
+              errors = []
+              for repo in repos:
+                  if not isinstance(repo, dict):
+                      raise ValueError("repo entry is not an object")
+                  repo_errors = repo.get("errors", [])
+                  prs = repo.get("prs", [])
+                  if not isinstance(repo_errors, list) or not isinstance(prs, list):
+                      raise ValueError("repo errors and prs must be arrays")
+                  errors.extend(repo_errors)
+                  for pr in prs:
+                      if not isinstance(pr, dict):
+                          raise ValueError("pull request entry is not an object")
+                      if "error" in pr:
+                          errors.append(pr["error"])
+              if not errors or any(
+                  not isinstance(error, dict) or error.get("code") not in allowed
+                  for error in errors
+              ):
+                  raise ValueError("report contains a non-policy refusal")
+          except (OSError, TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
+              print(f"invalid steward report: {exc}", file=sys.stderr)
+              raise SystemExit(1)
+          PY
+            then
               echo "steward completed with expected per-PR policy refusals; eligible candidates were processed"
             else
               exit "$steward_status"

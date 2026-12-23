@@ -1836,13 +1836,16 @@ class ActionMajorPinTests(unittest.TestCase):
         document = yaml.load(text, Loader=yaml.BaseLoader)
         self.assertNotIn("schedule", document["on"])
         self.assertIn("workflow_dispatch", document["on"])
-        # Read-only: no apply input, no --apply, no write-scoped token.
+        # Read-only: no apply input, no mutation authority, and no write-scoped token.
         self.assertNotIn("inputs", document["on"]["workflow_dispatch"] or {})
         self.assertNotIn("--apply", text)
+        self.assertNotIn("mutation_machine", text)
+        self.assertNotIn("shipyard runner tag", text)
         self.assertNotIn(": write", text)
         self.assertNotIn("github.event_name == 'schedule'", text)
         self.assertIn("runner steward --repo", text)
-        self.assertIn("--arm-unqueued", text)
+        self.assertNotIn("--arm-unqueued", text)
+        self.assertIn("--json", text)
         self.assertNotIn("dispatch_recovery", text)
         self.assertNotIn("shipyard-merge-steward.yml",
                          (REPO_ROOT / ".github" / "schedule-backstop.json").read_text(encoding="utf-8"))
@@ -1850,6 +1853,14 @@ class ActionMajorPinTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", text)
         self.assertEqual(text.count("run_steward_with_retry()"), 1)
+
+    def test_steward_policy_refusals_use_exact_codes_and_fail_closed(self) -> None:
+        text = STEWARD_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('{"waiting_head_approval", "waiting_required"}', text)
+        self.assertIn('error.get("code") not in allowed', text)
+        self.assertNotIn('all(test("waiting_head_approval|waiting_required"))', text)
+        self.assertIn('report = json.load(open(sys.argv[1], encoding="utf-8"))', text)
+        self.assertIn("report must contain a repos array", text)
 
 
 class X11DiagnosisTests(unittest.TestCase):
