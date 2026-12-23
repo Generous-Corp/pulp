@@ -15,9 +15,13 @@ AAX is an optional plugin format for Pro Tools. Pulp supports AAX Native targets
 3. Build the AAX target and run `pulp validate`. Use the host parameter strip for a
    first audio test. A product that needs custom file pickers or graphics should
    verify its editor separately in Pro Tools.
-4. For a distributable macOS bundle, use PACE signing and verify the final bundle
-   with PACE and Apple tooling. Then test the same binary in Pro Tools. Signing
-   setup is separate from building and validating with DigiShell.
+4. For a distributable macOS bundle, Apple-sign the AAX bundle and verify it with
+   Apple tooling. PACE Fusion copy protection is optional. If Fusion tooling,
+   wrap configuration, customer authorization, and iLok/keychain state are
+   configured, wrap the bundle and verify it with `wraptool` before packaging.
+   If they are absent, continue with the Apple-signed AAX and pass
+   `--allow-unverified-aax-wrap` to the combined installer. Missing Fusion setup
+   must not block a product that chooses to distribute an ordinary AAX bundle.
 
 ## Platform Scope
 
