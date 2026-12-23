@@ -2089,7 +2089,9 @@ def place_physical_targets(patch: dict, inv: dict) -> list[str]:
     internally. The port map carries the measured conversion. Refuse the
     entire conversion if any target is ambiguous, unreachable, or incompatible
     rather than writing a plausible-looking value that means something else.
-    The patch is mutated only when every physical target can be placed exactly.
+    The patch is mutated only when every target qualifies. The sole endpoint
+    exception is bounded by CARTOG's raw serialization precision and by the
+    physical error, leaving genuinely unreachable targets in the retry.
     """
     import math
     import param_units
@@ -2140,7 +2142,8 @@ def place_physical_targets(patch: dict, inv: dict) -> list[str]:
                 errs.append(f"{plugin}/{model} has no measured param "
                             f"{target.get('id')} for physical placement")
                 continue
-            placed = param_units.place(measured, float(physical), unit=unit)
+            placed = param_units.place(measured, float(physical), unit=unit,
+                                       allow_rounded_endpoint=True)
             label = measured.get("name") or f"param {target.get('id')}"
             if placed.value is None:
                 errs.append(f"{plugin}/{model} {label} cannot place "

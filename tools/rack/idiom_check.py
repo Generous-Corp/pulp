@@ -686,6 +686,54 @@ def _uncartographed(inv: dict, mod: dict, kind: str) -> bool:
     return not (entry.get("outputs" if kind == "out" else "inputs") or [])
 
 
+def _filtered_seq3_snare(patch: dict, by_id: dict, inv: dict, roles: dict) -> bool:
+    """Recognize a measured Fundamental noise/filter/VCA voice with a binary gate row."""
+    if inv.get("Fundamental", {}).get("version") != "2.6.4":
+        return False
+    inputs = {}
+    for cable in patch.get("cables", []):
+        destination = (cable.get("inputModuleId"), cable.get("inputId", 0))
+        inputs.setdefault(destination, []).append(
+            (cable.get("outputModuleId"), cable.get("outputId", 0)))
+
+    def upstream(module, input_id, model, outputs):
+        origins = inputs.get((module, input_id), [])
+        if len(origins) != 1:
+            return None
+        source, output = origins[0]
+        entry = by_id.get(source, {})
+        if (entry.get("plugin"), entry.get("model")) != ("Fundamental", model):
+            return None
+        return (source, output) if output in outputs else None
+
+    for vca, module in by_id.items():
+        if (module.get("plugin"), module.get("model")) != ("Fundamental", "VCA"):
+            continue
+        filt = upstream(vca, 2, "VCF", (0,))
+        envelope = upstream(vca, 0, "ADSR", (0,)) or upstream(vca, 1, "ADSR", (0,))
+        if filt is None or envelope is None or upstream(filt[0], 3, "Noise", range(7)) is None:
+            continue
+        lane = upstream(envelope[0], 4, "SEQ3", (1, 2, 3))
+        if lane is None:
+            continue
+        seq, output = lane
+        params = {item.get("id"): item.get("value") for item in by_id[seq].get("params", [])}
+        if params.get(3) != 8 or any((seq, port) in inputs for port in (2, 3, 4)):
+            continue
+        clocks = inputs.get((seq, 1), [])
+        if len(clocks) != 1:
+            continue
+        mid, port = clocks[0]
+        clock = by_id.get(mid)
+        if clock is None or not _port_matches("clock_out", *_port_info(inv, clock, "out", port), roles):
+            continue
+        row = [params.get(4 + 8 * (output - 1) + step) for step in range(8)]
+        if (all(level in (0, 10) for level in row) and 10 in row
+                and not any(row[step] == row[(step + 1) % 8] == 10 for step in range(8))):
+            return True
+    return False
+
+
 def check(patch: dict, inv: dict, idiom: dict, roles: dict | None = None,
           unchecked: list | None = None) -> list[str]:
     """Every requirement of `idiom` this patch fails, in words. [] means it holds.
@@ -706,7 +754,11 @@ def check(patch: dict, inv: dict, idiom: dict, roles: dict | None = None,
         return {mid for mid, m in by_id.items()
                 if _module_matches(role, _entry(inv, m), roles)}
 
+    filtered_snare = idiom.get("slug") == "snare-drum" and _filtered_seq3_snare(
+        patch, by_id, inv, roles)
     for req in idiom.get("topology", []):
+        if filtered_snare and req.get("id") in ("noise-path", "shaped", "triggered"):
+            continue
         found, blind = _satisfied(patch, by_id, inv, roles, req, candidates,
                                   blind_ok=True)
         if found:

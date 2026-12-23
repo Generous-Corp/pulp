@@ -32,6 +32,7 @@
    "tools/scripts/download_retry.py",
    "tools/scripts/fetch_skia_for_release.py",
    "tools/scripts/include_boundary.py",
+   "tools/scripts/prepare_vellum_gpu_runtime.py",
    "tools/scripts/process_liveness.py",
    "tools/scripts/vellum_closure.py",
    "tools/scripts/vellum_d3_units.json",

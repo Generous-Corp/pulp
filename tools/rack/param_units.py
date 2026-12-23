@@ -121,7 +121,8 @@ class Placement(NamedTuple):
     reason: str
 
 
-def place(param: dict, physical: float, unit: str | None = None) -> Placement:
+def place(param: dict, physical: float, unit: str | None = None, *,
+          allow_rounded_endpoint: bool = False) -> Placement:
     """Put a physical value on a control, or refuse and say why.
 
     Pass the unit the number came WITH. A dimensionless 0..1 knob has no
@@ -134,6 +135,10 @@ def place(param: dict, physical: float, unit: str | None = None) -> Placement:
     Clamping stays a flag, because it is a different situation: a 250..12500 Hz
     filter asked for 40 Hz genuinely understood the request and cannot reach
     it. That is worth reporting and sometimes worth accepting.
+
+    Patch preparation may opt into one exception for CARTOG's six-decimal
+    raw bounds. A target within half a raw decimal of the measured endpoint
+    may use that endpoint, provided the physical discrepancy is also tiny.
     """
     if unit is not None:
         want, have = unit.strip().casefold(), unit_of(param)
@@ -160,13 +165,16 @@ def place(param: dict, physical: float, unit: str | None = None) -> Placement:
     if span is None:
         return Placement(value, False, "")
     lo, hi = span
-    if value < lo:
-        return Placement(lo, True, f"below the control's minimum "
-                                   f"({describe(param)})")
-    if value > hi:
-        return Placement(hi, True, f"above the control's maximum "
-                                   f"({describe(param)})")
-    return Placement(value, False, "")
+    if lo <= value <= hi:
+        return Placement(value, False, "")
+    endpoint = lo if value < lo else hi
+    if allow_rounded_endpoint and abs(value - endpoint) <= min(5e-7, (hi - lo) * 1e-6):
+        displayed_endpoint = to_display(endpoint, param)
+        if displayed_endpoint is not None and math.isclose(
+                displayed_endpoint, physical, rel_tol=1e-5, abs_tol=1e-9):
+            return Placement(endpoint, False, "")
+    direction = "below the control's minimum" if value < lo else "above the control's maximum"
+    return Placement(endpoint, True, f"{direction} ({describe(param)})")
 
 
 def describe(param: dict) -> str:

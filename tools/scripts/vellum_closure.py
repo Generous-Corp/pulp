@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PureWindowsPath
 from typing import Iterable
 
@@ -2961,6 +2962,29 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
     return document
 
 
+def only_staged_pins(sha: str, commit: str, version: str) -> bool:
+    """Whether the tracked tree is `sha` plus exactly the gpu-runtime pins the export staged.
+
+    prepare_vellum_gpu_runtime.py rewrites two files when a dispatch names a
+    gpu_runtime_commit, and export.json records that commit. Replaying the edit
+    on the committed files must give the bytes on disk; any other change fails.
+    """
+    from prepare_vellum_gpu_runtime import PINNED_FILES, stage_pins
+
+    if not commit or not version:
+        return False
+    changed = subprocess.check_output(["git", "diff", "--name-only", "-z", sha, "--"], encoding="utf-8")
+    if set(filter(None, changed.split("\0"))) != set(PINNED_FILES):
+        return False
+    with tempfile.TemporaryDirectory(prefix="staged-pins-") as scratch:
+        replay = Path(scratch)
+        for name in PINNED_FILES:
+            (replay / name).parent.mkdir(parents=True, exist_ok=True)
+            (replay / name).write_bytes(subprocess.check_output(["git", "show", f"{sha}:{name}"]))
+        stage_pins(replay, commit, version)
+        return all((replay / name).read_bytes() == Path(name).read_bytes() for name in PINNED_FILES)
+
+
 def cmd_export_meta(args: argparse.Namespace) -> int:
     release = Path("/etc/os-release")
     text = release.read_text(encoding="utf-8", errors="replace") if release.is_file() else ""
@@ -2970,7 +2994,9 @@ def cmd_export_meta(args: argparse.Namespace) -> int:
 
         sha = document["pulp_sha"]
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, encoding="ascii").strip()
-        if sha != head or subprocess.run(["git", "diff", "--quiet", sha, "--"]).returncode != 0:
+        if sha != head or (subprocess.run(["git", "diff", "--quiet", sha, "--"]).returncode != 0
+                           and not only_staged_pins(sha, document.get("gpu_runtime_commit", ""),
+                                                    os.environ.get("GPU_RUNTIME_VERSION", ""))):
             raise SystemExit("candidate export requires the tracked tree at GITHUB_SHA")
         recorded = subprocess.check_output(["git", "show", f"{sha}:{CANDIDATE_RECORD}"])
         if recorded != Path(CANDIDATE_RECORD).read_bytes():
