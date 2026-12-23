@@ -550,6 +550,9 @@ if(PULP_BUILD_TESTS)
             COMMAND pulp-cli forge catalog export --check
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         set_tests_properties(cli-forge-catalog-check PROPERTIES
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
+        set_tests_properties(cli-forge-catalog-check PROPERTIES
             PASS_REGULAR_EXPRESSION "Forge catalog snapshot is current")
     endif()
 
@@ -1040,6 +1043,51 @@ if(PULP_BUILD_TESTS)
         PASS_REGULAR_EXPRESSION "verified CLI failure contract")
 
     set_tests_properties(
+        cli-help
+        cli-forge-catalog-json
+        cli-forge-help
+        cli-forge-help-flag
+        cli-forge-unknown-subcommand
+        cli-doctor
+        cli-doctor-widgetbridge-generated-api
+        cli-doctor-versions
+        cli-doctor-ci
+        cli-doctor-validators
+        cli-doctor-host-quirks
+        cli-doctor-host-quirks-off
+        cli-doctor-host-quirks-validated
+        cli-status
+        cli-create-help
+        cli-run-help
+        cli-cache-status
+        cli-cache-help
+        cli-audio-help
+        cli-audio-formats-json
+        cli-audio-sampler-mip-help
+        cli-coverage-help
+        cli-coverage-help-flag
+        cli-coverage-unknown-subcommand
+        cli-coverage-diff-skip
+        cli-dsp-help
+        cli-dsp-help-flag
+        cli-dsp-unknown-subcommand
+        cli-dsp-capabilities-check
+        cli-dsp-capabilities-json
+        cli-minos-help
+        cli-minos-help-flag
+        cli-minos-unknown-subcommand
+        cli-minos-measure-no-path
+        cli-minos-measure-self
+        cli-minos-sweep-dryrun
+        cli-minos-update-bad-version
+        cli-minos-publish-runbook
+        cli-no-new-alias
+        cli-loop-help
+        cli-projects-help
+        cli-projects-list-empty
+        cli-doctor-versions-json
+        cli-doctor-caches-empty
+        cli-doctor-caches-json
         cli-forge-catalog-write
         cli-cache-status-subdir
         cli-host-help

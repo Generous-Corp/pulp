@@ -471,6 +471,21 @@ include("{registration.as_posix()}")
         self.assertIn("expected refusal exit 1, got 2",
                       gate.runner.junit_case_outputs(self.build / "batch-0.xml")[name])
 
+    def test_direct_cli_script_checks_declare_the_cli_prerequisite(self) -> None:
+        cmake = (ROOT / "tools/cli/CMakeLists.txt").read_text(encoding="utf-8")
+        grouped = cmake.split("set_tests_properties(\n        cli-help", 1)[1].split(
+            "PROPERTIES\n        PULP_SELECT_WITH_TARGETS", 1)[0]
+        for name in (
+                "cli-forge-catalog-json", "cli-forge-help", "cli-doctor",
+                "cli-status", "cli-cache-status", "cli-dsp-help",
+                "cli-minos-help", "cli-minos-measure-self", "cli-projects-help",
+                "cli-doctor-caches-json", "cli-no-new-alias"):
+            with self.subTest(name=name):
+                self.assertIn(name, grouped)
+        catalog = cmake.split("set_tests_properties(cli-forge-catalog-check PROPERTIES", 1)[1]
+        self.assertIn('PULP_SELECT_WITH_TARGETS "pulp-cli"', catalog)
+        self.assertIn('REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"', catalog)
+
     def test_extra_test_defers_an_unbuilt_aggregate_prerequisite(self) -> None:
         entry = inventory.CTestEntry(
             "consumer", [],
