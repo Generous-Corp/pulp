@@ -56089,6 +56089,64 @@
    ]
   },
   {
+   "displays": [],
+   "inputs": [],
+   "lights": [],
+   "model": "Noise",
+   "outputs": [
+    {
+     "index": 0,
+     "name": "White noise",
+     "x": 22.5,
+     "y": 64.656494
+    },
+    {
+     "index": 1,
+     "name": "Pink noise",
+     "x": 22.5,
+     "y": 109.553154
+    },
+    {
+     "index": 2,
+     "name": "Red noise",
+     "x": 22.5,
+     "y": 154.458664
+    },
+    {
+     "index": 3,
+     "name": "Violet noise",
+     "x": 22.5,
+     "y": 199.399597
+    },
+    {
+     "index": 4,
+     "name": "Blue noise",
+     "x": 22.5,
+     "y": 244.287415
+    },
+    {
+     "index": 5,
+     "name": "Gray noise",
+     "x": 22.5,
+     "y": 289.1427
+    },
+    {
+     "index": 6,
+     "name": "Black noise",
+     "x": 22.5,
+     "y": 334.000977
+    }
+   ],
+   "params": [],
+   "plugin": "Fundamental",
+   "pluginVersion": "2.6.4",
+   "scan": 5,
+   "size": [
+    45.0,
+    380.0
+   ]
+  },
+  {
    "displays": [
     {
      "h": 165.0,
