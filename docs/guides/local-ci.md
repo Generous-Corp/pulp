@@ -9670,7 +9670,13 @@ pins its trigger set (exactly `schedule`) and each write grant.
 
 Run gates through `~/bin/leased-build -- tools/scripts/gates.sh origin/main`.
 On reserved roles, gates and pre-push allow compiles only under a live caller
-lease verified by `governed-build.sh --held-lease-jobs`. The grant bounds
+background lease within `TARTCI_AGENT_BUILD_CAP_CORES`, verified by
+`governed-build.sh --held-lease-jobs`; interactive/oversized grants refuse.
+The wrapper defaults to background. The grant bounds
 CMake, Cargo, CTest and nested `pulp build`; no second lease is acquired.
 The caller owns renewal and release. Without a verified lease, the existing
-host refusals and cheap gates apply. Hosts without TartCI keep their usual behavior.
+host refusals and cheap gates apply. A failed/timed-out re-check stops leased gate
+work. Placement probes need no lease: light hosts and reserved hosts with TartCI
+and an executable `~/bin/leased-build` qualify; unknown roles do not.
+Outside an admitted gate, an unverifiable caller lease leaves governed-build's
+normal acquisition behavior intact. Hosts without TartCI keep their usual behavior.

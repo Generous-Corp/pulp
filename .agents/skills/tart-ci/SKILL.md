@@ -525,6 +525,7 @@ The generated VM-image toolchain blocks are refreshed by
 Keep those generated files in sync with the manifest and digest; no separate
 TartCI behavior change is implied.
 
-Local gates on reserved hosts require a verified caller lease. Run
+Local gates on reserved hosts require a live background caller lease within
+`TARTCI_AGENT_BUILD_CAP_CORES`; interactive/oversized grants refuse. Run
 `~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
-share without acquiring or releasing a lease. See `docs/guides/local-ci.md`.
+share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.

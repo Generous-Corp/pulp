@@ -41,6 +41,9 @@ pulp_gate_host_profile_value() {
 # treated as reserved. Only the absence of tartci means "not a fleet host".
 pulp_gate_host_builds_reserved() {
     local profile rc serves role
+    if [ -n "${PULP_GATE_CALLER_LEASE:-}" ]; then
+        pulp_gate_host_use_lease || exit 75
+    fi
     profile="$(pulp_gate_host_profile)"
     rc=$?
     if [ "$rc" -eq 1 ]; then
@@ -120,16 +123,27 @@ pulp_gate_host_skip_line() {
 
 # A supplied ID must resolve to the live caller before it changes gate policy.
 pulp_gate_host_use_lease() {
-    [ -n "${LEASED_BUILD_ID:-}" ] || return 1
+    [ -n "${LEASED_BUILD_ID:-}" ] || { [ -z "${PULP_GATE_CALLER_LEASE:-}" ] || exit 75; return 1; }
     local jobs binary
-    binary="$(pulp_gate_host_tartci)" || return 1
-    jobs="$(PULP_TARTCI_BIN="$binary" bash "$(dirname "${BASH_SOURCE[0]}")/../ci/governed-build.sh" --held-lease-jobs)" || return 1
-    export PULP_TARTCI_BIN="$binary" PULP_TARTCI_LEASE_HELD=1
+    binary="$(pulp_gate_host_tartci)" || { [ -z "${PULP_GATE_CALLER_LEASE:-}" ] || exit 75; return 1; }
+    jobs="$(PULP_TARTCI_BIN="$binary" bash "$(dirname "${BASH_SOURCE[0]}")/../ci/governed-build.sh" --held-lease-jobs)" || {
+        [ -z "${PULP_GATE_CALLER_LEASE:-}" ] || exit 75
+        return 1
+    }
+    export PULP_TARTCI_BIN="$binary" PULP_TARTCI_LEASE_HELD=1 PULP_GATE_CALLER_LEASE=1
     export PULP_BUILD_JOBS="$jobs" CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
     export CTEST_PARALLEL_LEVEL="$jobs" CARGO_BUILD_JOBS="$jobs"
     export PULP_DIFF_COVER_TEST_JOBS="$jobs"
 }
 
 pulp_gate_host_compiles_possible() {
-    ! pulp_gate_host_builds_reserved
+    local profile role
+    profile="$(pulp_gate_host_profile)" || return 1
+    role="$(pulp_gate_host_profile_value TARTCI_ROLE "$profile")"
+    case "$role" in
+        light) return 0 ;;
+        dedicated-builder|dev-overflow)
+            [ -f "$HOME/bin/leased-build" ] && [ -x "$HOME/bin/leased-build" ] && command -v tartci >/dev/null ;;
+        *) return 1 ;;
+    esac
 }

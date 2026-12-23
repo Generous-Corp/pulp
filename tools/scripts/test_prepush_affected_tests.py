@@ -31,6 +31,9 @@ L4_PATHS = [
 ]
 class PrepushAffectedTests(unittest.TestCase):
     def setUp(self) -> None:
+        clean_env = {k: v for k, v in os.environ.items()
+                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))}
+        self.enterContext(patch.dict(os.environ, clean_env, clear=True))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()

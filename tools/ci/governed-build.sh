@@ -81,6 +81,11 @@ try:
     jobs = row["lease_size_cores"]
     if type(jobs) is not int or jobs < 1:
         raise ValueError("invalid grant")
+    profile = dict(line.split("=", 1) for line in call(sys.argv[1], "host-profile").splitlines() if "=" in line)
+    if profile.get("TARTCI_ROLE") in ("dedicated-builder", "dev-overflow"):
+        cap = int(profile.get("TARTCI_AGENT_BUILD_CAP_CORES", "0"))
+        if row.get("build_class") != "background" or jobs > cap:
+            raise ValueError("reserved host requires a background lease within the agent cap")
     pid = os.getpid()
     for _ in range(64):
         parent, start = call("ps", "-p", str(pid), "-o", "ppid=", "-o", "lstart=").split(None, 1)
@@ -738,10 +743,11 @@ if [ -n "$TARTCI_BIN" ]; then
   profile="$("$TARTCI_BIN" host-profile 2>/dev/null)" || profile_rc=$?
 fi
 
-if [ -n "${LEASED_BUILD_ID:-}" ]; then
-  jobs="$(held_lease_jobs)" || exit 75
+if [ -n "${LEASED_BUILD_ID:-}" ] && jobs="$(held_lease_jobs)"; then
   export PULP_BUILD_JOBS="$jobs" PULP_TARTCI_LEASE_HELD=1
   qos=normal
+elif [ -n "${PULP_GATE_CALLER_LEASE:-}" ]; then
+  exit 75
 elif [ "$profile_rc" = 0 ]; then
   # Child validation can exercise the exact lease implementation on which this
   # invocation relied, even when tartci was found outside the child's PATH.

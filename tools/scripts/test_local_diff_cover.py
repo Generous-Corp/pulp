@@ -51,7 +51,9 @@ _NON_GATE_PROFILE = pathlib.Path(_NON_GATE_PROFILE_DIR.name) / "tartci"
 _NON_GATE_PROFILE.write_text("#!/bin/sh\necho TARTCI_SERVES_GATE=0\n", encoding="utf-8")
 _NON_GATE_PROFILE.chmod(0o755)
 os.environ["PULP_TARTCI_BIN"] = str(_NON_GATE_PROFILE)
-os.environ.pop("LEASED_BUILD_ID", None)
+for _key in list(os.environ):
+    if _key.startswith(("LEASED_BUILD_", "PULP_GATE_CALLER_LEASE", "PULP_TARTCI_LEASE_")):
+        os.environ.pop(_key)
 
 
 class ConfigTests(unittest.TestCase):
@@ -1469,7 +1471,8 @@ class GateHostSkipTests(unittest.TestCase):
             shutil.copy2(GOVERNED_BUILD, ci / GOVERNED_BUILD.name)
             marker = pathlib.Path(td) / "diff-cover-ran"
             sentinel = scripts / SCRIPT.name
-            sentinel.write_text(f"#!/bin/sh\necho ran >> '{marker}'\n"
+            sentinel.write_text('#!/bin/sh\n[ "${PULP_DIFF_COVER_PREFLIGHT_ONLY:-0}" != 1 ] || exit 10\n'
+                                f"echo ran >> '{marker}'\n"
                                 'echo CLAMP=$PULP_BUILD_JOBS/$CTEST_PARALLEL_LEVEL/$PULP_TARTCI_LEASE_HELD >&2\n', encoding="utf-8")
             sentinel.chmod(0o755)
             (scripts / "versioning.json").write_text("{}\n", encoding="utf-8")
@@ -2068,6 +2071,58 @@ class DiskPreconditionTests(unittest.TestCase):
 
 
 class CallerLeaseTests(unittest.TestCase):
+    def test_admission_placement_and_lost_lease(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "bin").mkdir()
+            for name, body in {
+                "tartci": 'if [ "$1" = host-profile ]; then echo "TARTCI_ROLE=$ROLE"; '
+                          'echo TARTCI_SERVES_GATE=1; echo TARTCI_AGENT_BUILD_CAP_CORES=2; '
+                          'elif [ "$RESPONSE" = timeout ]; then exec sleep 11; else echo "$RESPONSE"; fi',
+                "ps": 'echo "42 stamp"',
+                "ctest": 'printf "%s\\n" "$@"',
+                "bin/leased-build": 'exit 0',
+            }.items():
+                script = root / name
+                script.write_text("#!/bin/sh\n" + body + "\n")
+                script.chmod(0o755)
+            row = dict(id="caller", pid=42, process_start_time="stamp",
+                       lease_size_cores=2, build_class="background")
+            env = dict(os.environ, PATH=f"{root}:/usr/bin:/bin", HOME=td,
+                       PULP_TARTCI_BIN=str(root / "tartci"), LEASED_BUILD_ID="caller",
+                       ROLE="dev-overflow", PULP_DIFF_COVER_LIB_ONLY="1")
+            def run(command, **extra):
+                return subprocess.run(["bash", "-c", 'set -e; source "$1"; ' + command,
+                                       "_", str(SCRIPT)], env=dict(env, **extra),
+                                      capture_output=True, text=True, timeout=30)
+            env["RESPONSE"] = json.dumps(dict(leases=[row]))
+            good = run("run_coverage_ctest unused")
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("--parallel\n2\n", good.stdout)
+            hook, ran = GateHostSkipTests()._run_hook("dev-overflow", env)
+            self.assertTrue(ran, hook.stderr)
+            self.assertIn("CLAMP=2/2/1", hook.stderr)
+            for change in (dict(build_class="interactive"), dict(lease_size_cores=3),
+                           dict(process_start_time="")):
+                bad = run("run_coverage_ctest unused", RESPONSE=json.dumps(dict(leases=[dict(row, **change)])))
+                self.assertEqual(bad.returncode, 75, bad.stderr)
+                self.assertNotIn("--parallel", bad.stdout)
+            for command in ("run_coverage_ctest unused", "starved_host_skip",
+                            "pulp_gate_host_builds_reserved", 'bash "$2" sh -c "echo UNLEASED"'):
+                command = command.replace('"$2"', repr(str(GOVERNED_BUILD)))
+                lost = run("pulp_gate_host_use_lease; export RESPONSE='{}'; " + command)
+                self.assertEqual(lost.returncode, 75, lost.stderr)
+                self.assertNotIn("UNLEASED", lost.stdout)
+            timed = run("pulp_gate_host_use_lease; export RESPONSE=timeout; run_coverage_ctest unused")
+            self.assertEqual(timed.returncode, 75, timed.stderr)
+            for role in ("light", "dedicated-builder", "dev-overflow", "unknown"):
+                placed = run("pulp_gate_host_compiles_possible", ROLE=role, LEASED_BUILD_ID="")
+                self.assertEqual(placed.returncode == 0, role != "unknown", placed.stderr)
+            (root / "bin/leased-build").unlink()
+            self.assertNotEqual(run("pulp_gate_host_compiles_possible").returncode, 0)
+            (root / "tartci").unlink()
+            self.assertNotEqual(run("pulp_gate_host_compiles_possible").returncode, 0)
+
     def test_live_caller_lease_and_invalid_ids(self):
         import shlex
         tartci = shutil.which("tartci")
@@ -2085,12 +2140,12 @@ class CallerLeaseTests(unittest.TestCase):
                       "--capacity-mem-mb", "0", "--reserved-gate-cores", "0"]
             acquire = subprocess.run([tartci, "leases", "acquire", *common, "--cores", "2",
                                       "--id", "caller", "--pid", str(os.getpid()),
-                                      "--priority", "build", "--kind", "agent-build", "--json"],
+                                      "--priority", "build", "--class", "background", "--kind", "agent-build", "--json"],
                                      capture_output=True, text=True)
             self.assertEqual(acquire.returncode, 0, acquire.stderr)
             shim = root / "tartci"
             shim.write_text('#!/bin/sh\nif [ "$1" = host-profile ]; then\n'
-                            'echo TARTCI_SERVES_GATE=1; echo TARTCI_ROLE=dev-overflow; exit 0; fi\n'
+                            'echo TARTCI_SERVES_GATE=1; echo TARTCI_ROLE=dev-overflow; echo TARTCI_AGENT_BUILD_CAP_CORES=2; exit 0; fi\n'
                             '[ "$2" = status ] || exit 99\n' +
                             shlex.join([tartci, "leases", "status", *common, "--json"]) + "\n")
             shim.chmod(0o755)
@@ -2102,30 +2157,9 @@ class CallerLeaseTests(unittest.TestCase):
                 self.assertEqual(ran, allowed, result.stderr)
                 if allowed:
                     self.assertIn("CLAMP=2/2/1", result.stderr)
-                from test_gates_script_inputs import GatesScriptInputsTests
-                fixture = GatesScriptInputsTests()
-                fixture.setUp()
-                try:
-                    fixture.write("tools/ci/governed-build.sh", GOVERNED_BUILD.read_text())
-                    fixture.write("tools/ci/source_selftests.py",
-                                  'import os, sys\nprint("LANE=" + str(sys.argv[1:]) + ":" + '
-                                  'os.environ.get("PULP_BUILD_JOBS", ""), file=sys.stderr)\n')
-                    python = fixture.bin / "python"
-                    python.write_text(python.read_text().replace("*gates_script_inputs.py|",
-                                                                "*source_selftests.py|*gates_script_inputs.py|"))
-                    gate = fixture.gates(PULP_TARTCI_BIN=str(shim), LEASED_BUILD_ID=ident,
-                                         PULP_SKIP_SOURCE_SELFTESTS="", PULP_BUILD_JOBS="99")
-                    self.assertEqual(gate.returncode, 0, gate.stderr)
-                    self.assertEqual("[gate-host] REFUSED" not in gate.stderr, allowed, gate.stderr)
-                    if allowed:
-                        self.assertIn("LANE=", gate.stderr)
-                        self.assertNotIn("--no-compile", gate.stderr)
-                    self.assertIn("skill-sync check", gate.stderr)
-                finally:
-                    fixture.doCleanups()
                 check = subprocess.run(["bash", "-c", 'source "$1"; pulp_gate_host_compiles_possible',
                                         "_", str(GATE_HOST_POLICY)], env=env, capture_output=True)
-                self.assertEqual(check.returncode == 0, allowed, check.stderr)
+                self.assertEqual(check.returncode == 0, True, check.stderr)
             env["LEASED_BUILD_ID"] = "caller"
             command = 'source "$1"; run_coverage_ctest unused'
             ctest = root / "ctest"

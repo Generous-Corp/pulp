@@ -28,6 +28,9 @@ sys.path.insert(0, str(HERE))
 import process_liveness  # noqa: E402
 
 GATES = (HERE / "gates.sh").read_text(encoding="utf-8")
+for _key in list(os.environ):
+    if _key.startswith(("LEASED_BUILD_", "PULP_GATE_CALLER_LEASE", "PULP_TARTCI_LEASE_")):
+        os.environ.pop(_key)
 
 
 def block(pattern: str) -> str:
