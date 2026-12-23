@@ -9665,11 +9665,3 @@ gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
 Every job in `linux-nightly.yml` declares its own `permissions:`, so none
 inherits the repository default token. `tools/ci/test_build_pr_dispatch.py`
 pins its trigger set (exactly `schedule`) and each write grant.
-## Reserved-host gates
-
-Run `~/bin/leased-build -- tools/scripts/gates.sh origin/main` when a reserved
-host must compile. Gates verify the caller's live background lease through
-`tools/ci/governed-build.sh`, clamp CMake, CTest, Cargo, coverage and affected
-test jobs to its grant, and never acquire a second or floor lease. A missing,
-stale or forged id keeps the existing host refusal. Light hosts and hosts
-without TartCI retain their normal behavior.
