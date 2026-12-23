@@ -2211,20 +2211,18 @@ TEST_CASE("Staged GpuConvolver worker never waits under constant expiry",
             std::vector<std::chrono::nanoseconds> elapsed, cpu;
             // Paced like a live worker, one call per period: each block is judged
             // after its due time, so a late result costs no wait at all.
-            const auto out = run_staged_stream(
-                node, input, BS, [&](std::size_t) { std::this_thread::sleep_for(period); },
-                &elapsed, &cpu);
+            const auto pace = [&](std::size_t) { std::this_thread::sleep_for(period); };
+            const auto out = run_staged_stream(node, input, BS, pace, &elapsed, &cpu);
 
             // Thread CPU time per block stays well inside one period: there is no
             // wait to spend it in. The wall-clock ceiling only rules out a block
             // that waited (preemption on a shared host can stretch wall time).
             const auto worst_wall = *std::max_element(elapsed.begin(), elapsed.end());
-            INFO("mode " << static_cast<int>(mode) << ": worst cpu "
-                         << std::max_element(cpu.begin(), cpu.end())->count() << " ns, worst wall "
-                         << worst_wall.count() << " ns, period " << period.count() << " ns");
+            const auto worst = *std::max_element(cpu.begin(), cpu.end());
+            CAPTURE(mode, worst, worst_wall, period);
             CHECK(worst_wall < 10 * period);
-            CHECK(first_mismatch(out, routed_reference(input, ir, BS, std::vector<bool>(NBLK, true),
-                                                       1)) == out.size());
+            const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 1);
+            CHECK(first_mismatch(out, expected) == out.size());
             CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::SustainedDeadlineMisses);
             CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
             CHECK(node.staged_breaker_trips() == 1u);
@@ -2236,7 +2234,7 @@ TEST_CASE("Staged GpuConvolver worker never waits under constant expiry",
             CHECK(status.selected_engine == GpuAudioEngine::Cpu);
             // Accepted submits stop at the provider's in-flight cap or the trip.
             CHECK(fake->async_submits() <= 10u);
-            return *std::max_element(cpu.begin(), cpu.end());
+            return worst;
         });
         INFO("mode " << static_cast<int>(mode) << ": best worst cpu " << worst_cpu.count()
                      << " ns, period " << period.count() << " ns");
@@ -2268,16 +2266,16 @@ TEST_CASE("Staged GpuConvolver with a one-block lead decides each block with a b
         const auto out = run_staged_stream(node, input, BS, [](std::size_t) {}, &elapsed, &cpu);
 
         const auto worst_wall = *std::max_element(elapsed.begin(), elapsed.end());
-        INFO("worst cpu " << std::max_element(cpu.begin(), cpu.end())->count() << " ns, worst wall "
-                          << worst_wall.count() << " ns, period " << period.count() << " ns");
+        const auto worst = *std::max_element(cpu.begin(), cpu.end());
+        CAPTURE(worst, worst_wall, period);
         CHECK(worst_wall < 10 * period);
         // Positive control: this path really waits on the provider.
         CHECK(elapsed.front() >= std::chrono::microseconds(100));
         CHECK(fake->async_submits() == 4u); // then the in-flight cap rejects up front
-        CHECK(first_mismatch(out, routed_reference(input, ir, BS, std::vector<bool>(NBLK, true),
-                                                   0)) == out.size());
+        const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 0);
+        CHECK(first_mismatch(out, expected) == out.size());
         CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
-        return *std::max_element(cpu.begin(), cpu.end());
+        return worst;
     });
     INFO("best worst cpu " << worst_cpu.count() << " ns, period " << period.count() << " ns");
     CHECK(worst_cpu < period);
