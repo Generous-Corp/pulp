@@ -15,9 +15,7 @@ class PerformanceGestureAdapter final {
 
     constexpr PerformanceGesture apply(std::string_view control_id, float normalized_value,
                                        PerformanceGesture gesture = {}) const noexcept {
-        const auto value = normalized_value < 0.0f   ? 0.0f
-                           : normalized_value > 1.0f ? 1.0f
-                                                     : normalized_value;
+        const auto value = PerformanceGesture::clamp_value(normalized_value, 0.0f);
         if (control_id == "bow-pressure" || control_id == "pressure")
             gesture.pressure = value;
         else if (control_id == "bow-position" || control_id == "position")

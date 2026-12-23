@@ -3,12 +3,27 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 TEST_CASE("performance gesture clamps host and Forge values") {
     pulp::audio::PerformanceGesture gesture{-1.0f, 2.0f, 0.25f};
     gesture.clamp();
     REQUIRE(gesture.pressure == 0.0f);
     REQUIRE(gesture.position == 1.0f);
     REQUIRE(gesture.speed == 0.25f);
+}
+
+TEST_CASE("performance gesture rejects non-finite normalized input") {
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    pulp::audio::PerformanceGesture gesture{nan, nan, nan};
+    gesture.clamp();
+    REQUIRE(gesture.pressure == 0.0f);
+    REQUIRE(gesture.position == 0.5f);
+    REQUIRE(gesture.speed == 0.0f);
+
+    const pulp::audio::PerformanceGestureAdapter adapter;
+    const auto mapped = adapter.apply("bow-pressure", nan);
+    REQUIRE(mapped.pressure == 0.0f);
 }
 
 TEST_CASE("voice variation is stable across render modes") {

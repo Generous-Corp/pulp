@@ -14,10 +14,17 @@ struct PerformanceGesture {
     float position = 0.5f;
     float speed = 0.0f;
 
+    static constexpr float clamp_value(float value, float non_finite_fallback) noexcept {
+        // `std::clamp` leaves NaN unchanged because all comparisons with NaN
+        // are false. Reject it before clamping so the normalized contract is
+        // deterministic for hostile host or lane input.
+        return value == value ? std::clamp(value, 0.0f, 1.0f) : non_finite_fallback;
+    }
+
     constexpr void clamp() noexcept {
-        pressure = std::clamp(pressure, 0.0f, 1.0f);
-        position = std::clamp(position, 0.0f, 1.0f);
-        speed = std::clamp(speed, 0.0f, 1.0f);
+        pressure = clamp_value(pressure, 0.0f);
+        position = clamp_value(position, 0.5f);
+        speed = clamp_value(speed, 0.0f);
     }
 
     friend constexpr bool operator==(const PerformanceGesture&,
