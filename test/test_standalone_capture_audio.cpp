@@ -600,6 +600,25 @@ TEST_CASE("a standalone under PULP_TEST_OFFSCREEN opens the null device",
     CHECK(is_null);
 }
 
+TEST_CASE("PULP_AUDIO_DEVICE=null overrides an injected audio factory",
+          "[format][standalone][audio-device][null-device]") {
+    ScopedEnv device_env("PULP_AUDIO_DEVICE", "null");
+
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+    app.set_config(base_config());
+
+    REQUIRE(app.start());
+    auto* device = StandaloneAudioDeviceTestAccess::device(app);
+    REQUIRE(device != nullptr);
+    CHECK(dynamic_cast<detail::NullAudioDevice*>(device) != nullptr);
+    CHECK(calls.systems_created == 0);
+    CHECK(calls.devices_created == 0);
+
+    app.stop();
+}
+
 TEST_CASE("NullAudioDevice delivers blocks at the real-time rate",
           "[audio][null-device]") {
     detail::NullAudioDevice device;
