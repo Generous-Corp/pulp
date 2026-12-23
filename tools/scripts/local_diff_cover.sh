@@ -89,8 +89,11 @@ run_coverage_ctest() {
     local test_regex="${2:-}"
     local tests_file="${3:-}"
     if [ -n "${LEASED_BUILD_ID:-}${PULP_GATE_CALLER_LEASE:-}" ]; then
-        pulp_gate_host_use_lease || return 75
-        DIFF_COVER_TEST_JOBS="$PULP_BUILD_JOBS"
+        if pulp_gate_host_use_lease; then
+            DIFF_COVER_TEST_JOBS="$PULP_BUILD_JOBS"
+        elif pulp_gate_host_builds_reserved; then
+            return 75
+        fi
     fi
     # Match scripts/run_coverage.sh and the primary CI lanes: enough parallelism
     # to avoid launching nearly 19k discovered Catch2 cases serially, without
@@ -121,8 +124,11 @@ run_coverage_ctest() {
 # the build should be skipped.
 starved_host_skip() {
     if [ -n "${LEASED_BUILD_ID:-}${PULP_GATE_CALLER_LEASE:-}" ]; then
-        pulp_gate_host_use_lease || exit 75
-        return 1
+        if pulp_gate_host_use_lease; then
+            return 1
+        elif pulp_gate_host_builds_reserved; then
+            exit 75
+        fi
     fi
     [ "${PULP_DIFF_COVER_SKIP_WHEN_STARVED:-0}" = "1" ] || return 1
     [ "${PULP_DIFF_COVER_IGNORE_STARVATION:-0}" != "1" ] || return 1

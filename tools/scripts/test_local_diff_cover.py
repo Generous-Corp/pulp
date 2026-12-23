@@ -2077,7 +2077,7 @@ class CallerLeaseTests(unittest.TestCase):
             (root / "bin").mkdir()
             for name, body in {
                 "tartci": 'if [ "$1" = host-profile ]; then echo "TARTCI_ROLE=$ROLE"; '
-                          'echo TARTCI_SERVES_GATE=1; echo TARTCI_AGENT_BUILD_CAP_CORES=2; '
+                          'echo TARTCI_SERVES_GATE=1; echo TARTCI_AGENT_BUILD_CAP_CORES=${CAP:-2}; '
                           'elif [ "$RESPONSE" = timeout ]; then exec sleep 11; else echo "$RESPONSE"; fi',
                 "ps": 'echo "42 stamp"',
                 "ctest": 'printf "%s\\n" "$@"',
@@ -2102,11 +2102,28 @@ class CallerLeaseTests(unittest.TestCase):
             hook, ran = GateHostSkipTests()._run_hook("dev-overflow", env)
             self.assertTrue(ran, hook.stderr)
             self.assertIn("CLAMP=2/2/1", hook.stderr)
-            for change in (dict(build_class="interactive"), dict(lease_size_cores=3),
-                           dict(process_start_time="")):
+            for change in (dict(build_class="interactive"), dict(process_start_time="")):
                 bad = run("run_coverage_ctest unused", RESPONSE=json.dumps(dict(leases=[dict(row, **change)])))
                 self.assertEqual(bad.returncode, 75, bad.stderr)
                 self.assertNotIn("--parallel", bad.stdout)
+            oversized = json.dumps(dict(leases=[dict(row, lease_size_cores=8)]))
+            clamped = run('pulp_gate_host_use_lease; printf "JOBS=%s/%s/%s/%s/%s\\n" '
+                          '"$PULP_BUILD_JOBS" "$CMAKE_BUILD_PARALLEL_LEVEL" "$CTEST_PARALLEL_LEVEL" '
+                          '"$CARGO_BUILD_JOBS" "$PULP_DIFF_COVER_TEST_JOBS"; run_coverage_ctest unused',
+                          RESPONSE=oversized, CAP="6")
+            self.assertEqual(clamped.returncode, 0, clamped.stderr)
+            self.assertIn("JOBS=6/6/6/6/6", clamped.stdout)
+            self.assertIn("--parallel\n6\n", clamped.stdout)
+            for role in ("light", "dev-overflow"):
+                for command, ordinary_status in (("run_coverage_ctest unused", 0), ("starved_host_skip", 1)):
+                    with self.subTest(role=role, command=command):
+                        invalid = json.dumps(dict(leases=[dict(row, process_start_time="")]))
+                        result = run(command, ROLE=role, RESPONSE=invalid,
+                                     PULP_DIFF_COVER_SKIP_WHEN_STARVED="0")
+                        self.assertEqual(result.returncode, ordinary_status if role == "light" else 75,
+                                         result.stderr)
+                        marked = run(command, ROLE=role, RESPONSE=invalid, PULP_GATE_CALLER_LEASE="1")
+                        self.assertEqual(marked.returncode, 75, marked.stderr)
             for command in ("run_coverage_ctest unused", "starved_host_skip",
                             "pulp_gate_host_builds_reserved", 'bash "$2" sh -c "echo UNLEASED"'):
                 command = command.replace('"$2"', repr(str(GOVERNED_BUILD)))

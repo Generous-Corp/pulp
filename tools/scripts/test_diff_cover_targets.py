@@ -21,6 +21,14 @@ import sys
 import tempfile
 import unittest
 
+# Admission state belongs to the outer gate, not these fixture subprocesses.
+for _key in list(os.environ):
+    if _key.startswith(("LEASED_BUILD_", "PULP_GATE_CALLER_LEASE", "PULP_TARTCI_LEASE_")) or _key in (
+        "PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL",
+        "CARGO_BUILD_JOBS", "PULP_DIFF_COVER_TEST_JOBS",
+    ):
+        os.environ.pop(_key)
+
 SCRIPTS = pathlib.Path(__file__).resolve().parent
 HELPER = SCRIPTS / "diff_cover_targets.py"
 SHELL = SCRIPTS / "local_diff_cover.sh"

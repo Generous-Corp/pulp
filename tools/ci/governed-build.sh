@@ -84,8 +84,9 @@ try:
     profile = dict(line.split("=", 1) for line in call(sys.argv[1], "host-profile").splitlines() if "=" in line)
     if profile.get("TARTCI_ROLE") in ("dedicated-builder", "dev-overflow"):
         cap = int(profile.get("TARTCI_AGENT_BUILD_CAP_CORES", "0"))
-        if row.get("build_class") != "background" or jobs > cap:
-            raise ValueError("reserved host requires a background lease within the agent cap")
+        if row.get("build_class") != "background" or cap < 1:
+            raise ValueError("reserved host requires a background lease and a positive agent cap")
+        jobs = min(jobs, cap)
     pid = os.getpid()
     for _ in range(64):
         parent, start = call("ps", "-p", str(pid), "-o", "ppid=", "-o", "lstart=").split(None, 1)

@@ -267,7 +267,8 @@ def host_is_reserved(root: Path, env: dict[str, str] | None = None) -> bool:
     proc = subprocess.run(["bash", "-c", 'source "$1" && pulp_gate_host_builds_reserved', "_", str(policy)],
                           capture_output=True, text=True, encoding="utf-8", check=False,
                           env={**os.environ, **(env or {})})
-    return proc.returncode == 0
+    # Exit 75 means a lost caller lease; other errors must also fail closed.
+    return proc.returncode != 1
 
 
 def check_build_dir(root: Path, env: dict[str, str], report: Report) -> None:
