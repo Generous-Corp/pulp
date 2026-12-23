@@ -12948,6 +12948,15 @@ committed, so Vellum's mirror cannot match it to any Pulp commit. Setting
 fetches, not Pulp's own checkout. `test_closure_checkout_keeps_committed_line_endings`
 in `tools/scripts/test_workflow_lint.py` holds the order.
 
+The Darwin arm64 path in `vellum-platform-closure.yml` keeps the gpu-runtime
+device layer enabled. An optional `gpu_runtime_commit` must be a full Vellum
+commit, and the workflow validates its renderer-lock digest before configure.
+The helper rewrites the runner-local CMake and exporter pins only, so checked-in
+Pulp pins remain unchanged.
+Because skill-sync evaluates the tip commit during a push, keep this CI skill note
+in the same final fix commit as any workflow change when earlier commits are not
+visible to that check.
+
 Same failure class, already fixed once elsewhere: the Three.js runtime pin in
 `tools/cmake/PulpDependencies.cmake` (its comment states the diagnosis). If you
 hit a third instance, prefer `* text=auto eol=lf` in `.gitattributes` as the

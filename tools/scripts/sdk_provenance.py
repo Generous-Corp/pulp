@@ -535,8 +535,15 @@ def _gpu_audio_capability_receipt(prefix: Path, platform: str,
         type(value) is not bool for value in capabilities.values()
     ):
         raise ProvenanceError("invalid GPU-audio capability facts")
+    # Two providers can authenticate the shared convolver: Pulp's own Dawn, by
+    # the exact proof, or the Dawn the bundled Vellum owns. core/gpu_audio's
+    # CMakeLists.txt accepts the same two. The callers bind the installed UI mode
+    # to the producer's cache and to a verified pinned Vellum release.
+    authenticated = capabilities["exact_provider_proof"] or (
+        platform == "darwin-arm64" and installed_ui_from_vellum(prefix)
+    )
     if capabilities["shared_convolver"] and not (
-        capabilities["shared_provider"] and capabilities["exact_provider_proof"]
+        capabilities["shared_provider"] and authenticated
     ):
         raise ProvenanceError("shared convolver requires an authenticated shared provider")
     if capabilities["exact_provider_proof"] and (
