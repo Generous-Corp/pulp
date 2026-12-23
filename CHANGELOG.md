@@ -9,6 +9,16 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13053"></a>
+## [1.305.3] - 2026-12-23
+
+- release/version bump ([#14010](https://github.com/Generous-Corp/pulp/pull/14010))
+- fix/rack rounded physical endpoint skill sync ([#14012](https://github.com/Generous-Corp/pulp/pull/14012))
+- fix/rack filtered snare admission skill sync ([#14011](https://github.com/Generous-Corp/pulp/pull/14011))
+- lane/pulp closure staged pins ([#14009](https://github.com/Generous-Corp/pulp/pull/14009))
+- lane/pulp sdk convolver provenance ([#14007](https://github.com/Generous-Corp/pulp/pull/14007))
+- lane/pulp closure gpu runtime on ([#14003](https://github.com/Generous-Corp/pulp/pull/14003))
+
 <a id="v13052"></a>
 ## [1.305.2] - 2026-12-22
 
@@ -15056,6 +15066,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.305.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.3
 [1.305.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.2
 [1.305.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.1
 [1.305.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.0
