@@ -395,6 +395,10 @@ verify_presigned_aax() {
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }
 
+clear_bundle_xattrs() {
+  if command -v xattr >/dev/null 2>&1; then xattr -rc "$1"; fi
+}
+
 plugin_dir() { case "$1" in
     au) echo /Library/Audio/Plug-Ins/Components;; vst3) echo /Library/Audio/Plug-Ins/VST3;;
     clap) echo /Library/Audio/Plug-Ins/CLAP;;
@@ -670,7 +674,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
       # Apple signatures are embedded in the bundle. Remove Finder/provenance
       # metadata before pkgbuild serializes the payload, including for AAX
       # bundles that were signed outside this script.
-      if command -v xattr >/dev/null 2>&1; then xattr -rc "$p"; fi
+      clear_bundle_xattrs "$p"
       ;;
     *) echo "bad plugin kind: $k" >&2; exit 2;;
   esac
@@ -694,7 +698,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   plugin_dest="$plugin_root$install_dir/$(basename "$p")"
   mkdir -p "$(dirname "$plugin_dest")"
   ditto --norsrc "$p" "$plugin_dest"
-  if command -v xattr >/dev/null 2>&1; then xattr -rc "$plugin_root"; fi
+  clear_bundle_xattrs "$plugin_root"
   SCRIPT_ARGS=()
   for ((s=0; s<${#PS_KIND[@]}; s++)); do
     [[ "${PS_KIND[$s]}" == "$k" && "${PS_TITLE[$s]}" == "$pname" ]] || continue
