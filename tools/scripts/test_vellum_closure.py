@@ -3841,7 +3841,7 @@ class ExportMetadataTests(unittest.TestCase):
                    "-c", "core.autocrlf=false", "-c", "commit.gpgSign=false", "-c", "gc.auto=0"]
             for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "fixture"]):
                 subprocess.run([*git, *command], check=True)
-            head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, encoding="ascii").strip()
 
             def export(named=commit, staged_version=version):
                 args = Namespace(platform="darwin-arm64",
