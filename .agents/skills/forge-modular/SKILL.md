@@ -630,6 +630,14 @@ Fundamental's kick.
 
 ### Bind physical feasibility before offering a module
 
+Rack accepts a rounded physical target at a measured endpoint only when
+the inverse is within half a CARTOG raw decimal, one ppm of the control
+span, and ten ppm of the requested physical value (with a small absolute
+numerical floor). An 8000 Hz target can land at a scanned 7999.98 Hz maximum.
+A genuinely unreachable range or a mismatched unit still fails atomically.
+For an external step clock, use verified steps per quarter note when converting
+BPM to Hz. A tempo number alone does not establish that relationship.
+
 `intent_module_plan()` is a pre-model feasibility solver, so the application's
 module-source setting must reach it as data. Under `prefer_existing`, an
 installed port-complete library module outranks `ForgeModular`; an explicitly

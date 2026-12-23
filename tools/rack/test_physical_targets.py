@@ -184,6 +184,28 @@ def test_unknown_model_fails_before_measurement_lookup() -> int:
     return bad
 
 
+def test_rounded_measured_endpoint_is_accepted_without_broad_clamping() -> int:
+    spec = {"id": 0, "name": "Cutoff frequency", "minValue": 0.006558,
+            "maxValue": 0.993442, "unit": " Hz", "displayBase": 1024.0,
+            "displayMultiplier": 8.1758}
+    inv = {"Fundamental": {"modules": {"VCF": {"params": [spec]}}}}
+    patch = {"modules": [{"id": 1, "plugin": "Fundamental", "model": "VCF",
+                           "params": [{"id": 0, "physical": 8000, "unit": "Hz"}]}]}
+    out_of_range = copy.deepcopy(patch)
+    out_of_range["modules"][0]["params"][0]["physical"] = 8001
+    before = copy.deepcopy(out_of_range)
+    errors = P.place_physical_targets(patch, inv)
+    bad = check(not errors and patch["modules"][0]["params"] ==
+                [{"id": 0, "value": spec["maxValue"]}],
+                "measured cutoff endpoint recovers the 8000 Hz request", str(errors))
+    errors = P.place_physical_targets(out_of_range, inv)
+    bad += check(any("cannot reach" in error for error in errors) and out_of_range == before,
+                 "a genuinely out-of-range cutoff still fails atomically", str(errors))
+    bad += check(param_units.place(spec, 8000, "Hz").clamped,
+                 "strict direct placement retains its existing semantics")
+    return bad
+
+
 def main() -> int:
     bad = 0
     for fn in (test_real_differing_unit_is_written_as_a_knob_position,
@@ -191,7 +213,8 @@ def main() -> int:
                test_cello_rate_uses_our_manifest_shape_and_round_trips,
                test_inventory_tells_the_model_the_physical_form,
                test_physical_and_structural_errors_arrive_in_one_retry,
-               test_unknown_model_fails_before_measurement_lookup):
+               test_unknown_model_fails_before_measurement_lookup,
+               test_rounded_measured_endpoint_is_accepted_without_broad_clamping):
         print(f"{fn.__name__}:")
         bad += fn()
     print("\n" + ("all good" if bad == 0 else f"FAILED ({bad})"))
