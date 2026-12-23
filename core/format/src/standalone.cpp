@@ -799,9 +799,9 @@ bool StandaloneApp::start() {
     const bool explicit_null_device = detail::null_audio_device_requested(device_env_value);
     // An explicit null-device request overrides a product-supplied factory.
     // PULP_TEST_OFFSCREEN remains a default for apps that do not inject one.
-    const bool use_null_device = null_device_selected &&
-                                 (!audio_system_factory_ || explicit_null_device);
-    audio_system_ = use_null_device       ? detail::create_null_audio_system()
+    const bool use_null_device =
+        null_device_selected && (!audio_system_factory_ || explicit_null_device);
+    audio_system_ = use_null_device         ? detail::create_null_audio_system()
                     : audio_system_factory_ ? audio_system_factory_()
                                             : audio::create_audio_system();
     if (use_null_device) {
