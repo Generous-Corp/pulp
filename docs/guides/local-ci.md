@@ -9665,3 +9665,19 @@ gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
 Every job in `linux-nightly.yml` declares its own `permissions:`, so none
 inherits the repository default token. `tools/ci/test_build_pr_dispatch.py`
 pins its trigger set (exactly `schedule`) and each write grant.
+
+## Local gates under a caller lease
+
+Run gates through `~/bin/leased-build -- tools/scripts/gates.sh origin/main`.
+On reserved roles, gates and pre-push allow compiles only under a live caller
+background lease, verified by `governed-build.sh --held-lease-jobs`;
+interactive grants refuse. Every job count is clamped to the lesser of the grant
+and `TARTCI_AGENT_BUILD_CAP_CORES`, so a larger background grant is accepted.
+The wrapper defaults to background. This bound applies to
+CMake, Cargo, CTest and nested `pulp build`; no second lease is acquired.
+The caller owns renewal and release. Without a verified lease, the existing
+host refusals and cheap gates apply. A failed/timed-out re-check stops leased gate
+work. Placement probes need no lease: light hosts and reserved hosts with TartCI
+and an executable `~/bin/leased-build` qualify; unknown roles do not.
+Outside an admitted gate, an unverifiable caller lease leaves governed-build's
+normal acquisition behavior intact. Hosts without TartCI keep their usual behavior.

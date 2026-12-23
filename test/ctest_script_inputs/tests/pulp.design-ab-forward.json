@@ -1,0 +1,10 @@
+{
+ "name": "pulp.design-ab-forward",
+ "record": {
+  "entry": "test/design_ab_forward_test.sh",
+  "inputs": [
+   "test/design_ab_forward_test.sh"
+  ],
+  "kind": "shell"
+ }
+}
