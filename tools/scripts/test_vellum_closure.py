@@ -822,10 +822,11 @@ class SystemIdentityTests(unittest.TestCase):
             self.assertEqual(rc, 0, out)
 
 
-def gpu_configure(gpu=True, skia=True, text_shaping=True, system="Darwin", processor="arm64"):
+def gpu_configure(gpu=True, skia=True, text_shaping=True, system="Darwin", processor="arm64", gpu_runtime=True):
     from vellum_closure import configure_options_sha256
     options = {"CMAKE_BUILD_TYPE": "Release", "PULP_ENABLE_GPU": "ON" if gpu else "OFF",
                "PULP_HAS_SKIA": "TRUE" if skia else "FALSE", "PULP_TEXT_SHAPING": "ON" if text_shaping else "OFF",
+               "PULP_USE_GPU_RUNTIME": "ON" if gpu_runtime else "OFF",
                "CMAKE_SYSTEM_NAME": system, "CMAKE_SYSTEM_PROCESSOR": processor}
     return {"options": options, "options_sha256": configure_options_sha256(options),
             "identity": {"gpu": gpu, "skia": skia, "text_shaping": text_shaping, "build_type": "Release",
@@ -2383,6 +2384,9 @@ class SkiaLinkInputTests(unittest.TestCase):
                         encoding="utf-8")
                     good = gpu_configure(system=system, processor=processor)
                     self.assertEqual(candidate_configure_violations(platform, {"configure": good}, build), [])
+                    if platform == "darwin-arm64":
+                        off = gpu_configure(system=system, processor=processor, gpu_runtime=False)
+                        self.assertTrue(candidate_configure_violations(platform, {"configure": off}, build))
                     bad = gpu_configure(system=system, processor="armv7")
                     self.assertTrue(candidate_configure_violations(platform, {"configure": bad}, build))
                     bad = gpu_configure(system=system, processor=processor, skia=False)
@@ -2412,6 +2416,8 @@ class SkiaLinkInputTests(unittest.TestCase):
             self.assertEqual(darwin_arm64_platform_violations({"configure": good}, build), [])
             bad = gpu_configure(system="Darwin", processor="x86_64")
             self.assertTrue(darwin_arm64_platform_violations({"configure": bad}, build))
+            off = gpu_configure(gpu_runtime=False)
+            self.assertTrue(darwin_arm64_platform_violations({"configure": off}, build))
             (build / "CMakeCache.txt").write_text(
                 "CMAKE_OSX_ARCHITECTURES:STRING=x86_64\n", encoding="utf-8")
             self.assertTrue(darwin_arm64_platform_violations({"configure": good}, build))
@@ -3798,7 +3804,8 @@ class ExportMetadataTests(unittest.TestCase):
             head = "a" * 40
             record = (REPO_ROOT / "tools/deps/render-toolchain-candidate.json").read_bytes()
             args = Namespace(platform="darwin-arm64", renderer_asset="skia-build-mac-universal-gpu-release.zip",
-                             image_name="macos-26", output=str(output), candidate_m161=True)
+                             image_name="macos-26", output=str(output), candidate_m161=True,
+                             gpu_runtime_commit="9b6edb5fb2fef91e6a999d674b03a6bbf9404835")
             cwd = Path.cwd()
             try:
                 os.chdir(REPO_ROOT)
@@ -3828,7 +3835,8 @@ class ExportMetadataTests(unittest.TestCase):
                 for selector in ("ios-simulator-arm64", "ios-simulator-arm64-x86_64"):
                     output = Path(td) / "export.json"
                     args = Namespace(platform=selector, renderer_asset="skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
-                                     image_name="macos-26", output=str(output), candidate_m161=True)
+                                     image_name="macos-26", output=str(output), candidate_m161=True,
+                             gpu_runtime_commit="9b6edb5fb2fef91e6a999d674b03a6bbf9404835")
                     with self.subTest(selector=selector), unittest.mock.patch.dict(os.environ, {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0"}), \
                          unittest.mock.patch.object(vellum_closure.subprocess, "check_output", side_effect=[head, record]), \
                          unittest.mock.patch.object(vellum_closure.subprocess, "run", return_value=Namespace(returncode=0)):

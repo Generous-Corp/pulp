@@ -2065,8 +2065,11 @@ def candidate_configure_violations(platform: str, data: dict, build: Path) -> li
     violations = []
     if identity["system"] != system or identity["processor"].lower() not in processors:
         violations.append(f"candidate configure does not target {platform}")
-    if platform == "darwin-arm64" and cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
-        violations.append("Darwin candidate configure must select only arm64")
+    if platform == "darwin-arm64":
+        if cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
+            violations.append("Darwin candidate configure must select only arm64")
+        if not _truthy((data["configure"].get("options") or {}).get("PULP_USE_GPU_RUNTIME")):
+            violations.append("Darwin candidate configure requires PULP_USE_GPU_RUNTIME=ON")
     if platform == "windows-x64" and cache.get("CMAKE_GENERATOR_PLATFORM", "").lower() not in {"", "x64"}:
         violations.append("Windows candidate configure must use the x64 generator platform")
     if platform == "windows-arm64" and cache.get("CMAKE_GENERATOR_PLATFORM", "").lower() != "arm64":
@@ -2087,6 +2090,8 @@ def darwin_arm64_platform_violations(data: dict, build: Path) -> list[str]:
         violations.append("Darwin arm64 closure requires a native arm64 configure")
     if cache.get("CMAKE_OSX_ARCHITECTURES") != "arm64":
         violations.append("Darwin arm64 closure must select only arm64")
+    if not _truthy((data["configure"].get("options") or {}).get("PULP_USE_GPU_RUNTIME")):
+        violations.append("Darwin arm64 closure requires PULP_USE_GPU_RUNTIME=ON")
     if not gpu_skia_configure(data):
         violations.append("Darwin arm64 closure requires a GPU and Skia configure")
     return violations
@@ -2911,7 +2916,8 @@ def os_release_image_name(text: str) -> str:
 
 
 def export_metadata(environ: dict, platform: str, renderer_asset: str,
-                    image_name_input: str = "", os_release: str = "") -> dict:
+                    image_name_input: str = "", os_release: str = "",
+                    gpu_runtime_commit: str = "") -> dict:
     """The export.json document, or SystemExit when the runner image is not fully named."""
     # Windows environment names are case-insensitive and Python upper-cases
     # them in os.environ, so a hosted Windows runner's ImageVersion arrives as
@@ -2932,12 +2938,18 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
                          "a record cannot name an image it cannot identify")
     if name.lower() in UNNAMED_IMAGE:
         raise SystemExit("the runner image has no name: /etc/os-release gives none, so pass runner_image_name")
+    if gpu_runtime_commit and not FULL_SHA_RE.fullmatch(gpu_runtime_commit):
+        raise SystemExit("gpu_runtime_commit must be a full commit id")
     document = {
         "platform": platform,
         "pulp_sha": sha,
         "runner_image": {"name": name, "version": version},
         "renderer_asset_name": renderer_asset,
     }
+    if platform == "darwin-arm64":
+        if not gpu_runtime_commit:
+            raise SystemExit("darwin-arm64 export metadata must record gpu_runtime_commit")
+        document["gpu_runtime_commit"] = gpu_runtime_commit
     if image_os:
         document["image_os"] = image_os
     if platform in ANDROID_PLATFORM_ABI:
@@ -2952,7 +2964,7 @@ def export_metadata(environ: dict, platform: str, renderer_asset: str,
 def cmd_export_meta(args: argparse.Namespace) -> int:
     release = Path("/etc/os-release")
     text = release.read_text(encoding="utf-8", errors="replace") if release.is_file() else ""
-    document = export_metadata(dict(os.environ), args.platform, args.renderer_asset, args.image_name, text)
+    document = export_metadata(dict(os.environ), args.platform, args.renderer_asset, args.image_name, text, getattr(args, "gpu_runtime_commit", ""))
     if args.candidate_m161:
         from fetch_skia_for_release import CANDIDATE_EXPORT_KEYS, CANDIDATE_RECORD, candidate_renderer
 
@@ -4000,7 +4012,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--target", action="append"); p.add_argument("--unit-manifest"); p.add_argument("--unit"); p.add_argument("--output", required=True); p.add_argument("--portable", action="store_true", help="declare path roots and refuse host paths in a platform export"); p.set_defaults(func=cmd_manifest)
     p.add_argument("--candidate-platform")
-    p = sub.add_parser("export-meta"); p.add_argument("--platform", required=True); p.add_argument("--renderer-asset", required=True); p.add_argument("--image-name", default=""); p.add_argument("--output", required=True); p.set_defaults(func=cmd_export_meta)
+    p = sub.add_parser("export-meta"); p.add_argument("--platform", required=True); p.add_argument("--renderer-asset", required=True); p.add_argument("--image-name", default=""); p.add_argument("--gpu-runtime-commit", default=""); p.add_argument("--output", required=True); p.set_defaults(func=cmd_export_meta)
     p.add_argument("--candidate-m161", action="store_true")
     p = sub.add_parser("web-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--build-dir", required=True); p.add_argument("--executable", required=True); p.add_argument("--unit-manifest", required=True); p.add_argument("--output-dir", required=True); p.add_argument("--ownership-build-dir", required=True); p.add_argument("--entry-prefix", action="append"); p.add_argument("--kept-target", action="append"); p.set_defaults(func=cmd_web_manifest)
     p = sub.add_parser("js-manifest"); p.add_argument("--source-root", required=True); p.add_argument("--unit", default="design-import"); p.add_argument("--output", required=True); p.set_defaults(func=cmd_js_manifest)
