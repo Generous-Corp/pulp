@@ -1,3 +1,5 @@
+include("${PULP_ROOT_DIR}/tools/cmake/PulpGpuNeutralSources.cmake")
+
 set(_gpu_neutral_sources
     src/gpu_compute.cpp
     include/pulp/render/gpu_compute.hpp
@@ -9,15 +11,19 @@ set(_gpu_neutral_sources
     src/gpu_pass.cpp
     src/gpu_pass_internal.hpp
 )
-foreach(_gpu_neutral_source IN LISTS _gpu_neutral_sources)
-    file(READ "${CMAKE_CURRENT_LIST_DIR}/${_gpu_neutral_source}" _gpu_neutral_contents)
-    if(_gpu_neutral_contents MATCHES "PULP_[A-Z0-9_]+|pulp-[A-Za-z0-9_-]+")
-        message(FATAL_ERROR "GPU source retains a package or target spelling: ${_gpu_neutral_source}")
-    endif()
-endforeach()
-unset(_gpu_neutral_source)
-unset(_gpu_neutral_contents)
+pulp_check_gpu_neutral_sources("${CMAKE_CURRENT_LIST_DIR}" ${_gpu_neutral_sources})
 unset(_gpu_neutral_sources)
+
+if(PULP_BUILD_TESTS)
+    add_test(
+        NAME pulp.render-gpu-neutral-source-scan
+        COMMAND "${CMAKE_COMMAND}"
+            -DPULP_ROOT_DIR=${PULP_ROOT_DIR}
+            -DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -P "${PULP_ROOT_DIR}/test/cmake/render_gpu_neutral_sources_tests.cmake")
+    set_tests_properties(pulp.render-gpu-neutral-source-scan PROPERTIES
+        LABELS "render;gpu-device")
+endif()
 
 # The GPU device layer sits below the 2D renderer as two targets.
 #
