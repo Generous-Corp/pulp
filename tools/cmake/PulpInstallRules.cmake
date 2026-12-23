@@ -501,7 +501,8 @@ foreach(_pulp_sdk_dependency IN ITEMS
         pulp-clap-worker pulp-scan-worker pulp-import-design pulp_python
         # Not a library: writes share/pulp/runtime-pins.json, which is installed.
         pulp-runtime-pins)
-    if(TARGET ${_pulp_sdk_dependency})
+    pulp_vellum_in_tree_unbuilt(${_pulp_sdk_dependency} _pulp_sdk_dependency_unbuilt)
+    if(TARGET ${_pulp_sdk_dependency} AND NOT _pulp_sdk_dependency_unbuilt)
         get_target_property(_pulp_sdk_dependency_imported
             ${_pulp_sdk_dependency} IMPORTED)
         if(NOT _pulp_sdk_dependency_imported)
