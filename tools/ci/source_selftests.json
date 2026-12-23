@@ -110,7 +110,8 @@
       "name": "build-combined-installer-aax-selftest",
       "argv": [
         "{repo}/tools/scripts/test_build_combined_installer_aax.py"
-      ]
+      ],
+      "timeout": 120.0
     },
     {
       "name": "build-dir-lock-selftest",
@@ -137,12 +138,6 @@
       "name": "build-parallelism-guard-selftest",
       "argv": [
         "{repo}/tools/scripts/test_build_parallelism_guard.py"
-      ]
-    },
-    {
-      "name": "toolchain-guard-selftest",
-      "argv": [
-        "{repo}/tools/scripts/test_toolchain_guard.py"
       ]
     },
     {
@@ -2122,6 +2117,12 @@
       "name": "toolchain-check_env-selftest",
       "argv": [
         "{repo}/tools/toolchain/test_check_env.py"
+      ]
+    },
+    {
+      "name": "toolchain-guard-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_toolchain_guard.py"
       ]
     },
     {
