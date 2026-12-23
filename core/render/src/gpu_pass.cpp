@@ -4,7 +4,7 @@
 #include <pulp/render/gpu_surface.hpp>
 #include <pulp/runtime/log.hpp>
 
-#if GPU_GPU_PASS_HAS_DAWN
+#if GPU_PASS_HAS_DAWN
 #include <pulp/canvas/skia_canvas.hpp>
 
 #include "gpu_readback.hpp"
@@ -207,7 +207,7 @@ std::array<std::uint8_t, 4> GpuPixels::rgba8_at(std::uint32_t x, std::uint32_t y
     }
 }
 
-#if GPU_GPU_PASS_HAS_DAWN
+#if GPU_PASS_HAS_DAWN
 
 // ── Dawn-backed implementation ───────────────────────────────────────────
 
@@ -1652,7 +1652,7 @@ GpuStatus draw_gpu_texture(canvas::Canvas& canvas, const GpuTexture& texture, fl
 #endif
 }
 
-#else // !GPU_GPU_PASS_HAS_DAWN
+#else // !GPU_PASS_HAS_DAWN
 
 // ── Builds without Dawn: everything reports `unavailable` ────────────────
 
@@ -1775,6 +1775,6 @@ GpuStatus draw_gpu_texture(canvas::Canvas&, const GpuTexture&, float, float, flo
     return Err(no_dawn());
 }
 
-#endif // GPU_GPU_PASS_HAS_DAWN
+#endif // GPU_PASS_HAS_DAWN
 
 } // namespace pulp::render
