@@ -117,6 +117,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "cli-gpu-clean-agent-preparer-contract|native-probe:pulp-tool-gpu-probe-recipes|PULP_ENABLE_GPU"
     "pulp-test-control-sample-region-e2e|unbuilt-tool:pulp-standalone"
     "pulp-test-control-dspx04-graph-product-e2e|unbuilt-tool:pulp-standalone"
+    "pulp.design-ab-forward|unbuilt-tool:pulp-design-ab"
     "pulp-test-control-vendor-operations-e2e|unbuilt-tool:pulp-standalone"
     "pulp-test-control-graph_file_reload-graph-product-e2e|unbuilt-tool:pulp-standalone"
     "pulp-test-create-template-agent-toolkit|unbuilt-tool:pulp-standalone"

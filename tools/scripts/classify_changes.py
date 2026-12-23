@@ -275,6 +275,7 @@ IOS_COMPILE_REQUIRED_PATTERNS = (
     "test/ios/**",
     "test/test_coremidi_shared_client.cpp",
     # Named by non-test CMake the iOS configure reaches.
+    "test/design_ab_forward_test.sh",
     "test/harness/**",
     "test/support/**",
     "test/native_components/**",
