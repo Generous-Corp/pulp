@@ -94,7 +94,9 @@ class PrepushAffectedTests(unittest.TestCase):
               patch.object(gate.runner, "run_budgeted",
                            return_value={"passed": sorted(policy_tests)}) as run,
               contextlib.redirect_stderr(error)):
-            self.assertEqual(gate.main(["--root", str(self.root)]), 0)
+            with patch.dict(os.environ, PULP_TARTCI_LEASE_HELD="1", PULP_BUILD_JOBS="2"):
+                self.assertEqual(gate.main(["--root", str(self.root), "--jobs", "99"]), 0)
+            self.assertEqual(run.call_args.args[3], 2)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(affected_targets.main([
@@ -241,12 +243,6 @@ class PrepushAffectedTests(unittest.TestCase):
             ["pulp", "build", "--target", "required"], cwd=self.root, check=False,
             env={**os.environ, "PULP_BUILD_DIR": str(build)},
         )
-
-    def test_ctest_jobs_are_clamped_to_the_enclosing_lease(self) -> None:
-        with patch.dict(os.environ, {"PULP_BUILD_JOBS": "1"}):
-            self.assertEqual(gate.verified_jobs(4), 1)
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(gate.verified_jobs(4), 4)
 
     def test_build_failure_does_not_forward_the_commands_exit_code(self) -> None:
         build = self.root / "build"

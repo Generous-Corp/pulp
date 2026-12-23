@@ -29,7 +29,7 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$ROOT" || exit 0
 
 # A tartci profile, not the mutable macOS hostname, identifies hosts reserved
-# for the hosted gate. Heavy local lanes are skipped there; cheap gates still run.
+# for the hosted gate. Keep local configure/compile work off those machines.
 # shellcheck source=../tools/scripts/gate_host_policy.sh
 source "$ROOT/tools/scripts/gate_host_policy.sh"
 _prepush_gate_host=0

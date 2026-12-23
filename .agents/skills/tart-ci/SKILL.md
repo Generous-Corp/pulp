@@ -525,10 +525,6 @@ The generated VM-image toolchain blocks are refreshed by
 Keep those generated files in sync with the manifest and digest; no separate
 TartCI behavior change is implied.
 
-## Leased local gates
-
-`tools/scripts/gates.sh` and the pre-push hook hold a background TartCI lease
-on `dev-overflow` and `dedicated-builder` hosts. The lease covers configure,
-compile, tests and coverage; admission never uses the agent floor. Missing
-capacity or an unreadable lease refuses work. See the local gate lease
-section in `docs/guides/local-ci.md`.
+Local gates on reserved hosts require a verified caller lease. Run
+`~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
+share without acquiring or releasing a lease. See `docs/guides/local-ci.md`.

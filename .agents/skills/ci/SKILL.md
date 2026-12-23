@@ -14701,10 +14701,6 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 
 `codeql-advanced.yml` has no `pull_request` trigger: it runs on push to main, on its schedule and on dispatch, so a PR gets no CodeQL annotations. The hosted macOS Swift autobuild cost thousands of minutes a week and found nothing, and CodeQL is not a required check. `release-path-pr-gate.yml` builds only linux-x64 on `pull_request` and `merge_group`; the darwin-arm64 leg builds on its daily schedule and on dispatch. Do not restore either trigger without a catch rate to justify it; `HostedAdvisoryTriggerPolicyTests` pins both.
 
-## Leased local gates
-
-`tools/scripts/gates.sh` and the pre-push hook hold a background TartCI lease
-on `dev-overflow` and `dedicated-builder` hosts. The lease covers configure,
-compile, tests and coverage; admission never uses the agent floor. Missing
-capacity or an unreadable lease refuses work. See the local gate lease
-section in `docs/guides/local-ci.md`.
+Local gates on reserved hosts require a verified caller lease. Run
+`~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
+share without acquiring or releasing a lease. See `docs/guides/local-ci.md`.

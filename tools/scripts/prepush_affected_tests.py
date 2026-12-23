@@ -59,14 +59,6 @@ def run_tests(build: Path, tests: list[str], budget: float, jobs: int) -> int:
     return int(set(results["passed"]) != set(tests))
 
 
-def verified_jobs(requested: int) -> int:
-    """Keep CTest within the share exported by the enclosing gate lease."""
-    raw = os.environ.get("PULP_BUILD_JOBS", "")
-    if raw.isdigit() and int(raw) > 0:
-        return min(requested, int(raw))
-    return requested
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -75,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget-secs", type=float, default=600.0)
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args(argv)
-    args.jobs = verified_jobs(args.jobs)
+    if os.environ.get("PULP_TARTCI_LEASE_HELD") == "1":
+        args.jobs = min(args.jobs, int(os.environ["PULP_BUILD_JOBS"]))
     root = args.root.resolve()
     build = find_build(root, args.build_dir)
     if build is None:

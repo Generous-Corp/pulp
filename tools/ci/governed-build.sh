@@ -66,6 +66,41 @@ log() { echo "[governed-build] $*" >&2; }
 GOVERNED_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 GOVERNED_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+# Read-only verification shared with local gates. The wrapper owns the lease.
+held_lease_jobs() {
+  python3 - "${PULP_TARTCI_BIN:-$(command -v tartci)}" <<'PYTHON'
+import json, os, subprocess, sys
+try:
+    def call(*args):
+        return subprocess.check_output(args, text=True, timeout=10).strip()
+    data = json.loads(call(sys.argv[1], "leases", "status", "--json"))
+    rows = [r for r in data["leases"] if r.get("id") == os.environ["LEASED_BUILD_ID"]]
+    if len(rows) != 1:
+        raise ValueError("lease absent or ambiguous")
+    row = rows[0]
+    jobs = row["lease_size_cores"]
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("invalid grant")
+    pid = os.getpid()
+    for _ in range(64):
+        parent, start = call("ps", "-p", str(pid), "-o", "ppid=", "-o", "lstart=").split(None, 1)
+        if pid == row.get("pid") and start == row.get("process_start_time"):
+            print(jobs)
+            sys.exit(0)
+        pid = int(parent)
+        if pid <= 1:
+            break
+    raise ValueError("lease owner is not a live ancestor")
+except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    print("held lease refused: " + str(error), file=sys.stderr)
+sys.exit(75)
+PYTHON
+}
+if [ "${1:-}" = --held-lease-jobs ]; then
+  held_lease_jobs
+  exit $?
+fi
+
 # --- Pre-lease refusals ---------------------------------------------------------
 # Both run before a lease is requested, so a refused build never holds cores.
 # The build-dir lock re-executes this script as the child of the lock holder;
@@ -703,12 +738,10 @@ if [ -n "$TARTCI_BIN" ]; then
   profile="$("$TARTCI_BIN" host-profile 2>/dev/null)" || profile_rc=$?
 fi
 
-if [ -n "${PULP_GATE_LEASE_ID:-}" ]; then
-  # The outer gate holds the share through tests and coverage as well. Verify
-  # it in the store before reusing it; a stale ID must never reach a fallback.
-  jobs="$(python3 "$GOVERNED_REPO_ROOT/tools/scripts/gate_lease.py" check "$TARTCI_BIN")" || exit 75
-  qos=background
-  export PULP_BUILD_JOBS="$jobs"
+if [ -n "${LEASED_BUILD_ID:-}" ]; then
+  jobs="$(held_lease_jobs)" || exit 75
+  export PULP_BUILD_JOBS="$jobs" PULP_TARTCI_LEASE_HELD=1
+  qos=normal
 elif [ "$profile_rc" = 0 ]; then
   # Child validation can exercise the exact lease implementation on which this
   # invocation relied, even when tartci was found outside the child's PATH.

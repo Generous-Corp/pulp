@@ -2437,25 +2437,6 @@ Knobs, each of which prints NOT CHECKED when it skips something:
 lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,
 default 600).
 
-## Local gate leases
-
-On `dev-overflow` and `dedicated-builder` hosts, `gates.sh`, the pre-push
-hook and direct `local_diff_cover.sh` runs hold one background TartCI lease
-through configure, compilation, tests and coverage conversion. The request
-is capped by both `TARTCI_AGENT_BUILD_CAP_CORES` and
-`TARTCI_BACKGROUND_SHARE_CORES`. Denial never falls back to the agent floor.
-Unknown roles, a missing TartCI binary and unreadable profiles refuse compiles.
-
-`gate_lease.py` checks the live lease, its owner's process ancestry and birth,
-its background class and its size. Nested governed builds reuse that share.
-Source-test suites run one at a time; CMake, Cargo and CTest inherit the grant,
-and coverage's explicit CTest job count cannot exceed it. LLVM profile merges,
-LLVM coverage exports and lcov filtering use one worker. Commands run at
-nice 19 and macOS background QoS; a priority failure stops the command.
-The lease is heartbeated during the run and released after child cleanup.
-These are scheduler and cooperative parallelism bounds, not an OS CPU quota:
-a test that creates its own worker pool must honor the inherited share.
-
 ## Host resource governance
 
 Pulp's local Macs are shared: CI validation builds run alongside agent and
@@ -9684,3 +9665,12 @@ gh workflow run build.yml --ref main -f run_windows=false -f run_macos=false
 Every job in `linux-nightly.yml` declares its own `permissions:`, so none
 inherits the repository default token. `tools/ci/test_build_pr_dispatch.py`
 pins its trigger set (exactly `schedule`) and each write grant.
+
+## Local gates under a caller lease
+
+Run gates through `~/bin/leased-build -- tools/scripts/gates.sh origin/main`.
+On reserved roles, gates and pre-push allow compiles only under a live caller
+lease verified by `governed-build.sh --held-lease-jobs`. The grant bounds
+CMake, Cargo, CTest and nested `pulp build`; no second lease is acquired.
+The caller owns renewal and release. Without a verified lease, the existing
+host refusals and cheap gates apply. Hosts without TartCI keep their usual behavior.
