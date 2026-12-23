@@ -1,7 +1,7 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/performance_gesture.hpp",
-  "fingerprint": "sha256:90d82f798260892f8c8b715c966019342c3b8f19d0e54d05c56defd17c80af7c",
+  "fingerprint": "sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7",
   "include": "pulp/audio/performance_gesture.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],
