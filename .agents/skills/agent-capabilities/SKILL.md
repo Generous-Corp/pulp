@@ -1697,6 +1697,11 @@ the bypass trailer by reflex:
   policy holds under any umask) change no installed name, so nothing is
   classified.
 
+- **Runtime pins** are SDK metadata. `pulp-sdk-install-dependencies` builds
+  `pulp-runtime-pins` so a fresh build produces `share/pulp/runtime-pins.json`
+  before installation. The target belongs in the build aggregate. The
+  capability manifest describes public APIs and needs no entry for these pins.
+
 - **A new archive over headers that were already installed** — splitting a
   target (for example `pulp-gpu-device` and the INTERFACE `pulp-gpu-device-api`
   carved out of `pulp-render`, over the same `core/render/include`) adds no
