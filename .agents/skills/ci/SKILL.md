@@ -14700,3 +14700,8 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 ## CodeQL and the release-path darwin leg are off the PR path
 
 `codeql-advanced.yml` has no `pull_request` trigger: it runs on push to main, on its schedule and on dispatch, so a PR gets no CodeQL annotations. The hosted macOS Swift autobuild cost thousands of minutes a week and found nothing, and CodeQL is not a required check. `release-path-pr-gate.yml` builds only linux-x64 on `pull_request` and `merge_group`; the darwin-arm64 leg builds on its daily schedule and on dispatch. Do not restore either trigger without a catch rate to justify it; `HostedAdvisoryTriggerPolicyTests` pins both.
+
+Local gates on reserved hosts require a live background caller lease. Job counts clamp to
+`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse. Run
+`~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
+share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.

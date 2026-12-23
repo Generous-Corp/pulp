@@ -31,6 +31,9 @@ L4_PATHS = [
 ]
 class PrepushAffectedTests(unittest.TestCase):
     def setUp(self) -> None:
+        clean_env = {k: v for k, v in os.environ.items()
+                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))}
+        self.enterContext(patch.dict(os.environ, clean_env, clear=True))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
@@ -94,7 +97,9 @@ class PrepushAffectedTests(unittest.TestCase):
               patch.object(gate.runner, "run_budgeted",
                            return_value={"passed": sorted(policy_tests)}) as run,
               contextlib.redirect_stderr(error)):
-            self.assertEqual(gate.main(["--root", str(self.root)]), 0)
+            with patch.dict(os.environ, PULP_TARTCI_LEASE_HELD="1", PULP_BUILD_JOBS="2"):
+                self.assertEqual(gate.main(["--root", str(self.root), "--jobs", "99"]), 0)
+            self.assertEqual(run.call_args.args[3], 2)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(affected_targets.main([

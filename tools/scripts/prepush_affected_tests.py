@@ -67,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget-secs", type=float, default=600.0)
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args(argv)
+    if os.environ.get("PULP_TARTCI_LEASE_HELD") == "1":
+        args.jobs = min(args.jobs, int(os.environ["PULP_BUILD_JOBS"]))
     root = args.root.resolve()
     build = find_build(root, args.build_dir)
     if build is None:
