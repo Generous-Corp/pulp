@@ -1,3 +1,12 @@
+# Provider-neutral environment names used by every source in the browser GPU DSP lane.
+# This configure-time contract catches a source/define mismatch before emcc runs.
+add_test(NAME cmake-gpu-wasm-neutral-defines
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_wasm_neutral_defines.cmake)
+set_tests_properties(cmake-gpu-wasm-neutral-defines PROPERTIES
+    LABELS "cmake;wasm" TIMEOUT 30)
+
 # Browser GPU-audio lane: the submit/collect WebGpuConvolver (native unit tests,
 # real Dawn device) and the Skia-free wasm worker module (emcc build smoke +
 # a symbol-level guard on the link inputs).
