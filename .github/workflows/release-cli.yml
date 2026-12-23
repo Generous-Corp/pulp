@@ -2276,19 +2276,28 @@ jobs:
 
       - name: Determine version
         id: version
+        env:
+          DISPATCH_VERSION: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+            if [[ ! "$DISPATCH_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::version must use vMAJOR.MINOR.PATCH syntax"
+              exit 1
+            fi
+            TAG="$DISPATCH_VERSION"
           else
-            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            TAG="$REF_NAME"
           fi
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Compose release highlights
         id: highlights
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
           NOTES=$(python3 tools/scripts/compose_release_notes.py "$TAG" \
             --github-repo "$GITHUB_REPOSITORY" \
             --detect-github-labels \
@@ -2369,7 +2378,20 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          state=$(gh release view "${TAG}" --repo "${REPO}" --json isDraft --jq .isDraft 2>/dev/null || echo "missing")
+          set +e
+          response=$(gh api --include "repos/${REPO}/releases/tags/${TAG}" 2>&1)
+          gh_status=$?
+          set -e
+          status_line=$(printf '%s\n' "$response" | sed -n '1p')
+          if [ "$gh_status" -eq 0 ]; then
+            body=$(printf '%s\n' "$response" | awk 'seen { print } /^\r?$/ { seen = 1 }')
+            state=$(printf '%s\n' "$body" | jq -er '.draft | if type == "boolean" then tostring else error("draft is not boolean") end')
+          elif [[ "$status_line" =~ ^HTTP/[0-9.]+[[:space:]]404[[:space:]] ]]; then
+            state=missing
+          else
+            printf '%s\n' "$response" >&2
+            exit "$gh_status"
+          fi
           if [ "${state}" = "false" ]; then
             echo "published=true" >> "$GITHUB_OUTPUT"
             echo "::notice::${TAG} is already published — nothing to do."
@@ -2381,7 +2403,7 @@ jobs:
       - name: Create release
         id: create_release
         if: steps.existing.outputs.published != 'true'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           # Bare tag name (owner: drop the "Pulp CLI" prefix — one product, one
