@@ -56,7 +56,8 @@ inline void BowedString::set_bow_force(double force) noexcept {
     slope_ = kSlopeMax - (kSlopeMax - kSlopeMin) * force_;
 }
 
-inline void BowedString::set_bow_response(double speed_scale, double grip, double attack_ms) noexcept {
+inline void BowedString::set_bow_response(double speed_scale, double grip,
+                                          double attack_ms) noexcept {
     speed_scale_ = std::clamp(speed_scale, 0.1, 2.0);
     grip_scale_ = 1.0 + (static_cast<double>(0.8f) - std::clamp(grip, 0.0, 1.0));
     // Attack measures time to about 45% of target velocity. The authored
@@ -68,8 +69,8 @@ inline void BowedString::set_bow_response(double speed_scale, double grip, doubl
 }
 
 inline void BowedString::begin_stroke_motion(std::uint32_t seed, double depth, double delay_seconds,
-                             double bridge_pickup_mix,
-                             double bow_motion_range) noexcept {
+                                             double bridge_pickup_mix,
+                                             double bow_motion_range) noexcept {
     motion_depth_ = depth;
     bridge_pickup_mix_ = bridge_pickup_mix;
     bow_motion_range_ = bow_motion_range;
@@ -80,7 +81,7 @@ inline void BowedString::begin_stroke_motion(std::uint32_t seed, double depth, d
 }
 
 inline void BowedString::set_low_body_mode(double frequency, double amount,
-                           double direct_reduction) noexcept {
+                                           double direct_reduction) noexcept {
     body_mode_amount_ = amount;
     body_mode_direct_reduction_ = direct_reduction;
     if (amount > 0)
@@ -111,8 +112,8 @@ inline void BowedString::set_decay(double knob) noexcept {
 }
 
 inline void BowedString::bow_on(double projection_rise_seconds, double contact_gain,
-                double stroke_seconds, double onset_delay,
-                double onset_speed) noexcept {
+                                double stroke_seconds, double onset_delay,
+                                double onset_speed) noexcept {
     // A stopped string needs a stronger initial bite than a string already
     // in motion. Keep this entirely inside the bow onset, so the UX still
     // exposes the same force and position controls while re-bows remain
@@ -131,10 +132,10 @@ inline void BowedString::bow_on(double projection_rise_seconds, double contact_g
         stroke_step_ = 1.0 / (sample_rate_ * duration);
         stroke_gain_ = contact_gain * std::clamp((0.34 - beta_) / 0.21, 0.0, 1.0);
         projection_step_ = 1.0 / std::max(1.0, sample_rate_ * projection_rise_seconds);
-}
-bowing_ = true;
-v_bow_target_ = bow_speed_ * speed_scale_;
-engage_target_ = 1.0;
+    }
+    bowing_ = true;
+    v_bow_target_ = bow_speed_ * speed_scale_;
+    engage_target_ = 1.0;
 }
 
 inline void BowedString::bow_off() noexcept {
@@ -165,152 +166,151 @@ inline double BowedString::process() noexcept {
     if (bowing_ && onset_speed_ > 0.0 && stroke_phase_ < 1.0) {
         const double remaining = 1.0 - std::max(0.0, stroke_phase_);
         target *= 1.0 + onset_speed_ * remaining * remaining * remaining;
-}
-if (tremolo_ && bowing_) {
-    // Smooth alternation of bow direction around the same contact point.
-    target *= 1.0 - 4.0 * std::abs(tremolo_phase_ - 0.5);
-    tremolo_phase_ += 7.0 / sample_rate_;
-    if (tremolo_phase_ >= 1.0)
-        tremolo_phase_ -= 1.0;
-}
-if (motion_seed_ && bowing_) {
-    if (motion_left_ == 0) {
-        motion_seed_ ^= motion_seed_ << 13;
-        motion_seed_ ^= motion_seed_ >> 17;
-        motion_seed_ ^= motion_seed_ << 5;
-        motion_left_ = std::max(
-            1, static_cast<int>(sample_rate_ * (0.045 + (motion_seed_ & 255u) * 0.00035)));
-        const double next = (static_cast<double>(motion_seed_ >> 8) / 8388608.0 - 1.0);
-        motion_step_ = (next - motion_) / motion_left_;
     }
-    --motion_left_;
-    motion_ += motion_step_;
-    target *= 1.0 + bow_motion_range_ * motion_;
-}
-v_bow_ += (target - v_bow_) * (bowing_ ? attack_ramp_ : bow_ramp_);
-engage_ += (engage_target_ - engage_) * bow_ramp_;
+    if (tremolo_ && bowing_) {
+        // Smooth alternation of bow direction around the same contact point.
+        target *= 1.0 - 4.0 * std::abs(tremolo_phase_ - 0.5);
+        tremolo_phase_ += 7.0 / sample_rate_;
+        if (tremolo_phase_ >= 1.0)
+            tremolo_phase_ -= 1.0;
+    }
+    if (motion_seed_ && bowing_) {
+        if (motion_left_ == 0) {
+            motion_seed_ ^= motion_seed_ << 13;
+            motion_seed_ ^= motion_seed_ >> 17;
+            motion_seed_ ^= motion_seed_ << 5;
+            motion_left_ = std::max(
+                1, static_cast<int>(sample_rate_ * (0.045 + (motion_seed_ & 255u) * 0.00035)));
+            const double next = (static_cast<double>(motion_seed_ >> 8) / 8388608.0 - 1.0);
+            motion_step_ = (next - motion_) / motion_left_;
+        }
+        --motion_left_;
+        motion_ += motion_step_;
+        target *= 1.0 + bow_motion_range_ * motion_;
+    }
+    v_bow_ += (target - v_bow_) * (bowing_ ? attack_ramp_ : bow_ramp_);
+    engage_ += (engage_target_ - engage_) * bow_ramp_;
 
-// Small independent intonation changes in section players broaden
-// the harmonics during the stroke. Engagement fades the motion out.
-const double intonation = 1.0 + motion_depth_ * motion_ * engage_;
-// Incoming velocity waves arriving at the bow, each already reflected at
-// its termination (with the -1 velocity-wave sign).
-double v_br_plus = -bridge_filter_.process(bridge_delay_.read(bridge_len_ * intonation));
-if (dispersion_ != 0.0) {
-    // The high partials travel faster around a stiff string's loop.
-    const double dispersed = dispersion_ * v_br_plus + dispersion_memory_;
-    dispersion_memory_ = v_br_plus - dispersion_ * dispersed;
-    v_br_plus = dispersed;
-}
-// The nut/finger reflection carries a light lowpass too: a real string is
-// stopped by soft flesh rather than a knife edge, so the finger end loses
-// a little of the highest partials each pass. Small enough not to dull the
-// tone; its group delay is folded into the tuning correction below.
-double nut_raw = nut_delay_.read(nut_len_ * intonation);
-nut_lp_ = (1.0 - nut_damping_) * nut_raw + nut_damping_ * nut_lp_;
-double v_nu_plus = -g_nut_ * nut_lp_;
+    // Small independent intonation changes in section players broaden
+    // the harmonics during the stroke. Engagement fades the motion out.
+    const double intonation = 1.0 + motion_depth_ * motion_ * engage_;
+    // Incoming velocity waves arriving at the bow, each already reflected at
+    // its termination (with the -1 velocity-wave sign).
+    double v_br_plus = -bridge_filter_.process(bridge_delay_.read(bridge_len_ * intonation));
+    if (dispersion_ != 0.0) {
+        // The high partials travel faster around a stiff string's loop.
+        const double dispersed = dispersion_ * v_br_plus + dispersion_memory_;
+        dispersion_memory_ = v_br_plus - dispersion_ * dispersed;
+        v_br_plus = dispersed;
+    }
+    // The nut/finger reflection carries a light lowpass too: a real string is
+    // stopped by soft flesh rather than a knife edge, so the finger end loses
+    // a little of the highest partials each pass. Small enough not to dull the
+    // tone; its group delay is folded into the tuning correction below.
+    double nut_raw = nut_delay_.read(nut_len_ * intonation);
+    nut_lp_ = (1.0 - nut_damping_) * nut_raw + nut_damping_ * nut_lp_;
+    double v_nu_plus = -g_nut_ * nut_lp_;
 
-// Free string velocity at the bow, and the bow-string differential.
-double v_string = v_br_plus + v_nu_plus;
-double dv = v_bow_ - v_string;
+    // Free string velocity at the bow, and the bow-string differential.
+    double v_string = v_br_plus + v_nu_plus;
+    double dv = v_bow_ - v_string;
 
-// Single-valued friction: rho in [0,1]. delta = rho*dv is the velocity
-// the bow drives the string toward v_bow. |delta| <= |dv| always.
-// Engagement gates the coupling: 1 while bowing, ramping to 0 once lifted
-// so a released string is free and decays cleanly.
-double rho = engage_ * bow_reflection(dv);
-double delta = rho * dv;
-if (pluck_samples_ > 0) {
-    const double phase = static_cast<double>(pluck_samples_--) / pluck_length_;
-    delta += pluck_velocity_ * std::sin(3.141592653589793 * phase);
-}
-if (pluck_tail_ > 0)
-    --pluck_tail_;
+    // Single-valued friction: rho in [0,1]. delta = rho*dv is the velocity
+    // the bow drives the string toward v_bow. |delta| <= |dv| always.
+    // Engagement gates the coupling: 1 while bowing, ramping to 0 once lifted
+    // so a released string is free and decays cleanly.
+    double rho = engage_ * bow_reflection(dv);
+    double delta = rho * dv;
+    if (pluck_samples_ > 0) {
+        const double phase = static_cast<double>(pluck_samples_--) / pluck_length_;
+        delta += pluck_velocity_ * std::sin(3.141592653589793 * phase);
+    }
+    if (pluck_tail_ > 0)
+        --pluck_tail_;
 
-// Scatter: the outgoing wave into each segment is the wave that arrived
-// from the *other* segment plus the bow's contribution.
-double to_nut = clamp_state(v_br_plus + delta);
-double to_bridge = clamp_state(v_nu_plus + delta);
-// Bridge force follows the incident wave after its one-way trip.
-// The two pickups are nearly in quadrature through the low harmonics.
-// Restore the energy lost in the blend before the body radiates it.
-constexpr double bridge_pickup_gain = 1.32;
-const bool bridge_pickup = bridge_pickup_mix_ > 0.0 && pluck_tail_ == 0;
-const double pickup_velocity =
-    bridge_pickup
-        ? bridge_pickup_gain *
-              std::lerp(v_string,
-                        bridge_delay_.read(std::max(1.5, 0.5 * bridge_len_ * intonation)),
-                        bridge_pickup_mix_)
-        : v_string;
-nut_delay_.push(to_nut);
-bridge_delay_.push(to_bridge);
+    // Scatter: the outgoing wave into each segment is the wave that arrived
+    // from the *other* segment plus the bow's contribution.
+    double to_nut = clamp_state(v_br_plus + delta);
+    double to_bridge = clamp_state(v_nu_plus + delta);
+    // Bridge force follows the incident wave after its one-way trip.
+    // The two pickups are nearly in quadrature through the low harmonics.
+    // Restore the energy lost in the blend before the body radiates it.
+    constexpr double bridge_pickup_gain = 1.32;
+    const bool bridge_pickup = bridge_pickup_mix_ > 0.0 && pluck_tail_ == 0;
+    const double pickup_velocity =
+        bridge_pickup
+            ? bridge_pickup_gain *
+                  std::lerp(v_string,
+                            bridge_delay_.read(std::max(1.5, 0.5 * bridge_len_ * intonation)),
+                            bridge_pickup_mix_)
+            : v_string;
+    nut_delay_.push(to_nut);
+    bridge_delay_.push(to_bridge);
 
-// A zero crossing is not silence. Keep the loop running for at
-// least one full period of the lowest supported pitch, then stop
-// on the same sample regardless of the host buffer boundary.
-if (std::abs(v_string) >= 1e-6)
-    quiet_hold_ = static_cast<int>(sample_rate_ / kMinFrequency) + 1;
-else if (quiet_hold_ > 0)
-    --quiet_hold_;
-if (!std::isfinite(v_string)) {
-    reset();
-    return 0.0;
-}
-// A wider ribbon averages out short wavelengths. Shape the pickup
-// outside the feedback loop so the string tuning is unchanged.
-// Emphasize the actual stick/slip transient only during contact changes.
-contact_low_ += contact_coefficient_ * (pickup_velocity - contact_low_);
-const double change = 4.0 * engage_ * (1.0 - engage_);
-const double tilt = pickup_tilt_ + contact_tilt_ * engage_;
-const double transient_tilt = change_tilt_ * change;
-const double high = pickup_velocity - contact_low_;
-const double effective_tilt = std::max(-0.95, tilt + transient_tilt);
-double pickup = pickup_velocity + effective_tilt * high;
-// Bow-hair noise is localized to changing contact, and scales with bow
-// speed. It gives attacks and bow reversals a physical texture without
-// adding a persistent noise source or a new control.
-const double hair = change * std::abs(v_bow_ - v_string) *
-                    (0.0015 + 0.0025 * std::clamp(std::abs(v_bow_) / 0.2, 0.0, 1.0));
-pickup += hair * hair_noise();
-if (bridge_pickup) {
-    // Bow Change Noise follows the bow contact even when the bridge
-    // provides part of the sustained pickup.
-    bow_contact_low_ += contact_coefficient_ * (v_string - bow_contact_low_);
-    const double effective_transient = effective_tilt - std::max(-0.95, tilt);
-    pickup += effective_transient * (v_string - bow_contact_low_ - high);
-}
-pickup *= pickup_radiation_gain_;
-if (projection_phase_ < 1.0) {
-    // Radiation builds as an initial stroke couples to the bridge.
-    // Shape only the pickup and let short releases finish the rise
-    // without interrupting the waveguide or stepping the gain.
-    const double phase = projection_phase_;
-    pickup *= 0.04 + 0.96 * phase * phase * phase * (4.0 - 3.0 * phase);
-    projection_phase_ = std::min(1.0, phase + projection_step_);
-}
-if (stroke_phase_ < 1.0) {
-    const double t = std::max(0.0, stroke_phase_);
-    const double decay = 1.0 - t;
-    // A smooth rise and a longer decay leave the initial
-    // delay and the settled tone untouched.
-    // Normalize t²(1-t)⁴ at its maximum, t = 1/3.
-    const double pulse = (729.0 / 16.0) * t * t * decay * decay * decay * decay;
-    // Lifting the bow early must never start a second swell.
-    stroke_level_ = bowing_ ? pulse : std::min(pulse, stroke_level_ * (1.0 - bow_ramp_));
-    pickup *= 1.0 + stroke_gain_ * stroke_level_;
-    stroke_phase_ = std::min(1.0, stroke_phase_ + stroke_step_);
-}
-if (body_mode_amount_ <= 0)
-    return pickup;
-const double g = body_mode_g_;
-const double band =
-    (body_band_state_ + g * (pickup - body_low_state_)) / (1 + g * (g + 0.30));
-const double low = body_low_state_ + g * band;
-body_band_state_ = 2 * band - body_band_state_;
-body_low_state_ = 2 * low - body_low_state_;
-return pickup * (1 - body_mode_direct_reduction_ * body_mode_amount_) +
-       body_mode_amount_ * band;
+    // A zero crossing is not silence. Keep the loop running for at
+    // least one full period of the lowest supported pitch, then stop
+    // on the same sample regardless of the host buffer boundary.
+    if (std::abs(v_string) >= 1e-6)
+        quiet_hold_ = static_cast<int>(sample_rate_ / kMinFrequency) + 1;
+    else if (quiet_hold_ > 0)
+        --quiet_hold_;
+    if (!std::isfinite(v_string)) {
+        reset();
+        return 0.0;
+    }
+    // A wider ribbon averages out short wavelengths. Shape the pickup
+    // outside the feedback loop so the string tuning is unchanged.
+    // Emphasize the actual stick/slip transient only during contact changes.
+    contact_low_ += contact_coefficient_ * (pickup_velocity - contact_low_);
+    const double change = 4.0 * engage_ * (1.0 - engage_);
+    const double tilt = pickup_tilt_ + contact_tilt_ * engage_;
+    const double transient_tilt = change_tilt_ * change;
+    const double high = pickup_velocity - contact_low_;
+    const double effective_tilt = std::max(-0.95, tilt + transient_tilt);
+    double pickup = pickup_velocity + effective_tilt * high;
+    // Bow-hair noise is localized to changing contact, and scales with bow
+    // speed. It gives attacks and bow reversals a physical texture without
+    // adding a persistent noise source or a new control.
+    const double hair = change * std::abs(v_bow_ - v_string) *
+                        (0.0015 + 0.0025 * std::clamp(std::abs(v_bow_) / 0.2, 0.0, 1.0));
+    pickup += hair * hair_noise();
+    if (bridge_pickup) {
+        // Bow Change Noise follows the bow contact even when the bridge
+        // provides part of the sustained pickup.
+        bow_contact_low_ += contact_coefficient_ * (v_string - bow_contact_low_);
+        const double effective_transient = effective_tilt - std::max(-0.95, tilt);
+        pickup += effective_transient * (v_string - bow_contact_low_ - high);
+    }
+    pickup *= pickup_radiation_gain_;
+    if (projection_phase_ < 1.0) {
+        // Radiation builds as an initial stroke couples to the bridge.
+        // Shape only the pickup and let short releases finish the rise
+        // without interrupting the waveguide or stepping the gain.
+        const double phase = projection_phase_;
+        pickup *= 0.04 + 0.96 * phase * phase * phase * (4.0 - 3.0 * phase);
+        projection_phase_ = std::min(1.0, phase + projection_step_);
+    }
+    if (stroke_phase_ < 1.0) {
+        const double t = std::max(0.0, stroke_phase_);
+        const double decay = 1.0 - t;
+        // A smooth rise and a longer decay leave the initial
+        // delay and the settled tone untouched.
+        // Normalize t²(1-t)⁴ at its maximum, t = 1/3.
+        const double pulse = (729.0 / 16.0) * t * t * decay * decay * decay * decay;
+        // Lifting the bow early must never start a second swell.
+        stroke_level_ = bowing_ ? pulse : std::min(pulse, stroke_level_ * (1.0 - bow_ramp_));
+        pickup *= 1.0 + stroke_gain_ * stroke_level_;
+        stroke_phase_ = std::min(1.0, stroke_phase_ + stroke_step_);
+    }
+    if (body_mode_amount_ <= 0)
+        return pickup;
+    const double g = body_mode_g_;
+    const double band = (body_band_state_ + g * (pickup - body_low_state_)) / (1 + g * (g + 0.30));
+    const double low = body_low_state_ + g * band;
+    body_band_state_ = 2 * band - body_band_state_;
+    body_low_state_ = 2 * low - body_low_state_;
+    return pickup * (1 - body_mode_direct_reduction_ * body_mode_amount_) +
+           body_mode_amount_ * band;
 }
 
 inline void BowedString::snap_denormals() noexcept {
@@ -372,11 +372,11 @@ inline void BowedString::update_delays() noexcept {
         const double half_phase = 3.141592653589793 * freq_hz_ / sample_rate_;
         comp += std::atan(((1.0 - dispersion_) / (1.0 + dispersion_)) * std::tan(half_phase)) /
                 half_phase;
-}
-double total = sample_rate_ / freq_hz_ - comp;
-total = std::max(total, 4.0);
-bridge_len_ = std::max(beta_ * total, 1.5);
-nut_len_ = std::max(total - bridge_len_, 1.5);
+    }
+    double total = sample_rate_ / freq_hz_ - comp;
+    total = std::max(total, 4.0);
+    bridge_len_ = std::max(beta_ * total, 1.5);
+    nut_len_ = std::max(total - bridge_len_, 1.5);
 }
 
 } // namespace pulp::signal::physical
