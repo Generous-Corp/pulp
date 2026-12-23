@@ -310,6 +310,7 @@ IOS_COMPILE_REQUIRED_PATTERNS = (
     # The isolated CLAP consumer and its worker/protocol tests are compiled
     # by the hosted-worker CMake registration reached by the iOS configure.
     "test/cmake/test_g9_isolated_clap_sdk_consumer.cmake",
+    "test/cmake/render_gpu_neutral_sources_tests.cmake",
     "test/test_isolated_clap_protocol.cpp",
     "test/test_isolated_clap_launch_budget.cpp",
     "test/test_isolated_clap_worker.cpp",
