@@ -1,0 +1,9 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/performance_gesture.hpp",
+  "fingerprint": "sha256:90d82f798260892f8c8b715c966019342c3b8f19d0e54d05c56defd17c80af7c",
+  "include": "pulp/audio/performance_gesture.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters."
+}

@@ -793,13 +793,15 @@ bool StandaloneApp::start() {
     // audio API and makes no HAL query (each one draws a Microphone check).
     const auto device_env = runtime::get_env("PULP_AUDIO_DEVICE");
     const auto test_env = runtime::get_env("PULP_TEST_OFFSCREEN");
-    const bool null_device = !audio_system_factory_ &&
-                             detail::null_audio_device_selected(
-                                 device_env ? device_env->c_str() : nullptr,
-                                 config_.audio_device_id, test_env ? test_env->c_str() : nullptr);
-    audio_system_ = audio_system_factory_ ? audio_system_factory_()
-                    : null_device         ? detail::create_null_audio_system()
-                                          : audio::create_audio_system();
+    const bool null_device = detail::null_audio_device_selected(
+        device_env ? device_env->c_str() : nullptr, config_.audio_device_id,
+        test_env ? test_env->c_str() : nullptr);
+    // An explicit null-device request is a hard headless-testing contract. It
+    // must override a product-supplied factory so saved CoreAudio devices can
+    // never leak into silent/off-screen validation.
+    audio_system_ = null_device             ? detail::create_null_audio_system()
+                    : audio_system_factory_ ? audio_system_factory_()
+                                            : audio::create_audio_system();
     if (null_device) {
         runtime::log_info("Standalone: null audio device (PULP_AUDIO_DEVICE=null or a test run) — "
                           "rendering in real time with no audio output device");

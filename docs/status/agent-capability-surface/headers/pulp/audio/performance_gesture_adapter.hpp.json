@@ -1,0 +1,9 @@
+{
+  "domain": "audio",
+  "source": "core/audio/include/pulp/audio/performance_gesture_adapter.hpp",
+  "fingerprint": "sha256:c6c0ccbf10b24aa782e1d650288bce9585f3ad0d81ed8b272fa11f29a25e5001",
+  "include": "pulp/audio/performance_gesture_adapter.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Stable control-identity mapping into the shared performance gesture contract; adapter infrastructure, not an independent generator capability."
+}
