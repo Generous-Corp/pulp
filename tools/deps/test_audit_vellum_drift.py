@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import io
 import json
 import os
@@ -262,6 +263,20 @@ class GpuRuntimePinTests(unittest.TestCase):
     HELPERS = "tools/cmake/PulpFetchContent.cmake"
     URL = "https://github.com/Generous-Corp/vellum.git"
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        tokenize = audit.cmake_commands.tokenize
+
+        @functools.lru_cache(maxsize=128)
+        def tokens(text: str) -> tuple[audit.cmake_commands.Command, ...]:
+            return tuple(tokenize(text))
+
+        # Most fixtures edit one file. Key parsing by contents so the scanner
+        # still reads each file and recomputes tree-wide facts for every edit.
+        patch = mock.patch.object(audit.cmake_commands, "tokenize", lambda text: list(tokens(text)))
+        patch.start()
+        cls.addClassCleanup(patch.stop)
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -285,11 +300,11 @@ class GpuRuntimePinTests(unittest.TestCase):
                  "upstream": {"kind": "git-commit", "ref": COMMIT, "commit": COMMIT},
                  "source_files": [self.GPU]}]
 
-    def problems(self) -> list[str]:
-        return audit.gpu_runtime_pin_agreement(self.entry(), self.root)
+    def problems(self, *probes: str) -> list[str]:
+        return audit.gpu_runtime_pin_agreement(self.entry(), self.root, _probes=probes)
 
-    def assertFlags(self, fragment: str) -> None:
-        found = self.problems()
+    def assertFlags(self, fragment: str, *probes: str) -> None:
+        found = self.problems(*probes)
         self.assertTrue(any(fragment in problem for problem in found), found)
 
     def assertTreeFlags(self, fragment: str) -> None:
@@ -297,8 +312,8 @@ class GpuRuntimePinTests(unittest.TestCase):
         found = audit.gpu_runtime_tree_problems(self.root)
         self.assertTrue(any(fragment in problem for problem in found), found)
 
-    def assertFails(self) -> None:
-        self.assertTrue(self.problems(), "the audit accepted an edit it must refuse")
+    def assertFails(self, *probes: str) -> None:
+        self.assertTrue(self.problems(*probes), "the audit accepted an edit it must refuse")
 
     def test_the_copied_tree_passes(self) -> None:
         self.assertEqual(self.problems(), [])
@@ -333,7 +348,10 @@ class GpuRuntimePinTests(unittest.TestCase):
                   "    if(PULP_VELLUM_LOCK_PLATFORM STREQUAL \"linux-x64\")\n"
                   f"        set(PULP_VELLUM_gpu_runtime_digest \"{wrong_digest}\")\n"
                   "    endif()\n")
-        self.assertFlags("(prefix linux-x64) must check the prefix archive")
+        with mock.patch.object(audit, "run_gpu_runtime_driver",
+                               wraps=audit.run_gpu_runtime_driver) as driver:
+            self.assertFlags("(prefix linux-x64) must check the prefix archive", "prefix linux-x64")
+        driver.assert_called_once()
 
     def test_required_linux_gpu_runtime_row_must_exist(self) -> None:
         self.assertEqual(self.problems(), [])
@@ -380,6 +398,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                   "            \"Pulp: gpu-runtime at ${PULP_GPU_RUNTIME_COMMIT} is version \"\n"
                   "            \"${_pulp_gpu_runtime_version}, not the pinned ${PULP_GPU_RUNTIME_VERSION}\")\n"
                   "    endif()\n")
+    VERSION_PROBES = ("fetched version above", "fetched version below")
     PIN_CASES = {
         "lock include": (
             'include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumLock.cmake")\n', "",
@@ -421,6 +440,12 @@ class GpuRuntimePinTests(unittest.TestCase):
         }
 
     def test_fake_pins_cmake_does_not_run_do_not_count(self) -> None:
+        probes = {
+            "lock include": ("source",),
+            "declaration": ("source", "probe lock"),
+            "version check": self.VERSION_PROBES,
+            "prefix package": ("prefix", "prefix, probe lock"),
+        }
         for assertion, (real, replacement, before, fake) in self.PIN_CASES.items():
             self.assertIn(real, self.original)
             removed = self.original.replace(real, replacement, 1)
@@ -431,21 +456,21 @@ class GpuRuntimePinTests(unittest.TestCase):
                 with self.subTest(assertion=assertion, form=form):
                     text = removed.replace(before, f"{hidden or fake}\n{before}", 1)
                     (self.root / self.GPU).write_text(text, encoding="utf-8")
-                    found = self.problems()
                     if hidden is None:
-                        self.assertEqual(found, [])
+                        self.assertEqual(self.problems(), [])
                     else:
-                        self.assertTrue(found, "a hidden fake satisfied the audit")
+                        self.assertTrue(self.problems(*probes[assertion]),
+                                        "a hidden fake satisfied the audit")
 
     def test_a_literal_pin_equal_to_the_lock_fails(self) -> None:
         self.edit(self.GPU, "GIT_TAG ${PULP_GPU_RUNTIME_COMMIT}",
                   "GIT_TAG d361ea5b855707391798b7315183d99b6cbe69b6")
-        self.assertFlags("GIT_TAG must be the lock's vellum.sha 0123456789abcdef")
+        self.assertFlags("GIT_TAG must be the lock's vellum.sha 0123456789abcdef", "probe lock")
 
     def test_a_literal_prefix_version_equal_to_the_lock_fails(self) -> None:
         self.edit(self.GPU, "pulp_find_gpu_runtime_package(${PULP_GPU_RUNTIME_VERSION}",
                   "pulp_find_gpu_runtime_package(0.2.0")
-        self.assertFlags("find_package(VellumGpuRuntime 9.8.7 EXACT")
+        self.assertFlags("find_package(VellumGpuRuntime 9.8.7 EXACT", "prefix, probe lock")
 
     def test_the_declaration_must_name_the_canonical_repository(self) -> None:
         for replacement in ("https://github.com/someone/vellum.git", self.URL + ".evil",
@@ -454,7 +479,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.setUp()
                 self.edit(self.GPU, f"GIT_REPOSITORY {self.URL}",
                           f"GIT_REPOSITORY {replacement}" if replacement else "")
-                self.assertFlags("GIT_REPOSITORY must be exactly")
+                self.assertFlags("GIT_REPOSITORY must be exactly", "source")
 
     def test_every_alternate_source_option_is_rejected(self) -> None:
         for option in ("URL https://example.invalid/v.tgz", "URL_HASH SHA256=00",
@@ -465,7 +490,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.setUp()
                 self.edit(self.GPU, "SOURCE_SUBDIR gpu-runtime",
                           f"SOURCE_SUBDIR gpu-runtime\n        {option}")
-                self.assertFlags(f"carries {option.split()[0]}")
+                self.assertFlags(f"carries {option.split()[0]}", "source")
 
     def test_a_source_override_in_the_pin_file_fails(self) -> None:
         for override in ('set(FETCHCONTENT_SOURCE_DIR_VELLUM_GPU_RUNTIME "/x")',
@@ -476,7 +501,8 @@ class GpuRuntimePinTests(unittest.TestCase):
                           f"    include(FetchContent)\n    {override}")
                 # In CI the source guard stops before the driver can record FetchContent.
                 with mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
-                    self.assertFlags("source-override variable, and the pin file must not set it")
+                    self.assertFlags("source-override variable, and the pin file must not set it",
+                                     "source")
 
     def test_tree_failure_skips_the_cmake_driver(self) -> None:
         self.edit(self.GPU, "    include(FetchContent)",
@@ -491,7 +517,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         (self.root / "tools/cmake/Other.cmake").write_text("set(_x 1)\n", encoding="utf-8")
         self.edit(self.GPU, "    include(FetchContent)",
                   '    include(FetchContent)\n    include("${CMAKE_CURRENT_LIST_DIR}/Other.cmake")')
-        self.assertFlags("which the audit cannot evaluate")
+        self.assertFlags("which the audit cannot evaluate", "source")
 
     def test_the_lock_include_must_be_the_real_reader(self) -> None:
         (self.root / "tools/other").mkdir(parents=True)
@@ -499,7 +525,7 @@ class GpuRuntimePinTests(unittest.TestCase):
             (ROOT / self.LOCK).read_text(encoding="utf-8"), encoding="utf-8")
         self.edit(self.GPU, 'include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumLock.cmake")',
                   'include("${CMAKE_CURRENT_LIST_DIR}/../other/PulpVellumLock.cmake")')
-        self.assertFails()
+        self.assertFails("source")
 
     def test_the_version_check_must_compare_the_fetched_version_with_the_pin(self) -> None:
         check = "if(NOT _pulp_gpu_runtime_version STREQUAL PULP_GPU_RUNTIME_VERSION)"
@@ -513,7 +539,8 @@ class GpuRuntimePinTests(unittest.TestCase):
             with self.subTest(new=new):
                 self.setUp()
                 self.edit(self.GPU, check, new)
-                self.assertFlags("does not stop configure with FATAL_ERROR when, and only when")
+                self.assertFlags("does not stop configure with FATAL_ERROR when, and only when",
+                                 *self.VERSION_PROBES)
 
     def test_the_version_check_must_stop_configure_unconditionally(self) -> None:
         self.edit(self.GPU, "        message(FATAL_ERROR\n            \"Pulp: gpu-runtime at",
@@ -521,7 +548,8 @@ class GpuRuntimePinTests(unittest.TestCase):
                   "\"Pulp: gpu-runtime at")
         self.edit(self.GPU, "not the pinned ${PULP_GPU_RUNTIME_VERSION}\")",
                   "not the pinned ${PULP_GPU_RUNTIME_VERSION}\")\n        endif()")
-        self.assertFlags("does not stop configure with FATAL_ERROR when, and only when")
+        self.assertFlags("does not stop configure with FATAL_ERROR when, and only when",
+                         *self.VERSION_PROBES)
 
     def test_an_indirect_write_of_the_pin_fails(self) -> None:
         indirect = ('set(_suffix "")\nset(PULP_GPU_RUNTIME_COMMIT${_suffix} '
@@ -531,12 +559,13 @@ class GpuRuntimePinTests(unittest.TestCase):
             with self.subTest(rel=rel):
                 self.setUp()
                 self.edit(rel, after, after + indirect)
-                self.assertFlags("GIT_TAG must be the lock's vellum.sha 0123456789abcdef")
+                self.assertFlags("GIT_TAG must be the lock's vellum.sha 0123456789abcdef", "probe lock")
 
     def test_a_return_before_the_version_fatal_fails(self) -> None:
         self.edit(self.GPU, "        message(FATAL_ERROR\n            \"Pulp: gpu-runtime at",
                   "        return()\n        message(FATAL_ERROR\n            \"Pulp: gpu-runtime at")
-        self.assertFlags("does not stop configure with FATAL_ERROR when, and only when")
+        self.assertFlags("does not stop configure with FATAL_ERROR when, and only when",
+                         *self.VERSION_PROBES)
 
     def test_a_redefined_recorded_command_fails(self) -> None:
         fake_version = ("macro(get_directory_property output)\n"
@@ -555,7 +584,12 @@ class GpuRuntimePinTests(unittest.TestCase):
                 self.setUp()
                 self.edit(self.GPU, "    include(FetchContent)\n", "    include(FetchContent)\n" + code)
                 self.edit(self.GPU, "if(PULP_GPU_RUNTIME_PREFIX)\n", code + "if(PULP_GPU_RUNTIME_PREFIX)\n")
-                self.assertFails()
+                if label == "find_package":
+                    self.assertFails("prefix")
+                elif label == "FetchContent_Declare":
+                    self.assertFails("source")
+                else:
+                    self.assertFails(*self.VERSION_PROBES)
 
     def test_the_lock_reader_must_derive_the_pin_from_the_lock(self) -> None:
         for old, new in (
@@ -571,7 +605,7 @@ class GpuRuntimePinTests(unittest.TestCase):
             with self.subTest(new=new):
                 self.setUp()
                 self.edit(self.LOCK, old, new)
-                self.assertFails()
+                self.assertFails("probe lock", "prefix, probe lock")
 
     def test_reading_another_lock_fails(self) -> None:
         import json
@@ -580,7 +614,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         (self.root / "other.lock").write_text(json.dumps(other), encoding="utf-8")
         self.edit(self.LOCK, '"${CMAKE_CURRENT_LIST_DIR}/../../pulp.lock"',
                   '"${CMAKE_CURRENT_LIST_DIR}/../../other.lock"')
-        self.assertFlags("read the pin from")
+        self.assertFlags("read the pin from", "source")
 
     def test_the_lock_reader_refuses_a_tag_pulp_lock_py_refuses(self) -> None:
         import json
@@ -610,7 +644,7 @@ class GpuRuntimePinTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.setUp()
                 self.edit(self.GPU, old, new)
-                self.assertFlags(fragment)
+                self.assertFlags(fragment, "prefix", "prefix, probe lock")
 
     def test_only_the_lock_keyed_shared_registration_is_accepted(self) -> None:
         reg = "pulp_register_fetchcontent_source(vellum_gpu_runtime REF ${PULP_GPU_RUNTIME_COMMIT})"
@@ -644,8 +678,11 @@ class GpuRuntimePinTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.setUp()
                 self.edit(rel, old, new)
-                self.assertFlags(self.REFUSAL if label != "wrong commit"
-                                 else "clean pinned checkout")
+                if label == "wrong commit":
+                    self.assertFlags("clean pinned checkout", "pinned shared source")
+                else:
+                    self.assertFlags(self.REFUSAL, "stale shared source",
+                                     "stale shared source, probe lock")
 
     def test_an_untracked_file_in_a_shared_source_must_stop_configure(self) -> None:
         # The dirty fixture carries a gpu-runtime/cmake/renderer-lock.json git does
@@ -653,7 +690,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         # with both gone it is accepted, and the audit must see that.
         self.edit(self.RECORD, 'if(NOT _result EQUAL 0 OR NOT _status STREQUAL "")', "if(FALSE)")
         self.edit(self.RECORD, 'if(NOT _disk STREQUAL "${_tree_paths}")', "if(FALSE)")
-        self.assertFlags("dirty shared source) must stop configure with a FATAL_ERROR")
+        self.assertFlags("dirty shared source) must stop configure with a FATAL_ERROR", "dirty shared source")
 
     def test_a_nonfatal_refusal_is_not_a_refusal(self) -> None:
         # SEND_ERROR lets a real configure go on to FetchContent with the stale source.
@@ -661,7 +698,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8").replace("message(FATAL_ERROR",
                                                                   "message(SEND_ERROR"),
                         encoding="utf-8")
-        self.assertFlags("stale shared source) must stop configure with a FATAL_ERROR")
+        self.assertFlags("stale shared source) must stop configure with a FATAL_ERROR", "stale shared source")
 
     def test_a_clean_pinned_shared_source_must_be_selected(self) -> None:
         # A registration that selects nothing (or a missing helper file) leaves the
@@ -671,7 +708,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         path.write_text(text.replace("function(pulp_register_fetchcontent_source name)",
                                      "function(pulp_register_fetchcontent_source name)\n    return()", 1),
                         encoding="utf-8")
-        self.assertFlags("must build gpu-runtime from the clean pinned checkout")
+        self.assertFlags("must build gpu-runtime from the clean pinned checkout", "pinned shared source")
 
     def test_missing_or_emptied_helpers_fail(self) -> None:
         for text in (None, ""):
@@ -702,7 +739,7 @@ class GpuRuntimePinTests(unittest.TestCase):
                         + "\nfunction(pulp_check_shared_gpu_runtime_source)\nendfunction()\n",
                         encoding="utf-8")
         self.assertFlags("defines pulp_check_shared_gpu_runtime_source()")
-        self.assertFlags(self.REFUSAL)
+        self.assertFlags(self.REFUSAL, "stale shared source", "stale shared source, probe lock")
 
     def test_the_relied_helpers_cannot_be_defined_elsewhere(self) -> None:
         other = self.root / "tools/cmake/Other.cmake"
@@ -870,17 +907,18 @@ class GpuRuntimePinTests(unittest.TestCase):
         # checking. Each check the pin file makes is covered.
         record = '    pulp_check_gpu_runtime_record("${PULP_GPU_RUNTIME_PREFIX}" "${PULP_GPU_RUNTIME_COMMIT}")'
         version = "    if(NOT _pulp_gpu_runtime_version STREQUAL PULP_GPU_RUNTIME_VERSION)"
-        for label, old, new, fragment in (
+        for label, old, new, fragment, probes in (
                 ("prefix record", record, f"if(NOT PROJECT_NAME)\n{record}\nendif()",
-                 "(prefix) must check the prefix record"),
+                 "(prefix) must check the prefix record", ("prefix",)),
                 ("version check", version,
                  "    if(NOT PROJECT_NAME AND NOT _pulp_gpu_runtime_version STREQUAL "
                  "PULP_GPU_RUNTIME_VERSION)",
-                 "does not stop configure with FATAL_ERROR when, and only when")):
+                 "does not stop configure with FATAL_ERROR when, and only when",
+                 self.VERSION_PROBES)):
             with self.subTest(label=label):
                 self.setUp()
                 self.edit(self.GPU, old, new)
-                self.assertFlags(fragment)
+                self.assertFlags(fragment, *probes)
         self.assertEqual(audit.run_gpu_runtime_driver(self.root, self.GPU, "0.2.0").calls[-1][0]
                          in ("message", "end"), True)
 
@@ -889,21 +927,23 @@ class GpuRuntimePinTests(unittest.TestCase):
         check = "function(pulp_check_shared_gpu_runtime_source dir commit is_shared)"
         register = "function(pulp_register_fetchcontent_source name)"
         for tell in ("PROJECT_NAME", "CMAKE_GENERATOR"):
-            for label, rel, old, new, fragment in (
+            for label, rel, old, new, fragment, probe in (
                     ("the check returns early", self.RECORD, check,
                      f"{check}\n    if({tell})\n        return()\n    endif()",
-                     "stale shared source) must stop configure with a FATAL_ERROR"),
+                     "stale shared source) must stop configure with a FATAL_ERROR",
+                     "stale shared source"),
                     ("the check is not called", self.GPU, self.CALL,
                      f"if(NOT {tell})\n{self.CALL}\nendif()",
-                     "stale shared source) must stop configure with a FATAL_ERROR"),
+                     "stale shared source) must stop configure with a FATAL_ERROR",
+                     "stale shared source"),
                     ("the registration selects nothing", self.HELPERS, register,
                      f"{register}\n    if({tell})\n        return()\n    endif()",
                      "pinned shared source) must build gpu-runtime from the clean "
-                     "pinned checkout")):
+                     "pinned checkout", "pinned shared source")):
                 with self.subTest(tell=tell, label=label):
                     self.setUp()
                     self.edit(rel, old, new)
-                    self.assertFlags(fragment)
+                    self.assertFlags(fragment, probe)
 
     def test_the_driver_leaves_no_input_in_the_cache(self) -> None:
         probe = "tools/cmake/Probe.cmake"
@@ -941,11 +981,11 @@ class GpuRuntimePinTests(unittest.TestCase):
                     path = self.root / rel
                     path.write_text(path.read_text(encoding="utf-8") + "\n" + include + "\n",
                                     encoding="utf-8")
-                    self.assertFlags("which the audit does not model")
+                    self.assertFlags("which the audit does not model", "source")
 
     def test_a_missing_helper_include_fails(self) -> None:
         (self.root / "tools/cmake/PulpWgpuNative.cmake").unlink()
-        self.assertFlags("PulpWgpuNative.cmake, which is missing")
+        self.assertFlags("PulpWgpuNative.cmake, which is missing", "source")
 
     def test_what_the_helpers_include_is_evaluated(self) -> None:
         # A skipped include would leave this unseen: the pinned checkout would
@@ -953,7 +993,7 @@ class GpuRuntimePinTests(unittest.TestCase):
         path = self.root / "tools/cmake/PulpWgpuNative.cmake"
         path.write_text(path.read_text(encoding="utf-8")
                         + "\nset(PULP_USE_SHARED_FETCHCONTENT_SOURCES OFF)\n", encoding="utf-8")
-        self.assertFlags("must build gpu-runtime from the clean pinned checkout")
+        self.assertFlags("must build gpu-runtime from the clean pinned checkout", "pinned shared source")
 
     def test_the_copied_tree_holds_every_file_the_driver_evaluates(self) -> None:
         # The real tree's evaluation: the pin file, the helper entry and every
@@ -1033,7 +1073,7 @@ class GpuRuntimePinTests(unittest.TestCase):
 
     def test_a_cmake_without_the_fetch_declaration_fails(self) -> None:
         (self.root / self.GPU).write_text("# no pin\n", encoding="utf-8")
-        self.assertTrue(self.problems())
+        self.assertTrue(self.problems("source"))
 
     def test_a_cmake_fetch_without_a_manifest_entry_fails(self) -> None:
         problems = audit.gpu_runtime_pin_agreement([], self.root)
