@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 
@@ -1810,6 +1811,48 @@ def check_notice() -> int:
     return bad
 
 
+def filtered_snare_cases(idioms: dict) -> int:
+    names = {"Noise": ["Noise"], "VCF": ["Filter"], "VCA": ["Amplifier"],
+             "ADSR": ["Envelope generator"], "SEQ3": ["Sequencer"]}
+    modules = {name: {"tags": tags} for name, tags in names.items()}
+    modules["SEQ3"].update(outputs=["Trigger", "CV 1"], roles_out=["Trigger", "Cv"])
+    modules["ADSR"].update(inputs=["Attack", "Decay", "Sustain", "Release", "Gate"])
+    modules["Noise"].update(outputs=["White noise"])
+    modules["VCA"].update(inputs=["Exp CV", "Lin CV", "Channel 1"], roles_in=["Cv", "Cv", "Audio"])
+    inv = {"Fundamental": {"version": "2.6.4", "modules": modules},
+           "ForgeModular": {"modules": {"CLOCKWEAVE": {
+               "tags": ["Clock generator"], "outputs": ["Clock"], "roles_out": ["Clock"]}}}}
+    graph = {"modules": [
+        {"id": index, "plugin": "Fundamental", "model": model}
+        for index, model in enumerate(names, start=10)
+    ] + [{"id": 15, "plugin": "ForgeModular", "model": "CLOCKWEAVE"}],
+        "cables": [dict(outputModuleId=a, outputId=b, inputModuleId=c, inputId=d)
+                   for a, b, c, d in [(10, 0, 11, 3), (11, 0, 12, 2), (13, 0, 12, 0),
+                                      (14, 1, 13, 4), (15, 0, 14, 1)]]}
+    params = [{"id": 3, "value": 8}] + [
+        {"id": 4 + step, "value": 10 if step in (2, 6) else 0}
+        for step in range(8)]
+    graph["modules"][4]["params"] = params
+    idiom = idioms["snare-drum"]
+    problems = idiom_check.check(graph, inv, idiom)
+    if problems:
+        print(f"  WRONG  filtered sequencer snare rejected: {problems}")
+        return 1
+    bad = 0
+    for cut in range(len(graph["cables"])):
+        candidate = copy.deepcopy(graph)
+        candidate["cables"].pop(cut)
+        if not idiom_check.check(candidate, inv, idiom):
+            print(f"  WRONG  broken filtered snare admitted after cutting cable {cut}")
+            bad += 1
+    candidate = copy.deepcopy(graph)
+    candidate["modules"][4]["params"][4]["value"] = 10
+    if not idiom_check.check(candidate, inv, idiom):
+        print("  WRONG  adjacent SEQ3 high steps counted as separate drum triggers")
+        bad += 1
+    return bad
+
+
 def main() -> int:
     if "--capture-vendor" in sys.argv:
         return capture_vendor()
@@ -1821,6 +1864,7 @@ def main() -> int:
 
     print("\nprompts reach the right idiom:")
     idioms = idiom_check.load_idioms()
+    bad += filtered_snare_cases(idioms)
     named = implied = 0
     for prompt, want in RESOLUTIONS:
         got = idiom_check.resolve_exact(prompt, idioms)
