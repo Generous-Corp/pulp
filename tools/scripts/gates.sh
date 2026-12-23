@@ -110,7 +110,6 @@ if [ -z "$ROOT" ]; then
 fi
 cd "$ROOT" || exit 2
 source "$ROOT/tools/scripts/gate_host_policy.sh"
-pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
 
 # A rerun is handled before preflight and all other gates. The helper validates
 # the exact HEAD and refuses any non-timeout failure.

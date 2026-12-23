@@ -747,6 +747,16 @@ if [ "${PULP_DIFF_COVER_LIB_ONLY:-0}" = "1" ]; then
     return 0 2>/dev/null || exit 0
 fi
 
+# A malformed checkout is still a heavy-lane refusal on a reserved host. This
+# keeps the refusal diagnostic available before config/dependency checks while
+# normal doc-only diffs reach the no-coverable-lines proof below.
+source "${SCRIPT_DIR}/gate_host_policy.sh"
+if [ ! -f "${CONFIG_JSON}" ] && pulp_gate_host_builds_reserved; then
+    pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
+    pulp_gate_host_skip_line "local diff-coverage configure/build" "tools/scripts/local_diff_cover.sh"
+    exit 4
+fi
+
 # ── PULP_SKIP_DIFF_COVER bypass ─────────────────────────────────────────────
 # Honor PULP_SKIP_DIFF_COVER=1 before doing ANY other work (no config
 # read, no dep check) so a workflow-only or doc-only PR can bypass even
@@ -762,11 +772,6 @@ fi
 # not the hostname. Exit 4: refused, not passed.
 # shellcheck source=gate_host_policy.sh
 source "${SCRIPT_DIR}/gate_host_policy.sh"
-pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
-if pulp_gate_host_builds_reserved; then
-    pulp_gate_host_skip_line "local diff-coverage configure/build" "tools/scripts/local_diff_cover.sh"
-    exit 4
-fi
 
 # ── Read configuration via python3 (no jq dep needed) ──────────────────────
 read_config_value() {
@@ -868,6 +873,16 @@ fi
 if [ "${COMPARE_REF_READY}" = "1" ] && diff_cover_has_no_coverable_lines "${COMPARE_BRANCH}"; then
     echo "[local_diff_cover] skipped: exact diff has no potentially coverable C/C++ lines" >&2
     exit 0
+fi
+
+# Only the native coverage path needs a compile lease. Keep docs and other
+# cheap diffs on the normal gate path even when this host serves CI VMs.
+if pulp_gate_host_builds_reserved; then
+    pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
+    if pulp_gate_host_builds_reserved; then
+        pulp_gate_host_skip_line "local diff-coverage configure/build" "tools/scripts/local_diff_cover.sh"
+        exit 4
+    fi
 fi
 # Target selection. The default narrows the build and the CTest run to the part
 # of the graph the diff reaches; PULP_DIFF_COVER_SELECT=all restores the whole

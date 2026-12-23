@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -1373,6 +1374,19 @@ def _policy_reserved(tartci: pathlib.Path | None, home: pathlib.Path | None = No
     return result.stdout.startswith("R")
 
 
+def _policy_possible(tartci: pathlib.Path | None, home: pathlib.Path | None = None) -> bool:
+    with tempfile.TemporaryDirectory() as empty_home:
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home or empty_home)}
+        if tartci is not None:
+            env["PULP_TARTCI_BIN"] = str(tartci)
+        result = subprocess.run(
+            ["/bin/bash", "--noprofile", "--norc", "-c",
+             'source "$1"; pulp_gate_host_compiles_possible', "_", str(GATE_HOST_POLICY)],
+            env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+            check=False)
+    return result.returncode == 0
+
+
 class GateHostSkipTests(unittest.TestCase):
     """tartci gate hosts refuse local configure/build work; light hosts keep it."""
 
@@ -1399,6 +1413,20 @@ class GateHostSkipTests(unittest.TestCase):
 
     def test_no_tartci_refuses_compiles(self) -> None:
         self.assertTrue(_policy_reserved(None))
+
+    def test_host_compile_predicate_needs_no_live_lease(self) -> None:
+        self.assertTrue(_policy_possible(None))
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            light = _fake_tartci(base / "light", "TARTCI_ROLE=light", "TARTCI_SERVES_GATE=1")
+            self.assertTrue(_policy_possible(light))
+            builder = _fake_tartci(
+                base / "builder", "TARTCI_ROLE=dedicated-builder", "TARTCI_SERVES_GATE=1",
+                "TARTCI_AGENT_BUILD_CAP_CORES=4", "TARTCI_BACKGROUND_SHARE_CORES=1")
+            self.assertTrue(_policy_possible(builder))
+            unknown = _fake_tartci(base / "unknown", "TARTCI_ROLE=dedicated-builder",
+                                   "TARTCI_SERVES_GATE=1")
+            self.assertFalse(_policy_possible(unknown))
 
     def test_a_tartci_whose_profile_fails_is_reserved(self) -> None:
         # Fail closed: a broken tartci on a gate host must not unlock the builds.
@@ -2204,6 +2232,31 @@ class GateLeaseTests(unittest.TestCase):
                 self.module.run("tartci", ["gate-command"])
         self.assertEqual(events, ["stop", "release"])
 
+    def test_cleanup_blocks_repeated_group_signals_before_stop(self):
+        from unittest.mock import patch, Mock
+        child = Mock(pid=123456789)
+        child.wait.return_value = 0
+        calls = []
+        def mask(how, signals):
+            calls.append((how, tuple(signals)))
+            return {signal.SIGINT}
+        def mark_stop(*_args):
+            calls.append("stop")
+        def reply(binary, *args):
+            if args[:2] == ("leases", "acquire"):
+                return '{"ok": true, "lease_size_cores": 2}'
+            return self.answer(binary, *args)
+        with patch.object(self.module, "call", side_effect=reply), \
+                patch.object(self.module, "spawn", return_value=(child, set())), \
+                patch.object(self.module.signal, "pthread_sigmask", side_effect=mask), \
+                patch.object(self.module, "stop_group", side_effect=mark_stop), \
+                patch.object(self.module.subprocess, "run"):
+            self.assertEqual(self.module.run("tartci", ["gate-command"]), 0)
+        self.assertEqual(calls[0][0], signal.SIG_SETMASK)
+        self.assertEqual(calls[1][0], signal.SIG_BLOCK)
+        self.assertEqual(calls[2], "stop")
+        self.assertEqual(calls[-1][0], signal.SIG_SETMASK)
+
     def test_complete_command_inherits_granted_share_and_releases_after_exit(self):
         from unittest.mock import patch, Mock
         events = []
@@ -2218,6 +2271,8 @@ class GateLeaseTests(unittest.TestCase):
         def spawn(command, **kwargs):
             events.append("start")
             self.assertIn("nice", command)
+            self.assertEqual(kwargs["env"]["PULP_GATE_LEASE_ID"], "gate-test")
+            self.assertEqual(kwargs["env"]["PULP_TARTCI_BIN"], "tartci")
             for key in ("PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL",
                         "CARGO_BUILD_JOBS", "PULP_DIFF_COVER_TEST_JOBS"):
                 self.assertEqual(kwargs["env"][key], "2")

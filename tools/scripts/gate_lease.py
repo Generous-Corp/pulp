@@ -104,13 +104,20 @@ def run(binary: str, command: list[str]) -> int:
                 if heartbeat.get("ok") is not True:
                     raise ValueError("gate lease heartbeat failed")
     finally:
-        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(sig, signal.SIG_IGN)
-        # Stop descendants before releasing their budget, including on errors.
-        if child is not None:
-            stop_group(child)
-        subprocess.run([binary, "leases", "release", "--id", ident, "--json"],
-                       stdout=subprocess.DEVNULL, timeout=30, check=False)
+        # Both the terminal and the launcher can signal this owner. Block all
+        # termination signals for the complete teardown so a second signal
+        # cannot interrupt stop_group before the lease is released.
+        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
+        try:
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                signal.signal(sig, signal.SIG_IGN)
+            # Stop descendants before releasing their budget, including on errors.
+            if child is not None:
+                stop_group(child)
+            subprocess.run([binary, "leases", "release", "--id", ident, "--json"],
+                           stdout=subprocess.DEVNULL, timeout=30, check=False)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
 
 def main() -> int:

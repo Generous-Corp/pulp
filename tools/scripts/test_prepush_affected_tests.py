@@ -242,6 +242,12 @@ class PrepushAffectedTests(unittest.TestCase):
             env={**os.environ, "PULP_BUILD_DIR": str(build)},
         )
 
+    def test_ctest_jobs_are_clamped_to_the_enclosing_lease(self) -> None:
+        with patch.dict(os.environ, {"PULP_BUILD_JOBS": "1"}):
+            self.assertEqual(gate.verified_jobs(4), 1)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(gate.verified_jobs(4), 4)
+
     def test_build_failure_does_not_forward_the_commands_exit_code(self) -> None:
         build = self.root / "build"
         for code in (1, 77, 78):

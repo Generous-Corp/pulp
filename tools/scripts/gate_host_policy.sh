@@ -72,6 +72,32 @@ pulp_gate_host_builds_reserved() {
     return 0
 }
 
+# Report whether this host can compile directly or after acquiring a bounded
+# gate lease. This is a placement predicate: it never reads live lease state.
+pulp_gate_host_compiles_possible() {
+    local profile rc serves role cap share
+    profile="$(pulp_gate_host_profile)"
+    rc=$?
+    [ "$rc" -eq 1 ] && return 0
+    [ "$rc" -eq 0 ] || return 1
+    serves="$(pulp_gate_host_profile_value TARTCI_SERVES_GATE "$profile")"
+    case "$serves" in
+        0) return 0 ;;
+        1) ;;
+        *) return 1 ;;
+    esac
+    role="$(pulp_gate_host_profile_value TARTCI_ROLE "$profile")"
+    case "$role" in
+        light) return 0 ;;
+        dedicated-builder|dev-overflow)
+            cap="$(pulp_gate_host_profile_value TARTCI_AGENT_BUILD_CAP_CORES "$profile")"
+            share="$(pulp_gate_host_profile_value TARTCI_BACKGROUND_SHARE_CORES "$profile")"
+            [[ "$cap" =~ ^[1-9][0-9]*$ ]] && [[ "$share" =~ ^[1-9][0-9]*$ ]] || return 1
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # Read both sides of renames and keep Git errors distinct from an empty diff.
 pulp_gate_host_diff_needs_compiles() {
     local base path diff_status needed=1
@@ -131,7 +157,14 @@ pulp_gate_host_lease_jobs() {
 }
 
 pulp_gate_host_enter() {
-    local profile role binary
+    local script profile role binary
+    script="${1:-}"
+    [ -n "$script" ] || return 2
+    shift
+    case "$script" in
+        /*) ;;
+        *) script="$PWD/$script" ;;
+    esac
     profile="$(pulp_gate_host_profile)" || return 0
     role="$(pulp_gate_host_profile_value TARTCI_ROLE "$profile")"
     case "$role" in dedicated-builder|dev-overflow) ;; *) return 0 ;; esac
@@ -143,5 +176,5 @@ pulp_gate_host_enter() {
         return 0
     fi
     binary="$(pulp_gate_host_tartci)" || exit 75
-    exec python3 "$(dirname "${BASH_SOURCE[0]}")/gate_lease.py" run "$binary" bash "$@"
+    exec python3 "$(dirname "${BASH_SOURCE[0]}")/gate_lease.py" run "$binary" bash "$script" "$@"
 }
