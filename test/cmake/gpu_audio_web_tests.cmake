@@ -2,7 +2,7 @@
 # This configure-time contract catches a source/define mismatch before emcc runs.
 add_test(NAME cmake-gpu-wasm-neutral-defines
     COMMAND ${CMAKE_COMMAND}
-        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DPULP_SOURCE_DIR=${PULP_ROOT_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_wasm_neutral_defines.cmake)
 set_tests_properties(cmake-gpu-wasm-neutral-defines PROPERTIES
     LABELS "cmake;wasm" TIMEOUT 30)
