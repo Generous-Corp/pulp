@@ -709,7 +709,7 @@ TEST_CASE("NullAudioDevice catches up a late wake instead of dropping it",
               std::chrono::duration<double>(4 * 4096.0 / 8000.0)));
 }
 
-TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null runs audio without a device",
+TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null bypasses the product factory and saved device",
           "[format][standalone][audio-device][null-device]") {
     ScopedEnv device_env("PULP_AUDIO_DEVICE", "null");
     ScopedEnv signal_env("PULP_TEST_SIGNAL", "sine");
@@ -718,12 +718,16 @@ TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null runs audio without a device",
     CountingProcessor::first_tick = 0;
     CountingProcessor::last_tick = 0;
 
+    DeviceCalls calls;
     StandaloneApp app(&make_counting_probe);
+    install_fake_audio(app, calls);
     StandaloneConfig cfg = base_config();
     cfg.input_channels = 2;
     cfg.headless = true;
+    cfg.audio_device_id = "output-device";
     app.set_config(cfg);
     REQUIRE(app.start());
+    CHECK(calls.systems_created == 0);
 
     auto* device = StandaloneAudioDeviceTestAccess::device(app);
     REQUIRE(device != nullptr);

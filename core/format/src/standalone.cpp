@@ -894,7 +894,7 @@ bool StandaloneApp::start() {
     // overwriting it with the resolved id here would pin the app to whatever was
     // default at launch and it would only "follow" on relaunch.
     // The null device is a session choice, never a saved device.
-    if (!config_.audio_device_id.empty() && !null_device)
+    if (!config_.audio_device_id.empty() && !use_null_device)
         config_.audio_device_id = audio_device_->info().id;
     if (auto test_signal =
             detail::test_signal_config_from_environment(config_.sample_rate)) {
