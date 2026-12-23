@@ -49,7 +49,7 @@ os.environ["PULP_BUILD_METRICS"] = "0"
 # the wrapper exports both to its children, so a suite run under a governed
 # build or `pulp` inherits them. Start every case without either; the cases
 # that exercise a cap set it explicitly.
-for _inherited_cap in ("PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL"):
+for _inherited_cap in ("PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "PULP_GATE_LEASE_ID"):
     os.environ.pop(_inherited_cap, None)
 
 # Deliberately unlike any plausible core count so an assertion can tell a

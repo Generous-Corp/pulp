@@ -524,3 +524,11 @@ The generated VM-image toolchain blocks are refreshed by
 `tools/toolchain/generate.py` when Pulp updates its pinned Shipyard release.
 Keep those generated files in sync with the manifest and digest; no separate
 TartCI behavior change is implied.
+
+## Leased local gates
+
+`tools/scripts/gates.sh` and the pre-push hook hold a background TartCI lease
+on `dev-overflow` and `dedicated-builder` hosts. The lease covers configure,
+compile, tests and coverage; admission never uses the agent floor. Missing
+capacity or an unreadable lease refuses work. See the local gate lease
+section in `docs/guides/local-ci.md`.

@@ -703,7 +703,13 @@ if [ -n "$TARTCI_BIN" ]; then
   profile="$("$TARTCI_BIN" host-profile 2>/dev/null)" || profile_rc=$?
 fi
 
-if [ "$profile_rc" = 0 ]; then
+if [ -n "${PULP_GATE_LEASE_ID:-}" ]; then
+  # The outer gate holds the share through tests and coverage as well. Verify
+  # it in the store before reusing it; a stale ID must never reach a fallback.
+  jobs="$(python3 "$GOVERNED_REPO_ROOT/tools/scripts/gate_lease.py" check "$TARTCI_BIN")" || exit 75
+  qos=background
+  export PULP_BUILD_JOBS="$jobs"
+elif [ "$profile_rc" = 0 ]; then
   # Child validation can exercise the exact lease implementation on which this
   # invocation relied, even when tartci was found outside the child's PATH.
   export PULP_GOVERNED_TARTCI_BIN="$TARTCI_BIN"

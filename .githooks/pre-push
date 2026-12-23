@@ -29,9 +29,10 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$ROOT" || exit 0
 
 # A tartci profile, not the mutable macOS hostname, identifies hosts reserved
-# for the hosted gate. Keep local configure/compile work off those machines.
+# for the hosted gate. Admit local work only under a verified lease.
 # shellcheck source=../tools/scripts/gate_host_policy.sh
 source "$ROOT/tools/scripts/gate_host_policy.sh"
+pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
 _prepush_gate_host=0
 _prepush_diff_cover_refused=0
 if pulp_gate_host_builds_reserved; then

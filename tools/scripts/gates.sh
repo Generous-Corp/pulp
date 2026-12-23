@@ -109,6 +109,8 @@ if [ -z "$ROOT" ]; then
     exit 2
 fi
 cd "$ROOT" || exit 2
+source "$ROOT/tools/scripts/gate_host_policy.sh"
+pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
 
 # A rerun is handled before preflight and all other gates. The helper validates
 # the exact HEAD and refuses any non-timeout failure.
@@ -254,6 +256,11 @@ gate_host_python_lanes=1
 gate_host_cap_s="${PULP_GATES_GATE_HOST_CAP_S:-600}"
 gate_python_runner=()
 gate_python_jobs=()
+# Suites may start their own compilers; serialize suites within the lease.
+case "${PULP_GATE_LEASE_ID:-}" in
+    ?*) gate_python_jobs=(--jobs 1) ;;
+esac
+
 if [ "${early_compile_policy:-unchecked}" = reserved ] ||
         { [ "${early_compile_policy:-unchecked}" = unchecked ] && pulp_gate_host_builds_reserved; }; then
     gate_host_builds_skipped=1

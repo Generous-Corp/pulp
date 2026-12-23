@@ -87,6 +87,11 @@ run_coverage_ctest() {
     local build_dir="$1"
     local test_regex="${2:-}"
     local tests_file="${3:-}"
+    local test_jobs="$DIFF_COVER_TEST_JOBS" leased_jobs
+    if [ -n "${PULP_GATE_LEASE_ID:-}" ]; then
+        leased_jobs="$(pulp_gate_host_lease_jobs)" || return 75
+        [ "$test_jobs" -le "$leased_jobs" ] || test_jobs="$leased_jobs"
+    fi
     # Match scripts/run_coverage.sh and the primary CI lanes: enough parallelism
     # to avoid launching nearly 19k discovered Catch2 cases serially, without
     # oversubscribing memory on M1/M3 or SSH/self-hosted builders.
@@ -95,7 +100,7 @@ run_coverage_ctest() {
         --output-on-failure
         --label-exclude "${DIFF_COVER_CTEST_LABEL_EXCLUDE}"
         --exclude-regex "${DIFF_COVER_CTEST_NAME_EXCLUDE}"
-        --parallel "${DIFF_COVER_TEST_JOBS}"
+        --parallel "$test_jobs"
         --timeout "${DIFF_COVER_PER_TEST_TIMEOUT}"
     )
     if [ -n "${test_regex}" ]; then
@@ -115,6 +120,10 @@ run_coverage_ctest() {
 # nothing, so deciding costs milliseconds. Returns 0 (and says so, loudly) when
 # the build should be skipped.
 starved_host_skip() {
+    if [ -n "${PULP_GATE_LEASE_ID:-}" ]; then
+        pulp_gate_host_lease_jobs >/dev/null || exit 75
+        return 1
+    fi
     [ "${PULP_DIFF_COVER_SKIP_WHEN_STARVED:-0}" = "1" ] || return 1
     [ "${PULP_DIFF_COVER_IGNORE_STARVATION:-0}" != "1" ] || return 1
     local max_jobs="${PULP_DIFF_COVER_STARVED_MAX_JOBS:-2}"
@@ -250,7 +259,7 @@ merge_coverage_profiles() {
     (
         cd "${profraw_dir}"
         find . -maxdepth 1 -type f -name 'pulp-*.profraw' -print | LC_ALL=C sort > "${profile_list}"
-        llvm-profdata merge -sparse --failure-mode=all \
+        llvm-profdata merge -sparse --failure-mode=all --num-threads=1 \
             --input-files="${profile_list}" -o "${profdata}" 2>"${merge_log}"
     )
 }
@@ -749,10 +758,11 @@ fi
 
 # ── Gate-host refusal ───────────────────────────────────────────────────────
 # A tartci host that carries the required gate VMs (see gate_host_policy.sh)
-# never starts a local configure or coverage build. The profile decides, not
-# the hostname. Exit 4: refused, not passed.
+# requires a background lease for the full coverage run. The profile decides,
+# not the hostname. Exit 4: refused, not passed.
 # shellcheck source=gate_host_policy.sh
 source "${SCRIPT_DIR}/gate_host_policy.sh"
+pulp_gate_host_enter "${BASH_SOURCE[0]}" "$@"
 if pulp_gate_host_builds_reserved; then
     pulp_gate_host_skip_line "local diff-coverage configure/build" "tools/scripts/local_diff_cover.sh"
     exit 4
@@ -1325,7 +1335,7 @@ PROBED=()
 prev=""
 for tok in "${BINARIES[@]}"; do
     if [[ "${prev}" == "-object" ]]; then
-        if llvm-cov report -object="${tok}" -instr-profile="${PROFDATA}" \
+        if llvm-cov report --num-threads=1 -object="${tok}" -instr-profile="${PROFDATA}" \
                 >/dev/null 2>&1; then
             PROBED+=("-object" "${tok}")
         fi
@@ -1363,7 +1373,7 @@ if [ ! -f "${LCOV_COBERTURA}" ]; then
 fi
 
 echo "=== llvm-cov export → LCOV ==="
-llvm-cov export --format=lcov \
+llvm-cov export --format=lcov --num-threads=1 \
     "${BINARIES[@]}" \
     -instr-profile="${PROFDATA}" \
     -ignore-filename-regex="${COVERAGE_IGNORE_REGEX}" \
@@ -1380,7 +1390,7 @@ if command -v lcov >/dev/null 2>&1; then
     # is too old to recognize `--filter region` (lcov 1.x), fall back
     # to a straight copy and print a hint.
     if ! lcov --remove "${RAW_LCOV_FILE}" '/__pulp_unmatched__/*' \
-              --output-file "${LCOV_FILE}" \
+              --output-file "${LCOV_FILE}" --parallel 1 \
               --filter region \
               --ignore-errors unused \
               --rc branch_coverage=1 \

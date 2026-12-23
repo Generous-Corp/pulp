@@ -5,8 +5,11 @@
   "inputs": [
    ".githooks/lib",
    ".githooks/pre-push",
+   "tools/ci/governed-build.sh",
    "tools/scripts/gate_host_policy.sh",
+   "tools/scripts/gate_lease.py",
    "tools/scripts/local_diff_cover.sh",
+   "tools/scripts/run_capped.py",
    "tools/scripts/test_local_diff_cover.py"
   ],
   "kind": "python"

@@ -36,7 +36,7 @@ SCRIPT = REPO_ROOT / "tools" / "scripts" / "local_diff_cover.sh"
 CONFIG = REPO_ROOT / "tools" / "scripts" / "coverage_config.json"
 CI_SCRIPT = REPO_ROOT / "scripts" / "run_coverage.sh"
 CTEST_POLICY = REPO_ROOT / "scripts" / "coverage_ctest_policy.sh"
-GOVERNED_BUILD = REPO_ROOT / "tools" / "ci" / "governed-build.sh"
+GOVERNED_BUILD = REPO_ROOT / "tools/ci/governed-build.sh"
 # Real inputs this suite reads, named once so script_test_inputs.py infers
 # exactly these and not the fixture paths below.
 GATE_HOST_POLICY = REPO_ROOT / "tools/scripts/gate_host_policy.sh"
@@ -51,6 +51,7 @@ _NON_GATE_PROFILE = pathlib.Path(_NON_GATE_PROFILE_DIR.name) / "tartci"
 _NON_GATE_PROFILE.write_text("#!/bin/sh\necho TARTCI_SERVES_GATE=0\n", encoding="utf-8")
 _NON_GATE_PROFILE.chmod(0o755)
 os.environ["PULP_TARTCI_BIN"] = str(_NON_GATE_PROFILE)
+os.environ.pop("PULP_GATE_LEASE_ID", None)
 
 
 class ConfigTests(unittest.TestCase):
@@ -1390,8 +1391,14 @@ class GateHostSkipTests(unittest.TestCase):
                     lines = ([f"TARTCI_ROLE={role}"] if role else []) + [f"TARTCI_SERVES_GATE={serves}"]
                     self.assertEqual(_policy_reserved(_fake_tartci(pathlib.Path(td), *lines)), reserved)
 
-    def test_no_tartci_is_not_a_gate_host(self) -> None:
-        self.assertFalse(_policy_reserved(None))
+    def test_ambiguous_role_refuses_compiles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            binary = _fake_tartci(pathlib.Path(td), "TARTCI_SERVES_GATE=1",
+                                   "TARTCI_ROLE=light", "TARTCI_ROLE=dev-overflow")
+            self.assertTrue(_policy_reserved(binary))
+
+    def test_no_tartci_refuses_compiles(self) -> None:
+        self.assertTrue(_policy_reserved(None))
 
     def test_a_tartci_whose_profile_fails_is_reserved(self) -> None:
         # Fail closed: a broken tartci on a gate host must not unlock the builds.
@@ -2060,6 +2067,168 @@ class DiskPreconditionTests(unittest.TestCase):
             missing.stdout.split("\t")[1], present.stdout.split("\t")[1],
             "a not-yet-created build dir must resolve to its ancestor's volume",
         )
+
+
+class GateLeaseTests(unittest.TestCase):
+    def setUp(self):
+        import gate_lease
+        from unittest.mock import patch
+        self.module = gate_lease
+        self.host = {"TARTCI_ROLE": "dev-overflow", "TARTCI_SERVES_GATE": "1",
+                     "TARTCI_AGENT_BUILD_CAP_CORES": "6", "TARTCI_BACKGROUND_SHARE_CORES": "6"}
+        self.row = {"id": "gate-test", "lease_size_cores": 2, "build_class": "background",
+                    "command_kind": "pulp-local-gates", "pid": os.getpid(),
+                    "process_start_time": "Wed Dec 23 02:56:46 2026"}
+        self.env = patch.dict(os.environ, {"PULP_GATE_LEASE_ID": "gate-test"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def answer(self, binary, *args):
+        import json
+        if args == ("host-profile",):
+            return "\n".join(f"{k}={v}" for k, v in self.host.items())
+        if args == ("leases", "status", "--json"):
+            return json.dumps({"schema": 3, "leases": [self.row]})
+        if binary == "ps":
+            return "1 Wed Dec 23 02:56:46 2026"
+        raise AssertionError(args)
+
+    def test_granted_live_background_lease_allows_both_builder_roles(self):
+        from unittest.mock import patch
+        for role in ("dev-overflow", "dedicated-builder"):
+            self.host["TARTCI_ROLE"] = role
+            with patch.object(self.module, "call", side_effect=self.answer):
+                self.assertEqual(self.module.lease_jobs("tartci"), 2)
+
+    def test_policy_admits_only_the_verified_lease(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            tool = root / "tartci"
+            ps = root / "ps"
+            tool.write_text("#!/bin/sh\ncase \"$1\" in\nhost-profile) cat <<'EOF'\n" +
+                            "\n".join(f"{k}={v}" for k, v in self.host.items()) +
+                            "\nEOF\n;;\nleases) cat <<'EOF'\n" +
+                            json.dumps({"schema": 3, "leases": [self.row]}) + "\nEOF\n;;\nesac\n")
+            ps.write_text(f"#!/bin/sh\necho '{os.getpid()} Wed Dec 23 02:56:46 2026'\n")
+            tool.chmod(0o755)
+            ps.chmod(0o755)
+            qos = root / "taskpolicy"
+            qos.write_text('#!/bin/sh\n[ "$1" = -b ] || exit 2\nshift\nexec "$@"\n')
+            qos.chmod(0o755)
+            env = dict(os.environ, PULP_TARTCI_BIN=str(tool), PATH=f"{root}:{os.environ['PATH']}")
+            script = 'source "$1"; pulp_gate_host_builds_reserved'
+            command = ["bash", "-c", script, "_", str(GATE_HOST_POLICY)]
+            allowed = subprocess.run(command, env=env, capture_output=True, timeout=30)
+            self.assertEqual(allowed.returncode, 1, allowed.stderr)
+            nested = subprocess.run(["bash", str(GOVERNED_BUILD), "bash", "-c",
+                                     'echo "$CMAKE_BUILD_PARALLEL_LEVEL/$CTEST_PARALLEL_LEVEL"'],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(nested.returncode, 0, nested.stderr)
+            self.assertIn("2/2", nested.stdout)
+
+            env.pop("PULP_GATE_LEASE_ID")
+            refused = subprocess.run(command, env=env, capture_output=True, timeout=30)
+            self.assertEqual(refused.returncode, 0, refused.stderr)
+
+    def test_coverage_ctest_explicit_jobs_cannot_exceed_lease(self):
+        command = ["bash", "-c", 'source "$1"; '
+                   'pulp_gate_host_lease_jobs() { echo 2; }; '
+                   'ctest() { printf "%s\\n" "$@"; }; '
+                   'DIFF_COVER_TEST_JOBS=8; run_coverage_ctest unused', "_", str(SCRIPT)]
+        env = dict(os.environ, PULP_DIFF_COVER_LIB_ONLY="1")
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = result.stdout.splitlines()
+        self.assertEqual(args[args.index("--parallel") + 1], "2")
+
+    def test_coverage_converters_do_not_autodetect_host_threads(self):
+        source = SCRIPT.read_text()
+        for command in ("llvm-profdata merge", "llvm-cov report", "llvm-cov export"):
+            line = next(line for line in source.splitlines() if line.strip().startswith(command)
+                        or line.strip().startswith("if " + command))
+            self.assertIn("--num-threads=1", line)
+        self.assertIn('--output-file "${LCOV_FILE}" --parallel 1', source)
+
+    def test_unknown_role_and_invalid_leases_refuse(self):
+        from unittest.mock import patch
+        for field, value in (("build_class", "interactive"), ("floor", True),
+                             ("lease_size_cores", 8), ("pid", 999999),
+                             ("process_start_time", "stale"), ("id", "someone-else")):
+            with self.subTest(field=field), patch.dict(self.row, {field: value}), \
+                    patch.object(self.module, "call", side_effect=self.answer):
+                with self.assertRaises(ValueError):
+                    self.module.lease_jobs("tartci")
+        self.host["TARTCI_ROLE"] = "unknown"
+        with patch.object(self.module, "call", side_effect=self.answer):
+            with self.assertRaises(ValueError):
+                self.module.lease_jobs("tartci")
+
+    def test_no_lease_granted_never_starts_command(self):
+        from unittest.mock import patch
+        def reply(binary, *args):
+            if args[:2] == ("leases", "acquire"):
+                return '{"ok": false, "reason": "capacity"}'
+            return self.answer(binary, *args)
+        with patch.object(self.module, "call", side_effect=reply), \
+                patch.object(self.module.subprocess, "Popen") as child, \
+                patch.object(self.module.subprocess, "run"):
+            with self.assertRaises(ValueError):
+                self.module.run("tartci", ["unused"])
+            child.assert_not_called()
+
+    def test_missing_tartci_and_unreadable_profile_refuse(self):
+        from unittest.mock import patch
+        for error in (FileNotFoundError(), subprocess.CalledProcessError(1, "tartci")):
+            with patch.object(self.module, "call", side_effect=error), \
+                    patch.object(self.module.subprocess, "Popen") as child:
+                with self.assertRaises(type(error)):
+                    self.module.run("tartci", ["unused"])
+                child.assert_not_called()
+
+    def test_launcher_death_stops_work_before_releasing_lease(self):
+        from unittest.mock import patch, Mock
+        events = []
+        child = Mock()
+        child.wait.side_effect = subprocess.TimeoutExpired("gate", 15)
+        def reply(binary, *args):
+            if args[:2] == ("leases", "acquire"):
+                return '{"ok": true, "lease_size_cores": 2}'
+            return self.answer(binary, *args)
+        with patch.object(self.module, "call", side_effect=reply), \
+                patch.object(self.module.os, "getppid", side_effect=[123, 1]), \
+                patch.object(self.module.subprocess, "Popen", return_value=child), \
+                patch.object(self.module, "stop_group", side_effect=lambda *a: events.append("stop")), \
+                patch.object(self.module.subprocess, "run", side_effect=lambda *a, **kw: events.append("release")):
+            with self.assertRaisesRegex(ValueError, "launcher exited"):
+                self.module.run("tartci", ["gate-command"])
+        self.assertEqual(events, ["stop", "release"])
+
+    def test_complete_command_inherits_granted_share_and_releases_after_exit(self):
+        from unittest.mock import patch, Mock
+        events = []
+        child = Mock(pid=123456789)
+        child.wait.return_value = 7
+        def reply(binary, *args):
+            if args[:2] == ("leases", "acquire"):
+                self.assertIn("background", args)
+                self.assertNotIn("--allow-floor", args)
+                return '{"ok": true, "lease_size_cores": 2}'
+            return self.answer(binary, *args)
+        def spawn(command, **kwargs):
+            events.append("start")
+            self.assertIn("nice", command)
+            for key in ("PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL",
+                        "CARGO_BUILD_JOBS", "PULP_DIFF_COVER_TEST_JOBS"):
+                self.assertEqual(kwargs["env"][key], "2")
+            self.assertTrue(kwargs["start_new_session"])
+            return child
+        with patch.object(self.module, "call", side_effect=reply), \
+                patch.object(self.module.subprocess, "Popen", side_effect=spawn), \
+                patch.object(self.module, "stop_group", side_effect=lambda *a: events.append("stop")), \
+                patch.object(self.module.subprocess, "run", side_effect=lambda *a, **kw: events.append("release")):
+            self.assertEqual(self.module.run("tartci", ["gate-command"]), 7)
+        self.assertEqual(events, ["start", "stop", "release"])
 
 
 if __name__ == "__main__":
