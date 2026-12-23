@@ -1,3 +1,4 @@
+#include "../core/signal/src/bowed_string_waveguide.hpp"
 #include "harness/rt_allocation_probe.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -45,6 +46,53 @@ double weighted_energy(const std::array<double, N>& waves,
 }
 
 } // namespace
+
+TEST_CASE("Physical bowed string reproduces a stroke and returns to idle",
+          "[signal][waveguide][bowed-string]") {
+    constexpr int sample_rate = 48000;
+    pulp::signal::physical::BowedString first;
+    pulp::signal::physical::BowedString second;
+    for (auto* voice : {&first, &second}) {
+        voice->prepare(sample_rate);
+        voice->set_frequency(220.0);
+        voice->set_bow_position(0.16);
+        voice->set_bow_force(0.55);
+        voice->set_bow_velocity(0.22);
+        REQUIRE(voice->process() == 0.0);
+        voice->begin_stroke_motion(1234u, 0.1);
+        voice->bow_on();
+    }
+
+    bool matches = true;
+    bool finite = true;
+    double peak = 0.0;
+    for (int sample = 0; sample < sample_rate / 2; ++sample) {
+        const double a = first.process();
+        const double b = second.process();
+        matches &= a == b;
+        finite &= std::isfinite(a) && std::isfinite(b);
+        peak = std::max(peak, std::abs(a));
+    }
+    CHECK(matches);
+    CHECK(finite);
+    CHECK(peak > 0.001);
+
+    first.bow_off();
+    second.bow_off();
+    matches = true;
+    finite = true;
+    for (int sample = 0; sample < sample_rate * 4; ++sample) {
+        const double a = first.process();
+        const double b = second.process();
+        matches &= a == b;
+        finite &= std::isfinite(a) && std::isfinite(b);
+    }
+    CHECK(matches);
+    CHECK(finite);
+    CHECK(first.is_silent());
+    CHECK(second.is_silent());
+    CHECK(first.process() == 0.0);
+}
 
 TEST_CASE("WaveguideLine routes both rails at the requested physical delay",
           "[signal][waveguide][line]") {
