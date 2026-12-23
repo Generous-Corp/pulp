@@ -911,7 +911,11 @@ def ninja_target_outputs(build: Path, name: str) -> set[Path] | None:
     ninja = os.environ.get("NINJA", "ninja")
     visited: set[str] = set()
 
-    def query(target: str) -> tuple[set[str], bool]:
+    def query(target: str) -> tuple[set[str], bool | None]:
+        """Return the target's inputs and whether its rule is phony.
+
+        The second value is None when Ninja does not know the target.
+        """
         if target in visited:
             return set(), True
         visited.add(target)
@@ -921,40 +925,44 @@ def ninja_target_outputs(build: Path, name: str) -> set[Path] | None:
                 capture_output=True, encoding="utf-8", check=False,
             )
         except OSError:
-            return set(), False
+            return set(), None
         if result.returncode != 0:
-            return set(), False
+            return set(), None
         inputs: set[str] = set()
         in_inputs = False
+        phony = False
         for line in result.stdout.splitlines():
             if line.startswith("  input:"):
                 in_inputs = True
+                phony = line.split(":", 1)[1].strip() == "phony"
                 continue
             if line.startswith("  ") and not line.startswith("    "):
                 in_inputs = False
             if in_inputs and line.startswith("    "):
-                value = line.strip()
+                # Implicit and order-only inputs carry a "| " or "|| " prefix.
+                value = line.strip().lstrip("|").strip()
                 if value and value not in {"phony", "validations:"}:
                     inputs.add(value)
-        return inputs, True
+        return inputs, phony
 
     def leaves(target: str) -> set[Path] | None:
-        inputs, found = query(target)
-        if not found:
+        inputs, phony = query(target)
+        if phony is None:
             return None
+        if not phony:
+            return {(build / target).resolve()}
         outputs: set[Path] = set()
         for value in inputs:
             path = (build / value).resolve()
-            # Ninja's query prints both paths and phony target names. Recurse
-            # through target-shaped names so an aggregate install target does
-            # not hide a missing archive behind another aggregate.
-            if ("/" not in value and "\\" not in value and
-                    Path(value).suffix == ""):
-                nested = leaves(value)
-                if nested is not None:
-                    outputs.update(nested)
-                    continue
-            outputs.add(path)
+            # A phony edge only names other outputs and never becomes a file. A
+            # custom target in a subdirectory is one with a path-shaped name, so
+            # ask Ninja for the rule instead of guessing from the spelling. A
+            # built file needs no query.
+            nested = None if path.is_file() else leaves(value)
+            if nested is None:
+                outputs.add(path)
+            else:
+                outputs.update(nested)
         return outputs
 
     return leaves(name)

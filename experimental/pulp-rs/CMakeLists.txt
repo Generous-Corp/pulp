@@ -340,8 +340,11 @@ if(PULP_BUILD_TESTS)
         "${CMAKE_SOURCE_DIR}/tools/scripts/control_product_b_absence_check.py"
         --root "${CMAKE_SOURCE_DIR}"
         --binary "${_pulp_rs_dest_bin}")
+    # The check reads the staged binary, so a tree that has not built it leaves
+    # this test to CI instead of failing on a missing file.
     set_tests_properties(control-product-b-rust-cli-absence PROPERTIES
-        LABELS "inspect;control;docs")
+        LABELS "inspect;control;docs"
+        PULP_SELECT_WITH_TARGETS "pulp-rust-cli")
 endif()
 
 # Install into the active prefix's bindir so `cmake --install`
