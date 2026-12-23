@@ -107,6 +107,13 @@
       "timeout": 120.0
     },
     {
+      "name": "build-combined-installer-aax-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_build_combined_installer_aax.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "build-dir-lock-selftest",
       "argv": [
         "{repo}/tools/ci/test_build_dir_lock.py"

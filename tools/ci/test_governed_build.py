@@ -49,7 +49,7 @@ os.environ["PULP_BUILD_METRICS"] = "0"
 # the wrapper exports both to its children, so a suite run under a governed
 # build or `pulp` inherits them. Start every case without either; the cases
 # that exercise a cap set it explicitly.
-for _inherited_cap in ("PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL"):
+for _inherited_cap in ("PULP_BUILD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL", "LEASED_BUILD_ID", "PULP_GATE_CALLER_LEASE"):
     os.environ.pop(_inherited_cap, None)
 
 # Deliberately unlike any plausible core count so an assertion can tell a
@@ -243,6 +243,13 @@ class GovernedBuildTests(unittest.TestCase):
         self.fail(f"wrapper never exported Cargo parallelism\n{r.stdout}\n{r.stderr}")
 
     # --- the denial path (the reason this wrapper exists) --------------------
+
+    def test_unverifiable_caller_lease_uses_normal_admission(self):
+        result = self._run(LEASED_BUILD_ID="stale", STUB_PROFILE_JOBS="2",
+                           STUB_FREE_CORES="2", STUB_MAX_GRANT="2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._granted(result), 2)
+        self.assertIn("lease acquired", result.stderr)
 
     def test_denial_retries_at_available_capacity(self) -> None:
         """Refused at profile size → retry at the cores the store reports free."""

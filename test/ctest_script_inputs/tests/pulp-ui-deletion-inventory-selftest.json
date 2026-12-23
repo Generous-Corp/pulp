@@ -11,6 +11,7 @@
    "core/canvas",
    "core/canvas/CMakeLists.txt",
    "core/canvas/include/pulp/canvas/canvas.hpp",
+   "core/canvas/include/pulp/canvas/cg_canvas.hpp",
    "core/editor_bridge",
    "core/editor_bridge/CMakeLists.txt",
    "core/editor_bridge/include/pulp/view/editor_bridge.hpp",

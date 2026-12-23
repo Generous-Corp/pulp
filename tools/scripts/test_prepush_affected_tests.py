@@ -31,6 +31,9 @@ L4_PATHS = [
 ]
 class PrepushAffectedTests(unittest.TestCase):
     def setUp(self) -> None:
+        clean_env = {k: v for k, v in os.environ.items()
+                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))}
+        self.enterContext(patch.dict(os.environ, clean_env, clear=True))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
@@ -94,7 +97,9 @@ class PrepushAffectedTests(unittest.TestCase):
               patch.object(gate.runner, "run_budgeted",
                            return_value={"passed": sorted(policy_tests)}) as run,
               contextlib.redirect_stderr(error)):
-            self.assertEqual(gate.main(["--root", str(self.root)]), 0)
+            with patch.dict(os.environ, PULP_TARTCI_LEASE_HELD="1", PULP_BUILD_JOBS="2"):
+                self.assertEqual(gate.main(["--root", str(self.root), "--jobs", "99"]), 0)
+            self.assertEqual(run.call_args.args[3], 2)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(affected_targets.main([
@@ -396,11 +401,16 @@ class PrepushAffectedTests(unittest.TestCase):
                          (0, 0, 1))
 
     def test_aggregate_target_uses_generated_ninja_inputs(self) -> None:
-        query = """sdk-install:\n  input: phony\n    libfixture.a\n    missing-everest.a\n  outputs:\n"""
-        with patch.object(
-                gate.subprocess, "run",
-                return_value=subprocess.CompletedProcess(
-                    ["ninja"], 0, query, "")) as run:
+        queries = {
+            "sdk-install": "sdk-install:\n  input: phony\n    libfixture.a\n    missing-everest.a\n  outputs:\n",
+            "libfixture.a": "libfixture.a:\n  input: CXX_STATIC_LIBRARY_LINKER\n    fixture.o\n  outputs:\n",
+            "missing-everest.a": "missing-everest.a:\n  input: C_STATIC_LIBRARY_LINKER\n    everest.o\n  outputs:\n",
+        }
+
+        def reply(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(command, 0, queries[command[-1]], "")
+
+        with patch.object(gate.subprocess, "run", side_effect=reply) as run:
             self.assertEqual(
                 gate.runner.ninja_target_outputs(self.build, "sdk-install"),
                 {(self.build / "libfixture.a").resolve(),
@@ -412,6 +422,7 @@ class PrepushAffectedTests(unittest.TestCase):
         queries = {
             "sdk-install": "sdk-install:\n  input: phony\n    install-sdk\n  outputs:\n",
             "install-sdk": "install-sdk:\n  input: phony\n    _deps/mbedtls-build/3rdparty/everest/libeverest.a\n  outputs:\n",
+            "_deps/mbedtls-build/3rdparty/everest/libeverest.a": "libeverest.a:\n  input: C_LINKER\n    everest.o\n  outputs:\n",
         }
 
         def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
@@ -423,6 +434,28 @@ class PrepushAffectedTests(unittest.TestCase):
                 gate.runner.ninja_target_outputs(self.build, "sdk-install"),
                 {(self.build / "_deps/mbedtls-build/3rdparty/everest/libeverest.a").resolve()},
             )
+
+    def test_a_subdirectory_custom_target_resolves_to_its_real_outputs(self) -> None:
+        # The shape Ninja prints for add_custom_target(cli DEPENDS tool) in tools/:
+        # every alias is phony, and the staged tool has neither a slash nor a suffix.
+        queries = {
+            "cli": "cli:\n  input: phony\n    tools/cli\n  outputs:\n",
+            "tools/cli": "tools/cli:\n  input: phony\n    tools/CMakeFiles/cli\n    | tool\n  outputs:\n    cli\n",
+            "tools/CMakeFiles/cli": "tools/CMakeFiles/cli:\n  input: phony\n    tool\n  outputs:\n    tools/cli\n",
+            "tool": "tool:\n  input: CUSTOM_COMMAND\n    /src/Cargo.toml\n  outputs:\n    tools/cli\n",
+        }
+
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(command, 0, queries[command[-1]], "")
+
+        tool = (self.build / "tool").resolve()
+        self.assertFalse(tool.exists())
+        with patch.object(gate.subprocess, "run", side_effect=run):
+            self.assertEqual(gate.runner.ninja_target_outputs(self.build, "cli"), {tool})
+            # A target built at the top of the tree is its own output.
+            self.assertEqual(gate.runner.ninja_target_outputs(self.build, "tool"), {tool})
+            tool.write_text("built", encoding="utf-8")
+            self.assertEqual(gate.runner.ninja_target_outputs(self.build, "cli"), {tool})
 
     def test_extra_test_defers_an_unbuilt_aggregate_prerequisite(self) -> None:
         entry = inventory.CTestEntry(

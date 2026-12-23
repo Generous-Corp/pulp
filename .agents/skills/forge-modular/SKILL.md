@@ -582,6 +582,14 @@ broken arrangement is indistinguishable from the working one.
 
 ## The idiom checker rejects correct patches, and it fails intermittently
 
+The snare check recognizes the measured Fundamental 2.6.4 Noise → VCF
+low-pass → VCA path when an ADSR shapes the same VCA and a clocked SEQ3
+row carries explicit nonadjacent 0/10 V steps. Keep continuous CV rows
+classified as CV. This recognition is specific to the proved topology, and
+normal structural and runtime checks still run. When exporting a port seed,
+retain measured port-only rows such as Fundamental Noise. The vendor version
+still has to match exactly.
+
 `idiom_check.py` asserts a patch against a claimed idiom. Its failure mode is
 not "lets bad patches through" — it is rejecting correct ones, which the code's
 own comment calls the worst thing a checker can do.
@@ -621,6 +629,14 @@ the textbook fixtures. The corpus has already caught a "fix" that broke
 Fundamental's kick.
 
 ### Bind physical feasibility before offering a module
+
+Rack accepts a rounded physical target at a measured endpoint only when
+the inverse is within half a CARTOG raw decimal, one ppm of the control
+span, and ten ppm of the requested physical value (with a small absolute
+numerical floor). An 8000 Hz target can land at a scanned 7999.98 Hz maximum.
+A genuinely unreachable range or a mismatched unit still fails atomically.
+For an external step clock, use verified steps per quarter note when converting
+BPM to Hz. A tempo number alone does not establish that relationship.
 
 `intent_module_plan()` is a pre-model feasibility solver, so the application's
 module-source setting must reach it as data. Under `prefer_existing`, an

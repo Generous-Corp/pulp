@@ -343,19 +343,16 @@ def disposition(path: str, target: str, references: set[str], retirement: set[st
         platforms = tuple(platform for host in sorted(hosts) for platform in HOST_PLATFORMS[host])
         return ("deleted_with_it", platforms,
                 "Remove the legacy editor after UI-off is wired. Preserve audio and web WASM lanes.")
-    if (path == "inspect/CMakeLists.txt" or target == "pulp-inspect-runtime-eval") and any(
-            "script_inspector_bridge" in ref or ref == "core/view" for ref in references):
-        return ("blocks_deletion", DESKTOP,
-                "Relocate the retained inspector bridge sources before removing core/view.")
+    if path == "core/view/platform/mac/plugin_view_host_mac.mm" and not any(
+            ref.startswith(("core/render/", "pulp/render/")) for ref in references):
+        return ("becomes_forwarder", ("darwin-arm64", "darwin-x64"),
+                "Vellum owns the macOS GPU editor host after the post-export fixes; keep Pulp's supported host surface as a forwarder.")
     if path == "core/view/platform/mac/plugin_view_host_mac.mm":
         return ("blocks_deletion", ("darwin-arm64", "darwin-x64"),
                 "Port the post-export macOS host fixes to Vellum's GPU editor host.")
     if "pulp/view/editor_bridge.hpp" in references and path.endswith("PulpVellumUiInTree.cmake"):
         return ("blocks_deletion", DESKTOP,
                 "Drop the legacy view attachment and remove the retained SDK header from the orphan list.")
-    if retained_view_path(path):
-        return ("blocks_deletion", DESKTOP,
-                "Relocate the retained inspector bridge sources before removing core/view.")
     if (PurePosixPath(path).stem in render.held_stems or target in render.held_targets
             or any(ref.startswith(("core/render/", "pulp/render/"))
                    and PurePosixPath(ref).stem in render.held_stems for ref in references)):

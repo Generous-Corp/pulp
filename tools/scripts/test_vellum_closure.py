@@ -822,10 +822,11 @@ class SystemIdentityTests(unittest.TestCase):
             self.assertEqual(rc, 0, out)
 
 
-def gpu_configure(gpu=True, skia=True, text_shaping=True, system="Darwin", processor="arm64"):
+def gpu_configure(gpu=True, skia=True, text_shaping=True, system="Darwin", processor="arm64", gpu_runtime=True):
     from vellum_closure import configure_options_sha256
     options = {"CMAKE_BUILD_TYPE": "Release", "PULP_ENABLE_GPU": "ON" if gpu else "OFF",
                "PULP_HAS_SKIA": "TRUE" if skia else "FALSE", "PULP_TEXT_SHAPING": "ON" if text_shaping else "OFF",
+               "PULP_USE_GPU_RUNTIME": "ON" if gpu_runtime else "OFF",
                "CMAKE_SYSTEM_NAME": system, "CMAKE_SYSTEM_PROCESSOR": processor}
     return {"options": options, "options_sha256": configure_options_sha256(options),
             "identity": {"gpu": gpu, "skia": skia, "text_shaping": text_shaping, "build_type": "Release",
@@ -2383,6 +2384,9 @@ class SkiaLinkInputTests(unittest.TestCase):
                         encoding="utf-8")
                     good = gpu_configure(system=system, processor=processor)
                     self.assertEqual(candidate_configure_violations(platform, {"configure": good}, build), [])
+                    if platform == "darwin-arm64":
+                        off = gpu_configure(system=system, processor=processor, gpu_runtime=False)
+                        self.assertTrue(candidate_configure_violations(platform, {"configure": off}, build))
                     bad = gpu_configure(system=system, processor="armv7")
                     self.assertTrue(candidate_configure_violations(platform, {"configure": bad}, build))
                     bad = gpu_configure(system=system, processor=processor, skia=False)
@@ -2412,6 +2416,8 @@ class SkiaLinkInputTests(unittest.TestCase):
             self.assertEqual(darwin_arm64_platform_violations({"configure": good}, build), [])
             bad = gpu_configure(system="Darwin", processor="x86_64")
             self.assertTrue(darwin_arm64_platform_violations({"configure": bad}, build))
+            off = gpu_configure(gpu_runtime=False)
+            self.assertTrue(darwin_arm64_platform_violations({"configure": off}, build))
             (build / "CMakeCache.txt").write_text(
                 "CMAKE_OSX_ARCHITECTURES:STRING=x86_64\n", encoding="utf-8")
             self.assertTrue(darwin_arm64_platform_violations({"configure": good}, build))
@@ -3798,7 +3804,8 @@ class ExportMetadataTests(unittest.TestCase):
             head = "a" * 40
             record = (REPO_ROOT / "tools/deps/render-toolchain-candidate.json").read_bytes()
             args = Namespace(platform="darwin-arm64", renderer_asset="skia-build-mac-universal-gpu-release.zip",
-                             image_name="macos-26", output=str(output), candidate_m161=True)
+                             image_name="macos-26", output=str(output), candidate_m161=True,
+                             gpu_runtime_commit="9b6edb5fb2fef91e6a999d674b03a6bbf9404835")
             cwd = Path.cwd()
             try:
                 os.chdir(REPO_ROOT)
@@ -3818,6 +3825,59 @@ class ExportMetadataTests(unittest.TestCase):
             self.assertEqual(document["candidate_toolchain"]["renderer_asset_sha256"],
                              CANDIDATE_ASSET_SHA256["mac-arm64"])
 
+    def test_candidate_export_meta_accepts_only_the_staged_gpu_runtime_pins(self):
+        from fetch_skia_for_release import CANDIDATE_RECORD
+        from prepare_vellum_gpu_runtime import PINNED_FILES, stage_pins
+
+        commit, version = "c" * 40, "9.8.7"
+        cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as td:
+            tree, output = Path(td) / "tree", Path(td) / "export.json"
+            for name in (*PINNED_FILES, CANDIDATE_RECORD):
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO_ROOT / name, tree / name)
+            (tree / "other.txt").write_text("committed\n", encoding="utf-8")
+            git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                   "-c", "core.autocrlf=false", "-c", "commit.gpgSign=false", "-c", "gc.auto=0"]
+            for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "fixture"]):
+                subprocess.run([*git, *command], check=True)
+            head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, encoding="ascii").strip()
+
+            def export(named=commit, staged_version=version):
+                args = Namespace(platform="darwin-arm64",
+                                 renderer_asset="skia-build-mac-universal-gpu-release.zip",
+                                 image_name="macos-15", output=str(output), candidate_m161=True,
+                                 gpu_runtime_commit=named)
+                env = {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0",
+                       "GPU_RUNTIME_VERSION": staged_version}
+                with unittest.mock.patch.dict(os.environ, env):
+                    return vellum_closure.cmd_export_meta(args)
+
+            def refused(**kwargs):
+                with self.assertRaisesRegex(SystemExit, "tracked tree at GITHUB_SHA"):
+                    export(**kwargs)
+
+            try:
+                os.chdir(tree)
+                self.assertEqual(export(), 0)
+                stage_pins(tree, commit, version)
+                self.assertEqual(export(), 0)
+                self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["gpu_runtime_commit"], commit)
+                refused(named="d" * 40)
+                refused(staged_version="9.8.6")
+                refused(staged_version="")
+
+                (tree / "other.txt").write_text("edited\n", encoding="utf-8")
+                refused()
+                (tree / "other.txt").write_text("committed\n", encoding="utf-8")
+                self.assertEqual(export(), 0)
+
+                lock = tree / "pulp.lock"
+                lock.write_bytes(lock.read_bytes() + b"\n")
+                refused()
+            finally:
+                os.chdir(cwd)
+
     def test_candidate_export_meta_accepts_both_simulator_selectors(self):
         with tempfile.TemporaryDirectory() as td:
             head = "a" * 40
@@ -3828,7 +3888,8 @@ class ExportMetadataTests(unittest.TestCase):
                 for selector in ("ios-simulator-arm64", "ios-simulator-arm64-x86_64"):
                     output = Path(td) / "export.json"
                     args = Namespace(platform=selector, renderer_asset="skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
-                                     image_name="macos-26", output=str(output), candidate_m161=True)
+                                     image_name="macos-26", output=str(output), candidate_m161=True,
+                             gpu_runtime_commit="9b6edb5fb2fef91e6a999d674b03a6bbf9404835")
                     with self.subTest(selector=selector), unittest.mock.patch.dict(os.environ, {"GITHUB_SHA": head, "ImageVersion": "20261220.1.0"}), \
                          unittest.mock.patch.object(vellum_closure.subprocess, "check_output", side_effect=[head, record]), \
                          unittest.mock.patch.object(vellum_closure.subprocess, "run", return_value=Namespace(returncode=0)):

@@ -36,7 +36,7 @@ SCRIPT = REPO_ROOT / "tools" / "scripts" / "local_diff_cover.sh"
 CONFIG = REPO_ROOT / "tools" / "scripts" / "coverage_config.json"
 CI_SCRIPT = REPO_ROOT / "scripts" / "run_coverage.sh"
 CTEST_POLICY = REPO_ROOT / "scripts" / "coverage_ctest_policy.sh"
-GOVERNED_BUILD = REPO_ROOT / "tools" / "ci" / "governed-build.sh"
+GOVERNED_BUILD = REPO_ROOT / "tools/ci/governed-build.sh"
 # Real inputs this suite reads, named once so script_test_inputs.py infers
 # exactly these and not the fixture paths below.
 GATE_HOST_POLICY = REPO_ROOT / "tools/scripts/gate_host_policy.sh"
@@ -51,6 +51,9 @@ _NON_GATE_PROFILE = pathlib.Path(_NON_GATE_PROFILE_DIR.name) / "tartci"
 _NON_GATE_PROFILE.write_text("#!/bin/sh\necho TARTCI_SERVES_GATE=0\n", encoding="utf-8")
 _NON_GATE_PROFILE.chmod(0o755)
 os.environ["PULP_TARTCI_BIN"] = str(_NON_GATE_PROFILE)
+for _key in list(os.environ):
+    if _key.startswith(("LEASED_BUILD_", "PULP_GATE_CALLER_LEASE", "PULP_TARTCI_LEASE_")):
+        os.environ.pop(_key)
 
 
 class ConfigTests(unittest.TestCase):
@@ -60,7 +63,7 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(CONFIG.exists(), f"missing: {CONFIG}")
 
     def test_config_parses(self) -> None:
-        with CONFIG.open() as f:
+        with CONFIG.open(encoding="utf-8") as f:
             cfg = json.load(f)
         # Required keys consumed by .github/workflows/coverage.yml AND
         # tools/scripts/local_diff_cover.sh — keep them in lockstep.
@@ -83,7 +86,7 @@ class SkipFlagTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=30, encoding="utf-8"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped via PULP_SKIP_DIFF_COVER=1", result.stderr)
@@ -97,7 +100,7 @@ class SkipFlagTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=30, encoding="utf-8"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped via PULP_SKIP_DIFF_COVER=1", result.stderr)
@@ -112,7 +115,7 @@ class DependencyPreflightTests(unittest.TestCase):
         # from PATH on macOS (clang lives in /usr/bin alongside dirname
         # and other essentials this script needs), so we assert the
         # exit-2 contract is present in the source.
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("missing required deps", text)
         self.assertIn("exit 2", text)
         # Must check for the canonical Clang toolchain.
@@ -147,7 +150,7 @@ class BuildIdentityTests(unittest.TestCase):
     """A stale coverage build must never be mistaken for current evidence."""
 
     def test_identity_guard_reclaims_unproven_or_changed_build_cov(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('BUILD_ID_FILE="${BUILD_DIR}/.pulp-diff-cover-build-id"', text)
         self.assertIn("coverage_build_identity()", text)
         self.assertIn("COVERAGE_BUILD_IDENTITY_START", text)
@@ -176,7 +179,7 @@ class WorkflowSourceOfTruthTests(unittest.TestCase):
     WORKFLOW = REPO_ROOT / ".github" / "workflows" / "coverage.yml"
 
     def test_workflow_reads_threshold_from_json(self) -> None:
-        text = self.WORKFLOW.read_text()
+        text = self.WORKFLOW.read_text(encoding="utf-8")
         # The workflow must extract the threshold via jq from the
         # config file BEFORE invoking diff-cover. If a future edit
         # hardcodes --fail-under=NN again, this test fails loudly.
@@ -301,10 +304,10 @@ class ConfigKeysAreConsumed(unittest.TestCase):
         return False
 
     def test_every_config_key_has_a_consumer(self) -> None:
-        with CONFIG.open() as f:
+        with CONFIG.open(encoding="utf-8") as f:
             cfg = json.load(f)
-        script_text = SCRIPT.read_text()
-        workflow_text = self.WORKFLOW.read_text()
+        script_text = SCRIPT.read_text(encoding="utf-8")
+        workflow_text = self.WORKFLOW.read_text(encoding="utf-8")
         unread = []
         for key in cfg.keys():
             # Documentation-only keys (matching the `_comment` pattern)
@@ -387,7 +390,7 @@ class ConfigKeysAreConsumed(unittest.TestCase):
         triggered #1052. Even if a future change adds them back AND
         wires them up partially, this test forces the contributor to
         revisit the audit and decide intentionally."""
-        with CONFIG.open() as f:
+        with CONFIG.open(encoding="utf-8") as f:
             cfg = json.load(f)
         for ghost in ("filters", "exclude_filters"):
             self.assertNotIn(
@@ -423,7 +426,7 @@ class ObjectDiscoveryParityTests(unittest.TestCase):
     ]
 
     def test_local_script_includes_all_object_roots(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         for needle, desc in self.REQUIRED_FIND_ROOTS:
             self.assertIn(
                 needle, text,
@@ -437,7 +440,7 @@ class ObjectDiscoveryParityTests(unittest.TestCase):
         # the wrong place to keep it — fix CI first, then update both.
         if not CI_SCRIPT.exists():
             self.skipTest(f"CI script not present: {CI_SCRIPT}")
-        text = CI_SCRIPT.read_text()
+        text = CI_SCRIPT.read_text(encoding="utf-8")
         for needle, desc in self.REQUIRED_FIND_ROOTS:
             self.assertIn(
                 needle, text,
@@ -456,7 +459,7 @@ class ObjectDiscoveryParityTests(unittest.TestCase):
         """
 
         for path in (SCRIPT, CI_SCRIPT):
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             archive_idx = text.index("libpulp-*.a")
             tests_idx = text.index('"${BUILD_DIR}/test"')
             self.assertLess(
@@ -470,7 +473,7 @@ class TargetedCtestTests(unittest.TestCase):
     """Targeted local diff-cover runs must also limit the ctest pass."""
 
     def test_script_supports_ctest_regex_selector(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             "PULP_DIFF_COVER_CTEST_REGEX",
             text,
@@ -490,7 +493,7 @@ class TargetedCtestTests(unittest.TestCase):
         )
 
     def test_profraw_cleanup_does_not_expand_a_large_glob(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             'find "${PROFRAW_DIR}" -name \'*.profraw\' -type f -delete',
             text,
@@ -519,7 +522,7 @@ class TargetedCtestTests(unittest.TestCase):
         `%p-%m` keeps each process isolated, so the original corruption cannot
         recur, and removes the cross-binary collision entirely.
         """
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             'LLVM_PROFILE_FILE="${PROFRAW_DIR}/pulp-%p-%m.profraw"',
             text,
@@ -539,14 +542,14 @@ class TargetedCtestTests(unittest.TestCase):
         )
 
     def test_merge_tolerates_isolated_bad_shards_but_has_a_mass_guard(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("--failure-mode=all", text)
         self.assertIn('INVALID_PROFILE_SHARDS}" -gt 25', text)
         self.assertIn("INVALID_PROFILE_SHARDS * 100", text)
         self.assertIn("PROFILE_SHARDS * 5", text)
 
     def test_profile_merge_uses_one_input_file_not_overwriting_xargs_batches(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('PROFILE_LIST="${BUILD_DIR}/coverage/profraw-files.txt"', text)
         self.assertIn('--input-files="${profile_list}" -o "${profdata}"', text)
         self.assertNotIn(
@@ -564,7 +567,7 @@ class TargetedCtestTests(unittest.TestCase):
             xcrun = subprocess.run(
                 ["xcrun", "-f", "llvm-profdata"],
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8"
             )
             if xcrun.returncode == 0:
                 profdata = xcrun.stdout.strip()
@@ -580,7 +583,7 @@ class TargetedCtestTests(unittest.TestCase):
                 [compiler, "-fprofile-instr-generate", str(source), "-o", str(binary)],
                 check=True,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8"
             )
 
             profiles = root / "raw profiles"
@@ -615,7 +618,7 @@ class TargetedCtestTests(unittest.TestCase):
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=30, encoding="utf-8"
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(
@@ -631,7 +634,7 @@ class TargetedCtestTests(unittest.TestCase):
                 [profdata, "show", "--all-functions", "--counts", str(merged)],
                 check=True,
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8"
             )
             self.assertRegex(shown.stdout, r"(?s)main:.*?Function count: 2")
 
@@ -655,7 +658,7 @@ class RequiredGateCtestSelectionTests(unittest.TestCase):
             "set_tests_properties([=[slow-platform-smoke]=] PROPERTIES "
             'LABELS "slow")\n'
             f'add_test([=[OSC-WT worst alias swept to the top of every band]=] "{python}" "-c" '
-            '"raise SystemExit(1)")\n'
+            '"raise SystemExit(1)")\n', encoding="utf-8"
         )
 
     def tearDown(self) -> None:
@@ -679,7 +682,7 @@ class RequiredGateCtestSelectionTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=30, encoding="utf-8"
         )
 
     def test_default_selection_runs_ordinary_and_excludes_slow(self) -> None:
@@ -698,8 +701,8 @@ class RequiredGateCtestSelectionTests(unittest.TestCase):
         )
 
     def test_local_and_full_coverage_source_the_same_policy(self) -> None:
-        local = SCRIPT.read_text()
-        full = CI_SCRIPT.read_text()
+        local = SCRIPT.read_text(encoding="utf-8")
+        full = CI_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("scripts/coverage_ctest_policy.sh", local)
         self.assertIn("coverage_ctest_policy.sh", full)
 
@@ -726,7 +729,7 @@ class RequiredGateCtestSelectionTests(unittest.TestCase):
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=30, encoding="utf-8"
             )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -749,7 +752,7 @@ class CoverageConfigureTests(unittest.TestCase):
     """Coverage configure should stay headless-safe on non-Skia worktrees."""
 
     def test_local_diff_cover_disables_gpu_examples(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             "-DPULP_ENABLE_GPU=OFF",
             text,
@@ -770,7 +773,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
     def setUp(self) -> None:
         self._td = tempfile.TemporaryDirectory()
         self.root = _worktree_with_config(pathlib.Path(self._td.name), "wt", 999_999)
-        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 1\n")
+        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 1\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "base"], cwd=self.root, check=True)
         subprocess.run(["git", "branch", "-f", "base", "HEAD"], cwd=self.root, check=True)
@@ -788,13 +791,13 @@ class NativeDiffPreflightTests(unittest.TestCase):
         )
 
     def test_python_policy_and_toml_changes_skip_before_disk_or_build(self) -> None:
-        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n")
+        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n", encoding="utf-8")
         shipyard = self.root / ".shipyard"
         shipyard.mkdir()
-        (shipyard / "config.toml").write_text("enabled = true\n")
+        (shipyard / "config.toml").write_text("enabled = true\n", encoding="utf-8")
         hooks = self.root / ".githooks"
         hooks.mkdir()
-        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         subprocess.run(["git", "add", "-N", ".githooks/pre-push"], cwd=self.root, check=True)
         spy_dir = self.root / "spy-bin"
         spy_dir.mkdir()
@@ -819,7 +822,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
         self.assertFalse(
             marker.exists(),
             f"preflight invoked an expensive/post-proof command: "
-            f"{marker.read_text() if marker.exists() else ''}",
+            f"{marker.read_text(encoding='utf-8') if marker.exists() else ''}",
         )
 
     def test_cpp_header_and_template_additions_retain_coverage(self) -> None:
@@ -827,7 +830,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
             with self.subTest(relative=relative):
                 path = self.root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("inline int covered() { return 1; }\n")
+                path.write_text("inline int covered() { return 1; }\n", encoding="utf-8")
                 subprocess.run(["git", "add", "-N", relative], cwd=self.root, check=True)
                 result = self._preflight()
                 self.assertEqual(result.returncode, 10, result.stdout + result.stderr)
@@ -855,7 +858,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
         for relative in ("tools/scripts/policy.custom", "tools/scripts/README"):
             with self.subTest(relative=relative):
                 path = self.root / relative
-                path.write_text("opaque input\n")
+                path.write_text("opaque input\n", encoding="utf-8")
                 subprocess.run(["git", "add", "-N", relative], cwd=self.root, check=True)
                 result = self._preflight()
                 self.assertEqual(result.returncode, 10, result.stdout + result.stderr)
@@ -962,15 +965,15 @@ class NativeDiffPreflightTests(unittest.TestCase):
     def test_unstaged_restore_cannot_hide_committed_native_change(self) -> None:
         native = self.root / "core" / "existing.cpp"
         native.parent.mkdir(parents=True, exist_ok=True)
-        native.write_text("int value() { return 1; }\n")
+        native.write_text("int value() { return 1; }\n", encoding="utf-8")
         subprocess.run(["git", "add", "core/existing.cpp"], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "add native base"], cwd=self.root, check=True)
         subprocess.run(["git", "branch", "-f", "base", "HEAD"], cwd=self.root, check=True)
 
-        native.write_text("int value() { return 2; }\n")
+        native.write_text("int value() { return 2; }\n", encoding="utf-8")
         subprocess.run(["git", "add", "core/existing.cpp"], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "change native source"], cwd=self.root, check=True)
-        native.write_text("int value() { return 1; }\n")
+        native.write_text("int value() { return 1; }\n", encoding="utf-8")
 
         result = self._preflight()
         self.assertEqual(result.returncode, 10, result.stdout + result.stderr)
@@ -979,12 +982,12 @@ class NativeDiffPreflightTests(unittest.TestCase):
     def test_remote_compare_ref_is_refreshed_before_skip(self) -> None:
         native = self.root / "core" / "existing.cpp"
         native.parent.mkdir(parents=True, exist_ok=True)
-        native.write_text("int value() { return 1; }\n")
+        native.write_text("int value() { return 1; }\n", encoding="utf-8")
         subprocess.run(["git", "add", "core/existing.cpp"], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "native A"], cwd=self.root, check=True)
         commit_a = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=self.root, check=True,
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8"
         ).stdout.strip()
 
         remote = self.root.parent / "origin.git"
@@ -992,12 +995,12 @@ class NativeDiffPreflightTests(unittest.TestCase):
         subprocess.run(["git", "remote", "add", "upstream", str(remote)], cwd=self.root, check=True)
         subprocess.run(["git", "push", "-q", "upstream", "HEAD:main"], cwd=self.root, check=True)
 
-        native.write_text("int value() { return 2; }\n")
+        native.write_text("int value() { return 2; }\n", encoding="utf-8")
         subprocess.run(["git", "commit", "-qam", "native B"], cwd=self.root, check=True)
         subprocess.run(["git", "push", "-q", "upstream", "HEAD:main"], cwd=self.root, check=True)
         subprocess.run(["git", "switch", "-q", "-c", "feature"], cwd=self.root, check=True)
-        native.write_text("int value() { return 1; }\n")
-        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n")
+        native.write_text("int value() { return 1; }\n", encoding="utf-8")
+        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n", encoding="utf-8")
         subprocess.run(["git", "commit", "-qam", "revert native plus policy"], cwd=self.root, check=True)
         for compare_ref in ("upstream/main", "refs/remotes/upstream/main"):
             with self.subTest(compare_ref=compare_ref):
@@ -1027,7 +1030,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
             cwd=self.root,
             check=True,
         )
-        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n")
+        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n", encoding="utf-8")
 
         result = _run_script(
             self.root,
@@ -1048,7 +1051,7 @@ class NativeDiffPreflightTests(unittest.TestCase):
             ["git", "update-ref", "refs/remotes/origin/main", "HEAD"],
             cwd=self.root, check=True,
         )
-        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n")
+        (self.root / "tools" / "scripts" / "policy.py").write_text("VALUE = 2\n", encoding="utf-8")
         result = _run_script(
             self.root,
             {
@@ -1069,16 +1072,16 @@ class NativeDiffPreflightTests(unittest.TestCase):
     def test_mutation_misclassifying_cpp_makes_the_negative_control_fail(self) -> None:
         native = self.root / "core" / "new.cpp"
         native.parent.mkdir(parents=True, exist_ok=True)
-        native.write_text("int covered() { return 1; }\n")
+        native.write_text("int covered() { return 1; }\n", encoding="utf-8")
         subprocess.run(["git", "add", "-N", "core/new.cpp"], cwd=self.root, check=True)
         script = self.root / "tools" / "scripts" / "local_diff_cover.sh"
-        original = script.read_text()
+        original = script.read_text(encoding="utf-8")
         self.assertIn('".c", ".cc", ".cpp", ".cxx"', original)
         self.assertIn('".css", ".html", ".js"', original)
         script.write_text(
             original
             .replace('".c", ".cc", ".cpp", ".cxx"', '".c", ".cc", ".cxx"')
-            .replace('".css", ".html", ".js"', '".cpp", ".css", ".html", ".js"')
+            .replace('".css", ".html", ".js"', '".cpp", ".css", ".html", ".js"'), encoding="utf-8"
         )
         mutated = self._preflight()
         self.assertEqual(
@@ -1111,7 +1114,7 @@ class ImporterCoverageAutoInclusionTests(unittest.TestCase):
     )
 
     def test_importer_test_targets_are_named(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         for target in self.REQUIRED_TARGETS:
             self.assertIn(
                 target,
@@ -1123,7 +1126,7 @@ class ImporterCoverageAutoInclusionTests(unittest.TestCase):
             )
 
     def test_importer_paths_trigger_auto_inclusion(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             "IMPORTER_COVERAGE_PATHS_REGEX",
             text,
@@ -1139,7 +1142,7 @@ class ImporterCoverageAutoInclusionTests(unittest.TestCase):
             )
 
     def test_importer_ctest_pass_is_case_correct(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             "IMPORTER_COVERAGE_CTEST_REGEX",
             text,
@@ -1156,7 +1159,7 @@ class ImporterCoverageAutoInclusionTests(unittest.TestCase):
         # changes", so a working-tree-only edit to an importer file (the
         # common pre-push case) must still trip auto-inclusion. Assert the
         # script unions a working-tree diff, not only the committed range.
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             'git diff --name-only --cached "${COMPARE_BRANCH}"',
             text,
@@ -1193,7 +1196,7 @@ class DiffCoverExcludeContractTests(unittest.TestCase):
     WORKFLOW = REPO_ROOT / ".github" / "workflows" / "coverage.yml"
 
     def test_local_script_uses_single_exclude_flag_form(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         # Old broken shape — must NOT appear:
         self.assertNotIn(
             '("--exclude=${excl}")', text,
@@ -1210,7 +1213,7 @@ class DiffCoverExcludeContractTests(unittest.TestCase):
         )
 
     def test_workflow_uses_single_exclude_flag_form(self) -> None:
-        text = self.WORKFLOW.read_text()
+        text = self.WORKFLOW.read_text(encoding="utf-8")
         # Old broken shape:
         self.assertNotIn(
             '"--exclude=$e"', text,
@@ -1231,7 +1234,7 @@ class DiffCoverExcludeContractTests(unittest.TestCase):
         paths like `tools/cli/cmd_loop.cpp` don't match diff-cover's
         fnmatch-against-basename-or-abspath check and silently exclude
         nothing."""
-        with CONFIG.open() as f:
+        with CONFIG.open(encoding="utf-8") as f:
             config = json.load(f)
         excludes = config.get("diff_cover_excludes", [])
         self.assertIsInstance(excludes, list)
@@ -1259,12 +1262,12 @@ def _fake_worktree(tmp: pathlib.Path, name: str) -> pathlib.Path:
     (root / "tools" / "ci").mkdir(parents=True)
     (root / "scripts").mkdir(parents=True)
     dest = root / "tools" / "scripts" / "local_diff_cover.sh"
-    dest.write_text(SCRIPT.read_text())
+    dest.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
     (root / "tools" / "scripts" / "diff_cover_targets.py").write_text(
-        (SCRIPT.parent / "diff_cover_targets.py").read_text()
+        (SCRIPT.parent / "diff_cover_targets.py").read_text(encoding="utf-8"), encoding="utf-8"
     )
     (root / "scripts" / "coverage_ctest_policy.sh").write_text(
-        CTEST_POLICY.read_text()
+        CTEST_POLICY.read_text(encoding="utf-8"), encoding="utf-8"
     )
     governor = root / "tools" / "ci" / "governed-build.sh"
     governor.write_text(GOVERNED_BUILD.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1287,7 +1290,7 @@ def _lib_eval(root: pathlib.Path, snippet: str, timeout: float = 30,
     script = root / "tools" / "scripts" / "local_diff_cover.sh"
     return subprocess.run(
         ["bash", "-c", f'source "{script}"\n{snippet}'],
-        env=env, capture_output=True, text=True, timeout=timeout, cwd=root,
+        env=env, capture_output=True, text=True, timeout=timeout, cwd=root, encoding="utf-8"
     )
 
 
@@ -1301,7 +1304,7 @@ class StarvedHostSkipTests(unittest.TestCase):
             governor.write_text(
                 "#!/usr/bin/env bash\n"
                 '[ "$1" = "--probe-jobs" ] && { echo "' + probe + '"; exit 0; }\n'
-                "exit 99\n"
+                "exit 99\n", encoding="utf-8"
             )
             governor.chmod(0o755)
             return _lib_eval(root, "if starved_host_skip; then echo rc=0; else echo rc=1; fi",
@@ -1332,13 +1335,13 @@ class StarvedHostSkipTests(unittest.TestCase):
         self.assertIn("rc=1", r.stdout, r.stderr)
 
     def test_skip_exits_four_before_any_build(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("if starved_host_skip; then\n    exit 4", text)
         self.assertLess(text.index("if starved_host_skip; then"),
                         text.index("require_free_disk \"${BUILD_DIR}\""))
 
     def test_hook_opts_in_and_reports_a_skip_not_a_pass(self) -> None:
-        hook = (REPO_ROOT / ".githooks" / "pre-push").read_text()
+        hook = (REPO_ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
         self.assertIn("PULP_DIFF_COVER_SKIP_WHEN_STARVED=1", hook)
         self.assertIn('if [ "$_diff_cover_rc" -eq 4 ]; then', hook)
         self.assertIn("DIFF COVERAGE SKIPPED (host starved)", hook)
@@ -1463,9 +1466,14 @@ class GateHostSkipTests(unittest.TestCase):
             for lib in HOOK_LIB.iterdir():
                 shutil.copy2(lib, hooks / "lib" / lib.name)
             shutil.copy2(GATE_HOST_POLICY, scripts / GATE_HOST_POLICY.name)
+            ci = root / "tools" / "ci"
+            ci.mkdir()
+            shutil.copy2(GOVERNED_BUILD, ci / GOVERNED_BUILD.name)
             marker = pathlib.Path(td) / "diff-cover-ran"
             sentinel = scripts / SCRIPT.name
-            sentinel.write_text(f"#!/bin/sh\necho ran >> '{marker}'\nexit 0\n", encoding="utf-8")
+            sentinel.write_text('#!/bin/sh\n[ "${PULP_DIFF_COVER_PREFLIGHT_ONLY:-0}" != 1 ] || exit 10\n'
+                                f"echo ran >> '{marker}'\n"
+                                'echo CLAMP=$PULP_BUILD_JOBS/$CTEST_PARALLEL_LEVEL/$PULP_TARTCI_LEASE_HELD >&2\n', encoding="utf-8")
             sentinel.chmod(0o755)
             (scripts / "versioning.json").write_text("{}\n", encoding="utf-8")
             for stub in ("version_bump_check.py", "skill_sync_check.py"):
@@ -1636,7 +1644,7 @@ class CoverageBuildGovernorTests(unittest.TestCase):
                 self.assertIn("[governed-build]", result.stderr)
 
     def test_each_production_build_site_uses_the_shared_helper(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         for command in (
             'run_coverage_build "${BUILD_DIR}" --target "${BUILD_TARGETS[@]}"',
             'run_coverage_build "${BUILD_DIR}"',
@@ -1699,7 +1707,7 @@ class ReportPathTests(unittest.TestCase):
     def test_script_prints_the_report_path_on_both_outcomes(self) -> None:
         # Whoever runs this needs to find the report it actually wrote — on a
         # pass and on a failure.
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertEqual(
             text.count('HTML report: ${HTML_REPORT}'), 2,
             "the script must print the report path it wrote on both the "
@@ -1723,7 +1731,7 @@ class BuildCovLockTests(unittest.TestCase):
         # accumulates, and that is how it shows up here). Under `set -e` that
         # exits the script, so the trap must already be armed or the run
         # strands a pid-less lock no later run can prove is dead.
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertLess(
             text.index("trap release_build_cov_lock EXIT"),
             text.index('echo "$$" > "${BUILD_COV_LOCK}/pid"'),
@@ -1758,7 +1766,7 @@ class BuildCovLockTests(unittest.TestCase):
             ["bash", "-c",
              f'source "{script}"\nacquire_build_cov_lock\nsleep 3\n'
              f'touch "{marker}"'],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"
         )
         try:
             deadline = time.time() + 10
@@ -1770,7 +1778,7 @@ class BuildCovLockTests(unittest.TestCase):
                 ["bash", "-c",
                  f'source "{script}"\nacquire_build_cov_lock\n'
                  f'test -f "{marker}" && echo SERIALIZED || echo RACED'],
-                env=env, capture_output=True, text=True, timeout=30,
+                env=env, capture_output=True, text=True, timeout=30, encoding="utf-8"
             )
         finally:
             holder.communicate(timeout=15)
@@ -1788,7 +1796,7 @@ class BuildCovLockTests(unittest.TestCase):
         dead = subprocess.Popen(["true"])
         dead.wait()
         self.lock.mkdir(parents=True)
-        (self.lock / "pid").write_text(str(dead.pid))
+        (self.lock / "pid").write_text(str(dead.pid), encoding="utf-8")
 
         r = _lib_eval(self.root, 'acquire_build_cov_lock; echo ACQUIRED', timeout=30)
         self.assertIn("ACQUIRED", r.stdout, r.stderr)
@@ -1798,12 +1806,12 @@ class BuildCovLockTests(unittest.TestCase):
         # Reclaim must prove the owner is dead. This test process is alive, so
         # a run seeing our pid must wait, not steal the lock.
         self.lock.mkdir(parents=True)
-        (self.lock / "pid").write_text(str(os.getpid()))
+        (self.lock / "pid").write_text(str(os.getpid()), encoding="utf-8")
 
         with self.assertRaises(subprocess.TimeoutExpired):
             _lib_eval(self.root, 'acquire_build_cov_lock; echo STOLE', timeout=6)
         self.assertEqual(
-            (self.lock / "pid").read_text(), str(os.getpid()),
+            (self.lock / "pid").read_text(encoding="utf-8"), str(os.getpid()),
             "a live owner's lock was reclaimed",
         )
 
@@ -1816,7 +1824,7 @@ def _worktree_with_config(tmp: pathlib.Path, name: str,
         "diff_coverage_fail_under": 75,
         "compare_branch": "base",
         "min_free_disk_gib": min_free_gib,
-    }))
+    }), encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
     subprocess.run(["git", "config", "user.email", "fixture@example.com"], cwd=root, check=True)
     subprocess.run(["git", "config", "user.name", "Fixture"], cwd=root, check=True)
@@ -1854,7 +1862,7 @@ def _run_script(root: pathlib.Path, env_extra: dict | None = None,
         env.update(env_extra)
     return subprocess.run(
         ["bash", str(root / "tools" / "scripts" / "local_diff_cover.sh")],
-        cwd=str(root), env=env, capture_output=True, text=True, timeout=timeout,
+        cwd=str(root), env=env, capture_output=True, text=True, timeout=timeout, encoding="utf-8"
     )
 
 
@@ -1877,7 +1885,7 @@ class DiskPreconditionTests(unittest.TestCase):
 
     # ── configuration ──────────────────────────────────────────────────────
     def test_config_declares_a_positive_min_free_disk_gib(self) -> None:
-        with CONFIG.open() as f:
+        with CONFIG.open(encoding="utf-8") as f:
             cfg = json.load(f)
         self.assertIn(
             "min_free_disk_gib", cfg,
@@ -1888,7 +1896,7 @@ class DiskPreconditionTests(unittest.TestCase):
         self.assertGreater(cfg["min_free_disk_gib"], 0)
 
     def test_script_reads_the_floor_from_the_config(self) -> None:
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
             "read_config_value min_free_disk_gib", text,
             "the floor must come from coverage_config.json, not a literal in "
@@ -1898,7 +1906,7 @@ class DiskPreconditionTests(unittest.TestCase):
     def test_guard_runs_before_deps_lock_and_configure(self) -> None:
         # Ordering is the entire value of the check: after the lock or the
         # configure it saves nothing.
-        text = SCRIPT.read_text()
+        text = SCRIPT.read_text(encoding="utf-8")
         guard = text.index('require_free_disk "${BUILD_DIR}"')
         for later, desc in (
             ("for tool in clang llvm-profdata llvm-cov", "dependency preflight"),
@@ -2036,7 +2044,7 @@ class DiskPreconditionTests(unittest.TestCase):
             root = _fake_worktree(tmp, "wt")
             shim = tmp / "bin"
             shim.mkdir()
-            (shim / "df").write_text("#!/bin/sh\nexit 1\n")
+            (shim / "df").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             (shim / "df").chmod(0o755)
             r = _lib_eval(
                 root, f'require_free_disk "{root}" 999999; echo "rc=$?"',
@@ -2060,6 +2068,135 @@ class DiskPreconditionTests(unittest.TestCase):
             missing.stdout.split("\t")[1], present.stdout.split("\t")[1],
             "a not-yet-created build dir must resolve to its ancestor's volume",
         )
+
+
+class CallerLeaseTests(unittest.TestCase):
+    def test_admission_placement_and_lost_lease(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "bin").mkdir()
+            for name, body in {
+                "tartci": 'if [ "$1" = host-profile ]; then echo "TARTCI_ROLE=$ROLE"; '
+                          'echo TARTCI_SERVES_GATE=1; echo TARTCI_AGENT_BUILD_CAP_CORES=${CAP:-2}; '
+                          'elif [ "$RESPONSE" = timeout ]; then exec sleep 11; else echo "$RESPONSE"; fi',
+                "ps": 'echo "42 stamp"',
+                "ctest": 'printf "%s\\n" "$@"',
+                "bin/leased-build": 'exit 0',
+            }.items():
+                script = root / name
+                script.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+                script.chmod(0o755)
+            row = dict(id="caller", pid=42, process_start_time="stamp",
+                       lease_size_cores=2, build_class="background")
+            env = dict(os.environ, PATH=f"{root}:/usr/bin:/bin", HOME=td,
+                       PULP_TARTCI_BIN=str(root / "tartci"), LEASED_BUILD_ID="caller",
+                       ROLE="dev-overflow", PULP_DIFF_COVER_LIB_ONLY="1")
+            def run(command, **extra):
+                return subprocess.run(["bash", "-c", 'set -e; source "$1"; ' + command,
+                                       "_", str(SCRIPT)], env=dict(env, **extra),
+                                      capture_output=True, text=True, timeout=30, encoding="utf-8")
+            env["RESPONSE"] = json.dumps(dict(leases=[row]))
+            good = run("run_coverage_ctest unused")
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("--parallel\n2\n", good.stdout)
+            hook, ran = GateHostSkipTests()._run_hook("dev-overflow", env)
+            self.assertTrue(ran, hook.stderr)
+            self.assertIn("CLAMP=2/2/1", hook.stderr)
+            for change in (dict(build_class="interactive"), dict(process_start_time="")):
+                bad = run("run_coverage_ctest unused", RESPONSE=json.dumps(dict(leases=[dict(row, **change)])))
+                self.assertEqual(bad.returncode, 75, bad.stderr)
+                self.assertNotIn("--parallel", bad.stdout)
+            oversized = json.dumps(dict(leases=[dict(row, lease_size_cores=8)]))
+            clamped = run('pulp_gate_host_use_lease; printf "JOBS=%s/%s/%s/%s/%s\\n" '
+                          '"$PULP_BUILD_JOBS" "$CMAKE_BUILD_PARALLEL_LEVEL" "$CTEST_PARALLEL_LEVEL" '
+                          '"$CARGO_BUILD_JOBS" "$PULP_DIFF_COVER_TEST_JOBS"; run_coverage_ctest unused',
+                          RESPONSE=oversized, CAP="6")
+            self.assertEqual(clamped.returncode, 0, clamped.stderr)
+            self.assertIn("JOBS=6/6/6/6/6", clamped.stdout)
+            self.assertIn("--parallel\n6\n", clamped.stdout)
+            for role in ("light", "dev-overflow"):
+                for command, ordinary_status in (("run_coverage_ctest unused", 0), ("starved_host_skip", 1)):
+                    with self.subTest(role=role, command=command):
+                        invalid = json.dumps(dict(leases=[dict(row, process_start_time="")]))
+                        result = run(command, ROLE=role, RESPONSE=invalid,
+                                     PULP_DIFF_COVER_SKIP_WHEN_STARVED="0")
+                        self.assertEqual(result.returncode, ordinary_status if role == "light" else 75,
+                                         result.stderr)
+                        marked = run(command, ROLE=role, RESPONSE=invalid, PULP_GATE_CALLER_LEASE="1")
+                        self.assertEqual(marked.returncode, 75, marked.stderr)
+            for command in ("run_coverage_ctest unused", "starved_host_skip",
+                            "pulp_gate_host_builds_reserved", 'bash "$2" sh -c "echo UNLEASED"'):
+                command = command.replace('"$2"', repr(str(GOVERNED_BUILD)))
+                lost = run("pulp_gate_host_use_lease; export RESPONSE='{}'; " + command)
+                self.assertEqual(lost.returncode, 75, lost.stderr)
+                self.assertNotIn("UNLEASED", lost.stdout)
+            timed = run("pulp_gate_host_use_lease; export RESPONSE=timeout; run_coverage_ctest unused")
+            self.assertEqual(timed.returncode, 75, timed.stderr)
+            for role in ("light", "dedicated-builder", "dev-overflow", "unknown"):
+                placed = run("pulp_gate_host_compiles_possible", ROLE=role, LEASED_BUILD_ID="")
+                self.assertEqual(placed.returncode == 0, role != "unknown", placed.stderr)
+            (root / "bin/leased-build").unlink()
+            self.assertNotEqual(run("pulp_gate_host_compiles_possible").returncode, 0)
+            (root / "tartci").unlink()
+            self.assertNotEqual(run("pulp_gate_host_compiles_possible").returncode, 0)
+
+    def test_live_caller_lease_and_invalid_ids(self):
+        import shlex
+        tartci = shutil.which("tartci")
+        if not tartci:
+            self.skipTest("TartCI is required for live lease integration")
+        try:
+            probe = subprocess.run(["ps", "-p", str(os.getpid()), "-o", "lstart="], capture_output=True)
+        except PermissionError:
+            self.skipTest("sandbox denies process identity; run on host")
+        if probe.returncode:
+            self.skipTest("sandbox denies process identity; run on host")
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            common = ["--store-dir", str(root / "leases"), "--capacity", "4",
+                      "--capacity-mem-mb", "0", "--reserved-gate-cores", "0"]
+            acquire = subprocess.run([tartci, "leases", "acquire", *common, "--cores", "2",
+                                      "--id", "caller", "--pid", str(os.getpid()),
+                                      "--priority", "build", "--class", "background", "--kind", "agent-build", "--json"],
+                                     capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(acquire.returncode, 0, acquire.stderr)
+            shim = root / "tartci"
+            shim.write_text('#!/bin/sh\nif [ "$1" = host-profile ]; then\n'
+                            'echo TARTCI_SERVES_GATE=1; echo TARTCI_ROLE=dev-overflow; echo TARTCI_AGENT_BUILD_CAP_CORES=2; exit 0; fi\n'
+                            '[ "$2" = status ] || exit 99\n' +
+                            shlex.join([tartci, "leases", "status", *common, "--json"]) + "\n", encoding="utf-8")
+            shim.chmod(0o755)
+            env = dict(os.environ, PULP_TARTCI_BIN=str(shim), LEASED_BUILD_ID="caller",
+                       PULP_BUILD_JOBS="99", CTEST_PARALLEL_LEVEL="99")
+            for ident, allowed in (("caller", True), ("forged", False), ("", False)):
+                env["LEASED_BUILD_ID"] = ident
+                result, ran = GateHostSkipTests()._run_hook("dev-overflow", env)
+                self.assertEqual(ran, allowed, result.stderr)
+                if allowed:
+                    self.assertIn("CLAMP=2/2/1", result.stderr)
+                check = subprocess.run(["bash", "-c", 'source "$1"; pulp_gate_host_compiles_possible',
+                                        "_", str(GATE_HOST_POLICY)], env=env, capture_output=True)
+                self.assertEqual(check.returncode == 0, True, check.stderr)
+            env["LEASED_BUILD_ID"] = "caller"
+            command = 'source "$1"; run_coverage_ctest unused'
+            ctest = root / "ctest"
+            ctest.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n', encoding="utf-8")
+            ctest.chmod(0o755)
+            result = subprocess.run(["bash", "-c", command, "_", str(SCRIPT)], capture_output=True,
+                                    text=True, env=dict(env, PULP_DIFF_COVER_LIB_ONLY="1",
+                                                        PATH=f"{root}:{os.environ['PATH']}"), encoding="utf-8")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--parallel\n2\n", result.stdout)
+            nested = subprocess.run(["bash", str(GOVERNED_BUILD), "sh", "-c",
+                                     'echo "$CMAKE_BUILD_PARALLEL_LEVEL/$CTEST_PARALLEL_LEVEL"'],
+                                    cwd=root, env=env, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(nested.returncode, 0, nested.stderr)
+            self.assertIn("2/2", nested.stdout)
+            subprocess.run([tartci, "leases", "release", *common, "--id", "caller", "--json"],
+                           check=True, capture_output=True)
+            stale = subprocess.run(["bash", str(GOVERNED_BUILD), "--held-lease-jobs"],
+                                   env=env, capture_output=True)
+            self.assertNotEqual(stale.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,36 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13054"></a>
+## [1.305.4] - 2026-12-23
+
+- release/version bump ([#14016](https://github.com/Generous-Corp/pulp/pull/14016))
+- lane/cutover design runners ([#14014](https://github.com/Generous-Corp/pulp/pull/14014))
+
+<a id="v13053"></a>
+## [1.305.3] - 2026-12-23
+
+- release/version bump ([#14010](https://github.com/Generous-Corp/pulp/pull/14010))
+- fix/rack rounded physical endpoint skill sync ([#14012](https://github.com/Generous-Corp/pulp/pull/14012))
+- fix/rack filtered snare admission skill sync ([#14011](https://github.com/Generous-Corp/pulp/pull/14011))
+- lane/pulp closure staged pins ([#14009](https://github.com/Generous-Corp/pulp/pull/14009))
+- lane/pulp sdk convolver provenance ([#14007](https://github.com/Generous-Corp/pulp/pull/14007))
+- lane/pulp closure gpu runtime on ([#14003](https://github.com/Generous-Corp/pulp/pull/14003))
+
+<a id="v13052"></a>
+## [1.305.2] - 2026-12-22
+
+- release/version bump ([#14006](https://github.com/Generous-Corp/pulp/pull/14006))
+- lane/deps audit selftest speed ([#14004](https://github.com/Generous-Corp/pulp/pull/14004))
+- fix/vellum shared convolver provider ([#14002](https://github.com/Generous-Corp/pulp/pull/14002))
+
+<a id="v13051"></a>
+## [1.305.1] - 2026-12-22
+
+- release/version bump ([#14001](https://github.com/Generous-Corp/pulp/pull/14001))
+- lane/cutover canvas removal ([#13998](https://github.com/Generous-Corp/pulp/pull/13998))
+- lane/pulp gates rerun failed ([#13997](https://github.com/Generous-Corp/pulp/pull/13997))
+
 <a id="v13050"></a>
 ## [1.305.0] - 2026-12-22
 
@@ -15042,6 +15072,10 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.305.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.4
+[1.305.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.3
+[1.305.2]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.2
+[1.305.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.1
 [1.305.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.0
 [1.304.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.304.0
 [1.303.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.303.0

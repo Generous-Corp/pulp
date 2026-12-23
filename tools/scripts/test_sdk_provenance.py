@@ -1024,6 +1024,56 @@ class VellumModeProvenanceTests(unittest.TestCase):
         )
         self.assertEqual(self.verify(), marker)
 
+    def install_shared_convolver(self, *, shared: bool = True) -> dict[str, bool]:
+        """The GPU-audio facts release-cli.yml builds for darwin-arm64."""
+        facts = {"shared_provider": shared, "shared_convolver": True,
+                 "exact_provider_proof": False}
+        states = {key: "ON" if value else "OFF" for key, value in facts.items()}
+        with (self.build / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+            cache.write("PULP_GPU_AUDIO_CAPABILITY_SCHEMA:INTERNAL=1\n")
+            for key, (name, _) in provenance.GPU_AUDIO_CAPABILITIES.items():
+                cache.write(f"{name}:BOOL={states[key]}\n")
+        with (self.prefix / provenance.PULP_CONFIG_PATH).open("a", encoding="utf-8") as config:
+            config.write('set(PULP_GPU_AUDIO_CAPABILITY_SCHEMA "1")\n')
+            for key, (_, exported) in provenance.GPU_AUDIO_CAPABILITIES.items():
+                config.write(f'set({exported} "{states[key]}")\n')
+        (self.prefix / "lib/libpulp-gpu-audio.a").write_bytes(b"gpu audio fixture")
+        return facts
+
+    def test_bundled_vellum_authenticates_the_shared_convolver(self) -> None:
+        facts = self.install_shared_convolver()
+        marker = self.stamp()
+        self.assertEqual(marker["gpu_audio"]["capabilities"], facts)
+        self.assertEqual(self.verify(), marker)
+
+    def test_vellum_mode_convolver_still_needs_a_shared_provider(self) -> None:
+        self.install_shared_convolver(shared=False)
+        with self.assertRaisesRegex(provenance.ProvenanceError, "authenticated shared provider"):
+            self.marker()
+
+    def test_vellum_mode_convolver_is_apple_silicon_only(self) -> None:
+        facts = self.install_shared_convolver()
+        with self.assertRaisesRegex(provenance.ProvenanceError, "authenticated shared provider"):
+            provenance._gpu_audio_capability_receipt(self.prefix, "darwin-x64", facts)
+
+    def test_convolver_needs_the_vellum_the_lock_pins(self) -> None:
+        self.install_shared_convolver()
+        self.write_record({**self.record, "archive_sha256": "3" * 64})
+        with self.assertRaisesRegex(provenance.ProvenanceError, "pulp.lock"):
+            self.marker()
+        self.write_record({**self.record, "verified": False})
+        with self.assertRaisesRegex(provenance.ProvenanceError, "verified pinned Vellum"):
+            self.marker()
+
+    def test_installed_mode_alone_does_not_authenticate_the_convolver(self) -> None:
+        self.install_shared_convolver()
+        cache = self.build / "CMakeCache.txt"
+        cache.write_text(cache.read_text(encoding="utf-8").replace(
+            "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=ON", "PULP_UI_FROM_VELLUM_IN_TREE:BOOL=OFF"),
+            encoding="utf-8")
+        with self.assertRaisesRegex(provenance.ProvenanceError, "PULP_UI_FROM_VELLUM_IN_TREE=OFF"):
+            self.marker()
+
     def test_default_sdk_marker_records_pulps_own_ui(self) -> None:
         self.write_config("OFF")
         (self.build / "CMakeCache.txt").write_text(

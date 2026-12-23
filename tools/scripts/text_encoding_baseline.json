@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "comment": "Per-file count of text I/O calls without encoding=. Only ever lowered; regenerate with text_encoding_lint.py --write.",
-  "total": 4102,
+  "total": 4022,
   "files": {
     "test/cmake/test_forge_catalog_install.py": 22,
     "test/harness/test_canvas2d_adapter.py": 1,
@@ -367,7 +367,7 @@
     "tools/rack/test_patch_lang.py": 3,
     "tools/rack/test_physical_targets.py": 1,
     "tools/rack/test_portmap_coverage.py": 7,
-    "tools/rack/test_portmap_seed.py": 4,
+    "tools/rack/test_portmap_seed.py": 3,
     "tools/rack/test_prompt_fidelity.py": 5,
     "tools/rack/test_prove_rack_opens.py": 11,
     "tools/rack/test_prove_rack_plugin_layout.py": 3,
@@ -739,7 +739,6 @@
     "tools/scripts/test_lcov_cobertura_extra.py": 1,
     "tools/scripts/test_lcov_excl_propagation.py": 4,
     "tools/scripts/test_live_build_check.py": 1,
-    "tools/scripts/test_local_diff_cover.py": 79,
     "tools/scripts/test_mac_objc_source_list_guard.py": 5,
     "tools/scripts/test_merge_cobertura.py": 2,
     "tools/scripts/test_merge_cobertura_extra.py": 1,
