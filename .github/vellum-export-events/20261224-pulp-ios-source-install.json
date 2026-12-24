@@ -10,7 +10,8 @@
   "vellum_inherits": false,
   "rationale": "begin_file_drag had no definition on iOS, so a product linking Pulp's view library failed to link. The existing fallback now covers iOS. Vellum owns its own copy, which has the same guard; the linked issue tracks it.",
   "covers_commits": [
-    "319f6dbe19ec435c6b1d341fb222f8d4a331d6a7"
+    "319f6dbe19ec435c6b1d341fb222f8d4a331d6a7",
+    "97c9981e286eb3275d8108b5982f46ece270e652"
   ],
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum#1522"
