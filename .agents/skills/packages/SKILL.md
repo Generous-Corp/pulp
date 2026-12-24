@@ -439,6 +439,10 @@ manifest** and keys its cache on the manifest hash, so the audit and the CI lane
 physically cannot disagree about which binary is in use — and a pin bump
 self-invalidates the cache. When you bump either the slice or the toolchain,
 bump them in the manifest, never by editing a URL into a workflow.
+From `chrome/m161-attested.3` on, the release carries an
+`...wasm32-gpu-release.emsdk-toolchain.sha256-*.json` asset that names the
+archive digest and the emcc version that built it (7.0.0). Read that before
+choosing `web_toolchain.emscripten`; the zip itself does not say.
 
 The Skia toolchain itself is pinned at `chrome/m158` via the
 `danielraffel/skia-builder` fork (see `tools/deps/manifest.json` →
