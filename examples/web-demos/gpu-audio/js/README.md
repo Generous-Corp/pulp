@@ -152,7 +152,10 @@ plugin and expose the Engine toggle.
 Every failure is a distinct named reason, surfaced verbatim to the UI:
 `not-cross-origin-isolated`, `no-sab`, `no-navigator-gpu-in-worker`, `no-adapter`,
 `no-device`, `shader-compile-failed:<msg>`, `pipeline-failed:<msg>`,
-`selftest-mismatch`, `worker-timeout`, `device-lost:<reason>`. The handshake also
+`gpu-validation:<msg>`, `selftest-mismatch:<msg>`, `worker-timeout`,
+`device-lost:<reason>`. `gpu-validation` means the browser rejected a command, so
+the work never ran; `selftest-mismatch` means it ran and returned the wrong
+samples, and names the first one. The handshake also
 reports `maxComputeWorkgroupSizeX`, `maxComputeInvocationsPerWorkgroup`,
 `maxComputeWorkgroupStorageSize`, `maxStorageBufferBindingSize`, `maxBufferSize`
 and whether `timestamp-query` is available. A pipeline that exceeds a device cap
@@ -166,6 +169,7 @@ misses are most interesting.
 
 ```bash
 node --test examples/web-demos/gpu-audio/js/gpu-ring.test.mjs   # priming, ordering, miss+resync, overflow, no-wait, cross-thread SAB
+node --test examples/web-demos/gpu-audio/js/self-test.test.mjs  # the probe verdict, rejected commands
 node packages/pulp-web-player/test/gpu-ring-parity.test.mjs     # inline drift, inertness, the real pulp_gpu_xfer path
 ```
 

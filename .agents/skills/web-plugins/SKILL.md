@@ -177,6 +177,14 @@ pass falsely when nothing ever dispatched. Two assertions carry real weight, and
 measures **0 ns**. A zero there is not evidence the GPU idled, and asserting either
 way manufactures false evidence. Report it; never gate on it.
 
+**A timed compute pass must name both timestamp slots in the browser.** The
+emdawnwebgpu binding passes `wgpu::kQuerySetIndexUndefined` to the browser as
+4294967295, the browser rejects the pass, and the whole command buffer is dropped:
+every sample reads back as zero and no call fails. Use `kUnusedBeginSlot` and
+`kUnusedEndSlot` in `gpu_compute.cpp`. When bring-up fails, `js/self-test.mjs` puts
+WebGPU's own message in the reason: `gpu-validation:` means a command was rejected,
+`selftest-mismatch:` means it ran and the samples are wrong.
+
 **Proving the ENGINE is not proving the PAGE.** The engine fixture is allowed to
 cheat — `validate-gpu.mjs` measures the impulse response on the CPU engine in one
 run and hands it to the worker in the next. A visitor gets no such favour, so

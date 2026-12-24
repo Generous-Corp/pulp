@@ -79,7 +79,7 @@ interval.
 
 | | |
 |---|---|
-| `/super-convolver-gpu/` | Available in the opt-in gallery with the Pulp editor and GPU worker built. `browser-test/page-gpu.mjs` checks the Engine toggle after the worker receives the plugin's IR and measures its steady-state miss counters. The Cloudflare deploy uses the generated controls on the WAM and WebCLAP pages. |
+| `/super-convolver-gpu/` | Available in the opt-in gallery with the Pulp editor and GPU worker built. `browser-test/page-gpu.mjs` waits for the worker to receive the plugin's IR, clicks the editor's engine chip and measures its steady-state miss counters. The Cloudflare deploy uses the generated controls on the WAM and WebCLAP pages. |
 | Engine CPU/GPU toggle | Rendered **only** when the handshake succeeds AND the worklet really attached the ring (`descriptor.gpuLane`). Where it fails the toggle is **not rendered at all** and the page names the reason. An inert control is the "inert and misleading" failure the `PULP_WASM` compile-out already fixed once. |
 | Status strip | One `Label` in Pulp's own view tree, repainted from `pulp_ui_set_gpu_status(json)` at 10 Hz on a **`setInterval`, not `requestAnimationFrame`** — rAF is throttled in a background tab, exactly when misses are most interesting. `budget_us` and `rt_percent` are derived on the page by the same arithmetic native `gpu_status()` uses, so the browser and the native build print the same numbers computed the same way. |
 
