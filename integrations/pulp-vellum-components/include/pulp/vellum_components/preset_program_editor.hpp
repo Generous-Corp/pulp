@@ -234,7 +234,10 @@ class PresetProgramEditor : public View {
 
     void on_mouse_event(const MouseEvent& event) override {
         if (event.is_wheel) {
-            set_scroll_offset(scroll_offset_ + event.scroll_delta_y);
+            // A classic mouse wheel reports lines, 40 pixels each; a trackpad
+            // reports pixels.
+            const float pixels = event.scroll_precise ? 1.0f : 40.0f;
+            set_scroll_offset(scroll_offset_ + event.scroll_delta_y * pixels);
             request_repaint();
             return;
         }
