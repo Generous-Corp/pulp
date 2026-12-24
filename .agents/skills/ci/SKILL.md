@@ -1523,6 +1523,12 @@ Bootstrap also tries the original `PYTHON` command or path as its venv base:
 an override can meet the version floor while still needing the declared modules.
 Do not replace that override with the picker's fallback before bootstrap runs.
 
+## Images from a failed `--fail-below` import
+
+The test's temporary directory is deleted with the job, so the case copies it to
+`build/test/fail-below-artifacts/` on failure and `build.yml` uploads that with
+`ctest-logs-<key>`.
+
 ## Every test file must run somewhere
 
 `unregistered-tests-check` fails when a tracked `tools/**/test_*.py` is invoked by
