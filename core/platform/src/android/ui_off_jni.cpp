@@ -97,7 +97,8 @@ Java_com_pulp_motion_PulpMotionNative_nativeRegisterGeometryTrace(JNIEnv*, jobje
 }
 extern "C" JNIEXPORT void JNICALL Java_com_pulp_motion_PulpMotionNative_nativeUpdateGeometry(
     JNIEnv*, jobject, jint, jstring, jdouble, jdouble, jdouble, jdouble) {}
-extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_motion_PulpMotionNative_nativeDetachTrace(JNIEnv*, jobject, jint) {}
+extern "C" JNIEXPORT void JNICALL Java_com_pulp_motion_PulpMotionNative_nativeDetachTrace(JNIEnv*,
+                                                                                          jobject,
+                                                                                          jint) {}
 
 #endif // __ANDROID__
