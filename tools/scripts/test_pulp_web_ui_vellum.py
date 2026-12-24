@@ -46,7 +46,7 @@ class WebUiFromVellum(unittest.TestCase):
         result = subprocess.run(
             ["cmake", "-S", str(self.root), "-B", build,
              *(f"-D{name}={value}" for name, value in options.items())],
-            text=True, capture_output=True, check=False)
+            text=True, encoding="utf-8", capture_output=True, check=False)
         return result.returncode, " ".join((result.stdout + result.stderr).split())
 
     def test_the_editor_is_handed_to_the_sdk_helper(self) -> None:
