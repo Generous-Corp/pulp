@@ -1549,6 +1549,10 @@ Remaining limitation:
 - `skia` and `coregraphics` still validate headless render paths, not the live app.
   Use `live-gpu` when you need proof from the actual design-tool renderer.
 
+In a build whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`), this command runs
+`vellum design-debug` with the same options, found the way [`pulp ui`](#ui) finds the Vellum CLI.
+Inside a checkout, `--script` still defaults to `examples/design-tool/design-tool-core.js`.
+
 ### graph
 
 `pulp graph validate FILE --json` checks a saved `.pulpgraph` and returns
@@ -2199,6 +2203,9 @@ Export a theme as W3C Design Tokens JSON.
 pulp export-tokens --file theme.json --tokens tokens.json
 pulp export-tokens --dry-run
 ```
+
+In a build whose UI comes from Vellum, this command runs `vellum design export-tokens` with the
+same options.
 
 ### seq
 
@@ -3115,6 +3122,8 @@ that exists:
    `python3` with `VELLUM_SDK_ROOT` set to that directory. Only the pinned
    version's directory is used, and only when neither that directory nor the
    script is a symlink to somewhere else.
+4. For a CLI running from a build tree configured with Vellum's UI, the Vellum
+   SDK that build links.
 
 When none exists, the command exits 2 and prints the commands that install
 the pinned Vellum:
