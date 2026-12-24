@@ -594,6 +594,8 @@ TEST_CASE("the from-source checkout SDK configures with the dev profile", "[cli]
     REQUIRE(contains("-DPULP_BUILD_EXAMPLES=OFF"));
     REQUIRE(contains("-DPULP_ENABLE_AUDIO_PROBES=OFF"));
     REQUIRE(contains("-DPULP_DEV_BRIDGE_EXEC=OFF"));
+    // Named, so the platform's source default cannot change this SDK's UI.
+    REQUIRE(contains("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"));
 }
 
 // The Vellum-mode development SDK: forge-dev's feature set with Pulp's UI served

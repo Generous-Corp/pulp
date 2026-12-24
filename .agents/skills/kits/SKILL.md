@@ -157,3 +157,5 @@ not a kit package; keep its output validation and clean-output lint separate
 from kit installation and mutation.
 
 `docs/reference/cli.md` also documents `pulp create`, which initializes the generated standalone project as a SHA-256 Git repository. That repository setup is unrelated to kit manifests or kit application.
+
+The `pulp design` section there names a UI for its configure. `kit_commands.cpp` runs no configure: the CMake it writes takes the UI of the project that includes it, so never set `PULP_UI_FROM_VELLUM_IN_TREE` in a kit.

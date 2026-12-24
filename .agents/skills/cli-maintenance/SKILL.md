@@ -816,6 +816,16 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check and names `vellum screenshot --bundle B --output editor.png`.
 
+A configure the CLI runs either names the UI or follows the platform's default
+on purpose. `pulp build`, `pulp dev`, `pulp loop`, an in-tree `pulp create`,
+`setup.sh` and `tools/scripts/setup.sh` follow it: they build the developer's
+tree. `pulp ship` carries the UI over from the build directory's cache. These
+name `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF` because what they build needs Pulp's own
+UI: the checkout SDK (`ensure_checkout_sdk`), the `forge-dev` and `trace` SDK
+profiles, and `pulp design`, which uses `build/` only when that already has
+Pulp's own UI and otherwise makes `build-design/`. A new configure of a Pulp
+checkout needs the same choice.
+
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
 builds `pulp-cli` in the mode, checks `otool -L` for no Vellum library, and runs

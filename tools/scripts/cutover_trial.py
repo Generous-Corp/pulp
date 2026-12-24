@@ -567,6 +567,15 @@ def delete_paths(scratch: Path, paths: list[str]) -> tuple[int, list[str]]:
     return deleted, missing
 
 
+def ui_arguments(ui: str) -> list[str]:
+    """Name the UI outright, so the platform's default cannot change the report."""
+    if ui == "pulp":
+        return ["-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"]
+    return [f"-D{option}=ON" for option in (
+        "PULP_ENABLE_PULP_VELLUM", "PULP_ENABLE_PULP_VELLUM_AUDIO",
+        "PULP_ENABLE_PULP_VELLUM_GRAPH", "PULP_UI_FROM_VELLUM_IN_TREE")]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--report", required=True, type=Path)
@@ -581,6 +590,10 @@ def main(argv: list[str] | None = None) -> int:
                         "after the deletion and before configure (dependency bootstrap)")
     parser.add_argument("--build-wrapper", type=Path,
                         help="wrapper used for the build command (default: governed-build.sh)")
+    parser.add_argument("--ui", choices=("pulp", "vellum"), default="pulp",
+                        help="UI the trial configures. The default, Pulp's own, reports every "
+                        "target that still needs it; vellum reports what a build on Vellum's UI, "
+                        "which leaves those targets out, still needs from the deleted paths")
     parser.add_argument("--analyze-log", type=Path,
                         help="parse an existing build log instead of building")
     args = parser.parse_args(argv)
@@ -605,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
             def configure_once() -> tuple[bool, str]:
                 done = run(["cmake", "-S", str(args.scratch), "-B", str(build_dir),
                             "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-                            "-DPULP_BUILD_EXAMPLES=OFF"])
+                            "-DPULP_BUILD_EXAMPLES=OFF", *ui_arguments(args.ui)])
                 return done.returncode == 0, done.stdout + done.stderr
 
             if args.no_repair:

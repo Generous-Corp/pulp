@@ -373,6 +373,9 @@ is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
 plug-in-bundle and standalone scans exist only in a build with the scripted
 Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
 neither and says nothing, because the scan helper skips a missing target.
+When no gate holds (a `PULP_TRACING=ON` build) no class scan registers, but the
+SDK-library scan is still asked about: a Vellum-UI tree lists it as pending, and
+its configure fails on a listed test that nothing asked about.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of
