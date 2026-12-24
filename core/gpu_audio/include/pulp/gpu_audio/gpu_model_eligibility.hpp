@@ -63,7 +63,7 @@ evaluate_gpu_wavenet_eligibility(const GpuWaveNetDescriptor& descriptor,
                                  std::uint32_t latency_samples = 0,
                                  bool cpu_fallback_available = false) noexcept {
     if (descriptor.layers.empty())
-        return {false, GpuModelEligibilityReason::NoModel, 0, false};
+        return {false, GpuModelEligibilityReason::NoModel, 0, cpu_fallback_available};
     if (descriptor.sample_rate != 48'000)
         return {false, GpuModelEligibilityReason::UnsupportedSampleRate, 0, cpu_fallback_available};
     if (descriptor.stream_instances != 1)

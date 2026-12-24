@@ -45,6 +45,12 @@ TEST_CASE("WaveNet descriptors map to stable capability reasons", "[gpu_audio][e
     CHECK(no_model.reason == GpuModelEligibilityReason::NoModel);
     CHECK_FALSE(no_model.cpu_fallback_available);
 
+    const auto no_model_with_fallback = evaluate_gpu_wavenet_eligibility({}, 384, true);
+    CHECK_FALSE(no_model_with_fallback.accepted());
+    CHECK(no_model_with_fallback.reason == GpuModelEligibilityReason::NoModel);
+    CHECK(no_model_with_fallback.latency_samples == 0);
+    CHECK(no_model_with_fallback.cpu_fallback_available);
+
     const auto zero_block =
         evaluate_gpu_wavenet_eligibility({0, 48'000, 1, 1.0f, {&layer, 1}, 8}, 0, true);
     CHECK(zero_block.reason == GpuModelEligibilityReason::UnsupportedBlockSize);
