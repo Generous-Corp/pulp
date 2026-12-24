@@ -1,9 +1,11 @@
 # Preprocesses a translation unit that includes only HEADER, with the
 # consumer's include directories and definitions, and fails when the result
 # pulls in a header matching FORBID or exceeds MAX_LINES preprocessed lines.
-# Prints the measured size either way, so a header's weight is visible in the
-# test log. COMPILER, FLAGS (a list), HEADER, FORBID and MAX_LINES are passed
-# with -D; WORK is a scratch directory. RELAX_LINE_BUDGET (optional, -D) skips
+# Prints the measured size either way, with the compiler and SDK it was measured
+# on, so a header's weight is visible in the test log and a budget measured on
+# another toolchain is recognisable. COMPILER, FLAGS (a list), HEADER, FORBID and
+# MAX_LINES are passed with -D; WORK is a scratch directory. SYSROOT (optional)
+# names the Apple SDK. RELAX_LINE_BUDGET (optional, -D) skips
 # only the MAX_LINES comparison: the forbidden-header check always runs.
 foreach(_var COMPILER HEADER MAX_LINES WORK)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
@@ -24,7 +26,21 @@ string(REGEX MATCHALL "\n" _newlines "${_out}")
 list(LENGTH _newlines _lines)
 string(REGEX MATCHALL "(^|\n)\\.+ [^\n]+" _included "${_err}")
 list(LENGTH _included _headers)
-message(STATUS "${HEADER}: ${_lines} preprocessed lines, ${_headers} headers")
+execute_process(COMMAND "${COMPILER}" --version
+    OUTPUT_VARIABLE _version ERROR_QUIET)
+string(REGEX MATCH "^[^\r\n]+" _toolchain "${_version}")
+if(CMAKE_HOST_APPLE)
+    set(_sdk_query xcrun)
+    if(DEFINED SYSROOT AND NOT "${SYSROOT}" STREQUAL "")
+        list(APPEND _sdk_query --sdk "${SYSROOT}")
+    endif()
+    execute_process(COMMAND ${_sdk_query} --show-sdk-version
+        OUTPUT_VARIABLE _sdk_version ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(_sdk_version)
+        string(APPEND _toolchain ", SDK ${_sdk_version}")
+    endif()
+endif()
+message(STATUS "${HEADER}: ${_lines} preprocessed lines, ${_headers} headers (${_toolchain})")
 if(DEFINED FORBID AND NOT "${FORBID}" STREQUAL "")
     foreach(_line IN LISTS _included)
         if(_line MATCHES "${FORBID}")
@@ -36,5 +52,5 @@ endif()
 if(RELAX_LINE_BUDGET)
     message(STATUS "${HEADER}: line budget of ${MAX_LINES} not enforced on this toolchain")
 elseif(_lines GREATER MAX_LINES)
-    message(FATAL_ERROR "${HEADER}: ${_lines} preprocessed lines, over its budget of ${MAX_LINES}")
+    message(FATAL_ERROR "${HEADER}: ${_lines} preprocessed lines, over its budget of ${MAX_LINES} (${_toolchain})")
 endif()
