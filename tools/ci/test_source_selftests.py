@@ -753,6 +753,29 @@ class DiffSelectionTests(unittest.TestCase):
         self.assertEqual(self._names(["core/audio/src/buffer.cpp"]), [])
 
 
+class ScriptInputRuleSelectionTests(unittest.TestCase):
+    """The version gate scans docs and skills it never names in its source."""
+
+    def _selected(self, path: str) -> list[str]:
+        entries = [e for e in lane.python_ctest_entries() if e["name"] == "vellum-version-gate"]
+        self.assertEqual(len(entries), 1)
+        return [e["name"] for e in lane.select_for_changes(entries, [path])]
+
+    def test_a_skill_only_change_selects_the_version_gate(self) -> None:
+        self.assertEqual(self._selected(".agents/skills/cli-maintenance/SKILL.md"),
+                         ["vellum-version-gate"])
+
+    def test_the_gate_runs_as_ctest_registers_it(self) -> None:
+        entries = {e["name"]: e for e in lane.python_ctest_entries()}
+        # Named relative to the checkout root, and handed cmake in ENVIRONMENT.
+        self.assertEqual(entries["vellum-version-gate"]["argv"][1],
+                         "{repo}/tools/scripts/test_vellum_version_gate.py")
+        self.assertEqual(entries["vellum-resolve-selftest"]["env"]["PULP_TEST_CMAKE"], "cmake")
+
+    def test_a_path_the_gate_does_not_scan_selects_nothing(self) -> None:
+        self.assertEqual(self._selected("core/audio/unrelated.cpp"), [])
+
+
 class GatesWiringTests(unittest.TestCase):
     """gates.sh runs the diff-scoped lane and fails when it fails."""
 

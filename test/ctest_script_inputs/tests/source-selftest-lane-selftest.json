@@ -34,6 +34,7 @@
    "tools/scripts/test_gates.py",
    "tools/scripts/test_generated_version_bump_check.py",
    "tools/scripts/test_version_bump_surfaces.py",
+   "tools/scripts/vellum_version_gate.py",
    "tools/scripts/win32_include_lint.py"
   ],
   "kind": "python"
