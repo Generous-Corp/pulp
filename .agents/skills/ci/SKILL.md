@@ -13534,10 +13534,15 @@ gate as `pulp-test-audio-decoder-corpus` (labels `fuzz;audio`), which is also th
 that reaches the platform CoreAudio reader, since the fuzzer never writes a CoreAudio
 extension.
 
+The merge-queue docs skip runs a copy of `classify_changes.py` from a temp file,
+two directory levels deep on Linux, so the script must not assume a repository
+above it at import time.
+
 Then add the target to **both** lists in `timeline-fuzz.yml`'s `libfuzzer` job — the
 `--target` build list and the `Fuzz` step — and raise `timeout-minutes` if the summed
 `-max_total_time` budget would otherwise exceed it. The `Smoke every libFuzzer target` step
 (`ctest -L libfuzzer`) catches a target whose seeds no longer load before the long budget starts.
+The smoke runs from `build-libfuzzer/test`, so the reproducer upload must cover that directory too.
 Keep it off the per-PR path: the required gate never configures with `PULP_ENABLE_FUZZING`, and
 the libfuzzer job skips `pull_request`.
 

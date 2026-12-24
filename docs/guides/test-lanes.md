@@ -309,6 +309,9 @@ stopped compiling and no Pulp check noticed.
   Vellum-mode installed SDK job checks that header and runs those scripts. So
   does `pulp.lock`, whose commit pins the gpu-runtime source Pulp builds beside
   the SDK the lane resolves.
+- **Negative control.** The compile must fail when a mirrored Vellum header is
+  renamed. Clang and GCC word the missing header differently and both are
+  accepted.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
   `vellum-gpu-macos-arm64-evidence` artifact with `github.token` (Vellum is
   public, but artifact downloads still need a token), checks the archive against

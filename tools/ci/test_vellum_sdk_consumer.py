@@ -779,6 +779,10 @@ class JudgeTests(unittest.TestCase):
     def test_confirmed_when_break_fails_on_the_renamed_header(self):
         self.assertEqual(vsc.judge(0, 1, self.MISSING, self.HEADER)[0], vsc.CONFIRMED)
 
+    def test_confirmed_on_gcc_wording_too(self):
+        gcc = "mirror_spelling.hpp:23:10: fatal error: pulp/canvas/canvas.hpp: No such file or directory"
+        self.assertEqual(vsc.judge(0, 1, gcc, self.HEADER)[0], vsc.CONFIRMED)
+
     def test_not_confirmed_when_the_break_still_compiles(self):
         self.assertEqual(vsc.judge(0, 0, "", self.HEADER)[0], vsc.NOT_CONFIRMED)
 
