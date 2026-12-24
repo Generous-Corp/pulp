@@ -1888,6 +1888,18 @@
       "timeout": 120.0
     },
     {
+      "name": "resolve-runs-on-extra-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_runs_on_extra.py"
+      ]
+    },
+    {
+      "name": "resolve-runs-on-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_runs_on.py"
+      ]
+    },
+    {
       "name": "review-verdict-workflow-sha-selftest",
       "argv": [
         "{repo}/tools/scripts/test_review_verdict_workflow_sha.py"
