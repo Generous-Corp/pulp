@@ -48,6 +48,8 @@ REVIEWED_MINIMAL_TARGETS = {
     "pulp/audio/unison_voice_stack.hpp": "Pulp::audio",
     "pulp/audio/voice_modulation_sources.hpp": "Pulp::audio",
     "pulp/audio/voice_runtime_facade.hpp": "Pulp::audio",
+    "pulp/audio/performance_gesture.hpp": "Pulp::audio",
+    "pulp/audio/performance_gesture_adapter.hpp": "Pulp::audio",
     "pulp/audio/wavetable_authoring.hpp": "Pulp::audio",
     "pulp/midi/arpeggiator.hpp": "Pulp::midi",
     "pulp/midi/held_pitch_transpose.hpp": "Pulp::midi",
@@ -190,6 +192,8 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
+    {'include': 'pulp/audio/performance_gesture_adapter.hpp', 'fingerprint': 'sha256:384bc883ce28dbbeb04cda1d9deb56bf914271e0dfaedaac1f4205b78b80cdbc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Stable control-identity mapping into the shared performance gesture contract; adapter infrastructure, not an independent generator capability.'},
     {'include': 'pulp/audio/external_source.hpp', 'fingerprint': 'sha256:4d6fffeb440abfa7265aab0965da5fed295cfc889436e5498a22886402efc5e0', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Provider-neutral external audio source descriptors, lifecycle, timestamps, and realtime reader seam; application integration infrastructure without a generator capability.'},
     {'include': 'pulp/audio/synthetic_external_source.hpp', 'fingerprint': 'sha256:e68f31aee51f497c7216ef7b2f5516e9182274476c160d4966097e560b2c475c', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Deterministic provider fixture for external audio source conformance tests; no shipped generator capability.'},
     {'include': 'pulp/midi/detail/sysex_bytes.hpp', 'fingerprint': 'sha256:48962f63d4eda0319ab2f323873f7f808eb072b05b9bfa62ca4e0d7d1aa7802f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Internal byte classification and strict single-frame scanner shared by device output validation and dump inspection.'},
