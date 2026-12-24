@@ -39,6 +39,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <poll.h>
@@ -442,8 +443,9 @@ struct ClapHost {
         params.clear = [](const clap_host_t*, clap_id, clap_param_clear_flags) {};
         params.request_flush = [](const clap_host_t* h) {
             auto& self = of(h);
-            if (self.on_edit)
-                self.on_edit();
+            // Taken out first: the callback closes the editor, and must outlive that.
+            if (const auto edit = std::exchange(self.on_edit, {}))
+                edit();
         };
         timers.register_timer = [](const clap_host_t* h, uint32_t ms, clap_id* id) {
             auto& self = of(h);
@@ -602,7 +604,6 @@ TEST_CASE("a scripted CLAP editor follows its host in an X11 window",
     };
     side.close_on_next_edit = [&] {
         host.on_edit = [&] {
-            host.on_edit = nullptr;
             gui->destroy(plugin);
             closed = true;
         };
@@ -694,8 +695,8 @@ class Vst3Host final : public Steinberg::Vst::IHostApplication,
     Steinberg::tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID,
                                               Steinberg::Vst::ParamValue value) override {
         heard = value;
-        if (on_edit)
-            on_edit();
+        if (const auto edit = std::exchange(on_edit, {}))
+            edit();
         return Steinberg::kResultOk;
     }
     Steinberg::tresult PLUGIN_API endEdit(Steinberg::Vst::ParamID) override {
@@ -822,7 +823,6 @@ TEST_CASE("a scripted VST3 editor follows its host in an X11 window",
     side.heard = [&] { return host.heard; };
     side.close_on_next_edit = [&] {
         host.on_edit = [&] {
-            host.on_edit = nullptr;
             CHECK(view->removed() == Steinberg::kResultOk);
             closed = true;
         };
