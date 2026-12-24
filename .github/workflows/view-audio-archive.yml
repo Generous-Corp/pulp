@@ -7,6 +7,8 @@ name: View-audio archive
 #   darwin-arm64   artifact/pulp-view-audio/<sha>
 #   linux-arm64    artifact/pulp-view-audio-linux-arm64/<sha>
 #   linux-x64      artifact/pulp-view-audio-linux-x64/<sha>
+#   windows-arm64  artifact/pulp-view-audio-windows-arm64/<sha>
+#   windows-x64    artifact/pulp-view-audio-windows-x64/<sha>
 #
 # PLATFORMS in tools/scripts/view_audio_archive_manifest.py is that table, and
 # the build and publish matrices are generated from it. The releases are
@@ -26,7 +28,8 @@ name: View-audio archive
 #     --platform <platform>
 #
 # which requires exactly the six assets and a matching SHA256SUMS, then runs,
-# for each of the five attested files (libpulp-view-audio.a,
+# for each of the five attested files (libpulp-view-audio.a, or
+# pulp-view-audio.lib on Windows,
 # pulp-view-audio-archive.manifest.json, pulp-view-audio-symbol-floor.txt,
 # pulp-view-audio-symbol-floor-gate.txt, SHA256SUMS):
 #
@@ -164,6 +167,13 @@ jobs:
       ARCHIVE: ${{ matrix.archive }}
       OUT: ${{ github.workspace }}/out
     steps:
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - name: Isolate the build from shared caches
         shell: bash
         run: |
@@ -176,6 +186,8 @@ jobs:
           root="${RUNNER_TEMP:?}/pulp-isolated-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           rm -rf "$root"
           mkdir -p "$root/src" "$root/fc" "$root/cc"
+          # CMake reads these paths, and a backslash in them is an escape.
+          if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -am "$root")"; fi
           # Current PulpConfigureCheckCache.cmake parses the files it finds in
           # PULP_CONFIGURE_CHECK_CACHE_DIR; older source commits include() them.
           # A fresh directory makes both cases safe.
@@ -204,8 +216,28 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${SOURCE_SHA}"
-          command -v ninja >/dev/null || brew install ninja
-          ./setup.sh --ci --deps-only
+          if [[ "$PLATFORM" != windows-* ]]; then
+            command -v ninja >/dev/null || brew install ninja
+          fi
+          if [[ "$PLATFORM" == windows-arm64 ]]; then
+            PULP_UI=none ./setup.sh --ci --deps-only
+          else
+            ./setup.sh --ci --deps-only
+          fi
+
+      - name: Fetch the locked Skia and Dawn
+        if: runner.os == 'Windows'
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache_root="$(cygpath -am "$RUNNER_TEMP/skia")"
+          skia_dir="$(python3 tools/scripts/fetch_skia_for_release.py "$PLATFORM" \
+            --cache-root "$cache_root" --print-cache-dest)"
+          python3 tools/scripts/fetch_skia_for_release.py "$PLATFORM" \
+            --cache-root "$cache_root" --cache-lock-timeout 300
+          skia_dir="${skia_dir%$'\r'}"
+          echo "SKIA_DIR=${skia_dir//\\//}" >> "$GITHUB_ENV"
 
       - name: Build pulp-view-audio
         working-directory: source
@@ -213,18 +245,38 @@ jobs:
         run: |
           set -euo pipefail
           configure=(
-            -G Ninja
             -DCMAKE_BUILD_TYPE=Release
             -DPULP_BUILD_TESTS=OFF
             -DPULP_BUILD_EXAMPLES=OFF
             -DPULP_USE_CCACHE=OFF
           )
+          libdir=core/view
+          if [[ "$PLATFORM" == windows-* ]]; then
+            # The default Visual Studio generator. /Brepro replaces MSVC's
+            # timestamps with content hashes, which the rebuild needs.
+            arch=x64
+            if [[ "$PLATFORM" == windows-arm64 ]]; then arch=ARM64; fi
+            configure+=(
+              -A "${arch}"
+              -DCMAKE_CONFIGURATION_TYPES=Release
+              -DPULP_ENABLE_GPU=ON
+              -DPULP_SKIA_AUTOFETCH=OFF
+              "-DSKIA_DIR=${SKIA_DIR}"
+              -DCMAKE_C_FLAGS_INIT=/Brepro
+              -DCMAKE_CXX_FLAGS_INIT=/Brepro
+              -DCMAKE_STATIC_LINKER_FLAGS_INIT=/Brepro
+            )
+            libdir=core/view/Release
+          else
+            configure=(-G Ninja "${configure[@]}")
+          fi
+          echo "LIBDIR=${libdir}" >> "$GITHUB_ENV"
           printf '%s\n' "${configure[@]}" >"${RUNNER_TEMP}/configure-args.txt"
           cmake -S . -B build "${configure[@]}"
           tools/ci/governed-build.sh cmake --build build --config Release \
             --target pulp-view-audio pulp-view-core pulp-view-script pulp-design-import
           mkdir -p "${OUT}"
-          cp "build/core/view/${ARCHIVE}" "${OUT}/${ARCHIVE}"
+          cp "build/${libdir}/${ARCHIVE}" "${OUT}/${ARCHIVE}"
 
       - name: Rebuild in a separate build directory
         working-directory: source
@@ -249,7 +301,16 @@ jobs:
           while IFS= read -r arg; do
             configure_flags+=("--configure=${arg}")
           done <"${RUNNER_TEMP}/configure-args.txt"
-          lib=source/build/core/view
+          lib="source/build/${LIBDIR}"
+          prefix=lib
+          suffix=a
+          symbol_tools=()
+          if [[ "$PLATFORM" == windows-* ]]; then
+            prefix=
+            suffix=lib
+            # The runner's LLVM reads COFF archives and MSVC names.
+            symbol_tools=(--nm llvm-nm --cxxfilt "$(command -v llvm-undname)")
+          fi
           python3 source/tools/scripts/view_audio_archive_manifest.py describe \
             --platform "${PLATFORM}" \
             --archive "${OUT}/${ARCHIVE}" \
@@ -258,13 +319,14 @@ jobs:
             --floor-out "${OUT}/pulp-view-audio-symbol-floor.txt" \
             --gate-out "${OUT}/pulp-view-audio-symbol-floor-gate.txt" \
             --output "${OUT}/pulp-view-audio-archive.manifest.json" \
-            --check "view-core=${lib}/libpulp-view-core.a" \
-            --check "view-script=${lib}/libpulp-view-script.a" \
-            --check "design-import=${lib}/libpulp-design-import.a" \
+            --check "view-core=${lib}/${prefix}pulp-view-core.${suffix}" \
+            --check "view-script=${lib}/${prefix}pulp-view-script.${suffix}" \
+            --check "design-import=${lib}/${prefix}pulp-design-import.${suffix}" \
+            ${symbol_tools[@]+"${symbol_tools[@]}"} \
             --cmake-cache source/build/CMakeCache.txt \
             --build-dir source/build \
             --rebuild-dir source/build-rebuild \
-            --rebuild-archive "source/build-rebuild/core/view/${ARCHIVE}" \
+            --rebuild-archive "source/build-rebuild/${LIBDIR}/${ARCHIVE}" \
             "${configure_flags[@]}"
           cat "${OUT}/pulp-view-audio-archive.manifest.json"
           # A failing floor gate must not reach the publish job: the commit's
@@ -278,7 +340,11 @@ jobs:
             --source-sha "${SOURCE_SHA}" \
             --require-gate-pass \
             --require-identical-rebuild
-          (cd "${OUT}" && shasum -a 256 \
+          # Git for Windows has no dependable shasum, and its sha256sum marks
+          # binary mode in the line unless told to read text.
+          sums=(shasum -a 256)
+          if [[ "$PLATFORM" == windows-* ]]; then sums=(sha256sum --text); fi
+          (cd "${OUT}" && "${sums[@]}" \
             "${ARCHIVE}" \
             pulp-view-audio-archive.manifest.json \
             pulp-view-audio-symbol-floor.txt \

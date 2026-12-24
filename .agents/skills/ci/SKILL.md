@@ -3383,8 +3383,14 @@ the commit it runs on, so the commit a consumer re-pins to is whichever `main`
 commit was dispatched. For each platform it publishes
 `libpulp-view-audio.a`, its manifest, symbol floor, floor-gate verdict,
 `SHA256SUMS` and the Sigstore bundle as an immutable prerelease: darwin-arm64
-at `artifact/pulp-view-audio/<sha>`, and linux-arm64 and linux-x64 at
-`artifact/pulp-view-audio-<platform>/<sha>`. Things that look optional are not:
+at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
+`artifact/pulp-view-audio-<platform>/<sha>` (the Windows asset is
+`pulp-view-audio.lib`). Things that look optional are not:
+
+- **The Windows floor gate checks less.** It compares MSVC names that
+  `pulp-view-audio.lib` defines with names the checked libraries leave
+  undefined. The copied-RTTI half reads Itanium names and weak `W`/`V`
+  letters, so on COFF it flags nothing.
 
 - **One release per platform, listed in `PLATFORMS`.** The table in
   `view_audio_archive_manifest.py` holds the tag prefix, archive name and

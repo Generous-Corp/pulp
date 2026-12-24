@@ -100,7 +100,12 @@ PLATFORMS = {
     LEGACY_PLATFORM: Platform("artifact/pulp-view-audio", "libpulp-view-audio.a", "macos-15"),
     "linux-arm64": Platform("artifact/pulp-view-audio-linux-arm64", "libpulp-view-audio.a", "ubuntu-24.04-arm"),
     "linux-x64": Platform("artifact/pulp-view-audio-linux-x64", "libpulp-view-audio.a", "ubuntu-24.04"),
+    "windows-arm64": Platform("artifact/pulp-view-audio-windows-arm64", "pulp-view-audio.lib", "windows-11-arm"),
+    "windows-x64": Platform("artifact/pulp-view-audio-windows-x64", "pulp-view-audio.lib", "windows-2022"),
 }
+# IMAGE_FILE_MACHINE values. ARM64EC is absent on purpose: its symbols do not
+# link into a native ARM64 image.
+COFF_MACHINES = {0x8664: "windows-x64", 0xAA64: "windows-arm64"}
 SIGNER_WORKFLOW = ".github/workflows/view-audio-archive.yml"
 
 
@@ -120,6 +125,15 @@ def object_platform(data: bytes) -> str | None:
         return {0x0100000C: "darwin-arm64"}.get(int.from_bytes(data[4:8], "little"))
     if data[:6] == b"\x7fELF\x02\x01":  # 64-bit, little-endian
         return {183: "linux-arm64", 62: "linux-x64"}.get(int.from_bytes(data[18:20], "little"))
+    if data[:4] == b"\0\0\xff\xff":
+        # An anonymous object header: version 2 and later is /bigobj, with the
+        # machine after the version. Version 0 is an import record and 1 is
+        # link-time code generation, and neither carries compiled symbols.
+        if len(data) < 56 or int.from_bytes(data[4:6], "little") < 2:
+            return None
+        return COFF_MACHINES.get(int.from_bytes(data[6:8], "little"))
+    if len(data) >= 20:
+        return COFF_MACHINES.get(int.from_bytes(data[:2], "little"))
     return None
 
 
@@ -189,11 +203,31 @@ def demangle(symbols: list[str], cxxfilt: str | None) -> list[str]:
         return symbols
     if not cxxfilt:
         raise InputError("c++filt (or llvm-cxxfilt) is required to demangle the floor")
+    if pathlib.Path(cxxfilt).stem == "llvm-undname":
+        return undname(symbols, cxxfilt)
     proc = run([cxxfilt], input="\n".join(symbols))
     out = proc.stdout.splitlines()
     if proc.returncode != 0 or len(out) != len(symbols):
         raise InputError(f"{cxxfilt} did not demangle {len(symbols)} symbols one-to-one")
     return out
+
+
+def undname(symbols: list[str], tool: str) -> list[str]:
+    """Demangle MSVC names with llvm-undname; other names pass through.
+
+    It echoes each name, then its demangling, then a blank line, and rejects a
+    C name, so only "?" names are sent and every echo is checked.
+    """
+    mangled = [name for name in symbols if name.startswith("?")]
+    demangled: dict[str, str] = {}
+    if mangled:
+        proc = run([tool], input="".join(f"{name}\n" for name in mangled))
+        blocks = [block.splitlines() for block in proc.stdout.split("\n\n") if block.strip()]
+        if proc.returncode != 0 or [block[0] for block in blocks] != mangled \
+                or any(len(block) != 2 for block in blocks):
+            raise InputError(f"{tool} did not demangle {len(mangled)} symbols one-to-one: {proc.stderr.strip()}")
+        demangled = {block[0]: block[1] for block in blocks}
+    return [demangled.get(name, name) for name in symbols]
 
 
 def symbol_floor(archive: pathlib.Path, nm: str, cxxfilt: str | None) -> str:

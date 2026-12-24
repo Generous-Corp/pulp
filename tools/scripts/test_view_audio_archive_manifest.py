@@ -53,6 +53,17 @@ def elf(machine: int) -> bytes:
 ELF_ARM64, ELF_X64 = elf(183), elf(62)
 
 
+def coff(machine: int) -> bytes:
+    return machine.to_bytes(2, "little") + bytes(30)
+
+
+def bigobj(machine: int, version: int = 2) -> bytes:
+    return b"\0\0\xff\xff" + version.to_bytes(2, "little") + machine.to_bytes(2, "little") + bytes(48)
+
+
+COFF_X64, COFF_ARM64 = coff(0x8664), coff(0xAA64)
+
+
 def ar(*members: tuple[bytes, bytes]) -> bytes:
     """A static archive of (header name, contents) members."""
     data = b"!<arch>\n"
@@ -389,8 +400,10 @@ class PlatformTests(ManifestFixture):
         self.archive.write_bytes(ar(*members))
 
     def test_the_manifest_records_the_platform_and_archive_digest(self):
-        for platform, body in (("darwin-arm64", MACHO_ARM64), ("linux-arm64", ELF_ARM64), ("linux-x64", ELF_X64)):
+        for platform, body in (("darwin-arm64", MACHO_ARM64), ("linux-arm64", ELF_ARM64), ("linux-x64", ELF_X64),
+                               ("windows-arm64", COFF_ARM64), ("windows-x64", COFF_X64)):
             with self.subTest(platform=platform):
+                self.archive = self.root / tool.PLATFORMS[platform].archive
                 self.write((b"meter.o", body))
                 code, err = self.describe("--platform", platform)
                 self.assertEqual(code, 0, err)
@@ -418,6 +431,26 @@ class PlatformTests(ManifestFixture):
                 code, err = self.describe("--platform", "linux-arm64")
                 self.assertEqual(code, 2)
                 self.assertIn("b.o (unrecognized format)", err)
+
+    def test_coff_machines_include_bigobj_and_exclude_what_holds_no_native_code(self):
+        self.assertEqual(tool.object_platform(bigobj(0x8664)), "windows-x64")
+        self.assertEqual(tool.object_platform(bigobj(0xAA64)), "windows-arm64")
+        # An import record, a link-time-code object, ARM64EC and x86.
+        for body in (bigobj(0x8664, 0), bigobj(0x8664, 1), coff(0xA641), coff(0x14C), coff(0x8664)[:10]):
+            with self.subTest(body=body[:8]):
+                self.assertIsNone(tool.object_platform(body))
+
+    def test_msvc_names_are_demangled_one_to_one(self):
+        fake = write_exe(self.root / "llvm-undname", (
+            "import sys\n"
+            "for name in sys.stdin.read().splitlines():\n"
+            "    print(name + '\\ndm:' + name + '\\n')\n"))
+        self.assertEqual(tool.demangle(["?a@@YAXXZ", "plain_c", "?b@@YAXXZ"], str(fake)),
+                         ["dm:?a@@YAXXZ", "plain_c", "dm:?b@@YAXXZ"])
+        (self.root / "drop").mkdir()
+        dropping = write_exe(self.root / "drop/llvm-undname", "print('?a@@YAXXZ\\ndm\\n')\n")
+        with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+            tool.demangle(["?a@@YAXXZ", "?b@@YAXXZ"], str(dropping))
 
     def test_an_archive_without_objects_or_with_a_damaged_member_is_refused(self):
         whole = ar((b"a.o", ELF_ARM64))
@@ -715,7 +748,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
         self.assertEqual({name: row.runner for name, row in tool.PLATFORMS.items()},
                          {"darwin-arm64": "macos-15", "linux-arm64": "ubuntu-24.04-arm",
-                          "linux-x64": "ubuntu-24.04"})
+                          "linux-x64": "ubuntu-24.04", "windows-arm64": "windows-11-arm",
+                          "windows-x64": "windows-2022"})
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertEqual(job["env"]["ZERO_AR_DATE"], "1")
         self.assertEqual(job["env"]["CCACHE_DISABLE"], "1")
@@ -921,7 +955,8 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             key, _, value = (root / "output").read_text(encoding="utf-8").strip().partition("=")
             self.assertEqual(key, "pending")
-            self.assertEqual([row["platform"] for row in json.loads(value)], ["linux-arm64", "linux-x64"])
+            self.assertEqual([row["platform"] for row in json.loads(value)],
+                             ["linux-arm64", "linux-x64", "windows-arm64", "windows-x64"])
             calls = (root / "calls").read_text(encoding="utf-8").splitlines()
             self.assertEqual([call.split()[0] for call in calls], ["verify-release", "check-release"])
             self.assertIn("--platform darwin-arm64", calls[0])
