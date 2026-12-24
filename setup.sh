@@ -1689,9 +1689,13 @@ if [ "$PULP_UI" = "vellum" ]; then
         fail "pulp.lock is unreadable, ambiguous or has no vellum.tag; cannot set up PULP_UI=vellum"
     fi
     VELLUM_PLATFORM=""
-    if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-        VELLUM_PLATFORM="darwin-arm64"
-    fi
+    # The key PulpVellumLock.cmake derives for a native build on this host.
+    case "$OS-$ARCH" in
+        Darwin-arm64) VELLUM_PLATFORM="darwin-arm64" ;;
+        Darwin-x86_64) VELLUM_PLATFORM="darwin-x64" ;;
+        Linux-aarch64|Linux-arm64) VELLUM_PLATFORM="linux-arm64" ;;
+        Linux-x86_64) VELLUM_PLATFORM="linux-x64" ;;
+    esac
     # A lock that lists this platform's SDK but gives it no readable url is
     # invalid, not "not yet available": fail rather than continue audio-only.
     if [ -n "$VELLUM_PLATFORM" ] \
@@ -1707,6 +1711,10 @@ if [ "$PULP_UI" = "vellum" ]; then
         VELLUM_TAG="$(vellum_lock_value tag)"
         VELLUM_SDK_CACHE="${PULP_VELLUM_SDK_CACHE:-${HOME}/.cache/pulp/vellum-sdk}"
         VELLUM_SDK_ROOT="${PULP_VELLUM_SDK_ROOT:-${HOME}/.local/share/pulp/vellum}"
+        # Configure stages every platform but darwin-arm64 in its own directory.
+        if [ "$VELLUM_PLATFORM" != "darwin-arm64" ]; then
+            VELLUM_SDK_ROOT="$VELLUM_SDK_ROOT/$VELLUM_PLATFORM"
+        fi
         VELLUM_PREFIX="${PULP_VELLUM_SDK_PREFIX:-${VELLUM_SDK_ROOT}/${VELLUM_TAG}}"
         VELLUM_STAGED="$VELLUM_PREFIX/share/pulp/vellum-sdk/${VELLUM_TAG#v}"
         if dry "python3 tools/scripts/bundle_vellum_sdk.py --vellum pinned --cache-dir $VELLUM_SDK_CACHE --prefix $VELLUM_PREFIX ($(basename "$VELLUM_SDK_URL"))"; then
