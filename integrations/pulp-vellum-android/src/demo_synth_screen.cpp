@@ -241,10 +241,13 @@ class DemoSynthScreen {
         auto& flex = root_.flex();
         flex.padding_top = above / scale_;
         flex.padding_bottom = below / scale_;
-        flex.padding_left = std::max(margin, left / scale_);
-        flex.padding_right = std::max(margin, right / scale_);
-        // A size of 0 lets the tree have the surface's own size.
+        // Android takes a drag that starts at the edge as its Back gesture. Drawn
+        // smaller, a fader at zero would be there without a wider margin.
         const bool shrink = scale_ < 1.0f;
+        const float side = shrink ? 30.0f : margin;
+        flex.padding_left = std::max(side, left) / scale_;
+        flex.padding_right = std::max(side, right) / scale_;
+        // A size of 0 lets the tree have the surface's own size.
         host_->set_design_viewport(shrink ? width_ / scale_ : 0.0f,
                                    shrink ? height_ / scale_ : 0.0f);
     }
