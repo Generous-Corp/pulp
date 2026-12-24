@@ -72,11 +72,11 @@ from the checkout. `pulp create <name> --in-tree` adds an example under
 
 ## Editors and Vellum
 
-On Apple Silicon, `setup.sh` also downloads the
+On hosts `pulp.lock` pins an SDK for, `setup.sh` also downloads the
 [Vellum](https://github.com/Generous-Corp/vellum) SDK named in `pulp.lock`,
 checks its digest, and stages it. Plugins built from the checkout then get
-Vellum editors when the build asks for them (`-DPULP_UI=vellum`). Other
-platforms build with Pulp's in-tree UI layer.
+Vellum editors when the build asks for them (`-DPULP_UI=vellum`). Without that,
+the build uses Pulp's in-tree UI layer.
 
 `PULP_UI=none ./setup.sh` skips Vellum and the Skia and Dawn downloads, for an
 audio-only build. [Choosing a UI](../getting-started/choosing-your-ui.md)

@@ -70,6 +70,39 @@ class PulpLockTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("repeats the key", result.stderr)
 
+    def test_each_target_reads_its_own_platform_entry(self) -> None:
+        targets = {
+            "android-arm64-v8a": {"SYSTEM_NAME": "Android", "ANDROID_ARCH_ABI": "arm64-v8a"},
+            "android-x86_64": {"SYSTEM_NAME": "Android", "ANDROID_ARCH_ABI": "x86_64"},
+            "linux-arm64": {"SYSTEM_NAME": "Linux", "SYSTEM_PROCESSOR": "aarch64"},
+            "linux-x64": {"SYSTEM_NAME": "Linux", "SYSTEM_PROCESSOR": "x86_64"},
+            "windows-arm64": {"SYSTEM_NAME": "Windows", "SYSTEM_PROCESSOR": "ARM64"},
+            "windows-x64": {"SYSTEM_NAME": "Windows", "SYSTEM_PROCESSOR": "AMD64"},
+        }
+        lock = json.loads(LOCK.read_text(encoding="utf-8"))
+        arm64 = lock["vellum"]["sdk"]["darwin-arm64"]
+        for index, key in enumerate(targets, 1):
+            lock["vellum"]["sdk"][key] = {**arm64, "digest": f"{index:064x}"}
+        with tempfile.TemporaryDirectory() as raw:
+            path, script = Path(raw) / "pulp.lock", Path(raw) / "read.cmake"
+            script.write_text(f'include("{LOCK_READER.as_posix()}")\n'
+                              'message("${PULP_VELLUM_LOCK_PLATFORM} [${PULP_VELLUM_sdk_digest}]")\n',
+                              encoding="utf-8")
+            for key, target in targets.items():
+                command = ["cmake", f"-DPULP_VELLUM_LOCK_FILE={path}",
+                           *(f"-DCMAKE_{name}={value}" for name, value in target.items()), "-P", str(script)]
+                for pinned in (True, False):
+                    with self.subTest(target=key, pinned=pinned):
+                        current = json.loads(json.dumps(lock))
+                        if not pinned:
+                            del current["vellum"]["sdk"][key]
+                        path.write_text(json.dumps(current), encoding="utf-8")
+                        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                                                check=False)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        digest = lock["vellum"]["sdk"][key]["digest"] if pinned else ""
+                        self.assertIn(f"{key} [{digest}]", result.stderr)
+
     def test_missing_field_fails_closed(self) -> None:
         lock = copy.deepcopy(self.lock)
         del lock["vellum"]["sdk"]["darwin-arm64"]["digest"]
