@@ -33,6 +33,9 @@ from vellum_closure import (
     unit_public_headers,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 
 # Edges from the two view umbrellas that the allowlist may admit, by exact

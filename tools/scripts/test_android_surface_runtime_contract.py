@@ -14,6 +14,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 ANDROID_RENDER = ROOT / "integrations" / "legacy-platform-hosts" / "android" / "src"
 DEMO = (ANDROID_RENDER / "gpu_surface_android.cpp").read_text(encoding="utf-8")
 RUNTIME = (ANDROID_RENDER / "surface_runtime_android.cpp").read_text(encoding="utf-8")
