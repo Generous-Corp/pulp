@@ -38,6 +38,7 @@ from typing import Iterable
 # on sys.path, so a plain import works from CI, hooks, and ad-hoc runs.
 from gate_common import (
     repo_root,
+    git_changed_sections,
     git_diff_names,
     git_range_trailers,
     git_commit_trailers,
@@ -159,12 +160,30 @@ def self_check(skill_map: SkillMap, skills_dir: Path) -> list[str]:
     return errors
 
 
+def changed_section_patterns(
+    changed: list[str], skill_map: SkillMap, base: str, head: str,
+) -> set[str]:
+    """The map's ``file.md#section`` patterns whose section this range changed."""
+    wanted: dict[str, set[str]] = {}
+    for patterns in skill_map.skills.values():
+        for pattern in patterns:
+            path, marker, _ = pattern.partition("#")
+            if marker and path in changed:
+                wanted.setdefault(path, set()).add(pattern)
+    touched: set[str] = set()
+    for path, patterns in wanted.items():
+        sections = {f"{path}#{name}" for name in git_changed_sections(base, head, path)}
+        touched |= patterns & sections
+    return touched
+
+
 def compute_findings(
     changed: list[str],
     skill_map: SkillMap,
     skills_dir: Path,
     repo: Path,
     bypasses: dict[str, str],
+    sections: Iterable[str] = (),
 ) -> list[Finding]:
     findings: list[Finding] = []
     try:
@@ -179,6 +198,7 @@ def compute_findings(
 
     for skill, patterns in skill_map.skills.items():
         touched = [p for p in changed if _matches_any(p, patterns)]
+        touched += [p for p in patterns if p in sections]
         if not touched:
             continue
         # Require SKILL.md specifically, not side files (fixtures, notes,
@@ -309,6 +329,7 @@ def main(argv: list[str]) -> int:
         skills_dir=cfg.skills_dir,
         repo=root,
         bypasses=bypasses,
+        sections=changed_section_patterns(changed, skill_map, args.base, args.head),
     )
 
     text, code = render_report(findings, cfg.trailer_skill_update, args.mode)

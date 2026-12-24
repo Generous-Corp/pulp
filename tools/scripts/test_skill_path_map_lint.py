@@ -308,6 +308,28 @@ class EmptyRuleTests(unittest.TestCase):
         self.assertEqual(lint.check_empty(skill_map, self.FILES, ["planning"]), [])
 
 
+    def test_a_section_pattern_needs_a_heading_of_a_tracked_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "page.md").write_text("# Page\n\n### Alpha `beta`\n\n```sh\n# gamma\n```\n")
+            (repo / "notes.txt").write_text("# gamma\n")
+            files = ["page.md", "notes.txt"]
+            for pattern, refusal in (
+                ("page.md#alpha-beta", None),
+                ("page.md#gamma", "no heading with the anchor #gamma"),
+                ("page.md#", "no heading"),
+                ("absent.md#alpha-beta", "not tracked"),
+                ("notes.txt#gamma", "only a .md file has"),
+            ):
+                with self.subTest(pattern=pattern):
+                    errors = lint.check_empty(_map(alpha=_entry(pattern)), files, repo=repo)
+                    if refusal is None:
+                        self.assertEqual(errors, [])
+                    else:
+                        self.assertEqual(len(errors), 1)
+                        self.assertIn(refusal, errors[0])
+
+
 class CoClaimRuleTests(unittest.TestCase):
     def test_new_claim_on_an_already_owned_subsystem_is_rejected(self) -> None:
         base = _map(alpha=_entry("core/shared/**"))
@@ -431,11 +453,11 @@ class RealSkillPathMapLintTests(unittest.TestCase):
         """
         skill_map = json.loads((REPO / lint.MAP_RELPATH).read_text())
         files, submodules = lint.index_entries(REPO)
-        self.assertEqual(lint.check_empty(skill_map, files, submodules), [])
+        self.assertEqual(lint.check_empty(skill_map, files, submodules, REPO), [])
 
         name = sorted(skill_map["skills"])[0]
         skill_map["skills"][name]["paths"].append("core/no-such-subsystem/**")
-        errors = lint.check_empty(skill_map, files, submodules)
+        errors = lint.check_empty(skill_map, files, submodules, REPO)
         self.assertTrue(any("core/no-such-subsystem/**" in e for e in errors))
 
     def test_every_skill_directory_has_an_entry(self) -> None:
