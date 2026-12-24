@@ -194,7 +194,7 @@ inline std::filesystem::path resolve_cli_binary(const std::filesystem::path& roo
 /// directly and support both single-config and multi-config generators.
 inline std::filesystem::path resolve_inspect_cli_binary(
     const std::filesystem::path& root) {
-    const auto cli_dir = root / "build" / "tools" / "cli";
+    const auto cli_dir = resolve_build_dir(root) / "tools" / "cli";
     std::vector<std::filesystem::path> candidates;
     auto add_candidates = [&](const std::filesystem::path& dir) {
         candidates.push_back(dir / "pulp-cpp");
