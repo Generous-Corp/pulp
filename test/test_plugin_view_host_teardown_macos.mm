@@ -21,6 +21,7 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -29,9 +30,16 @@
 
 #include <atomic>
 #include <cstdio>
+#include <functional>
 #include <memory>
 
 using namespace pulp::view;
+
+// What the editor's frame callback calls on the view.
+@protocol PulpTestFrameInput
+- (void)setCoalescePointerInput:(BOOL)enabled;
+- (void)flushCoalescedPointerInput;
+@end
 
 namespace {
 
@@ -124,6 +132,160 @@ TEST_CASE("CPU plug-in host: destroying an attached editor releases its view and
     REQUIRE(closed.ran);
     CHECK(closed.view == nil);
     CHECK(closed.layer == nil);
+}
+
+namespace {
+
+enum class CloseFrom { press, drag, held_drag, release, context_menu, key };
+
+const char* name_of(CloseFrom from) {
+    switch (from) {
+    case CloseFrom::press:
+        return "press";
+    case CloseFrom::drag:
+        return "drag";
+    case CloseFrom::held_drag:
+        return "held drag";
+    case CloseFrom::release:
+        return "release";
+    case CloseFrom::context_menu:
+        return "context menu";
+    case CloseFrom::key:
+        return "key";
+    }
+    return "";
+}
+
+// Calls the view as code without ARC does, the host's own frame callback for
+// one: a call through an object pointer here would keep the view alive.
+template <class... Args> void send_without_retain(const void* view, SEL selector, Args... args) {
+    reinterpret_cast<void (*)(const void*, SEL, Args...)>(objc_msgSend)(view, selector, args...);
+}
+
+// Closes its editor from the event named, as a Close button or an Escape does.
+struct ClosingView : View {
+    CloseFrom from{};
+    std::function<void()> close;
+    int closed = 0;
+    void hear(CloseFrom now) {
+        if (now != from || closed != 0)
+            return;
+        ++closed;
+        close();
+    }
+    void on_mouse_down(pulp::view::Point) override {
+        hear(CloseFrom::press);
+    }
+    void on_mouse_drag(pulp::view::Point) override {
+        hear(CloseFrom::drag);
+        hear(CloseFrom::held_drag);
+    }
+    void on_mouse_up(pulp::view::Point) override {
+        hear(CloseFrom::release);
+    }
+    bool accepts_text_input() const override {
+        return true;
+    }
+    bool on_key_event(const KeyEvent&) override {
+        hear(CloseFrom::key);
+        return true;
+    }
+};
+
+} // namespace
+
+// Nothing but the host and the parent window holds the editor's view. Closing
+// the editor gives up both, but must not free the view while the view's own
+// event handler is still running. The handlers are called directly: a window
+// that was never ordered in delivers no mouse events.
+TEST_CASE("plug-in host: a view may close the editor from inside an event",
+          "[plugin-view-host][teardown][macos][lifetime]") {
+    [NSApplication sharedApplication];
+    for (const bool use_gpu : {false, true})
+        for (const auto from : {CloseFrom::press, CloseFrom::drag, CloseFrom::held_drag,
+                                CloseFrom::release, CloseFrom::context_menu, CloseFrom::key})
+            DYNAMIC_SECTION(name_of(from) << (use_gpu ? ", GPU host" : ", CPU host")) {
+                __weak NSView* freed = nil;
+                ClosingView root;
+                root.from = from;
+                root.set_focusable(true);
+                root.set_bounds({0, 0, 64, 40});
+                bool alive_in_its_event = false;
+                @autoreleasepool {
+                    auto host = make_host(root, use_gpu);
+                    REQUIRE(host);
+                    NSWindow* window = hidden_window();
+                    host->attach_to_parent((__bridge void*)window.contentView);
+                    const void* view = nullptr;
+                    @autoreleasepool {
+                        view = host->native_handle();
+                        freed = (__bridge NSView*)view;
+                    }
+                    root.close = [&] {
+                        host.reset();
+                        alive_in_its_event = freed != nil;
+                    };
+                    root.on_context_menu = [&](pulp::view::Point) {
+                        root.hear(CloseFrom::context_menu);
+                    };
+                    const auto mouse = [&](NSEventType type) {
+                        return [NSEvent mouseEventWithType:type
+                                                  location:NSMakePoint(30, 20)
+                                             modifierFlags:0
+                                                 timestamp:NSProcessInfo.processInfo.systemUptime
+                                              windowNumber:window.windowNumber
+                                                   context:nil
+                                               eventNumber:0
+                                                clickCount:1
+                                                  pressure:1.0];
+                    };
+                    const auto send = [&](NSEvent* event, SEL handler) {
+                        if (root.closed != 0)
+                            return;
+                        @autoreleasepool {
+                            send_without_retain(view, handler, event);
+                        }
+                    };
+                    NSEvent* down = mouse(NSEventTypeLeftMouseDown);
+                    NSEvent* moved = mouse(NSEventTypeLeftMouseDragged);
+                    NSEvent* up = mouse(NSEventTypeLeftMouseUp);
+                    NSEvent* key = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                    location:NSZeroPoint
+                                               modifierFlags:0
+                                                   timestamp:down.timestamp
+                                                windowNumber:window.windowNumber
+                                                     context:nil
+                                                  characters:@"a"
+                                 charactersIgnoringModifiers:@"a"
+                                                   isARepeat:NO
+                                                     keyCode:0];
+                    if (from == CloseFrom::context_menu) {
+                        NSEvent* right = mouse(NSEventTypeRightMouseDown);
+                        send(right, @selector(rightMouseDown:));
+                    } else {
+                        send(down, @selector(mouseDown:));
+                        if (from == CloseFrom::held_drag)
+                            send_without_retain(view, @selector(setCoalescePointerInput:), YES);
+                        send(moved, @selector(mouseDragged:));
+                        if (from == CloseFrom::held_drag)
+                            @autoreleasepool {
+                                send_without_retain(view, @selector(flushCoalescedPointerInput));
+                            }
+                        send(up, @selector(mouseUp:));
+                    }
+                    if (from == CloseFrom::key) {
+                        root.claim_input_focus();
+                        [window makeFirstResponder:freed];
+                        send(key, @selector(keyDown:));
+                    }
+                    CHECK(root.closed == 1);
+                    CHECK(alive_in_its_event);
+                    host.reset();
+                    [window close];
+                }
+                drain_main_queue();
+                CHECK(freed == nil);
+            }
 }
 
 #ifdef PULP_HAS_SKIA
