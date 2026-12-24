@@ -381,6 +381,51 @@ TEST_CASE("Vellum-mode MCP dispatches through the broker before replacement guid
     }
 }
 
+TEST_CASE("Vellum-mode MCP names the issue and the way back for each operation it lacks",
+          "[mcp][control][vellum]") {
+    auto state = std::make_shared<FakeState>();
+    set_control_mcp_session_factory_for_test(factory(state));
+    struct Reset {
+        ~Reset() {
+            configure_ui_from_vellum_for_testing(std::nullopt);
+            reset_control_mcp_session_factory_for_test();
+        }
+    } reset;
+    configure_ui_from_vellum_for_testing(true);
+    state->not_built = true;
+
+    constexpr const char* kPulpIssue = "https://github.com/Generous-Corp/pulp/issues/13175";
+    struct Gap {
+        const char* tool;
+        const char* input;
+        const char* tracking;
+    };
+    for (const auto& gap : {
+             Gap{"pulp_control_ui_capture", R"({"target":"window","format":"png"})", kPulpIssue},
+             Gap{"pulp_control_ui_observe", "{}", kPulpIssue},
+             Gap{"pulp_control_logs_read", "{}", kPulpIssue},
+             Gap{"pulp_control_trace_control", R"({"action":"motion-pause"})", kPulpIssue},
+             Gap{"pulp_control_runtime_evaluate",
+                 R"({"source":"1","timeout_ms":100,"idempotency_key":"key-1"})", kPulpIssue},
+             Gap{"pulp_control_gpu_health_read", "{}",
+                 "https://github.com/Generous-Corp/vellum/issues/891"},
+         }) {
+        INFO(gap.tool);
+        state->request.reset();
+        const auto response = choc::json::parse(pulp_mcp::server::handle_request(
+            std::string(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")") +
+            gap.tool + R"(","arguments":{"instance_id":"instance-1","input":)" + gap.input +
+            "}}}"));
+        const auto error = response["result"]["structuredContent"]["error"];
+        REQUIRE(state->request.has_value());
+        CHECK(error["code"].getString() == "capability-unavailable");
+        CHECK(std::string(error["message"].getString()).find("Vellum") != std::string::npos);
+        CHECK(error["tracking"].getString() == gap.tracking);
+        CHECK(std::string(error["replacement"].getString())
+                  .find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos);
+    }
+}
+
 TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][control][vellum]") {
     auto state = std::make_shared<FakeState>();
     pulp_mcp::server::set_trace_control_session_opener_for_test(

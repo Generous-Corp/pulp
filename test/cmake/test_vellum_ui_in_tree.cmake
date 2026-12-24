@@ -705,7 +705,8 @@ function(_vellum_in_tree_control_plugin build_dir)
         "        \"${_src}/probe.cmake\")\n"
         "endif()\n")
 
-    # Refused: UI capture is served by the full composition only.
+    # Refused: UI capture is served by the full composition only. The message
+    # names the mode, the issue and the way back.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
             "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.ui/capture@1"
@@ -714,7 +715,7 @@ function(_vellum_in_tree_control_plugin build_dir)
     if(_rc EQUAL 0)
         message(FATAL_ERROR "real: a plug-in declaring UI capture configured against the contract Standalone composition:\n${_text}")
     endif()
-    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' is not yet implemented by the canonical Standalone adapter"
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' needs Pulp's own UI\\..*PULP_UI_FROM_VELLUM_IN_TREE=ON.*pulp/issues/13175\\..*-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"
         "UI capture refused against the contract Standalone composition")
 
     # Accepted: the set a control-proof plug-in declares (Forge's Instrument

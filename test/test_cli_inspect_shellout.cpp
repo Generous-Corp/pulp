@@ -3,6 +3,7 @@
 #include "test_cli_shellout_helpers.hpp"
 #include "../tools/cli/control_operation_deadline.hpp"
 #include "../tools/cli/control_status_explain.hpp"
+#include "../tools/cli/control_vellum_guidance.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -31,6 +32,26 @@ TEST_CASE("control status explanation does not infer operation gates from regist
     const auto text = pulp::cli::control::status_authority_explanation;
     CHECK(text.find("operation-dependent terms were not evaluated") != std::string_view::npos);
     CHECK(text.find("live and built") == std::string_view::npos);
+}
+
+TEST_CASE("control refusals name Vellum's gaps and the way back",
+          "[cli][inspect][control][vellum]") {
+    using pulp::cli::control::explain_refusal;
+    for (const auto operation : pulp::cli::control::kVellumControlGaps)
+        for (const char* code : {"capability-unavailable", "not_built"}) {
+            const auto text = explain_refusal(true, operation, code, "none of the profile");
+            INFO(operation << " " << code);
+            CHECK(text.starts_with("none of the profile. "));
+            CHECK(text.find(operation) != std::string::npos);
+            CHECK(text.find("comes from Vellum") != std::string::npos);
+            CHECK(text.find("/issues/13175") != std::string::npos);
+            CHECK(text.find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos);
+        }
+    // Pulp's own UI, another reason for the refusal, or an operation the
+    // Vellum mode serves: the target's own words, unchanged.
+    CHECK(explain_refusal(false, "dev.pulp.ui/capture@1", "not_built", "why") == "why");
+    CHECK(explain_refusal(true, "dev.pulp.ui/capture@1", "consent-required", "why") == "why");
+    CHECK(explain_refusal(true, "dev.pulp.state/read@1", "not_built", "why") == "why");
 }
 
 TEST_CASE("control operation deadline spends one deterministic wall-clock budget",

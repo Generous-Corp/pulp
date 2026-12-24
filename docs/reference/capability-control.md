@@ -326,6 +326,26 @@ blank content, malformed producer data, reused lifecycle identity, and missing
 adapter identity all fail closed. This runtime operation remains absent from the
 design-time agent capability manifest.
 
+## Operations a Vellum UI does not serve yet
+
+With `PULP_UI_FROM_VELLUM_IN_TREE=ON`, a Standalone's editor comes from Vellum and
+its control host cannot serve these operations:
+
+| Operation | What is missing |
+|---|---|
+| `dev.pulp.ui/capture@1` | Screenshot of the live editor |
+| `dev.pulp.ui/observe@1` | The live editor's view tree |
+| `dev.pulp.ui/input@1` | Pointer, key and text input to the live editor |
+| `dev.pulp.logs/read@1` | Log reading |
+| `dev.pulp.runtime/evaluate@1` | Running a script in the editor |
+| `dev.pulp.trace/control@1` | Motion trace control |
+| `dev.pulp.gpu/health.read@1` | GPU health |
+
+`pulp_add_plugin` refuses the first six in `CONTROL_CAPABILITIES`. `pulp control` and the
+MCP tools answer `capability-unavailable` or `not_built`, never success, and link
+[pulp#13175](https://github.com/Generous-Corp/pulp/issues/13175), which tracks them. To use
+one now, build with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
+
 ## Vendor operations
 
 A controlled Standalone target can expose its own operations next to the Pulp

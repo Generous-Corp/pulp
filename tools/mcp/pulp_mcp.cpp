@@ -677,8 +677,8 @@ static std::optional<std::string> vellum_mode_control_guidance(const std::string
             name + " is unavailable on the selected target (" + broker_message +
                 "); this MCP client uses Vellum",
             "pulp_screenshot, pulp_get_view_tree and pulp_simulate_click with bundle (a Vellum "
-            "authoring bundle on vellum-app-host); a built plug-in's live editor is not "
-            "reachable yet",
+            "authoring bundle on vellum-app-host); for a built plug-in's live editor, a "
+            "Standalone built with -DPULP_UI_FROM_VELLUM_IN_TREE=OFF",
             kEditorTracking);
     if (name == "pulp_control_gpu_health_read")
         return guidance(
@@ -686,15 +686,16 @@ static std::optional<std::string> vellum_mode_control_guidance(const std::string
                 broker_message + "): this SDK's UI comes from Vellum",
             "`vellum diagnose-gpu` for the GPU and renderer; "
             "`pulp gpu probe --recipe gpu-compute.magnitude.v1 --artifacts ./gpu-artifacts --json` "
-            "for GPU compute in a GPU-enabled SDK",
+            "for GPU compute in a GPU-enabled SDK; a Standalone built with "
+            "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF for this operation",
             "https://github.com/Generous-Corp/vellum/issues/891");
     return guidance(
         name + " is unavailable on the selected target (" + broker_message +
             "): this SDK's "
             "UI comes from Vellum",
         "pulp_control_state_read and pulp_control_instance_read for reads; a Standalone "
-        "built from an SDK with Pulp's own UI for this operation",
-        "https://github.com/Generous-Corp/pulp/issues/13180");
+        "built with -DPULP_UI_FROM_VELLUM_IN_TREE=OFF for this operation",
+        kEditorTracking);
 }
 
 static std::string handle_request_raw(const std::string& json);
