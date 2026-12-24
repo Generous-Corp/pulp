@@ -927,8 +927,8 @@ std::string ControlMcpAdapter::call_tool(std::string_view name, std::string_view
         return success_payload(choc::json::toString(root, false));
     }
 
-    if (!vendor_call && !pulp::cli::control::target_declares(
-                            *item, capability_contract_id(operation->capability)))
+    if (!vendor_call &&
+        !pulp::cli::control::target_declares(*item, capability_contract_id(operation->capability)))
         return error_payload("capability-unavailable",
                              pulp::cli::control::undeclared_explanation(operation->id));
 

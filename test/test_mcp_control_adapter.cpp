@@ -425,8 +425,8 @@ TEST_CASE("Vellum-mode MCP names the issue and the way back for each operation i
     const auto call = [](const Gap& gap, const char* authority) {
         return choc::json::parse(pulp_mcp::server::handle_request(
             std::string(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")") +
-            gap.tool + R"(","arguments":{"instance_id":"instance-1",)" + authority +
-            R"("input":)" + gap.input + "}}}"));
+            gap.tool + R"(","arguments":{"instance_id":"instance-1",)" + authority + R"("input":)" +
+            gap.input + "}}}"));
     };
     const auto check_guidance = [](const choc::value::ValueView& response, const Gap& gap) {
         const auto error = response["result"]["structuredContent"]["error"];
@@ -446,8 +446,7 @@ TEST_CASE("Vellum-mode MCP names the issue and the way back for each operation i
         state->not_built = false;
         state->declared_capabilities =
             R"(["dev.pulp.instance/read@1","dev.pulp.state/read@1","dev.pulp.session/control@1"])";
-        for (const char* authority :
-             {"", R"("profile":"develop",)", R"("grant_id":"grant-1",)"}) {
+        for (const char* authority : {"", R"("profile":"develop",)", R"("grant_id":"grant-1",)"}) {
             INFO(authority);
             state->request.reset();
             state->grant_requests = 0;

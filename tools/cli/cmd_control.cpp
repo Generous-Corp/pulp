@@ -602,8 +602,8 @@ int cmd_control(const std::vector<std::string>& args) {
             return 1;
         const auto result = connection->transport->manage(
             command, choc::json::toString(object, false), *manage_timeout);
-        const auto explanation = explain_refusal(kUiFromVellum, grant_operation, result.status_id,
-                                                 result.explanation);
+        const auto explanation =
+            explain_refusal(kUiFromVellum, grant_operation, result.status_id, result.explanation);
         if (json) {
             auto root = choc::value::createObject("");
             root.addMember("data", choc::json::parse(result.data_json));
@@ -611,8 +611,8 @@ int cmd_control(const std::vector<std::string>& args) {
             root.addMember("status", choc::value::createString(result.status_id));
             std::cout << choc::json::toString(root, false) << '\n';
         } else
-            std::cout << result.status_id
-                      << (explanation.empty() ? "" : ": " + explanation) << '\n';
+            std::cout << result.status_id << (explanation.empty() ? "" : ": " + explanation)
+                      << '\n';
         return (result.status_id == "granted" || result.status_id == "revoked") ? 0 : 1;
     }
     if (verb == "artifact") {
@@ -704,8 +704,7 @@ int cmd_control(const std::vector<std::string>& args) {
             : !validate_control_json_schema(params, vendor_input_schema, &diagnostics))
         return fail("invalid-request", diagnostics.explanation, json);
     if (descriptor && capability_is_grantable(descriptor->capability) &&
-        !pulp::cli::control::target_declares(*item,
-                                             capability_contract_id(descriptor->capability)))
+        !pulp::cli::control::target_declares(*item, capability_contract_id(descriptor->capability)))
         return fail("capability-unavailable",
                     explain_refusal(kUiFromVellum, operation, "capability-unavailable",
                                     pulp::cli::control::undeclared_explanation(operation)),
@@ -723,10 +722,10 @@ int cmd_control(const std::vector<std::string>& args) {
         const auto issued = connection->transport->manage(
             "grant-request", choc::json::toString(grant_params, false), *grant_timeout);
         if (issued.status_id != "granted")
-            return fail(issued.status_id,
-                        explain_refusal(kUiFromVellum, operation, issued.status_id,
-                                        issued.explanation),
-                        json);
+            return fail(
+                issued.status_id,
+                explain_refusal(kUiFromVellum, operation, issued.status_id, issued.explanation),
+                json);
         try {
             const auto data = choc::json::parse(issued.data_json);
             if (!data.isObject() || !data.hasObjectMember("grant_id") ||
@@ -774,10 +773,9 @@ int cmd_control(const std::vector<std::string>& args) {
     request.request_hash = control_request_hash(request).value_or("");
     const auto result = client.request(request, *final_timeout);
     if (!result.response)
-        return fail(result.error_code,
-                    explain_refusal(kUiFromVellum, operation, result.error_code,
-                                    result.explanation),
-                    json);
+        return fail(
+            result.error_code,
+            explain_refusal(kUiFromVellum, operation, result.error_code, result.explanation), json);
     const auto& receipt = *result.response;
     const auto explanation = explain_refusal(
         kUiFromVellum, operation,

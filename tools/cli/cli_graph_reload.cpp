@@ -205,8 +205,7 @@ void GraphReloadWatch::poll() {
         return;
     case GraphReloadOutcome::AuthorityRefused:
         halted_ = true;
-        std::cerr << graph_reload_authority_message(receipt.str(), options_.instance)
-                  << std::flush;
+        std::cerr << graph_reload_authority_message(receipt.str(), options_.instance) << std::flush;
         return;
     case GraphReloadOutcome::Unknown:
         halted_ = true;

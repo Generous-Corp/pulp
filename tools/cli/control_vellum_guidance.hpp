@@ -10,8 +10,8 @@ namespace pulp::cli::control {
 /// Control operations a Standalone cannot serve while its editor comes from
 /// Vellum (PULP_UI_FROM_VELLUM_IN_TREE). Tracked in kVellumControlIssue.
 inline constexpr std::array<std::string_view, 7> kVellumControlGaps = {
-    "dev.pulp.ui/capture@1",       "dev.pulp.ui/input@1",      "dev.pulp.ui/observe@1",
-    "dev.pulp.logs/read@1",        "dev.pulp.runtime/evaluate@1", "dev.pulp.trace/control@1",
+    "dev.pulp.ui/capture@1",      "dev.pulp.ui/input@1",         "dev.pulp.ui/observe@1",
+    "dev.pulp.logs/read@1",       "dev.pulp.runtime/evaluate@1", "dev.pulp.trace/control@1",
     "dev.pulp.gpu/health.read@1",
 };
 inline constexpr std::string_view kVellumControlIssue =
