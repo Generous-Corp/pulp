@@ -178,14 +178,15 @@ if(TARGET pulp::host)
         PUBLIC pulp::inspect-runtime pulp::host)
 endif()
 
-add_library(pulp-inspect-graph-runtime
-    src/control_signal_graph_executor.cpp)
-add_library(pulp::inspect-graph-runtime ALIAS pulp-inspect-graph-runtime)
-target_include_directories(pulp-inspect-graph-runtime
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>)
+# Executes against pulp::host, which iOS does not build.
 if(TARGET pulp::host)
+    add_library(pulp-inspect-graph-runtime
+        src/control_signal_graph_executor.cpp)
+    add_library(pulp::inspect-graph-runtime ALIAS pulp-inspect-graph-runtime)
+    target_include_directories(pulp-inspect-graph-runtime
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:include>)
     target_link_libraries(pulp-inspect-graph-runtime
         PUBLIC pulp::inspect-runtime pulp::host)
 endif()

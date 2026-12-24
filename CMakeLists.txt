@@ -781,7 +781,7 @@ add_subdirectory(tools/cli/gpu_health)
 # The control manifest and protocol registry are CPU-only audit data and remain
 # available even when live Inspector support is disabled. inspect/CMakeLists.txt
 # returns after that foundation in production-stripped configurations.
-if(NOT PULP_ANDROID_UI_OFF AND NOT IOS)
+if(NOT PULP_ANDROID_UI_OFF)
     add_subdirectory(inspect)
 endif()
 

@@ -338,7 +338,6 @@ if(APPLE)
         # The UIKit window host and accessibility sources are added by
         # the legacy platform hosts package.
         target_sources(pulp-view-core PRIVATE
-            src/drag_drop_ios.cpp
             # Bridge stubs compile on iOS too. They provide
             # set_screenshot_provider / has_* registration APIs
             # unconditionally; create/render impls stay gated by
