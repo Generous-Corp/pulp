@@ -11,10 +11,11 @@
     "core/view/src/design_swift_codegen.cpp"
   ],
   "vellum_inherits": false,
-  "rationale": "Imported text in generated line comments can no longer end the comment. The framework emitters already encode this text with their own emit_comment helper, so a re-export is not needed.",
+  "rationale": "Imported text in generated line comments can no longer end the comment, or splice the next line of generated C++ into it. The framework emitters already encode this text with their own emit_comment helper, so a re-export is not needed.",
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum@f95fdaf7e69d14f93b644483689c4963302080db",
   "covers_commits": [
-    "afb03cdc8dc72f3a5c0cf012c8a7faa7f2a26f9f"
+    "afb03cdc8dc72f3a5c0cf012c8a7faa7f2a26f9f",
+    "9727165d4108be9765f4c7dab13f1bf4bf86a266"
   ]
 }
