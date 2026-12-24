@@ -12,6 +12,7 @@
 
 #include <pulp/events/main_thread_dispatcher.hpp>
 #include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/editor_drop_target.hpp>
 #include <pulp/state/store.hpp>
 
 #include <algorithm>
@@ -66,7 +67,7 @@ struct Run {
             if (frame >= kLastFrame)
                 close_app();
         };
-        return run_sdl_contract_editor(processor, store, factory, options, seams);
+        return run_sdl_contract_editor(processor, store, *factory_used, options, seams);
     }
 
     void push(SDL_Event event) {
@@ -80,6 +81,15 @@ struct Run {
     void close_app() {
         id = main_id;
         close();
+    }
+    void drop(SDL_EventType type, const char* data = nullptr, float x = 0, float y = 0) {
+        SDL_Event event{};
+        event.type = type;
+        event.drop.windowID = id;
+        event.drop.data = data;
+        event.drop.x = x;
+        event.drop.y = y;
+        SDL_PushEvent(&event);
     }
     void key(SDL_Scancode scancode, SDL_Keymod mod = SDL_KMOD_NONE, bool down = true,
              bool repeat = false) {
@@ -102,6 +112,7 @@ struct Run {
     test_support::PlainContractProcessor processor;
     state::StateStore store;
     test_support::RecordingContractFactory factory;
+    format::EditorFactory* factory_used = &factory;
     StandaloneContractEditorOptions options;
     SdlStandaloneSeams seams;
     std::function<void(int)> on_frame;
@@ -113,6 +124,49 @@ struct Run {
 };
 
 using WindowSize = std::pair<int, int>;
+
+// The recording editor, taking drops as well.
+class DropEditor final : public test_support::RecordingContractEditor,
+                         public format::EditorDropTarget {
+  public:
+    using RecordingContractEditor::RecordingContractEditor;
+    void drag_moved(double x, double y) override {
+        note("move " + at(x, y));
+    }
+    bool dropped(const format::EditorDrop& drop, double x, double y) override {
+        std::string what = "drop " + at(x, y);
+        for (const auto& file : drop.files)
+            what += " " + file;
+        if (!drop.text.empty())
+            what += " text:" + drop.text;
+        note(what);
+        return true;
+    }
+    void drag_left() override {
+        note("left");
+    }
+
+  private:
+    static std::string at(double x, double y) {
+        return std::to_string(static_cast<int>(x)) + "," + std::to_string(static_cast<int>(y));
+    }
+    static void note(const std::string& call) {
+        contract_log().calls.push_back(call);
+    }
+};
+class DropFactory final : public format::EditorFactory {
+  public:
+    bool supports(format::EditorRole role) const override {
+        return role == format::EditorRole::editor;
+    }
+    std::unique_ptr<format::Editor> create(format::Processor&, format::EditorContext& context,
+                                           format::EditorRole role) override {
+        return std::make_unique<DropEditor>(context, role, alive_);
+    }
+
+  private:
+    std::shared_ptr<const int> alive_ = std::make_shared<int>(0);
+};
 
 #if defined(__APPLE__)
 // The session's resize timer as Windows and Linux run it: over the window's own
@@ -551,6 +605,76 @@ TEST_CASE("an SDL standalone keeps running when its settings editor cannot open"
     CHECK(contract_log().settings_created == 1);
     CHECK(contract_log().settings_idles == 0);
     CHECK(contract_log().live == 0);
+}
+
+TEST_CASE("the SDL standalone hands each drag to an editor that takes drops",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    DropFactory factory;
+    run.factory_used = &factory;
+    run.scale = 2.0; // positions stay in window units
+    const auto seen = [&] { return std::exchange(contract_log().calls, {}); };
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            seen();
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 10, 20);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 30, 40);
+            run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 30, 40);
+            run.drop(SDL_EVENT_DROP_FILE, "/b.wav", 30, 40);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 30, 40);
+        }
+        if (frame == 3) {
+            CHECK(seen() ==
+                  std::vector<std::string>{"move 10,20", "move 30,40", "drop 30,40 /a.wav /b.wav"});
+            // Text of three lines is one drop, with nothing left of the last.
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            for (const char* line : {"one", "two", "three"})
+                run.drop(SDL_EVENT_DROP_TEXT, line, 5, 6);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 5, 6);
+        }
+        if (frame == 5) {
+            CHECK(seen() == std::vector<std::string>{"drop 5,6 text:one\ntwo\nthree"});
+            // A drag that leaves, and one over another window.
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 1, 2);
+            run.drop(SDL_EVENT_DROP_COMPLETE);
+            run.id += 1000;
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 3, 4);
+            run.id = run.main_id;
+        }
+        if (frame == 7) {
+            CHECK(seen() == std::vector<std::string>{"move 1,2", "left"});
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 7, 8);
+        }
+        if (frame == 9)
+            run.close_app(); // in the middle of a drag
+    };
+    REQUIRE(run());
+    CHECK(count_calls("left") == 1);
+    CHECK(index_of("left") < index_of("detach"));
+}
+
+TEST_CASE("an SDL standalone editor without the drop interface hears nothing of a drag",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            contract_log().calls.clear();
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 10, 20);
+            run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 10, 20);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 10, 20);
+        }
+        if (frame == 4) {
+            CHECK(contract_log().calls.empty());
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 4);
+    CHECK(count_calls("detach") == 1);
 }
 
 TEST_CASE("a headless SDL standalone run captures its frame and ends",

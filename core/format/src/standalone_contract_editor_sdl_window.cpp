@@ -5,6 +5,7 @@
 #include "standalone_contract_editor_sdl_platform.hpp"
 
 #include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/editor_drop_target.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone_panel.hpp>
 #include <pulp/platform/test_visibility.hpp>
@@ -93,6 +94,7 @@ class SdlEditorWindow {
     void close() {
         if (session_) {
             closing_ = true;
+            end_drag();
             if (shown_)
                 session_->visibility_changed(false);
             session_->detach();
@@ -151,6 +153,44 @@ class SdlEditorWindow {
         }
     }
 
+    /// Pass on a drag from another application. SDL's window receives it even
+    /// when it is over the editor's child window.
+    void handle_drop(const SDL_DropEvent& event) {
+        if (window_ == nullptr || !session_ || closing_ ||
+            event.windowID != SDL_GetWindowID(window_))
+            return;
+        auto* target = editor_drop_target_of(session_->editor());
+        if (target == nullptr)
+            return;
+        switch (event.type) {
+        case SDL_EVENT_DROP_POSITION:
+            dragging_ = true;
+            target->drag_moved(event.x, event.y);
+            break;
+        case SDL_EVENT_DROP_FILE:
+            if (event.data != nullptr)
+                drop_.files.emplace_back(event.data);
+            break;
+        case SDL_EVENT_DROP_TEXT:
+            // SDL sends dropped text one line at a time.
+            if (event.data != nullptr)
+                drop_.text += (drop_.text.empty() ? "" : "\n") + std::string(event.data);
+            break;
+        case SDL_EVENT_DROP_COMPLETE: {
+            const auto drop = std::exchange(drop_, {});
+            if (drop.files.empty() && drop.text.empty()) {
+                end_drag();
+                break;
+            }
+            dragging_ = false;
+            target->dropped(drop, event.x, event.y);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
     /// Take the size the window has now, ahead of the event that reports it.
     void follow_window() {
         int width = 0, height = 0;
@@ -179,6 +219,14 @@ class SdlEditorWindow {
     }
 
   private:
+    void end_drag() {
+        drop_ = {};
+        if (!std::exchange(dragging_, false))
+            return;
+        if (auto* target = editor_drop_target_of(session_->editor()))
+            target->drag_left();
+    }
+
     double window_scale() const {
         const double scale =
             seams_.window_scale ? seams_.window_scale(window_) : sdl_window_scale(window_);
@@ -277,6 +325,8 @@ class SdlEditorWindow {
     NativeParent parent_;
     double scale_ = 1.0;
     std::optional<std::pair<int, int>> echo_;
+    EditorDrop drop_;
+    bool dragging_ = false;
     bool shown_ = false;
     bool closing_ = false;
 };
@@ -547,6 +597,10 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
                     event.window.windowID == settings_id())
                     settings->request_close();
             }
+        } else if (event.type >= SDL_EVENT_DROP_FILE && event.type <= SDL_EVENT_DROP_POSITION) {
+            window.handle_drop(event.drop);
+            if (settings)
+                settings->window().handle_drop(event.drop);
         }
         waiting = true;
     };

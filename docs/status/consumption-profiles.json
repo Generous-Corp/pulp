@@ -347,6 +347,7 @@
       "pulp/format/editor_automation.hpp",
       "pulp/format/editor_automation_requests.hpp",
       "pulp/format/editor_automation_result.hpp",
+      "pulp/format/editor_drop_target.hpp",
       "pulp/format/editor_host.hpp",
       "pulp/format/editor_host_kind.hpp",
       "pulp/format/editor_idle_pump.hpp",

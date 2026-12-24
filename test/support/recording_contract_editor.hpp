@@ -194,7 +194,7 @@ class RecordingAutomationRequests final : public format::EditorAutomation,
 
 /// 400x300 preferred, 200x150 to 800x600, holds 4:3, refuses anything under
 /// 200x150, forwards Space and consumes every other key.
-class RecordingContractEditor final : public format::Editor {
+class RecordingContractEditor : public format::Editor {
   public:
     /// `owner` expires with the factory, a member of the processor.
     explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role,
