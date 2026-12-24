@@ -557,6 +557,10 @@ class VellumResolveTests(ResolveCase):
         release_path.write_text(json.dumps(release), encoding="utf-8")
         return digest, archive
 
+    def staged(self, platform: str) -> Path:
+        version = PINNED.removeprefix("v")
+        return self.sdk_root / platform / PINNED / "share/pulp/vellum-sdk" / version
+
     @needs_darwin
     def test_each_apple_target_fetches_its_own_archive_by_digest(self) -> None:
         targets = {
@@ -576,7 +580,7 @@ class VellumResolveTests(ResolveCase):
                 downloads = [call for call in result.calls if call.endswith(".tar.gz")]
                 self.assertEqual(downloads, [
                     f"download {CANONICAL}{PINNED}/vellum-sdk-{PINNED.removeprefix('v')}-{platform}.tar.gz"])
-                recorded = next((self.sdk_root / platform).rglob("pulp-sdk-digest.txt"))
+                recorded = self.staged(platform) / "pulp-sdk-digest.txt"
                 self.assertEqual(recorded.read_text(encoding="utf-8").strip(), digests[platform])
 
     @needs_darwin
@@ -594,7 +598,7 @@ class VellumResolveTests(ResolveCase):
         # Served under the Intel name.
         shutil.copyfile(arm64, archive)
         self.assertRefused(self.configure(*intel), "could not be staged or verified")
-        self.assertFalse(list(self.sdk_root.rglob("VellumConfig.cmake")))
+        self.assertFalse(self.staged("darwin-x64").exists())
         # Named by the caller.
         named = self.configure(*intel, f"-DPULP_VELLUM_SDK_ARCHIVE={arm64}")
         self.assertRefused(named, "SDK archive digest mismatch", digest)

@@ -317,7 +317,8 @@ class UpdaterTests(unittest.TestCase):
         self.assertTrue(any("WARNING" in line and "ios-device-arm64" in line for line in lines), lines)
 
     def test_an_unknown_platform_name_gets_no_entry(self) -> None:
-        run(self.tree, self.platform_release({"plan9-mips": SDK_BYTES}))
+        # WebAssembly ships inside the SDK as a web payload, not as an SDK of its own.
+        run(self.tree, self.platform_release({"plan9-mips": SDK_BYTES, "wasm32": SDK_BYTES}))
         self.assertEqual(set(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk"]), {"darwin-arm64"})
 
     def test_current_v1_release_migrates_without_changing_the_pins(self) -> None:
