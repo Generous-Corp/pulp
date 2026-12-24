@@ -153,6 +153,20 @@ class RealConfig(unittest.TestCase):
         self.assertNotEqual(merge_group.labels, raw_selector)
         self.assertNotIn(_class_label("pull_request"), merge_group.labels)
 
+    def test_selector_carrying_a_class_may_hold_no_omit_or_second_class(self):
+        # build.yml leaves such a selector as written for that class's event.
+        omitted = _raw()["event_class_v2"]["omit_labels"][0]
+        for extra in (omitted, _class_label("merge_group")):
+            raw = _raw()
+            lane = self._lane(raw, GATE)
+            self.assertIn(_class_label("pull_request"), lane["expect"])
+            lane["expect"] = [*lane["expect"], extra]
+            rows = _for(_rows(raw), GATE)
+            self.assertTrue(rows, extra)
+            self.assertFalse(
+                [r for r in rows if r.verdict == st.REACHABLE], extra)
+            self.assertIn("event-class label together", rows[0].detail, extra)
+
     def test_release_lane_is_minted_for_releases_and_rides_for_the_rest(self):
         # Releases deliberately request the gate's dispatched base labels. A
         # workflow with a release tier on them is REACHABLE; one with none is

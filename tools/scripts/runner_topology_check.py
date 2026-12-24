@@ -1226,8 +1226,16 @@ def _event_projection(contract: Contract) -> tuple[dict[str, Any] | None, str | 
         return None, "event-class-v2 profile declarations must be unique"
     if len(omit_labels) != 1:
         return None, "event-class-v2 requires exactly one legacy omit label"
-    # build.yml drops the omit label and any class label the selector already
-    # carries before appending this event's class, so neither is part of the base.
+    # build.yml rewrites a selector only when it lacks the event's own class. A
+    # selector that carries one therefore reaches that event as written, so it
+    # may hold neither an omit label nor a second class label.
+    carried = [label for label in labels if label in matching[0].expect]
+    if carried and (len(carried) > 1
+                    or any(label in matching[0].expect for label in omit_labels)):
+        return None, ("pre-dispatch selector carries an event-class label together "
+                      "with an omit label or a second class label")
+    # Otherwise the rewrite drops both kinds before appending this event's class,
+    # so neither is part of the base.
     base = [label for label in matching[0].expect
             if label not in omit_labels and label not in labels]
     tiers = [{key: row[key] for key in ("label", "workflow", "runner_group_id")}
