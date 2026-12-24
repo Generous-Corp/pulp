@@ -76,7 +76,9 @@ set(_PULP_GPU_DSP_SOURCES
 # a lane macro would be a second source of truth that could disagree with the
 # toolchain. When you go looking for the browser arm (plain wgpuCreateInstance, no
 # dawn::native proc table, no blocking event-queue pump), grep __EMSCRIPTEN__.
-set(_PULP_GPU_DSP_DEFINES PULP_HAS_DAWN=1)
+set(_PULP_GPU_DSP_DEFINES PULP_HAS_DAWN=1 GPU_HAS_DAWN=1
+    GPU_SOFTWARE_ADAPTER_ENV="PULP_GPU_SOFTWARE_ADAPTER"
+    GPU_LOG_BRIDGE_ENV="PULP_GPU_LOG_BRIDGE")
 
 # pulp_add_gpu_dsp_module(<Name>
 #     ENTRY    <entry.cpp>          # required: the pulp_gpu_* C ABI entry point

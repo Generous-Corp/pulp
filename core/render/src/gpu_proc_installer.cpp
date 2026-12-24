@@ -7,12 +7,12 @@
 namespace pulp::render {
 
 namespace detail {
-#if defined(PULP_DAWN_PROCS_HOST_OWNED)
-// The embedding host owns Dawn's proc table, so Pulp has no installer of its
+#if defined(GPU_DAWN_PROCS_HOST_OWNED)
+// The embedding host owns Dawn's proc table, so the library has no installer of its
 // own: until the host registers one, every Dawn object creation fails.
 bool refuse_unowned_dawn_procs(void* /*context*/, std::string* error) {
     if (error != nullptr)
-        *error = "Dawn proc table is host-owned (PULP_DAWN_PROCS_HOST_OWNED) and no host "
+        *error = "Dawn proc table is host-owned (GPU_DAWN_PROCS_HOST_OWNED) and no host "
                  "installer is registered; call set_dawn_proc_installer() before creating "
                  "any GpuSurface or GpuCompute";
     return false;
@@ -27,7 +27,7 @@ bool install_native_dawn_procs(void* context, std::string* error);
 namespace {
 
 detail::DawnProcInstallerRegistry& registry() {
-#if defined(PULP_DAWN_PROCS_HOST_OWNED)
+#if defined(GPU_DAWN_PROCS_HOST_OWNED)
     static detail::DawnProcInstallerRegistry instance(
         DawnProcInstaller{&detail::refuse_unowned_dawn_procs, nullptr});
 #else

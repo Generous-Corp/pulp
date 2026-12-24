@@ -851,6 +851,8 @@ if(PULP_ENABLE_INSPECTOR)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_installed_host_runtime_consumer.cmake)
         set_tests_properties(cmake-installed-host-runtime-consumer PROPERTIES
             LABELS "cmake;sdk;inspect;control;headless"
+            # The test installs the whole SDK, so a targeted build needs its archives.
+            PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
             COST 30)
     endif()
 

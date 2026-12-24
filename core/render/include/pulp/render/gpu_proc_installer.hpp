@@ -6,22 +6,22 @@
 // ensure_dawn_procs() first, and that resolves the process's installer exactly
 // once.
 //
-// By default the installer is Pulp's own: it installs Dawn's native procs once
-// per process. A build configured with PULP_DAWN_PROCS_HOST_OWNED has no
+// By default the installer is the default: it installs Dawn's native procs once
+// per process. A build configured with GPU_DAWN_PROCS_HOST_OWNED has no
 // default: ensure_dawn_procs() fails until a host registers an installer. An embedding host that owns the table instead (because it
 // authenticates the Dawn build, shares the table with other code, or installs
 // it itself) registers its installer with set_dawn_proc_installer() before any
 // GpuSurface or GpuCompute is created. An installer may install the table, or
-// only verify that the host already did and report failure otherwise; Pulp
+// only verify that the host already did and report failure otherwise; the library
 // treats both the same way and creates no Dawn object until one returns true.
 //
 // The header names no Dawn type, so it stays usable from code that links the
 // GPU device API alone.
 #pragma once
 
-#if defined(PULP_GPU_RUNTIME)
-// This build's device layer is gpu-runtime's (tools/cmake/PulpGpuRuntime.cmake):
-// these are its types and functions under their Pulp names, so a Pulp object
+#if defined(GPU_RUNTIME)
+// This build's device layer is the shared GPU runtime:
+// these are its types and functions under their shared names, so a shared object
 // and a gpu-runtime object are one and the same.
 #include <gpu_runtime/gpu_proc_installer.hpp>
 
@@ -30,7 +30,7 @@ using gpu_runtime::DawnProcInstaller;
 using gpu_runtime::ensure_dawn_procs;
 using gpu_runtime::set_dawn_proc_installer;
 } // namespace pulp::render
-#else // !PULP_GPU_RUNTIME
+#else // !GPU_RUNTIME
 
 #include <string>
 
@@ -48,7 +48,7 @@ struct DawnProcInstaller {
     void* context = nullptr;
 };
 
-/// Register the process's Dawn proc-table installer in place of Pulp's
+/// Register the process's Dawn proc-table installer in place of the default
 /// native default.
 ///
 /// Call it before the first GpuSurface or GpuCompute is created. Registering
@@ -71,4 +71,4 @@ struct DawnProcInstaller {
 
 } // namespace pulp::render
 
-#endif // PULP_GPU_RUNTIME
+#endif // GPU_RUNTIME
