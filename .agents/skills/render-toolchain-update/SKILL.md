@@ -533,6 +533,10 @@ retain those fields in the PR/landing evidence.
   their portable releases with a normal ubuntu-latest artifact.
 - `fetch_skia_for_release.py` platform keys must match the manifest exactly (notably
   `wasm-wasm32`).
+- A new wasm slice can come from a newer Emscripten than the web lanes install.
+  Compare the release's `emsdk-toolchain` asset with
+  `determinism.web_toolchain.emscripten`, move both together, and dispatch
+  `web-plugins.yml` yourself: a manifest-only change does not trigger it.
 - After a Skia pin bump, the gate VMs download the new archive until each tartci
   host's artifact cache holds it (`scripts/artifact-cache.sh add --url <asset>
   --sha256 <pin>` in tartci). That is a speed loss only: the fetcher prefers
