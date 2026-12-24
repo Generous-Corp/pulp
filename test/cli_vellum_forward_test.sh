@@ -116,19 +116,36 @@ printf '%s\n' "$real_sdk" ui build --out out > "$work/expected"
 cmp -s "$work/argv" "$work/expected" ||
   fail "bundled Vellum got: $(cat "$work/argv"); expected: $(cat "$work/expected")"
 
-# PULP_VELLUM_CLI, then PATH, still win over the bundle.
+# PULP_VELLUM_CLI wins over the bundle.
 rm -f "$work/argv"
 status=0
 VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/vellum" PATH=/usr/bin:/bin \
   "$work/bin/pulp-cpp" ui build > "$work/out" 2>&1 || status=$?
 [ "$status" = 7 ] || fail "PULP_VELLUM_CLI did not win over the bundle: $status"
+
+# A `vellum` on PATH that reports $1, forwards like the stub, and marks any run.
 mkdir -p "$work/path"
-cp "$work/vellum" "$work/path/vellum"
-rm -f "$work/argv"
-status=0
-env -u PULP_VELLUM_CLI VELLUM_STUB_ARGV="$work/argv" PATH="$work/path:/usr/bin:/bin" \
-  "$work/bin/pulp-cpp" ui build > "$work/out" 2>&1 || status=$?
-[ "$status" = 7 ] || fail "vellum on PATH did not win over the bundle: $status"
+vellum_on_path() {
+  cat > "$work/path/vellum" <<STUB
+#!/bin/sh
+: > "$work/path-ran"
+if [ "\$1" = --version ]; then echo "$1"; exit 0; fi
+exec "$work/vellum" "\$@"
+STUB
+  chmod +x "$work/path/vellum"
+}
+through_path() {
+  rm -f "$work/argv" "$work/path-ran"
+  status=0
+  env -u PULP_VELLUM_CLI VELLUM_STUB_ARGV="$work/argv" PATH="$work/path:/usr/bin:/bin" \
+    "$work/bin/pulp-cpp" ui build --out out > "$work/out" 2>&1 || status=$?
+}
+
+# The bundle wins over a vellum on PATH, which is not even asked its version.
+vellum_on_path "vellum 0.1.7"
+through_path
+[ "$status" = 5 ] || fail "an old vellum on PATH won over the bundle: $status $(cat "$work/out")"
+[ ! -e "$work/path-ran" ] || fail "the vellum on PATH ran although the bundle is present"
 
 # A vellum_cli.py that is a symlink out of the pinned directory is not run.
 mkdir -p "$work/elsewhere"
@@ -161,4 +178,31 @@ bundled
 [ "$status" = 2 ] || fail "pulp ui without any Vellum returned $status, expected 2"
 grep -qF "install.sh\" --version $pin" "$work/out" ||
   fail "no-Vellum message does not name the pinned install command: $(cat "$work/out")"
+
+# Without a bundle, PATH is used only when it is the pinned version.
+vellum_on_path "vellum $pin"
+through_path
+[ "$status" = 7 ] || fail "the pinned vellum on PATH was not used: $status $(cat "$work/out")"
+printf '%s\n' ui build --out out > "$work/expected"
+cmp -s "$work/argv" "$work/expected" || fail "vellum on PATH got: $(cat "$work/argv")"
+for reported in "vellum 0.1.7" "vellum $pin.1" "something else"; do
+  vellum_on_path "$reported"
+  through_path
+  [ "$status" = 2 ] || fail "a PATH vellum reporting '$reported' returned $status, expected 2"
+  [ ! -e "$work/argv" ] || fail "a PATH vellum reporting '$reported' was given the command"
+  case "$reported" in
+    vellum*) says="($work/path/vellum) is version ${reported#vellum }." ;;
+    *) says="($work/path/vellum) did not report its version." ;;
+  esac
+  grep -qF "$says" "$work/out" || fail "found version not named: $(cat "$work/out")"
+  grep -qF "This Pulp uses Vellum $pin." "$work/out" || fail "needed version not named: $(cat "$work/out")"
+  grep -qF "install.sh\" --version $pin" "$work/out" || fail "install command absent: $(cat "$work/out")"
+done
+# The same old vellum runs when it is named on purpose.
+vellum_on_path "vellum 0.1.7"
+rm -f "$work/argv"
+status=0
+VELLUM_STUB_ARGV="$work/argv" PULP_VELLUM_CLI="$work/path/vellum" PATH=/usr/bin:/bin \
+  "$work/bin/pulp-cpp" ui build > "$work/out" 2>&1 || status=$?
+[ "$status" = 7 ] || fail "PULP_VELLUM_CLI naming an old vellum returned $status, expected 7"
 echo "PASS: pulp ui forwards to vellum, including the Vellum the SDK bundles; import-design names vellum import"

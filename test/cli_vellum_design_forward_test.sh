@@ -68,14 +68,16 @@ pulp design-debug --prompt "warm EQ" --script=mine.js
 printf '%s\n' "$sdk" "$tool" design-debug --prompt "warm EQ" --script=mine.js > "$work/expected"
 expect "design-debug with --script=mine.js"
 
-# Another Vellum, chosen by PATH or PULP_VELLUM_CLI, is not handed this SDK's tool.
+# A vellum on PATH does not displace this build's SDK. One chosen by
+# PULP_VELLUM_CLI does, and is not handed this SDK's tool.
 mkdir -p "$work/other"
 printf '#!/bin/sh\nexec /usr/bin/env python3 "%s" "$@"\n' "$sdk/vellum_cli.py" > "$work/other/vellum"
 chmod +x "$work/other/vellum"
-printf '%s\n' "" "" design-debug --script mine.js > "$work/expected"
+printf '%s\n' "$sdk" "$tool" design-debug --script mine.js > "$work/expected"
 search_path="$work/other:/usr/bin:/bin"
 pulp design-debug --script mine.js
-expect "design-debug through a vellum on PATH"
+expect "design-debug with another vellum on PATH"
+printf '%s\n' "" "" design-debug --script mine.js > "$work/expected"
 search_path=/usr/bin:/bin
 other_cli="$work/other/vellum"
 pulp design-debug --script mine.js
