@@ -351,9 +351,9 @@ grant. An operation it does not declare is refused as `capability-unavailable`, 
 `--profile` or an existing `--grant`; one it declares but was built without is `not_built`.
 Neither is reported as a permission failure. When the tool itself was built with its UI from
 Vellum, the refusal adds that the target may come from Vellum mode and links
-the [Pulp control gap issue](https://github.com/Generous-Corp/pulp/issues/13175), which tracks
-these operations, and the [Vellum GPU-health issue](https://github.com/Generous-Corp/vellum/issues/891)
-for the MCP tools.
+[pulp#13175](https://github.com/Generous-Corp/pulp/issues/13175), which tracks these operations.
+For GPU health, the MCP tools link
+[vellum#891](https://github.com/Generous-Corp/vellum/issues/891) instead.
 
 ## Vendor operations
 
