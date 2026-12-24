@@ -80,7 +80,6 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     "pulp-svg-probe|includes pulp/view headers"
     "pulp-annotated-capture|includes pulp/view headers"
     "pulp-annotated-capture-import|includes pulp/view headers"
-    "pulp-design-ab|tools/design-ab includes pulp/view headers"
     "pulp-design-debug|tools/design includes pulp/view headers"
     "pulp-screenshot|tools/screenshot includes pulp/view headers"
 )
