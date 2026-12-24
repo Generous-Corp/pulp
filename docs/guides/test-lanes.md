@@ -300,14 +300,22 @@ stopped compiling and no Pulp check noticed.
   SDK's in name and order, because a tracing build against a tracing Vellum SDK
   compiles Pulp's trace macros against the Vellum foundation's registry. A
   nightly run stops after the
-  resolve step when Vellum main's head equals the head the last green run
-  checked, so it costs a few API calls when Vellum has not moved.
+  resolve step when a green run already checked the same Pulp commit against
+  Vellum main's head, so it costs a few API calls when neither has moved. A
+  pull request's green run records its merge commit and never stands in for
+  `main`. Pull requests that touch `core/editor_bridge/**` or an
+  installed-SDK consumer script (`test/cmake/test_*_sdk_consumer.cmake`,
+  `test_spectral_replay_consumer.cmake`) trigger the lane too, because the
+  Vellum-mode installed SDK job checks that header and runs those scripts. So
+  does `pulp.lock`, whose commit pins the gpu-runtime source Pulp builds beside
+  the SDK the lane resolves.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
   `vellum-gpu-macos-arm64-evidence` artifact with `github.token` (Vellum is
   public, but artifact downloads still need a token), checks the archive against
   the artifact's `SHA256SUMS`, and records the run id, head sha, artifact id and
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
-  artifact. Any lookup or digest failure fails the step; nothing falls back.
+  artifact, which also names the Pulp commit. Any lookup or digest failure
+  fails the step; nothing falls back.
   Extraction refuses a member or hard link that leaves the destination (a hard
   link is resolved from the archive root), and tarfile's `data` filter repeats
   the checks. The lane refuses to extract when
@@ -373,7 +381,7 @@ stopped compiling and no Pulp check noticed.
   with the Vellum version it needs. The same job then runs every
   `cmake-*-sdk-consumer` test against the mode tree through
   `test/cmake/test_vellum_installed_sdk_consumers.cmake`: those tests register
-  only with tests on, which the mode does not configure yet, so the driver reads
+  only with tests on, and a tests-on configure of the mode retires them, so the driver reads
   their commands from a default-mode tests-on configure and swaps in the mode
   tree. The consumers that cannot run in the mode yet are listed in the driver,
   each with its reason. It is its own job so the full build does not share the

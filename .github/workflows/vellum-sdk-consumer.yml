@@ -18,8 +18,9 @@
 #
 # Advisory: not a required check. The nightly run is the one that catches a
 # Vellum change, because Vellum commits fire no Pulp events; it stops after
-# the resolve step when Vellum main's head equals the head the last green run
-# checked. Pull requests that touch the slice or this lane run it in full.
+# the resolve step only when a green run already checked this Pulp commit
+# against Vellum main's head. Pull requests that touch the slice or this lane
+# run it in full.
 name: Vellum SDK consumer
 
 on:
@@ -45,6 +46,8 @@ on:
       # registration live in these two files, not under the package.
       - 'integrations/CMakeLists.txt'
       - 'CMakeLists.txt'
+      # Pins the gpu-runtime source Pulp builds beside the SDK this lane resolves.
+      - 'pulp.lock'
       - 'test/test_pulp_vellum_param_bridge.cpp'
       # The view-free DAW reload shell that pulp-test-vellum-reload-shell drives
       # under the Vellum scripted editor.
@@ -88,6 +91,11 @@ on:
       - 'tools/validation/sdk-smoke/vellum-installed/**'
       - 'tools/validation/sdk-smoke/vellum-mode-plugin/**'
       - 'tools/validation/sdk-smoke/vellum-mode-headers/**'
+      # The consumer scripts test_vellum_installed_sdk_consumers.cmake runs, and
+      # the editor bridge header whose include closure the smoke checks.
+      - 'test/cmake/test_*_sdk_consumer.cmake'
+      - 'test/cmake/test_spectral_replay_consumer.cmake'
+      - 'core/editor_bridge/**'
       # PULP_UI_FROM_VELLUM_IN_TREE: its module, its scenario driver, and the
       # CMake files whose consumers the `real` scenario pins, so a change that
       # ports or adds a consumer runs the test that judges it.
@@ -182,7 +190,7 @@ jobs:
         if: steps.sdk.outputs.unchanged == 'true'
         shell: bash
         run: |
-          echo "Vellum main ${{ steps.sdk.outputs.vellum_head_sha }} was already checked by the last green run; nothing to do." \
+          echo "Vellum main ${{ steps.sdk.outputs.vellum_head_sha }} was already checked against ${{ github.sha }} by a green run; nothing to do." \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch Skia (darwin-arm64)
@@ -399,20 +407,23 @@ jobs:
             -DFIXTURE_DIR="$RUNNER_TEMP/vellum-mode-installed-sdk" \
             -DVELLUM_PREFIX="${{ steps.sdk.outputs.prefix }}" \
             -P test/cmake/test_vellum_installed_sdk_smoke.cmake \
-            | tee "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
+            2>&1 | tee "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
           grep -q "vellum-mode SDK: without Vellum, NO_EDITOR configures" "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
           grep -q "vellum-installed-sdk-smoke: ok" "$RUNNER_TEMP/vellum-sdk/vellum-mode-installed-sdk.log"
 
-      # The installed-SDK consumer tests register only with tests on, which the
-      # mode does not configure yet, so their commands come from a default-mode
-      # tests-on configure (no build) and run against the mode tree.
+      # The installed-SDK consumer tests register only with tests on, and a
+      # tests-on configure of the mode retires them, so their commands come from
+      # a default-mode tests-on configure (no build) and run against the mode
+      # tree. The driver refuses a registry in the mode, so the mode is OFF by
+      # name here and not by the option's default.
       - name: Installed-SDK consumer tests against the Vellum-mode tree
         if: steps.sdk.outputs.unchanged != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build-consumer-registry -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DPULP_BUILD_TESTS=ON -DPULP_BUILD_EXAMPLES=OFF
+          cmake -S . -B build-consumer-registry -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPULP_BUILD_TESTS=ON -DPULP_BUILD_EXAMPLES=OFF \
+            -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
           cmake -DPULP_SOURCE_DIR="$PWD" \
             -DMODE_BUILD_DIR="$PWD/build-vellum-mode" \
             -DREGISTRY_DIR="$PWD/build-consumer-registry" \
