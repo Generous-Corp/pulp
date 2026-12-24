@@ -921,6 +921,27 @@ TEST_CASE("generate_view_header keeps the manifest name inside its comment",
     }
 }
 
+TEST_CASE("generate_view_header accepts a name of only blanks or line breaks",
+          "[view][annotated-capture]") {
+    for (const std::string name : {" ", "\n"}) {
+        impd::AnnotatedCaptureManifest m;
+        m.name = name;
+        std::string hpp;
+        REQUIRE_NOTHROW(hpp = impd::generate_view_header(m));
+        // The blank name, then the separator the header writes after it.
+        CHECK(hpp.find("//   \xE2\x80\x94 generated") != std::string::npos);
+    }
+}
+
+TEST_CASE("generate_view_header rewrites a final trigraph backslash in the name",
+          "[view][annotated-capture]") {
+    impd::AnnotatedCaptureManifest m;
+    m.name = "panel?\?/";
+    const std::string hpp = impd::generate_view_header(m);
+    CHECK(hpp.find("// panel?\?\\x2F") != std::string::npos);
+    CHECK(hpp.find("// panel?\?/") == std::string::npos);
+}
+
 TEST_CASE("generate_view_source emits the element table + host-param wiring",
           "[view][annotated-capture][issue-port-fidelity]") {
     impd::AnnotatedCaptureManifest m;

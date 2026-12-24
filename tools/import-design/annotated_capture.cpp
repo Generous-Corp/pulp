@@ -45,9 +45,11 @@ std::string cpp_comment_line_text(std::string_view text) {
         }
     }
     const auto last = out.find_last_not_of(" \t\v\f");
-    if (last != std::string::npos && out[last] == '\\')
+    if (last == std::string::npos)
+        return out;
+    if (out[last] == '\\')
         out.replace(last, 1, "\\x5C");
-    else if (last >= 2 && out.compare(last - 2, 3, "?\\?/") == 0)
+    else if (last >= 2 && out.compare(last - 2, 3, "?\?/") == 0)
         out.replace(last, 1, "\\x2F");
     return out;
 }
