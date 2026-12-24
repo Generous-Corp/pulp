@@ -50,7 +50,15 @@ endfunction()
 #
 # BINARY_ONLY checks the binary against its own directory. Use it for formats
 # whose binary does not sit in Contents/MacOS (LV2, the AUv3 framework).
+#
+# The step is added at the end of the calling directory, so it runs after any
+# POST_BUILD copy a project adds after pulp_add_plugin().
 function(_pulp_check_format_bundle target)
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER CALL _pulp_add_format_bundle_check [[${target}]] ${ARGN})")
+endfunction()
+
+function(_pulp_add_format_bundle_check target)
     cmake_parse_arguments(_check "BINARY_ONLY" "" "" ${ARGN})
     # A dev-shared module loads its Pulp code from the build tree by design, and
     # the ship commands refuse it.

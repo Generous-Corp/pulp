@@ -749,7 +749,9 @@ The other macOS formats that `pulp_add_plugin` builds (VST3, CLAP, LV2, AAX,
 Standalone, the AUv3 framework and host app) run the same check through
 `_pulp_check_format_bundle()`. A library missing from the bundle always fails; an
 absolute path outside it only warns unless `PULP_STRICT_PORTABLE=ON`, so a local
-build may still use a Homebrew dylib. `error: libX.dylib is missing from the
+build may still use a Homebrew dylib. In these formats, though not in the AU, the
+check runs after the project's own `POST_BUILD` steps, so a library copied there
+counts. `error: libX.dylib is missing from the
 bundle` means nobody registered the library: call
 `pulp_register_macho_linked_runtime_dependency_target(<target>)` before the
 plug-in target exists.

@@ -1178,7 +1178,8 @@ staged runtime from inside itself rather than from the SDK prefix used at build
 time (library validation rejects the latter).
 
 On macOS every finished plug-in and standalone bundle is then checked for
-libraries it loads but does not carry. A missing library fails the build and is
+libraries it loads but does not carry. Except for an AU, the check runs after the
+`POST_BUILD` steps your `CMakeLists.txt` adds to the target. A missing library fails the build and is
 named in the error. A library at an absolute path outside the bundle, such as a
 Homebrew dylib, is a warning in a normal build; an AU, or any format with
 `-DPULP_STRICT_PORTABLE=ON`, fails. To ship your own shared library, pass its
