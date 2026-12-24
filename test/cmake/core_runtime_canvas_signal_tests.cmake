@@ -1378,6 +1378,13 @@ endif()
 pulp_add_test_suite(pulp-test-standalone-settings-model GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
 
+# The menu items and the opening size every contract-editor window shares, whatever
+# toolkit draws the window. Opens no window, so it runs on every platform.
+pulp_add_test_suite(pulp-test-standalone-contract-editor-rules
+    GROUP pulp-test-group-core-standalone
+    LIBRARIES ${PULP_TEST_STANDALONE}
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+
 # Test signal source (sine tone, file playback)
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
