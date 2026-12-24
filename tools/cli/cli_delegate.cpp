@@ -379,8 +379,7 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
         if (found != pinned_vellum_version()) {
             std::cerr << "pulp " << pulp_command << ": the Vellum CLI found on PATH ("
                       << vellum.program.string() << ") "
-                      << (found.empty() ? "did not report its version"
-                                        : "is version " + found)
+                      << (found.empty() ? "did not report its version" : "is version " + found)
                       << ".\n";
             print_vellum_install(vellum_command);
             std::cerr << "  To use the one found anyway, set PULP_VELLUM_CLI to its path.\n";
