@@ -910,6 +910,17 @@ TEST_CASE("generate_view_header emits a DesignFrameView subclass",
     CHECK(hpp.find("namespace pulp::view {") != std::string::npos);
 }
 
+TEST_CASE("generate_view_header keeps the manifest name inside its comment",
+          "[view][annotated-capture]") {
+    for (const std::string br : {"\n", "\r", "\xE2\x80\xA8", "\xE2\x80\xA9"}) {
+        impd::AnnotatedCaptureManifest m;
+        m.name = "panel" + br + "tail";
+        const std::string hpp = impd::generate_view_header(m);
+        CHECK(hpp.find("// panel tail") != std::string::npos);
+        CHECK(hpp.find("// panel" + br) == std::string::npos);
+    }
+}
+
 TEST_CASE("generate_view_source emits the element table + host-param wiring",
           "[view][annotated-capture][issue-port-fidelity]") {
     impd::AnnotatedCaptureManifest m;
