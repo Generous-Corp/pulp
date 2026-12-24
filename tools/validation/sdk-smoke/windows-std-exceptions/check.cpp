@@ -26,7 +26,8 @@ extern "C" __declspec(dllexport) int check_exception(int which) {
         {"bad_variant_access", read_other_alternative, false},
         {"failed stream", fail_stream, false},
     };
-    if (which < 0 || which >= static_cast<int>(std::size(cases))) return 99;
+    if (which < 0 || which >= static_cast<int>(std::size(cases)))
+        return 99;
     const auto& test = cases[which];
     std::printf("%s: ", test.name);
     std::fflush(stdout);
@@ -34,8 +35,8 @@ extern "C" __declspec(dllexport) int check_exception(int which) {
         test.thrower();
     } catch (const std::exception& error) {
         // Compares addresses only: the text itself may already be freed.
-        const bool lost = test.has_text
-            && reinterpret_cast<std::uintptr_t>(error.what()) == thrown_text;
+        const bool lost =
+            test.has_text && reinterpret_cast<std::uintptr_t>(error.what()) == thrown_text;
         std::puts(lost ? "points at the caller's text" : "caught");
         return lost ? 3 : 0;
     }

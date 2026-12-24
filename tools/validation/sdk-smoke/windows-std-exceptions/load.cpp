@@ -5,7 +5,8 @@
 #include <cstdlib>
 
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 3)
+        return 2;
     const HMODULE module = LoadLibraryA(argv[1]);
     if (!module) {
         std::printf("cannot load %s: %lu\n", argv[1], GetLastError());

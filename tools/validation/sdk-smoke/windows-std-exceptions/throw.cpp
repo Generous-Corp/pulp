@@ -29,7 +29,8 @@ void throw_system_error() {
 void read_empty_optional() {
     volatile bool set = false;
     std::optional<int> value;
-    if (set) value = 1;
+    if (set)
+        value = 1;
     (void)value.value();
 }
 

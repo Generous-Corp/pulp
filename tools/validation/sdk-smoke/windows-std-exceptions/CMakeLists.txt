@@ -28,9 +28,10 @@ add_executable(app app.cpp check.cpp)
 target_link_libraries(app PRIVATE Pulp::render)
 target_link_options(app PRIVATE "LINKER:/MAP:${CMAKE_BINARY_DIR}/app.map")
 
-pulp_add_plugin(Probe SOURCES processor.cpp check.cpp FORMATS CLAP
-    PLUGIN_NAME "Probe" BUNDLE_ID "com.example.probe" MANUFACTURER "Example"
-    VERSION "1.0.0" CATEGORY Effect PLUGIN_CODE "Prob" MANUFACTURER_CODE "Exam")
+set(PULP_PLUGIN_ENTRY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
+pulp_add_plugin(Probe SOURCES check.cpp FORMATS CLAP
+    PLUGIN_NAME "PulpSDKSmokeProbe" BUNDLE_ID "com.pulp.sdksmoke" MANUFACTURER "Pulp"
+    VERSION "0.1.0" CATEGORY Effect PLUGIN_CODE "SdkS" MANUFACTURER_CODE "Pulp")
 target_link_options(Probe_CLAP PRIVATE "LINKER:/MAP:${CMAKE_BINARY_DIR}/plugin.map")
 add_executable(load load.cpp)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/plugin-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:Probe_CLAP>")

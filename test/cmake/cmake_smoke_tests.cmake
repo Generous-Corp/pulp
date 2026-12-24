@@ -981,7 +981,7 @@ if(MSVC AND PULP_HAS_SKIA)
             -DCONFIG=$<CONFIG>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_windows_std_exceptions.cmake)
     set_tests_properties(cmake-pulp-windows-std-exceptions PROPERTIES
-        LABELS "cmake;sdk;skia;windows"
+        LABELS "cmake;sdk;skia;windows;slow"
         TIMEOUT 900)
 endif()
 # Skia wasm slice invariants that FindSkia.cmake's EMSCRIPTEN arm depends on:
