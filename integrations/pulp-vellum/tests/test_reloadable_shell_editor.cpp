@@ -52,8 +52,10 @@ struct CountingSession {
     const char* script_label() const {
         return "counting session";
     }
-    bool reload() {
+    bool reload(std::string* error = nullptr) {
         ++reloads;
+        if (!reload_result && error)
+            *error = "script refused";
         return reload_result;
     }
     void poll() {
@@ -229,19 +231,24 @@ TEST_CASE("Vellum scripted editor reloads once per hot swap of a reloadable shel
         CHECK(CountingSession::reloads == 1);
     }
 
-    SECTION("a failed editor reload retries until it succeeds, then stops") {
+    SECTION("a refused editor reload is tried once, then again at the next swap") {
         CountingSession::reload_result = false;
-        const auto before = shell.editor_reload_generation();
+        auto before = shell.editor_reload_generation();
         install(RELOAD_LOGIC_COMPATIBLE, watched, 1);
         REQUIRE(wait_for([&] { return shell.editor_reload_generation() != before; }));
         editor.idle();
         editor.idle();
-        CHECK(CountingSession::reloads == 2);
+        CHECK(CountingSession::reloads == 1);
+
         CountingSession::reload_result = true;
         editor.idle();
-        CHECK(CountingSession::reloads == 3);
+        CHECK(CountingSession::reloads == 1);
+        before = shell.editor_reload_generation();
+        install(RELOAD_LOGIC_UNITY, watched, 2);
+        REQUIRE(wait_for([&] { return shell.editor_reload_generation() != before; }));
         editor.idle();
-        CHECK(CountingSession::reloads == 3);
+        editor.idle();
+        CHECK(CountingSession::reloads == 2);
     }
 
     shell.release();
