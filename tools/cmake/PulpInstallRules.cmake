@@ -493,7 +493,7 @@ endif()
 
 # Staging the full prefix also installs third-party libraries and tools.
 foreach(_pulp_sdk_dependency IN ITEMS
-        vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
+        vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp SheenBidi
         pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
         SDL3-static SDL3_Headers
         pulp-control-broker pulp-control-standalone-host pulp-cli pulp-mcp
