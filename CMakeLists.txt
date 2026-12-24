@@ -688,7 +688,7 @@ set(_pulp_standalone_view_sources
     core/format/src/settings_panel.cpp)
 # Synthetic key delivery for the test harness needs AppKit, so the macOS
 # backend is Obj-C++; every other platform links the unsupported stub.
-if(APPLE)
+if(APPLE AND NOT IOS)
     list(APPEND _pulp_standalone_core_sources
         core/format/src/standalone_key_driver_mac.mm
         core/format/src/standalone_settings_window_mac.mm
@@ -781,7 +781,7 @@ add_subdirectory(tools/cli/gpu_health)
 # The control manifest and protocol registry are CPU-only audit data and remain
 # available even when live Inspector support is disabled. inspect/CMakeLists.txt
 # returns after that foundation in production-stripped configurations.
-if(NOT PULP_ANDROID_UI_OFF)
+if(NOT PULP_ANDROID_UI_OFF AND NOT IOS)
     add_subdirectory(inspect)
 endif()
 
@@ -796,14 +796,14 @@ add_subdirectory(ship)
 # fails the iPhoneSimulator configure on a missing pulp::host.
 # Header-only launch guard every host probe links (tools/probe-guard).
 add_subdirectory(tools/probe-guard)
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL AND NOT IOS)
     add_subdirectory(tools/audio)
     add_subdirectory(tools/bench)
     # The RT allocation probe for SDK consumers' tests (Pulp::rt-allocation-probe).
     add_subdirectory(tools/testing/rt_allocation_probe)
     # Test-only texture-upload recorder (HARN-5); never linked into a shipped target.
     add_subdirectory(tools/testing/texture_upload_recorder)
-    if(NOT PULP_ANDROID_UI_OFF)
+    if(NOT PULP_ANDROID_UI_OFF AND NOT IOS)
         add_subdirectory(tools/design-ab)
     endif()
     # Offline driver that asks a built LV2 module to describe itself into its
@@ -1366,7 +1366,7 @@ if(PULP_BUILD_TESTS AND APPLE AND NOT IOS AND NOT PULP_IOS
 endif()
 
 # ── Screenshot Tool ────────────────────────────────────────────────────────
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL AND NOT IOS)
     add_subdirectory(tools/screenshot)
 endif()
 
@@ -1376,12 +1376,12 @@ if(NOT IOS AND NOT ANDROID AND PROJECT_IS_TOP_LEVEL)
 endif()
 
 # ── Editor-open probe (out-of-process AU editor stages) ───────────────────
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL AND NOT IOS)
     add_subdirectory(tools/editor-open)
 endif()
 
 # ── Appearance Audit Tool ─────────────────────────────────────────────────
-if(PROJECT_IS_TOP_LEVEL AND NOT PULP_ANDROID_UI_OFF)
+if(PROJECT_IS_TOP_LEVEL AND NOT PULP_ANDROID_UI_OFF AND NOT IOS)
     add_subdirectory(tools/appearance)
 endif()
 
@@ -1392,7 +1392,8 @@ if(NOT IOS AND NOT ANDROID AND PROJECT_IS_TOP_LEVEL)
 endif()
 
 # ── Design Tool ───────────────────────────────────────────────────────────
-if(PROJECT_IS_TOP_LEVEL AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/design/CMakeLists.txt)
+if(PROJECT_IS_TOP_LEVEL AND NOT IOS
+        AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/design/CMakeLists.txt)
     add_subdirectory(tools/design)
 endif()
 
@@ -1406,7 +1407,8 @@ endif()
 # compiled out leaves the `all` target unlinkable — which broke the option's
 # own documented "release/ship OFF" configuration. The tool wraps the
 # subsystem, so building it without the subsystem has no meaning.
-if(PROJECT_IS_TOP_LEVEL AND PULP_ENABLE_DESIGN_IMPORT AND NOT PULP_ANDROID_UI_OFF)
+if(PROJECT_IS_TOP_LEVEL AND PULP_ENABLE_DESIGN_IMPORT
+        AND NOT PULP_ANDROID_UI_OFF AND NOT IOS)
     add_subdirectory(tools/import-design)
 endif()
 

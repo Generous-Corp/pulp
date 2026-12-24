@@ -26,9 +26,11 @@ target_link_libraries(pulp-playback
 # interchange-owned runner validates the portable corpus; this playback-owned
 # executable adds journal replay and rendered audio/MIDI golden proof without
 # widening interchange's dependency floor.
-add_executable(pulp-android-fixture-runner tools/android_fixture_runner_main.cpp)
-target_compile_features(pulp-android-fixture-runner PRIVATE cxx_std_20)
-target_link_libraries(pulp-android-fixture-runner PRIVATE pulp::playback)
+if(NOT IOS)
+    add_executable(pulp-android-fixture-runner tools/android_fixture_runner_main.cpp)
+    target_compile_features(pulp-android-fixture-runner PRIVATE cxx_std_20)
+    target_link_libraries(pulp-android-fixture-runner PRIVATE pulp::playback)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "WASI" OR
    CMAKE_SYSTEM_NAME STREQUAL "Emscripten" OR EMSCRIPTEN)

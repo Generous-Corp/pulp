@@ -187,6 +187,10 @@ if(APPLE AND NOT IOS)
         "-framework AudioToolbox"
         "-framework CoreFoundation"
     )
+elseif(IOS)
+    target_link_libraries(pulp-audio PRIVATE
+        "-framework AudioToolbox"
+    )
 elseif(WIN32)
     target_sources(pulp-audio PRIVATE
         platform/win/wasapi_device.cpp
