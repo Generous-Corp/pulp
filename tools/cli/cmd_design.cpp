@@ -179,9 +179,9 @@ int cmd_design(const std::vector<std::string>& args) {
     std::cout << "Script:       " << script_path << " (" << script_reason << ")\n";
 
     if (const auto cache = pulp::cli::read_cmake_cache(build_dir);
-        cache && pulp::cli::cmake_cache_flag_on(
-                     pulp::cli::cmake_cache_value(*cache, "PULP_UI_FROM_VELLUM_IN_TREE")
-                         .value_or(""))) {
+        cache &&
+        pulp::cli::cmake_cache_flag_on(
+            pulp::cli::cmake_cache_value(*cache, "PULP_UI_FROM_VELLUM_IN_TREE").value_or(""))) {
         std::cerr << "Error: " << build_dir
                   << " takes its UI from Vellum, which cannot build the design tool. Pass "
                      "--build-dir with another directory, or iterate on a Vellum UI with: "

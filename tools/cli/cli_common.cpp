@@ -677,9 +677,10 @@ int ensure_repo_build_configured(const fs::path& project_root, const fs::path& b
         || fs::last_write_time(project_root / "CMakeLists.txt") > fs::last_write_time(cache)
         || (examples && build_dir_has_examples_off(build_dir));
     if (!needs_configure) return 0;
-    std::string configure_cmd = "cmake -B " + shell_quote(build_dir) + " -S " + shell_quote(project_root)
-                              + configure_default_flags(build_dir, /*source_checkout=*/true, examples)
-                              + " -DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
+    std::string configure_cmd =
+        "cmake -B " + shell_quote(build_dir) + " -S " + shell_quote(project_root) +
+        configure_default_flags(build_dir, /*source_checkout=*/true, examples) +
+        " -DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
     append_windows_visual_studio_generator_args(configure_cmd);
     return run_with_spinner(configure_cmd, "Configuring");
 }
