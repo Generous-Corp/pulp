@@ -1593,12 +1593,7 @@ if(ANDROID)
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
     if(PULP_ANDROID_VELLUM_UI)
-        # pulp_resolve_vellum() set Vellum_DIR. The NDK toolchain would otherwise
-        # look for packages in its own sysroot only.
-        find_package(Vellum CONFIG REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-        target_link_libraries(pulp-jni PRIVATE
-            Vellum::MirrorView_script Vellum::MirrorView_core Vellum::MirrorRender_2d
-            Vellum::MirrorCanvas Vellum::MirrorFoundation)
+        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)
     endif()
     # Ensure all static library symbols are included (needed for JNI registration)
     # Ensure JNI exports from static libs are included in the shared lib.

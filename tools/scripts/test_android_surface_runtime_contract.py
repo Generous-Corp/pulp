@@ -25,6 +25,9 @@ KOTLIN = (
 ).read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
+VELLUM_ANDROID = (ROOT / "integrations" / "pulp-vellum-android" / "CMakeLists.txt").read_text(
+    encoding="utf-8"
+)
 VELLUM_RESOLVE = (ROOT / "tools" / "cmake" / "PulpVellumResolve.cmake").read_text(encoding="utf-8")
 UI_OFF_JNI = (ROOT / "core" / "platform" / "src" / "android" / "ui_off_jni.cpp").read_text(
     encoding="utf-8"
@@ -138,11 +141,15 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         self.assertIn("PULP_ANDROID_VELLUM_UI AND PULP_ANDROID_UI", ANDROID_OPTIONS)
         # Asking for the UI asks for the SDK, through the one resolver.
         self.assertIn("    PULP_ANDROID_VELLUM_UI\n", VELLUM_RESOLVE)
-        block = CMAKE[CMAKE.index("    if(PULP_ANDROID_VELLUM_UI)") :]
-        block = block[: block.index("    endif()")]
-        self.assertIn("find_package(Vellum CONFIG REQUIRED", block)
-        self.assertIn("target_link_libraries(pulp-jni PRIVATE", block)
-        self.assertNotIn("pulp::", block)
+        self.assertIn(
+            "    if(PULP_ANDROID_VELLUM_UI)\n"
+            "        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)\n"
+            "    endif()\n",
+            CMAKE,
+        )
+        self.assertIn("find_package(Vellum CONFIG REQUIRED", VELLUM_ANDROID)
+        self.assertIn("target_link_libraries(pulp-vellum-android INTERFACE", VELLUM_ANDROID)
+        self.assertNotIn("pulp::", VELLUM_ANDROID)
 
 
 if __name__ == "__main__":

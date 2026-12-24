@@ -815,7 +815,9 @@ when it is consumed. Gotchas:
   `_PULP_VELLUM_REQUEST_OPTIONS`). A sub-option such as
   `PULP_ENABLE_PULP_VELLUM_SCRIPTED` defaults ON and is cache-sticky; matching a
   `PULP_ENABLE_PULP_VELLUM*` pattern made `-DPULP_ENABLE_PULP_VELLUM=OFF` still
-  fetch. A new integration option goes in that list.
+  fetch. A new integration option goes in that list, also one for the Android app
+  such as `PULP_ANDROID_VELLUM_UI`. An NDK build must call `find_package(Vellum)`
+  with `NO_CMAKE_FIND_ROOT_PATH`, or CMake searches only the NDK's sysroot.
 - Staging is serialised by a `flock` the helper takes on the staging root, so
   `setup.sh` and configure share it. The selftest's transport is swapped with
   `PULP_VELLUM_TEST_FETCHER` (a Python file defining `Fetcher`); there is no
