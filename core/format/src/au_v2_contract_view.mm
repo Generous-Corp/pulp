@@ -61,6 +61,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/runtime/log.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -115,24 +116,26 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
 
 namespace {
 
-// Keeps the view from following its container while its own frame changes. A
-// host whose container follows the view resizes that container inside the
-// change, and following it back would apply the change again, without end.
-class HoldAutoresizing {
+// Marks a change of the view's own frame. A host whose container follows the
+// view resizes that container inside the change, and following it back would
+// apply the change again, without end.
+class HoldFrame {
   public:
-    explicit HoldAutoresizing(NSView* view) : view_(view), mask_(view.autoresizingMask) {
-        view_.autoresizingMask = NSViewNotSizable;
+    explicit HoldFrame(bool& held) : held_(held), before_(held) {
+        held_ = true;
     }
-    ~HoldAutoresizing() {
-        view_.autoresizingMask = mask_;
+    ~HoldFrame() {
+        held_ = before_;
     }
-    HoldAutoresizing(const HoldAutoresizing&) = delete;
-    HoldAutoresizing& operator=(const HoldAutoresizing&) = delete;
+    HoldFrame(const HoldFrame&) = delete;
+    HoldFrame& operator=(const HoldFrame&) = delete;
 
   private:
-    NSView* view_;
-    NSAutoresizingMaskOptions mask_;
+    bool& held_;
+    bool before_;
 };
+
+constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSViewHeightSizable;
 
 } // namespace
 
@@ -141,6 +144,12 @@ class HoldAutoresizing {
     std::shared_ptr<pulp::format::ContractEditorSession> _session;
     bool _applyingEditorSize;
     bool _editorResizeActive;
+    bool _frameHeld;       // the view's own frame is changing: do not follow the container
+    bool _containerResize; // the container's change sets the frame, not the host
+    // The size that follows the container. The editor's limits can keep the
+    // frame larger or smaller; the container's changes count from this one, so
+    // a container that shrinks below the limits and grows back fits again.
+    NSSize _followedSize;
     unsigned _hostFrameCount; // host-made frame changes, for the resize trace
 }
 - (void)adoptSession:(std::shared_ptr<pulp::format::ContractEditorSession>)session;
@@ -174,12 +183,32 @@ class HoldAutoresizing {
     _applyingEditorSize = true;
     [super setFrameSize:NSMakeSize(size.width, size.height)];
     _applyingEditorSize = false;
+    _followedSize = self.frame.size;
+}
+
+- (void)resizeWithOldSuperviewSize:(NSSize)oldSize {
+    // A host that chose another mask gets AppKit's own rule for it.
+    if (self.autoresizingMask != kFollowsContainer) {
+        if (!_frameHeld)
+            [super resizeWithOldSuperviewSize:oldSize];
+        return;
+    }
+    const NSSize size = self.superview.bounds.size;
+    _followedSize.width += size.width - oldSize.width;
+    _followedSize.height += size.height - oldSize.height;
+    if (_frameHeld)
+        return;
+    _containerResize = true;
+    [self setFrameSize:NSMakeSize(std::max(_followedSize.width, 0.0),
+                                  std::max(_followedSize.height, 0.0))];
+    _containerResize = false;
 }
 
 // AppKit may tell the host about the change only at the end of setFrame:.
 - (void)setFrame:(NSRect)newFrame {
-    const HoldAutoresizing hold(self);
+    const HoldFrame hold(_frameHeld);
     [super setFrame:newFrame];
+    _followedSize = self.frame.size;
 }
 
 // A host that resizes the view by hand never asks the editor first (AU v2 has
@@ -190,9 +219,11 @@ class HoldAutoresizing {
 // takes no host size: the frame returns to its size the same way.
 - (void)setFrameSize:(NSSize)newSize {
     {
-        const HoldAutoresizing hold(self);
+        const HoldFrame hold(_frameHeld);
         [super setFrameSize:newSize];
     }
+    if (!_applyingEditorSize && !_containerResize)
+        _followedSize = newSize;
     if (_applyingEditorSize || !_session || newSize.width < 1.0 || newSize.height < 1.0)
         return;
     ++_hostFrameCount;
@@ -255,7 +286,8 @@ class HoldAutoresizing {
     }
 
     _editorResizeActive = true;
-    const HoldAutoresizing hold(self);
+    const HoldFrame hold(_frameHeld);
+    const bool editor_asked = _session->has_pending_resize(request_width, request_height);
     _applyingEditorSize = true;
     [super setFrameSize:NSMakeSize(wanted.width, wanted.height)];
     _applyingEditorSize = false;
@@ -298,6 +330,10 @@ class HoldAutoresizing {
             _applyingEditorSize = false;
         }
     }
+    // A size the editor chose is what follows the container from here on. One
+    // that only brings the frame inside the editor's limits is not.
+    if (accepted && editor_asked)
+        _followedSize = self.frame.size;
     _editorResizeActive = false;
     PULP_AU_RESIZE_TRACE("contract request-result view=%p accepted=%d frame=%.0fx%.0f",
                          (__bridge void*)self, accepted ? 1 : 0, self.frame.size.width,
@@ -383,7 +419,7 @@ class HoldAutoresizing {
     PULP_AU_CONTRACT_HOST_VIEW_CLASS* view =
         [[PULP_AU_CONTRACT_HOST_VIEW_CLASS alloc] initWithFrame:NSZeroRect];
     // A host may resize only the container it put the view in (Logic does).
-    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    view.autoresizingMask = kFollowsContainer;
     // The DAW shows this container before the editor's first frame, so give it
     // the plug-in's declared editor colour rather than a default.
     if (auto rgb = ctx.processor->editor_background()) {
