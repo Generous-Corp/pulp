@@ -25,6 +25,7 @@
 
 #include "design_import_native_common.hpp"
 #include "design_ir_helpers.hpp"
+#include "design_comment_text.hpp"
 #include "design_binding_metadata.hpp"
 #include "design_cpp_binding_codegen.hpp"
 
@@ -97,13 +98,12 @@ std::string swift_string_literal(std::string_view input) {
 }
 
 // Make arbitrary text (e.g. an imported node name) safe to drop into a single
-// `// ...` line comment: collapse CR/LF and other control chars to spaces so a
-// hostile name like "Panel\nnotSwift(" can't terminate the comment and inject
-// source. Used for every node-derived comment in the generated Swift.
+// `// ...` line comment: collapse line terminators and other control chars to
+// spaces. Used for every node-derived comment in the generated Swift.
 std::string swift_comment_safe(std::string_view input) {
     std::string out;
     out.reserve(input.size());
-    for (char c : input)
+    for (char c : comment_line_text(input))
         out += (static_cast<unsigned char>(c) < 0x20) ? ' ' : c;
     return out;
 }
