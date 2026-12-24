@@ -10,6 +10,7 @@
 #include <pulp/view/design_import.hpp>
 #include <pulp/view/design_ir_io.hpp>
 
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -178,5 +179,64 @@ TEST_CASE("generated C++ keeps document text inside its comments", "[view][impor
         check_comment(cpp, "// ", "plainname", br);
         check_comment(cpp, "// faithful_svg asset '", "assetid", br);
         check_comment(cpp, "// frame 1: ", "alternatename", br);
+    }
+}
+
+TEST_CASE("generated C++ comments never end in a line splice", "[view][import][cpp-codegen]") {
+    // A backslash at the end of a line, even with whitespace after it, joins the
+    // next generated line to the comment. `?\?/` is the trigraph spelling.
+    for (const std::string ending : {"\\", "\\  ", "\\\t", "\\\v\f", "?\?/", "?\?/ "}) {
+        DesignIR ir;
+        ir.source = DesignSource::figma;
+        ir.root.type = "frame";
+        ir.root.name = "root";
+
+        auto anchored = child("frame", "x", "\n");
+        anchored.name.clear();
+        anchored.stable_anchor_id = "anchorid" + ending;
+        ir.root.children.push_back(anchored);
+
+        auto named = child("frame", "x", "\n");
+        named.name = "plainname" + ending;
+        ir.root.children.push_back(named);
+
+        auto both = child("frame", "x", "\n");
+        both.stable_anchor_id = "otherid";
+        both.name = "othername" + ending;
+        ir.root.children.push_back(both);
+
+        IRAssetRef svg;
+        svg.asset_id = "frame0";
+        svg.original_uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>";
+        svg.mime = "image/svg+xml";
+        ir.asset_manifest.assets.push_back(svg);
+
+        auto swapping = child("frame", "x", "\n");
+        swapping.render_mode = NodeRenderMode::faithful_svg;
+        swapping.svg_asset_id = "frame0";
+        auto alternate = child("frame", "x", "\n");
+        alternate.name = "alternatename" + ending;
+        alternate.svg_asset_id = "frame0";
+        swapping.alternate_frames.push_back(alternate);
+        ir.root.children.push_back(swapping);
+
+        const auto cpp = generate_pulp_cpp(ir, ir.asset_manifest).source;
+        INFO("ending " << ending);
+        for (const std::string field : {"anchorid", "plainname", "othername", "alternatename"}) {
+            INFO("field " << field);
+            std::istringstream lines(cpp);
+            bool found = false;
+            for (std::string line; std::getline(lines, line);) {
+                const auto first = line.find_first_not_of(' ');
+                if (first == std::string::npos || line.compare(first, 2, "//") != 0 ||
+                    line.find(field) == std::string::npos)
+                    continue;
+                found = true;
+                const auto last = line.find_last_not_of(" \t\v\f\r");
+                CHECK(line[last] != '\\');
+                CHECK_FALSE((last >= 2 && line.compare(last - 2, 3, "?\?/") == 0));
+            }
+            CHECK(found);
+        }
     }
 }
