@@ -1122,7 +1122,8 @@ factory keeps the ViewBridge editor untouched.
   control that writes while it is cancelled is safe. A unit released on another
   thread only has the parameter port cut before the processor goes, and the
   editor closes later; `pulp::vellum::Editor` then takes its views out of the
-  tree before the host detaches, so a held control gets no input.
+  tree before the host detaches, so a held control gets no drag or cancel. The
+  auv2 skill lists the callbacks that still run.
 - **No view stack needed by the editor.** The framework still links the view
   stack (the ViewBridge path lives in the same controller), but the contract
   view names no view, canvas or render type.

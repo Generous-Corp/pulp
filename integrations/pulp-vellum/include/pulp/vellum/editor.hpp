@@ -508,9 +508,13 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     // drag motion, and a cancel for a control that is pressed. A plug-in whose
     // instance was disposed of off the main thread closes its editor after the
     // processor is gone, and those views may reach it. Out of the tree they get
-    // no input. They stay alive until the root is destroyed, because the root
-    // may hold pointers to them. A press on the root itself still arrives; see
-    // EditorEnv::owner_reachable().
+    // neither. They stay alive until the root is destroyed, because the root
+    // may hold pointers to them.
+    //
+    // Still delivered, and able to reach a processor a view uses directly:
+    //  - input to the root itself; see EditorEnv::owner_reachable()
+    //  - from remove_child(): on_cancelled of a gesture in progress, the end of
+    //    a drag that started in a removed view, and on_detached()
     void cut_off_views() {
         if (root_ == nullptr || env_.owner_reachable())
             return;

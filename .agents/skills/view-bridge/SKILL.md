@@ -2665,7 +2665,8 @@ is `docs/guides/editor-host-contract.md`. Things that are easy to get wrong:
   touched, so a gesture the view opened directly stays for the host's own
   teardown. The editor also takes the views out of the tree then, before the
   host detaches, so a held control gets no cancel that would reach the
-  destroyed processor. The views stay alive until the editor's root is gone. The root sizes the view in `layout_children()`, not `on_resized()`:
+  destroyed processor. A gesture in progress still gets its `on_cancelled`. The
+  views stay alive until the editor's root is gone. The root sizes the view in `layout_children()`, not `on_resized()`:
   Vellum's flex layout runs after `on_resized()` and would replace the bounds.
   The header only declares; the root lives in `src/view_editor.cpp`, and the
   `pulp-vellum-header-weight-view-editor` test keeps `editor.hpp` and the
