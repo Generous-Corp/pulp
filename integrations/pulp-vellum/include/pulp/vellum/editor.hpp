@@ -315,8 +315,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             parent.kind == format::NativeParentKind::x11_window
                 ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(parent.window_id))
                 : parent.handle;
-        if (host_ == nullptr || handle == nullptr || !supports_parent(parent.kind) ||
-            attached_ || closing_)
+        if (host_ == nullptr || handle == nullptr || !supports_parent(parent.kind) || attached_ ||
+            closing_)
             return false;
         // The start of an editor open, for a trace that compares editor stacks;
         // Vellum's host marks the other end with `editor_first_present`.
