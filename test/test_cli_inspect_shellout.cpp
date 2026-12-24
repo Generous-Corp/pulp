@@ -43,8 +43,8 @@ TEST_CASE("control knows what an instance does not declare before asking for a g
         R"({"capabilities":["dev.pulp.instance/read@1","dev.pulp.state/read@1"]})");
     CHECK(target_declares(part, "dev.pulp.state/read@1"));
     CHECK_FALSE(target_declares(part, "dev.pulp.ui/capture@1"));
-    CHECK_FALSE(target_declares(choc::json::parse(R"({"capabilities":[]})"),
-                                "dev.pulp.state/read@1"));
+    CHECK_FALSE(
+        target_declares(choc::json::parse(R"({"capabilities":[]})"), "dev.pulp.state/read@1"));
     // A broker that does not list them leaves the decision to the broker.
     CHECK(target_declares(choc::json::parse("{}"), "dev.pulp.ui/capture@1"));
 }
@@ -62,8 +62,7 @@ TEST_CASE("control refusals name Vellum's gaps and the way back",
             CHECK(text.find("/issues/13175") != std::string::npos);
             // No plug-in can declare GPU health, so rebuilding one is no way back.
             const bool rebuild = operation != "dev.pulp.gpu/health.read@1";
-            CHECK((text.find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos) ==
-                  rebuild);
+            CHECK((text.find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos) == rebuild);
             CHECK((text.find("a plug-in never does") != std::string::npos) == !rebuild);
         }
     // Pulp's own UI, another reason for the refusal, or an operation the
