@@ -87,7 +87,7 @@ CodeGenOptions options(CodeGenMode mode, const std::string& br) {
     return opts;
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("generated bridge-native JavaScript keeps document text inside its comments",
           "[view][import][codegen]") {
@@ -128,8 +128,7 @@ TEST_CASE("generated JavaScript provenance literal survives a line break in the 
     CHECK(has(js, ":root\\ntail\\r\\'end');"));
 }
 
-TEST_CASE("an anchor read from DesignIR JSON cannot leave its comment",
-          "[view][import][codegen]") {
+TEST_CASE("an anchor read from DesignIR JSON cannot leave its comment", "[view][import][codegen]") {
     DesignIR source;
     source.source = DesignSource::figma;
     source.root.type = "frame";

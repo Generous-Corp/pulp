@@ -46,4 +46,4 @@ inline std::string cpp_comment_line_text(std::string_view text) {
     return out;
 }
 
-}  // namespace pulp::view
+} // namespace pulp::view

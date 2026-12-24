@@ -758,7 +758,7 @@ bool emit_faithful_frame(std::ostringstream& out,
         if (ctx.opts.include_comments)
             emit_line(out, depth, ctx.opts.indent_spaces,
                       "// faithful_svg asset '" + cpp_comment_line_text(*node.svg_asset_id) +
-                      "' unresolved at codegen time — falling back to native widgets");
+                          "' unresolved at codegen time — falling back to native widgets");
         return false;
     }
 
@@ -792,8 +792,8 @@ bool emit_faithful_frame(std::ostringstream& out,
         else if (ctx.opts.include_comments)
             emit_line(out, depth, ctx.opts.indent_spaces,
                       "// frame " + std::to_string(i + 1) + ": " +
-                      (frame.name.empty() ? std::string("alternate state")
-                                          : cpp_comment_line_text(frame.name)));
+                          (frame.name.empty() ? std::string("alternate state")
+                                              : cpp_comment_line_text(frame.name)));
         emit_frame_svg(out, depth, ctx, var + "_svg" + suffix, frame_svg);
         emit_frame_elements(out, depth, ctx, var + "_els" + suffix, frame);
         emit_line(out, depth, ctx.opts.indent_spaces,
@@ -825,7 +825,8 @@ void emit_node(std::ostringstream& out,
     if (ctx.opts.include_comments) {
         if (node.stable_anchor_id && !node.stable_anchor_id->empty()) {
             std::string comment = "// anchor: " + cpp_comment_line_text(*node.stable_anchor_id);
-            if (!node.name.empty()) comment += " - " + cpp_comment_line_text(node.name);
+            if (!node.name.empty())
+                comment += " - " + cpp_comment_line_text(node.name);
             emit_line(out, depth, ctx.opts.indent_spaces, comment);
         } else if (!node.name.empty()) {
             emit_line(out, depth, ctx.opts.indent_spaces, "// " + cpp_comment_line_text(node.name));

@@ -3102,9 +3102,8 @@ std::string generate_pulp_js(const DesignIR& ir, const CodeGenOptions& opts) {
             root_id = "bundle";
         }
         ss << "if (typeof motion !== 'undefined' && motion.setProvenance)\n"
-           << "    motion.setProvenance('design-import', '"
-           << design_source_vendor_key(ir.source) << ":"
-           << js_single_quote_escape(root_id) << "');\n\n";
+           << "    motion.setProvenance('design-import', '" << design_source_vendor_key(ir.source)
+           << ":" << js_single_quote_escape(root_id) << "');\n\n";
     }
 
     ss << "setTheme('dark');\n\n";
@@ -3255,8 +3254,8 @@ std::string generate_pulp_js(const DesignIR& ir, const CodeGenOptions& opts) {
             if (kc == 0) {
                 if (opts.include_comments) {
                     ss << "// shortcut #" << i << " skipped: unmapped key \""
-                       << comment_line_text(s.key) << "\" (handler: "
-                       << comment_line_text(s.handler_excerpt) << ")\n";
+                       << comment_line_text(s.key)
+                       << "\" (handler: " << comment_line_text(s.handler_excerpt) << ")\n";
                 }
                 continue;
             }
