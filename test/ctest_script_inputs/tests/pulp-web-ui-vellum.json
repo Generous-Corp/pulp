@@ -1,0 +1,13 @@
+{
+ "name": "pulp-web-ui-vellum",
+ "record": {
+  "entry": "tools/scripts/test_pulp_web_ui_vellum.py",
+  "inputs": [
+   "examples/web-demos/super-convolver-ui",
+   "examples/web-demos/wasm-build/browser-test",
+   "tools/cmake/PulpWebUi.cmake",
+   "tools/scripts/test_pulp_web_ui_vellum.py"
+  ],
+  "kind": "python"
+ }
+}

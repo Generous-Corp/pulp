@@ -39,12 +39,12 @@ class WebUiFromVellum(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
 
-    def configure(self, **changes: str) -> tuple[int, str]:
+    def configure(self, project: str = "", **changes: str) -> tuple[int, str]:
         options = {"EMSCRIPTEN": "1", "PULP_WEB_UI": "ON", "PULP_WEB_UI_FROM_VELLUM": "ON",
                    "VellumWebView_ROOT": f"{self.root}/sdk", "PULP_WEBUI_CHOC_INCLUDE": str(self.root), **changes}
         build = tempfile.mkdtemp(dir=self.root)
         result = subprocess.run(
-            ["cmake", "-S", str(self.root), "-B", build,
+            ["cmake", "-S", str(ROOT / project) if project else str(self.root), "-B", build,
              *(f"-D{name}={value}" for name, value in options.items())],
             text=True, encoding="utf-8", capture_output=True, check=False)
         return result.returncode, " ".join((result.stdout + result.stderr).split())
@@ -67,7 +67,12 @@ class WebUiFromVellum(unittest.TestCase):
     def test_what_a_vellum_sdk_cannot_do_is_an_error(self) -> None:
         for changes, message in (({"PULP_WEBUI_SKIA_SIMD": "ON"}, "carries no SIMD Skia"),
                                  ({"VellumWebView_ROOT": "/absent"}, "VellumWebView"),
-                                 ({"PULP_WEBUI_CHOC_INCLUDE": "/absent"}, "PULP_WEBUI_CHOC_INCLUDE")):
+                                 ({"PULP_WEBUI_CHOC_INCLUDE": "/absent"}, "PULP_WEBUI_CHOC_INCLUDE"),
+                                 ({"PULP_WEB_UI": "OFF"}, "Turn PULP_WEB_UI on"),
+                                 ({"project": "examples/web-demos/super-convolver-ui",
+                                   "PULP_WEBUI_GANESH_TEST": "ON"}, "PULP_WEBUI_GANESH_TEST tests Pulp's own"),
+                                 ({"project": "examples/web-demos/wasm-build/browser-test"},
+                                  "Vellum has its own copy")):
             with self.subTest(message):
                 code, output = self.configure(**changes)
                 self.assertNotEqual(code, 0)
