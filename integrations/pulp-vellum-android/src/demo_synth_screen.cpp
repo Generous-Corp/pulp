@@ -11,7 +11,6 @@
 #include <pulp/platform/environment.hpp>
 
 #include <vellum/canvas/canvas.hpp>
-#include <vellum/render/gpu_surface.hpp>
 #include <vellum/state/store.hpp>
 #include <vellum/view/android_window_host.hpp>
 #include <vellum/view/drag_drop.hpp>
@@ -232,9 +231,6 @@ class DemoSynthScreen {
         host_->mark_dirty();
     }
 
-    const vellum::render::GpuSurface* gpu() const {
-        return host_->gpu_surface();
-    }
 
   private:
     template <typename Widget> Widget& control(const std::string& id) {
@@ -463,29 +459,10 @@ Java_com_pulp_render_PulpSurfaceView_nativeOnSurfaceDestroyed(JNIEnv* env, jobje
     });
 }
 
+// Null means unknown: the installed Vellum SDK has no way to name the adapter.
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeGetGpuAdapterInfo(JNIEnv* env, jobject) {
-    jobjectArray result = nullptr;
-    guarded("nativeGetGpuAdapterInfo", [&] {
-        const auto* gpu = state().screen ? state().screen->gpu() : nullptr;
-        if (!gpu)
-            return;
-        const auto info = gpu->adapter_info();
-        if (!info.available)
-            return;
-        using pulp::android::LocalRef;
-        const LocalRef<jclass> string_class(env, env->FindClass("java/lang/String"));
-        LocalRef<jobjectArray> values(env, env->NewObjectArray(3, string_class.get(), nullptr));
-        const std::string* fields[] = {&info.name, &info.vendor, &info.description};
-        for (jsize i = 0; values && i < 3; ++i) {
-            const LocalRef<jstring> text(env, env->NewStringUTF(fields[i]->c_str()));
-            if (!text)
-                return;
-            env->SetObjectArrayElement(values.get(), i, text.get());
-        }
-        result = values.release();
-    });
-    return result;
+Java_com_pulp_render_PulpSurfaceView_nativeGetGpuAdapterInfo(JNIEnv*, jobject) {
+    return nullptr;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

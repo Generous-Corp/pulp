@@ -58,7 +58,7 @@ class PulpSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
 
     // ── Surface Lifecycle ─────────────────────────────────────────────────
 
-    private var adapterRecorded = false
+    private var adapterQueried = false
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         Log.i(TAG, "surfaceCreated")
@@ -71,7 +71,7 @@ class PulpSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
         // The density can change with the display, so it goes along with the size.
         nativeSetDisplayDensity(resources.displayMetrics.density)
         nativeOnSurfaceResized(width, height)
-        if (!adapterRecorded) recordGpuAdapterIdentity()
+        if (!adapterQueried) recordGpuAdapterIdentity()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -208,6 +208,7 @@ class PulpSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
      * it can consult.
      */
     private fun recordGpuAdapterIdentity() {
+        adapterQueried = true
         val info = nativeGetGpuAdapterInfo()
         if (info == null || info.size < 3) {
             Log.w(TAG, "No GPU adapter identity reported; blocklist stays unevaluated")
@@ -216,7 +217,6 @@ class PulpSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
         val identity = GpuDriverPolicy.GpuAdapterIdentity(info[0], info[1], info[2])
         Log.i(TAG, "GPU adapter: ${identity.name} / ${identity.vendor} / ${identity.driver}")
         GpuDriverPolicy.rememberAdapter(context, identity)
-        adapterRecorded = true
     }
 
     // ── Native Methods ────────────────────────────────────────────────────
