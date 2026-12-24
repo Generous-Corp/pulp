@@ -986,6 +986,11 @@ pulp_add_test_suite(pulp-test-gpu-wavenet-descriptor
     LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/include)
 
+pulp_add_test_suite(pulp-test-gpu-model-eligibility
+    SOURCES test_gpu_model_eligibility.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/include)
+
 pulp_add_test_suite(pulp-test-gpu-wavenet-realtime-node
     SOURCES test_gpu_wavenet_realtime_node.cpp harness/rt_allocation_probe.cpp
     LIBRARIES pulp::gpu-audio pulp::audio pulp::runtime Threads::Threads
