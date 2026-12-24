@@ -6,8 +6,9 @@
 # - a 0.2.5 SDK with bin/vellum-gpu-adapter-probe removed fails configure with
 #   the specific message, so a missing probe can never drop the tests silently;
 # - the tests directory includes that registration file.
-# The guard function itself is also checked for a pre-0.2.5 SDK and an empty
-# version.
+# The guard function itself is also checked for a pre-0.2.5 SDK, an empty
+# version, and the probe's name on Windows and elsewhere, whatever host runs
+# this.
 #   cmake -DPULP_SOURCE_DIR=<repo> -DFIXTURE_DIR=<scratch> -P test_vellum_adapter_probe_guard.cmake
 foreach(_required PULP_SOURCE_DIR FIXTURE_DIR)
     if(NOT DEFINED ${_required})
@@ -20,6 +21,9 @@ set(_module "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumAdapter
 
 if(DEFINED CASE_PREFIX)
     include("${_module}")
+    if(DEFINED CASE_WIN32)
+        set(WIN32 "${CASE_WIN32}")
+    endif()
     pulp_vellum_sdk_adapter_probe(_probe SDK_PREFIX "${CASE_PREFIX}" VERSION "${CASE_VERSION}")
     message(STATUS "probe=[${_probe}]")
     return()
@@ -39,7 +43,11 @@ function(_stage name with_probe)
     set(_prefix "${FIXTURE_DIR}/${name}/sdk")
     file(MAKE_DIRECTORY "${_prefix}/lib/cmake/Vellum" "${_prefix}/bin")
     if(with_probe)
-        file(WRITE "${_prefix}/bin/vellum-gpu-adapter-probe" "#!/bin/sh\n")
+        set(_probe_file vellum-gpu-adapter-probe)
+        if(WIN32)
+            string(APPEND _probe_file ".exe")
+        endif()
+        file(WRITE "${_prefix}/bin/${_probe_file}" "#!/bin/sh\n")
     endif()
 endfunction()
 _stage(intact TRUE)
@@ -84,7 +92,7 @@ endif()
 
 function(_run_case prefix version out_rc out_text)
     execute_process(COMMAND "${CMAKE_COMMAND}" -DPULP_SOURCE_DIR=${PULP_SOURCE_DIR}
-            -DFIXTURE_DIR=${FIXTURE_DIR} -DCASE_PREFIX=${prefix} -DCASE_VERSION=${version}
+            -DFIXTURE_DIR=${FIXTURE_DIR} -DCASE_PREFIX=${prefix} -DCASE_VERSION=${version} ${ARGN}
             -P "${CMAKE_CURRENT_LIST_FILE}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(${out_rc} "${_rc}" PARENT_SCOPE)
@@ -99,5 +107,28 @@ _run_case("${FIXTURE_DIR}/intact/sdk" "" _rc _text)
 if(_rc EQUAL 0)
     message(FATAL_ERROR "an unknown Vellum version was accepted:\n${_text}")
 endif()
+
+# Vellum ships the probe as .exe on Windows only. A name from the other
+# platform is a missing probe, not a match.
+foreach(_case "windows;TRUE;vellum-gpu-adapter-probe.exe" "other;FALSE;vellum-gpu-adapter-probe")
+    list(GET _case 0 _name)
+    list(GET _case 1 _win32)
+    list(GET _case 2 _file)
+    file(WRITE "${FIXTURE_DIR}/${_name}/sdk/bin/${_file}" "")
+    _run_case("${FIXTURE_DIR}/${_name}/sdk" 0.2.5 _rc _text -DCASE_WIN32=${_win32})
+    if(NOT _rc EQUAL 0 OR NOT _text MATCHES "probe=\\[[^]]*/bin/([^]/]*)\\]"
+            OR NOT CMAKE_MATCH_1 STREQUAL _file)
+        message(FATAL_ERROR "WIN32=${_win32} did not find ${_file} (${_rc}):\n${_text}")
+    endif()
+    if(_win32)
+        set(_other FALSE)
+    else()
+        set(_other TRUE)
+    endif()
+    _run_case("${FIXTURE_DIR}/${_name}/sdk" 0.2.5 _rc _text -DCASE_WIN32=${_other})
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "WIN32=${_other} accepted ${_file}:\n${_text}")
+    endif()
+endforeach()
 
 message(STATUS "vellum-adapter-probe-guard: ok")
