@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261224-pulp-ios-source-install",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-24T00:36:06Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/src/drag_drop.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "begin_file_drag had no definition on iOS, so a product linking Pulp's view library failed to link. The existing fallback now covers iOS. Vellum owns its own copy, which has the same guard; the linked issue tracks it.",
+  "covers_commits": [
+    "319f6dbe19ec435c6b1d341fb222f8d4a331d6a7"
+  ],
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1522"
+}
