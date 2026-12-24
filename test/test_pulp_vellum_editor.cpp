@@ -2074,8 +2074,8 @@ TEST_CASE("Automation drags a CLAP Vellum editor's knob through one parameter ge
 
     // A press left open keeps the host's gesture open until the editor closes.
     const auto press = requests->input_request(
-        "{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[" +
-        std::to_string(cx) + "," + std::to_string(cy) + "]}");
+        "{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[" + std::to_string(cx) +
+        "," + std::to_string(cy) + "]}");
     REQUIRE(press.status == pulp::format::AutomationStatus::ok);
     CHECK(flushed_param_events(fx.plugin) == "B ");
 
@@ -3705,8 +3705,9 @@ TEST_CASE("Vellum editor automation holds a pointer press between requests",
         CHECK(send(down_gain).status == AutomationStatus::refused);
         CHECK(send("{\"type\":\"click\",\"at\":[30,30]}").status == AutomationStatus::refused);
         CHECK(clicks == 0);
-        CHECK(send("{\"type\":\"pointer\",\"phase\":\"up\",\"id\":\"button\",\"at\":[1,1]}")
-                  .status == AutomationStatus::bad_request);
+        CHECK(
+            send("{\"type\":\"pointer\",\"phase\":\"up\",\"id\":\"button\",\"at\":[1,1]}").status ==
+            AutomationStatus::bad_request);
         CHECK_FALSE(is_held(send("{\"type\":\"pointer\",\"phase\":\"up\",\"at\":[140,40]}")));
         CHECK(ended == 1);
         CHECK(send(move_up).status == AutomationStatus::refused);
@@ -3756,8 +3757,7 @@ TEST_CASE("Vellum editor automation holds a pointer press between requests",
     }
     SECTION("malformed requests apply nothing") {
         for (const char* request :
-             {"{\"type\":\"pointer\",\"at\":[140,90]}",
-              "{\"type\":\"pointer\",\"phase\":\"down\"}",
+             {"{\"type\":\"pointer\",\"at\":[140,90]}", "{\"type\":\"pointer\",\"phase\":\"down\"}",
               "{\"type\":\"pointer\",\"phase\":\"down\",\"at\":[140,90],\"id\":7}",
               "{\"type\":\"pointer\",\"phase\":\"down\",\"at\":[140,90],\"button\":\"side\"}",
               "{\"type\":\"pointer\",\"phase\":\"move\",\"at\":[140,90],\"button\":\"left\"}",
