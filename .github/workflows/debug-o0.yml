@@ -89,14 +89,20 @@ jobs:
             -DPython3_EXECUTABLE="${ci_python}"
           grep -q '^CMAKE_BUILD_TYPE:STRING=Debug$' build-o0/CMakeCache.txt
 
+      - name: Install visual-analysis Python dependencies
+        shell: bash
+        run: bash tools/ci/install_visual_python_deps.sh build-o0
+
       - name: Build
         run: tools/ci/governed-build.sh cmake --build build-o0
 
+      # gate-inventory tests compare manifests generated from the gate's Release
+      # configure, which this configure differs from by design.
       - name: Test
         run: >-
           tools/ci/governed-build.sh ctest --test-dir build-o0 --output-on-failure
           --repeat until-pass:2 --exclude-regex AudioWorkgroup
-          --label-exclude "validation|slow|performance|bench|quality-lab"
+          --label-exclude "validation|slow|performance|bench|quality-lab|gate-inventory"
 
   report:
     # A nightly red that nobody reads is the failure mode this lane replaces,
