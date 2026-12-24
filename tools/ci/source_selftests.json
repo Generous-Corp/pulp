@@ -309,7 +309,7 @@
         "RootGuard",
         "Instruments"
       ],
-      "timeout": 360.0
+      "timeout": 120.0
     },
     {
       "name": "clean-lane-builds-removal-selftest",
@@ -326,7 +326,7 @@
         "BuildProvenance",
         "ActingGuards"
       ],
-      "timeout": 360.0
+      "timeout": 120.0
     },
     {
       "name": "clean-lane-builds-integrity-selftest",
@@ -353,7 +353,7 @@
         "Installer",
         "InstrumentFailures"
       ],
-      "timeout": 360.0
+      "timeout": 120.0
     },
     {
       "name": "clean-worktree-builds-selftest",

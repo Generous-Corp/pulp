@@ -2105,7 +2105,7 @@ if(Python3_Interpreter_FOUND)
         # The one-shot suite measured 107.988 s idle. Three independent class
         # groups preserve all 185 tests while allowing CTest to run setup in parallel.
         # The split runs measured 26.313 s, 29.961 s, and 25.833 s idle.
-        # 360 s is more than three times the slowest measured entry.
+        # 120 s, the gate's own limit, is four times the slowest measured entry.
         add_test(NAME clean-lane-builds-core-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest
                 test_clean_lane_builds.BuildGuards
@@ -2115,7 +2115,7 @@ if(Python3_Interpreter_FOUND)
                 test_clean_lane_builds.RootGuard
                 test_clean_lane_builds.Instruments
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
-        set_tests_properties(clean-lane-builds-core-selftest PROPERTIES TIMEOUT 360)
+        set_tests_properties(clean-lane-builds-core-selftest PROPERTIES TIMEOUT 120)
         add_test(NAME clean-lane-builds-removal-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest
                 test_clean_lane_builds.Removal
@@ -2129,7 +2129,7 @@ if(Python3_Interpreter_FOUND)
                 test_clean_lane_builds.BuildProvenance
                 test_clean_lane_builds.ActingGuards
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
-        set_tests_properties(clean-lane-builds-removal-selftest PROPERTIES TIMEOUT 360)
+        set_tests_properties(clean-lane-builds-removal-selftest PROPERTIES TIMEOUT 120)
         add_test(NAME clean-lane-builds-integrity-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest
                 test_clean_lane_builds.LockAndCacheFiles
@@ -2153,7 +2153,7 @@ if(Python3_Interpreter_FOUND)
                 test_clean_lane_builds.Installer
                 test_clean_lane_builds.InstrumentFailures
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
-        set_tests_properties(clean-lane-builds-integrity-selftest PROPERTIES TIMEOUT 360)
+        set_tests_properties(clean-lane-builds-integrity-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds

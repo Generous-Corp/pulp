@@ -2017,8 +2017,10 @@ Two things worth keeping straight when reading that lane:
 - **A Python-only selftest that overruns its budget leaves the lane, it does not
   get a longer TIMEOUT.** The UBSan lane runs the suite at `-j<ncpu>` on a
   3-core hosted runner, so `deps-audit-vellum-drift-selftest`,
-  `clean-lane-builds-selftest` and `format-core-public-headers-ui-free-closure`
-  (50 to 90 s on an idle fast host) overran 120 s every run. A per-test
+  the `clean-lane-builds` selftest and `format-core-public-headers-ui-free-closure`
+  (50 to 90 s on an idle fast host) overran 120 s every run. The second one is
+  now three entries, `clean-lane-builds-{core,removal,integrity}-selftest`, which
+  name their test classes; a new class must join one of the lists. A per-test
   `TIMEOUT` above 120 also applies on the required `macos` gate, which
   `ctest_label_exclusion_guard` rejects; and UBSan instruments none of what they
   run. Exclude them by name in the lane, as the two timer cases skip themselves
