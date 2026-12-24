@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cassert>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -42,10 +41,32 @@ std::uint64_t param_port_listener_resets() {
 
 namespace {
 
-// Store calls the port is making on this thread. disconnect() waits for the
-// port's store calls to finish, so it must not run inside one on the same
-// thread.
-thread_local int t_port_store_calls = 0;
+// The store calls running on this thread, innermost first, and the port state
+// each belongs to. The host can close the editor, or destroy the plug-in, in a
+// callback that such a call makes; disconnect() then runs inside the call and
+// must not wait for it.
+struct PortStoreCall {
+    explicit PortStoreCall(const void* port_state) : link(port_state), outer(innermost) {
+        innermost = this;
+    }
+    ~PortStoreCall() {
+        innermost = outer;
+    }
+    PortStoreCall(const PortStoreCall&) = delete;
+    PortStoreCall& operator=(const PortStoreCall&) = delete;
+
+    static int running_on(const void* port_state) {
+        int calls = 0;
+        for (const PortStoreCall* call = innermost; call != nullptr; call = call->outer)
+            calls += call->link == port_state;
+        return calls;
+    }
+
+    const void* link;
+    PortStoreCall* outer;
+    static thread_local PortStoreCall* innermost;
+};
+thread_local PortStoreCall* PortStoreCall::innermost = nullptr;
 
 // One listener registration, reset exactly once: by the subscription that
 // owns it or by disconnect(), whichever claims it first. Both may run at once
@@ -75,7 +96,8 @@ struct Registration {
 // as a user, and `disconnect()` cuts the store off and then waits for the
 // users already inside it, so the store is never touched once disconnect()
 // returns. The lock is recursive because a host callback may re-enter the
-// port.
+// port. It may also destroy the port, so every method that calls the store
+// holds this state itself and does not use `this` afterwards.
 struct StateStoreParamPort::Link {
     mutable std::recursive_mutex mutex;
     mutable std::condition_variable_any idle;
@@ -89,7 +111,8 @@ struct StateStoreParamPort::Link {
     std::vector<state::ParamInfo> infos;
     std::vector<state::ParamGroup> groups;
 
-    // Run `use` on the store, outside the lock. False when disconnected.
+    // Run `use` on the store, outside the lock. False when disconnected. The
+    // caller keeps this object alive (`const auto link = link_`).
     template <typename Use> bool with_store(Use&& use) const {
         state::StateStore* current = nullptr;
         {
@@ -99,13 +122,21 @@ struct StateStoreParamPort::Link {
             current = store;
             ++users;
         }
-        ++t_port_store_calls;
-        use(*current);
-        --t_port_store_calls;
+        {
+            const PortStoreCall call(this);
+            use(*current);
+        }
         std::lock_guard lock(mutex);
         if (--users == 0)
             idle.notify_all();
         return true;
+    }
+
+    // Whether the store may still be used. False inside a store call whose host
+    // callback disconnected the port: the store may be gone by then.
+    bool connected() const {
+        std::lock_guard lock(mutex);
+        return store != nullptr;
     }
 
     bool known(state::ParamID id) const {
@@ -148,28 +179,35 @@ const state::ParamInfo* StateStoreParamPort::info(state::ParamID id) const {
 
 float StateStoreParamPort::get(state::ParamID id) const {
     float value = 0.0f;
-    link_->with_store([&](state::StateStore& store) { value = store.get_value(id); });
+    const auto link = link_;
+    link->with_store([&](state::StateStore& store) { value = store.get_value(id); });
     return value;
 }
 
 void StateStoreParamPort::begin(state::ParamID id) {
-    if (!link_->known(id))
+    const auto link = link_;
+    if (!link->known(id))
         return;
-    link_->with_store([&](state::StateStore& store) {
+    link->with_store([&](state::StateStore& store) {
         // The store counts leases across every port and binding on this
         // store, so the host sees one begin for overlapping gestures; this
         // port counts its own share so it can close exactly what it opened.
+        // Counted before the call: a host that closes the editor in the
+        // begin callback then finds the gesture and ends it.
+        {
+            std::lock_guard lock(link->mutex);
+            ++link->held[id];
+        }
         store.acquire_gesture(id);
-        std::lock_guard lock(link_->mutex);
-        ++link_->held[id];
     });
 }
 
 void StateStoreParamPort::set(state::ParamID id, float plain_value) {
-    if (!link_->known(id))
+    const auto link = link_;
+    if (!link->known(id))
         return;
     const bool in_gesture = open_gestures(id) > 0;
-    link_->with_store([&](state::StateStore& store) {
+    link->with_store([&](state::StateStore& store) {
         if (in_gesture) {
             store.set_value(id, plain_value);
             return;
@@ -181,7 +219,8 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
             // Another editor's gesture is open; the write is its value.
             store.acquire_gesture(id);
             store.set_value(id, plain_value);
-            store.release_gesture(id);
+            if (link->connected())
+                store.release_gesture(id);
             return;
         }
         // The format's echo guard decides at the bracket's begin whether this
@@ -195,31 +234,35 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
         {
             ScopedOneShotParameterEdit one_shot(id);
             store.acquire_gesture(id);
+            if (!link->connected())
+                return;
             echo = one_shot.echo();
             if (echo)
                 store.release_gesture(id);
         }
         store.set_value(id, plain_value);
-        if (!echo)
+        if (!echo && link->connected())
             store.release_gesture(id);
     });
 }
 
 void StateStoreParamPort::end(state::ParamID id) {
+    const auto link = link_;
     {
-        std::lock_guard lock(link_->mutex);
-        const auto found = link_->held.find(id);
-        if (found == link_->held.end())
+        std::lock_guard lock(link->mutex);
+        const auto found = link->held.find(id);
+        if (found == link->held.end())
             return;
         if (--found->second == 0)
-            link_->held.erase(found);
+            link->held.erase(found);
     }
-    link_->with_store([&](state::StateStore& store) { store.release_gesture(id); });
+    link->with_store([&](state::StateStore& store) { store.release_gesture(id); });
 }
 
 ParamSubscription StateStoreParamPort::add_listener(Listener listener) {
     std::shared_ptr<Registration> registration;
-    const bool connected = link_->with_store([&](state::StateStore& store) {
+    const auto link = link_;
+    const bool connected = link->with_store([&](state::StateStore& store) {
         // Main-thread delivery coalesces audio-thread writes to their latest
         // value; Reconcile replays the current value after a state restore so
         // an editor's cached control positions follow the restored state.
@@ -230,10 +273,10 @@ ParamSubscription StateStoreParamPort::add_listener(Listener listener) {
     if (!connected || !registration)
         return {};
     {
-        std::lock_guard lock(link_->mutex);
-        link_->tokens.push_back(registration);
+        std::lock_guard lock(link->mutex);
+        link->tokens.push_back(registration);
     }
-    std::weak_ptr<Link> weak = link_;
+    std::weak_ptr<Link> weak = link;
     // A token holds its store's listener registry weakly, so resetting it is
     // safe after the store is gone. disconnect() may be resetting the same
     // registration on another thread; reset_once() lets only one of them.
@@ -248,18 +291,19 @@ ParamSubscription StateStoreParamPort::add_listener(Listener listener) {
 }
 
 void StateStoreParamPort::release_all() {
+    const auto link = link_;
     std::unordered_map<state::ParamID, int> ledger;
     {
         // Detach the ledger under the lock; call the store after it.
-        std::lock_guard lock(link_->mutex);
-        ledger = std::move(link_->held);
-        link_->held.clear();
+        std::lock_guard lock(link->mutex);
+        ledger = std::move(link->held);
+        link->held.clear();
     }
     if (ledger.empty())
         return;
-    link_->with_store([&](state::StateStore& store) {
+    link->with_store([&](state::StateStore& store) {
         for (const auto& [id, count] : ledger)
-            for (int i = 0; i < count; ++i)
+            for (int i = 0; i < count && link->connected(); ++i)
                 store.release_gesture(id);
     });
 }
@@ -268,36 +312,34 @@ void StateStoreParamPort::disconnect() {
     state::StateStore* store = nullptr;
     std::unordered_map<state::ParamID, int> ledger;
     std::vector<std::shared_ptr<Registration>> tokens;
-    // Inside one of this thread's own store calls the wait below would wait
-    // for itself (the lock is recursive, so it would not even block first).
-    assert(t_port_store_calls == 0 && "StateStoreParamPort::disconnect() inside a store call");
-    const bool may_wait = t_port_store_calls == 0;
-    if (!may_wait)
-        runtime::log_error("editor host: a port was disconnected from inside one of its own store "
-                           "calls; not waiting for it");
+    // A host may destroy the plug-in in the callback of a store call this
+    // thread is making. That call does not touch the store once its callback
+    // has returned (`Link::connected()`), and waiting for it would never end.
+    const auto link = link_;
+    const int own_calls = PortStoreCall::running_on(link.get());
     {
-        std::unique_lock lock(link_->mutex);
-        store = std::exchange(link_->store, nullptr);
+        std::unique_lock lock(link->mutex);
+        store = std::exchange(link->store, nullptr);
         // No new store call can start; let the ones already inside finish,
         // so nothing touches the store once this returns. This wait is a
         // known, accepted risk: it can only hang a host that disposes off the
         // main thread while holding a lock its own main-thread parameter
         // callback needs. Not waiting (or waiting with a bound) would instead
         // let a gesture call into the departing instance run after it is gone.
-        const auto idle = [this] { return link_->users == 0; };
-        if (may_wait && !link_->idle.wait_for(lock, std::chrono::seconds(1), idle)) {
+        const auto idle = [&] { return link->users == own_calls; };
+        if (!link->idle.wait_for(lock, std::chrono::seconds(1), idle)) {
             static std::atomic<bool> reported{false};
             if (!reported.exchange(true))
                 runtime::log_error("editor host: disconnecting an editor's port is waiting for a "
                                    "parameter call still running on another thread; a host that "
                                    "holds a lock that call needs while it disposes of the plug-in "
                                    "will hang here");
-            link_->idle.wait(lock, idle);
+            link->idle.wait(lock, idle);
         }
-        ledger = std::move(link_->held);
-        link_->held.clear();
-        tokens = std::move(link_->tokens);
-        link_->tokens.clear();
+        ledger = std::move(link->held);
+        link->held.clear();
+        tokens = std::move(link->tokens);
+        link->tokens.clear();
     }
     if (store == nullptr)
         return;

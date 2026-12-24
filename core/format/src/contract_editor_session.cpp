@@ -436,14 +436,22 @@ void ContractEditorSession::destroy_editor() {
 void ContractEditorSession::tick() {
     // Once the owner is gone, draw nothing until the main thread closes the
     // editor: its ports are cut, and a frame would show nothing true.
-    if (!editor_ || !attached_ || owner_gone_.load())
+    const auto open = [this] { return editor_ && attached_ && !owner_gone_.load(); };
+    if (!open())
         return;
+    // A listener below can end in a host callback that closes this editor, or
+    // destroys the plug-in with its store.
+    const std::weak_ptr<const bool> alive = alive_;
     // Audio-thread writes and state restores reach the port's listeners only
     // when the main thread drains them.
     {
         PULP_TRACE_SCOPE_NAMED("state", "editor_pump_listeners");
         store_.pump_listeners();
+        if (alive.expired() || !open())
+            return;
         store_.reconcile_restore_listeners();
+        if (alive.expired() || !open())
+            return;
     }
     // A hidden editor draws nothing: the queue above still drains (the audio
     // thread keeps writing and the queue is bounded), but the editor's own

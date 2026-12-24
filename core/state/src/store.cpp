@@ -181,9 +181,18 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
     void notify(ParamID param_id, float value) {
         auto snap = load_snapshot();
         if (!snap || snap->empty()) return;
+        // A callback may destroy the store that owns this registry.
+        const auto self = shared_from_this();
         auto* loop = main_loop.load(std::memory_order_acquire);
         for (const auto& entry : *snap) {
             if (!entry.callback) continue;
+            // An earlier callback of this write may have removed this listener,
+            // for example by closing the editor it belongs to.
+            if (rt_entries.load(std::memory_order_acquire) != snap.get()) {
+                const auto now = load_snapshot();
+                if (!now || now->find(entry.id) == nullptr)
+                    continue;
+            }
             if (entry.thread == ListenerThread::Audio || loop == nullptr) {
                 entry.callback(param_id, value);
             } else {

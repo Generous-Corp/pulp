@@ -8,6 +8,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <pulp/dataplane/value_channel_set.hpp>
 #include <pulp/dataplane/value_source.hpp>
@@ -21,6 +22,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/state/store.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -279,6 +281,56 @@ TEST_CASE("a disconnected ParamPort releases its gestures and refuses every late
 
     port.disconnect(); // idempotent
     subscription.reset();
+}
+
+// A host may close the editor, or destroy the plug-in, in the callback of an
+// edit the editor is making. Run these under a memory checker when changing the
+// port: without one, a read of freed memory can pass.
+TEST_CASE("a host may destroy a ParamPort from inside any of its edit callbacks",
+          "[editor-host][param-port]") {
+    const char at = GENERATE('B', 'V', 'E');
+    const bool with_plugin = GENERATE(false, true);
+    const bool one_shot = GENERATE(false, true);
+    CAPTURE(at, with_plugin, one_shot);
+
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    auto port = std::make_unique<StateStoreParamPort>(*store);
+    std::unique_ptr<HostParameterEditBridge> bridge;
+    std::string heard;
+    const auto on = [&](char callback) {
+        heard += callback;
+        if (callback != at || !port)
+            return;
+        if (with_plugin)
+            port->disconnect();
+        port.reset();
+        if (with_plugin) {
+            bridge.reset();
+            store.reset();
+        }
+    };
+    bridge = std::make_unique<HostParameterEditBridge>(
+        *store, HostParameterEditBridge::Callbacks{[&](ParamID) { on('B'); },
+                                                   [&](ParamID, float, float) { on('V'); },
+                                                   [&](ParamID) { on('E'); }});
+    // Later calls go through the raw pointer only while the port exists, as an
+    // editor that was told to close stops calling.
+    if (!one_shot)
+        port->begin(kGain);
+    if (port)
+        port->set(kGain, 0.75f);
+    if (port && !one_shot)
+        port->end(kGain);
+
+    CHECK(port == nullptr);
+    // Every gesture the host saw begin has ended, once.
+    CHECK(std::count(heard.begin(), heard.end(), 'B') == 1);
+    CHECK(std::count(heard.begin(), heard.end(), 'E') <= 1);
+    if (!with_plugin) {
+        CHECK(heard.back() == 'E');
+        CHECK(store->open_gesture_count() == 0);
+    }
 }
 
 TEST_CASE("a ParamPort's parameter list is its own and outlives the store",
@@ -988,6 +1040,35 @@ TEST_CASE("a contract session whose owner is gone draws no more frames", "[edito
     session->tick();
     REQUIRE(idles == 1);
     session->close_for_owner();
+}
+
+TEST_CASE("a parameter listener may close the contract session whose tick delivers it",
+          "[editor-host]") {
+    const bool destroy = GENERATE(false, true);
+    CAPTURE(destroy);
+    Fixture f;
+    GainProcessor processor;
+    int idles = 0;
+    TickingFactory factory(idles);
+    auto session = ContractEditorSession::create(processor, f.store, factory, {},
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    int parent = 0;
+    REQUIRE(session->attach({NativeParentKind::cocoa_view, &parent, 0}));
+    int heard = 0;
+    const auto token = f.store.add_listener(
+        [&](ParamID, float) {
+            if (++heard > 1)
+                return;
+            session->close_for_owner();
+            if (destroy)
+                session.reset();
+        },
+        pulp::state::ListenerThread::Main);
+    f.store.set_value_rt(kGain, 0.9f);
+    session->tick();
+    CHECK(heard == 1);
+    CHECK(idles == 0);
 }
 
 TEST_CASE("a hidden contract session's tick does nothing and showing it ticks at once",
