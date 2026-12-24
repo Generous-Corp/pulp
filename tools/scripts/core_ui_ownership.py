@@ -27,6 +27,13 @@ from pulp_ui_render_boundary import RENDER_2D
 
 ROOT = Path(__file__).resolve().parents[2]
 ROOTS = ("core/view", "core/canvas", "core/render")
+# Keep the roots literal so the test input scanner tracks successor removals.
+SUCCESSOR_ROOTS = (
+    "integrations/pulp-vellum-audio",
+    "integrations/pulp-vellum-components",
+    "integrations/pulp-vellum-graph",
+    "integrations/pulp-vellum-renderer3d",
+)
 DATA_PATH = "tools/scripts/core_ui_ownership.json"
 # The test input scanner tracks this directory because the pin names the receipt.
 RECEIPT_DIR = ".github/vellum-export-receipt"
@@ -300,8 +307,10 @@ def ownership(root: Path) -> tuple[dict[str, dict], list[str]]:
                 successor_file = repository_file(root, successor, f"successor of {path}", repository_tracked)
             except OwnershipError:
                 successor_file = None
-            if successor.startswith(tuple(item + "/" for item in ROOTS)) or successor_file is None:
-                problems.append(f"successor of {path} is missing or inside the shared trees: {successor}")
+            if successor_file is None:
+                problems.append(f"successor of {path} is missing or invalid: {successor}")
+            elif not successor.startswith(tuple(directory + "/" for directory in SUCCESSOR_ROOTS)):
+                problems.append(f"successor of {path} is outside the declared successor directories: {successor}")
         if path in kept and row["owner"] != STAYS:
             problems.append(f"{path} is pulp_kept in {D3_PATH} but {row['owner']} here")
         if (path.startswith("core/render/") and PurePosixPath(path).stem in RENDER_2D

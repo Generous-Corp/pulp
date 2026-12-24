@@ -116,6 +116,14 @@ class Fixture(unittest.TestCase):
             self.data(value)
             self.assertProblem(expected)
 
+    def test_successor_outside_declared_roots_fails(self):
+        path = "integrations/unrelated/panel.cpp"
+        self.write(path, "\n")
+        value = groups()
+        value[0]["successors"] = {KEPT: path}
+        self.data(value)
+        self.assertProblem("outside the declared successor directories")
+
     def test_vellum_group_names_a_counterpart_or_a_gap(self):
         value = groups()
         value[1] = {"id": "moved", "owner": "moves_to_vellum", "reason": "r", "paths": [MAC]}
