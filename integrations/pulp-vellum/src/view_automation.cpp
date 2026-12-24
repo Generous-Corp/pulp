@@ -1,6 +1,7 @@
 #include <pulp/vellum/detail/view_automation.hpp>
 
 #include <vellum/view/geometry.hpp>
+#include <vellum/view/pointer_dispatch.hpp>
 #include <vellum/view/view.hpp>
 #include <vellum/view/widgets.hpp>
 
@@ -9,10 +10,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <exception>
+#include <functional>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace pulp::vellum::detail {
 
@@ -20,6 +25,7 @@ namespace {
 
 using ::pulp::format::AutomationResult;
 using ::pulp::format::AutomationStatus;
+using ::vellum::view::MouseButton;
 using ::vellum::view::Point;
 using ::vellum::view::View;
 
@@ -161,6 +167,7 @@ struct TreeWalk {
         const Point centre = to_root(view, {local.x + local.width / 2, local.y + local.height / 2});
 
         auto node = choc::value::createObject("Node");
+        node.setMember("depth", depth);
         node.setMember("kind", kind_of(view));
         node.setMember("id", view.id());
         set_number(node, "x", left);
@@ -220,7 +227,149 @@ bool read_point(const choc::value::ValueView& request, const char* member, Point
     return true;
 }
 
-AutomationResult apply_input(View& root, std::string_view request_json) {
+// Reads the optional string member `name`; false when it is not a string.
+bool read_optional_string(const choc::value::ValueView& object, const char* name,
+                          std::optional<std::string>& out) {
+    if (!object.hasObjectMember(name))
+        return true;
+    if (!object[name].isString())
+        return false;
+    out = object[name].getWithDefault<std::string>("");
+    return true;
+}
+
+// The one view with this id, or null with the reason.
+View* find_unique(View& root, const std::string& id, std::string& why) {
+    View* match = nullptr;
+    int matches = 0;
+    const auto visit = [&](const auto& self, View& view, int depth) -> void {
+        if (view.id() == id && ++matches == 1)
+            match = &view;
+        if (depth < max_depth)
+            for (std::size_t i = 0; i < view.child_count(); ++i)
+                self(self, *view.child_at(i), depth + 1);
+    };
+    visit(visit, root, 0);
+    if (matches == 1)
+        return match;
+    why = matches == 0 ? "no view has the id \"" + id + "\""
+                       : std::to_string(matches) + " views have the id \"" + id + "\"";
+    return nullptr;
+}
+
+AutomationResult missed(std::string why) {
+    return AutomationResult::failure(AutomationStatus::missed, std::move(why));
+}
+
+AutomationResult nothing_at(Point at) {
+    return missed("nothing that takes input at [" + std::to_string(at.x) + ", " +
+                  std::to_string(at.y) + "]");
+}
+
+choc::value::Value describe_hit(const View& target) {
+    auto hit = choc::value::createObject("Hit");
+    hit.setMember("id", target.id());
+    hit.setMember("kind", kind_of(target));
+    return hit;
+}
+
+AutomationResult input_reply(const choc::value::Value& hit, std::optional<bool> held = {}) {
+    auto reply = choc::value::createObject("Input");
+    reply.setMember("schema", std::string(input_schema));
+    reply.setMember("hit", hit);
+    if (held)
+        reply.setMember("held", *held);
+    return AutomationResult::success(choc::json::toString(reply));
+}
+
+AutomationResult apply_pointer(View& root, const choc::value::ValueView& request, HeldPress& held) {
+    std::optional<std::string> phase, id, button_name;
+    if (!read_optional_string(request, "phase", phase) || !phase)
+        return bad_request("a pointer: \"phase\" is missing or not a string");
+    const bool down = *phase == "down";
+    const bool cancel = *phase == "cancel";
+    if (!down && !cancel && *phase != "move" && *phase != "up")
+        return AutomationResult::failure(AutomationStatus::unknown_request,
+                                         "unknown pointer phase '" + *phase +
+                                             "' (expected down, move, up or cancel)");
+    std::string why;
+    const bool known =
+        down     ? only_members(request, {"type", "phase", "at", "id", "button"}, why)
+        : cancel ? only_members(request, {"type", "phase", "id"}, why)
+                 : only_members(request, {"type", "phase", "at", "id"}, why);
+    if (!known)
+        return bad_request("a pointer " + *phase + " has no member \"" + why + "\"");
+    if (!read_optional_string(request, "id", id))
+        return bad_request("a pointer: \"id\" is not a string");
+    Point at{};
+    if (!cancel && !read_point(request, "at", at, why))
+        return bad_request("a pointer: " + why);
+
+    if (down) {
+        MouseButton button = MouseButton::left;
+        if (!read_optional_string(request, "button", button_name))
+            return bad_request("a pointer: \"button\" is not a string");
+        if (button_name == "right")
+            button = MouseButton::right;
+        else if (button_name == "middle")
+            button = MouseButton::middle;
+        else if (button_name && *button_name != "left")
+            return bad_request("a pointer: \"button\" must be left, right or middle");
+        if (held.target.live_in(root) != nullptr)
+            return AutomationResult::failure(AutomationStatus::refused, "a press is already open");
+        View* target = root.hit_test(at);
+        if (id) {
+            const View* named = find_unique(root, *id, why);
+            if (named == nullptr)
+                return missed(why);
+            if (target != named)
+                return missed("the pointer at [" + std::to_string(at.x) + ", " +
+                              std::to_string(at.y) + "] does not reach \"" + *id + "\"");
+        }
+        if (target == nullptr)
+            return nothing_at(at);
+        const auto hit = describe_hit(*target);
+        // Kept before the press is delivered: a handler that closes the editor
+        // then finds the press and cancels it.
+        held.target.set(target);
+        held.at = at;
+        held.button = button;
+        if (!::vellum::view::deliver_mouse_down(root, target, at, 0, 1, true, button))
+            held = {};
+        return input_reply(hit, held.target.has_value());
+    }
+
+    if (!held.target.has_value())
+        return AutomationResult::failure(AutomationStatus::refused, "no press is open");
+    View* target = held.target.live_in(root);
+    if (target == nullptr) {
+        held = {};
+        return missed("the pressed view is no longer in the editor");
+    }
+    if (id && target->id() != *id)
+        return bad_request("the open press is on \"" + target->id() + "\", not \"" + *id + "\"");
+    const auto hit = describe_hit(*target);
+    if (*phase == "move") {
+        held.at = at;
+        ::vellum::view::deliver_mouse_drag(root, target, at, 0, 1,
+                                           ::vellum::view::PointerType::mouse, 0.5f, held.button);
+    } else if (cancel) {
+        cancel_held_press(root, held);
+    } else {
+        // Cleared first: a click handler may close the editor or press again.
+        const MouseButton button = std::exchange(held, {}).button;
+        ::vellum::view::MouseUpHost host;
+        host.fire_click = [](const std::function<void()>& click, const std::string&,
+                             std::uint16_t) {
+            if (click)
+                click();
+        };
+        ::vellum::view::deliver_mouse_up(root, target, at, 0, 1, host, button);
+    }
+    return input_reply(hit, held.target.live_in(root) != nullptr);
+}
+
+AutomationResult apply_input(View& root, std::string_view request_json, HeldPress& held) {
     choc::value::Value request;
     try {
         request = choc::json::parse(request_json);
@@ -232,6 +381,8 @@ AutomationResult apply_input(View& root, std::string_view request_json) {
     if (!request["type"].isString())
         return bad_request("the input request's type is not a string");
     const auto type = request["type"].getWithDefault<std::string>("");
+    if (type == "pointer")
+        return apply_pointer(root, request, held);
     std::string why;
     Point start{};
     Point end{};
@@ -257,28 +408,25 @@ AutomationResult apply_input(View& root, std::string_view request_json) {
     } else {
         return AutomationResult::failure(AutomationStatus::unknown_request,
                                          "unknown input type '" + type +
-                                             "' (expected click or drag)");
+                                             "' (expected click, drag or pointer)");
     }
 
+    if (held.target.live_in(root) != nullptr)
+        return AutomationResult::failure(AutomationStatus::refused,
+                                         "a pointer press is open; end it with up or cancel");
     View* target = root.hit_test(start);
     if (target == nullptr)
-        return AutomationResult::failure(AutomationStatus::missed,
-                                         "nothing that takes input at [" + std::to_string(start.x) +
-                                             ", " + std::to_string(start.y) + "]");
-    auto hit = choc::value::createObject("Hit");
-    hit.setMember("id", target->id());
-    hit.setMember("kind", kind_of(*target));
+        return nothing_at(start);
+    const auto hit = describe_hit(*target);
     if (type == "click")
         root.simulate_click(start);
     else
         root.simulate_drag(start, end, steps);
-    auto reply = choc::value::createObject("Input");
-    reply.setMember("schema", std::string(input_schema));
-    reply.setMember("hit", hit);
-    return AutomationResult::success(choc::json::toString(reply));
+    return input_reply(hit);
 }
 
 AutomationResult answer_query(View& root, std::string_view query_json) {
+    const View* first = &root;
     if (!query_json.empty()) {
         choc::value::Value query;
         try {
@@ -289,7 +437,7 @@ AutomationResult answer_query(View& root, std::string_view query_json) {
         std::string unknown;
         if (!query.isObject())
             return bad_request("the query is not a JSON object");
-        if (!only_members(query, {"what"}, unknown))
+        if (!only_members(query, {"what", "id"}, unknown))
             return bad_request("a query has no member \"" + unknown + "\"");
         if (!query.hasObjectMember("what") || !query["what"].isString())
             return bad_request("the query's \"what\" is missing or not a string");
@@ -297,11 +445,17 @@ AutomationResult answer_query(View& root, std::string_view query_json) {
         if (what != "tree")
             return AutomationResult::failure(AutomationStatus::unknown_request,
                                              "unknown query '" + what + "' (expected tree)");
+        std::optional<std::string> id;
+        if (!read_optional_string(query, "id", id))
+            return bad_request("the query's \"id\" is not a string");
+        if (id && (first = find_unique(root, *id, unknown)) == nullptr)
+            return missed(unknown);
     }
     TreeWalk walk{root};
-    walk.describe(root, 0);
+    walk.describe(*first, 0);
     auto reply = choc::value::createObject("Tree");
     reply.setMember("schema", std::string(tree_schema));
+    reply.setMember("generation", static_cast<std::int64_t>(root.root_structure_generation()));
     reply.setMember("nodes", walk.nodes);
     if (walk.truncated)
         reply.setMember("truncated", true);
@@ -318,11 +472,24 @@ format::AutomationResult observe_view_tree(View& root, std::string_view query_js
     }
 }
 
-format::AutomationResult inject_view_input(View& root, std::string_view request_json) {
+format::AutomationResult inject_view_input(View& root, std::string_view request_json,
+                                           HeldPress& held) {
     try {
-        return apply_input(root, request_json);
+        return apply_input(root, request_json, held);
     } catch (const std::exception& e) {
         return AutomationResult::failure(AutomationStatus::internal_error, e.what());
+    }
+}
+
+void cancel_held_press(View& root, HeldPress& held) noexcept {
+    const HeldPress press = std::exchange(held, {});
+    if (View* target = press.target.live_in(root)) {
+        try {
+            ::vellum::view::deliver_mouse_cancel(root, target, press.at, 0, 1, press.button);
+        } catch (...) {
+            // The press is over either way; a handler's failure must not stop
+            // the editor from closing.
+        }
     }
 }
 
