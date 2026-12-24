@@ -243,6 +243,7 @@
         "core/view/include/pulp/view/tooltip_window.hpp",
         "core/view/include/pulp/view/view_all.hpp",
         "core/view/include/pulp/view/viewport_reconcile.hpp",
+        "core/view/src/design_comment_text.hpp",
         "core/view/src/recognition_audio_pack.cpp",
         "core/view/src/reload_exports.cpp"
       ]
