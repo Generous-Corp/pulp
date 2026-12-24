@@ -39,9 +39,31 @@ verify_contract() {
     fi
 }
 
+verify_ios_source_sdk_targets() {
+    local build_dir=$1
+    local target_help
+    target_help=$("$root/tools/ci/governed-build.sh" cmake --build "$build_dir" --target help 2>/dev/null)
+    for forbidden in \
+        pulp-screenshot \
+        pulp-import-design \
+        pulp-design-ab \
+        pulp-appearance-audit \
+        pulp-android-fixture-runner \
+        pulp-inspect-graph-runtime; do
+        if grep -Fq "$forbidden" <<<"$target_help"; then
+            echo "ERROR: iOS source SDK exposes desktop target $forbidden" >&2
+            return 1
+        fi
+    done
+}
 verify_contract
 if [[ "$mode" == "--verify-contract" ]]; then
     echo "OK: iOS compile target contract is complete"
+    exit 0
+fi
+if [[ "$mode" == "--verify-source-sdk" ]]; then
+    verify_ios_source_sdk_targets "$build_root"
+    echo "OK: iOS source SDK target contract is complete"
     exit 0
 fi
 if [[ -n "$mode" ]]; then
@@ -230,6 +252,8 @@ for sdk in iphonesimulator iphoneos; do
         -DPULP_BUILD_EXAMPLES=OFF \
         -DPULP_ENABLE_GPU=OFF \
         -DPULP_TEXT_SHAPING=OFF
+
+    verify_ios_source_sdk_targets "$build_dir"
 
     run_logged "$sdk Release target build" 1800 "$build_log" \
         "$root/tools/ci/governed-build.sh" \
