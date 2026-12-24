@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <utility>
 
@@ -283,6 +284,44 @@ fs::path bundled_vellum_sdk_root(const fs::path& executable) {
     return root;
 }
 
+fs::path build_tree_vellum_sdk_root(const fs::path& executable) {
+    std::error_code ec;
+    const auto exe = fs::canonical(executable, ec);
+    if (ec || exe.empty())
+        return {};
+    // A multi-config build puts the CLI one directory further down.
+    auto cli_dir = exe.parent_path();
+    if (cli_dir.filename() != "cli")
+        cli_dir = cli_dir.parent_path();
+    if (cli_dir.filename() != "cli" || cli_dir.parent_path().filename() != "tools")
+        return {};
+    std::ifstream in(cli_dir / "vellum-sdk-root");
+    std::string line;
+    if (!std::getline(in, line) || line.empty())
+        return {};
+    const fs::path root(line);
+    return fs::is_regular_file(root / "vellum_cli.py", ec) ? root : fs::path{};
+}
+
+namespace {
+
+// The Vellum SDK beside this CLI, whichever way it was laid out.
+fs::path own_vellum_sdk_root() {
+    const auto self = current_executable_path();
+    auto root = bundled_vellum_sdk_root(self);
+    return root.empty() ? build_tree_vellum_sdk_root(self) : root;
+}
+
+void set_child_env(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
+} // namespace
+
 VellumCli find_vellum_cli() {
     if (const char* env = std::getenv("PULP_VELLUM_CLI"); env && *env) {
         fs::path explicit_path(env);
@@ -292,7 +331,7 @@ VellumCli find_vellum_cli() {
     if (auto on_path = find_executable_in_path("vellum"); !on_path.empty()) {
         return {fs::path(on_path), {}};
     }
-    if (auto root = bundled_vellum_sdk_root(current_executable_path()); !root.empty()) {
+    if (auto root = own_vellum_sdk_root(); !root.empty()) {
         return {root / "vellum_cli.py", root};
     }
     return {};
@@ -329,13 +368,8 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
                       << vellum.sdk_root.string() << ") needs python3 on PATH.\n";
             return 2;
         }
-#ifdef _WIN32
-        _putenv_s("VELLUM_SDK_ROOT", vellum.sdk_root.string().c_str());
-        _putenv_s("PYTHONDONTWRITEBYTECODE", "1");
-#else
-        setenv("VELLUM_SDK_ROOT", vellum.sdk_root.c_str(), 1);
-        setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
-#endif
+        set_child_env("VELLUM_SDK_ROOT", vellum.sdk_root.string());
+        set_child_env("PYTHONDONTWRITEBYTECODE", "1");
         forwarded.insert(forwarded.begin(), vellum.program.string());
         program = python;
     }
@@ -352,4 +386,32 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
         cmd += " 1>&2";
     return run(cmd);
 #endif
+}
+
+int forward_design_debug(const std::vector<std::string>& args) {
+    // Vellum's CLI looks for this tool in <root>/bin, but the SDK installs it
+    // in <root>/sdk/bin, so name it. Only for the CLI of that same SDK: a
+    // `vellum` chosen another way may be another version and finds its own tool.
+    if (const char* chosen = std::getenv("VELLUM_DESIGN_DEBUG"); !chosen || !*chosen) {
+        const auto sdk = find_vellum_cli().sdk_root;
+        const auto tool = platform_executable(sdk / "sdk" / "bin" / "vellum-design-debug");
+        std::error_code ec;
+        if (!sdk.empty() && fs::is_regular_file(tool, ec))
+            set_child_env("VELLUM_DESIGN_DEBUG", tool.string());
+    }
+    auto forwarded = args;
+    // `--script=x` names a script too. Vellum refuses that form, and must be the
+    // one to say so rather than run the default in its place.
+    if (std::none_of(args.begin(), args.end(), [](const std::string& arg) {
+            return arg == "--script" || arg.rfind("--script=", 0) == 0;
+        })) {
+        const auto root = find_project_root();
+        const auto script = root / "examples" / "design-tool" / "design-tool-core.js";
+        std::error_code ec;
+        if (!root.empty() && fs::is_regular_file(script, ec)) {
+            forwarded.push_back("--script");
+            forwarded.push_back(script.string());
+        }
+    }
+    return forward_to_vellum("design-debug", "design-debug", forwarded);
 }
