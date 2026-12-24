@@ -121,6 +121,15 @@ function(case what sanitizer sdk expect_over expect_forbidden)
             return()
         endif()
     endforeach()
+    # A skipped budget has to say that it skipped and why.
+    if(ARGC GREATER 5)
+        execute_process(COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${_b} -R "^hw-over-budget$" -V
+            OUTPUT_VARIABLE _log ERROR_QUIET)
+        if(NOT _log MATCHES "line budget of 1 skipped: ${ARGV5}")
+            fail("${what}" "the skip did not print its reason '${ARGV5}'")
+            return()
+        endif()
+    endif()
     message(STATUS "  ok   ${what}")
 endfunction()
 
@@ -128,12 +137,14 @@ endfunction()
 case("ordinary-build-enforces-both" "" 26.0 FAIL FAIL)
 # Under AddressSanitizer only the line budget is skipped. The forbidden-header
 # negative control must still fail.
-case("address-sanitizer-skips-only-the-line-budget" "address" 26.0 PASS FAIL)
+case("address-sanitizer-skips-only-the-line-budget" "address" 26.0 PASS FAIL
+    "AddressSanitizer build")
 # Other sanitizers keep the budget.
 case("undefined-sanitizer-enforces-both" "undefined" 26.0 FAIL FAIL)
 # An older macOS SDK skips only the line budget; other platforms never do.
 if(APPLE OR CMAKE_HOST_APPLE)
-    case("old-macos-sdk-skips-only-the-line-budget" "" 15.5 PASS FAIL)
+    case("old-macos-sdk-skips-only-the-line-budget" "" 15.5 PASS FAIL
+        "macOS SDK 15.5 is older than 26")
 endif()
 
 # The listing reader itself: a test that is not registered is reported absent,

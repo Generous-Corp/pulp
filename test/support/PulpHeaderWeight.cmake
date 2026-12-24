@@ -25,8 +25,10 @@ function(pulp_add_header_weight_test name)
     # about header weight, so those builds, and AddressSanitizer builds, skip the
     # line budget. The forbidden-header check runs in every build.
     set(_relax_budget 0)
+    set(_relax_reason "")
     if(PULP_SANITIZER STREQUAL "address")
         set(_relax_budget 1)
+        set(_relax_reason "AddressSanitizer build")
     endif()
     if(APPLE)
         if(NOT DEFINED PULP_HEADER_WEIGHT_SDK_VERSION)
@@ -44,7 +46,12 @@ function(pulp_add_header_weight_test name)
         # An unreadable version enforces the budget.
         if(_sdk_version MATCHES "^[0-9]+" AND _sdk_version VERSION_LESS 26)
             set(_relax_budget 1)
+            set(_relax_reason "macOS SDK ${_sdk_version} is older than 26")
         endif()
+    endif()
+    # A passing test prints nothing under ctest, so say it at configure too.
+    if(_relax_budget)
+        message(STATUS "${name}: line budget of ${_hw_MAX_LINES} skipped: ${_relax_reason}")
     endif()
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}
@@ -54,6 +61,7 @@ function(pulp_add_header_weight_test name)
             "-DFORBID=${_hw_FORBID}"
             "-DMAX_LINES=${_hw_MAX_LINES}"
             "-DRELAX_LINE_BUDGET=${_relax_budget}"
+            "-DRELAX_REASON=${_relax_reason}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/header_weight"
             -P "${PULP_ROOT_DIR}/test/support/check_header_weight.cmake")
     if(NOT _hw_LABELS)
