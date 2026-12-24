@@ -217,11 +217,7 @@ class HostWindow {
         window_ = XCreateSimpleWindow(display_, DefaultRootWindow(display_), 20, 20, kWidth,
                                       kHeight, 0, 0, 0);
         XSelectInput(display_, window_, StructureNotifyMask);
-        XMapRaised(display_, window_);
-        XEvent event;
-        do {
-            XNextEvent(display_, &event);
-        } while (event.type != MapNotify);
+        set_mapped(true);
     }
     ~HostWindow() {
         XDestroyWindow(display_, window_);
@@ -234,6 +230,18 @@ class HostWindow {
 
     unsigned long id() const {
         return window_;
+    }
+
+    // Takes the window off the screen, or puts it back on top.
+    void set_mapped(bool mapped) {
+        if (mapped)
+            XMapRaised(display_, window_);
+        else
+            XUnmapWindow(display_, window_);
+        XEvent event;
+        do {
+            XNextEvent(display_, &event);
+        } while (event.type != (mapped ? MapNotify : UnmapNotify));
     }
 
     void resize(int width, int height) {
@@ -313,7 +321,7 @@ struct HostSide {
     std::function<bool()> restore_state;
     std::function<void(int, int)> resize;
     /// CLAP hides an editor with a call and leaves its window mapped. VST3 has
-    /// no such call.
+    /// no such call: its host takes its own window off the screen.
     std::function<bool(bool)> set_visible;
     /// The value the host last heard from the editor, or a negative number.
     std::function<double()> heard;
@@ -356,13 +364,11 @@ void run_session(const HostSide& side) {
     shows("the host resizes from outside", 102, 255);
     CHECK(side.window->editor_size() == std::pair{700, 500});
 
-    if (side.set_visible) {
-        CHECK(side.set_visible(false));
-        side.set_parameter(0.6);
-        side.loop->run_for(std::chrono::milliseconds(300));
-        CHECK(side.set_visible(true));
-        shows("the host shows the editor it changed while hidden", 153, 255);
-    }
+    CHECK(side.set_visible(false));
+    side.set_parameter(0.6);
+    side.loop->run_for(std::chrono::milliseconds(300));
+    CHECK(side.set_visible(true));
+    shows("the host shows the editor it changed while hidden", 153, 255);
 
     side.window->click();
     shows("the user clicks the page", 255, 255);
@@ -808,6 +814,10 @@ TEST_CASE("a scripted VST3 editor follows its host in an X11 window",
         fixture.window.resize(w, h);
         Steinberg::ViewRect rect(0, 0, w, h);
         CHECK(view->onSize(&rect) == Steinberg::kResultTrue);
+    };
+    side.set_visible = [&](bool visible) {
+        fixture.window.set_mapped(visible);
+        return true;
     };
     side.heard = [&] { return host.heard; };
     side.close_on_next_edit = [&] {
