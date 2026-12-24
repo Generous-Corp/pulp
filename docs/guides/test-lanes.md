@@ -80,6 +80,14 @@ artifact identities exactly match a successful PR receipt, the protected-base
 verifier derives a new merge-group-bound decision and the native repetition is
 omitted. Any missing or changed binding retains the ordinary full gate.
 
+### Which UI a lane builds
+
+Every workflow that configures Pulp passes `PULP_UI_FROM_VELLUM_IN_TREE`
+itself, so a change of the platform default cannot change what a lane tests.
+Most lanes pass `OFF` and test Pulp's own UI.
+`tools/scripts/test_workflow_build_dirs.py` fails when a configure names no
+mode.
+
 ## The label taxonomy (how routing works)
 
 Routing is driven entirely by CTest `LABELS`, set in each test's

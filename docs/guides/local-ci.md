@@ -30,6 +30,10 @@ because native and POSIX paths cannot be reconciled safely). The main Windows
 matrix follows the same rule, so custom runner selectors cannot bypass the
 worker governor.
 
+Each workflow that configures Pulp also names which UI it builds, with
+`-DPULP_UI_FROM_VELLUM_IN_TREE`. The build, GCC compile, drift and cross-platform
+gates pass `OFF`. See [Which UI a lane builds](test-lanes.md#which-ui-a-lane-builds).
+
 > Setting up a dedicated machine as a persistent CI runner? See
 > [self-hosted-runner.md](self-hosted-runner.md) for the walkthrough
 > + first-run gotchas (git-lfs hook conflict, Xcode license,
