@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
 from pulp_ui_render_boundary import RENDER_2D, RENDER_HOLD, RenderBoundary
-from core_ui_ownership import OwnershipError, repository_file, repository_path
+from core_ui_ownership import OwnershipError, read_export_pin, repository_file, repository_path
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
@@ -774,22 +774,8 @@ def canvas_removal_readiness(root: Path) -> dict:
         unpinned.append(PIN_PATH)
     else:
         try:
-            repository_file(root, PIN_PATH, PIN_PATH, tracked)
-            pin = json.loads(pin_file.read_text(encoding="utf-8"))
+            pin, _, exported = read_export_pin(root, tracked)
             frozen = pin["frozen_paths"]
-            receipt_path = pin["receipt_path"]
-            if not isinstance(frozen, list) or not all(isinstance(item, str) for item in frozen):
-                raise TypeError("pin frozen_paths must be an array of strings")
-            receipt_file = repository_file(root, receipt_path, f"{PIN_PATH}.receipt_path", tracked)
-            receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
-            if not isinstance(receipt, dict) or not isinstance(receipt.get("files"), list):
-                raise TypeError("receipt files must be an array")
-            exported = []
-            for row in receipt["files"]:
-                if not isinstance(row, dict) or not isinstance(row.get("pulp_path"), str):
-                    raise TypeError("every receipt file needs a string pulp_path")
-                repository_path(root, row["pulp_path"], "export receipt pulp_path")
-                exported.append(row["pulp_path"])
             for path in exported:
                 if not (path.startswith("core/canvas/") or
                         (path.startswith("core/render/") and

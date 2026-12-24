@@ -641,6 +641,7 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
                 files = {
                     LEDGER: "",
                     ".github/vellum-export-receipt/pin.json": json.dumps({
+                        "schema_version": 1,
                         "receipt_path": ".github/vellum-export-receipt/receipt.json",
                         "frozen_paths": frozen or [],
                     }),
@@ -670,6 +671,15 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp"}])
         self.assertFalse(report["ready"])
         self.assertEqual(report["unpinned_export_sources"], ["core/canvas/src/canvas.cpp"])
+
+        report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp"},
+                                      {"pulp_path": "core/canvas/src/canvas.cpp"}])
+        self.assertFalse(report["ready"])
+        self.assertIn("duplicate pulp_path", report["unpinned_export_sources"][0])
+
+        report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp", "pulp_path": "core/canvas/src/other.cpp"}])
+        self.assertFalse(report["ready"])
+        self.assertIn("not pinned", report["problems"][0])
 
 
 if __name__ == "__main__":

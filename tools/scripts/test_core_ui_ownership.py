@@ -34,8 +34,8 @@ class Fixture(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        self.write(PIN_PATH, json.dumps({"receipt_path": "receipt.json"}))
-        self.write("receipt.json", json.dumps({"files": [{"pulp_path": EXPORTED}]}))
+        self.write(PIN_PATH, json.dumps({"schema_version": 1, "receipt_path": ".github/vellum-export-receipt/receipt.json", "frozen_paths": []}))
+        self.write(".github/vellum-export-receipt/receipt.json", json.dumps({"files": [{"pulp_path": EXPORTED}]}))
         self.write(D3_PATH, json.dumps({"units": [{"pulp_kept": {"files": []}}]}))
         for path in (EXPORTED, KEPT, MAC, SUCCESSOR):
             self.write(path, "\n")
@@ -87,7 +87,7 @@ class Fixture(unittest.TestCase):
                              "exported": True, "paths": [EXPORTED]}]
         self.data(value)
         self.assertEqual([], ownership(self.root)[1])
-        self.write("receipt.json", json.dumps({"files": []}))
+        self.write(".github/vellum-export-receipt/receipt.json", json.dumps({"files": []}))
         self.assertProblem("is \"exported\": true but the receipt does not list")
 
     def test_row_for_a_deleted_file_fails(self):
@@ -100,7 +100,7 @@ class Fixture(unittest.TestCase):
             ownership(self.root)
 
     def test_missing_receipt_fails(self):
-        (self.root / "receipt.json").unlink()
+        (self.root / ".github/vellum-export-receipt/receipt.json").unlink()
         with self.assertRaises(OwnershipError):
             ownership(self.root)
 
@@ -145,11 +145,37 @@ class Fixture(unittest.TestCase):
         self.assertProblem(f"{KEPT} is pulp_kept")
 
     def test_malformed_receipt_and_pin_path_fail_closed(self):
-        self.write("receipt.json", json.dumps({"files": [EXPORTED, EXPORTED]}))
+        self.write(".github/vellum-export-receipt/receipt.json", json.dumps({"files": [EXPORTED, EXPORTED]}))
         with self.assertRaisesRegex(OwnershipError, "receipt"):
             ownership(self.root)
-        self.write(PIN_PATH, json.dumps({"receipt_path": "../outside.json"}))
-        with self.assertRaisesRegex(OwnershipError, "invalid repository path"):
+        self.write(PIN_PATH, json.dumps({"schema_version": 1, "receipt_path": "../outside.json", "frozen_paths": []}))
+        with self.assertRaisesRegex(OwnershipError, "receipt_path"):
+            ownership(self.root)
+
+    def test_symlinked_receipt_is_rejected_before_resolution(self):
+        target = self.root / "real-receipt.json"
+        target.write_text(json.dumps({"files": [{"pulp_path": EXPORTED}]}), encoding="utf-8")
+        subprocess.run(["git", "add", "--", str(target.relative_to(self.root))], cwd=self.root, check=True)
+        receipt = self.root / ".github/vellum-export-receipt/receipt.json"
+        receipt.unlink()
+        receipt.symlink_to(target)
+        subprocess.run(["git", "add", "--", str(receipt.relative_to(self.root))], cwd=self.root, check=True)
+        with self.assertRaisesRegex(OwnershipError, "symlink"):
+            ownership(self.root)
+
+    def test_malformed_group_is_reported_without_indexing(self):
+        value = groups()
+        value[0]["paths"] = "not-a-list"
+        value[0]["needs_relocation"] = "yes"
+        self.data(value)
+        problems = ownership(self.root)[1]
+        self.assertTrue(any("paths must be" in problem for problem in problems), problems)
+        self.assertTrue(any("needs_relocation must be a boolean" in problem for problem in problems), problems)
+
+    def test_duplicate_receipt_key_fails_closed(self):
+        self.write(".github/vellum-export-receipt/receipt.json",
+                   '{"files":[{"pulp_path":"%s","pulp_path":"%s"}]}' % (EXPORTED, EXPORTED))
+        with self.assertRaisesRegex(OwnershipError, "repeated JSON key"):
             ownership(self.root)
 
     def test_malformed_d3_files_fail_closed(self):

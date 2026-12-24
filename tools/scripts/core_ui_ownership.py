@@ -8,8 +8,10 @@ A file the pinned Vellum export receipt lists moves to Vellum. Every other file,
 and every exported file Pulp keeps, has one row in core_ui_ownership.json. A
 tracked file with no owner, a file listed twice and a row for a file that is
 gone all fail, so a pull request that adds, moves or deletes a file here edits
-the data file with it. `pulp_ui_deletion_inventory.py` answers a different
-question: which consumers still reference these trees.
+the data file with it. Deleting a receipt-only file needs no ownership-manifest
+update because the scan checks current tracked paths and explicit ownership groups.
+`pulp_ui_deletion_inventory.py` answers a different question: which consumers
+still reference these trees.
 """
 
 from __future__ import annotations
@@ -69,8 +71,11 @@ def repository_file(root: Path, path: str, label: str, tracked: set[str]) -> Pat
         raise OwnershipError(f"{label}: invalid repository path {path!r}")
     if path not in tracked:
         raise OwnershipError(f"{label}: {path} is not a tracked file")
+    candidate_path = root / path
+    if candidate_path.is_symlink():
+        raise OwnershipError(f"{label}: {path} is a symlink")
     resolved_root = root.resolve()
-    resolved = (root / path).resolve()
+    resolved = candidate_path.resolve()
     if resolved_root not in resolved.parents or resolved == resolved_root:
         raise OwnershipError(f"{label}: {path} resolves outside the checkout")
     if not resolved.is_file() or resolved.is_symlink():
@@ -85,11 +90,51 @@ def repository_path(root: Path, path: str, label: str) -> Path:
     candidate = PurePosixPath(path)
     if ".." in candidate.parts or str(candidate) != path:
         raise OwnershipError(f"{label}: invalid repository path {path!r}")
+    candidate_path = root / path
+    if candidate_path.is_symlink():
+        raise OwnershipError(f"{label}: {path} is a symlink")
     resolved_root = root.resolve()
-    resolved = (root / path).resolve()
+    resolved = candidate_path.resolve()
     if resolved_root not in resolved.parents or resolved == resolved_root:
         raise OwnershipError(f"{label}: {path} resolves outside the checkout")
     return resolved
+
+
+def read_export_pin(root: Path, tracked: set[str]) -> tuple[dict, dict, list[str]]:
+    """Read the pinned receipt and return its validated exported paths."""
+    pin_file = repository_file(root, PIN_PATH, PIN_PATH, tracked)
+    pin = json.loads(pin_file.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    if (not isinstance(pin, dict) or not isinstance(pin.get("schema_version"), int) or
+            isinstance(pin.get("schema_version"), bool) or pin.get("schema_version") != 1):
+        raise TypeError("pin schema_version must be 1")
+    receipt_path = pin.get("receipt_path")
+    if (not isinstance(receipt_path, str) or
+            not receipt_path.startswith(RECEIPT_DIR + "/")):
+        raise TypeError("receipt_path must stay under the receipt directory")
+    frozen = pin.get("frozen_paths")
+    if (not isinstance(frozen, list) or not all(isinstance(path, str) for path in frozen) or
+            len(frozen) != len(set(frozen))):
+        raise TypeError("frozen_paths must be a unique array of strings")
+    for path in frozen:
+        repository_path(root, path, "pin frozen_path")
+    receipt_file = repository_file(root, receipt_path, f"{PIN_PATH}.receipt_path", tracked)
+    receipt = json.loads(receipt_file.read_text(encoding="utf-8"),
+                         object_pairs_hook=_unique_object)
+    if not isinstance(receipt, dict):
+        raise TypeError("receipt must be an object")
+    rows = receipt.get("files")
+    if not isinstance(rows, list):
+        raise TypeError("receipt files must be an array")
+    paths = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("pulp_path"), str):
+            raise TypeError("every receipt file needs a string pulp_path")
+        path = row["pulp_path"]
+        repository_path(root, path, "export receipt pulp_path")
+        paths.append(path)
+    if len(paths) != len(set(paths)):
+        raise TypeError("export receipt contains duplicate pulp_path values")
+    return pin, receipt, paths
 
 
 def tracked_files(root: Path) -> set[str]:
@@ -104,27 +149,8 @@ def all_tracked_files(root: Path) -> set[str]:
 
 def exported_files(root: Path, tracked: set[str]) -> set[str]:
     try:
-        repository_file(root, PIN_PATH, PIN_PATH, tracked)
-        pin = _load(root, PIN_PATH, object_pairs_hook=_unique_object)
-        if not isinstance(pin, dict) or not isinstance(pin.get("receipt_path"), str):
-            raise TypeError("receipt_path must be a string")
-        receipt_path = pin["receipt_path"]
-        receipt_file = repository_file(root, receipt_path, f"{PIN_PATH}.receipt_path", tracked)
-        receipt = json.loads(receipt_file.read_text(encoding="utf-8"),
-                             object_pairs_hook=_unique_object)
-        if not isinstance(receipt, dict) or not isinstance(receipt.get("files"), list):
-            raise TypeError("receipt files must be an array")
-        paths = []
-        for row in receipt["files"]:
-            if not isinstance(row, dict) or not isinstance(row.get("pulp_path"), str):
-                raise TypeError("every receipt file needs a string pulp_path")
-            path = row["pulp_path"]
-            repository_path(root, path, "export receipt pulp_path")
-            paths.append(path)
-        if len(paths) != len(set(paths)):
-            raise TypeError("export receipt contains duplicate pulp_path values")
-        return set(paths)
-    except (KeyError, TypeError, OSError, ValueError) as error:
+        return set(read_export_pin(root, tracked)[2])
+    except (KeyError, TypeError, OSError, ValueError, OwnershipError) as error:
         raise OwnershipError(f"{PIN_PATH}: no readable export receipt ({error!r})") from error
 
 
@@ -165,9 +191,12 @@ def group_problems(group: dict) -> list[str]:
     unknown = set(group) - {"id", "owner", "reason", "paths"} - EXTRA_KEYS[owner]
     if unknown:
         problems.append(f"group {name}: key(s) not allowed for {owner}: {', '.join(sorted(unknown))}")
-    if not isinstance(group.get("id"), str) or not group.get("id") or not isinstance(
-            group.get("reason"), str) or not group.get("reason"):
+    if (not isinstance(group.get("id"), str) or not group.get("id") or
+            not isinstance(group.get("reason"), str) or not group.get("reason")):
         problems.append(f"group {name}: id, reason and paths are required")
+    for flag in ("exported", "needs_relocation"):
+        if flag in group and not isinstance(group[flag], bool):
+            problems.append(f"group {name}: {flag} must be a boolean")
     raw_paths = group.get("paths")
     if not isinstance(raw_paths, list) or not raw_paths or not all(isinstance(path, str) for path in raw_paths):
         problems.append(f"group {name}: paths must be a non-empty array of strings")
@@ -189,7 +218,9 @@ def group_problems(group: dict) -> list[str]:
             problems.append(f"group {name}: needs vellum_paths or \"vellum_gap\": true, not both")
         elif vellum_paths is not None and (
                 not isinstance(vellum_paths, dict) or
-                not all(isinstance(key, str) and isinstance(value, str) and value
+                not all(isinstance(key, str) and isinstance(value, str) and value and
+                        not PurePosixPath(value).is_absolute() and ".." not in PurePosixPath(value).parts
+                        and str(PurePosixPath(value)) == value
                         for key, value in vellum_paths.items()) or
                 set(vellum_paths) != paths):
             problems.append(f"group {name}: vellum_paths must name one file for every path")
@@ -209,8 +240,9 @@ def group_problems(group: dict) -> list[str]:
 def ownership(root: Path) -> tuple[dict[str, dict], list[str]]:
     """({path: row}, problems) for every tracked file under ROOTS."""
     data = _load(root, DATA_PATH, object_pairs_hook=_unique_object)
-    if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(
-            data.get("groups"), list):
+    if (not isinstance(data, dict) or not isinstance(data.get("schema_version"), int) or
+            isinstance(data.get("schema_version"), bool) or data.get("schema_version") != 1 or
+            not isinstance(data.get("groups"), list)):
         raise OwnershipError(f"{DATA_PATH}: expected schema_version 1 and a groups list")
     tracked = tracked_files(root)
     repository_tracked = all_tracked_files(root)
@@ -225,7 +257,10 @@ def ownership(root: Path) -> tuple[dict[str, dict], list[str]]:
     problems += [f"group id used twice: {name}" for name, count in ids.items() if count > 1]
     for group in data["groups"]:
         problems += group_problems(group)
-        for path in group.get("paths", []) if isinstance(group, dict) else []:
+        paths = group.get("paths", []) if isinstance(group, dict) else []
+        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+            continue
+        for path in paths:
             listed.setdefault(path, []).append(group)
 
     for path, groups in sorted(listed.items()):
