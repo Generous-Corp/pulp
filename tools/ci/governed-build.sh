@@ -84,7 +84,13 @@ try:
     profile = dict(line.split("=", 1) for line in call(sys.argv[1], "host-profile").splitlines() if "=" in line)
     if profile.get("TARTCI_ROLE") in ("dedicated-builder", "dev-overflow"):
         cap = int(profile.get("TARTCI_AGENT_BUILD_CAP_CORES", "0"))
-        if row.get("build_class") != "background" or cap < 1:
+        # When the background share is full, TartCI grants a background request a
+        # floor lease: floor is true and build_class is absent. It never gives an
+        # interactive build one, and a check lease carries build_class "check".
+        lease_class = row.get("build_class")
+        if row.get("floor") is True and lease_class is None:
+            lease_class = "background"
+        if lease_class != "background" or cap < 1:
             raise ValueError("reserved host requires a background lease and a positive agent cap")
         jobs = min(jobs, cap)
     pid = os.getpid()
