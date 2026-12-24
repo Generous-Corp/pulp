@@ -1042,66 +1042,6 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(cli-audio-excerpt-find-invalid-min-score PROPERTIES
         PASS_REGULAR_EXPRESSION "verified CLI failure contract")
 
-    set_tests_properties(
-        cli-help
-        cli-forge-catalog-json
-        cli-forge-help
-        cli-forge-help-flag
-        cli-forge-unknown-subcommand
-        cli-doctor
-        cli-doctor-widgetbridge-generated-api
-        cli-doctor-versions
-        cli-doctor-ci
-        cli-doctor-validators
-        cli-doctor-host-quirks
-        cli-doctor-host-quirks-off
-        cli-doctor-host-quirks-validated
-        cli-status
-        cli-create-help
-        cli-run-help
-        cli-cache-status
-        cli-cache-help
-        cli-audio-help
-        cli-audio-formats-json
-        cli-audio-sampler-mip-help
-        cli-coverage-help
-        cli-coverage-help-flag
-        cli-coverage-unknown-subcommand
-        cli-coverage-diff-skip
-        cli-dsp-help
-        cli-dsp-help-flag
-        cli-dsp-unknown-subcommand
-        cli-dsp-capabilities-check
-        cli-dsp-capabilities-json
-        cli-minos-help
-        cli-minos-help-flag
-        cli-minos-unknown-subcommand
-        cli-minos-measure-no-path
-        cli-minos-measure-self
-        cli-minos-sweep-dryrun
-        cli-minos-update-bad-version
-        cli-minos-publish-runbook
-        cli-no-new-alias
-        cli-loop-help
-        cli-projects-help
-        cli-projects-list-empty
-        cli-doctor-versions-json
-        cli-doctor-caches-empty
-        cli-doctor-caches-json
-        cli-forge-catalog-write
-        cli-cache-status-subdir
-        cli-host-help
-        cli-host-missing-args
-        cli-host-missing-path-auv3-short-format
-        cli-host-missing-path-with-id
-        cli-host-missing-path-rescan-hint
-        cli-dsp-capabilities-write
-        cli-audio-excerpt-find-invalid-top
-        cli-audio-excerpt-find-invalid-min-score
-        PROPERTIES
-        PULP_SELECT_WITH_TARGETS "pulp-cli"
-        REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
-
     # Verify 'new' alias is removed — should print unknown command
     add_test(NAME cli-no-new-alias
         COMMAND pulp-cli new --help
@@ -1166,4 +1106,66 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(cli-doctor-caches-json PROPERTIES
         ENVIRONMENT "${_pulp_cli_caches_ctest_env}"
         PASS_REGULAR_EXPRESSION "\"healthy\":")
+
+    # After every definition above: naming a test before it exists is a
+    # configure error.
+    set_tests_properties(
+        cli-help
+        cli-forge-catalog-json
+        cli-forge-help
+        cli-forge-help-flag
+        cli-forge-unknown-subcommand
+        cli-doctor
+        cli-doctor-widgetbridge-generated-api
+        cli-doctor-versions
+        cli-doctor-ci
+        cli-doctor-validators
+        cli-doctor-host-quirks
+        cli-doctor-host-quirks-off
+        cli-doctor-host-quirks-validated
+        cli-status
+        cli-create-help
+        cli-run-help
+        cli-cache-status
+        cli-cache-help
+        cli-audio-help
+        cli-audio-formats-json
+        cli-audio-sampler-mip-help
+        cli-coverage-help
+        cli-coverage-help-flag
+        cli-coverage-unknown-subcommand
+        cli-coverage-diff-skip
+        cli-dsp-help
+        cli-dsp-help-flag
+        cli-dsp-unknown-subcommand
+        cli-dsp-capabilities-check
+        cli-dsp-capabilities-json
+        cli-minos-help
+        cli-minos-help-flag
+        cli-minos-unknown-subcommand
+        cli-minos-measure-no-path
+        cli-minos-measure-self
+        cli-minos-sweep-dryrun
+        cli-minos-update-bad-version
+        cli-minos-publish-runbook
+        cli-no-new-alias
+        cli-loop-help
+        cli-projects-help
+        cli-projects-list-empty
+        cli-doctor-versions-json
+        cli-doctor-caches-empty
+        cli-doctor-caches-json
+        cli-forge-catalog-write
+        cli-cache-status-subdir
+        cli-host-help
+        cli-host-missing-args
+        cli-host-missing-path-auv3-short-format
+        cli-host-missing-path-with-id
+        cli-host-missing-path-rescan-hint
+        cli-dsp-capabilities-write
+        cli-audio-excerpt-find-invalid-top
+        cli-audio-excerpt-find-invalid-min-score
+        PROPERTIES
+        PULP_SELECT_WITH_TARGETS "pulp-cli"
+        REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
 endif()
