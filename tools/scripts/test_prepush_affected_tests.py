@@ -202,8 +202,30 @@ class PrepushAffectedTests(unittest.TestCase):
         )
         (self.build / "CTestTestfile.cmake").write_text(
             f'add_test([=[source failure]=] "{sys.executable}" "{script}")\n', encoding="utf-8")
-        with patch.object(inventory, "project_working_diff", return_value=plan):
+        reports = self.build / "prepush-affected-junit"
+        reports.mkdir()
+        (reports / "batch-9.xml").write_text("from an earlier run", encoding="utf-8")
+        error = io.StringIO()
+        with (patch.object(inventory, "project_working_diff", return_value=plan),
+              contextlib.redirect_stderr(error)):
             self.assertEqual(gate.main(["--root", str(self.root)]), 1)
+        self.assertIn("prepush-affected-tests: FAILED: source failure\n", error.getvalue())
+        self.assertIn(f"1 of 1 test(s) did not pass; CTest reports: {reports}\n", error.getvalue())
+        self.assertEqual([path.name for path in reports.glob("*.xml")], ["batch-0.xml"])
+
+    def test_every_test_that_did_not_pass_is_named_with_its_reason(self) -> None:
+        results = {"passed": ["ok"], "failed": ["bad"], "skipped": ["late"], "notrun": ["self"],
+                   "excluded_or_absent": ["gone"], "unbuilt": {"stale": "bin/tool"}}
+        tests = ["ok", "bad", "late", "self", "gone", "stale", "lost"]
+        error = io.StringIO()
+        with (patch.object(gate.runner, "run_budgeted", return_value=results),
+              contextlib.redirect_stderr(error)):
+            self.assertEqual(gate.run_tests(self.build, tests, 1.0, 1), 1)
+        lines = [line.removeprefix("prepush-affected-tests: ") for line in error.getvalue().splitlines()]
+        self.assertEqual(lines[:-1], [
+            "FAILED: bad", "NOT IN THE CTEST REPORT: gone", "NOT RUN (time budget): late",
+            "NO RESULT: lost", "SKIPPED BY THE TEST: self", "UNBUILT PREREQUISITE: stale"])
+        self.assertTrue(lines[-1].startswith("6 of 7 test(s) did not pass; "))
 
     def test_policy_target_does_not_compile_for_source_only_fixture(self) -> None:
         artifact = self.build / "irrelevant"
