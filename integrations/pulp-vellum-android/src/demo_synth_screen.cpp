@@ -159,7 +159,7 @@ class DemoSynthScreen {
             throw std::runtime_error(error);
 
         root_.set_theme(vv::Theme::dark());
-        auto controls = std::make_unique<vv::Panel>();
+        auto controls = std::make_unique<vv::View>();
         controls->flex().flex_grow = 1;
         vv::View& script_root = *controls;
         root_.add_child(std::move(controls));
@@ -315,7 +315,7 @@ class DemoSynthScreen {
 
     // Destroyed from the bottom up: the host and the bridge use the tree.
     vellum::state::StateStore store_;
-    vv::Panel root_;
+    vv::View root_;
     vv::ScriptEngine engine_;
     std::unique_ptr<vv::WidgetBridge> bridge_;
     std::vector<std::pair<vv::Knob*, std::atomic<float>*>> knobs_;
