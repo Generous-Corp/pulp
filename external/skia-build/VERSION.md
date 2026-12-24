@@ -2,7 +2,7 @@
 
 ## Source
 - **Repository:** https://github.com/danielraffel/skia-builder (fork of olilarkin/skia-builder)
-- **Release:** chrome/m161-attested.3
+- **Release:** chrome/m161
 - **Release URL:** https://github.com/danielraffel/skia-builder/releases/tag/chrome%2Fm161-attested.3
 - **Downloaded:** 2026-12-23
 - **Skia branch:** chrome/m161 (Skia Graphite + Dawn)
