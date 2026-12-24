@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "event_id": "20261224-codegen-comment-line-breaks",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-24T13:09:31Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/src/design_codegen.cpp",
+    "core/view/src/design_comment_text.hpp",
+    "core/view/src/design_cpp_tree_codegen.cpp",
+    "core/view/src/design_swift_codegen.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Imported text in generated line comments can no longer end the comment, or splice the next line of generated C++ into it. The framework emitters already encode this text with their own emit_comment helper, so a re-export is not needed.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@f95fdaf7e69d14f93b644483689c4963302080db",
+  "covers_commits": [
+    "9727165d4108be9765f4c7dab13f1bf4bf86a266",
+    "afb03cdc8dc72f3a5c0cf012c8a7faa7f2a26f9f",
+    "f934995c2ba9a2679eb954e82fbae33b0236e596"
+  ]
+}
