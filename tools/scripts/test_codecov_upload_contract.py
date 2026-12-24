@@ -396,7 +396,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", script],
             env={**os.environ, "jobs": jobs},
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, encoding="utf-8", check=True)
         self.assertIn("COUNTED", result.stdout)
 
     def test_watchdog_with_no_success_states_the_window_not_a_sentinel(self) -> None:
@@ -409,7 +409,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", script],
             env={**os.environ, "last_success_at": "", "MAX_AGE_HOURS": "14"},
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, encoding="utf-8", check=True)
         self.assertIn("in the last 44h", result.stdout)
         self.assertNotIn("99999", result.stdout)
 

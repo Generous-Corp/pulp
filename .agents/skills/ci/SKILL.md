@@ -1903,6 +1903,21 @@ A tools test that fails in the Linux Python pass with `ShallowCheckoutError`,
 full history before that pass; if one still fails that way, check that the
 fetch step ran before suspecting the test.
 
+## A red Coverage upload watchdog: check what it counted
+
+`coverage-upload-watchdog.yml` counts a main Coverage run only when each
+required job is in the run's job list and left a Codecov receipt for that SHA.
+Windows coverage joins the matrix only on an explicit dispatch, so the watchdog
+must not require a Windows job: when it did, no scheduled run could count, even
+a green one. "no successful run among those created in the last <N>h" means
+nothing in the scan window qualified; read the per-run skip reasons in the log,
+and check the macOS leg of Coverage first.
+
+On the macOS leg, a disk that fills during the first CTest pass leaves no
+`LastTestsFailed.log`. `run_coverage.sh` then skips the failure replay, because
+`ctest --rerun-failed` without that list runs the whole suite and spends the job
+budget. Read the low-disk listing printed after the tests.
+
 ## Compiler coverage is asymmetric — GCC sees only `core/**`
 
 Before you read a green PR as "this compiles everywhere": every Linux lane in PR
