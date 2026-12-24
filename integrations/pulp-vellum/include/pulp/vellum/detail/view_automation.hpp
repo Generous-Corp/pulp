@@ -31,7 +31,8 @@ struct HeldPress {
 /// Answers an observation query about the tree under `root`. The empty query
 /// and `{"what":"tree"}` reply `{"schema":"pulp.editor-automation.tree/1",
 /// "generation":n,"nodes":[...]}`. `generation` changes when a view under
-/// `root` is added or removed. `nodes` is every view depth-first in child order
+/// `root` is added, removed, moved or resized; a value, text or scroll change
+/// alone need not move it. `nodes` is every view depth-first in child order
 /// (not z order), each with `depth` (0 for the first), `kind` (knob, fader,
 /// toggle, checkbox, label or view), `id`, `x`, `y`, `width`, `height`,
 /// `visible`, `enabled` and `hittable`, and, where the

@@ -455,7 +455,9 @@ AutomationResult answer_query(View& root, std::string_view query_json) {
     walk.describe(*first, 0);
     auto reply = choc::value::createObject("Tree");
     reply.setMember("schema", std::string(tree_schema));
-    reply.setMember("generation", static_cast<std::int64_t>(root.root_structure_generation()));
+    // Vellum's structure generation does not move when a view is added; the
+    // layout generation does, and also when one is removed, moved or resized.
+    reply.setMember("generation", static_cast<std::int64_t>(root.tree_layout_generation()));
     reply.setMember("nodes", walk.nodes);
     if (walk.truncated)
         reply.setMember("truncated", true);

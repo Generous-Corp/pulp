@@ -107,8 +107,9 @@ several views share never matches. While a press is open, `click`, `drag` and
 another `down` are `REFUSED`, as are the other phases when none is. Closing the
 editor cancels an open press, so a parameter gesture always ends.
 
-`generation` changes when a view is added or removed, so a host can tell that
-a tree it read earlier is out of date.
+`generation` changes when a view is added, removed, moved or resized, so a host
+can tell that a tree it read earlier is out of date. A value, text or
+scroll change alone need not move it.
 
 The synthetic pointer is mouse 0, so a
 person dragging at the same moment has that gesture ended. The tree is a
