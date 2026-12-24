@@ -79,7 +79,7 @@ class PulpLockTests(unittest.TestCase):
             "windows-arm64": {"SYSTEM_NAME": "Windows", "SYSTEM_PROCESSOR": "ARM64"},
             "windows-x64": {"SYSTEM_NAME": "Windows", "SYSTEM_PROCESSOR": "AMD64"},
         }
-        lock = json.loads(LOCK.read_text(encoding="utf-8"))
+        lock = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
         arm64 = lock["vellum"]["sdk"]["darwin-arm64"]
         for index, key in enumerate(targets, 1):
             lock["vellum"]["sdk"][key] = {**arm64, "digest": f"{index:064x}"}
