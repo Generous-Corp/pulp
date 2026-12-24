@@ -43,6 +43,25 @@ LISTING = (
 )
 
 
+MACHO_ARM64 = b"\xcf\xfa\xed\xfe" + (0x0100000C).to_bytes(4, "little") + bytes(24)
+
+
+def elf(machine: int) -> bytes:
+    return b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x01\x00" + machine.to_bytes(2, "little") + bytes(44)
+
+
+ELF_ARM64, ELF_X64 = elf(183), elf(62)
+
+
+def ar(*members: tuple[bytes, bytes]) -> bytes:
+    """A static archive of (header name, contents) members."""
+    data = b"!<arch>\n"
+    for name, body in members:
+        data += name.ljust(16) + b"0".ljust(12) + b"0".ljust(6) * 2 + b"644".ljust(8)
+        data += str(len(body)).encode().ljust(10) + b"`\n" + body + b"\n" * (len(body) % 2)
+    return data
+
+
 def write_exe(path: pathlib.Path, body: str) -> pathlib.Path:
     path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -81,7 +100,7 @@ class ManifestFixture(unittest.TestCase):
         self.sha = subprocess.run(git[:3] + ["rev-parse", "HEAD"], check=True,
                                   capture_output=True, text=True, encoding="utf-8").stdout.strip()
         self.archive = self.root / "libpulp-view-audio.a"
-        self.archive.write_bytes(b"!<arch>\nfixture archive bytes\n")
+        self.archive.write_bytes(ar((b"meter.o", MACHO_ARM64)))
         self.floor = self.root / "floor.txt"
         self.gate = self.root / "gate.txt"
         self.manifest = self.root / "manifest.json"
@@ -96,8 +115,9 @@ class ManifestFixture(unittest.TestCase):
         return code, err.getvalue()
 
     def describe(self, *extra: str, sha: str | None = None) -> tuple[int, str]:
+        platform = () if "--platform" in extra else ("--platform", "darwin-arm64")
         return self.call([
-            "describe", "--archive", str(self.archive), "--source-sha", sha or self.sha,
+            "describe", *platform, "--archive", str(self.archive), "--source-sha", sha or self.sha,
             "--source-root", str(self.source), "--floor-out", str(self.floor),
             "--gate-out", str(self.gate), "--output", str(self.manifest),
             "--nm", str(self.nm), "--cxxfilt", str(self.cxxfilt),
@@ -332,7 +352,7 @@ class ManifestTests(ManifestFixture):
             "import sys\n"
             "print('dm:only-one')\n"))
         code, err = self.call([
-            "describe", "--archive", str(self.archive), "--source-sha", self.sha,
+            "describe", "--platform", "darwin-arm64", "--archive", str(self.archive), "--source-sha", self.sha,
             "--source-root", str(self.source), "--floor-out", str(self.floor),
             "--gate-out", str(self.gate), "--output", str(self.manifest),
             "--nm", str(self.nm), "--cxxfilt", str(short),
@@ -362,6 +382,93 @@ class ManifestTests(ManifestFixture):
         self.assertEqual(self.verify()[0], 2)
 
 
+class PlatformTests(ManifestFixture):
+    """The archive is for the platform its manifest and its consumer name."""
+
+    def write(self, *members: tuple[bytes, bytes]) -> None:
+        self.archive.write_bytes(ar(*members))
+
+    def test_the_manifest_records_the_platform_and_archive_digest(self):
+        for platform, body in (("darwin-arm64", MACHO_ARM64), ("linux-arm64", ELF_ARM64), ("linux-x64", ELF_X64)):
+            with self.subTest(platform=platform):
+                self.write((b"meter.o", body))
+                code, err = self.describe("--platform", platform)
+                self.assertEqual(code, 0, err)
+                manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+                self.assertEqual(manifest["platform"], platform)
+                self.assertEqual(manifest["archive"]["sha256"], tool.sha256_file(self.archive))
+                self.assertEqual(self.verify("--platform", platform), (0, ""))
+                for other in set(tool.PLATFORMS) - {platform}:
+                    code, err = self.verify("--platform", other)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"manifest platform {platform!r} != expected {other!r}", err)
+                    self.assertIn(f"is not a {other} archive", err)
+
+    def test_describe_refuses_an_archive_for_another_platform(self):
+        self.write((b"a.o", ELF_ARM64), (b"b.o", ELF_X64))
+        code, err = self.describe("--platform", "linux-arm64")
+        self.assertEqual(code, 2)
+        self.assertIn("1 of 2 objects are for another platform, first 1:b.o (linux-x64)", err)
+        self.assertFalse(self.manifest.exists())
+
+    def test_describe_refuses_objects_it_cannot_read(self):
+        for body in (b"BC\xc0\xde bitcode", b"", ELF_ARM64[:18], elf(40)):
+            with self.subTest(body=body[:8]):
+                self.write((b"a.o", ELF_ARM64), (b"b.o", body))
+                code, err = self.describe("--platform", "linux-arm64")
+                self.assertEqual(code, 2)
+                self.assertIn("b.o (unrecognized format)", err)
+
+    def test_an_archive_without_objects_or_with_a_damaged_member_is_refused(self):
+        whole = ar((b"a.o", ELF_ARM64))
+        for data, message in ((ar((b"/", b"table")), "holds no object"),
+                              (whole[:-4], "truncated"),
+                              (whole + b"junk", "damaged member header"),
+                              (b"!<thin>\n" + whole[8:], "not a static archive")):
+            with self.subTest(message=message):
+                self.archive.write_bytes(data)
+                code, err = self.describe("--platform", "linux-arm64")
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
+
+    def test_symbol_and_name_tables_are_not_objects(self):
+        # GNU ar writes '/' and '//'; BSD ar writes __.SYMDEF and moves a long
+        # name to the front of the contents.
+        self.write((b"/", b"symtab"), (b"//", b"long_name.cpp.o/\n"), (b"/0", ELF_ARM64))
+        self.assertIsNone(tool.platform_problem(self.archive, "linux-arm64"))
+        self.write((b"#1/20", b"__.SYMDEF SORTED\0\0\0\0" + b"ranlib"),
+                   (b"#1/16", b"a_long_name.o\0\0\0" + MACHO_ARM64))
+        self.assertIsNone(tool.platform_problem(self.archive, "darwin-arm64"))
+        self.assertEqual(list(tool.archive_objects(self.archive)), ["0:a_long_name.o"])
+
+    def test_a_manifest_without_a_platform_is_darwin_arm64_only(self):
+        # The releases published before the field existed.
+        self.assertEqual(self.describe()[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        del manifest["platform"]
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify(), (0, ""))
+        code, err = self.verify("--platform", "linux-arm64")
+        self.assertEqual(code, 1)
+        self.assertIn("manifest platform 'darwin-arm64' != expected 'linux-arm64'", err)
+
+    def test_each_platform_has_a_tag_of_its_own_that_git_can_hold(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(tool.main(["platforms", "--source-sha", SOURCE]), 0)
+        rows = json.loads(out.getvalue())
+        self.assertEqual([row["platform"] for row in rows], list(tool.PLATFORMS))
+        self.assertEqual(rows[0], {"platform": "darwin-arm64", "tag": f"artifact/pulp-view-audio/{SOURCE}",
+                                   "archive": "libpulp-view-audio.a", "runner": "macos-15"})
+        tags = [row["tag"] for row in rows]
+        self.assertEqual(len(set(tags)), len(tags))
+        for tag in tags:
+            # A ref cannot also be a directory of refs, and v* is reserved.
+            self.assertFalse(any(other.startswith(tag + "/") for other in tags), tag)
+            self.assertTrue(tag.startswith("artifact/") and tag.endswith("/" + SOURCE), tag)
+        self.assertEqual(self.call(["platforms", "--source-sha", "abc"])[0], 2)
+
+
 class VerifyReleaseTests(ManifestFixture):
     """verify-release over a release directory assembled from a real describe."""
 
@@ -388,8 +495,8 @@ class VerifyReleaseTests(ManifestFixture):
         (self.release / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
         (self.release / tool.BUNDLE).write_text("{}\n", encoding="utf-8")
 
-    def check(self, sha=None) -> tuple[int, str]:
-        return self.call(["verify-release", "--dir", str(self.release), "--source-sha", sha or self.sha,
+    def check(self, sha=None, *extra: str) -> tuple[int, str]:
+        return self.call(["verify-release", *extra, "--dir", str(self.release), "--source-sha", sha or self.sha,
                           "--repository", "Generous-Corp/pulp", "--gh", str(self.gh)])
 
     def test_a_complete_release_verifies_every_attested_file_without_a_token(self):
@@ -401,7 +508,7 @@ class VerifyReleaseTests(ManifestFixture):
         self.assertEqual(code, 0, err)
         calls = self.gh_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(calls), 5)
-        self.assertEqual(sorted(call.split()[3].rsplit("/", 1)[-1] for call in calls), sorted(tool.ATTESTED))
+        self.assertEqual(sorted(call.split()[3].rsplit("/", 1)[-1] for call in calls), sorted(tool.attested("darwin-arm64")))
         for call in calls:
             self.assertTrue(call.startswith("no-token attestation verify "), call)
             for flag in ("--bundle", "--source-ref refs/heads/main", f"--source-digest {self.sha}",
@@ -428,6 +535,11 @@ class VerifyReleaseTests(ManifestFixture):
         code, err = self.check()
         self.assertEqual(code, 1)
         self.assertIn("attestation rejected", err)
+
+    def test_another_platform_is_refused(self):
+        code, err = self.check(None, "--platform", "linux-arm64")
+        self.assertEqual(code, 1)
+        self.assertIn("manifest platform 'darwin-arm64' != expected 'linux-arm64'", err)
 
     def test_another_commit_is_refused(self):
         code, err = self.check("f" * 40)
@@ -661,7 +773,7 @@ class WorkflowContractTests(unittest.TestCase):
         attest = steps["Attest the archive and its manifest"]
         self.assertTrue(attest["uses"].startswith("actions/attest@"))
         subjects = attest["with"]["subject-path"].split()
-        self.assertEqual(sorted(p.split("/", 1)[1] for p in subjects), sorted(tool.ATTESTED))
+        self.assertEqual(sorted(p.split("/", 1)[1] for p in subjects), sorted(tool.attested("darwin-arm64")))
         self.assertNotIn("TAG", self.jobs()["publish"]["env"])
         stage = steps["Stage the release as a draft"]["run"]
         self.assertIn("--verify-tag --target \"${SOURCE_SHA}\"", stage)
@@ -696,7 +808,7 @@ class WorkflowContractTests(unittest.TestCase):
         for needle in ("verify-release", "--bundle pulp-view-audio-archive.sigstore.json",
                        "--source-ref refs/heads/main --source-digest <expected commit>",
                        "--deny-self-hosted-runners", "--floor --gate --source-sha --require-gate-pass",
-                       "--require-identical-rebuild", *tool.ATTESTED):
+                       "--require-identical-rebuild", *tool.attested("darwin-arm64")):
             self.assertIn(needle, header)
 
     def test_the_build_job_restores_no_cache(self):

@@ -3408,6 +3408,12 @@ commit was dispatched. It publishes
   or vtable is often weak and is still the archive's. The closure gate uses
   `defined_strong()`, because two archives emitting the same inline function
   do not depend on each other.
+- **An archive only fits its own platform.** GNU `nm` cannot read a Mach-O
+  archive, and libc++ and libstdc++ mangle differently, so a Linux package
+  needs a Linux archive. The manifest records `platform`; `describe`, `verify`
+  and `verify-release` read the machine from every object and refuse another.
+  `--platform` defaults to darwin-arm64, the only platform allowed a manifest
+  without the field, because the first releases predate it.
 - **A consumer must check the ref and the manifest, not just the signature.**
   `view_audio_archive_manifest.py verify-release --dir <assets> --source-sha
   <sha> --repository Generous-Corp/pulp` is the whole check in one command, and

@@ -216,6 +216,7 @@ jobs:
           done <"${RUNNER_TEMP}/configure-args.txt"
           lib=source/build/core/view
           python3 source/tools/scripts/view_audio_archive_manifest.py describe \
+            --platform darwin-arm64 \
             --archive "${OUT}/libpulp-view-audio.a" \
             --source-sha "${SOURCE_SHA}" \
             --source-root source \
