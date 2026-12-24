@@ -97,6 +97,16 @@ jobs:
       - name: Build
         run: tools/ci/governed-build.sh cmake --build build-o0
 
+      # How much room the lane needs has not been measured: two nights ran out
+      # near the end of the suite. These figures say what holds the space.
+      - name: Report disk use after the build
+        if: always()
+        shell: bash
+        run: |
+          df -h /System/Volumes/Data || df -h .
+          du -sh build-o0 2>/dev/null || true
+          du -sk build-o0/* 2>/dev/null | sort -rn | head -15 || true
+
       # gate-inventory tests compare manifests generated from the gate's Release
       # configure, which this configure differs from by design.
       - name: Test
@@ -104,6 +114,14 @@ jobs:
           tools/ci/governed-build.sh ctest --test-dir build-o0 --output-on-failure
           --repeat until-pass:2 --exclude-regex AudioWorkgroup
           --label-exclude "validation|slow|performance|bench|quality-lab|gate-inventory"
+
+      - name: Report disk use after the tests
+        if: always()
+        shell: bash
+        run: |
+          df -h /System/Volumes/Data || df -h .
+          du -sh build-o0 2>/dev/null || true
+          du -sk build-o0/* 2>/dev/null | sort -rn | head -15 || true
 
   report:
     # A nightly red that nobody reads is the failure mode this lane replaces,
