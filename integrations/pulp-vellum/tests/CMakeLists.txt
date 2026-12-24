@@ -219,8 +219,10 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
             if(NOT PULP_X11_XTEST_LIBRARY OR NOT PULP_X11_XTEST_INCLUDE_DIR)
                 message(FATAL_ERROR "The X11 editor test needs the X test extension (libxtst-dev)")
             endif()
+            # The VST3 adapter also names Pulp's own view; this mode answers with none.
             add_executable(pulp-test-editor-formats-x11
-                "${PULP_ROOT_DIR}/test/test_editor_formats_x11.cpp")
+                "${PULP_ROOT_DIR}/test/test_editor_formats_x11.cpp"
+                "${PULP_ROOT_DIR}/core/format/src/vst3_no_editor.cpp")
             target_include_directories(pulp-test-editor-formats-x11 PRIVATE
                 "${PULP_ROOT_DIR}/test" "${PULP_X11_XTEST_INCLUDE_DIR}")
             target_link_libraries(pulp-test-editor-formats-x11 PRIVATE
