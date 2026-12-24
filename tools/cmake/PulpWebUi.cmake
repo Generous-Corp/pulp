@@ -70,7 +70,7 @@ set(_PULP_WEBUI_EXPORTED_FUNCTIONS
     "['_malloc','_free','_pulp_ui_add_param','_pulp_ui_init','_pulp_ui_resize','_pulp_ui_set_param','_pulp_ui_get_param','_pulp_ui_repaint','_pulp_ui_gpu_available','_pulp_ui_widget_rect','_pulp_ui_capture_png','_pulp_ui_shutdown']")
 
 if(PULP_WEB_UI_FROM_VELLUM)
-    include("${CMAKE_CURRENT_LIST_DIR}/PulpWebUiVellum.cmake")
+    include("${_PULP_WEBUI_ROOT}/integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake")
     return()
 endif()
 

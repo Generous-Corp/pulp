@@ -13,7 +13,7 @@ import unittest
 
 # A change to any of these runs this test.
 DECLARED_SCRIPT_INPUTS = (
-    "tools/cmake/PulpWebOptions.cmake", "tools/cmake/PulpWebUi.cmake", "tools/cmake/PulpWebUiVellum.cmake",
+    "tools/cmake/PulpWebOptions.cmake", "tools/cmake/PulpWebUi.cmake", "integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake",
     "examples/web-demos/super-convolver-ui/CMakeLists.txt", "examples/web-demos/wasm-build/browser-test/CMakeLists.txt")
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROJECT = """cmake_minimum_required(VERSION 3.24)

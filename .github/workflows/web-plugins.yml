@@ -42,7 +42,7 @@ on:
       - "tools/cmake/PulpPortableWav.cmake"
       - "tools/scripts/*web_timeline_source_closure_check.py"
       - "tools/cmake/PulpWebUi.cmake"
-      - "tools/cmake/PulpWebUiVellum.cmake"
+      - "integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake"
       - "tools/cmake/PulpWebOptions.cmake"
       - "core/render/src/skia_surface_ganesh.cpp"
       # The browser window host PulpWebUi.cmake compiles.

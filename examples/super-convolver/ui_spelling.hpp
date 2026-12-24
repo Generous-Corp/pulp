@@ -4,7 +4,7 @@
 // and named once.
 //
 // Pulp's own, unless PULP_WEB_UI_VELLUM_SPELLING is defined
-// (tools/cmake/PulpWebUiVellum.cmake). Vellum then provides the same classes in
+// (integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake). Vellum then provides the same classes in
 // namespace vellum. Parameters are pulp::state in both.
 
 #if defined(PULP_WEB_UI_VELLUM_SPELLING)

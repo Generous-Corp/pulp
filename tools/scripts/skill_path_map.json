@@ -1086,7 +1086,7 @@
         "tools/scripts/*web_timeline_source_closure_check.py",
         ".github/workflows/web-plugins.yml",
         "tools/cmake/PulpWebUi.cmake",
-        "tools/cmake/PulpWebUiVellum.cmake",
+        "integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake",
         "docs/contracts/gpu-dpr-corpus-v2-template.json",
         "docs/contracts/gpu-dpr-experiment-v2.schema.json",
         "docs/contracts/gpu-dpr-live-verification-v1.schema.json",

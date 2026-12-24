@@ -1277,7 +1277,7 @@ it.** Where to look:
   `EMSCRIPTEN_KEEPALIVE` seam), `super_convolver_web_host.hpp` (a browser shim
   implementing the editor's host interface), `pulp-ui.js` (`mountPulpUi`), `CMakeLists.txt`.
 - `tools/cmake/PulpWebUi.cmake` — builds the editor + Pulp's view/canvas/Skia stack to wasm.
-- `tools/cmake/PulpWebUiVellum.cmake` — the same `pulp_add_web_ui()` with
+- `integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake` — the same `pulp_add_web_ui()` with
   `-DPULP_WEB_UI_FROM_VELLUM=ON`: views, canvas and browser host come from a Vellum SDK's
   `web/view/` package, and only the parameter store is compiled from Pulp. An editor includes
   its view layer through a spelling header (`examples/super-convolver/ui_spelling.hpp`), so
