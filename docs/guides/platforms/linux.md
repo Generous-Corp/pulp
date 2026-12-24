@@ -199,7 +199,16 @@ formats when their SDK/header dependencies are enabled.
 After `pulp build`, `pulp ship package --version <version>` packages the built
 VST3, CLAP, and LV2 bundles from `build/{VST3,CLAP,LV2}` as a `.deb` in
 `artifacts/` using `dpkg-deb`. If `dpkg-deb` is not available, the command
-falls back to a `.tar.gz` archive of the available plugin format directories.
+falls back to a `.tar.gz` archive of the available plugin format directories
+and prints the reason.
+
+The package name is the product name in lower case, with `-` for spaces and
+other characters Debian does not allow: "Space Echo" becomes `space-echo`. The
+package depends on whatever its binaries link, read with `dpkg-shlibdeps`, so
+install `dpkg-dev` on the build machine; without it the package lists no
+dependencies and the command warns. Those dependencies ask for at least the
+library versions of the build machine, so build on the oldest distribution you
+support.
 
 If no VST3, CLAP, or LV2 bundles are present, the Linux package path fails
 instead of creating an empty artifact summary.

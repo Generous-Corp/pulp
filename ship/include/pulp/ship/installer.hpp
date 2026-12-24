@@ -59,8 +59,30 @@ inline std::string debian_architecture() {
 #endif
 }
 
+// The Debian package name for a product: lower case, with every run of
+// characters Debian policy does not allow in a name turned into one '-', so
+// "Space Echo (Mk II)" gives "space-echo-mk-ii". Empty when nothing usable is
+// left: a name needs two characters and starts with a letter or a digit.
+inline std::string debian_package_name(const std::string& product) {
+    const auto alnum = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+    std::string name;
+    for (char c : product) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+        if (alnum(c) || (!name.empty() && (c == '+' || c == '.')))
+            name += c;
+        else if (!name.empty() && name.back() != '-')
+            name += '-';
+    }
+    while (!name.empty() && !alnum(name.back()) && name.back() != '+')
+        name.pop_back();
+    return name.size() < 2 ? std::string{} : name;
+}
+
 // Create Linux package artifacts from a build output directory.
-// create_deb() requires dpkg-deb to be available on PATH.
+// create_deb() requires dpkg-deb to be available on PATH. The package is named
+// debian_package_name(plugin_name) and depends on the packages that own the
+// libraries its binaries link, as dpkg-shlibdeps (package dpkg-dev) reports.
 bool create_deb(const std::string& plugin_name,
                 const std::string& version,
                 const std::string& build_dir,
@@ -76,9 +98,12 @@ bool create_tar_gz(const std::string& plugin_name,
 // is VST3, CLAP or LV2. Callers that scan release bytes pass the same list to
 // the scan and to these functions, so the scanned set cannot drift from the
 // packaged set. An empty list, or an entry outside those directories, fails.
+// `message` gets the reason for a failure or, for a package that was written,
+// a warning about it (its dependencies could not be read). Empty otherwise.
 bool create_deb(const std::string& plugin_name, const std::string& version,
                 const std::string& build_dir, const std::string& output_path,
-                const std::string& manufacturer, const std::vector<std::string>& bundles);
+                const std::string& manufacturer, const std::vector<std::string>& bundles,
+                std::string* message = nullptr);
 
 bool create_tar_gz(const std::string& plugin_name, const std::string& build_dir,
                    const std::string& output_path, const std::vector<std::string>& bundles);
