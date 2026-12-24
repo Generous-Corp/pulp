@@ -924,9 +924,10 @@ and `gc.auto=0` itself, as `test_script_inputs_store.py` does.
 ## Windows: tests render offscreen by default
 
 A test must not put a window on the developer's screen. ctest exports
-`PULP_TEST_OFFSCREEN=1` for every registered test (the root `CMakeLists.txt`
-adds a `TEST_INCLUDE_FILES` script that sets it unless the caller already
-did). Under it the macOS window hosts, popup panels and test fixtures present
+`PULP_TEST_OFFSCREEN=1` for every registered test unless the caller already
+set it (`tools/cmake/PulpTestOffscreen.cmake`). With Vellum's UI, its windows read
+the same settings as `VELLUM_TEST_OFFSCREEN` and `VELLUM_TEST_SHOW_WINDOWS`; ctest
+copies Pulp's values to them. Under it the macOS window hosts, popup panels and test fixtures present
 into an ordered-in window that is fully transparent, click-through and never
 activates the application (`pulp/platform/test_visibility.hpp`); the SDL host
 parks its window outside the display. Presentation stays real, so a test that

@@ -873,15 +873,9 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             "For a stripped build set -DPULP_PROFILE=release (tools/cmake/PulpProfiles.cmake).")
     endif()
     enable_testing()
-    # ctest runs every registered test with PULP_TEST_OFFSCREEN=1 unless the
-    # caller already set it, so window hosts present into a transparent,
-    # non-activating window instead of on the user's screen. A caller opts in
-    # to visible windows with PULP_TEST_SHOW_WINDOWS=1 (see
-    # pulp/platform/test_visibility.hpp).
-    file(WRITE "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake"
-        "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
+    # Tests keep their windows off the user's screen.
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-        "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestOffscreen.cmake")
     # No test's temporary repository starts background git maintenance.
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestGitMaintenance.cmake")
