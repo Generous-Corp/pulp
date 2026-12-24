@@ -14452,10 +14452,12 @@ about that path are not obvious:
   `vellum_sdk_consumer.py labelled-targets` (`--prepare` before configure,
   `--verify` after the build) selects executables from the CMake file API, so a
   new `pulp-vellum*` test target needs no workflow edit.
-- **Skip by head, but only from a green run.** The nightly lane stops early when
-  Vellum main's head equals the head recorded in the last *successful* run's
-  receipt artifact, and it uploads that receipt only when the whole run is
-  green, so a red night is retried on the next one rather than forgotten.
+- **Skip by both commits, and only from a green run.** The nightly lane stops
+  early when a *successful* run's receipt names both this Pulp commit and Vellum
+  main's head. The Vellum head alone is not enough: a pull request's green run
+  would then stand in for a `main` it never built. The receipt is uploaded only
+  when the consumer job is green, and the lookup reads only successful runs, so
+  a red night is retried on the next one rather than forgotten.
 - **A reuse source is usually a merge-queue run.** Vellum's GPU proof skips
   the build when the tree is unchanged and names the run whose evidence it
   reuses, and that run is normally the `merge_group` run on
@@ -14572,8 +14574,11 @@ in the lane and has its own job and time budget. It needs
 `PULP_ENABLE_PULP_VELLUM_GRAPH=ON` (the mode refuses to configure without it).
 The installed-SDK consumer tests it drives come from a default-mode tests-on
 configure that is never built; that tree only supplies the registered commands,
-because the mode cannot configure with tests on until the UI test suites are
-ported. A consumer that cannot run in the mode goes on the driver's own list
+because a tests-on configure of the mode retires them. That configure passes
+`-DPULP_UI_FROM_VELLUM_IN_TREE=OFF` by name, since the driver refuses a registry
+in the mode whatever the option's default is. `pulp.lock` is on the lane's
+`paths:` because its commit pins the gpu-runtime source Pulp builds beside the
+SDK the lane resolves. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
 
 The lane is also the one CI place that compares Pulp's trace categories with
