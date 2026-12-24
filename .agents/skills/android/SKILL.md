@@ -1301,8 +1301,8 @@ accessibility nodes. `onInitializeAccessibilityNodeInfo(host, info)` receives a
 single `AccessibilityNodeInfo` and loops over every C++ accessibility node
 overwriting that same object's `className` / `contentDescription` / `text` — so
 TalkBack sees one node carrying the LAST widget's role, and every other widget
-is invisible. `performAccessibilityAction` likewise dispatches with node index
-`-1`.
+is invisible. `performAccessibilityAction` returns the framework's answer and
+dispatches nothing, because there is no target node to act on.
 
 The C++ → Kotlin role mapping below is correct and matches the wire format, but
 it is **unreachable** until someone implements `AccessibilityNodeProvider` (or
