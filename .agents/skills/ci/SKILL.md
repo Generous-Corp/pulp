@@ -3411,6 +3411,13 @@ at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
   undefined. The copied-RTTI half reads Itanium names and weak `W`/`V`
   letters, so on COFF it flags nothing.
 
+- **The Windows symbol tools are looked up before the build.** `windows-2022`
+  has no `llvm-undname` on `PATH`. `view_audio_archive_manifest.py msvc-tools`
+  takes `llvm-nm` and `llvm-undname` from `PATH` or Visual Studio's LLVM
+  folder, and demangles with the default MSVC toolset's `undname.exe` when
+  there is no `llvm-undname`. It installs nothing. `undname.exe` takes names as
+  arguments and prints a different format from `llvm-undname`, so the two have
+  separate parsers, and a symbol floor's text depends on which one ran.
 - **One release per platform, listed in `PLATFORMS`.** The table in
   `view_audio_archive_manifest.py` holds the tag prefix, archive name and
   runner, and the build and publish matrices come from it; a new platform is a
