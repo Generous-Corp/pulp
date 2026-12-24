@@ -84,6 +84,10 @@ on a real PR. Do them in order.
    one in `PULP_GATES_BUILD_DIR` is a blocking finding. `PULP_GATES_SKIP_PREFLIGHT=1` skips it and lists it NOT CHECKED.
    When a gate fails, the final summary names every failed gate in a comma-separated
    `gates: failed:` line before the remediation advice.
+   Each stage prints its start, end, duration and result (`[stage]` lines) and
+   the run ends with the five slowest. The same data is appended as it happens to
+   `build/gates-stages/<run id>.jsonl`, one file per run, so a killed run still
+   shows the stage it was in (a `stage_start` with no `stage_end`).
    Two lanes read their commands from the CI jobs themselves, so a step added
    there reaches `gates.sh` with no edit: the required `Enforce version & skill
    sync` job's `python3 <script>` commands that `gates.sh` has no block for
