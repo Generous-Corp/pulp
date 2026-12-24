@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 
 from changed_surface_inventory import _CMakeSyntaxError, _cmake_commands
 from pulp_ui_render_boundary import RENDER_2D, RENDER_HOLD, RenderBoundary
+from core_ui_ownership import OwnershipError, repository_file, repository_path
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = "python3 tools/scripts/pulp_ui_deletion_inventory.py"
@@ -766,19 +767,29 @@ def canvas_removal_readiness(root: Path) -> dict:
     if platform_edges:
         problems.append("platform UI edges remain")
 
+    tracked = tracked_files(root)
     pin_file = root / PIN_PATH
     unpinned = []
     if not pin_file.is_file():
         unpinned.append(PIN_PATH)
     else:
         try:
+            repository_file(root, PIN_PATH, PIN_PATH, tracked)
             pin = json.loads(pin_file.read_text(encoding="utf-8"))
             frozen = pin["frozen_paths"]
             receipt_path = pin["receipt_path"]
-            receipt = json.loads((root / receipt_path).read_text(encoding="utf-8"))
-            exported = [row["pulp_path"] for row in receipt["files"]]
-            if not isinstance(frozen, list) or not isinstance(exported, list):
-                raise (TypeError("pin and receipt paths must be arrays"))
+            if not isinstance(frozen, list) or not all(isinstance(item, str) for item in frozen):
+                raise TypeError("pin frozen_paths must be an array of strings")
+            receipt_file = repository_file(root, receipt_path, f"{PIN_PATH}.receipt_path", tracked)
+            receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("files"), list):
+                raise TypeError("receipt files must be an array")
+            exported = []
+            for row in receipt["files"]:
+                if not isinstance(row, dict) or not isinstance(row.get("pulp_path"), str):
+                    raise TypeError("every receipt file needs a string pulp_path")
+                repository_path(root, row["pulp_path"], "export receipt pulp_path")
+                exported.append(row["pulp_path"])
             for path in exported:
                 if not (path.startswith("core/canvas/") or
                         (path.startswith("core/render/") and
@@ -787,7 +798,7 @@ def canvas_removal_readiness(root: Path) -> dict:
                 if not any(path == item or item.endswith("/") and path.startswith(item)
                            for item in frozen):
                     unpinned.append(path)
-        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        except (OSError, KeyError, TypeError, ValueError, OwnershipError, json.JSONDecodeError) as error:
             unpinned.append(f"{PIN_PATH}: {error}")
     if unpinned:
         problems.append("exported Canvas/2D sources are not pinned")
@@ -812,7 +823,11 @@ def inventory(root: Path, *, census=False) -> dict:
                         "tools/scripts/pulp_ui_render_boundary.py",
                         "tools/scripts/test_pulp_ui_deletion_inventory.py"}
         # The ownership list and its checker name these trees file by file.
-        and not PurePosixPath(path).stem.endswith("core_ui_ownership")
+        and path not in {
+            "tools/scripts/core_ui_ownership.json",
+            "tools/scripts/core_ui_ownership.py",
+            "tools/scripts/test_core_ui_ownership.py",
+        }
         and (census or not path.startswith("docs/") or path == "docs/status/cli-commands.yaml")
         and not path.startswith(".github/vellum-export-receipt/")
         and (cmake_file(path) or PurePosixPath(path).suffix in (CENSUS_SUFFIXES if census else TEXT_SUFFIXES)

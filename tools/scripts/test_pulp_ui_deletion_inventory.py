@@ -69,6 +69,17 @@ def summary_of(root):
 
 
 class DeletionInventoryTest(unittest.TestCase):
+    def test_unrelated_core_ui_ownership_named_consumer_is_retained(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {
+                "core/view/include/pulp/view/panel.hpp": "#pragma once\n",
+                "tools/fixture/core_ui_ownership.py": "from pathlib import Path\n"
+                    "Path('core/view/include/pulp/view/panel.hpp')\n",
+            })
+            document = inventory(root)
+            self.assertTrue(any(row["path"] == "tools/fixture/core_ui_ownership.py"
+                                for rows in document["subsystems"].values() for row in rows))
+
     def test_cli_inventory_and_summary_agree(self):
         script = ROOT / "tools/scripts/pulp_ui_deletion_inventory.py"
         # Each CLI run scans the whole tree (about 27 s), so the two run side by side: the

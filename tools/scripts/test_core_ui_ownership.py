@@ -132,9 +132,30 @@ class Fixture(unittest.TestCase):
         surface = "core/render/src/skia_surface.cpp"
         self.write(surface, "\n")
         value = groups()
-        value[0]["paths"].append(surface)
+        value.append({"id": "renderer", "owner": "stays_in_pulp", "reason": "r", "paths": [surface]})
         self.data(value)
-        self.assertProblem("is 2D renderer source")
+        self.assertProblem(f"{surface} is 2D renderer source")
+
+    def test_kept_code_rejects_deleted_owner(self):
+        self.write(D3_PATH, json.dumps({"units": [{"pulp_kept": {"files": [KEPT]}}]}))
+        value = groups()
+        value[0] = {"id": "deleted", "owner": "deleted_with", "reason": "r",
+                    "platforms": ["macos"], "paths": [KEPT]}
+        self.data(value)
+        self.assertProblem(f"{KEPT} is pulp_kept")
+
+    def test_malformed_receipt_and_pin_path_fail_closed(self):
+        self.write("receipt.json", json.dumps({"files": [EXPORTED, EXPORTED]}))
+        with self.assertRaisesRegex(OwnershipError, "receipt"):
+            ownership(self.root)
+        self.write(PIN_PATH, json.dumps({"receipt_path": "../outside.json"}))
+        with self.assertRaisesRegex(OwnershipError, "invalid repository path"):
+            ownership(self.root)
+
+    def test_malformed_d3_files_fail_closed(self):
+        self.write(D3_PATH, json.dumps({"units": [{"pulp_kept": {"files": "scalar"}}]}))
+        with self.assertRaisesRegex(OwnershipError, "files must be an array"):
+            ownership(self.root)
 
 
 class Checkout(unittest.TestCase):

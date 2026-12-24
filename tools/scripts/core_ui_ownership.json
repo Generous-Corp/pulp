@@ -336,9 +336,8 @@
     },
     {
       "id": "macos-editor-host",
-      "owner": "deleted_with",
+      "owner": "stays_in_pulp",
       "reason": "Legacy macOS plug-in editor host. Vellum has its own host (vellum_d3_units.json ownership_note).",
-      "platforms": ["macos"],
       "paths": [
         "core/view/platform/mac/plugin_view_host_mac.mm",
         "core/view/platform/mac/plugin_view_host_mac_drag.mm",
@@ -351,7 +350,10 @@
       "id": "mac-and-windows-host",
       "owner": "deleted_with",
       "reason": "Used only by the macOS and Windows legacy plug-in hosts.",
-      "platforms": ["macos", "windows"],
+      "platforms": [
+        "macos",
+        "windows"
+      ],
       "paths": [
         "core/view/src/pending_resize.hpp"
       ]
@@ -360,7 +362,9 @@
       "id": "build-wiring-and-stubs",
       "owner": "deleted_with",
       "reason": "Build wiring, placeholders, fallbacks and reference copies for the in-tree UI targets. They go when the last platform leaves them.",
-      "platforms": ["all"],
+      "platforms": [
+        "all"
+      ],
       "paths": [
         "core/canvas/shaders/msdf_text.sksl",
         "core/canvas/shaders/sdf_text.sksl",
@@ -374,9 +378,16 @@
         "core/view/cmake/PulpViewSources.cmake",
         "core/view/js/embed_js.cmake",
         "core/view/src/placeholder.cpp",
-        "core/view/src/plugin_view_host_stub.cpp",
         "core/view/src/text_accessibility.cpp",
         "core/view/src/widget_bridge/runtime_import_api_stub.cpp"
+      ]
+    },
+    {
+      "id": "plugin-view-host-stub",
+      "owner": "stays_in_pulp",
+      "reason": "D3 keeps the Pulp host stub until deletion.",
+      "paths": [
+        "core/view/src/plugin_view_host_stub.cpp"
       ]
     }
   ]
