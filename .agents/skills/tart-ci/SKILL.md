@@ -526,6 +526,6 @@ Keep those generated files in sync with the manifest and digest; no separate
 TartCI behavior change is implied.
 
 Local gates on reserved hosts require a live background caller lease. Job counts clamp to
-`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse. Run
+`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse, floor grants count as background. Run
 `~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
 share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.
