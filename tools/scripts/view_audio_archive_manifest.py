@@ -203,8 +203,11 @@ def demangle(symbols: list[str], cxxfilt: str | None) -> list[str]:
         return symbols
     if not cxxfilt:
         raise InputError("c++filt (or llvm-cxxfilt) is required to demangle the floor")
-    if pathlib.Path(cxxfilt).stem == "llvm-undname":
+    stem = pathlib.Path(cxxfilt).stem.lower()
+    if stem == "llvm-undname":
         return undname(symbols, cxxfilt)
+    if stem == "undname":
+        return msvc_undname(symbols, cxxfilt)
     proc = run([cxxfilt], input="\n".join(symbols))
     out = proc.stdout.splitlines()
     if proc.returncode != 0 or len(out) != len(symbols):
@@ -228,6 +231,96 @@ def undname(symbols: list[str], tool: str) -> list[str]:
             raise InputError(f"{tool} did not demangle {len(mangled)} symbols one-to-one: {proc.stderr.strip()}")
         demangled = {block[0]: block[1] for block in blocks}
     return [demangled.get(name, name) for name in symbols]
+
+
+# undname.exe takes names as arguments, and Windows caps a command line at 32767
+# characters.
+UNDNAME_ARGUMENT_BUDGET = 24000
+UNDNAME_PAIR = re.compile(r'^Undecoration of :- "(.*)"\r?\nis :- "(.*)"\r?$', re.MULTILINE)
+
+
+def msvc_undname(symbols: list[str], tool: str) -> list[str]:
+    """Demangle MSVC names with the toolset's undname.exe; other names pass through."""
+    mangled = [name for name in symbols if name.startswith("?")]
+    batches: list[list[str]] = []
+    size = UNDNAME_ARGUMENT_BUDGET
+    for name in mangled:
+        if size + len(name) + 3 > UNDNAME_ARGUMENT_BUDGET:
+            batches.append([])
+            size = 0
+        batches[-1].append(name)
+        size += len(name) + 3
+    demangled: dict[str, str] = {}
+    for batch in batches:
+        proc = run([tool, *batch])
+        pairs = UNDNAME_PAIR.findall(proc.stdout)
+        if proc.returncode != 0 or [name for name, _ in pairs] != batch:
+            raise InputError(f"{tool} did not demangle {len(batch)} symbols one-to-one: {proc.stderr.strip()}")
+        demangled.update(pairs)
+    return [demangled.get(name, name) for name in symbols]
+
+
+def visual_studio_root() -> pathlib.Path | None:
+    """The newest Visual Studio installation vswhere reports, if any."""
+    vswhere = pathlib.Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"),
+                           "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if not vswhere.is_file():
+        return None
+    lines = run([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"]).stdout.splitlines()
+    return pathlib.Path(lines[0].strip()) if lines and lines[0].strip() else None
+
+
+def find_msvc_tools(platform_name: str, search_path: str, vs_root: pathlib.Path | None) -> tuple[str, str]:
+    """(nm, demangler) for a COFF archive, from tools the runner image already has.
+
+    Each LLVM tool is taken from the search path, then from the LLVM that ships
+    with Visual Studio. Without llvm-undname, the demangler is the undname.exe
+    of the default MSVC toolset, the one the build compiles with. Nothing is
+    downloaded or installed.
+    """
+    arch = "arm64" if platform_name.endswith("arm64") else "x64"
+    llvm_dirs: list[pathlib.Path] = []
+    toolset_dirs: list[pathlib.Path] = []
+    if vs_root is not None:
+        llvm = vs_root / "VC" / "Tools" / "Llvm"
+        llvm_dirs = [llvm / ("ARM64" if arch == "arm64" else "x64") / "bin", llvm / "bin"]
+        default = vs_root / "VC" / "Auxiliary" / "Build" / "Microsoft.VCToolsVersion.default.txt"
+        if default.is_file():
+            version = default.read_text(encoding="utf-8-sig").strip()
+            toolset_dirs = [vs_root / "VC" / "Tools" / "MSVC" / version / "bin" / f"Host{arch}" / arch]
+
+    def find(name: str, on_path: bool, directories: list[pathlib.Path]) -> str | None:
+        if on_path and (found := shutil.which(name, path=search_path)):
+            return found
+        for directory in directories:
+            for candidate in (directory / f"{name}.exe", directory / name):
+                if candidate.is_file():
+                    return str(candidate)
+        return None
+
+    nm = find("llvm-nm", True, llvm_dirs)
+    demangler = find("llvm-undname", True, llvm_dirs) or find("undname", False, toolset_dirs)
+    searched = ", ".join(str(path) for path in [*llvm_dirs, *toolset_dirs]) or "no Visual Studio installation"
+    if nm is None:
+        raise InputError(f"llvm-nm is not on PATH or in {searched}")
+    if demangler is None:
+        raise InputError(f"neither llvm-undname nor undname.exe is on PATH or in {searched}")
+    return nm, demangler
+
+
+def msvc_tools(args: argparse.Namespace) -> int:
+    root = args.vs_root or visual_studio_root()
+    nm, demangler = find_msvc_tools(args.platform, os.environ.get("PATH", ""), root)
+    # One name through the chosen demangler, so a tool that cannot run fails here.
+    probe = demangle(["?probe@@YAXXZ"], demangler)
+    if "probe" not in probe[0] or probe[0].startswith("?"):
+        raise InputError(f"{demangler} did not demangle a probe name: {probe[0]}")
+    lines = f"NM_TOOL={nm}\nCXXFILT_TOOL={demangler}\n"
+    print(lines, end="")
+    if args.env_file:
+        with args.env_file.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(lines)
+    return 0
 
 
 def symbol_floor(archive: pathlib.Path, nm: str, cxxfilt: str | None) -> str:
@@ -629,6 +722,12 @@ def main(argv: list[str] | None = None) -> int:
     rel.add_argument("--platform", choices=tuple(PLATFORMS), default=LEGACY_PLATFORM,
                      help="the platform the archive must be for (default: %(default)s)")
     rel.set_defaults(func=verify_release)
+
+    found = sub.add_parser("msvc-tools", help="find the COFF symbol tools before a Windows build")
+    found.add_argument("--platform", choices=tuple(p for p in PLATFORMS if p.startswith("windows-")), required=True)
+    found.add_argument("--vs-root", type=pathlib.Path, help="default: what vswhere reports")
+    found.add_argument("--env-file", type=pathlib.Path, help="append NM_TOOL and CXXFILT_TOOL to this file")
+    found.set_defaults(func=msvc_tools)
 
     plat = sub.add_parser("platforms", help="print the platforms this commit is published for")
     plat.add_argument("--source-sha", required=True)

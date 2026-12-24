@@ -204,6 +204,15 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      # Before the build, so a runner without a tool fails in seconds.
+      - name: Find the MSVC symbol tools
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 source/tools/scripts/view_audio_archive_manifest.py msvc-tools \
+            --platform "${PLATFORM}" --env-file "${GITHUB_ENV}"
+
       - name: Install Linux build packages
         if: runner.os == 'Linux'
         working-directory: source
@@ -309,16 +318,9 @@ jobs:
           if [[ "$PLATFORM" == windows-* ]]; then
             prefix=
             suffix=lib
-            # The runner's LLVM reads COFF archives and MSVC names.
-            # Without both, describe would fall back to tools that leave MSVC
-            # names mangled.
-            for tool in llvm-nm llvm-undname; do
-              if ! command -v "${tool}" >/dev/null; then
-                echo "::error::${tool} is not on this runner"
-                exit 1
-              fi
-            done
-            symbol_tools=(--nm llvm-nm --cxxfilt "$(command -v llvm-undname)")
+            # Found before the build. Without both, describe would fall back to
+            # tools that leave MSVC names mangled.
+            symbol_tools=(--nm "${NM_TOOL:?}" --cxxfilt "${CXXFILT_TOOL:?}")
           fi
           python3 source/tools/scripts/view_audio_archive_manifest.py describe \
             --platform "${PLATFORM}" \

@@ -452,6 +452,55 @@ class PlatformTests(ManifestFixture):
         with self.assertRaisesRegex(tool.InputError, "one-to-one"):
             tool.demangle(["?a@@YAXXZ", "?b@@YAXXZ"], str(dropping))
 
+    def fake_visual_studio(self, *tools):
+        root = self.root / "vs"
+        default = root / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
+        default.parent.mkdir(parents=True)
+        default.write_text("14.44.1\n", encoding="utf-8")
+        for relative in tools:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes(b"")
+        return root
+
+    def test_a_missing_msvc_symbol_tool_is_an_error(self):
+        empty = str(self.root / "empty")
+        with self.assertRaisesRegex(tool.InputError, "llvm-nm is not on PATH"):
+            tool.find_msvc_tools("windows-x64", empty, None)
+        root = self.fake_visual_studio("VC/Tools/Llvm/x64/bin/llvm-nm.exe")
+        with self.assertRaisesRegex(tool.InputError, "neither llvm-undname nor undname.exe"):
+            tool.find_msvc_tools("windows-x64", empty, root)
+
+    def test_msvc_symbol_tools_are_found_in_the_visual_studio_folder_alone(self):
+        for platform, folder, host in (("windows-x64", "x64", "Hostx64/x64"),
+                                       ("windows-arm64", "ARM64", "Hostarm64/arm64")):
+            with self.subTest(platform=platform):
+                nm = f"VC/Tools/Llvm/{folder}/bin/llvm-nm.exe"
+                llvm = f"VC/Tools/Llvm/{folder}/bin/llvm-undname.exe"
+                msvc = f"VC/Tools/MSVC/14.44.1/bin/{host}/undname.exe"
+                self.root = self.root / platform
+                root = self.fake_visual_studio(nm, llvm, msvc)
+                empty = str(self.root / "empty")
+                self.assertEqual(tool.find_msvc_tools(platform, empty, root),
+                                 (str(root / nm), str(root / llvm)))
+                (root / llvm).unlink()
+                self.assertEqual(tool.find_msvc_tools(platform, empty, root),
+                                 (str(root / nm), str(root / msvc)))
+                self.root = self.root.parent
+
+    def test_undname_exe_output_is_read_one_to_one(self):
+        fake = write_exe(self.root / "undname", (
+            "import sys\n"
+            "print('Microsoft (R) C++ Name Undecorator\\n')\n"
+            "for name in sys.argv[1:]:\n"
+            "    print('Undecoration of :- \"' + name + '\"\\nis :- \"dm:' + name + '\"\\n')\n"))
+        names = [f"?f{i}@@YAXXZ" for i in range(3000)]
+        self.assertEqual(tool.demangle([*names, "plain_c"], str(fake)),
+                         [*(f"dm:{name}" for name in names), "plain_c"])
+        (self.root / "drop").mkdir()
+        dropping = write_exe(self.root / "drop/undname", "print('nothing')\n")
+        with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+            tool.demangle(["?a@@YAXXZ"], str(dropping))
+
     def test_an_archive_without_objects_or_with_a_damaged_member_is_refused(self):
         whole = ar((b"a.o", ELF_ARM64))
         for data, message in ((ar((b"/", b"table")), "holds no object"),
@@ -812,8 +861,10 @@ class WorkflowContractTests(unittest.TestCase):
         # MSYS turns a "=/flag" argument into a Windows path.
         self.assertNotIn("=/", configure)
         describe = steps["Describe the archive"]["run"]
-        self.assertIn("for tool in llvm-nm llvm-undname; do", describe)
-        self.assertIn('echo "::error::${tool} is not on this runner"', describe)
+        self.assertIn('--nm "${NM_TOOL:?}" --cxxfilt "${CXXFILT_TOOL:?}"', describe)
+        names = list(steps)
+        self.assertLess(names.index("Find the MSVC symbol tools"), names.index("Build pulp-view-audio"))
+        self.assertIn("msvc-tools", steps["Find the MSVC symbol tools"]["run"])
 
     def test_a_failing_floor_gate_stops_before_publish(self):
         describe = self.steps(self.jobs()["build"])["Describe the archive"]["run"]
