@@ -70,6 +70,7 @@ void check_adapter(AudioComponent comp) {
     REQUIRE(contract_log().live == 1);
     contract_log().context->params().begin(pulp::test_fixtures::kContractGain);
     REQUIRE(ctx.store->open_gesture_count() == 1);
+    contract_config().write_on_close = pulp::test_fixtures::kContractGain;
 
     // Disposed while the view lives: the adapter closes the editor in order
     // (gestures released, detached) before its processor goes.
@@ -77,6 +78,9 @@ void check_adapter(AudioComponent comp) {
     REQUIRE(contract_log().saw("detach"));
     REQUIRE_FALSE(contract_log().saw("invalidate"));
     REQUIRE(contract_log().live == 0);
+    // The processor and its parameters were still there while it closed.
+    REQUIRE(contract_log().closed_after_owner == 0);
+    REQUIRE(contract_log().value_written_on_close == 0.0f);
     @autoreleasepool {
         [view release];
     }

@@ -90,12 +90,8 @@ class ViewEditorRoot final : public ::vellum::view::View {
     }
 
   private:
-    // A host cuts the editor's parameter port from the store before the
-    // processor goes away. Pulp's hosts use StateStoreParamPort; a host with
-    // another port gives no such signal and is trusted to close first.
     bool processor_reachable() const {
-        auto* port = dynamic_cast<const format::StateStoreParamPort*>(&env_.context.params());
-        return port == nullptr || port->connected();
+        return env_.owner_reachable();
     }
 
     void notify_resized() {

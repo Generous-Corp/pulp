@@ -48,6 +48,12 @@ scalars, vectors and events the processor publishes from `process()`:
 - When the owner goes away, the session cuts the port with the parameter port.
   Afterwards it reports no channels and reads nothing, even if the processor
   is destroyed on another thread straight after.
+- `pulp::vellum::Editor` also takes the views out of the window before it closes
+  one whose owner has gone, so the release or cancel the window then sends to a
+  held control does not run that view's callbacks. A view that uses the
+  processor directly can ask `EditorEnv::owner_reachable()` first. That covers
+  the close only: input or painting between the owner's destruction and the
+  close still runs view code.
 
 Declare channels before audio runs and keep the set for the processor's life;
 the port relies on it.

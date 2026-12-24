@@ -505,6 +505,7 @@ TEST_CASE("disposing the AU instance off the main thread cuts the store at once 
         REQUIRE(params.info(kGain) != nullptr);
         params.begin(kGain);
         REQUIRE(instance->store.open_gesture_count() == 0);
+        contract_config().write_on_close = kGain;
         // The editor itself is still open: it closes on the main thread.
         REQUIRE_FALSE(contract_log().saw("detach"));
         REQUIRE(contract_log().live == 1);
@@ -515,6 +516,10 @@ TEST_CASE("disposing the AU instance off the main thread cuts the store at once 
         REQUIRE(contract_log().saw("detach"));
         REQUIRE_FALSE(contract_log().saw("invalidate"));
         REQUIRE(contract_log().off_main_thread_calls == 0);
+        // Only here has the processor gone first, and the write it makes while
+        // closing is refused instead of reaching the destroyed store.
+        REQUIRE(contract_log().closed_after_owner == 1);
+        REQUIRE(contract_log().value_written_on_close == 0.0f);
         const auto calls = contract_log().calls.size();
         [view release];
         REQUIRE(contract_log().calls.size() == calls);

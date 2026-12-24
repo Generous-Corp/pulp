@@ -50,6 +50,12 @@ struct ContractEditorLog {
     /// Attach, detach, invalidate and destruction calls made off the main
     /// thread (always 0 where the main thread cannot be told apart).
     int off_main_thread_calls = 0;
+    /// Editors that detached or were invalidated after the processor that owns
+    /// their factory was destroyed.
+    int closed_after_owner = 0;
+    /// The parameter's value right after ContractEditorConfig::write_on_close
+    /// wrote it; unset until an editor closes with that set.
+    std::optional<float> value_written_on_close;
     /// The result of a request_resize() made from inside set_size() (see
     /// ContractEditorConfig::resize_inside_set_size); unset until one is made.
     std::optional<bool> nested_resize_result;
@@ -95,6 +101,9 @@ struct ContractEditorConfig {
     /// The size a new editor starts at (inside the 200x150 to 800x600 hints).
     format::EditorSize initial_size{400, 300, 1.0};
     std::optional<format::ViewSize> size_hints_override;
+    /// Write 0 to this parameter while closing, as a momentary button does when
+    /// the press it still holds is cancelled.
+    std::optional<state::ParamID> write_on_close;
 };
 
 inline ContractEditorLog& contract_log() {
@@ -187,8 +196,10 @@ class RecordingAutomationRequests final : public format::EditorAutomation,
 /// 200x150, forwards Space and consumes every other key.
 class RecordingContractEditor final : public format::Editor {
   public:
-    explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role)
-        : role_(role), context_(context) {
+    /// `owner` expires with the factory, a member of the processor.
+    explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role,
+                                     std::weak_ptr<const void> owner)
+        : role_(role), context_(context), owner_(std::move(owner)) {
         contract_log().context = &context;
         ++contract_log().live;
         contract_log().host_kinds.push_back(context.host_kind());
@@ -220,6 +231,7 @@ class RecordingContractEditor final : public format::Editor {
     void detach() override {
         note_editor_thread();
         contract_log().calls.push_back("detach");
+        note_close();
         contract_log().detached_roles.push_back(role_);
         if (contract_config().on_detach)
             contract_config().on_detach(role_);
@@ -227,6 +239,7 @@ class RecordingContractEditor final : public format::Editor {
     void invalidate() override {
         note_editor_thread();
         contract_log().calls.push_back("invalidate");
+        note_close();
     }
     format::EditorSize size() const override {
         return size_;
@@ -310,8 +323,18 @@ class RecordingContractEditor final : public format::Editor {
     }
 
   private:
+    void note_close() {
+        if (owner_.expired())
+            ++contract_log().closed_after_owner;
+        if (const auto id = contract_config().write_on_close) {
+            context_.params().set(*id, 0.0f);
+            contract_log().value_written_on_close = context_.params().get(*id);
+        }
+    }
+
     format::EditorRole role_;
     format::EditorContext& context_;
+    std::weak_ptr<const void> owner_;
     format::EditorSize size_{400, 300, 1.0};
     RecordingAutomation automation_;
     RecordingAutomationRequests automation_requests_;
@@ -332,8 +355,11 @@ class RecordingContractFactory final : public format::EditorFactory {
             ++contract_log().settings_created;
         if (contract_config().on_create)
             contract_config().on_create(role);
-        return std::make_unique<RecordingContractEditor>(context, role);
+        return std::make_unique<RecordingContractEditor>(context, role, alive_);
     }
+
+  private:
+    std::shared_ptr<const int> alive_ = std::make_shared<int>(0);
 };
 
 /// Unset an environment variable for a scope.
