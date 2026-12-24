@@ -7191,6 +7191,12 @@ directory (a demo, a `packages/pulp-web-player/**` change, a new `PulpWeb*.cmake
 module) is **not covered until you add its glob**. A web demo that silently stops
 being built is the failure mode.
 
+The filter lists `PulpWebUiVellum.cmake`, which builds the editor on a Vellum SDK
+(`-DPULP_WEB_UI_FROM_VELLUM=ON`), but the two `web-plugins` jobs still build the
+editor on Pulp's own views. A green run after a change to that file does not prove
+it. Its configure is covered by the `pulp-web-ui-vellum` ctest, and a full build
+needs a Vellum SDK with `web/view/` and Emscripten 7.0.0.
+
 
 ### Required checks read `MISSING`: the workflow never dispatched
 
