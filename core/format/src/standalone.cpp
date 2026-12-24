@@ -7,6 +7,7 @@
 #include <pulp/format/detail/standalone_contract_editor.hpp>
 #include <pulp/format/detail/standalone_updater.hpp>
 #include <pulp/format/detail/standalone_test_hooks.hpp>
+#include <pulp/format/detail/standalone_audio_midi_settings.hpp>
 #include <pulp/format/detail/standalone_settings_window.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
 #include <pulp/format/detail/standalone_key_sequence.hpp>
@@ -1057,7 +1058,16 @@ bool StandaloneApp::run_contract_editor(EditorFactory& factory) {
         test_input_host_.set_playing(playing);
         config_.transport_playing = playing;
     };
-    options.on_open_settings = [this] { return open_settings_window(); };
+    // The app's own settings UI, else the platform's window, else the form a UI
+    // package installed. With none of them the editor's window offers no
+    // settings.
+    detail::StandaloneAudioMidiSettings form_settings(*this);
+    if (settings_window_opener_ || detail::standalone_settings_window_supported()) {
+        options.on_open_settings = [this] { return open_settings_window(); };
+    } else {
+        options.settings_form = detail::audio_midi_settings_form();
+        options.settings_form_host = &form_settings;
+    }
     // In-app updates, as the view standalone installs them: Sparkle when the
     // app embeds it, or the development stub. Installed before the editor
     // opens, so an editor's update bridge reads a live service at once.

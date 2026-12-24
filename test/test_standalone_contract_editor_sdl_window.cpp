@@ -11,6 +11,7 @@
 #include "support/recording_contract_editor.hpp"
 
 #include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/format/audio_midi_settings.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/editor_drop_target.hpp>
 #include <pulp/state/store.hpp>
@@ -170,6 +171,88 @@ class DropFactory final : public format::EditorFactory {
 
   private:
     std::shared_ptr<const int> alive_ = std::make_shared<int>(0);
+};
+
+// Audio/MIDI settings that apply or not as told.
+class FakeAudioMidiSettings final : public format::AudioMidiSettings {
+  public:
+    std::vector<format::AudioMidiSettingRow> rows() const override {
+        return {{format::AudioMidiSetting::buffer_size, "Buffer Size", {"256", "512"}, selected}};
+    }
+    void select(format::AudioMidiSetting, int index) override {
+        selected = index;
+    }
+    std::string latency_text() const override {
+        return "Latency: ?";
+    }
+    void refresh() override {
+        ++refreshes;
+        selected = applied;
+    }
+    bool apply() override {
+        if (works)
+            applied = selected;
+        selected = applied;
+        return works;
+    }
+    bool audio_running() const override {
+        return true;
+    }
+    bool works = true;
+    int selected = -1, applied = 0, refreshes = 0;
+};
+
+// An Audio/MIDI settings form, and the factory a UI package installs for it.
+// What it does goes to the recording editor's log, as "form ...".
+class SettingsForm final : public format::EditorFactory {
+  public:
+    bool supports(format::EditorRole role) const override {
+        return role == format::EditorRole::editor;
+    }
+    std::unique_ptr<format::Editor> create(format::Processor&, format::EditorContext& given,
+                                           format::EditorRole) override {
+        ++created;
+        context = &given;
+        settings = format::audio_midi_settings_of(given);
+        return std::make_unique<View>(*this);
+    }
+    int created = 0;
+    int idles = 0;
+    format::EditorContext* context = nullptr;
+    format::AudioMidiSettings* settings = nullptr;
+
+  private:
+    class View final : public format::Editor {
+      public:
+        explicit View(SettingsForm& form) : form_(form) {}
+        bool supports_parent(format::NativeParentKind) const override {
+            return true;
+        }
+        bool attach(const format::NativeParent&) override {
+            return true;
+        }
+        void detach() override {
+            contract_log().calls.push_back("form detach");
+        }
+        void invalidate() override {}
+        format::EditorSize size() const override {
+            return {300, 200, 1.0};
+        }
+        bool set_size(const format::EditorSize&) override {
+            return true;
+        }
+        void idle() override {
+            ++form_.idles;
+        }
+        format::KeyDisposition offer_key(const format::EditorKeyEvent& event) override {
+            if (event.key == format::EditorKey::space && event.is_down)
+                contract_log().calls.push_back("form space");
+            return format::KeyDisposition::forward;
+        }
+
+      private:
+        SettingsForm& form_;
+    };
 };
 
 #if defined(__APPLE__)
@@ -591,6 +674,112 @@ TEST_CASE("the SDL standalone opens the plug-in's settings in a window of their 
     CHECK(contract_log().live == 0);
     CHECK(menu == std::vector<std::string>{"Audio/MIDI Settings\xE2\x80\xA6",
                                            "Plain Settings\xE2\x80\xA6", "Quit Plain"});
+}
+
+TEST_CASE("the SDL standalone opens an installed Audio/MIDI settings form",
+          "[standalone][standalone-sdl-window][settings-form]") {
+    Run run;
+    contract_config().factory_supports_settings = true;
+    FakeAudioMidiSettings settings;
+    SettingsForm form;
+    run.options.settings_form = &form;
+    run.options.settings_form_host = &settings;
+    int plays = 0;
+    run.options.on_transport_key = [&] { ++plays; };
+    std::vector<std::string> menu;
+    run.options.test_on_app_menu = [&](const auto& items) {
+        for (const auto& item : items)
+            menu.push_back(item.title);
+    };
+    // The plug-in's own editors get no access to the app's settings.
+    int given_away = 0;
+    contract_config().on_idle = [&](format::EditorRole, format::EditorContext& context) {
+        given_away += format::audio_midi_settings_of(context) != nullptr ? 1 : 0;
+    };
+    constexpr auto ctrl_alt = static_cast<SDL_Keymod>(SDL_KMOD_CTRL | SDL_KMOD_ALT);
+    SDL_WindowID form_id = 0, plugin_id = 0;
+    int idles = 0;
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            CHECK(form.created == 0);
+            run.key(SDL_SCANCODE_COMMA, SDL_KMOD_CTRL);
+        }
+        if (frame == 5) {
+            form_id = run.id;
+            REQUIRE(form_id != run.main_id);
+            CHECK(std::string(SDL_GetWindowTitle(run.window)) == "Audio/MIDI Settings");
+            CHECK(form.created == 1);
+            CHECK(form.idles > 0);
+            REQUIRE(form.settings == &settings);
+            CHECK(settings.refreshes == 1);
+            // Space is the form's, and the app's shortcuts work from it.
+            run.key(SDL_SCANCODE_SPACE);
+            run.key(SDL_SCANCODE_COMMA, ctrl_alt);
+        }
+        if (frame == 9) {
+            CHECK(count_calls("form space") == 1);
+            CHECK(plays == 0);
+            plugin_id = run.id;
+            REQUIRE(plugin_id != form_id);
+            CHECK(contract_log().settings_created == 1);
+            // With both windows open: one Apply that works and one that does not.
+            form.settings->select(format::AudioMidiSetting::buffer_size, 1);
+            CHECK(form.settings->apply());
+            settings.works = false;
+            form.settings->select(format::AudioMidiSetting::buffer_size, 0);
+            CHECK_FALSE(form.settings->apply());
+            CHECK(form.settings->rows()[0].selected == 1);
+            idles = form.idles;
+            // An editor's request reaches the open form, and opens no other.
+            CHECK(contract_log().context->host_action({format::HostAction::open_settings}));
+        }
+        if (frame == 13) {
+            CHECK(form.idles > idles);
+            CHECK(form.created == 1);
+            CHECK(form.context->host_action({format::HostAction::close_editor}));
+        }
+        if (frame == 16) {
+            CHECK(SDL_GetWindowFromID(form_id) == nullptr);
+            CHECK(SDL_GetWindowFromID(plugin_id) != nullptr);
+            run.id = plugin_id;
+            run.key(SDL_SCANCODE_COMMA, SDL_KMOD_CTRL); // from the other settings window
+        }
+        if (frame == 20) {
+            CHECK(form.created == 2);
+            CHECK(settings.refreshes == 2);
+            run.close_app(); // with both still open
+        }
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 20);
+    CHECK(given_away == 0);
+    CHECK(count_calls("form detach") == 2);
+    // The form went before the main editor did.
+    REQUIRE_FALSE(contract_log().calls.empty());
+    CHECK(contract_log().calls.back() == "destroyed");
+    CHECK(contract_log().detached_roles.back() == format::EditorRole::editor);
+    CHECK(contract_log().live == 0);
+    CHECK(menu == std::vector<std::string>{"Audio/MIDI Settings\xE2\x80\xA6",
+                                           "Plain Settings\xE2\x80\xA6", "Quit Plain"});
+}
+
+TEST_CASE("an SDL standalone without settings of any kind offers none",
+          "[standalone][standalone-sdl-window][settings-form]") {
+    Run run;
+    std::size_t items = 0;
+    run.options.test_on_app_menu = [&](const auto& menu) { items = menu.size(); };
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            run.key(SDL_SCANCODE_COMMA, SDL_KMOD_CTRL);
+            CHECK_FALSE(contract_log().context->host_action({format::HostAction::open_settings}));
+        }
+        if (frame == 4) {
+            CHECK(run.id == run.main_id);
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK(items == 1); // Quit
 }
 
 TEST_CASE("an SDL standalone keeps running when its settings editor cannot open",

@@ -214,10 +214,10 @@ SdlAppKeys::SdlAppKeys(std::vector<StandaloneContractMenuItem> items,
     }
 }
 
-bool SdlAppKeys::take(ContractEditorSession& session, const EditorKeyEvent& event, char32_t base,
+bool SdlAppKeys::take(ContractEditorSession* session, const EditorKeyEvent& event, char32_t base,
                       bool alt_graph) {
-    if (event.key == EditorKey::space && event.modifiers == 0) {
-        if (session.offer_key(event) == KeyDisposition::forward && event.is_down &&
+    if (session != nullptr && event.key == EditorKey::space && event.modifiers == 0) {
+        if (session->offer_key(event) == KeyDisposition::forward && event.is_down &&
             !event.is_repeat && on_transport_)
             on_transport_();
         return true;
@@ -247,11 +247,11 @@ void SdlAppKeys::run_pending(const bool& closed) {
             action();
 }
 
-void sdl_window_key(ContractEditorSession& session, SdlAppKeys& keys,
+void sdl_window_key(ContractEditorSession& session, bool main, SdlAppKeys& keys,
                     const SDL_KeyboardEvent& key) {
     const auto event = sdl_contract_key_event(key);
     const char32_t base = is_text(key.key) ? static_cast<char32_t>(key.key) : 0;
-    if (!keys.take(session, event, base, (key.mod & SDL_KMOD_MODE) != 0))
+    if (!keys.take(main ? &session : nullptr, event, base, (key.mod & SDL_KMOD_MODE) != 0))
         session.offer_key(event);
 }
 
@@ -263,11 +263,9 @@ struct SdlChildKeyHook::Message {
         if (!down && msg->message != WM_KEYUP && msg->message != WM_SYSKEYUP)
             return true;
         auto& hook = *static_cast<SdlChildKeyHook*>(self);
-        if (!IsChild(static_cast<HWND>(hook.window_), msg->hwnd))
-            return true;
         // An input method that is composing text owns the key.
-        auto* session = msg->wParam == VK_PROCESSKEY ? nullptr : hook.session_();
-        if (session == nullptr)
+        const auto target = msg->wParam == VK_PROCESSKEY ? Target{} : hook.find_(msg->hwnd);
+        if (target.session == nullptr)
             return true;
         const auto held = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
         EditorKeyEvent event;
@@ -290,13 +288,13 @@ struct SdlChildKeyHook::Message {
         event.character = base;
         // A Space is dropped even when the editor used it: it has had its one
         // look, and the child would offer it again.
-        return !hook.keys_.take(*session, event, base, held(VK_RMENU));
+        return !hook.keys_.take(target.main ? target.session : nullptr, event, base,
+                                held(VK_RMENU));
     }
 };
 
-SdlChildKeyHook::SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                                 SdlAppKeys& keys)
-    : window_(window), session_(std::move(session)), keys_(keys) {
+SdlChildKeyHook::SdlChildKeyHook(Find find, SdlAppKeys& keys)
+    : find_(std::move(find)), keys_(keys) {
     SDL_SetWindowsMessageHook(&Message::seen, this);
 }
 
