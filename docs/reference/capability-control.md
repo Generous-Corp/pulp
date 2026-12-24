@@ -602,7 +602,11 @@ Interpret common failures literally:
    from `pulp control instances --json`. On a clean SDK installation that
    command launches the broker-owned ordinary Standalone host when inventory is
    empty; author-specific hosts still launch only through their trusted Pulp
-   integration.
+   integration. Installing a source build puts an author-specific host in
+   `libexec/pulp/control-hosts` under the install prefix, including one given
+   with `cmake --install --prefix`. A project that uses an installed SDK
+   installs its host into that SDK, whatever its own prefix is, because a broker
+   launches only hosts under its own prefix.
 5. Start read-only with `inspect-readonly`. Request `develop` only for an
    intended mutation and review the broker's consent prompt.
 6. Revoke the returned grant with `pulp control revoke --grant ID`.
