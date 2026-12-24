@@ -100,6 +100,27 @@ foreach(_site IN LISTS _expected_sites)
     endif()
 endforeach()
 
+# Every macOS bundle is also checked for libraries it loads but does not carry.
+# The iOS extension is left out: its flat layout is not what the check reads.
+foreach(_site
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_VST3)"
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_CLAP)"
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_LV2 BINARY_ONLY)"
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_AAX)"
+        "PulpPluginFormats.cmake|pulp_validate_bundle_relocatable(\${target}_AU)"
+        "PulpAppTargets.cmake|_pulp_check_format_bundle(\${target}_Standalone)"
+        "PulpAuv3.cmake|_pulp_check_format_bundle(\${fw_target} BINARY_ONLY)"
+        "PulpAuv3.cmake|_pulp_check_format_bundle(\${host_target})")
+    string(REPLACE "|" ";" _parts "${_site}")
+    list(GET _parts 0 _file)
+    list(GET _parts 1 _needle)
+    file(READ "${PULP_SOURCE_DIR}/tools/cmake/${_file}" _content)
+    string(FIND "${_content}" "${_needle}" _found)
+    if(_found EQUAL -1)
+        list(APPEND _failures "${_file}: no ${_needle}")
+    endif()
+endforeach()
+
 # LV2 has an editorless branch in addition to its hosted path. Keep a focused
 # regression for that branch: the generic call-site check above catches a
 # removed staging call, while this assertion catches a change that would make

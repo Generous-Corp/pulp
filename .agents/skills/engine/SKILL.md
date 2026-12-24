@@ -567,8 +567,13 @@ falls back), links `v8::v8`, and then fills in the provider-identity compile
 defs from the resolved artifact: `PULP_V8_PROVIDER_KIND` (`v8builder`),
 `PULP_V8_PROVIDER_PATH` (`${V8_RUNTIME_LIBRARY}`), and
 `PULP_V8_EXPECTED_RUNTIME_VERSION` (parsed from the V8 dependency's pinned tag
-in `manifest.json`). The build-tree rpath for `@rpath/libv8.dylib` is handled
-by FindV8's imported target. This is the explicit V8 lane only — it does NOT
+in `manifest.json`). Executables that stay in the build tree find
+`@rpath/libv8.dylib` through CMake's build rpath. macOS plug-in and standalone
+bundles do not: `PulpViewJsEngines.cmake` registers `v8::v8` with
+`pulp_register_macho_linked_runtime_dependency_target()`, which copies the dylib
+beside each binary that loads it, and the bundle check fails the build when it is
+absent (`cmake-v8-bundle-runtime` covers both). Linux and Windows bundles do not
+get a copy. This is the explicit V8 lane only — it does NOT
 change the engine default (`auto` stays QuickJS; iOS is a configure-time
 `FATAL_ERROR` because Pulp has no accepted device/AUv3 V8 runtime or packaging
 contract for the simulator-only jitless provider).

@@ -409,6 +409,11 @@ retain those fields in the PR/landing evidence.
   capture crashes after a V8 bump, split the providers first (old V8 against new
   Skia/Dawn on the same host), then read V8's `src/api/api.cc` history for the
   API choc uses before suspecting Pulp.
+- macOS bundles get a copy of the V8 library (`V8_RUNTIME_LIBRARY`) through the
+  registration in `core/view/cmake/PulpViewJsEngines.cmake`. The test,
+  `cmake-v8-bundle-runtime`, uses a stub library, so after a V8 bump that changes
+  the library's name or its own dependencies, also build one AU and one Standalone
+  with `PULP_JS_ENGINE=v8`.
 - A V8 bump can change the provider's `consumer_defines` (the `manifest.json`
   list of macros the library was built with: embedder field counts, cppgc
   caging and pointer compression, target arch). `FindV8.cmake` applies that

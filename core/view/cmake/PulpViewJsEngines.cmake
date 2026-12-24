@@ -105,6 +105,13 @@ if(PULP_JS_ENGINE STREQUAL "v8")
             "the advanced V8_INCLUDE_DIR + V8_LIB_DIR overrides for a local build.")
     endif()
     target_link_libraries(pulp-view-script PRIVATE v8::v8)
+    # A macOS plug-in or app that links this engine loads @rpath/libv8.dylib, so
+    # the library has to travel inside the bundle. Registering it here, before
+    # any plug-in target exists, makes pulp_stage_runtime_dependencies() copy it
+    # beside every image that has a load command for it, and only those.
+    if(APPLE)
+        pulp_register_macho_linked_runtime_dependency_target(v8::v8)
+    endif()
     set(PULP_HAS_V8_ACTUAL ON)
 
     # Provider identity — the pinned provider IS the sealed v8-builder libv8
