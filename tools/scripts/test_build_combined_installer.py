@@ -295,7 +295,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
         result = subprocess.run(
             ["/bin/bash", "-c", driver, "driver",
              str(SCRIPT.parent / "lib" / "heartbeat_wait.sh")],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
             start_new_session=True, check=False,
             # An orphaned 30s sleep would keep the pipe open past this.
             timeout=15,
