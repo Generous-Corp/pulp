@@ -428,6 +428,13 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             host_->request_frame();
     }
 
+    // CLAP hides an editor with a call and leaves its view shown, so the host
+    // cannot see it. The next frame allocates again what it needs.
+    void visibility_changed(bool visible) override {
+        if (!visible && host_ != nullptr)
+            host_->release_gpu_caches();
+    }
+
     // Space reaches a focused text field instead of the host's transport;
     // every other key, and Space with nothing to take it, goes back to the
     // host. See editor_keys.hpp.
