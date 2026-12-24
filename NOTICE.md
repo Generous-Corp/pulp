@@ -2539,12 +2539,6 @@ but it **statically bundles** several third-party libraries whose
 attribution obligations survive that sealing. Those bundled
 dependencies are reproduced below.
 
-> Note: this attribution is derived from the V8 source tree's
-> `third_party` licenses for the pinned `built_revision`. Re-verify
-> against the v8-builder artifact's own third-party manifest whenever the
-> V8 pin in `tools/deps/manifest.json` is bumped — bundled components may
-> change between V8 revisions.
-
 ### Bundled: ICU (International Components for Unicode)
 
 Copyright © 1991-2024 Unicode, Inc. All rights reserved.
@@ -2563,12 +2557,75 @@ zlib License — a permissive license. This software is provided 'as-is',
 without any express or implied warranty. Full text:
 https://github.com/madler/zlib/blob/master/LICENSE
 
-### Bundled: Abseil
+### Bundled: every component
 
-Copyright 2017 The Abseil Authors.
+This list comes from the legal manifests published with the V8 release, for all
+its platforms. ICU and zlib above are listed again with their exact revisions.
+<!-- tools/deps/v8_notices.py --write writes the list; do not edit it by hand. -->
 
-Licensed under the Apache License, Version 2.0. Full text:
-https://www.apache.org/licenses/LICENSE-2.0
+<!-- v8-components v8-m161-16.1.169.2-5c08698e9a53 metadata=8d10846e0e661dd1668e85ee9f736f8a3bc4571ed4d8979167848789ada492da list=5fb6d129481f3c58e05fbf8206426f0be2123a83a181575ec034b1743985bbc4 -->
+- **abseil-cpp**: Apache-2.0. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/abseil-cpp/+/9f0c1996ba29bba89cb815a157e0a9165beb5065/LICENSE)
+- **boringssl**: Apache-2.0, BSD. Copyright (c) 2009 The Go Authors. All rights reserved. [LICENSE](https://boringssl.googlesource.com/boringssl/+/5ffa9e07eac0f3b9cd46f3fb629db7a803f5d553/LICENSE)
+- **boringssl/src/fiat**: Apache-2.0. Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file). [LICENSE](https://boringssl.googlesource.com/boringssl/+/5ffa9e07eac0f3b9cd46f3fb629db7a803f5d553/third_party/fiat/LICENSE)
+- **buildtools**: BSD. Copyright 2014 The Chromium Authors. [LICENSE](https://chromium.googlesource.com/chromium/src/buildtools/+/4713b9cdc3c300a3ce5aed3d490574901ea2fd7f/LICENSE) (android-arm64, win-arm64, win-x64 only)
+- **calendrical_calculations 0.2 (Rust)**: Apache-2.0. Copyright 2023 The Unicode Consortium. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/calendrical_calculations-v0_2/LICENSE)
+- **cfg-if 1.0.4 (in the Rust standard library)**: MIT OR Apache-2.0.
+- **core_maths 0.1 (Rust)**: MIT. Copyright (c) 2024 Robert Bastian. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/core_maths-v0_1/LICENSE)
+- **cpu_features**: Apache-2.0, BSD. Copyright (C) 2010 The Android Open Source Project. [LICENSE](https://chromium.googlesource.com/external/github.com/google/cpu_features/+/81d13c49649f0714dd41fb56bb246398b6584085/LICENSE) (android-arm64 only)
+- **diplomat-runtime 0.16 (Rust)**: Apache-2.0, MIT. Copyright 2022 The Diplomat Developers; Copyright (c) 2022 The Diplomat Developers. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/diplomat-runtime-v0_16/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/diplomat-runtime-v0_16/LICENSE-MIT)
+- **dragonbox**: Apache-2.0 WITH LLVM-exception, BSL-1.0. [LICENSE-Apache2-LLVM](https://chromium.googlesource.com/external/github.com/jk-jeon/dragonbox/+/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44/LICENSE-Apache2-LLVM) [LICENSE-Boost](https://chromium.googlesource.com/external/github.com/jk-jeon/dragonbox/+/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44/LICENSE-Boost)
+- **either 1 (Rust)**: Apache-2.0, MIT. Copyright (c) 2015. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/either-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/either-v1/LICENSE-MIT)
+- **fast_float**: Apache-2.0, BSL-1.0, MIT. Copyright 2021 The fast_float authors; Copyright (c) 2021 The fast_float authors. [LICENSE-APACHE](https://chromium.googlesource.com/external/github.com/fastfloat/fast_float/+/7b546290044a3ad1f44ca7a36f42356048cc4f57/LICENSE-APACHE) [LICENSE-BOOST](https://chromium.googlesource.com/external/github.com/fastfloat/fast_float/+/7b546290044a3ad1f44ca7a36f42356048cc4f57/LICENSE-BOOST) [LICENSE-MIT](https://chromium.googlesource.com/external/github.com/fastfloat/fast_float/+/7b546290044a3ad1f44ca7a36f42356048cc4f57/LICENSE-MIT)
+- **fdlibm**: SunPro. Copyright (C) 1993-2004 by Sun Microsystems, Inc. All rights reserved. [LICENSE.fdlibm](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/LICENSE.fdlibm)
+- **fp16**: MIT. Copyright (c) 2017 Facebook Inc.; Copyright (c) 2017 Georgia Institute of Technology; Copyright 2019 Google LLC. [LICENSE](https://chromium.googlesource.com/external/github.com/Maratyszcza/FP16/+/782eea126dc5c755827be751a099eb01826175cf/LICENSE)
+- **googletest**: BSD. Copyright 2008, Google Inc. [LICENSE](https://chromium.googlesource.com/external/github.com/google/googletest/+/fcf5529f043a9f445af921815a8013577a69ed75/LICENSE)
+- **hashbrown 0.17.1 (in the Rust standard library)**: MIT OR Apache-2.0.
+- **highway**: Apache-2.0, BSD, CC0-1.0. Copyright (c) The Highway Project Authors. All rights reserved. [LICENSE](https://chromium.googlesource.com/external/github.com/google/highway/+/2607d3b5b0113992fe84d3848859eae13b3b52c1/LICENSE)
+- **icu**: MIT, Unicode-3.0, BSD. Copyright © 2016-2025 Unicode, Inc.; Copyright (c) 1995-2016 International Business Machines Corporation and others; Copyright (C) 2006-2008, Google Inc; and others. [LICENSE](https://chromium.googlesource.com/chromium/deps/icu/+/d3c612f4414600bd06a68db89944df130b5bc248/LICENSE) [license.html](https://chromium.googlesource.com/chromium/deps/icu/+/d3c612f4414600bd06a68db89944df130b5bc248/license.html) (android-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64, win-arm64, win-x64 only)
+- **icu_calendar 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_calendar-v2/LICENSE)
+- **icu_locale_core 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_locale_core-v2/LICENSE)
+- **icu_locale_fallback 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_locale_fallback-v2/LICENSE)
+- **icu_provider 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_provider-v2/LICENSE)
+- **inspector_protocol**: BSD. Copyright 2016 The Chromium Authors. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/inspector_protocol/LICENSE)
+- **ixdtf 0.6 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/ixdtf-v0_6/LICENSE)
+- **libc 0.2.191 (in the Rust standard library)**: MIT OR Apache-2.0. (android-arm64, ios-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64 only)
+- **libc++**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT; Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx/+/9eef546d253af069690a233e59cb7951cbd1a181/LICENSE.TXT) (android-arm64, win-arm64, win-x64 only)
+- **libc++abi**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT; Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi/+/2c724179b05bf30cbde94b8220485d0b0912f977/LICENSE.TXT) (android-arm64 only)
+- **libm 0.2 (Rust)**: Apache-2.0, MIT. Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.; Copyright © 1993,2004 Sun Microsystems or; and others. [LICENSE.txt](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/libm-v0_2/LICENSE.txt)
+- **libunwind**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT; Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libunwind/+/9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0/LICENSE.TXT) (android-arm64 only)
+- **litemap 0.8 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/litemap-v0_8/LICENSE)
+- **LLVM compiler-rt**: Apache-2.0 WITH LLVM-exception.
+- **llvm-libc**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2007-2019 University of Illinois at Urbana-Champaign. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libc/+/a2c6266803b7208fa36f443bac0fd40279ea35c8/LICENSE.TXT)
+- **memchr 2.8.3 (in the Rust standard library)**: Unlicense OR MIT. (android-arm64, ios-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64 only)
+- **num-traits 0.2 (Rust)**: Apache-2.0, MIT. Copyright (c) 2014 The Rust Project Developers. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/num-traits-v0_2/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/num-traits-v0_2/LICENSE-MIT)
+- **object 0.39.1 (in the Rust standard library)**: MIT OR Apache-2.0. (android-arm64, ios-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64 only)
+- **potential_utf 0.1 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/potential_utf-v0_1/LICENSE)
+- **rapidhash-v8**: BSD. Copyright (C) 2024 Nicolas De Carli. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/rapidhash-v8/LICENSE)
+- **resb 0.1 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/resb-v0_1/LICENSE)
+- **Rust standard library**: MIT OR Apache-2.0.
+- **rust/icu4x_data**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/icu4x_data/LICENSE)
+- **rustc-demangle 0.1.28 (in the Rust standard library)**: MIT OR Apache-2.0.
+- **serde 1 (Rust)**: Apache-2.0, MIT. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde-v1/LICENSE-MIT)
+- **serde_core 1 (Rust)**: Apache-2.0, MIT. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde_core-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde_core-v1/LICENSE-MIT)
+- **simdutf**: MIT. Copyright 2021 The simdutf authors. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/simdutf/+/f7356eed293f8208c40b3c1b344a50bd70971983/LICENSE)
+- **siphash**: CC0-1.0. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/siphash/LICENSE)
+- **stable_deref_trait 1 (Rust)**: Apache-2.0, MIT. Copyright (c) 2017 Robert Grosse. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/stable_deref_trait-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/stable_deref_trait-v1/LICENSE-MIT)
+- **strongtalk**: BSD. Copyright (c) 1994-2006 Sun Microsystems Inc. [LICENSE.strongtalk](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/LICENSE.strongtalk)
+- **temporal_capi 0.2 (Rust)**: Apache-2.0, MIT. Copyright 2024 Boa; Copyright (c) 2024 Boa. [LICENSE-Apache](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_capi-v0_2/LICENSE-Apache) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_capi-v0_2/LICENSE-MIT)
+- **temporal_rs 0.2 (Rust)**: Apache-2.0, MIT. Copyright 2024 Boa; Copyright (c) 2024 Boa. [LICENSE-Apache](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_rs-v0_2/LICENSE-Apache) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_rs-v0_2/LICENSE-MIT)
+- **timezone_provider 0.2 (Rust)**: Apache-2.0, MIT. Copyright 2024 Boa; Copyright (c) 2024 Boa. [LICENSE-Apache](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/timezone_provider-v0_2/LICENSE-Apache) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/timezone_provider-v0_2/LICENSE-MIT)
+- **tinystr 0.8 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/tinystr-v0_8/LICENSE)
+- **utf8-decoder**: MIT. Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/utf8-decoder/LICENSE)
+- **v8/builtins**: PSF-2.0. Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/v8/builtins/LICENSE)
+- **valgrind**: BSD, Zlib. Copyright (C) 2000-2010 Julian Seward. All rights reserved. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/valgrind/LICENSE) (linux-x64, mac-x86_64 only)
+- **writeable 0.6 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/writeable-v0_6/LICENSE)
+- **yoke 0.8 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/yoke-v0_8/LICENSE)
+- **zerofrom 0.1 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zerofrom-v0_1/LICENSE)
+- **zerotrie 0.2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zerotrie-v0_2/LICENSE)
+- **zerovec 0.11 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zerovec-v0_11/LICENSE)
+- **zlib**: Zlib. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/zlib/+/bd830471b977da9da42215ca6b2ded1bf0a044a6/LICENSE)
+- **zoneinfo64 0.3 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zoneinfo64-v0_3/LICENSE)
+<!-- /v8-components -->
 
 ---
 

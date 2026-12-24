@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(ROOT / "tools" / "deps"))
 import audit  # noqa: E402
+import v8_notices  # noqa: E402
 
 
 class ParserEdgeTests(unittest.TestCase):
@@ -390,6 +391,100 @@ class RenderingAndMainTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("# Dependency Audit", stdout.getvalue())
         self.assertIn("abcdef123456", stdout.getvalue())
+
+
+class V8NoticeTests(unittest.TestCase):
+    MIT = ("Copyright (c) 2021 The Example Authors.\n\nPermission is hereby granted, free of charge, "
+           "to any person\nobtaining a copy of this software")
+
+    def setUp(self) -> None:
+        self.v8 = {"name": "V8", "version": "v8-one", "determinism": {
+            "release_metadata_url": "https://example.invalid/v8-one/metadata.json", "release_metadata_sha256": "a" * 64}}
+
+    def manifest(self, platform: str = "mac", **changes: object) -> dict:
+        remote = "https://example.invalid/"
+        return {
+            "archive": {"name": f"{platform}.zip"}, "exhaustive": True, "gaps": [],
+            "target": {"platform": platform, "arch": "arm64"},
+            "linked_objects": {
+                "a.o": ["source:LICENSE", "source:third_party/simdutf/LICENSE"],
+                "b.o": ["source:third_party/rust/chromium_crates_io/vendor/yoke-v0_8/LICENSE"],
+                "local_rustc_sysroot/lib/rustlib/std.rlib": ["source:LICENSE"]},
+            "licenses": {
+                "source:LICENSE": {"text": "V8"},
+                "source:third_party/simdutf/LICENSE": {"text": self.MIT},
+                "source:third_party/rust/chromium_crates_io/vendor/yoke-v0_8/LICENSE": {"text": "UNICODE LICENSE V3"}},
+            "repositories": {
+                ".": {"commit": "1", "remote": remote + "v8.git"},
+                "third_party/rust": {"commit": "2", "remote": remote + "rust"}},
+            "toolchain_inputs": ["lib/libclang_rt.osx.a", "/library/vendor/libc-0.2.191/src/lib.rs"],
+            **changes}
+
+    def notice(self, manifests: list[dict]) -> str:
+        return "before\n" + v8_notices.render(self.v8, v8_notices.components(manifests)) + "after\n"
+
+    def test_lists_every_linked_component_with_its_pinned_license(self) -> None:
+        self.assertEqual(v8_notices.components([self.manifest()]), [
+            "- **libc 0.2.191 (in the Rust standard library)**: MIT OR Apache-2.0.",
+            "- **LLVM compiler-rt**: Apache-2.0 WITH LLVM-exception.",
+            "- **Rust standard library**: MIT OR Apache-2.0.",
+            "- **simdutf**: MIT. Copyright (c) 2021 The Example Authors."
+            " [LICENSE](https://example.invalid/v8/+/1/third_party/simdutf/LICENSE)",
+            "- **yoke 0.8 (Rust)**: Unicode-3.0."
+            " [LICENSE](https://example.invalid/rust/+/2/chromium_crates_io/vendor/yoke-v0_8/LICENSE)"])
+
+    def test_names_the_platforms_of_a_component_not_linked_everywhere(self) -> None:
+        other = self.manifest("ios", linked_objects={"a.o": ["source:LICENSE"]}, toolchain_inputs=[])
+        self.assertTrue(all(line.endswith(" (mac-arm64 only)")
+                            for line in v8_notices.components([self.manifest(), other])))
+
+    def test_unknown_terms_stop_the_list(self) -> None:
+        manifest = self.manifest()
+        manifest["licenses"]["source:third_party/simdutf/LICENSE"]["text"] = "Ask first."
+        with self.assertRaisesRegex(ValueError, "simdutf: no known license terms"):
+            v8_notices.components([manifest])
+        with self.assertRaisesRegex(ValueError, "vendors newcrate"):
+            v8_notices.components([self.manifest(toolchain_inputs=["/library/vendor/newcrate-1.0.0/lib.rs"])])
+
+    def test_borrowed_v8_code_keeps_its_own_entry(self) -> None:
+        self.assertEqual(v8_notices.component("LICENSE.fdlibm"), "fdlibm")
+        for path in ("LICENSE", "LICENSE.v8", "src/compiler/phase.cc"):
+            self.assertIsNone(v8_notices.component(path))
+
+    def test_release_must_have_a_complete_manifest_for_every_archive(self) -> None:
+        name = "mac.zip.legal.sha256-" + "b" * 64 + ".json"
+        metadata = {"assets": {"mac.zip": {}}, "provenance": {"mac.zip": {"legal_manifest": name}}}
+        with mock.patch.object(v8_notices, "fetch", side_effect=[metadata, self.manifest()]) as fetch:
+            self.assertEqual(len(v8_notices.legal_manifests(self.v8)), 1)
+        self.assertEqual(fetch.call_args.args, ("https://example.invalid/v8-one/" + name, "b" * 64))
+        for changes in ({"gaps": ["x"]}, {"exhaustive": False}, {"archive": {"name": "ios.zip"}}):
+            with self.subTest(changes), self.assertRaisesRegex(ValueError, "not a complete manifest"), \
+                    mock.patch.object(v8_notices, "fetch", side_effect=[metadata, self.manifest(**changes)]):
+                v8_notices.legal_manifests(self.v8)
+        metadata["assets"]["ios.zip"] = {}
+        with self.assertRaisesRegex(ValueError, "every archive"), \
+                mock.patch.object(v8_notices, "fetch", side_effect=[metadata]):
+            v8_notices.legal_manifests(self.v8)
+
+    def test_download_must_match_its_digest(self) -> None:
+        with mock.patch.object(v8_notices.urllib.request, "urlopen", return_value=io.BytesIO(b"{}")), \
+                self.assertRaisesRegex(ValueError, "does not have SHA-256"):
+            v8_notices.fetch("https://example.invalid/x", "0" * 64)
+
+    def test_offline_check_finds_a_moved_pin_a_hand_edit_and_a_missing_list(self) -> None:
+        notice = self.notice([self.manifest()])
+        self.assertEqual(v8_notices.problems(self.v8, notice), [])
+        self.assertIn("edited by hand", v8_notices.problems(self.v8, notice.replace("- **simdutf**", "- **other**"))[0])
+        self.assertIn("exactly one", v8_notices.problems(self.v8, "no list")[0])
+        self.assertIn("exactly one", v8_notices.problems(self.v8, notice * 2)[0])
+        moved = {**self.v8, "version": "v8-two"}
+        self.assertIn("v8-two is pinned", v8_notices.problems(moved, notice)[0])
+        rebuilt = {**self.v8, "determinism": {**self.v8["determinism"], "release_metadata_sha256": "c" * 64}}
+        self.assertEqual(len(v8_notices.problems(rebuilt, notice)), 1)
+
+    def test_checked_in_list_is_for_the_pinned_v8(self) -> None:
+        v8 = next(dep for dep in audit.load_manifest() if dep["name"] == "V8")
+        self.assertEqual(v8_notices.problems(v8, (ROOT / "NOTICE.md").read_text(encoding="utf-8")), [])
 
 
 if __name__ == "__main__":

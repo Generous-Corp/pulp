@@ -67,6 +67,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cmake_commands
+import v8_notices
 from pulp_lock import load as load_pulp_lock, validate as validate_pulp_lock
 
 
@@ -3100,6 +3101,12 @@ def main() -> int:
             for problem in lock_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *lock_problems]
+        v8_problems = [problem for dep in manifest if dep["name"] == "V8"
+                       for problem in v8_notices.problems(dep, NOTICE_MD.read_text(encoding="utf-8"))]
+        if v8_problems:
+            print("\nV8 notice problems:")
+            for problem in v8_problems:
+                print(f"  - {problem}")
 
     if args.require_offline_trees and offline_unverified:
         print("\nOffline-fetch trees required but absent: " + ", ".join(offline_unverified))
@@ -3107,6 +3114,7 @@ def main() -> int:
     if args.strict and (
         missing_deps or missing_notice or missing_licensing or uncovered or stale_known
         or license_problems or truncated_notices or offline_problems or vellum_problems
+        or v8_problems
     ):
         return 1
     return 0
