@@ -244,9 +244,10 @@ SampleHeritageProfile performance_profile() {
                          std::move(bus));
 }
 
-// CPU time of the calling thread where the platform has it, so that time the
-// host gives to something else (a busy or virtual machine) is not counted as
-// the chain's cost. Wall time elsewhere, where the budget is not asserted.
+// CPU time of the calling thread where the platform has it, so that time given
+// to other threads and processes on the same system is not counted as the
+// chain's cost. Time a hypervisor takes from a virtual machine still counts.
+// Wall time elsewhere, where the budget is not asserted.
 double measurement_clock_seconds() {
 #if defined(__APPLE__) || defined(__linux__)
     timespec now{};
