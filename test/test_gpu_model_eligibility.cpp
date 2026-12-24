@@ -18,8 +18,8 @@ TEST_CASE("GPU model eligibility exposes accepted and unsupported states",
     CHECK(accepted.accepted());
     CHECK(gpu_model_eligibility_reason_name(accepted.reason) == "none");
 
-    const GpuModelEligibility unsupported{
-        false, GpuModelEligibilityReason::UnsupportedSampleRate, 0, true};
+    const GpuModelEligibility unsupported{false, GpuModelEligibilityReason::UnsupportedSampleRate,
+                                          0, true};
     CHECK_FALSE(unsupported.accepted());
     CHECK(gpu_model_eligibility_reason_name(unsupported.reason) == "sample_rate_unsupported");
 }

@@ -29,17 +29,25 @@ struct GpuModelEligibility {
     }
 };
 
-constexpr std::string_view gpu_model_eligibility_reason_name(
-    GpuModelEligibilityReason reason) noexcept {
+constexpr std::string_view
+gpu_model_eligibility_reason_name(GpuModelEligibilityReason reason) noexcept {
     switch (reason) {
-    case GpuModelEligibilityReason::None: return "none";
-    case GpuModelEligibilityReason::NoModel: return "no_model";
-    case GpuModelEligibilityReason::UnsupportedFamily: return "model_family_unsupported";
-    case GpuModelEligibilityReason::UnsupportedShape: return "model_shape_unsupported";
-    case GpuModelEligibilityReason::UnsupportedSampleRate: return "sample_rate_unsupported";
-    case GpuModelEligibilityReason::UnsupportedBlockSize: return "block_size_unsupported";
-    case GpuModelEligibilityReason::UnsupportedRouting: return "routing_unsupported";
-    case GpuModelEligibilityReason::BackendUnavailable: return "backend_unavailable";
+    case GpuModelEligibilityReason::None:
+        return "none";
+    case GpuModelEligibilityReason::NoModel:
+        return "no_model";
+    case GpuModelEligibilityReason::UnsupportedFamily:
+        return "model_family_unsupported";
+    case GpuModelEligibilityReason::UnsupportedShape:
+        return "model_shape_unsupported";
+    case GpuModelEligibilityReason::UnsupportedSampleRate:
+        return "sample_rate_unsupported";
+    case GpuModelEligibilityReason::UnsupportedBlockSize:
+        return "block_size_unsupported";
+    case GpuModelEligibilityReason::UnsupportedRouting:
+        return "routing_unsupported";
+    case GpuModelEligibilityReason::BackendUnavailable:
+        return "backend_unavailable";
     }
     return "unknown";
 }
