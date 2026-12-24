@@ -7,6 +7,7 @@ if(NOT DEFINED PULP_SOURCE_DIR OR NOT DEFINED PULP_BUILD_DIR)
 endif()
 set(_root "${PULP_BUILD_DIR}/control-host-install-prefix")
 file(REMOVE_RECURSE "${_root}")
+file(MAKE_DIRECTORY "${_root}/src")
 file(WRITE "${_root}/src/main.c" "int main(void) { return 0; }\n")
 file(WRITE "${_root}/src/CMakeLists.txt" [=[
 cmake_minimum_required(VERSION 3.24)
