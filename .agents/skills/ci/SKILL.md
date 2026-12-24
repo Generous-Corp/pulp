@@ -7337,6 +7337,14 @@ self-hosted runner: a warm build dir reproduces the stale-object false
 red/green the lane exists to rule out (row #8). The Shipyard host lane stays
 Debug until that lane is green on `main`; see `docs/guides/local-ci.md`.
 
+Three things differ from the gate there, and each has made the lane red:
+it runs on `macos-15`, whose SDK preprocesses headers to more lines (header
+line budgets are skipped below SDK 26); it must install the visual-analysis
+Python set itself; and it excludes the `gate-inventory` label, which only means
+something on the gate's Release configure. A test that stubs `governed-build.sh`
+must clear the job cap and lease variables, because the lane runs ctest under
+that wrapper.
+
 ### `shipyard pr` can leave YOUR build dir at Debug — and a later "successful" build can be stale
 
 The local validation backend builds Debug in the editing checkout. That is

@@ -7317,8 +7317,9 @@ violation between two TUs that compile different bodies for one header symbol
 is invisible at -O3 (each TU inlines its own copy) and red at -O0 (the linker
 keeps one body for both), and NDEBUG-gated assertions only fire unoptimised.
 `.github/workflows/debug-o0.yml` is that lane. It configures Debug with tests
-ON and examples/GPU OFF, runs the same CTest selection as the Shipyard macOS
-lane, and runs clean on a GitHub-hosted `macos-15` runner (row #8 keeps
+ON and examples/GPU OFF, runs the CTest selection of the Shipyard macOS lane
+minus the `gate-inventory` label (those tests compare against the gate's Release
+configure), and runs clean on a GitHub-hosted `macos-15` runner (row #8 keeps
 ODR-prone lanes out of warm self-hosted build directories).
 
 - Nightly on `main`. A scheduled failure opens, or comments on, one tracking
