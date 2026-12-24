@@ -3814,6 +3814,40 @@ TEST_CASE("Vellum editor automation reads one view's subtree and the tree's gene
     CHECK(generation() != first);
 }
 
+TEST_CASE("Vellum editor automation takes a press while another view animates",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    root.add_child(make_knob("gain", {100, 50, 80, 80}));
+    auto moving = std::make_unique<View>();
+    auto* bar = moving.get();
+    bar->set_bounds({0, 180, 10, 10});
+    root.add_child(std::move(moving));
+
+    const auto generation = [&] {
+        const auto result = observe_view_tree(root, "");
+        REQUIRE(result.status == AutomationStatus::ok);
+        return choc::json::parse(result.reply_json)["generation"].getWithDefault<std::int64_t>(-1);
+    };
+    // Every request is made against a tree older than the one it is applied to.
+    HeldPress held;
+    float frame = 0;
+    for (const char* request :
+         {"{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[140,90]}",
+          "{\"type\":\"pointer\",\"phase\":\"move\",\"at\":[140,40]}",
+          "{\"type\":\"pointer\",\"phase\":\"up\",\"at\":[140,40]}"}) {
+        const auto seen = generation();
+        bar->set_bounds({++frame, 180, 10, 10});
+        CHECK(generation() != seen);
+        INFO(request);
+        CHECK(pulp::vellum::detail::inject_view_input(root, request, held).status ==
+              AutomationStatus::ok);
+    }
+    CHECK_FALSE(held.target.has_value());
+}
+
 TEST_CASE("Vellum editor automation skips hidden and disabled controls",
           "[pulp-vellum][editor-automation]") {
     using namespace ::vellum::view;

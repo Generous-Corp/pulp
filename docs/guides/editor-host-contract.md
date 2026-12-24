@@ -109,7 +109,9 @@ editor cancels an open press, so a parameter gesture always ends.
 
 `generation` changes when a view is added, removed, moved or resized, so a host
 can tell that a tree it read earlier is out of date. A value, text or
-scroll change alone need not move it.
+scroll change alone need not move it, and an animation that moves a view changes
+it on every frame. It only says that something changed: no input is refused
+because of it. Input is judged by what the pointer reaches when it is applied.
 
 The synthetic pointer is mouse 0, so a
 person dragging at the same moment has that gesture ended. The tree is a
