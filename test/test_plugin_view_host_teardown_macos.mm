@@ -39,6 +39,7 @@ using namespace pulp::view;
 @protocol PulpTestFrameInput
 - (void)setCoalescePointerInput:(BOOL)enabled;
 - (void)flushCoalescedPointerInput;
+- (BOOL)coalescingPointerInput;
 @end
 
 namespace {
@@ -286,6 +287,72 @@ TEST_CASE("plug-in host: a view may close the editor from inside an event",
                 drain_main_queue();
                 CHECK(freed == nil);
             }
+}
+
+// The host itself delivers a drag held for the next frame, from its display
+// link. A drag that closes the editor frees the host inside that frame, and
+// the frame must then stop. The display link here is the host's own.
+TEST_CASE("plug-in host: a drag delivered by a frame may close the editor",
+          "[plugin-view-host][teardown][macos][lifetime][frame]") {
+    [NSApplication sharedApplication];
+    for (const bool use_gpu : {false, true})
+        DYNAMIC_SECTION((use_gpu ? "GPU host" : "CPU host")) {
+            __weak NSView* freed = nil;
+            ClosingView root;
+            root.from = CloseFrom::held_drag;
+            root.set_bounds({0, 0, 64, 40});
+            int idles = 0;
+            NSWindow* window = nil;
+            @autoreleasepool {
+                window = hidden_window();
+                auto host = make_host(root, use_gpu);
+                REQUIRE(host);
+                host->set_idle_callback([&idles] { ++idles; });
+                host->attach_to_parent((__bridge void*)window.contentView);
+                NSView* view = (__bridge NSView*)host->native_handle();
+                freed = view;
+                // Frames keep coming to a host with an idle callback, so one
+                // idle call proves that this process has a display link.
+                for (int i = 0; i < 100 && idles == 0; ++i)
+                    drain_main_queue();
+                if (idles == 0) {
+                    host.reset();
+                    [window close];
+                    SKIP("no display link in this process");
+                }
+                REQUIRE([(id<PulpTestFrameInput>)view coalescingPointerInput]);
+                const auto mouse = [&](NSEventType type) {
+                    return [NSEvent mouseEventWithType:type
+                                              location:NSMakePoint(30, 20)
+                                         modifierFlags:0
+                                             timestamp:NSProcessInfo.processInfo.systemUptime
+                                          windowNumber:window.windowNumber
+                                               context:nil
+                                           eventNumber:0
+                                            clickCount:1
+                                              pressure:1.0];
+                };
+                int idles_at_close = -1;
+                root.close = [&] {
+                    host.reset();
+                    idles_at_close = idles;
+                };
+                [view mouseDown:mouse(NSEventTypeLeftMouseDown)];
+                [view mouseDragged:mouse(NSEventTypeLeftMouseDragged)];
+                // The motion is held: only a frame may deliver it.
+                REQUIRE(root.closed == 0);
+                view = nil;
+                for (int i = 0; i < 100 && root.closed == 0; ++i)
+                    drain_main_queue();
+                REQUIRE(root.closed == 1);
+                // The frame that closed the editor did not go on to its idle work.
+                drain_main_queue();
+                CHECK(idles == idles_at_close);
+                [window close];
+            }
+            drain_main_queue();
+            CHECK(freed == nil);
+        }
 }
 
 #ifdef PULP_HAS_SKIA
