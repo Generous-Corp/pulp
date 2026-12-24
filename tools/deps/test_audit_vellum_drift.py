@@ -1358,6 +1358,7 @@ class NetworkTlsFailureTests(unittest.TestCase):
                 mock.patch.object(audit.urllib.request, "urlopen", side_effect=self.tls_error()), \
                 mock.patch.object(sys, "argv", ["audit.py", "--strict"]), \
                 mock.patch.object(audit, "fetch_scan_files", lambda _root: []), \
+                mock.patch.object(audit, "split_known_unlisted", lambda _u: ([], [], [])), \
                 contextlib.redirect_stdout(out):
             rc = audit.main()
         text = out.getvalue()
@@ -1534,6 +1535,7 @@ class PinnedFetchTests(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["audit.py", "--strict"]), \
                 mock.patch.object(audit, "gpu_runtime_pin_agreement", lambda *_a, **_k: []), \
                 mock.patch.object(audit, "fetch_scan_files", lambda _root: []), \
+                mock.patch.object(audit, "split_known_unlisted", lambda _u: ([], [], [])), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(audit.main(), 1)
         text = out.getvalue()
