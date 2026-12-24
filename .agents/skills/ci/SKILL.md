@@ -10279,7 +10279,9 @@ What it does:
 
 - Triggers on a nightly `schedule:` cron (`13 9 * * *`, off-peak UTC)
   plus `workflow_dispatch:` for manual runs.
-- Runs on GitHub-hosted `macos-15` — **deliberately not** the
+- Runs on GitHub-hosted `macos-26`, whose AppleClang matches the
+  generation the header-weight line budgets are measured on (`macos-15`
+  preprocesses the same headers to about 18% more lines) — **deliberately not** the
   self-hosted M1 runners: a nightly must not compete with PR CI for the
   M1's 2 runners, and overnight latency is irrelevant for a sweep.
 - Configures the **full tree** (`examples ON`, tests ON — no
@@ -10288,7 +10290,7 @@ What it does:
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
 - **The run is gated on the BUILD step only.** ctest still runs but is
-  *informational*: the nightly runs on GitHub-hosted `macos-15`, which
+  *informational*: the nightly runs on GitHub-hosted `macos-26`, which
   lacks the M1's GPU, installed fonts, and registered AU components, so
   ~15 golden / GPU / `auval` / platform-harness tests fail there though
   they pass on the M1 in PR CI. Gating on ctest would make the nightly
