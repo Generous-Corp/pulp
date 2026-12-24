@@ -789,6 +789,43 @@ TEST_CASE("progress transitions reject stale regressing and retargeted updates",
     CHECK_FALSE(valid_control_progress_transition(first, retargeted));
 }
 
+// The validators accept any single JSON value, so the encoder must too: a peer
+// can send a bare number, and re-encoding what was decoded must not throw.
+TEST_CASE("control codec round-trips scalar JSON payload fields",
+          "[inspect][control-protocol]") {
+    const ControlProgressEnvelope progress{.request_id = "request-1",
+                                           .receipt_id = "receipt-1",
+                                           .sequence = 1,
+                                           .current = 5,
+                                           .total = 10,
+                                           .detail_json = "555"};
+    CHECK(round_trip(progress) == progress);
+
+    const ControlReceiptEnvelope receipt{.request_id = "request-1",
+                                         .receipt_id = "receipt-1",
+                                         .operation_id = "dev.pulp.state/write@1",
+                                         .operation_version = 1,
+                                         .state = ControlReceiptState::Admitted,
+                                         .retry = ControlRetryClassification::Never,
+                                         .detail_json = "true"};
+    CHECK(round_trip(receipt) == receipt);
+
+    const ControlManagementEnvelope management{
+        .request_id = "management-1", .command = "instances", .params_json = "7"};
+    CHECK(round_trip(management).params_json == "7");
+
+    const ControlManagementResult result{.request_id = "management-1",
+                                         .status_id = "ok",
+                                         .data_json = "null",
+                                         .explanation = "done"};
+    CHECK(round_trip(result).data_json == "null");
+
+    auto request = request_fixture();
+    request.params_json = "3";
+    request.request_hash = control_request_hash(request).value();
+    CHECK(round_trip(request).params_json == "3");
+}
+
 TEST_CASE("progress codec strictly rejects invalid shape and bounds",
           "[inspect][control-protocol][progress]") {
     const ControlProgressEnvelope valid{

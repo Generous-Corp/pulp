@@ -330,7 +330,7 @@ std::string encode_control_envelope(const ControlEnvelope& envelope) {
                                   choc::value::createInt64(message.operation_version));
                 if (valid)
                     payload.addMember("params",
-                                      canonical_value(choc::json::parse(message.params_json)));
+                                      canonical_value(choc::json::parseValue(message.params_json)));
                 payload.addMember("registration_id",
                                   choc::value::createString(message.registration_id));
                 payload.addMember("request_hash", choc::value::createString(message.request_hash));
@@ -353,7 +353,7 @@ std::string encode_control_envelope(const ControlEnvelope& envelope) {
                                                  static_cast<std::int64_t>(message.current)));
                 if (valid)
                     payload.addMember("detail",
-                                      canonical_value(choc::json::parse(message.detail_json)));
+                                      canonical_value(choc::json::parseValue(message.detail_json)));
                 payload.addMember("receipt_id", choc::value::createString(message.receipt_id));
                 payload.addMember("request_id", choc::value::createString(message.request_id));
                 payload.addMember("sequence", choc::value::createInt64(
@@ -377,7 +377,7 @@ std::string encode_control_envelope(const ControlEnvelope& envelope) {
                 payload.addMember("artifacts", artifacts);
                 if (valid)
                     payload.addMember("detail",
-                                      canonical_value(choc::json::parse(message.detail_json)));
+                                      canonical_value(choc::json::parseValue(message.detail_json)));
                 payload.addMember("explanation", choc::value::createString(message.explanation));
                 payload.addMember("operation_id", choc::value::createString(message.operation_id));
                 payload.addMember("operation_version",
@@ -417,14 +417,14 @@ std::string encode_control_envelope(const ControlEnvelope& envelope) {
                     return;
                 payload.addMember("command", choc::value::createString(message.command));
                 payload.addMember("params",
-                                  canonical_value(choc::json::parse(message.params_json)));
+                                  canonical_value(choc::json::parseValue(message.params_json)));
                 payload.addMember("request_id", choc::value::createString(message.request_id));
             } else if constexpr (std::is_same_v<T, ControlManagementResult>) {
                 valid = valid_management_result(message);
                 kind = "management-result";
                 if (!valid)
                     return;
-                payload.addMember("data", canonical_value(choc::json::parse(message.data_json)));
+                payload.addMember("data", canonical_value(choc::json::parseValue(message.data_json)));
                 payload.addMember("explanation", choc::value::createString(message.explanation));
                 payload.addMember("request_id", choc::value::createString(message.request_id));
                 payload.addMember("status_id", choc::value::createString(message.status_id));
