@@ -3419,6 +3419,13 @@ at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
   undefined. The copied-RTTI half reads Itanium names and weak `W`/`V`
   letters, so on COFF it flags nothing.
 
+- **The Windows symbol tools are looked up before the build.** `windows-2022`
+  has no `llvm-undname` on `PATH`. `view_audio_archive_manifest.py msvc-tools`
+  takes `llvm-nm` and `llvm-undname` from `PATH` or Visual Studio's LLVM
+  folder, and demangles with the default MSVC toolset's `undname.exe` when
+  there is no `llvm-undname`. It installs nothing. `undname.exe` takes names as
+  arguments and prints a different format from `llvm-undname`, so the two have
+  separate parsers, and a symbol floor's text depends on which one ran.
 - **One release per platform, listed in `PLATFORMS`.** The table in
   `view_audio_archive_manifest.py` holds the tag prefix, archive name and
   runner, and the build and publish matrices come from it; a new platform is a
@@ -3445,6 +3452,12 @@ at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
   `setup.sh` and build in a job whose actions can write the default branch's
   cache scope. A contract test fails on any `actions/cache`, `setup-*` action
   or cache input in that job.
+- **The Windows rebuild reuses the build path.** MSVC writes each object's
+  absolute `.obj` path into its `.debug$S` section, so two build directories
+  never give the same `.lib`, on x64 or ARM64. The first build moves aside, the
+  second runs at the same path, and `describe` records `same-path-rebuild` from
+  the moved directory's own `CMakeCache.txt`. `verify` accepts that kind for
+  Windows platforms only. The build path is therefore part of the recipe.
 - **`ZERO_AR_DATE=1` is load-bearing.** Apple `ar`/`ranlib` stamp member and
   symbol-table times. The workflow's `rebuild` field records a second clean
   configure and build of the same checkout into a separate build directory on
