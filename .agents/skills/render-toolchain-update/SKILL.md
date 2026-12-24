@@ -138,6 +138,8 @@ pins. Use nested `skia` and `v8` entries with the same `version`,
 `determinism` and `release_assets` fields as the active entries. Record the
 actual attested Skia tag, builder runs, archive SHA-256 values and bundles.
 Keep the built source commits separate from Chromium's DEPS commits.
+When a rebuild replaces an attested release, update the record with the active
+entry so both name the release that is pinned.
 
 Run the strict audit and its self-tests against the current Vellum lock.
 Promotion requires a matching Vellum release and Pulp's combined
