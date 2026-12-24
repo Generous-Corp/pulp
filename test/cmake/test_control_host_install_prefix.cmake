@@ -21,7 +21,7 @@ _pulp_install_control_host(Probe probe-host)
 ]=])
 
 function(_run)
-    execute_process(COMMAND ${ARGN}
+    execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${_root}"
         RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
     if(NOT _result EQUAL 0)
         message(FATAL_ERROR "failed: ${ARGN}\n${_output}")
@@ -48,6 +48,8 @@ _build(source)
 _run("${CMAKE_COMMAND}" --install "${_root}/source" --config Release
     --prefix "${_root}/chosen")
 _expect_host("${_root}/chosen" TRUE)
+_run("${CMAKE_COMMAND}" --install "${_root}/source" --config Release --prefix relative)
+_expect_host("${_root}/relative" TRUE)
 _expect_host("${_root}/source-configured" FALSE)
 _run("${CMAKE_COMMAND}" --install "${_root}/source" --config Release)
 _expect_host("${_root}/source-configured" TRUE)
