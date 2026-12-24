@@ -41,6 +41,7 @@
    "tools/ci/source_selftests.py",
    "tools/ci/spawn_none_build_path_reviews.json",
    "tools/cli",
+   "tools/cli/CMakeLists.txt",
    "tools/cmake/PulpTestData.cmake",
    "tools/import-design/browser_capture/runtime_manifest.txt",
    "tools/motion/visual/requirements.lock",
