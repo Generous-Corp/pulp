@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -621,9 +623,11 @@ def _zip(files: dict) -> bytes:
 
 
 class SkipIfUnchangedTests(unittest.TestCase):
-    """The nightly run stops early only when the last GREEN run saw this head."""
+    """The nightly run stops early only when a GREEN run checked this Pulp
+    commit against this Vellum head."""
 
     def setUp(self):
+        self.recorded_pulp = "pulp1"
         self.calls = []
         self.saved = vsc._api
         vsc._api = self.fake
@@ -634,27 +638,34 @@ class SkipIfUnchangedTests(unittest.TestCase):
     def fake(self, path, token, raw=False):
         self.calls.append(path)
         if path.startswith("repos/Generous-Corp/pulp/actions/workflows/"):
+            # GitHub filters by head commit; the lane must ask for its own.
+            self.assertIn("status=success", path)
+            self.assertIn("head_sha=pulp1", path)
             return {"workflow_runs": [{"id": 77}]}
         if path == "repos/Generous-Corp/pulp/actions/runs/77/artifacts":
             return {"artifacts": [{"id": 5, "name": vsc.RECEIPT_ARTIFACT, "expired": False}]}
         if path == "repos/Generous-Corp/pulp/actions/artifacts/5/zip":
-            return _zip({"receipt.json": '{"vellum_head_sha": "%s"}' % self.recorded})
+            receipt = {"vellum_head_sha": self.recorded}
+            if self.recorded_pulp is not None:
+                receipt["pulp_sha"] = self.recorded_pulp
+            return _zip({"receipt.json": json.dumps(receipt)})
         if path.startswith(f"repos/{vsc.VELLUM_REPO}/actions/workflows/{vsc.GPU_WORKFLOW_ID}/runs?"):
             return {"workflow_runs": [_run(1)]}
         if path == f"repos/{vsc.VELLUM_REPO}/actions/runs/1/artifacts":
             return {"artifacts": [{"id": 9, "name": vsc.EVIDENCE_ARTIFACT, "expired": False}]}
         raise vsc.ResolveError(f"unexpected {path}")
 
-    def _resolve(self):
+    def _resolve(self, pulp_sha="pulp1", previous_receipt=None):
         import argparse
         out = tempfile.mkdtemp()
         outputs = Path(out) / "outputs"
-        args = argparse.Namespace(out_dir=out, run_id=None, previous_receipt=None,
+        args = argparse.Namespace(out_dir=out, run_id=None, previous_receipt=previous_receipt,
                                   skip_if_unchanged="Generous-Corp/pulp:vellum-sdk-consumer.yml",
                                   github_output=str(outputs))
         import os
-        os.environ["GH_TOKEN"] = "t"
-        rc = vsc.resolve(args)
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_SHA": pulp_sha}):
+            rc = vsc.resolve(args)
         return rc, outputs.read_text(encoding="utf-8") if outputs.exists() else ""
 
     def test_same_head_reports_unchanged_without_downloading(self):
@@ -672,9 +683,32 @@ class SkipIfUnchangedTests(unittest.TestCase):
         self.assertNotIn("unchanged=true", outputs)
         self.assertTrue(any("runs/1/artifacts" in c for c in self.calls))
 
-    def test_previous_head_reads_the_green_runs_receipt(self):
-        self.recorded = "abc"
-        self.assertEqual(vsc.previous_head("Generous-Corp/pulp", "vellum-sdk-consumer.yml", "t"), "abc")
+    def _assert_runs_in_full(self, **kwargs):
+        rc, outputs = self._resolve(**kwargs)
+        self.assertEqual(rc, vsc.INCONCLUSIVE)  # the fake serves no Vellum archive
+        self.assertNotIn("unchanged=true", outputs)
+        self.assertTrue(any(c.endswith("artifacts/9/zip") for c in self.calls))
+
+    def test_a_pull_requests_receipt_does_not_cover_main(self):
+        # Same Vellum head, but the receipt names the pull request's merge commit.
+        self.recorded, self.recorded_pulp = "sha1", "merge-commit"
+        self._assert_runs_in_full()
+
+    def test_a_receipt_without_a_pulp_commit_covers_nothing(self):
+        self.recorded, self.recorded_pulp = "sha1", None
+        self._assert_runs_in_full()
+
+    def test_an_unknown_pulp_commit_runs_in_full(self):
+        self.recorded = "sha1"
+        self._assert_runs_in_full(pulp_sha="")
+
+    def test_previous_receipt_needs_both_commits(self):
+        self.recorded = "unused"
+        path = Path(tempfile.mkdtemp()) / "receipt.json"
+        path.write_text(json.dumps({"vellum_head_sha": "sha1", "pulp_sha": "pulp1"}), encoding="utf-8")
+        self.assertIn("unchanged=true", self._resolve(previous_receipt=str(path))[1])
+        path.write_text(json.dumps({"vellum_head_sha": "sha1", "pulp_sha": "pulp0"}), encoding="utf-8")
+        self._assert_runs_in_full(previous_receipt=str(path))
 
 
 class RedirectTests(unittest.TestCase):
@@ -956,6 +990,44 @@ class LabelledTargetTests(unittest.TestCase):
         for needed in ("labelled-targets", "--prepare", "--verify", "--no-tests=error"):
             self.assertIn(needed, text)
         self.assertNotIn("--target pulp-test-pulp-vellum ", text)
+
+
+class InstalledInTreeJobTests(unittest.TestCase):
+    """The Vellum-mode installed SDK job: what triggers it, and what it asks for by name."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def setUp(self):
+        self.text = (self.ROOT / ".github/workflows/vellum-sdk-consumer.yml").read_text(encoding="utf-8")
+        self.job = self.text[self.text.index("\n  installed-in-tree:\n"):]
+
+    def test_every_consumer_script_the_job_runs_triggers_it(self):
+        import fnmatch
+        paths = re.findall(r"^      - '([^']+)'$", self.text, re.MULTILINE)
+        self.assertIn("core/editor_bridge/**", paths)
+        self.assertIn("pulp.lock", paths)  # pins the gpu-runtime source the job builds
+        scripts = set()
+        for cmake in sorted((self.ROOT / "test/cmake").glob("*_tests.cmake")):
+            body = cmake.read_text(encoding="utf-8")
+            for match in re.finditer(r"add_test\(NAME cmake-[\w-]*sdk-consumer\b.*?-P\s+\S*/(test_\w+\.cmake)", body, re.DOTALL):
+                scripts.add(match.group(1))
+        self.assertGreater(len(scripts), 10)
+        self.assertIn("test_native_sdk_consumer.cmake", scripts)
+        missed = [s for s in sorted(scripts)
+                  if not any(fnmatch.fnmatchcase(f"test/cmake/{s}", p) for p in paths)]
+        self.assertEqual(missed, [])
+
+    def test_the_consumer_registry_names_its_mode(self):
+        # The driver refuses a registry in the mode; the option's default may change.
+        configure = self.job[self.job.index("-B build-consumer-registry"):]
+        configure = configure[:configure.index("cmake -DPULP_SOURCE_DIR")]
+        self.assertIn("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF", configure)
+
+    def test_uploaded_logs_hold_the_failure(self):
+        # CMake reports a FATAL_ERROR on stderr.
+        for log in ("vellum-mode-installed-sdk.log", "vellum-mode-consumers.log"):
+            line = next(l for l in self.job.splitlines() if "| tee " in l and log in l)
+            self.assertIn("2>&1 | tee ", line)
 
 
 if __name__ == "__main__":
