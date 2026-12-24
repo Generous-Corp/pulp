@@ -573,7 +573,7 @@ bundles do not: `PulpViewJsEngines.cmake` registers `v8::v8` with
 `pulp_register_macho_linked_runtime_dependency_target()`, which copies the dylib
 beside each binary that loads it, and the bundle check fails the build when it is
 absent (`cmake-v8-bundle-runtime` covers both). Linux and Windows bundles do not
-get a copy. This is the explicit V8 lane only — it does NOT
+get a copy. This is the explicit V8 lane only. It does NOT
 change the engine default (`auto` stays QuickJS; iOS is a configure-time
 `FATAL_ERROR` because Pulp has no accepted device/AUv3 V8 runtime or packaging
 contract for the simulator-only jitless provider).
