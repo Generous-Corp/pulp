@@ -26,12 +26,14 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pulp::format::au {
 void set_contract_resize_follows_container_for_testing(std::optional<bool> follows);
@@ -1026,6 +1028,78 @@ TEST_CASE("an AU v2 contract editor's resize request checks the host's container
         [view removeFromSuperview];
         [view release];
         [shifting release];
+    }
+    [window close];
+    [window release];
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+}
+
+TEST_CASE("an AU v2 contract editor takes one resize from a host, whichever view the host resizes",
+          "[auv2][editor-host][au-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    NSWindow* window = make_window();
+    // `act` resizes something; the editor must hear one size, once.
+    const auto one_resize = [](const char* size, const std::function<void()>& act) {
+        contract_log().calls.clear();
+        act();
+        std::vector<std::string> sizes;
+        for (const auto& call : contract_log().calls)
+            if (call.starts_with("set_size:"))
+                sizes.push_back(call);
+        CHECK(sizes == std::vector<std::string>{std::string("set_size:") + size});
+    };
+    for (const bool container_follows : {false, true}) {
+        INFO("the host's container follows the view: " << container_follows);
+        ScopedFollowContainer follow(container_follows);
+        @autoreleasepool {
+            Class container_class =
+                container_follows ? [PulpTestFollowingContainer class] : [NSView class];
+            NSView* container = [[container_class alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            [window.contentView addSubview:container];
+            NSView* view = [open_view(au) retain];
+            REQUIRE(view != nil);
+            REQUIRE(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+            [container addSubview:view];
+
+            // The host resizes only the container, as Logic can.
+            one_resize("500x380", [&] { [container setFrameSize:NSMakeSize(500, 380)]; });
+            CHECK(NSEqualRects(view.frame, NSMakeRect(0, 0, 500, 380)));
+
+            // The host resizes the view itself, by either setter.
+            const auto container_size = [&](CGFloat w, CGFloat h) {
+                return container_follows ? NSMakeSize(w, h) : NSMakeSize(500, 380);
+            };
+            one_resize("520x400", [&] { [view setFrameSize:NSMakeSize(520, 400)]; });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 400)));
+            CHECK(NSEqualSizes(container.frame.size, container_size(520, 400)));
+            one_resize("540x420", [&] { [view setFrame:NSMakeRect(0, 0, 540, 420)]; });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(540, 420)));
+            CHECK(NSEqualSizes(container.frame.size, container_size(540, 420)));
+
+            // The editor asks for a size of its own.
+            one_resize("450x350",
+                       [&] { CHECK(contract_log().context->request_resize({450, 350, 1.0})); });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(450, 350)));
+            CHECK(NSEqualSizes(container.frame.size, container_size(450, 350)));
+
+            // The view still follows its container after all of that.
+            const NSSize before = container.frame.size;
+            one_resize("490x370", [&] {
+                [container setFrameSize:NSMakeSize(before.width + 40, before.height + 20)];
+            });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(490, 370)));
+
+            [view removeFromSuperview];
+            [view release];
+            [container removeFromSuperview];
+            [container release];
+        }
+        reset_contract_recording();
     }
     [window close];
     [window release];
