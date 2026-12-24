@@ -4714,6 +4714,13 @@ or its own message), and the fix is to add it to `PULP_PR_FAST_NEEDS_BUILD`.
   Re-running a contract-lane run does not help either, because a re-run
   replays the original event.
 
+### What the hosted Linux job needs for X11 editors
+
+The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
+virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
+`libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
+on. To run that suite on an Ubuntu machine, install the same packages.
+
 ### The full-lane dispatch tests the merge ref (`pr_number`)
 
 A plain `workflow_dispatch` of `build.yml` tests the bare branch head. A head
