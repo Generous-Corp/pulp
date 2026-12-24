@@ -1,0 +1,10 @@
+{
+ "name": "resolve-runs-on-selftest",
+ "record": {
+  "entry": "tools/scripts/test_resolve_runs_on.py",
+  "inputs": [
+   "tools/scripts/test_resolve_runs_on.py"
+  ],
+  "kind": "python"
+ }
+}
