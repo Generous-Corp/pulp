@@ -868,7 +868,10 @@ calls the natives of the Vellum screen.
 
 `./gradlew assembleDebug -Ppulp.android.vellumUi=true` sets
 `PULP_ANDROID_VELLUM_UI` and draws the demo synth with an installed Vellum SDK
-for Android, found through `CMAKE_PREFIX_PATH`.
+for Android. Set `CMAKE_PREFIX_PATH` to that SDK: `pulp.lock` has no Android
+entry yet, so configure stops with an error without it. `PULP_UI=none` in the
+environment turns the option off again with only a status message, and the app
+then shows a blank surface.
 
 - `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` is the whole
   native side. It defines the `PulpSurfaceView` natives, which

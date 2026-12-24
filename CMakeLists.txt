@@ -1593,8 +1593,9 @@ if(ANDROID)
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
     if(PULP_ANDROID_VELLUM_UI)
-        # pulp_resolve_vellum() set Vellum_DIR. The NDK toolchain would otherwise
-        # look for packages in its own sysroot only.
+        # The SDK comes from CMAKE_PREFIX_PATH, or from the Vellum_DIR that
+        # pulp_resolve_vellum() sets for a release it staged. Without the last
+        # argument, the NDK toolchain would search only its own sysroot.
         find_package(Vellum CONFIG REQUIRED NO_CMAKE_FIND_ROOT_PATH)
         target_sources(pulp-jni PRIVATE
             integrations/pulp-vellum-android/src/demo_synth_screen.cpp)
