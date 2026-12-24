@@ -135,6 +135,12 @@ jobs:
           command -v ninja >/dev/null 2>&1 || brew install ninja
           cmake -S . -B "${BUILD_DIR}" -G Ninja -DCMAKE_BUILD_TYPE=Release
 
+      # The same script every job that runs ctest calls, so the non-skippable
+      # visual-python-deps-present check is answerable here.
+      - name: Install visual-analysis Python dependencies
+        shell: bash
+        run: bash tools/ci/install_visual_python_deps.sh "${BUILD_DIR}"
+
       - name: Build everything (keep-going)
         id: build
         timeout-minutes: 108

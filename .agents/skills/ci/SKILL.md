@@ -10266,6 +10266,11 @@ install can drift — `pulp doctor` surfaces that, and `shipyard
 
 ## Nightly full build (`nightly-full-build.yml`)
 
+The runner must give ctest what its tests assume. Each shard installs the
+visual-analysis set with `tools/ci/install_visual_python_deps.sh`, and the logs
+the workflow writes into the checkout are ignored, because some tests require a
+clean tree.
+
 `.github/workflows/nightly-full-build.yml` is a scheduled coverage net
 for a gap in per-PR CI: **`build.yml` does NOT `make all`.** It builds a
 curated target set, and most `test/*.cpp` executables are only compiled
