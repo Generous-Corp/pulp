@@ -38,6 +38,9 @@ TEST_CASE("Graph reload receipts map to resend, stop or move on", "[cli][graph-f
         REQUIRE(classify_graph_reload_receipt(1, kAdmissionDenied, generation) ==
                 GraphReloadOutcome::AuthorityRefused);
         REQUIRE(graph_reload_authority_refused(kAdmissionDenied));
+        const auto message = graph_reload_authority_message(kAdmissionDenied, "instance-a");
+        REQUIRE(message.find("grant refused by admission") != std::string::npos);
+        REQUIRE(message.find("grant-request --instance instance-a") != std::string::npos);
     }
     SECTION("an operation the instance does not declare stops resending") {
         constexpr const char* undeclared =
@@ -45,6 +48,11 @@ TEST_CASE("Graph reload receipts map to resend, stop or move on", "[cli][graph-f
         REQUIRE(classify_graph_reload_receipt(1, undeclared, generation) ==
                 GraphReloadOutcome::AuthorityRefused);
         REQUIRE(graph_reload_authority_refused(undeclared));
+        // A new grant cannot add an operation, so the message must not ask for one.
+        const auto message = graph_reload_authority_message(undeclared, "instance-a");
+        REQUIRE(message.find("A new grant will not help") != std::string::npos);
+        REQUIRE(message.find("pulp control instances") != std::string::npos);
+        REQUIRE(message.find("grant-request") == std::string::npos);
     }
     SECTION("anything without a terminal receipt is unknown") {
         REQUIRE(classify_graph_reload_receipt(1, R"({"state": "unknown_needs_refresh"})",

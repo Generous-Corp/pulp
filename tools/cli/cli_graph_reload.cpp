@@ -205,10 +205,7 @@ void GraphReloadWatch::poll() {
         return;
     case GraphReloadOutcome::AuthorityRefused:
         halted_ = true;
-        std::cerr << "graph reload: grant refused by admission: " << receipt.str()
-                  << "graph reload: stopped for this watch; live graph retained. Request a new "
-                     "grant with `pulp control grant-request --instance "
-                  << options_.instance << " --profile develop` and restart the watch with it\n"
+        std::cerr << graph_reload_authority_message(receipt.str(), options_.instance)
                   << std::flush;
         return;
     case GraphReloadOutcome::Unknown:

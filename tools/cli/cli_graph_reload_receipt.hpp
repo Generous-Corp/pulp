@@ -38,6 +38,10 @@ std::string graph_reload_refusal_key(const std::string& output);
 // the instance does not declare.
 bool graph_reload_authority_refused(const std::string& output);
 
+// What the watch prints when it stops on such a refusal: ask for a new grant,
+// or, when the instance does not declare the operation, pick another instance.
+std::string graph_reload_authority_message(const std::string& output, const std::string& instance);
+
 // Counts pre-executor failures for the file contents currently on offer. A
 // different file content starts a fresh budget, so failures of one change never
 // halt the watch on the next.
