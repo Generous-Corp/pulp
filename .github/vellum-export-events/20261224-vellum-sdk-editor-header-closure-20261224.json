@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261224-vellum-sdk-editor-header-closure-20261224",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-24T01:24:20Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/include/pulp/view/editor_bridge_attach.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The Pulp attachment wrapper now includes the shared Pulp declarations header. This repair closes the Pulp installed SDK include tree.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "The wrapper is retained for Pulp legacy editor consumers. Vellum does not use the Pulp attachment API.",
+  "covers_commits": [
+    "df15fbea69fba37deaa4e626f2795e4e036a8092"
+  ]
+}
