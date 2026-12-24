@@ -36,6 +36,23 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
+    def test_picture_tests_get_their_python_packages_before_ctest(self) -> None:
+        names = list(self.steps)
+        step = self.steps["Install visual-analysis Python dependencies"]
+        self.assertLess(names.index("Install visual-analysis Python dependencies"), names.index("test"))
+        self.assertIn("tools/ci/install_visual_python_deps.sh", step["run"])
+        # A pip outage must not cancel the night's test run.
+        self.assertTrue(step["continue-on-error"])
+
+    def test_cmake_picks_a_python_the_locked_packages_support(self) -> None:
+        names = list(self.steps)
+        select = self.steps["Select Python"]
+        self.assertTrue(select["uses"].startswith("actions/setup-python@"))
+        version = str(select["with"]["python-version"])
+        self.assertIn(version, ("3.12", "3.13", "3.14"))
+        configure = next(n for n in names if n.startswith("Configure"))
+        self.assertLess(names.index("Select Python"), names.index(configure))
+
     def test_job_budget_is_below_the_reaper_cutoff(self):
         reaper = (WORKFLOWS / "stale-run-reaper.yml").read_text(encoding="utf-8")
         cutoff = int(re.search(r"github\.event\.inputs\.in_progress_max_minutes \|\| '(\d+)'", reaper).group(1))
