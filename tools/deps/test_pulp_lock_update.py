@@ -173,6 +173,13 @@ class Tree:
         for source, name in ((LOCK_FILE, "pulp.lock"), (MANIFEST, "tools/deps/manifest.json"),
                              (DEPENDENCIES, "DEPENDENCIES.md"), (NOTICE, "NOTICE.md")):
             shutil.copyfile(source, self.root / name)
+        # The fake release publishes darwin-arm64 unless a test adds more, so the
+        # scratch lock starts there however many platforms the real one pins.
+        path = self.root / "pulp.lock"
+        lock = json.loads(path.read_text(encoding="utf-8"))
+        for kind in ("sdk", "gpu_runtime"):
+            lock["vellum"][kind] = {"darwin-arm64": lock["vellum"][kind]["darwin-arm64"]}
+        path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
     def read(self, name: str) -> str:
         return (self.root / name).read_text(encoding="utf-8")
