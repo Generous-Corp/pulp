@@ -92,6 +92,7 @@
 #     ./tools/scripts/gates.sh --bootstrap         # also install what preflight finds missing
 #     ./tools/scripts/gates.sh --require-compiles # exit 75 if host policy refuses a compiled diff
 #     ./tools/scripts/gates.sh --local-only       # leave covered suites to required CI
+#     ./tools/scripts/gates.sh --keep-going       # run the long stages even after a quick check failed
 #     PULP_GATES_BASE=develop ./tools/scripts/gates.sh
 #     ./tools/scripts/gates.sh --rerun-failed build/gates-last-run.json
 #
@@ -142,11 +143,13 @@ gates_bootstrap_args=()
 gates_positional=()
 require_compiles=0
 local_only=0
+keep_going=0
 for gates_arg in "$@"; do
     case "$gates_arg" in
         --bootstrap) gates_bootstrap_args+=(--bootstrap) ;;
         --require-compiles) require_compiles=1 ;;
         --local-only) local_only=1 ;;
+        --keep-going) keep_going=1 ;;
         *) gates_positional+=("$gates_arg") ;;
     esac
 done
@@ -994,6 +997,18 @@ for _guard in "tools/deps/check_patches.py:vendored-patch verifier" \
     fi
 done
 
+# A failed quick check already decides the result, and the stages guarded by
+# run_long_stages take 20 to 75 minutes. So they do not run after one, unless
+# --keep-going asks for every failure at once. The quick checks below still run.
+run_long_stages=1
+if [ "$fail" -ne 0 ] && [ "$keep_going" -eq 0 ]; then
+    run_long_stages=0
+    stage_end # so the line below is not counted against the stage before it
+    echo "" >&2
+    echo "gates: a quick check failed; skipping the long stages (--keep-going runs them)" >&2
+    echo "[long stages] NOT CHECKED: generated test manifests, source suites, sync job commands and shell cache tests; a quick check failed first" >>"$not_checked_log"
+fi
+
 # ── 7a-inputs. generated test manifests (configures build-gate if needed) ──
 # The same lane also checks tools/ci/source_selftests.json against the
 # registrations and the generated changed-surface script families in
@@ -1015,7 +1030,7 @@ done
 # background core, checked for any compile and removed when the lane ends.
 # PULP_GATES_NO_CONFIGURE=1 still keeps it build-free there.
 sti_temp_configure=""
-if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ]; then
+if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     stage_begin "generated test manifests"
     echo "" >&2
     sti_no_configure="${PULP_GATES_NO_CONFIGURE:-}"
@@ -1054,7 +1069,7 @@ fi
 # test it fails also fails there, it prints PRE-EXISTING ON BASE and does not
 # fail this script, so a red main is not chased as the branch's fault. A new
 # failing test inside that suite still fails. PULP_SKIP_SOURCE_SELFTESTS=1 skips both.
-if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ]; then
+if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.py" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     for src_lane in manifest workflow-lint pr-fast ctest-python; do
         if covered_by_required_ci "$src_lane"; then continue; fi
         stage_begin "source suites: $src_lane"
@@ -1123,7 +1138,7 @@ fi
 # nice 19 under the wall-time cap; unless PULP_GATES_GATE_HOST_PYTHON=0, which
 # keeps the checks (a second each) and lists the fixture tests NOT CHECKED.
 # PULP_SKIP_SOURCE_SELFTESTS=1 skips the lane.
-if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && ! covered_by_required_ci sync-job; then
+if [ -f "$ROOT/tools/ci/sync_job_parity.json" ] && [ "${PULP_SKIP_SOURCE_SELFTESTS:-0}" != "1" ] && ! covered_by_required_ci sync-job && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "required sync job commands"
     sync_job_args=()
@@ -1159,7 +1174,7 @@ fi
 # Guards the cross-version cache seeding path, which only misbehaves when a
 # dependency is re-pinned on a machine that already cached the old version —
 # a state no cold CI runner reproduces.
-if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ]; then
+if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "setup.sh source-cache tests"
     echo "▸ setup.sh source-cache tests" >&2
@@ -1172,7 +1187,7 @@ if [ -f "$ROOT/tools/scripts/test_setup_source_cache.sh" ]; then
 fi
 
 # ── 7a-ter. worktree-lineage tests ─────────────────────────────────────────
-if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ]; then
+if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "worktree-lineage tests"
     echo "▸ worktree-lineage tests" >&2
@@ -1185,7 +1200,7 @@ if [ -f "$ROOT/tools/scripts/test_worktree_lineage.sh" ]; then
 fi
 
 # ── 7a-quater. immutable shared-cache tests ────────────────────────────────
-if [ -f "$ROOT/tools/scripts/test_skia_cross_process_cache.py" ]; then
+if [ -f "$ROOT/tools/scripts/test_skia_cross_process_cache.py" ] && [ "${run_long_stages:-1}" -eq 1 ]; then
     echo "" >&2
     stage_begin "immutable shared-cache tests"
     echo "▸ immutable shared-cache tests" >&2
