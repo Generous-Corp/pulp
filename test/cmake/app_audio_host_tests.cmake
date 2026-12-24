@@ -761,6 +761,10 @@ add_executable(pulp-test-audio-matrix test_audio_determinism_matrix.cpp)
 target_link_libraries(pulp-test-audio-matrix PRIVATE pulp::format pulp::signal Catch2::Catch2WithMain)
 target_include_directories(pulp-test-audio-matrix PRIVATE ${CMAKE_SOURCE_DIR}/examples/pulp-gain ${CMAKE_SOURCE_DIR}/examples/pulp-tone)
 catch_discover_tests(pulp-test-audio-matrix)
+
+add_executable(pulp-test-performance-gesture test_performance_gesture.cpp)
+target_link_libraries(pulp-test-performance-gesture PRIVATE pulp::audio Catch2::Catch2WithMain)
+catch_discover_tests(pulp-test-performance-gesture)
 # Cross-platform byte golden. Keep contraction policy target-local: this test
 # owns a deliberately exact arithmetic contract; unrelated production/test
 # targets retain the project's normal optimization policy. It is stricter than

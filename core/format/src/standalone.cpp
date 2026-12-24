@@ -793,14 +793,18 @@ bool StandaloneApp::start() {
     // audio API and makes no HAL query (each one draws a Microphone check).
     const auto device_env = runtime::get_env("PULP_AUDIO_DEVICE");
     const auto test_env = runtime::get_env("PULP_TEST_OFFSCREEN");
-    const bool null_device = !audio_system_factory_ &&
-                             detail::null_audio_device_selected(
-                                 device_env ? device_env->c_str() : nullptr,
-                                 config_.audio_device_id, test_env ? test_env->c_str() : nullptr);
-    audio_system_ = audio_system_factory_ ? audio_system_factory_()
-                    : null_device         ? detail::create_null_audio_system()
-                                          : audio::create_audio_system();
-    if (null_device) {
+    const char* device_env_value = device_env ? device_env->c_str() : nullptr;
+    const bool null_device_selected = detail::null_audio_device_selected(
+        device_env_value, config_.audio_device_id, test_env ? test_env->c_str() : nullptr);
+    const bool explicit_null_device = detail::null_audio_device_requested(device_env_value);
+    // An explicit null-device request overrides a product-supplied factory.
+    // PULP_TEST_OFFSCREEN remains a default for apps that do not inject one.
+    const bool use_null_device =
+        null_device_selected && (!audio_system_factory_ || explicit_null_device);
+    audio_system_ = use_null_device         ? detail::create_null_audio_system()
+                    : audio_system_factory_ ? audio_system_factory_()
+                                            : audio::create_audio_system();
+    if (use_null_device) {
         runtime::log_info("Standalone: null audio device (PULP_AUDIO_DEVICE=null or a test run) — "
                           "rendering in real time with no audio output device");
     }
@@ -890,7 +894,7 @@ bool StandaloneApp::start() {
     // overwriting it with the resolved id here would pin the app to whatever was
     // default at launch and it would only "follow" on relaunch.
     // The null device is a session choice, never a saved device.
-    if (!config_.audio_device_id.empty() && !null_device)
+    if (!config_.audio_device_id.empty() && !use_null_device)
         config_.audio_device_id = audio_device_->info().id;
     if (auto test_signal =
             detail::test_signal_config_from_environment(config_.sample_rate)) {
