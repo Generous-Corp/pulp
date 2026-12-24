@@ -19,14 +19,30 @@ function(pulp_add_header_weight_test name)
     endif()
     file(GENERATE OUTPUT "${_rsp}" CONTENT
 "$<$<BOOL:${_includes}>:\"-I$<JOIN:${_includes},\"\n\"-I>\"\n>$<$<BOOL:${_defines}>:\"-D$<JOIN:${_defines},\"\n\"-D>\"\n>${_extra}")
-    # The line budgets are measured on the Release toolchain. An AddressSanitizer
-    # runner's SDK preprocesses the same headers to about 18% more lines, which
-    # says nothing about header weight, so only that toolchain skips the line
-    # budget. The forbidden-header check runs in every build, and the Release
-    # lanes and the other sanitizers keep enforcing the budget.
+    # The line budgets are measured on the Release toolchain. A macOS SDK older
+    # than 26 (the macos-15 runners of the AddressSanitizer and -O0 lanes)
+    # preprocesses the same headers to about 18% more lines, which says nothing
+    # about header weight, so those builds, and AddressSanitizer builds, skip the
+    # line budget. The forbidden-header check runs in every build.
     set(_relax_budget 0)
     if(PULP_SANITIZER STREQUAL "address")
         set(_relax_budget 1)
+    endif()
+    if(APPLE)
+        if(NOT DEFINED PULP_HEADER_WEIGHT_SDK_VERSION)
+            set(_sdk_args "")
+            if(CMAKE_OSX_SYSROOT)
+                set(_sdk_args --sdk "${CMAKE_OSX_SYSROOT}")
+            endif()
+            execute_process(COMMAND xcrun ${_sdk_args} --show-sdk-version
+                OUTPUT_VARIABLE _sdk_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        else()
+            set(_sdk_version "${PULP_HEADER_WEIGHT_SDK_VERSION}")
+        endif()
+        # An unreadable version enforces the budget.
+        if(_sdk_version MATCHES "^[0-9]+" AND _sdk_version VERSION_LESS 26)
+            set(_relax_budget 1)
+        endif()
     endif()
     add_test(NAME ${name}
         COMMAND ${CMAKE_COMMAND}

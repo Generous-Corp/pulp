@@ -1,7 +1,7 @@
 # pulp_add_header_weight_test (test/support/PulpHeaderWeight.cmake) keeps the
 # forbidden-header check in every build and skips only the preprocessed-line
-# budget under AddressSanitizer, whose runner SDK preprocesses the same headers
-# to more lines. Script mode: each case configures a tiny project that
+# budget under AddressSanitizer or on a macOS SDK older than 26, which
+# preprocesses the same headers to more lines. Script mode: each case configures a tiny project that
 # registers one over-budget test and one forbidden-header test, reads the
 # registered tests back from CTest's JSON, and runs them.
 cmake_minimum_required(VERSION 3.20)
@@ -84,9 +84,11 @@ endfunction()
 
 # Configure with SANITIZER, require both tests registered and enabled, and run
 # each: EXPECT_OVER and EXPECT_FORBIDDEN are PASS or FAIL.
-function(case what sanitizer expect_over expect_forbidden)
+# The SDK version is pinned so the verdicts do not depend on the host's SDK.
+function(case what sanitizer sdk expect_over expect_forbidden)
     set(_b "${_work}/build-${what}")
     execute_process(COMMAND ${CMAKE_COMMAND} -S ${_work}/src -B ${_b} -DPULP_SANITIZER=${sanitizer}
+            -DPULP_HEADER_WEIGHT_SDK_VERSION=${sdk}
         RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
     execute_process(COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${_b} --show-only=json-v1
         OUTPUT_VARIABLE _json RESULT_VARIABLE _rc2)
@@ -123,12 +125,16 @@ function(case what sanitizer expect_over expect_forbidden)
 endfunction()
 
 # Release keeps the line budget and the forbidden-header check.
-case("ordinary-build-enforces-both" "" FAIL FAIL)
+case("ordinary-build-enforces-both" "" 26.0 FAIL FAIL)
 # Under AddressSanitizer only the line budget is skipped. The forbidden-header
 # negative control must still fail.
-case("address-sanitizer-skips-only-the-line-budget" "address" PASS FAIL)
+case("address-sanitizer-skips-only-the-line-budget" "address" 26.0 PASS FAIL)
 # Other sanitizers keep the budget.
-case("undefined-sanitizer-enforces-both" "undefined" FAIL FAIL)
+case("undefined-sanitizer-enforces-both" "undefined" 26.0 FAIL FAIL)
+# An older macOS SDK skips only the line budget; other platforms never do.
+if(APPLE OR CMAKE_HOST_APPLE)
+    case("old-macos-sdk-skips-only-the-line-budget" "" 15.5 PASS FAIL)
+endif()
 
 # The listing reader itself: a test that is not registered is reported absent,
 # and an empty listing is never read as a successful case.

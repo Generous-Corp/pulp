@@ -6,6 +6,7 @@
 #include "../core/view/src/widget_bridge/bridge_dispatch.hpp"
 #include "support/address_sanitizer_build.hpp"
 #include "support/unique_temp_dir.hpp"
+#include "support/unoptimised_build.hpp"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -1044,9 +1045,9 @@ TEST_CASE("WidgetBridge runs the after-dispatch hook once the outermost batch re
 
 // Checks why a self-recursive dispatch stopped. The bridge's own depth cap must
 // have ended it with runs == cap. The engine's stack check may end it sooner
-// only under AddressSanitizer, whose larger frames can exhaust the stack before
-// the cap, and only when the engine reports a stack overflow. A bridge cap that
-// fires early is a bug and must still fail, whatever the build.
+// only under AddressSanitizer or at -O0, whose larger frames can exhaust the
+// stack before the cap, and only when the engine reports a stack overflow. A
+// bridge cap that fires early is a bug and must still fail, whatever the build.
 static void check_depth_cap_stop(ScriptEngine& engine, int runs, int cap) {
     const bool bridge_capped =
         engine.evaluate("__pulpLastDispatchError__.indexOf('dispatch nested more than') >= 0")
@@ -1057,7 +1058,8 @@ static void check_depth_cap_stop(ScriptEngine& engine, int runs, int cap) {
     CHECK((bridge_capped || stack_overflow));
 #if !defined(_WIN32)
     // The stack holds the whole cap here, so the cap is what ended it.
-    if (bridge_capped || !pulp::test::kAddressSanitizerBuild)
+    if (bridge_capped ||
+        !(pulp::test::kAddressSanitizerBuild || pulp::test::kUnoptimisedBuild))
         CHECK(runs == cap);
     else
         CHECK(runs < cap);
