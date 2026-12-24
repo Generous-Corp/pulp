@@ -9679,7 +9679,8 @@ pins its trigger set (exactly `schedule`) and each write grant.
 Run gates through `~/bin/leased-build -- tools/scripts/gates.sh origin/main`.
 On reserved roles, gates and pre-push allow compiles only under a live caller
 background lease, verified by `governed-build.sh --held-lease-jobs`;
-interactive grants refuse. Every job count is clamped to the lesser of the grant
+interactive grants refuse. A floor lease, which TartCI grants a background request
+when the background share is full, counts as background. Every job count is clamped to the lesser of the grant
 and `TARTCI_AGENT_BUILD_CAP_CORES`, so a larger background grant is accepted.
 The wrapper defaults to background. This bound applies to
 CMake, Cargo, CTest and nested `pulp build`; no second lease is acquired.
