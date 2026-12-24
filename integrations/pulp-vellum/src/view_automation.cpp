@@ -293,10 +293,9 @@ AutomationResult apply_pointer(View& root, const choc::value::ValueView& request
                                          "unknown pointer phase '" + *phase +
                                              "' (expected down, move, up or cancel)");
     std::string why;
-    const bool known =
-        down     ? only_members(request, {"type", "phase", "at", "id", "button"}, why)
-        : cancel ? only_members(request, {"type", "phase", "id"}, why)
-                 : only_members(request, {"type", "phase", "at", "id"}, why);
+    const bool known = down ? only_members(request, {"type", "phase", "at", "id", "button"}, why)
+                       : cancel ? only_members(request, {"type", "phase", "id"}, why)
+                                : only_members(request, {"type", "phase", "at", "id"}, why);
     if (!known)
         return bad_request("a pointer " + *phase + " has no member \"" + why + "\"");
     if (!read_optional_string(request, "id", id))
