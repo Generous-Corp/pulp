@@ -4,6 +4,7 @@
   "entry": "tools/ci/test_link_members.py",
   "inputs": [
    ".github/workflows/build.yml",
+   "CMakeLists.txt",
    "tools/ci/link-members-launcher.sh",
    "tools/ci/link_members.py",
    "tools/ci/test_link_members.py",

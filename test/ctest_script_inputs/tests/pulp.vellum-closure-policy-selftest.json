@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_vellum_closure.py",
   "inputs": [
+   "CMakeLists.txt",
    "core/canvas",
    "core/canvas/CMakeLists.txt",
    "core/canvas/include/pulp/canvas/affine_transform.hpp",
