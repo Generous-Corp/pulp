@@ -59,8 +59,10 @@ std::string graph_reload_refusal_key(const std::string& output) {
 bool graph_reload_authority_refused(const std::string& output) {
     try {
         const auto response = choc::json::parse(output);
-        return response.isObject() && !response.hasObjectMember("state") &&
-               member(response, "error") == "admission-denied";
+        if (!response.isObject() || response.hasObjectMember("state"))
+            return false;
+        const auto error = member(response, "error");
+        return error == "admission-denied" || error == "capability-unavailable";
     } catch (...) {
         return false;
     }

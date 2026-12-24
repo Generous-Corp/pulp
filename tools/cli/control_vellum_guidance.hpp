@@ -17,9 +17,10 @@ inline constexpr std::array<std::string_view, 7> kVellumControlGaps = {
 inline constexpr std::string_view kVellumControlIssue =
     "https://github.com/Generous-Corp/pulp/issues/13175";
 
-/// `explanation`, plus the reason and the way back when this SDK's UI comes
-/// from Vellum and the target reported that `operation` is not built. Any other
-/// refusal (consent, policy, connection) is returned unchanged.
+/// `explanation`, plus the likely reason and the way back when this `pulp` was
+/// built with its UI from Vellum and the target reported that `operation` is
+/// not built. Any other refusal (consent, policy, connection) is returned
+/// unchanged. The target may come from another SDK, so the text says "may".
 inline std::string explain_refusal(bool ui_from_vellum, std::string_view operation,
                                    std::string_view code, std::string explanation) {
     if (!ui_from_vellum || (code != "capability-unavailable" && code != "not_built") ||
@@ -27,12 +28,17 @@ inline std::string explain_refusal(bool ui_from_vellum, std::string_view operati
         return explanation;
     if (!explanation.empty())
         explanation += ". ";
-    explanation += "A Standalone whose UI comes from Vellum does not serve ";
+    explanation += "The target may come from Vellum mode, which does not serve ";
     explanation += operation;
     explanation += " yet (";
     explanation += kVellumControlIssue;
-    explanation += "). To use it, build the plug-in with Pulp's own UI: "
-                   "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
+    // No plug-in can declare GPU health, so rebuilding one would not help.
+    if (operation == "dev.pulp.gpu/health.read@1")
+        explanation += "). Only the control host installed with an SDK that has Pulp's own UI "
+                       "serves it; a plug-in never does";
+    else
+        explanation += "). To use it, build the plug-in with Pulp's own UI: "
+                       "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
     return explanation;
 }
 

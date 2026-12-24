@@ -1,6 +1,7 @@
 #include "cli_common.hpp"
 #include "control_operation_deadline.hpp"
 #include "control_status_explain.hpp"
+#include "control_target_capabilities.hpp"
 #include "control_vellum_guidance.hpp"
 #include "inspector_shipping_report.hpp"
 
@@ -701,6 +702,13 @@ int cmd_control(const std::vector<std::string>& args) {
             ? !validate_control_json_schema(params, descriptor->input_schema_json, &diagnostics)
             : !validate_control_json_schema(params, vendor_input_schema, &diagnostics))
         return fail("invalid-request", diagnostics.explanation, json);
+    if (descriptor && capability_is_grantable(descriptor->capability) &&
+        !pulp::cli::control::target_declares(*item,
+                                             capability_contract_id(descriptor->capability)))
+        return fail("capability-unavailable",
+                    explain_refusal(kUiFromVellum, operation, "capability-unavailable",
+                                    pulp::cli::control::undeclared_explanation(operation)),
+                    json);
     if (grant_id.empty()) {
         auto grant_params = choc::value::createObject("");
         grant_params.addMember("instance_id", choc::value::createString(instance_id));

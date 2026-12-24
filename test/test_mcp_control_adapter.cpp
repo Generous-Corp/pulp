@@ -56,6 +56,8 @@ struct FakeState {
     bool not_built = false;
     bool trace_unavailable = false;
     std::string grant_status;
+    // The instance record's `capabilities` array; empty omits it.
+    std::string declared_capabilities;
     std::string transport_error;
     bool no_trace_session = false;
 };
@@ -226,7 +228,12 @@ class FakeSession final : public ControlMcpSession {
             return {
                 .status_id = "completed",
                 .data_json =
-                    R"({"schema":"pulp.control.instances.v1","instances":[{"instance_id":"instance-1","plugin_id":"dev.pulp.fixture","profile":"developer-local","publication_id":"publication-1","registration_id":"registration-1","session_id":"session-1"}]})"};
+                    std::string(
+                        R"({"schema":"pulp.control.instances.v1","instances":[{"instance_id":"instance-1","plugin_id":"dev.pulp.fixture","profile":"developer-local","publication_id":"publication-1","registration_id":"registration-1","session_id":"session-1")") +
+                    (state_->declared_capabilities.empty()
+                         ? std::string{}
+                         : ",\"capabilities\":" + state_->declared_capabilities) +
+                    "}]}"};
         }
         if (command == "host-prepare-installed") {
             const auto params = choc::json::parse(params_json);
@@ -392,38 +399,78 @@ TEST_CASE("Vellum-mode MCP names the issue and the way back for each operation i
         }
     } reset;
     configure_ui_from_vellum_for_testing(true);
-    state->not_built = true;
 
     constexpr const char* kPulpIssue = "https://github.com/Generous-Corp/pulp/issues/13175";
+    constexpr const char* kRebuild = "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
     struct Gap {
         const char* tool;
         const char* input;
         const char* tracking;
+        const char* way_back;
     };
-    for (const auto& gap : {
-             Gap{"pulp_control_ui_capture", R"({"target":"window","format":"png"})", kPulpIssue},
-             Gap{"pulp_control_ui_observe", "{}", kPulpIssue},
-             Gap{"pulp_control_logs_read", "{}", kPulpIssue},
-             Gap{"pulp_control_trace_control", R"({"action":"motion-pause"})", kPulpIssue},
-             Gap{"pulp_control_runtime_evaluate",
-                 R"({"source":"1","timeout_ms":100,"idempotency_key":"key-1"})", kPulpIssue},
-             Gap{"pulp_control_gpu_health_read", "{}",
-                 "https://github.com/Generous-Corp/vellum/issues/891"},
-         }) {
-        INFO(gap.tool);
-        state->request.reset();
-        const auto response = choc::json::parse(pulp_mcp::server::handle_request(
+    const Gap gaps[] = {
+        {"pulp_control_ui_capture", R"({"target":"window","format":"png"})", kPulpIssue, kRebuild},
+        {"pulp_control_ui_input",
+         R"({"kind":"pointer","target_id":"gain","view_generation":"1","event":{"phase":"down","x":1,"y":1}})",
+         kPulpIssue, kRebuild},
+        {"pulp_control_ui_observe", "{}", kPulpIssue, kRebuild},
+        {"pulp_control_logs_read", "{}", kPulpIssue, kRebuild},
+        {"pulp_control_trace_control", R"({"action":"motion-pause"})", kPulpIssue, kRebuild},
+        {"pulp_control_runtime_evaluate",
+         R"({"source":"1","timeout_ms":100,"idempotency_key":"key-1"})", kPulpIssue, kRebuild},
+        // No plug-in can declare it, so rebuilding one is no way back.
+        {"pulp_control_gpu_health_read", "{}", "https://github.com/Generous-Corp/vellum/issues/891",
+         "never a plug-in"},
+    };
+    const auto call = [](const Gap& gap, const char* authority) {
+        return choc::json::parse(pulp_mcp::server::handle_request(
             std::string(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")") +
-            gap.tool + R"(","arguments":{"instance_id":"instance-1","input":)" + gap.input +
-            "}}}"));
+            gap.tool + R"(","arguments":{"instance_id":"instance-1",)" + authority +
+            R"("input":)" + gap.input + "}}}"));
+    };
+    const auto check_guidance = [](const choc::value::ValueView& response, const Gap& gap) {
         const auto error = response["result"]["structuredContent"]["error"];
-        REQUIRE(state->request.has_value());
         CHECK(error["code"].getString() == "capability-unavailable");
-        CHECK(std::string(error["message"].getString()).find("Vellum") != std::string::npos);
+        CHECK(std::string(error["message"].getString()).find("may come from Vellum mode") !=
+              std::string::npos);
         CHECK(error["tracking"].getString() == gap.tracking);
-        CHECK(std::string(error["replacement"].getString())
-                  .find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos);
+        CHECK(std::string(error["replacement"].getString()).find(gap.way_back) !=
+              std::string::npos);
+    };
+    for (const auto& gap : gaps) {
+        INFO(gap.tool);
+        // The target has part of what the caller asks for, but not this
+        // operation. Refused before a grant, with a profile, an existing grant
+        // or neither: the broker would grant the rest and then report a
+        // permission failure.
+        state->not_built = false;
+        state->declared_capabilities =
+            R"(["dev.pulp.instance/read@1","dev.pulp.state/read@1","dev.pulp.session/control@1"])";
+        for (const char* authority :
+             {"", R"("profile":"develop",)", R"("grant_id":"grant-1",)"}) {
+            INFO(authority);
+            state->request.reset();
+            state->grant_requests = 0;
+            check_guidance(call(gap, authority), gap);
+            CHECK(state->grant_requests == 0);
+            CHECK_FALSE(state->request.has_value());
+        }
+        // The target declares it but its executor does not have it.
+        state->declared_capabilities.clear();
+        state->not_built = true;
+        check_guidance(call(gap, R"("grant_id":"grant-1",)"), gap);
+        CHECK(state->request.has_value());
     }
+
+    // One the target does declare still goes to the broker.
+    state->not_built = false;
+    state->declared_capabilities = R"(["dev.pulp.state/read@1"])";
+    state->request.reset();
+    const auto read = choc::json::parse(pulp_mcp::server::handle_request(
+        R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pulp_control_state_read","arguments":)" +
+        state_read_args() + "}}"));
+    CHECK_FALSE(read["result"].hasObjectMember("isError"));
+    CHECK(state->request.has_value());
 }
 
 TEST_CASE("Vellum-mode trace aliases dispatch to an authorized target", "[mcp][control][vellum]") {

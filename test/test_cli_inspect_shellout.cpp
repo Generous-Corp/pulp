@@ -3,6 +3,7 @@
 #include "test_cli_shellout_helpers.hpp"
 #include "../tools/cli/control_operation_deadline.hpp"
 #include "../tools/cli/control_status_explain.hpp"
+#include "../tools/cli/control_target_capabilities.hpp"
 #include "../tools/cli/control_vellum_guidance.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -34,6 +35,20 @@ TEST_CASE("control status explanation does not infer operation gates from regist
     CHECK(text.find("live and built") == std::string_view::npos);
 }
 
+TEST_CASE("control knows what an instance does not declare before asking for a grant",
+          "[cli][inspect][control]") {
+    using pulp::cli::control::target_declares;
+    // Part of a profile, without the UI operations.
+    const auto part = choc::json::parse(
+        R"({"capabilities":["dev.pulp.instance/read@1","dev.pulp.state/read@1"]})");
+    CHECK(target_declares(part, "dev.pulp.state/read@1"));
+    CHECK_FALSE(target_declares(part, "dev.pulp.ui/capture@1"));
+    CHECK_FALSE(target_declares(choc::json::parse(R"({"capabilities":[]})"),
+                                "dev.pulp.state/read@1"));
+    // A broker that does not list them leaves the decision to the broker.
+    CHECK(target_declares(choc::json::parse("{}"), "dev.pulp.ui/capture@1"));
+}
+
 TEST_CASE("control refusals name Vellum's gaps and the way back",
           "[cli][inspect][control][vellum]") {
     using pulp::cli::control::explain_refusal;
@@ -43,9 +58,13 @@ TEST_CASE("control refusals name Vellum's gaps and the way back",
             INFO(operation << " " << code);
             CHECK(text.starts_with("none of the profile. "));
             CHECK(text.find(operation) != std::string::npos);
-            CHECK(text.find("comes from Vellum") != std::string::npos);
+            CHECK(text.find("may come from Vellum mode") != std::string::npos);
             CHECK(text.find("/issues/13175") != std::string::npos);
-            CHECK(text.find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos);
+            // No plug-in can declare GPU health, so rebuilding one is no way back.
+            const bool rebuild = operation != "dev.pulp.gpu/health.read@1";
+            CHECK((text.find("-DPULP_UI_FROM_VELLUM_IN_TREE=OFF") != std::string::npos) ==
+                  rebuild);
+            CHECK((text.find("a plug-in never does") != std::string::npos) == !rebuild);
         }
     // Pulp's own UI, another reason for the refusal, or an operation the
     // Vellum mode serves: the target's own words, unchanged.

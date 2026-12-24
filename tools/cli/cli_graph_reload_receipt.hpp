@@ -14,7 +14,8 @@ enum class GraphReloadOutcome {
     // Not applied; the same change may be sent again.
     NotApplied,
     // The CLI or broker refused the caller's authority (no receipt, an
-    // `admission-denied` error). Resending with the same grant cannot succeed.
+    // `admission-denied` error), or the instance does not declare the operation
+    // (`capability-unavailable`). Resending with the same grant cannot succeed.
     AuthorityRefused,
     // The executor ran and refused because the request's expected generation
     // no longer matches the live graph (a concurrent edit moved it). Resending
@@ -33,7 +34,8 @@ GraphReloadOutcome classify_graph_reload_receipt(int exit_code, const std::strin
 // own key.
 std::string graph_reload_refusal_key(const std::string& output);
 
-// True when the output is the CLI's admission refusal of this grant.
+// True when the output is the CLI's refusal of this grant, or of an operation
+// the instance does not declare.
 bool graph_reload_authority_refused(const std::string& output);
 
 // Counts pre-executor failures for the file contents currently on offer. A

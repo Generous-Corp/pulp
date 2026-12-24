@@ -341,10 +341,18 @@ its control host cannot serve these operations:
 | `dev.pulp.trace/control@1` | Motion trace control |
 | `dev.pulp.gpu/health.read@1` | GPU health |
 
-`pulp_add_plugin` refuses the first six in `CONTROL_CAPABILITIES`. `pulp control` and the
-MCP tools answer `capability-unavailable` or `not_built`, never success, and link
-[pulp#13175](https://github.com/Generous-Corp/pulp/issues/13175), which tracks them. To use
-one now, build with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
+`pulp_add_plugin` refuses the first six in `CONTROL_CAPABILITIES`. To use one of them now,
+build the plug-in with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`. GPU health is not a plug-in
+capability with either UI: only the control host installed with an SDK that has Pulp's own UI
+serves it.
+
+`pulp control` and the MCP tools look at what the instance declares before they ask for a
+grant. An operation it does not declare is refused as `capability-unavailable`, also with
+`--profile` or an existing `--grant`; one it declares but was built without is `not_built`.
+Neither is reported as a permission failure. When the tool itself was built with its UI from
+Vellum, the refusal adds that the target may come from Vellum mode and links
+[pulp#13175](https://github.com/Generous-Corp/pulp/issues/13175), which tracks these operations
+([vellum#891](https://github.com/Generous-Corp/vellum/issues/891) for GPU health in the MCP tools).
 
 ## Vendor operations
 
@@ -607,7 +615,7 @@ Interpret common failures literally:
 | `broker-unavailable` | Installed broker binary or owner-local endpoint is unavailable. Run the broker doctor row. |
 | `instance-not-found` / `not-found` | The exact instance is not live. Refresh inventory; never substitute a similar/newest instance. |
 | `ambiguous-instance` | Inventory is invalid for exact selection. Stop and investigate rather than guessing. |
-| `capability-unavailable` | The live registration did not declare any capability in the requested grant profile. Rebuild/relaunch the intended artifact. |
+| `capability-unavailable` | The live registration does not declare the requested operation, or any capability in the requested grant profile. Rebuild/relaunch the intended artifact. |
 | `consent-required` | Broker policy needs a trusted decision. CLI/MCP UI acknowledgement is not authority. |
 | `permission-denied` or stale-grant errors | Re-read status and request a new bounded grant for the current publication; do not retry an ambiguous mutation. |
 | `unknown-needs-refresh` | Work may have applied after the response deadline. Refresh state/receipt before deciding whether to act again. |

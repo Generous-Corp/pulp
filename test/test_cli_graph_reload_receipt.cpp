@@ -39,6 +39,13 @@ TEST_CASE("Graph reload receipts map to resend, stop or move on", "[cli][graph-f
                 GraphReloadOutcome::AuthorityRefused);
         REQUIRE(graph_reload_authority_refused(kAdmissionDenied));
     }
+    SECTION("an operation the instance does not declare stops resending") {
+        constexpr const char* undeclared =
+            R"({"error": "capability-unavailable", "explanation": "the selected instance does not declare it"})";
+        REQUIRE(classify_graph_reload_receipt(1, undeclared, generation) ==
+                GraphReloadOutcome::AuthorityRefused);
+        REQUIRE(graph_reload_authority_refused(undeclared));
+    }
     SECTION("anything without a terminal receipt is unknown") {
         REQUIRE(classify_graph_reload_receipt(1, R"({"state": "unknown_needs_refresh"})",
                                               generation) == GraphReloadOutcome::Unknown);
