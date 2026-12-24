@@ -11,7 +11,7 @@
 # a WebAssembly.Module (silently dropped in Chrome, DECISION.md §3). No JS glue,
 # no ES-module factory, no SINGLE_FILE base64.
 #
-# Requires emsdk 6.0.2 active (source ~/Code/emsdk/emsdk_env.sh).
+# Requires emsdk 7.0.0 active (source ~/Code/emsdk/emsdk_env.sh).
 set -euo pipefail
 
 SPIKE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
