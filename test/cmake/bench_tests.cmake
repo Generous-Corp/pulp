@@ -25,7 +25,8 @@ if(TARGET pulp-bench)
                     --cli $<TARGET_FILE:pulp-cli>)
             # The test runs the built CLI, so the focused pre-push build must make it.
             set_tests_properties(bench-report-schema-shellout PROPERTIES
-                PULP_SELECT_WITH_TARGETS "pulp-cli")
+                PULP_SELECT_WITH_TARGETS "pulp-cli"
+                REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
         endif()
     endif()
 endif()

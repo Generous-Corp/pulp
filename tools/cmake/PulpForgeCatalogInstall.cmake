@@ -14,7 +14,8 @@ function(pulp_add_generated_forge_catalog_check)
             "-DEXPECTED=${_catalog}"
             -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpCheckForgeCatalog.cmake")
     set_tests_properties(cli-forge-catalog-check PROPERTIES
-        REQUIRED_FILES "${_catalog}"
+        PULP_SELECT_WITH_TARGETS "pulp-cli"
+        REQUIRED_FILES "${_catalog};$<TARGET_FILE:pulp-cli>"
         TIMEOUT 90)
 endfunction()
 

@@ -519,7 +519,9 @@ if(PULP_BUILD_TESTS)
                 "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/cli-only-install"
                 -P "${CMAKE_SOURCE_DIR}/test/cmake/test_cli_only_install_launches.cmake")
         set_tests_properties(cli-only-install-launches PROPERTIES
-            LABELS "cli;install" TIMEOUT 120)
+            LABELS "cli;install" TIMEOUT 120
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
     endif()
 
     if(NOT WIN32)
@@ -528,6 +530,8 @@ if(PULP_BUILD_TESTS)
                 "$<TARGET_FILE:pulp-cli>" "${_pulp_cli_vellum_version}")
         set_tests_properties(cli-vellum-forward PROPERTIES
             LABELS "cli"
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
             PASS_REGULAR_EXPRESSION "PASS: pulp ui forwards to vellum")
     endif()
@@ -545,6 +549,9 @@ if(PULP_BUILD_TESTS)
         add_test(NAME cli-forge-catalog-check
             COMMAND pulp-cli forge catalog export --check
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(cli-forge-catalog-check PROPERTIES
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
         set_tests_properties(cli-forge-catalog-check PROPERTIES
             PASS_REGULAR_EXPRESSION "Forge catalog snapshot is current")
     endif()
@@ -603,6 +610,8 @@ if(PULP_BUILD_TESTS)
                 -P ${CMAKE_SOURCE_DIR}/test/cmake/gpu_probe_cli_tests.cmake)
         set_tests_properties(cli-gpu-probe-contract PROPERTIES
             LABELS "gpu;gpu-probe;cli"
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             RESOURCE_LOCK pulp_gpu)
 
         if(APPLE AND PULP_ENABLE_PROJECT_PACKAGE)
@@ -635,6 +644,8 @@ if(PULP_BUILD_TESTS)
             # reports the other test's window as a dirty checkout.
             set_tests_properties(cli-gpu-clean-agent-preparer-contract PROPERTIES
                 LABELS "gpu;gpu-probe;cli;clean-agent-preparer"
+                PULP_SELECT_WITH_TARGETS "pulp-cli"
+                REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
                 RESOURCE_LOCK "pulp_gpu;agent-capability-manifest-source")
             if(_pulp_gpu_clean_agent_multi_config)
                 set_tests_properties(cli-gpu-clean-agent-preparer-contract PROPERTIES
@@ -801,6 +812,8 @@ if(PULP_BUILD_TESTS)
                 "-DEXPECTED_REGEX=pulp host: failed to load"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/check_cli_host_error.cmake")
         set_tests_properties("cli-host-missing-path-${_pulp_host_format}" PROPERTIES
+            PULP_SELECT_WITH_TARGETS "pulp-cli"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             PASS_REGULAR_EXPRESSION "verified CLI host contract")
     endforeach()
 
@@ -1093,4 +1106,66 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(cli-doctor-caches-json PROPERTIES
         ENVIRONMENT "${_pulp_cli_caches_ctest_env}"
         PASS_REGULAR_EXPRESSION "\"healthy\":")
+
+    # After every definition above: naming a test before it exists is a
+    # configure error.
+    set_tests_properties(
+        cli-help
+        cli-forge-catalog-json
+        cli-forge-help
+        cli-forge-help-flag
+        cli-forge-unknown-subcommand
+        cli-doctor
+        cli-doctor-widgetbridge-generated-api
+        cli-doctor-versions
+        cli-doctor-ci
+        cli-doctor-validators
+        cli-doctor-host-quirks
+        cli-doctor-host-quirks-off
+        cli-doctor-host-quirks-validated
+        cli-status
+        cli-create-help
+        cli-run-help
+        cli-cache-status
+        cli-cache-help
+        cli-audio-help
+        cli-audio-formats-json
+        cli-audio-sampler-mip-help
+        cli-coverage-help
+        cli-coverage-help-flag
+        cli-coverage-unknown-subcommand
+        cli-coverage-diff-skip
+        cli-dsp-help
+        cli-dsp-help-flag
+        cli-dsp-unknown-subcommand
+        cli-dsp-capabilities-check
+        cli-dsp-capabilities-json
+        cli-minos-help
+        cli-minos-help-flag
+        cli-minos-unknown-subcommand
+        cli-minos-measure-no-path
+        cli-minos-measure-self
+        cli-minos-sweep-dryrun
+        cli-minos-update-bad-version
+        cli-minos-publish-runbook
+        cli-no-new-alias
+        cli-loop-help
+        cli-projects-help
+        cli-projects-list-empty
+        cli-doctor-versions-json
+        cli-doctor-caches-empty
+        cli-doctor-caches-json
+        cli-forge-catalog-write
+        cli-cache-status-subdir
+        cli-host-help
+        cli-host-missing-args
+        cli-host-missing-path-auv3-short-format
+        cli-host-missing-path-with-id
+        cli-host-missing-path-rescan-hint
+        cli-dsp-capabilities-write
+        cli-audio-excerpt-find-invalid-top
+        cli-audio-excerpt-find-invalid-min-score
+        PROPERTIES
+        PULP_SELECT_WITH_TARGETS "pulp-cli"
+        REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
 endif()
