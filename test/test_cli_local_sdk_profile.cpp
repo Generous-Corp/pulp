@@ -725,6 +725,13 @@ TEST_CASE("Vellum-mode SDK configure turns the mode on and forge-dev does not",
     REQUIRE(has(vellum, "-DPULP_ENABLE_DESIGN_IMPORT=ON"));
     REQUIRE(has(vellum, "-DPULP_PROFILE=dev"));
     REQUIRE(has(forge, "-DPULP_ENABLE_DESIGN_IMPORT=ON"));
+    // forge-dev and trace name the mode OFF, so a platform whose source default
+    // is Vellum still builds the UI their validator requires.
+    const auto trace = local_sdk::configure_arguments("/source", "/build", "/stage",
+                                                      trace_identity(), std::nullopt);
+    REQUIRE(has(forge, "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"));
+    REQUIRE(has(trace, "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"));
+    REQUIRE_FALSE(has(vellum, "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"));
 }
 
 TEST_CASE("Vellum-mode SDK validation accepts a build that really serves UI from Vellum",

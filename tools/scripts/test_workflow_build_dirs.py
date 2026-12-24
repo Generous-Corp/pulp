@@ -46,6 +46,88 @@ def workflow_named_step(path: Path, job: str, name: str) -> dict[str, object]:
     )
 
 
+UI_MODE_OPTION = "-DPULP_UI_FROM_VELLUM_IN_TREE="
+
+
+def pulp_configures(script: str) -> list[str]:
+    """Each command in a step's script that configures the Pulp checkout.
+
+    Line continuations (`\\` in sh, a backtick in pwsh) are joined first.
+    """
+    joined = re.sub(r"[\\`][ \t]*\n[ \t]*", " ", script)
+    source = r'-S\s+(?:\.|"?\$\{?PULP_UNTRUSTED_SOURCE\}?"?|"?\$PWD"?)(?=\s|$)'
+    return [
+        line.strip()
+        for line in joined.splitlines()
+        if not line.lstrip().startswith("#")
+        and re.search(r"\bcmake\b.*\s" + source, line)
+    ]
+
+
+def names_ui_mode(command: str, script: str) -> bool:
+    """Whether `command` passes the Vellum UI mode, itself or through an array
+    the same script fills."""
+    if UI_MODE_OPTION in command:
+        return True
+    for name in re.findall(r"\$\{(\w+)\[@\]", command):
+        filled = re.findall(rf"^\s*{name}\+?=\((.*?)\)\s*$", script, re.M | re.S)
+        if any(UI_MODE_OPTION in body for body in filled):
+            return True
+    return False
+
+
+class WorkflowUiModeTests(unittest.TestCase):
+    """Every workflow that configures Pulp says which UI it builds.
+
+    A configure that leaves PULP_UI_FROM_VELLUM_IN_TREE out takes the source
+    default, so changing that default for one platform would silently change
+    what the workflow builds and tests.
+    """
+
+    def test_every_pulp_configure_names_the_ui_mode(self) -> None:
+        try:
+            import yaml
+        except ImportError:  # pragma: no cover - workflow-lint installs PyYAML
+            raise unittest.SkipTest("PyYAML not installed")
+        found, unnamed = 0, []
+        for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.y*ml")):
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job, body in (document.get("jobs") or {}).items():
+                for step in body.get("steps") or []:
+                    script = step.get("run") or ""
+                    for command in pulp_configures(script):
+                        found += 1
+                        if not names_ui_mode(command, script):
+                            unnamed.append(f"{path.name} job {job}: {command[:120]}")
+        # A search that finds nothing would pass for the wrong reason.
+        self.assertGreater(found, 50)
+        self.assertEqual(
+            unnamed, [], f"pass {UI_MODE_OPTION}ON or OFF in each of these configures"
+        )
+
+    def test_detector_sees_each_spelling(self) -> None:
+        named = "cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF"
+        array = 'args=(-G Ninja\n  -DPULP_UI_FROM_VELLUM_IN_TREE=ON)\ncmake -S . -B b "${args[@]}"'
+        other = 'args=(-G Ninja)\n# -DPULP_UI_FROM_VELLUM_IN_TREE=ON\ncmake -S . -B b "${args[@]}"'
+        cases = {
+            named: [True],
+            "cmake -S . -B build \\\n  -DPULP_UI_FROM_VELLUM_IN_TREE=OFF": [True],
+            "cmake -S . -B build `\n  -DPULP_BUILD_TESTS=OFF": [False],
+            '"$RUN" cmake \\\n -S "$PULP_UNTRUSTED_SOURCE" -B "$D"': [False],
+            "emcmake cmake -S . -B build": [False],
+            array: [True],
+            other: [False],
+            "# cmake -S . -B build": [],
+            "cmake -S consumer -B build": [],
+            f"{named}\ncmake -S . -B second": [True, False],
+        }
+        for script, expected in cases.items():
+            with self.subTest(script=script):
+                self.assertEqual(
+                    [names_ui_mode(c, script) for c in pulp_configures(script)], expected
+                )
+
+
 class WorkflowBuildDirTests(unittest.TestCase):
     def test_build_matrix_uses_matrix_scoped_build_dir(self) -> None:
         text = BUILD_WORKFLOW.read_text(encoding="utf-8")

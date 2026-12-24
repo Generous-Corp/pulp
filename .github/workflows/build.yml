@@ -2891,7 +2891,7 @@ jobs:
             python3 tools/scripts/intel_canary_lint.py --mode=tree
           fi
           echo "Intel canary x86_64 GPU-off compile (sanitizer-matrix config)"
-          cmake -S . -B build-intel-canary \
+          cmake -S . -B build-intel-canary -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_ENABLE_GPU=OFF \
             -DPULP_BUILD_TESTS=OFF \
@@ -4844,7 +4844,7 @@ jobs:
 
       - name: Configure (matches release-cli.yml)
         run: |
-          cmake -S . -B build `
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_PROFILE=release `
             -DPULP_ENABLE_SCENE3D=OFF `
@@ -4933,7 +4933,7 @@ jobs:
         run: |
           if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = "C:/vcpkg" }
           Write-Host "VCPKG_ROOT = $env:VCPKG_ROOT"
-          cmake -S . -B build-midi2 `
+          cmake -S . -B build-midi2 -DPULP_UI_FROM_VELLUM_IN_TREE=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_BUILD_TESTS=OFF `
             -DPULP_BUILD_EXAMPLES=OFF `
@@ -4994,7 +4994,7 @@ jobs:
       - name: Configure (base Windows SDK — WinRT BLE backend)
         shell: pwsh
         run: |
-          cmake -S . -B build-ble `
+          cmake -S . -B build-ble -DPULP_UI_FROM_VELLUM_IN_TREE=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_BUILD_TESTS=OFF `
             -DPULP_BUILD_EXAMPLES=OFF

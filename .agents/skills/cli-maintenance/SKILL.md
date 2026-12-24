@@ -3884,7 +3884,9 @@ Gotchas:
 - **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
   Vellum UI mode options (the set CMakeLists.txt requires together) plus
   `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
-  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  own `forge-vellum-v1` root. The other profiles pass
+  `PULP_UI_FROM_VELLUM_IN_TREE=OFF` explicitly, because their validator refuses
+  the mode and the source default can differ per platform. Two traps: `PulpVellumResolve.cmake` prefers a
   Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
   release, so the configure runs under `env -u` for those (and `PULP_UI`,
   `PULP_VELLUM`); and the C++ validator only reads markers, so the install also

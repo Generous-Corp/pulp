@@ -424,7 +424,7 @@ jobs:
       - name: Build headless x86_64 fixture runners
         if: steps.fixture-scope.outputs.affected == 'true'
         run: |
-          cmake -S . -B build-android-fixtures -GNinja \
+          cmake -S . -B build-android-fixtures -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -GNinja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/30.0.14904198/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=x86_64 \
             -DANDROID_PLATFORM=android-26 \

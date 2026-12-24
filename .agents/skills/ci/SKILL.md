@@ -1440,6 +1440,15 @@ diff cannot reach the named tests, compare the totals before debugging the diff.
 `tools/scripts/test_workflow_build_dirs.py` pins the single assembly line and
 asserts no `cmake_args+=` append exists.
 
+**Every workflow that configures Pulp names its UI mode.** Pass
+`-DPULP_UI_FROM_VELLUM_IN_TREE=ON` or `OFF` in each `cmake -S .`. A configure
+that leaves it out takes the source default, so changing that default for a
+platform would silently change what the job builds and tests. Use `OFF` for a job
+that builds or tests Pulp's own UI code, and for one that turns on
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`, which the Vellum mode refuses.
+`WorkflowUiModeTests` in the same test file fails and names the configure that
+leaves it out.
+
 JIT runners exist in GitHub only while claiming a job, so an empty runner list
 is healthy-idle as well as dead. Conversely, an organization-visible idle
 runner is not proof that Pulp can assign it. Prove service with queue age,

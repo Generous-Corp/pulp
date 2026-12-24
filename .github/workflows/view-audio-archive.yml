@@ -185,7 +185,7 @@ jobs:
             -DPULP_USE_CCACHE=OFF
           )
           printf '%s\n' "${configure[@]}" >"${RUNNER_TEMP}/configure-args.txt"
-          cmake -S . -B build "${configure[@]}"
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF "${configure[@]}"
           tools/ci/governed-build.sh cmake --build build --config Release \
             --target pulp-view-audio pulp-view-core pulp-view-script pulp-design-import
           mkdir -p "${OUT}"
@@ -202,7 +202,7 @@ jobs:
           # timestamp leaking into the archive would break.
           configure=()
           while IFS= read -r arg; do configure+=("${arg}"); done <"${RUNNER_TEMP}/configure-args.txt"
-          cmake -S . -B build-rebuild "${configure[@]}"
+          cmake -S . -B build-rebuild -DPULP_UI_FROM_VELLUM_IN_TREE=OFF "${configure[@]}"
           tools/ci/governed-build.sh cmake --build build-rebuild --config Release \
             --target pulp-view-audio
 

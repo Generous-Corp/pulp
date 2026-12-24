@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           ci_python="$(python3 tools/ci/find_python311.py)"
-          cmake -S . -B build-o0 \
+          cmake -S . -B build-o0 -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DPULP_BUILD_TESTS=ON \
             -DPULP_BUILD_EXAMPLES=OFF \
