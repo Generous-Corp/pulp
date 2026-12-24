@@ -1,18 +1,29 @@
 name: View-audio archive
 
 # Builds the pulp-view-audio static archive at the commit this workflow runs
-# on, on a clean GitHub-hosted runner, and publishes it as assets of an
-# immutable prerelease tagged artifact/pulp-view-audio/<sha>. It runs only when
-# dispatched, and only on main; there is no input naming another commit, so it
-# only ever builds code that is already on the protected branch, and a
-# consumer pins whichever main commit was dispatched.
+# on, on a clean GitHub-hosted runner per platform, and publishes each one as
+# the assets of its own immutable prerelease:
+#
+#   darwin-arm64   artifact/pulp-view-audio/<sha>
+#   linux-arm64    artifact/pulp-view-audio-linux-arm64/<sha>
+#   linux-x64      artifact/pulp-view-audio-linux-x64/<sha>
+#
+# PLATFORMS in tools/scripts/view_audio_archive_manifest.py is that table, and
+# the build and publish matrices are generated from it. The releases are
+# separate because a published release is immutable: in a shared one, a failed
+# platform would hold back every other archive or could never be added later.
+#
+# It runs only when dispatched, and only on main; there is no input naming
+# another commit, so it only ever builds code that is already on the protected
+# branch, and a consumer pins whichever main commit was dispatched.
 #
 # A downstream package that carries a view unit (Vellum's mirror inertness
 # proof) needs the symbols this archive defines. It downloads the six assets
 # anonymously and runs, without a token:
 #
 #   python3 tools/scripts/view_audio_archive_manifest.py verify-release \
-#     --dir <assets> --source-sha <expected commit> --repository Generous-Corp/pulp
+#     --dir <assets> --source-sha <expected commit> --repository Generous-Corp/pulp \
+#     --platform <platform>
 #
 # which requires exactly the six assets and a matching SHA256SUMS, then runs,
 # for each of the five attested files (libpulp-view-audio.a,
@@ -49,7 +60,7 @@ name: View-audio archive
 # bytes, attests them and releases them.
 #
 # Identity is the manifest plus its attestation. The archive bytes depend on
-# the runner image's Xcode, so a later run for the same commit checks the
+# the runner image's compiler, so a later run for the same commit checks the
 # existing release instead of publishing a second, different archive.
 
 on:
@@ -65,7 +76,6 @@ concurrency:
 env:
   REPO: ${{ github.repository }}
   SOURCE_SHA: ${{ github.sha }}
-  TAG: artifact/pulp-view-audio/${{ github.sha }}
 
 jobs:
   request:
@@ -76,7 +86,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      published: ${{ steps.request.outputs.published }}
+      # The platforms this commit still needs, as the build and publish matrix.
+      pending: ${{ steps.request.outputs.pending }}
     steps:
       - name: Check out the tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,31 +109,47 @@ jobs:
             echo "::error::run this workflow on main; consumers verify --source-ref refs/heads/main"
             exit 1
           fi
-          if state=$(gh release view "${TAG}" --repo "${REPO}" --json isDraft --jq .isDraft 2>/dev/null) \
-              && [ "${state}" = "false" ]; then
-            # A published release is never rebuilt, so it must hold up as the
-            # archive of record: the consumer check, the tag and immutability.
-            gh release download "${TAG}" --repo "${REPO}" --dir "${RUNNER_TEMP}/published"
-            python3 tooling/tools/scripts/view_audio_archive_manifest.py verify-release \
-              --dir "${RUNNER_TEMP}/published" --source-sha "${SOURCE_SHA}" --repository "${REPO}"
-            gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '[.object.type, .object.sha] | @tsv' \
-              >"${RUNNER_TEMP}/tag.tsv"
-            gh api "repos/${REPO}/releases" --paginate \
-              --jq '.[] | select(.tag_name == env.TAG)' | jq -s . >"${RUNNER_TEMP}/release.json"
-            python3 tooling/tools/scripts/view_audio_archive_manifest.py check-release \
-              --releases "${RUNNER_TEMP}/release.json" --tag-ref "${RUNNER_TEMP}/tag.tsv" \
-              --out "${RUNNER_TEMP}/published" --source-sha "${SOURCE_SHA}"
-            echo "::notice::${TAG} is already published and verifies; it is the archive of record."
-            echo "published=true" >>"${GITHUB_OUTPUT}"
-          else
-            echo "published=false" >>"${GITHUB_OUTPUT}"
-          fi
+          tool=tooling/tools/scripts/view_audio_archive_manifest.py
+          python3 "${tool}" platforms --source-sha "${SOURCE_SHA}" >"${RUNNER_TEMP}/platforms.json"
+          mapfile -t rows < <(jq -c '.[]' "${RUNNER_TEMP}/platforms.json")
+          test "${#rows[@]}" -gt 0
+          : >"${RUNNER_TEMP}/pending.jsonl"
+          for row in "${rows[@]}"; do
+            platform=$(jq -r .platform <<<"${row}")
+            TAG=$(jq -r .tag <<<"${row}")
+            export TAG
+            if state=$(gh release view "${TAG}" --repo "${REPO}" --json isDraft --jq .isDraft 2>/dev/null) \
+                && [ "${state}" = "false" ]; then
+              # A published release is never rebuilt, so it must hold up as the
+              # archive of record: the consumer check, the tag and immutability.
+              work="${RUNNER_TEMP}/published/${platform}"
+              mkdir -p "${work}"
+              gh release download "${TAG}" --repo "${REPO}" --dir "${work}/assets"
+              python3 "${tool}" verify-release --platform "${platform}" \
+                --dir "${work}/assets" --source-sha "${SOURCE_SHA}" --repository "${REPO}"
+              gh api "repos/${REPO}/git/ref/tags/${TAG}" --jq '[.object.type, .object.sha] | @tsv' \
+                >"${work}/tag.tsv"
+              gh api "repos/${REPO}/releases" --paginate \
+                --jq '.[] | select(.tag_name == env.TAG)' | jq -s . >"${work}/release.json"
+              python3 "${tool}" check-release \
+                --releases "${work}/release.json" --tag-ref "${work}/tag.tsv" \
+                --out "${work}/assets" --source-sha "${SOURCE_SHA}"
+              echo "::notice::${TAG} is already published and verifies; it is the archive of record."
+            else
+              printf '%s\n' "${row}" >>"${RUNNER_TEMP}/pending.jsonl"
+            fi
+          done
+          echo "pending=$(jq -cs . "${RUNNER_TEMP}/pending.jsonl")" >>"${GITHUB_OUTPUT}"
 
   build:
-    name: Build pulp-view-audio
+    name: Build pulp-view-audio (${{ matrix.platform }})
     needs: request
-    if: needs.request.outputs.published != 'true'
-    runs-on: macos-15
+    if: needs.request.outputs.pending != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.request.outputs.pending) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     permissions:
       contents: read
@@ -133,6 +160,8 @@ jobs:
       # Every object is compiled in this job; nothing an earlier job wrote is
       # read back into an attested archive.
       CCACHE_DISABLE: '1'
+      PLATFORM: ${{ matrix.platform }}
+      ARCHIVE: ${{ matrix.archive }}
       OUT: ${{ github.workspace }}/out
     steps:
       - name: Isolate the build from shared caches
@@ -163,6 +192,12 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        working-directory: source
+        shell: bash
+        run: python3 tools/ci/install_linux_build_deps.py --profile native --extra-packages ninja-build
+
       - name: Bootstrap dependencies
         working-directory: source
         shell: bash
@@ -189,7 +224,7 @@ jobs:
           tools/ci/governed-build.sh cmake --build build --config Release \
             --target pulp-view-audio pulp-view-core pulp-view-script pulp-design-import
           mkdir -p "${OUT}"
-          cp build/core/view/libpulp-view-audio.a "${OUT}/libpulp-view-audio.a"
+          cp "build/core/view/${ARCHIVE}" "${OUT}/${ARCHIVE}"
 
       - name: Rebuild in a separate build directory
         working-directory: source
@@ -216,8 +251,8 @@ jobs:
           done <"${RUNNER_TEMP}/configure-args.txt"
           lib=source/build/core/view
           python3 source/tools/scripts/view_audio_archive_manifest.py describe \
-            --platform darwin-arm64 \
-            --archive "${OUT}/libpulp-view-audio.a" \
+            --platform "${PLATFORM}" \
+            --archive "${OUT}/${ARCHIVE}" \
             --source-sha "${SOURCE_SHA}" \
             --source-root source \
             --floor-out "${OUT}/pulp-view-audio-symbol-floor.txt" \
@@ -229,13 +264,14 @@ jobs:
             --cmake-cache source/build/CMakeCache.txt \
             --build-dir source/build \
             --rebuild-dir source/build-rebuild \
-            --rebuild-archive source/build-rebuild/core/view/libpulp-view-audio.a \
+            --rebuild-archive "source/build-rebuild/core/view/${ARCHIVE}" \
             "${configure_flags[@]}"
           cat "${OUT}/pulp-view-audio-archive.manifest.json"
           # A failing floor gate must not reach the publish job: the commit's
           # immutable tag could never be used again.
           python3 source/tools/scripts/view_audio_archive_manifest.py verify \
-            --archive "${OUT}/libpulp-view-audio.a" \
+            --platform "${PLATFORM}" \
+            --archive "${OUT}/${ARCHIVE}" \
             --manifest "${OUT}/pulp-view-audio-archive.manifest.json" \
             --floor "${OUT}/pulp-view-audio-symbol-floor.txt" \
             --gate "${OUT}/pulp-view-audio-symbol-floor-gate.txt" \
@@ -243,7 +279,7 @@ jobs:
             --require-gate-pass \
             --require-identical-rebuild
           (cd "${OUT}" && shasum -a 256 \
-            libpulp-view-audio.a \
+            "${ARCHIVE}" \
             pulp-view-audio-archive.manifest.json \
             pulp-view-audio-symbol-floor.txt \
             pulp-view-audio-symbol-floor-gate.txt >SHA256SUMS)
@@ -252,15 +288,24 @@ jobs:
       - name: Hand the archive to the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pulp-view-audio-${{ github.sha }}
+          name: pulp-view-audio-${{ matrix.platform }}-${{ github.sha }}
           path: out/
           if-no-files-found: error
           retention-days: 30
 
   publish:
-    name: Attest and publish pulp-view-audio
+    name: Attest and publish pulp-view-audio (${{ matrix.platform }})
     needs: [request, build]
-    if: needs.request.outputs.published != 'true'
+    # Not the implicit success(): that would hold back every platform when one
+    # build fails. A platform whose build failed uploaded no archive, so its
+    # own leg stops at the download, before it can sign or tag anything.
+    if: >-
+      !cancelled() && needs.request.result == 'success'
+      && needs.request.outputs.pending != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.request.outputs.pending) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -268,6 +313,9 @@ jobs:
       id-token: write
       attestations: write
     env:
+      TAG: ${{ matrix.tag }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCHIVE: ${{ matrix.archive }}
       OUT: ${{ github.workspace }}/out
     steps:
       - name: Check out the tooling
@@ -279,7 +327,7 @@ jobs:
       - name: Receive the archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: pulp-view-audio-${{ github.sha }}
+          name: pulp-view-audio-${{ matrix.platform }}-${{ github.sha }}
           path: out
 
       - name: Re-verify the build's bytes
@@ -288,7 +336,8 @@ jobs:
           set -euo pipefail
           (cd "${OUT}" && sha256sum -c SHA256SUMS)
           python3 tooling/tools/scripts/view_audio_archive_manifest.py verify \
-            --archive "${OUT}/libpulp-view-audio.a" \
+            --platform "${PLATFORM}" \
+            --archive "${OUT}/${ARCHIVE}" \
             --manifest "${OUT}/pulp-view-audio-archive.manifest.json" \
             --floor "${OUT}/pulp-view-audio-symbol-floor.txt" \
             --gate "${OUT}/pulp-view-audio-symbol-floor-gate.txt" \
@@ -324,7 +373,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            out/libpulp-view-audio.a
+            out/${{ matrix.archive }}
             out/pulp-view-audio-archive.manifest.json
             out/pulp-view-audio-symbol-floor.txt
             out/pulp-view-audio-symbol-floor-gate.txt
@@ -338,11 +387,11 @@ jobs:
           DRAFT_EXISTS: ${{ steps.existing.outputs.draft }}
         run: |
           set -euo pipefail
-          title="pulp-view-audio archive ${SOURCE_SHA:0:12}"
-          notes="pulp-view-audio static archive (darwin-arm64, Release) built from ${SOURCE_SHA} by ${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}.
+          title="pulp-view-audio archive ${SOURCE_SHA:0:12} (${PLATFORM})"
+          notes="pulp-view-audio static archive (${PLATFORM}, Release) built from ${SOURCE_SHA} by ${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}.
 
           Verify the downloaded assets, without a token:
-            python3 tools/scripts/view_audio_archive_manifest.py verify-release --dir <assets> --source-sha ${SOURCE_SHA} --repository ${REPO}
+            python3 tools/scripts/view_audio_archive_manifest.py verify-release --dir <assets> --source-sha ${SOURCE_SHA} --repository ${REPO} --platform ${PLATFORM}
           That runs gh attestation verify on all five attested files with --bundle pulp-view-audio-archive.sigstore.json --repo ${REPO} --signer-workflow ${REPO}/.github/workflows/view-audio-archive.yml --source-ref refs/heads/main --source-digest ${SOURCE_SHA} --deny-self-hosted-runners, checks SHA256SUMS, and runs verify with the floor, the gate output, --require-gate-pass and --require-identical-rebuild."
           if [ "${DRAFT_EXISTS}" = "true" ]; then
             # The draft already holds exactly these bytes and a bundle (checked
@@ -358,7 +407,7 @@ jobs:
                 -f ref="refs/tags/${TAG}" -f sha="${SOURCE_SHA}" >/dev/null
             fi
             gh release create "${TAG}" \
-              "${OUT}/libpulp-view-audio.a" \
+              "${OUT}/${ARCHIVE}" \
               "${OUT}/pulp-view-audio-archive.manifest.json" \
               "${OUT}/pulp-view-audio-symbol-floor.txt" \
               "${OUT}/pulp-view-audio-symbol-floor-gate.txt" \
@@ -391,7 +440,8 @@ jobs:
           # bundle a reused draft carries.
           gh release download "${TAG}" --repo "${REPO}" --dir "${RUNNER_TEMP}/draft-assets"
           python3 tooling/tools/scripts/view_audio_archive_manifest.py verify-release \
-            --dir "${RUNNER_TEMP}/draft-assets" --source-sha "${SOURCE_SHA}" --repository "${REPO}"
+            --dir "${RUNNER_TEMP}/draft-assets" --source-sha "${SOURCE_SHA}" --repository "${REPO}" \
+            --platform "${PLATFORM}"
 
       - name: Publish the release
         shell: bash

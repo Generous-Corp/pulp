@@ -686,7 +686,10 @@ class WorkflowContractTests(unittest.TestCase):
         # No input can name another commit, and no checkout overrides the ref.
         self.assertNotIn("inputs.", self.text)
         self.assertEqual(self.doc["env"]["SOURCE_SHA"], "${{ github.sha }}")
-        self.assertEqual(self.doc["env"]["TAG"], "artifact/pulp-view-audio/${{ github.sha }}")
+        self.assertNotIn("TAG", self.doc["env"])
+        request = self.steps(self.doc["jobs"]["request"])["Check the request"]["run"]
+        self.assertIn('platforms --source-sha "${SOURCE_SHA}"', request)
+        self.assertEqual(self.doc["jobs"]["publish"]["env"]["TAG"], "${{ matrix.tag }}")
         for job in self.doc["jobs"].values():
             for step in job["steps"]:
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
@@ -707,7 +710,12 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_build_is_clean_hosted_governed_and_holds_no_credentials(self):
         job = self.jobs()["build"]
-        self.assertEqual(job["runs-on"], "macos-15")
+        # The runner comes from PLATFORMS, and every one is GitHub-hosted: the
+        # attestation check denies self-hosted runners.
+        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual({name: row.runner for name, row in tool.PLATFORMS.items()},
+                         {"darwin-arm64": "macos-15", "linux-arm64": "ubuntu-24.04-arm",
+                          "linux-x64": "ubuntu-24.04"})
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertEqual(job["env"]["ZERO_AR_DATE"], "1")
         self.assertEqual(job["env"]["CCACHE_DISABLE"], "1")
@@ -721,6 +729,38 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("tools/ci/governed-build.sh cmake --build build ", body)
         self.assertNotIn("--parallel", self.text)
 
+    def test_one_failed_platform_does_not_hold_back_the_others(self):
+        jobs = self.jobs()
+        for name in ("build", "publish"):
+            self.assertEqual(jobs[name]["strategy"],
+                             {"fail-fast": False,
+                              "matrix": {"include": "${{ fromJSON(needs.request.outputs.pending) }}"}})
+        # publish runs past a failed build, so the archive must be the failed
+        # platform's own, uploaded only after its checks passed.
+        self.assertEqual(jobs["publish"]["if"], "!cancelled() && needs.request.result == 'success' "
+                                                "&& needs.request.outputs.pending != '[]'")
+        build, publish = self.steps(jobs["build"]), self.steps(jobs["publish"])
+        upload = build["Hand the archive to the publish job"]
+        self.assertEqual(upload["with"]["name"], "pulp-view-audio-${{ matrix.platform }}-${{ github.sha }}")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(publish["Receive the archive"]["with"]["name"], upload["with"]["name"])
+        names = list(build)
+        self.assertEqual(names[-2:], ["Describe the archive", "Hand the archive to the publish job"])
+        for job in ("build", "publish"):
+            for step in jobs[job]["steps"]:
+                self.assertNotIn("continue-on-error", step)
+                self.assertNotIn("always()", str(step.get("if", "")))
+                self.assertNotIn("failure()", str(step.get("if", "")))
+
+    def test_every_archive_check_names_the_platform(self):
+        runs = [step.get("run", "") for job in self.jobs().values() for step in job["steps"]]
+        checks = [call for run in runs
+                  for call in re.findall(r"(?:manifest\.py|\"\$\{tool\}\") (?:describe|verify|verify-release) "
+                                         r"(?:[^\n]*\\\n)*[^\n]*", run)]
+        self.assertEqual(len(checks), 6)  # one is the command the release notes give
+        for call in checks:
+            self.assertRegex(call, r'--platform "?\$\{(?:PLATFORM|platform)\}"?')
+
     def test_rebuild_uses_a_separate_build_directory(self):
         steps = self.steps(self.jobs()["build"])
         rebuild = steps["Rebuild in a separate build directory"]["run"]
@@ -729,7 +769,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("rm ", rebuild)
         describe = steps["Describe the archive"]["run"]
         self.assertIn("--rebuild-dir source/build-rebuild", describe)
-        self.assertIn("--rebuild-archive source/build-rebuild/", describe)
+        self.assertIn('--rebuild-archive "source/build-rebuild/', describe)
 
     def test_a_failing_floor_gate_stops_before_publish(self):
         describe = self.steps(self.jobs()["build"])["Describe the archive"]["run"]
@@ -772,9 +812,11 @@ class WorkflowContractTests(unittest.TestCase):
         steps = self.steps(self.jobs()["publish"])
         attest = steps["Attest the archive and its manifest"]
         self.assertTrue(attest["uses"].startswith("actions/attest@"))
-        subjects = attest["with"]["subject-path"].split()
-        self.assertEqual(sorted(p.split("/", 1)[1] for p in subjects), sorted(tool.attested("darwin-arm64")))
-        self.assertNotIn("TAG", self.jobs()["publish"]["env"])
+        subjects = attest["with"]["subject-path"].replace("{{ matrix.archive }}", "{{matrix.archive}}").split()
+        for row in tool.PLATFORMS.values():
+            self.assertEqual(sorted(p.split("/", 1)[1].replace("${{matrix.archive}}", row.archive)
+                                    for p in subjects),
+                             sorted((row.archive, *tool.attested("darwin-arm64")[1:])))
         stage = steps["Stage the release as a draft"]["run"]
         self.assertIn("--verify-tag --target \"${SOURCE_SHA}\"", stage)
         self.assertIn("--draft --prerelease --latest=false", stage)
@@ -798,18 +840,23 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_an_existing_published_release_is_verified_not_trusted(self):
         request = self.steps(self.jobs()["request"])["Check the request"]["run"]
-        published = request.split('[ "${state}" = "false" ]; then', 1)[1].split("else", 1)[0]
-        for needle in ("gh release download", "verify-release", "check-release", "published=true"):
+        published, pending = request.split('[ "${state}" = "false" ]; then', 1)[1].split("\n  else\n", 1)
+        for needle in ("gh release download", "verify-release", "check-release"):
             self.assertIn(needle, published)
-        self.assertLess(published.index("verify-release"), published.index("published=true"))
+        # Only a platform with no published release is queued for a build.
+        self.assertNotIn("pending.jsonl", published)
+        self.assertIn('>>"${RUNNER_TEMP}/pending.jsonl"', pending.split("fi", 1)[0])
 
     def test_the_documented_check_is_token_free_and_covers_every_attested_file(self):
         header = self.text.split("\non:", 1)[0]
         for needle in ("verify-release", "--bundle pulp-view-audio-archive.sigstore.json",
                        "--source-ref refs/heads/main --source-digest <expected commit>",
                        "--deny-self-hosted-runners", "--floor --gate --source-sha --require-gate-pass",
-                       "--require-identical-rebuild", *tool.attested("darwin-arm64")):
+                       "--require-identical-rebuild", *tool.attested("darwin-arm64"),
+                       "--platform <platform>"):
             self.assertIn(needle, header)
+        for name, row in tool.PLATFORMS.items():
+            self.assertRegex(header, rf"#   {name} +{re.escape(row.tag_prefix)}/<sha>\n")
 
     def test_the_build_job_restores_no_cache(self):
         # The build runs this commit's setup.sh and build with the runner's
@@ -841,8 +888,43 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_a_published_release_is_never_rebuilt(self):
         self.assertIn("already published", self.text)
-        for job in ("build", "publish"):
-            self.assertEqual(self.jobs()[job]["if"], "needs.request.outputs.published != 'true'")
+        self.assertEqual(self.jobs()["build"]["if"], "needs.request.outputs.pending != '[]'")
+        self.assertEqual(self.jobs()["request"]["outputs"], {"pending": "${{ steps.request.outputs.pending }}"})
+
+    def test_the_request_step_queues_only_unpublished_platforms(self):
+        # The step's own script, against a gh that reports one published tag.
+        published = tool.PLATFORMS["darwin-arm64"].tag_prefix + "/" + SOURCE
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "bin").mkdir()
+            scripts = root / "tooling/tools/scripts"
+            scripts.mkdir(parents=True)
+            # The checks have their own tests; here each call is only logged.
+            write_exe(scripts / "view_audio_archive_manifest.py", (
+                "import pathlib, runpy, sys\n"
+                "if sys.argv[1] == 'platforms':\n"
+                f"    runpy.run_path({str(MODULE_PATH)!r}, run_name='__main__')\n"
+                f"pathlib.Path({str(root / 'calls')!r}).open('a').write(' '.join(sys.argv[1:]) + '\\n')\n"))
+            write_exe(root / "bin/gh", (
+                "import sys\n"
+                "if sys.argv[1:3] == ['release', 'view']:\n"
+                f"    if sys.argv[3] != {published!r}: raise SystemExit(1)\n"
+                "    print('false')\n"
+                "elif sys.argv[1] == 'api': print('{}')\n"))
+            env = {**os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                   "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(root / "output"), "REPO": "r",
+                   "SOURCE_SHA": SOURCE, "GITHUB_REF": "refs/heads/main"}
+            script = self.steps(self.jobs()["request"])["Check the request"]["run"]
+            if subprocess.run(["bash", "-c", "type mapfile && type jq"], capture_output=True).returncode:
+                self.skipTest("needs jq and a bash with mapfile")
+            proc = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            key, _, value = (root / "output").read_text(encoding="utf-8").strip().partition("=")
+            self.assertEqual(key, "pending")
+            self.assertEqual([row["platform"] for row in json.loads(value)], ["linux-arm64", "linux-x64"])
+            calls = (root / "calls").read_text(encoding="utf-8").splitlines()
+            self.assertEqual([call.split()[0] for call in calls], ["verify-release", "check-release"])
+            self.assertIn("--platform darwin-arm64", calls[0])
 
 
 def job_text(value) -> str:
