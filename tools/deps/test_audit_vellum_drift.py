@@ -326,8 +326,8 @@ class GpuRuntimePinTests(unittest.TestCase):
         path.write_text(json.dumps(lock), encoding="utf-8")
 
     def test_all_gpu_runtime_platform_rows_pass(self) -> None:
-        platforms = ("darwin-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64",
-                     "ios-device-arm64", "ios-simulator-arm64", "android-arm64-v8a",
+        platforms = ("darwin-universal", "darwin-x64", "linux-x64", "linux-arm64", "windows-x64",
+                     "windows-arm64", "ios-device-arm64", "ios-simulator-arm64", "android-arm64-v8a",
                      "android-x86_64", "wasm32")
         self.add_gpu_runtime_rows(**{key: f"{i:064x}" for i, key in enumerate(platforms, 1)})
         with mock.patch.object(audit, "run_gpu_runtime_driver",

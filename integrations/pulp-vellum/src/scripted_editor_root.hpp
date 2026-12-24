@@ -89,8 +89,18 @@ template <typename Session> class ScriptedEditorRoot final : public ::vellum::vi
         // ContractEditorSession reconciles store listeners before calling Editor::idle().
         if (supports_reload_) {
             const auto generation = processor_.editor_reload_generation();
-            if (generation != reload_generation_ && session_.reload())
+            if (generation != reload_generation_) {
+                // Record the change first. A refused reload keeps the last good
+                // UI and would be refused again, so it is tried once per change,
+                // not once per tick. The session's own file watcher reloads when
+                // the script itself is edited.
                 reload_generation_ = generation;
+                std::string error;
+                if (!session_.reload(&error))
+                    runtime::log_error("Vellum scripted editor kept its last UI; '{}' failed to "
+                                       "reload: {}",
+                                       session_.script_label(), error);
+            }
         }
         session_.poll();
 #if defined(PULP_VELLUM_AUDIO)
