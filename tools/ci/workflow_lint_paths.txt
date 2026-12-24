@@ -66,6 +66,9 @@ tools/scripts/package_cli.py
 tools/scripts/test_package_cli.py
 tools/scripts/release_build_matrix.py
 tools/scripts/test_release_build_matrix.py
+# release_build_matrix.py reads which platforms the lock pins a Vellum SDK for.
+pulp.lock
+tools/deps/pulp_lock.py
 tools/scripts/release_platform_subset_check.py
 tools/scripts/test_release_platform_subset_check.py
 tools/scripts/sdk_provenance.py

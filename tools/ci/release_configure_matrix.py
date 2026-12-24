@@ -162,6 +162,7 @@ SCOPE_GLOBS = (
     "tools/toolchain/**",
     "external/**",
     ".gitmodules",
+    "pulp.lock",
     "setup.sh",
     ".mise.toml",
     ".mise.toolchain.toml",
