@@ -302,11 +302,27 @@ run_ctest() {
             >/dev/null
     fi
 }
+# `ctest --rerun-failed` runs the WHOLE suite, unfiltered, when it has no list of
+# failures. A disk that fills mid-suite stops CTest writing that list, and the
+# unfiltered replay then spent the rest of the job budget and lost the report.
+# Remove any stale list so that only this pass can authorize a replay.
+FAILED_TESTS_LOG="Testing/Temporary/LastTestsFailed.log"
+rm -f "${FAILED_TESTS_LOG}"
 run_ctest || CTEST_RC=$?
-echo "=== Free space after tests: $(coverage_free_kib) KiB ==="
+COVERAGE_FREE_AFTER_TESTS="$(coverage_free_kib)"
+echo "=== Free space after tests: ${COVERAGE_FREE_AFTER_TESTS} KiB ==="
+# Name what holds the space while it is still there. Below 5 GiB only.
+if [[ "${COVERAGE_FREE_AFTER_TESTS:-0}" -lt 5242880 ]]; then
+    echo "=== Low disk after tests; largest build-tree and TMPDIR entries (KiB) ==="
+    du -sk ./* "${TMPDIR:-/tmp}"/* 2>/dev/null | sort -rn | head -25 || true
+fi
 if [[ "${CTEST_RC}" -ne 0 ]]; then
-    echo "=== ctest failed with exit ${CTEST_RC}; replaying failed tests for diagnostics. Coverage report WILL be generated from partial profile data. ==="
-    ctest --rerun-failed --output-on-failure -j"${CTEST_JOBS}" --timeout "${CTEST_PER_TEST_TIMEOUT}" || true
+    if [[ -s "${FAILED_TESTS_LOG}" ]]; then
+        echo "=== ctest failed with exit ${CTEST_RC}; replaying failed tests for diagnostics. Coverage report WILL be generated from partial profile data. ==="
+        ctest --rerun-failed --output-on-failure -j"${CTEST_JOBS}" --timeout "${CTEST_PER_TEST_TIMEOUT}" || true
+    else
+        echo "=== ctest failed with exit ${CTEST_RC} and recorded no failed-test list (full disk?); NOT replaying, because that would rerun the whole suite. ===" >&2
+    fi
 fi
 
 coverage_phase "Merging profiles"
