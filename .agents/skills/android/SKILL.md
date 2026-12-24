@@ -1121,27 +1121,15 @@ adb logcat -s Pulp | grep "Audio peak"
 
 This logs every ~3 seconds. If peaks are >0 but you hear nothing, the issue is the emulator audio pipe, not the synth.
 
-## Render Thread with Looper (ANR Prevention)
+## No Render Thread
 
-Dawn shader compilation takes 10-15 seconds on the emulator. Running it on the main thread causes ANR. The fix: a dedicated render thread with its own Looper for AChoreographer:
+Do not add a render thread to `PulpSurfaceView`. Vellum's window host creates the
+GPU device, draws and handles touch on the main thread, driven by Choreographer.
+`test_android_surface_runtime_contract.py` fails if the view starts a thread or
+posts its surface callbacks.
 
-```kotlin
-// Kotlin: launch render thread in surfaceCreated
-renderThread = Thread({
-    Looper.prepare()              // AChoreographer needs a Looper
-    renderLooper = Looper.myLooper()
-    nativeOnSurfaceCreated(holder.surface)  // Dawn init happens here (slow)
-    initComplete = true
-    Looper.loop()                 // Blocks — processes AChoreographer callbacks
-}, "PulpRenderThread").also { it.start() }
-```
-
-Key rules:
-- **AChoreographer requires a thread with a Looper** — plain `std::thread` won't work
-- **Dawn/Skia context must be used from the thread that created them** — render-thread affinity
-- **Touch events must NOT call android_render_frame()** — the choreographer loop handles all rendering
-- **surfaceDestroyed must be non-blocking during init** — if Dawn is still compiling, don't join/block
-- **Quit the Looper on surface destroy**: `renderLooper?.quitSafely()` + `thread.join(5000)`
+The first start blocks the main thread for about 1 s on an emulator with
+`-gpu host`. Keep other slow work out of `surfaceCreated` and `surfaceChanged`.
 
 ### Emulator GPU Mode — NEVER Use swiftshader_indirect
 

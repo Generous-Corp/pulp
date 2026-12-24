@@ -72,6 +72,8 @@ class PulpActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The user can also come back to this Activity from one opened later.
+        newest = this
         // Request audio focus so the system doesn't mute our Oboe stream
         audioFocus.requestFocus()
         if (PulpApplication.nativeLoaded) nativeOnForeground()

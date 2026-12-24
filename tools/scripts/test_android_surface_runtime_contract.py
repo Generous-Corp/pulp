@@ -126,7 +126,9 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
             self.assertIn(native, body[: body.index("\n    }\n")])
 
     def test_a_replaced_activity_leaves_the_synth_running(self) -> None:
-        self.assertIn("newest = this", ACTIVITY[ACTIVITY.index("override fun onCreate(") :])
+        for start, end in (("onCreate", "onResume"), ("onResume", "onPause")):
+            body = ACTIVITY.split(f"override fun {start}(")[1].split(f"override fun {end}(")[0]
+            self.assertIn("newest = this", body)
         destroy = ACTIVITY[ACTIVITY.index("override fun onDestroy(") :]
         destroy = destroy[: destroy.index("\n    }\n")]
         self.assertLess(destroy.index("if (newest === this)"), destroy.index("nativeOnShutdown()"))

@@ -35,9 +35,11 @@ class PulpSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         accessibilityDelegate = PulpAccessibilityDelegate()
 
-        // Pass system bar insets (status bar, nav bar) to C++ for safe area padding
+        // The space that the system bars and camera cut-outs take, for the padding in C++
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             val density = resources.displayMetrics.density
             if (PulpApplication.nativeLoaded) {
                 // The C++ view system works in dp.
@@ -45,7 +47,7 @@ class PulpSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Ca
                     bars.top / density, bars.bottom / density,
                     bars.left / density, bars.right / density
                 )
-                Log.i(TAG, "Safe area insets (dp): top=${bars.top/density} bottom=${bars.bottom/density}")
+                Log.i(TAG, "Safe area insets (dp): top=${bars.top/density} bottom=${bars.bottom/density} left=${bars.left/density} right=${bars.right/density}")
             }
             insets
         }
