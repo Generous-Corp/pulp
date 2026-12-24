@@ -7310,6 +7310,12 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired.
 
+After the Windows Release build succeeds, the workflow runs
+`cmake-pulp-windows-std-exceptions` separately from the main CTest suite.
+The probe builds against the installed SDK and checks that C++ exceptions
+propagate through consumers linked with the Skia and Dawn archives. The
+step fails if the probe is missing or fails.
+
 ### `debug-o0.yml` — the clean -O0 full-suite lane
 
 Decisions contract row #9 requires one unoptimised full-suite lane: an ODR
