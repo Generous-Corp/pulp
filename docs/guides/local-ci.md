@@ -9445,6 +9445,8 @@ release asset now goes through one policy, `tools/scripts/download_retry.py`:
 - Retried: HTTP 408/425/429/500/502/503/504, timeouts, connection resets and
   truncated bodies. A numeric `Retry-After` overrides the schedule (capped at
   60 seconds).
+- A connection that delivers nothing for 30 seconds is a timeout. This bounds
+  silence, not the whole transfer.
 - Not retried: any other status (a 403/404 is a bad pin or a revoked asset) and
   a full disk. The helper never inspects the bytes; each caller keeps its own
   sha256 check.
