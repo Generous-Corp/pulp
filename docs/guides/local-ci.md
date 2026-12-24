@@ -2146,32 +2146,32 @@ Release macOS legs (`release-cli.yml`, `sign-and-release.yml`, and
 `release-path-pr-gate.yml`'s legacy fallback) route through
 `PULP_RELEASE_MACOS_RUNS_ON_JSON`, which is deliberately **set to the base gate
 label set** (`self-hosted, macOS, ARM64, pulp-build, pulp-build-vm`). TartCI's
-event-class-v2 gate slots mint runners only for `Build and Test` jobs that
-carry a class label, so no slot boots *for* a release job. GitHub, however,
-hands a queued job to any idle registered runner whose labels are a superset,
-so release jobs run on whichever gate runner comes free. Service is
-**opportunistic**: it has served every release since the variable was set, but
-it depends on concurrent gate demand and competes with PRs for the same slots.
-The contract records this as `opportunistic_service`, and static mode reports
-those rows `OPPORTUNISTIC` rather than `REACHABLE` (not blocking; the row goes
-`UNSERVED` and fails if no gate registration carries the labels):
+release tiers on the gate slots mint runners for `Release CLI`, `Sign and
+Release` and `Release-path PR gate`, so static mode reports those rows
+`REACHABLE`. `Nightly iOS compile gate` uses the same labels and no slot boots
+for it. GitHub hands a queued job to any idle registered runner whose labels are
+a superset, so its service is **opportunistic**: it depends on other demand and
+competes for the same slots. The contract records this as
+`opportunistic_service`, and static mode reports that row `OPPORTUNISTIC` (not
+blocking; it goes `UNSERVED` and fails if no registration minted for `Build and
+Test` carries the labels):
 
 ```text
-PULP_RELEASE_MACOS_RUNS_ON_JSON  required expect    Release CLI  OPPORTUNISTIC  no registration mints for 'Release CLI'; idle runners minted for ['Build and Test'] carry the labels (...)
-PULP_RELEASE_MACOS_RUNS_ON_JSON  required fallback  Release CLI  UNSERVED       no Generous-Corp/pulp registration advertises ['pulp-gate-fast']
-PULP_RELEASE_MACOS_RUNS_ON_JSON  required rollback  -            HOSTED         GitHub-hosted allowlist
+PULP_RELEASE_MACOS_RUNS_ON_JSON  required expect    Release CLI               REACHABLE      by ...:pulp-gate/pulp-release-tagged
+PULP_RELEASE_MACOS_RUNS_ON_JSON  required expect    Nightly iOS compile gate  OPPORTUNISTIC  no registration mints for 'Nightly iOS compile gate'; ...
+PULP_RELEASE_MACOS_RUNS_ON_JSON  required fallback  Release CLI               UNSERVED       labels advertised by ... only for other workflows
+PULP_RELEASE_MACOS_RUNS_ON_JSON  required rollback  -                         HOSTED         GitHub-hosted allowlist
 ```
 
 The dedicated `pulp-build-vm-release` lane (m5's legacy `pulp-release` slot,
-which yields to `Build and Test`) still exists but nothing routes to it, pending
-a redesign that folds the release classes into the v2 gate lane.
+which yields to `Build and Test`) still exists but nothing routes to it.
 
 **Unsetting the variable is not a rollback.** The resolver chain
 (`resolve_release_runners.py`, and `release-path-pr-gate.yml`) falls through to
-`PULP_LOCAL_MACOS_RUNS_ON_JSON`, whose label set carries `pulp-gate-fast`. No
-registration advertises that label (`build.yml` rewrites it per event; the
-release workflows do not), so a release darwin-arm64 leg routed there queues
-forever.
+`PULP_LOCAL_MACOS_RUNS_ON_JSON`, whose label set carries
+`pulp-build-pr-head`. Only `Build and Test` runners are minted with that class
+label (`build.yml` rewrites it per event; the release workflows do not), so a
+release darwin-arm64 leg routed there queues.
 
 The served break-glass rollback is to **set** the variable to the lane's
 `break_glass_rollback`, GitHub-hosted `["macos-15"]`
@@ -2377,8 +2377,8 @@ capacity is idle.
 
 The three Apple Silicon Macs that serve the required `macos` gate (m3, m5, m1) are
 deliberately absent from `expected_host`, and the reason is the matching rule above:
-they carry no host-identifying label. Every gate runner on all three registers the
-same set — `self-hosted, macOS, ARM64, pulp-build, pulp-build-vm, pulp-gate-fast` —
+they carry no host-identifying label. Gate runners on all three register the
+same base set, `self-hosted, macOS, ARM64, pulp-build, pulp-build-vm`, plus a class label,
 and the labels that vary between them (`pulp-build-studio`,
 `pulp-build-vm-secondary`) describe a *role*, not a machine. m1's and m5's gate
 runners are label-identical. There is no `pulp-host-m3` analogue to the
@@ -5932,8 +5932,8 @@ consuming workflow before calling one of these a black hole:
 
 - **`PULP_RELEASE_MACOS_RUNS_ON_JSON` is set to the gate's base labels, not
   unset.** Unsetting it falls through to `PULP_LOCAL_MACOS_RUNS_ON_JSON`, whose
-  `pulp-gate-fast` label no registration advertises, so releases would queue
-  forever. The set value routes releases onto idle gate runners, which is why
+  `pulp-build-pr-head` class no release runner is minted with, so releases would
+  queue. The set value routes releases onto gate runners, which is why
   hosted starvation (2026-05-18, 2026-06-09) no longer blocks publishing; see
   "The macOS release VM lane and cross-lane priority" above.
 - **`PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON` is currently OFF, by contract.**
@@ -6028,7 +6028,7 @@ paid break-glass option and is never selected automatically.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `PULP_LOCAL_MAC_OVERFLOW_THRESHOLD` | `2` | BUSY count that triggers overflow. Raise when Plan A's 2nd local runner lands. |
-| `PULP_LOCAL_MAC_RUNNER_LABEL` | `pulp-gate-fast` | Label the busy probe looks for in a macOS job's `labels` array. It must name a label the gate actually dispatches, and today it does not: `build.yml` strips `pulp-gate-fast` and appends one event-class label, so a dispatched `macos` job never carries this value and the probe always counts zero. Inert while overflow is the `local-only` sentinel; re-tune it before re-enabling overflow rather than reading the pinned value as proven. |
+| `PULP_LOCAL_MAC_RUNNER_LABEL` | `pulp-build-pr-head` | Label the busy probe looks for in a macOS job's `labels` array. It must name a label the gate actually dispatches: a PR-head `macos` job carries this one and a merge-group job does not. Inert while overflow is the `local-only` sentinel. |
 | `PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON` | `["macos-15"]` when unset | Generic overflow selector JSON, or the bare sentinel `local-only` to keep work local. |
 
 **Disabling overflow** (the live state):
@@ -7194,7 +7194,7 @@ label such as `pulp-coverage-vm-macos`; do not point coverage at `pulp-build`,
 | `PULP_NAMESPACE_BUILD_LINUX_RUNS_ON_JSON` | Namespace | `gh variable set PULP_NAMESPACE_BUILD_LINUX_RUNS_ON_JSON --body '["namespace-profile-generouscorp"]'` |
 | `PULP_NAMESPACE_BUILD_WINDOWS_RUNS_ON_JSON` | Namespace | `gh variable set PULP_NAMESPACE_BUILD_WINDOWS_RUNS_ON_JSON --body '["namespace-profile-generouscorp-windows"]'` |
 | `PULP_NAMESPACE_BUILD_MACOS_RUNS_ON_JSON` | Namespace (optional) | `gh variable set PULP_NAMESPACE_BUILD_MACOS_RUNS_ON_JSON --body '"namespace-profile-generouscorp-macos"'` |
-| `PULP_LOCAL_MACOS_RUNS_ON_JSON` | Fast local macOS ARM64 JIT VM pool; see the live table under "macOS overflow routing" | `gh variable set PULP_LOCAL_MACOS_RUNS_ON_JSON --body '["self-hosted","macOS","ARM64","pulp-build","pulp-build-vm","pulp-gate-fast"]'` |
+| `PULP_LOCAL_MACOS_RUNS_ON_JSON` | Fast local macOS ARM64 JIT VM pool; see the live table under "macOS overflow routing" | `gh variable set PULP_LOCAL_MACOS_RUNS_ON_JSON --body '["self-hosted","macOS","ARM64","pulp-build","pulp-build-vm","pulp-build-pr-head"]'` |
 | `PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON` | Overflow is disabled live with `local-only`. Unset → `build.yml` falls back to GitHub-hosted `["macos-15"]`; another reviewed selector re-enables overflow. | `gh variable set PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON --body 'local-only'` |
 | `PULP_LOCAL_LINUX_RUNS_ON_JSON` | Dispatch and release-fallback Linux x86_64 Proxmox VM pool | `gh variable set PULP_LOCAL_LINUX_RUNS_ON_JSON --body '["self-hosted","Linux","X64","pulp-build-linux-x64","pulp-host-macpro"]'` |
 | `PULP_AUTO_LINUX_RUNS_ON_JSON` | Reserved selector for a separately reviewed protected-event routing change; installing the provider roles does not enable it | Do not set during provider-only activation |
