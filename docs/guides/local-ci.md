@@ -2435,7 +2435,8 @@ repeating the covered suites on the next host.
 When a quick check fails, `gates.sh` skips the stages that take minutes
 (generated test manifests, source suites, the sync job's commands and the shell
 cache tests) and lists them NOT CHECKED, because the run has failed already. The
-quick checks after them still run. `--keep-going` runs everything, to see every
+quick checks after them still run. When the generated test manifests fail, the
+long stages after that one are skipped the same way. `--keep-going` runs everything, to see every
 failure in one run.
 
 Knobs, each of which prints NOT CHECKED when it skips something:
