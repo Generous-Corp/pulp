@@ -118,16 +118,21 @@ jobs:
             windows_attempt="$(printf '%s' "${jobs}" | jq -r '[.[] | select(.name == "Coverage report (Windows, Clang)") | .run_attempt] | max // empty')"
             android_attempt="$(printf '%s' "${jobs}" | jq -r '[.[] | select(.name == "Coverage report (Android, Kotlin)") | .run_attempt] | max // empty')"
             react_attempt="$(printf '%s' "${jobs}" | jq -r '[.[] | select(.name == "Coverage report (@pulp/react, Vitest)") | .run_attempt] | max // empty')"
-            if [ -z "${linux_attempt}" ] || [ -z "${macos_attempt}" ] || [ -z "${windows_attempt}" ] || [ -z "${android_attempt}" ] || [ -z "${react_attempt}" ]; then
+            if [ -z "${linux_attempt}" ] || [ -z "${macos_attempt}" ] || [ -z "${android_attempt}" ] || [ -z "${react_attempt}" ]; then
               echo "Run ${rid} has no complete producer job-attempt map; not a full coverage refresh."
               continue
             fi
             linux_started_at="$(printf '%s' "${jobs}" | jq -r --argjson attempt "${linux_attempt}" '[.[] | select(.name == "Coverage report (Linux, Clang)" and .run_attempt == $attempt) | .started_at] | min // empty')"
             macos_started_at="$(printf '%s' "${jobs}" | jq -r --argjson attempt "${macos_attempt}" '[.[] | select(.name == "Coverage report (macOS, Clang)" and .run_attempt == $attempt) | .started_at] | min // empty')"
-            windows_started_at="$(printf '%s' "${jobs}" | jq -r --argjson attempt "${windows_attempt}" '[.[] | select(.name == "Coverage report (Windows, Clang)" and .run_attempt == $attempt) | .started_at] | min // empty')"
+            # Windows joins the matrix only on an explicit dispatch, so a
+            # scheduled run has no Windows job and none is required.
+            windows_started_at=""
+            if [ -n "${windows_attempt}" ]; then
+              windows_started_at="$(printf '%s' "${jobs}" | jq -r --argjson attempt "${windows_attempt}" '[.[] | select(.name == "Coverage report (Windows, Clang)" and .run_attempt == $attempt) | .started_at] | min // empty')"
+            fi
             android_started_at="$(printf '%s' "${jobs}" | jq -r --argjson attempt "${android_attempt}" '[.[] | select(.name == "Coverage report (Android, Kotlin)" and .run_attempt == $attempt) | .started_at] | min // empty')"
             react_started_at="$(printf '%s' "${jobs}" | jq -r --argjson attempt "${react_attempt}" '[.[] | select(.name == "Coverage report (@pulp/react, Vitest)" and .run_attempt == $attempt) | .started_at] | min // empty')"
-            if [ -z "${linux_started_at}" ] || [ -z "${macos_started_at}" ] || [ -z "${windows_started_at}" ] || [ -z "${android_started_at}" ] || [ -z "${react_started_at}" ]; then
+            if [ -z "${linux_started_at}" ] || [ -z "${macos_started_at}" ] || [ -z "${android_started_at}" ] || [ -z "${react_started_at}" ]; then
               echo "Run ${rid} has no start-time boundary for every current producer attempt; not accepting older-attempt uploads."
               continue
             fi

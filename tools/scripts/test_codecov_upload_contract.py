@@ -381,6 +381,24 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertNotIn("legacy_count", self.watchdog)
         self.assertNotIn('startswith("coverage-cobertura-")', self.watchdog)
 
+    def test_watchdog_counts_a_run_that_has_no_windows_job(self) -> None:
+        # Scheduled Coverage runs carry no Windows matrix leg at all.
+        start = self.watchdog.index('            linux_attempt="$(')
+        end = self.watchdog.index('            if ! receipts="$(', start)
+        jobs = json.dumps([
+            {"name": name, "run_attempt": 1, "started_at": "2026-01-01T00:00:00Z"}
+            for name in ("Coverage report (Linux, Clang)",
+                         "Coverage report (macOS, Clang)",
+                         "Coverage report (Android, Kotlin)",
+                         "Coverage report (@pulp/react, Vitest)")])
+        script = ("for rid in 1; do\n" + textwrap.dedent(self.watchdog[start:end])
+                  + "echo COUNTED\ndone\n")
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            env={**os.environ, "jobs": jobs},
+            capture_output=True, text=True, check=True)
+        self.assertIn("COUNTED", result.stdout)
+
     def test_watchdog_with_no_success_states_the_window_not_a_sentinel(self) -> None:
         start = self.watchdog.index('          if [ -n "${last_success_at}" ]; then\n'
                                     '            succ_epoch=')
