@@ -399,6 +399,25 @@ class PlatformTests(ManifestFixture):
     def write(self, *members: tuple[bytes, bytes]) -> None:
         self.archive.write_bytes(ar(*members))
 
+    def test_a_rebuild_at_the_same_path_is_recorded_and_counts_on_windows_alone(self):
+        for platform, body in (("windows-x64", COFF_X64), ("linux-x64", ELF_X64)):
+            with self.subTest(platform=platform):
+                self.archive = self.root / tool.PLATFORMS[platform].archive
+                self.write((b"meter.o", body))
+                first = self.build_dir("build")
+                moved = self.build_dir("build-rebuild")
+                (moved / "CMakeCache.txt").write_text(
+                    f"CMAKE_CACHEFILE_DIR:INTERNAL={first}\r\n", encoding="utf-8")
+                rebuilt = moved / "core/view" / tool.PLATFORMS[platform].archive
+                rebuilt.write_bytes(self.archive.read_bytes())
+                self.assertEqual(self.describe("--platform", platform, "--build-dir", str(first),
+                                               "--rebuild-dir", str(moved),
+                                               "--rebuild-archive", str(rebuilt))[0], 0)
+                rebuild = json.loads(self.manifest.read_text(encoding="utf-8"))["rebuild"]
+                self.assertEqual(rebuild["kind"], "same-path-rebuild")
+                code, _ = self.verify("--platform", platform, "--require-identical-rebuild")
+                self.assertEqual(code, 0 if platform.startswith("windows-") else 1)
+
     def test_the_manifest_records_the_platform_and_archive_digest(self):
         for platform, body in (("darwin-arm64", MACHO_ARM64), ("linux-arm64", ELF_ARM64), ("linux-x64", ELF_X64),
                                ("windows-arm64", COFF_ARM64), ("windows-x64", COFF_X64)):
@@ -853,6 +872,30 @@ class WorkflowContractTests(unittest.TestCase):
         describe = steps["Describe the archive"]["run"]
         self.assertIn("--rebuild-dir source/build-rebuild", describe)
         self.assertIn('--rebuild-archive "source/build-rebuild/', describe)
+
+    def test_the_windows_rebuild_runs_at_the_first_builds_path(self):
+        script = self.steps(self.jobs()["build"])["Rebuild in a separate build directory"]["run"]
+        for platform, configured in (("windows-x64", "build"), ("linux-x64", "build-rebuild")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "build").mkdir()
+                (root / "build/first").write_text("", encoding="utf-8")
+                (root / "configure-args.txt").write_text("-DA=1\n", encoding="utf-8")
+                (root / "bin").mkdir()
+                # "cmake -S . -B <dir>" records where it was configured.
+                write_exe(root / "bin/cmake", (
+                    "import pathlib, sys\n"
+                    "path = pathlib.Path(sys.argv[sys.argv.index('-B') + 1])\n"
+                    "path.mkdir()\n"
+                    "(path / 'configured-at').write_text(path.name)\n"))
+                (root / "tools/ci").mkdir(parents=True)
+                write_exe(root / "tools/ci/governed-build.sh", "")
+                env = dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                           PLATFORM=platform, RUNNER_TEMP=str(root))
+                subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True)
+                self.assertTrue((root / "build/first").is_file())
+                self.assertEqual((root / "build-rebuild/configured-at").read_text(encoding="utf-8"), configured)
+                self.assertFalse((root / "build-first").exists())
 
     def test_windows_steps_survive_git_bash_and_require_the_msvc_tools(self):
         steps = self.steps(self.jobs()["build"])

@@ -3444,6 +3444,12 @@ at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
   `setup.sh` and build in a job whose actions can write the default branch's
   cache scope. A contract test fails on any `actions/cache`, `setup-*` action
   or cache input in that job.
+- **The Windows rebuild reuses the build path.** MSVC writes each object's
+  absolute `.obj` path into its `.debug$S` section, so two build directories
+  never give the same `.lib`, on x64 or ARM64. The first build moves aside, the
+  second runs at the same path, and `describe` records `same-path-rebuild` from
+  the moved directory's own `CMakeCache.txt`. `verify` accepts that kind for
+  Windows platforms only. The build path is therefore part of the recipe.
 - **`ZERO_AR_DATE=1` is load-bearing.** Apple `ar`/`ranlib` stamp member and
   symbol-table times. The workflow's `rebuild` field records a second clean
   configure and build of the same checkout into a separate build directory on

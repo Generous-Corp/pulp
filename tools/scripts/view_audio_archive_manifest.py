@@ -405,6 +405,11 @@ def git_head(root: pathlib.Path) -> str:
     return proc.stdout.strip()
 
 
+# A second clean build at the first build's path. Accepted for Windows alone:
+# MSVC writes each object's absolute path into it.
+SAME_PATH_REBUILD = "same-path-rebuild"
+
+
 def describe_rebuild(build_dir: pathlib.Path | None, rebuild_dir: pathlib.Path | None,
                      rebuilt: pathlib.Path, archive_sha: str) -> dict:
     """What the second build was, derived from where it ran rather than declared."""
@@ -417,9 +422,21 @@ def describe_rebuild(build_dir: pathlib.Path | None, rebuild_dir: pathlib.Path |
     if second not in rebuilt.resolve().parents:
         raise InputError(f"{rebuilt} was not produced in {second}")
     sha = sha256_file(rebuilt)
-    return {"kind": "same-build-dir" if first == second else "separate-build-dir",
-            "build_dir": first.name, "rebuild_dir": second.name,
+    kind = "same-build-dir" if first == second else "separate-build-dir"
+    if first != second and configured_at(second) == first:
+        # The second build ran at the first one's path and was moved here. The
+        # path is then part of the recipe: an archive that records its own
+        # object paths cannot repeat anywhere else.
+        kind = SAME_PATH_REBUILD
+    return {"kind": kind, "build_dir": first.name, "rebuild_dir": second.name,
             "sha256": sha, "identical": sha == archive_sha}
+
+
+def configured_at(directory: pathlib.Path) -> pathlib.Path | None:
+    """The path CMake configured this build directory at, from its own cache."""
+    text = (directory / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    found = re.search(r"^CMAKE_CACHEFILE_DIR:INTERNAL=(.*?)\r?$", text, re.MULTILINE)
+    return pathlib.Path(found.group(1)).resolve() if found else None
 
 
 BUNDLE = "pulp-view-audio-archive.sigstore.json"
@@ -608,7 +625,10 @@ def verify(args: argparse.Namespace) -> int:
         errors.append(f"symbol floor gate exit code is {gate.get('exit_code')!r}, not 0")
     if args.require_identical_rebuild:
         rebuild = manifest.get("rebuild") or {}
-        if rebuild.get("kind") != "separate-build-dir" or rebuild.get("identical") is not True:
+        kinds = ["separate-build-dir"]
+        if args.platform.startswith("windows-"):
+            kinds.append(SAME_PATH_REBUILD)
+        if rebuild.get("kind") not in kinds or rebuild.get("identical") is not True:
             errors.append(f"no identical rebuild in a separate build directory was recorded: {rebuild or None}")
     for error in errors:
         print(f"view-audio-archive: {error}", file=sys.stderr)
@@ -709,7 +729,8 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--require-gate-pass", action="store_true",
                      help="fail unless the recorded floor gate exited 0")
     ver.add_argument("--require-identical-rebuild", action="store_true",
-                     help="fail unless a separate-build-dir rebuild was recorded byte-identical")
+                     help="fail unless a second clean build was recorded byte-identical: in a separate build "
+                          "directory, or for Windows at the same path")
     ver.add_argument("--platform", choices=tuple(PLATFORMS), default=LEGACY_PLATFORM,
                      help="the platform the archive must be for (default: %(default)s)")
     ver.set_defaults(func=verify)

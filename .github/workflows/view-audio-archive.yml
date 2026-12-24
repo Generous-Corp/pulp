@@ -163,6 +163,9 @@ jobs:
       # Every object is compiled in this job; nothing an earlier job wrote is
       # read back into an attested archive.
       CCACHE_DISABLE: '1'
+      # A lingering MSBuild worker would hold the build directory the Windows
+      # rebuild has to move.
+      MSBUILDDISABLENODEREUSE: '1'
       PLATFORM: ${{ matrix.platform }}
       ARCHIVE: ${{ matrix.archive }}
       OUT: ${{ github.workspace }}/out
@@ -293,15 +296,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # A second clean configure and build of the same checkout into its
-          # own directory. The manifest records whether the archive repeats
-          # byte for byte, which is what a build-directory path or a
-          # timestamp leaking into the archive would break.
+          # A second clean configure and build of the same checkout. The
+          # manifest records whether the archive repeats byte for byte, which
+          # is what a timestamp leaking into the archive would break, and, off
+          # Windows, a build-directory path.
           configure=()
           while IFS= read -r arg; do configure+=("${arg}"); done <"${RUNNER_TEMP}/configure-args.txt"
-          cmake -S . -B build-rebuild "${configure[@]}"
-          tools/ci/governed-build.sh cmake --build build-rebuild --config Release \
-            --target pulp-view-audio
+          if [[ "$PLATFORM" == windows-* ]]; then
+            # MSVC writes each object's absolute path into its debug section,
+            # so the archive repeats only at the same path. The first build
+            # moves aside, the second builds where it was, and both move back.
+            mv build build-first
+            cmake -S . -B build "${configure[@]}"
+            tools/ci/governed-build.sh cmake --build build --config Release \
+              --target pulp-view-audio
+            mv build build-rebuild
+            mv build-first build
+          else
+            cmake -S . -B build-rebuild "${configure[@]}"
+            tools/ci/governed-build.sh cmake --build build-rebuild --config Release \
+              --target pulp-view-audio
+          fi
 
       - name: Describe the archive
         shell: bash
