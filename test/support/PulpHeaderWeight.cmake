@@ -1,10 +1,12 @@
 # pulp_add_header_weight_test(NAME HEADER <path> USAGE <target> FORBID <regex>
-#                             MAX_LINES <n> [DEFINITIONS ...])
+#                             MAX_LINES <n> [MAX_LINES_LIBSTDCXX <n>]
+#                             [DEFINITIONS ...])
 # Registers a ctest that preprocesses HEADER on its own with USAGE's interface
 # include directories and definitions, and fails when it pulls in a header
 # matching FORBID or grows past MAX_LINES (see check_header_weight.cmake).
 function(pulp_add_header_weight_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 _hw "" "HEADER;USAGE;FORBID;MAX_LINES" "DEFINITIONS;LABELS")
+    cmake_parse_arguments(PARSE_ARGV 1 _hw "" 
+        "HEADER;USAGE;FORBID;MAX_LINES;MAX_LINES_LIBSTDCXX" "DEFINITIONS;LABELS")
     # The usage requirements go through a response file the compiler reads,
     # so definitions with spaces or quotes survive.
     set(_includes "$<TARGET_PROPERTY:${_hw_USAGE},INTERFACE_INCLUDE_DIRECTORIES>")
@@ -35,6 +37,7 @@ function(pulp_add_header_weight_test name)
             "-DHEADER=${_hw_HEADER}"
             "-DFORBID=${_hw_FORBID}"
             "-DMAX_LINES=${_hw_MAX_LINES}"
+            "-DMAX_LINES_LIBSTDCXX=${_hw_MAX_LINES_LIBSTDCXX}"
             "-DRELAX_LINE_BUDGET=${_relax_budget}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/header_weight"
             -P "${PULP_ROOT_DIR}/test/support/check_header_weight.cmake")

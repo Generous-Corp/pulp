@@ -3,7 +3,9 @@
 # pulls in a header matching FORBID or exceeds MAX_LINES preprocessed lines.
 # Prints the measured size either way, so a header's weight is visible in the
 # test log. COMPILER, FLAGS (a list), HEADER, FORBID and MAX_LINES are passed
-# with -D; WORK is a scratch directory. RELAX_LINE_BUDGET (optional, -D) skips
+# with -D; WORK is a scratch directory. MAX_LINES_LIBSTDCXX (optional, -D)
+# replaces MAX_LINES when the TU preprocesses against libstdc++, whose headers
+# expand to more lines than libc++'s for the same includes. RELAX_LINE_BUDGET (optional, -D) skips
 # only the MAX_LINES comparison: the forbidden-header check always runs.
 foreach(_var COMPILER HEADER MAX_LINES WORK)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
@@ -32,6 +34,11 @@ if(DEFINED FORBID AND NOT "${FORBID}" STREQUAL "")
             message(FATAL_ERROR "${HEADER} pulls in a header it must not: ${_line}")
         endif()
     endforeach()
+endif()
+if(DEFINED MAX_LINES_LIBSTDCXX AND NOT "${MAX_LINES_LIBSTDCXX}" STREQUAL ""
+        AND _err MATCHES "bits/c\\+\\+config\\.h")
+    set(MAX_LINES "${MAX_LINES_LIBSTDCXX}")
+    message(STATUS "${HEADER}: libstdc++ line budget of ${MAX_LINES}")
 endif()
 if(RELAX_LINE_BUDGET)
     message(STATUS "${HEADER}: line budget of ${MAX_LINES} not enforced on this toolchain")
