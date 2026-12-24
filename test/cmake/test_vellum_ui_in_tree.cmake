@@ -825,6 +825,30 @@ if(SCENARIO STREQUAL "guards")
         message(FATAL_ERROR "guards: GPU on refused with nothing unported:\n${_text}")
     endif()
     _reject("${_text}" "needs PULP_ENABLE_GPU=OFF" "the GPU-on refusal with nothing unported")
+    # The same two trees as a subdirectory of another project, which has none of
+    # the mode's variables: the scan must still pass one and refuse the other.
+    foreach(_case IN ITEMS gpu-on-ported gpu-on-unported)
+        set(_parent "${FIXTURE_DIR}/${_case}-parent")
+        file(REMOVE_RECURSE "${_parent}")
+        file(WRITE "${_parent}/CMakeLists.txt"
+            "cmake_minimum_required(VERSION 3.25)\n"
+            "project(parent LANGUAGES ${_fixture_languages})\n"
+            "add_library(parent_only INTERFACE)\n"
+            "target_link_libraries(parent_only INTERFACE m)\n"
+            "add_subdirectory(\"${FIXTURE_DIR}/${_case}\" pulp)\n")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_parent}" -B "${_parent}/build"
+                -DPULP_ENABLE_GPU=ON  # a cache option in Pulp, so the parent sees it
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(_case STREQUAL "gpu-on-ported" AND NOT _rc EQUAL 0)
+            message(FATAL_ERROR "guards: add_subdirectory(Pulp) did not configure:\n${_out}${_err}")
+        elseif(_case STREQUAL "gpu-on-unported")
+            if(_rc EQUAL 0)
+                message(FATAL_ERROR "guards: add_subdirectory(Pulp) configured with an unported consumer")
+            endif()
+            _expect("${_out}${_err}" "raw_probe -> pulp-canvas" "the refusal in a subdirectory")
+            _reject("${_out}${_err}" "parent_only" "a target of the parent project in the refusal")
+        endif()
+    endforeach()
     _fixture(gpu-off-unported "set(PULP_ENABLE_GPU OFF)\n${_vellum}${_in_tree}${_raw_probe} pulp-canvas)\n${_define}" _rc _text)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "guards: GPU off refused an unported consumer:\n${_text}")
