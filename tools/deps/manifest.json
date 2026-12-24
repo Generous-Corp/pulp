@@ -1719,7 +1719,7 @@
           }
         },
         "web_toolchain": {
-          "emscripten": "6.0.2",
+          "emscripten": "7.0.0",
           "wasi_sdk": "25.0",
           "note": "Skia's C++ headers and Emscripten's webgpu_cpp.h are not stable APIs. The wasm slice is only validated against this toolchain tuple; bump the tuple and the Skia pin together."
         },
