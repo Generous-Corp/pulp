@@ -146,7 +146,9 @@ class ManifestFixture(unittest.TestCase):
     def build_dir(self, name: str) -> pathlib.Path:
         directory = self.root / name
         (directory / "core/view").mkdir(parents=True, exist_ok=True)
-        (directory / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+        (directory / "CMakeCache.txt").write_text(
+            f"CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_CACHEFILE_DIR:INTERNAL={directory}\n",
+            encoding="utf-8")
         return directory
 
     def rebuild(self, first: str, second: str, data: bytes) -> tuple[int, str]:
@@ -247,6 +249,44 @@ class ManifestTests(ManifestFixture):
         self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
         self.assertEqual(self.rebuild("build", "build-rebuild", self.archive.read_bytes())[0], 0)
         self.assertEqual(self.verify("--require-identical-rebuild")[0], 0)
+
+    def test_verify_rejects_boolean_false_as_a_passing_gate_exit(self):
+        self.assertEqual(self.describe()[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["symbol_floor_gate"]["exit_code"] = False
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        code, err = self.verify("--require-gate-pass")
+        self.assertEqual(code, 1)
+        self.assertIn("exit code is False, not 0", err)
+
+    def test_verify_rejects_missing_or_mismatched_rebuild_digest(self):
+        self.assertEqual(self.rebuild("build", "build-rebuild", self.archive.read_bytes())[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        del manifest["rebuild"]["sha256"]
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
+        manifest["rebuild"]["sha256"] = "0" * 64
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
+
+    def test_describe_rejects_missing_or_moved_cache_provenance(self):
+        first = self.build_dir("build")
+        second = self.build_dir("build-rebuild")
+        rebuilt = second / "core/view/libpulp-view-audio.a"
+        rebuilt.write_bytes(self.archive.read_bytes())
+        (first / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+        code, err = self.describe("--build-dir", str(first), "--rebuild-dir", str(second),
+                                  "--rebuild-archive", str(rebuilt))
+        self.assertEqual(code, 2)
+        self.assertIn("both build caches must record", err)
+        (first / "CMakeCache.txt").write_text(
+            f"CMAKE_CACHEFILE_DIR:INTERNAL={first}\n", encoding="utf-8")
+        (second / "CMakeCache.txt").write_text(
+            f"CMAKE_CACHEFILE_DIR:INTERNAL={self.root / 'elsewhere'}\n", encoding="utf-8")
+        code, err = self.describe("--build-dir", str(first), "--rebuild-dir", str(second),
+                                  "--rebuild-archive", str(rebuilt))
+        self.assertEqual(code, 2)
+        self.assertIn("second build cache was configured", err)
 
     def test_describe_refuses_a_rebuild_it_cannot_place(self):
         stray = self.root / "stray.a"
@@ -372,6 +412,23 @@ class ManifestTests(ManifestFixture):
         self.assertIn("one-to-one", err)
         self.assertFalse(self.manifest.exists())
 
+    def test_describe_refuses_blank_or_unchanged_demangled_names(self):
+        for output in ("", "?same@@YAXXZ"):
+            with self.subTest(output=output):
+                bad = write_exe(self.root / "bad-cxxfilt", f"print({output!r})\n")
+                with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+                    tool.demangle(["?same@@YAXXZ"], str(bad))
+
+    def test_msvc_demangler_rejects_blank_or_unchanged_names(self):
+        for output in ("", "?same@@YAXXZ"):
+            with self.subTest(output=output):
+                bad = write_exe(self.root / "undname", (
+                    "import sys\n"
+                    "for name in sys.argv[1:]:\n"
+                    f"    print('Undecoration of :- \\\"' + name + '\\\"\\nis :- \\\"{output}\\\"')\n"))
+                with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+                    tool.demangle(["?same@@YAXXZ"], str(bad))
+
     def test_the_gate_gets_an_absolute_nm_path(self):
         # The gate runs from the source checkout, so a relative nm path that
         # works from the caller's directory must be resolved first.
@@ -398,6 +455,25 @@ class PlatformTests(ManifestFixture):
 
     def write(self, *members: tuple[bytes, bytes]) -> None:
         self.archive.write_bytes(ar(*members))
+
+    def test_a_rebuild_at_the_same_path_is_recorded_and_counts_on_windows_alone(self):
+        for platform, body in (("windows-x64", COFF_X64), ("linux-x64", ELF_X64)):
+            with self.subTest(platform=platform):
+                self.archive = self.root / tool.PLATFORMS[platform].archive
+                self.write((b"meter.o", body))
+                first = self.build_dir("build")
+                moved = self.build_dir("build-rebuild")
+                (moved / "CMakeCache.txt").write_text(
+                    f"CMAKE_CACHEFILE_DIR:INTERNAL={first}\r\n", encoding="utf-8")
+                rebuilt = moved / "core/view" / tool.PLATFORMS[platform].archive
+                rebuilt.write_bytes(self.archive.read_bytes())
+                self.assertEqual(self.describe("--platform", platform, "--build-dir", str(first),
+                                               "--rebuild-dir", str(moved),
+                                               "--rebuild-archive", str(rebuilt))[0], 0)
+                rebuild = json.loads(self.manifest.read_text(encoding="utf-8"))["rebuild"]
+                self.assertEqual(rebuild["kind"], "same-path-rebuild")
+                code, _ = self.verify("--platform", platform, "--require-identical-rebuild")
+                self.assertEqual(code, 0 if platform.startswith("windows-") else 1)
 
     def test_the_manifest_records_the_platform_and_archive_digest(self):
         for platform, body in (("darwin-arm64", MACHO_ARM64), ("linux-arm64", ELF_ARM64), ("linux-x64", ELF_X64),
@@ -451,6 +527,55 @@ class PlatformTests(ManifestFixture):
         dropping = write_exe(self.root / "drop/llvm-undname", "print('?a@@YAXXZ\\ndm\\n')\n")
         with self.assertRaisesRegex(tool.InputError, "one-to-one"):
             tool.demangle(["?a@@YAXXZ", "?b@@YAXXZ"], str(dropping))
+
+    def fake_visual_studio(self, *tools):
+        root = self.root / "vs"
+        default = root / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
+        default.parent.mkdir(parents=True)
+        default.write_text("14.44.1\n", encoding="utf-8")
+        for relative in tools:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes(b"")
+        return root
+
+    def test_a_missing_msvc_symbol_tool_is_an_error(self):
+        empty = str(self.root / "empty")
+        with self.assertRaisesRegex(tool.InputError, "llvm-nm is not on PATH"):
+            tool.find_msvc_tools("windows-x64", empty, None)
+        root = self.fake_visual_studio("VC/Tools/Llvm/x64/bin/llvm-nm.exe")
+        with self.assertRaisesRegex(tool.InputError, "neither llvm-undname nor undname.exe"):
+            tool.find_msvc_tools("windows-x64", empty, root)
+
+    def test_msvc_symbol_tools_are_found_in_the_visual_studio_folder_alone(self):
+        for platform, folder, host in (("windows-x64", "x64", "Hostx64/x64"),
+                                       ("windows-arm64", "ARM64", "Hostarm64/arm64")):
+            with self.subTest(platform=platform):
+                nm = f"VC/Tools/Llvm/{folder}/bin/llvm-nm.exe"
+                llvm = f"VC/Tools/Llvm/{folder}/bin/llvm-undname.exe"
+                msvc = f"VC/Tools/MSVC/14.44.1/bin/{host}/undname.exe"
+                self.root = self.root / platform
+                root = self.fake_visual_studio(nm, llvm, msvc)
+                empty = str(self.root / "empty")
+                self.assertEqual(tool.find_msvc_tools(platform, empty, root),
+                                 (str(root / nm), str(root / llvm)))
+                (root / llvm).unlink()
+                self.assertEqual(tool.find_msvc_tools(platform, empty, root),
+                                 (str(root / nm), str(root / msvc)))
+                self.root = self.root.parent
+
+    def test_undname_exe_output_is_read_one_to_one(self):
+        fake = write_exe(self.root / "undname", (
+            "import sys\n"
+            "print('Microsoft (R) C++ Name Undecorator\\n')\n"
+            "for name in sys.argv[1:]:\n"
+            "    print('Undecoration of :- \"' + name + '\"\\nis :- \"dm:' + name + '\"\\n')\n"))
+        names = [f"?f{i}@@YAXXZ" for i in range(3000)]
+        self.assertEqual(tool.demangle([*names, "plain_c"], str(fake)),
+                         [*(f"dm:{name}" for name in names), "plain_c"])
+        (self.root / "drop").mkdir()
+        dropping = write_exe(self.root / "drop/undname", "print('nothing')\n")
+        with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+            tool.demangle(["?a@@YAXXZ"], str(dropping))
 
     def test_an_archive_without_objects_or_with_a_damaged_member_is_refused(self):
         whole = ar((b"a.o", ELF_ARM64))
@@ -647,6 +772,11 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertFalse(reusable)
         self.assertIn("draft targets 'main'", problems[0])
 
+    def test_malformed_draft_status_is_not_reusable(self):
+        problems, reusable = self.draft(draft="false")
+        self.assertFalse(reusable)
+        self.assertIn("already published", problems[0])
+
     def test_a_draft_with_an_extra_asset_is_refused(self):
         problems, reusable = self.draft(assets=self.assets + [BUNDLE_ASSET, {"name": "evil.a", "digest": "x"}])
         self.assertFalse(reusable)
@@ -805,6 +935,30 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--rebuild-dir source/build-rebuild", describe)
         self.assertIn('--rebuild-archive "source/build-rebuild/', describe)
 
+    def test_the_windows_rebuild_runs_at_the_first_builds_path(self):
+        script = self.steps(self.jobs()["build"])["Rebuild in a separate build directory"]["run"]
+        for platform, configured in (("windows-x64", "build"), ("linux-x64", "build-rebuild")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "build").mkdir()
+                (root / "build/first").write_text("", encoding="utf-8")
+                (root / "configure-args.txt").write_text("-DA=1\n", encoding="utf-8")
+                (root / "bin").mkdir()
+                # "cmake -S . -B <dir>" records where it was configured.
+                write_exe(root / "bin/cmake", (
+                    "import pathlib, sys\n"
+                    "path = pathlib.Path(sys.argv[sys.argv.index('-B') + 1])\n"
+                    "path.mkdir()\n"
+                    "(path / 'configured-at').write_text(path.name)\n"))
+                (root / "tools/ci").mkdir(parents=True)
+                write_exe(root / "tools/ci/governed-build.sh", "")
+                env = dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                           PLATFORM=platform, RUNNER_TEMP=str(root))
+                subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True)
+                self.assertTrue((root / "build/first").is_file())
+                self.assertEqual((root / "build-rebuild/configured-at").read_text(encoding="utf-8"), configured)
+                self.assertFalse((root / "build-first").exists())
+
     def test_windows_steps_survive_git_bash_and_require_the_msvc_tools(self):
         steps = self.steps(self.jobs()["build"])
         configure = steps["Build pulp-view-audio"]["run"]
@@ -812,8 +966,10 @@ class WorkflowContractTests(unittest.TestCase):
         # MSYS turns a "=/flag" argument into a Windows path.
         self.assertNotIn("=/", configure)
         describe = steps["Describe the archive"]["run"]
-        self.assertIn("for tool in llvm-nm llvm-undname; do", describe)
-        self.assertIn('echo "::error::${tool} is not on this runner"', describe)
+        self.assertIn('--nm "${NM_TOOL:?}" --cxxfilt "${CXXFILT_TOOL:?}"', describe)
+        names = list(steps)
+        self.assertLess(names.index("Find the MSVC symbol tools"), names.index("Build pulp-view-audio"))
+        self.assertIn("msvc-tools", steps["Find the MSVC symbol tools"]["run"])
 
     def test_a_failing_floor_gate_stops_before_publish(self):
         describe = self.steps(self.jobs()["build"])["Describe the archive"]["run"]
