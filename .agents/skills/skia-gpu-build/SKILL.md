@@ -418,6 +418,12 @@ shipping artifact.
   install-layout regression `cmake-pulp-install-skia-compat-source` passes and
   inspect the release asset with `nm -uC libskia.a | rg
   'RawPtrBackupRefImpl|PartitionAddressSpace::setup_'`.
+- Link an object library behind `skia::skia` (or any IMPORTED target) only with
+  `pulp_link_objects_behind` from `tools/cmake/PulpLinkObjects.cmake`. A bare
+  `$<TARGET_OBJECTS:...>` on the imported target stops the configure at the first
+  `check_cxx_source_compiles` that requires it, because the scratch project has no
+  such object target. `cmake-pulp-link-objects-behind-imported` holds this on
+  every platform.
 - **Windows: exceptions thrown behind the Skia/Dawn archives.** The archives are
   built with `_HAS_EXCEPTIONS=0`, where MSVC's standard exception classes have
   another layout under the same names, and the linker keeps the first copy it

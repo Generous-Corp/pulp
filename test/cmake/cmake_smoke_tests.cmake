@@ -970,6 +970,17 @@ add_test(NAME cmake-pulp-install-skia-compat-source
 set_tests_properties(cmake-pulp-install-skia-compat-source PROPERTIES
     LABELS "cmake;sdk;skia;linux;slow"
     TIMEOUT 120)
+# The shape FindSkia.cmake uses to link Windows objects behind skia::skia must
+# survive a check_cxx_source_compiles against it. Runs on every platform.
+add_test(NAME cmake-pulp-link-objects-behind-imported
+    COMMAND ${CMAKE_COMMAND}
+        -DWORK_DIR=${CMAKE_BINARY_DIR}/link-objects-behind-imported
+        -DGENERATOR=${CMAKE_GENERATOR}
+        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_link_objects_behind_imported.cmake)
+set_tests_properties(cmake-pulp-link-objects-behind-imported PROPERTIES
+    LABELS "cmake;sdk"
+    TIMEOUT 600)
 if(MSVC AND PULP_HAS_SKIA)
     # Exceptions thrown by a consumer's library behind the Skia and Dawn archives.
     # The consumer is a Visual Studio project whichever generator builds Pulp.
