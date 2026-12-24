@@ -237,6 +237,24 @@ def ctest_verdict(entry: dict[str, Any], returncode: int, output: str) -> int:
     return ctest_outcome(entry, returncode, output)[0]
 
 
+# What ctest gives every test (tools/cmake/PulpTestGitMaintenance.cmake): a
+# commit in a test's temporary repository starts no background maintenance,
+# whose repack would write into .git while the test deletes it.
+GIT_NO_MAINTENANCE = (("maintenance.auto", "false"), ("gc.auto", "0"))
+
+
+def without_git_maintenance(env: dict[str, str]) -> dict[str, str]:
+    """`env` plus GIT_NO_MAINTENANCE, after any git settings it already carries."""
+    count = env.get("GIT_CONFIG_COUNT", "")
+    first = int(count) if count.isdecimal() else 0
+    out = dict(env)
+    for index, (key, value) in enumerate(GIT_NO_MAINTENANCE, first):
+        out[f"GIT_CONFIG_KEY_{index}"] = key
+        out[f"GIT_CONFIG_VALUE_{index}"] = value
+    out["GIT_CONFIG_COUNT"] = str(first + len(GIT_NO_MAINTENANCE))
+    return out
+
+
 def _run_one(
     entry: dict[str, Any],
     repo: pathlib.Path,
@@ -247,7 +265,7 @@ def _run_one(
     argv = [expand(a, repo) for a in entry["argv"]]
     if not entry.get("raw"):
         argv = [python] + argv
-    env = {k: v for k, v in os.environ.items()}
+    env = without_git_maintenance(dict(os.environ))
     for key, value in (entry.get("env") or {}).items():
         env[key] = expand(value, repo)
     timeout = float(entry.get("timeout") or DEFAULT_TIMEOUT)
