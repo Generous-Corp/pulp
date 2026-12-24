@@ -399,9 +399,13 @@ void ContractEditorSession::detach() {
         context_->cancel_resize_request();
     stop_idle();
     cancel_snap_request();
-    // Closing the window mid-drag must still balance every begin.
+    // Closing the window mid-drag must still balance every begin. The host may
+    // destroy the plug-in in the callback of such an end.
+    const std::weak_ptr<const bool> alive = alive_;
     if (port_)
         port_->release_all();
+    if (alive.expired())
+        return;
     if (editor_ && attached_)
         editor_->detach();
     visible_ = true;
@@ -411,13 +415,22 @@ void ContractEditorSession::detach() {
 void ContractEditorSession::close_for_owner() {
     // detach() stops the tick, releases every gesture and detaches the editor
     // from the window the host still owns.
+    const std::weak_ptr<const bool> alive = alive_;
     detach();
+    if (alive.expired())
+        return;
     destroy_editor();
 }
 
 void ContractEditorSession::invalidate() {
     stop_idle();
     cancel_snap_request();
+    // As in detach(): every gesture ends first, while the session is whole.
+    const std::weak_ptr<const bool> alive = alive_;
+    if (port_)
+        port_->release_all();
+    if (alive.expired())
+        return;
     if (editor_)
         editor_->invalidate();
     visible_ = true;

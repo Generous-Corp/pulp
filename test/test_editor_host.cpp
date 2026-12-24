@@ -1198,6 +1198,58 @@ TEST_CASE("the queued end before a new gesture may close the editor", "[editor-h
         CHECK(store->open_gesture_count() == 0);
 }
 
+namespace {
+
+/// Hands out ticking editors and remembers the port of the last one.
+class PortFactory final : public EditorFactory {
+  public:
+    bool supports(EditorRole) const override {
+        return true;
+    }
+    std::unique_ptr<Editor> create(Processor&, EditorContext& context, EditorRole) override {
+        port = &context.params();
+        return std::make_unique<TickingEditor>(idles);
+    }
+    ParamPort* port = nullptr;
+    int idles = 0;
+};
+
+} // namespace
+
+TEST_CASE("the end of a gesture may destroy the session that is closing", "[editor-host]") {
+    const char how = GENERATE('d', 'c', 'i');
+    CAPTURE(how);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kMix, "Mix");
+    GainProcessor processor;
+    PortFactory factory;
+    auto session = ContractEditorSession::create(processor, *store, factory, {},
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    int parent = 0;
+    REQUIRE(session->attach({NativeParentKind::cocoa_view, &parent, 0}));
+    int ends = 0;
+    store->set_gesture_callbacks({}, [&](ParamID) {
+        if (++ends > 1)
+            return;
+        session->disconnect_owner();
+        session.reset();
+        store.reset();
+    });
+    factory.port->begin(kGain);
+    factory.port->begin(kMix);
+    auto* const raw = session.get();
+    if (how == 'd')
+        raw->detach();
+    else if (how == 'c')
+        raw->close_for_owner();
+    else
+        raw->invalidate();
+    CHECK(session == nullptr);
+    CHECK(ends == 2);
+}
+
 TEST_CASE("a parameter listener may close the contract session whose tick delivers it",
           "[editor-host]") {
     const bool destroy = GENERATE(false, true);
