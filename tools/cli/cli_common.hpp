@@ -114,14 +114,18 @@ int delegate_to_build_binary(const fs::path& relative_binary,
 fs::path find_build_binary(const fs::path& relative_binary);
 
 // The Vellum CLI to run, in this order: $PULP_VELLUM_CLI when set (none if that
-// file is missing), `vellum` on PATH, then the Vellum this installed SDK
-// carries (bundled_vellum_sdk_root) or this build tree links
-// (build_tree_vellum_sdk_root). `program` is empty when none is found.
+// file is missing), the Vellum this installed SDK carries
+// (bundled_vellum_sdk_root) or this build tree links
+// (build_tree_vellum_sdk_root), then `vellum` on PATH. `program` is empty when
+// none is found.
 struct VellumCli {
     fs::path program;
     // Set for the bundled Vellum: `program` is its vellum_cli.py, run by
     // python3 with VELLUM_SDK_ROOT set to this directory.
     fs::path sdk_root;
+    // Found on PATH, so it may be any version: forward_to_vellum() runs it only
+    // when it reports pinned_vellum_version().
+    bool from_path = false;
 };
 VellumCli find_vellum_cli();
 

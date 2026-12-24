@@ -446,7 +446,9 @@ retain those fields in the PR/landing evidence.
   therefore lands in Vellum's lock first, then one Pulp change moves the Skia
   entry, the drift-check commit and the gpu-runtime pin together; pointing
   either commit elsewhere is the negative control. The read is fail-closed (no
-  network means `--strict` fails); `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
+  network means `--strict` fails, reported as `could not check, network` rather
+  than as a pin problem); a file read once is kept by commit in
+  `~/.cache/pulp/pinned-files`, and `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
   the same commit from a local clone.
 - macOS builds forward the GPU device layer to gpu-runtime by default
   (`PULP_USE_GPU_RUNTIME=ON`, `tools/cmake/PulpGpuRuntime.cmake`); `OFF` builds
