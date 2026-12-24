@@ -28,9 +28,11 @@
 #   _pulp_add_auv3_ios                — internal: iOS monolithic .appex (legacy shape)
 #   pulp_add_ios_auv3                 — public: scaffold the iOS app + extension
 
-# pulp_add_ios_auv3() stamps build identity into the .appex, and this module can
-# be included on its own without PulpUtils.cmake, so pull the helper in here.
+# pulp_add_ios_auv3() puts the build identity and the third-party notices into
+# the .appex, and this module can be included on its own without
+# PulpUtils.cmake, so pull the helpers in here.
 include("${CMAKE_CURRENT_LIST_DIR}/PulpBuildInfo.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpThirdPartyNotices.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpInstall.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpAuv3Entitlements.cmake")
 
@@ -337,6 +339,8 @@ function(_pulp_add_auv3_macos_host target name bundle_id version)
         INSTALL_RPATH "@executable_path/../Frameworks"
     )
     target_link_libraries(${host_target} PRIVATE "-framework Cocoa")
+    # The app links none of the plug-in's code; it contains it.
+    set_property(TARGET ${host_target} PROPERTY PULP_NOTICES_EMBEDS ${target}_AUv3)
 
     # Make the host depend on both pieces and copy them into the bundle.
     add_dependencies(${host_target} ${target}_AUv3Framework ${target}_AUv3)
@@ -760,6 +764,7 @@ function(pulp_add_ios_auv3)
     _pulp_attach_build_info(${target} ${target}_AUv3 AUv3
         "${AUV3_NAME}" "${AUV3_BUNDLE_ID}" "${AUV3_VERSION}"
         "${AUV3_MANUFACTURER}")
+    _pulp_attach_third_party_notices(${target} "${AUV3_NAME}")
 
     message(STATUS "Pulp iOS AUv3: ${target} (type: ${AUV3_AU_TYPE}, subtype: ${AUV3_SUBTYPE_CODE})")
 endfunction()

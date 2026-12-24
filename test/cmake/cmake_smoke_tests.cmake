@@ -350,6 +350,14 @@ if(APPLE)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
         SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
+    # A bundle that embeds another image carries that image's notices.
+    add_test(NAME cmake-notices-embedded-bundles
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/notices-embedded-bundles
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_notices_embedded_bundles.cmake)
+    set_tests_properties(cmake-notices-embedded-bundles PROPERTIES
+        LABELS "cmake;auv3;ship" TIMEOUT 120)
 endif()
 # Toggling pulp_add_binary_data(COMPRESS) in an existing Makefile build dir
 # regenerates the embedded source without a clean reconfigure.
