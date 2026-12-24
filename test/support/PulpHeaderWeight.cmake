@@ -5,7 +5,7 @@
 # include directories and definitions, and fails when it pulls in a header
 # matching FORBID or grows past MAX_LINES (see check_header_weight.cmake).
 function(pulp_add_header_weight_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 _hw "" 
+    cmake_parse_arguments(PARSE_ARGV 1 _hw ""
         "HEADER;USAGE;FORBID;MAX_LINES;MAX_LINES_LIBSTDCXX" "DEFINITIONS;LABELS")
     # The usage requirements go through a response file the compiler reads,
     # so definitions with spaces or quotes survive.

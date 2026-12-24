@@ -25,7 +25,10 @@ endforeach()
 if(NOT _work)
     message(FATAL_ERROR "could not create a private scratch directory under ${_base}")
 endif()
-file(MAKE_DIRECTORY "${_work}/src" "${_work}/inc")
+file(MAKE_DIRECTORY "${_work}/src" "${_work}/inc/bits")
+# Stands in for libstdc++, which the check recognises by this header.
+file(WRITE "${_work}/inc/bits/c++config.h" "#pragma once\n")
+file(WRITE "${_work}/inc/on_libstdcxx.hpp" "#pragma once\n#include <bits/c++config.h>\nint a;\n")
 file(WRITE "${_work}/inc/forbidden_probe.hpp" "#pragma once\n")
 file(WRITE "${_work}/inc/heavy.hpp" "#pragma once\nint a;\nint b;\nint c;\nint d;\n")
 file(WRITE "${_work}/inc/uses_forbidden.hpp" "#pragma once\n#include <forbidden_probe.hpp>\n")
@@ -39,6 +42,9 @@ target_include_directories(hw_usage INTERFACE \"${_work}/inc\")
 include(\"${_root}/test/support/PulpHeaderWeight.cmake\")
 pulp_add_header_weight_test(hw-over-budget HEADER heavy.hpp USAGE hw_usage FORBID nothing-matches MAX_LINES 1)
 pulp_add_header_weight_test(hw-forbidden HEADER uses_forbidden.hpp USAGE hw_usage FORBID forbidden_probe MAX_LINES 100000)
+pulp_add_header_weight_test(hw-libstdcxx-budget HEADER on_libstdcxx.hpp USAGE hw_usage FORBID nothing-matches MAX_LINES 1 MAX_LINES_LIBSTDCXX 100000)
+pulp_add_header_weight_test(hw-libstdcxx-over HEADER on_libstdcxx.hpp USAGE hw_usage FORBID nothing-matches MAX_LINES 100000 MAX_LINES_LIBSTDCXX 1)
+pulp_add_header_weight_test(hw-other-library HEADER heavy.hpp USAGE hw_usage FORBID nothing-matches MAX_LINES 1 MAX_LINES_LIBSTDCXX 100000)
 ")
 
 set_property(GLOBAL PROPERTY HW_FAILURES 0)
@@ -129,6 +135,25 @@ case("ordinary-build-enforces-both" "" FAIL FAIL)
 case("address-sanitizer-skips-only-the-line-budget" "address" PASS FAIL)
 # Other sanitizers keep the budget.
 case("undefined-sanitizer-enforces-both" "undefined" FAIL FAIL)
+
+# The libstdc++ budget replaces MAX_LINES only for a libstdc++ TU, in both
+# directions.
+foreach(_probe "libstdcxx-budget;PASS" "libstdcxx-over;FAIL" "other-library;FAIL")
+    list(GET _probe 0 _t)
+    list(GET _probe 1 _want)
+    execute_process(COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${_work}/build-ordinary-build-enforces-both
+        --no-tests=error -R "^hw-${_t}$" RESULT_VARIABLE _run OUTPUT_QUIET ERROR_QUIET)
+    if(_run EQUAL 0)
+        set(_got PASS)
+    else()
+        set(_got FAIL)
+    endif()
+    if(_got STREQUAL _want)
+        message(STATUS "  ok   hw-${_t}")
+    else()
+        fail("hw-${_t}" "${_got}, expected ${_want}")
+    endif()
+endforeach()
 
 # The listing reader itself: a test that is not registered is reported absent,
 # and an empty listing is never read as a successful case.
