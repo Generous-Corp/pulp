@@ -1207,7 +1207,8 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   whole suite once. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
-  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
+  the Python packages and 90 for
   ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
   is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
   for queueing stays under the cutoff), so a shard that runs out its budget still

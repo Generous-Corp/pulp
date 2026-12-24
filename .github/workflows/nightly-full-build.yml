@@ -73,8 +73,8 @@ jobs:
     # The reaper counts from the run's start, and the report job runs after
     # the slowest shard, so shard + report + queue slack stays under its
     # 240-minute cutoff; a caller's tier budget allows 229 for the longest
-    # needs chain. Step budgets: setup <= 13 (about 7 measured), build 108
-    # (about 90 measured), ctest 90, recording and uploads 5.
+    # needs chain. Step budgets: setup <= 13 (about 7 measured), build 103
+    # (about 90 measured), Python packages 5, ctest 90, recording and uploads 5.
     timeout-minutes: 216
     permissions:
       contents: read
@@ -146,7 +146,7 @@ jobs:
 
       - name: Build everything (keep-going)
         id: build
-        timeout-minutes: 108
+        timeout-minutes: 103
         shell: bash
         run: |
           set -o pipefail

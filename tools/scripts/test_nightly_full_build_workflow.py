@@ -59,7 +59,9 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertLess(self.job["timeout-minutes"], cutoff)
         # Setup (checkout, deps, configure) took about 7 minutes; allow 13.
         # Five more cover recording the result and uploading the diagnostics.
-        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 13 + 5
+        limits = {name: step["timeout-minutes"] for name, step in self.steps.items() if "timeout-minutes" in step}
+        self.assertLessEqual({"build", "test", "Install visual-analysis Python dependencies"}, set(limits))
+        budget = sum(limits.values()) + 13 + 5
         self.assertLessEqual(budget, self.job["timeout-minutes"])
         # The reaper counts from the run's start, and the report job starts
         # after the slowest shard: a shard that runs out its budget must still
