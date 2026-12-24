@@ -733,6 +733,13 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/signal/physical/detail/bowed_string_waveguide_components.hpp",
+        "fingerprint": "sha256:7d7475ec9acd3584ae54f08bc95867e463e4fc116be9c73d4422b5721ffb8b9e",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": "Internal delay and filter components of the bowed-string waveguide.",
+    },
+    {
         "include": "pulp/signal/detail/audio_range.hpp",
         "fingerprint": "sha256:de70fcaa00f30b7a20c1f8632619635fa774e239f81ae7d6c09cf03ded64ba0b",
         "disposition": "capability_support",

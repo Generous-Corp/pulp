@@ -15749,6 +15749,36 @@
             "enums": []
           }
         ],
+        "physical/detail/bowed_string_waveguide_components.hpp": [
+          {
+            "class": "WaveguideDelay",
+            "qualified_name": "pulp::signal::physical::WaveguideDelay",
+            "template": null,
+            "methods": [
+              "prepare(int max_delay_samples)",
+              "reset()",
+              "push(double sample)",
+              "read(double delay)",
+              "snap_denormals()"
+            ],
+            "enums": []
+          },
+          {
+            "class": "BridgeFilter",
+            "qualified_name": "pulp::signal::physical::BridgeFilter",
+            "template": null,
+            "methods": [
+              "process(double x)",
+              "reset()",
+              "set_damping(double d)",
+              "set_loss(double g)",
+              "snap_denormals()",
+              "damping()",
+              "loss()"
+            ],
+            "enums": []
+          }
+        ],
         "pitch_shifter.hpp": [
           {
             "class": "PitchShifterT",

@@ -50,7 +50,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "bowed_string_waveguide_components.hpp"
+#include <pulp/signal/physical/detail/bowed_string_waveguide_components.hpp>
 
 namespace pulp::signal::physical {
 
