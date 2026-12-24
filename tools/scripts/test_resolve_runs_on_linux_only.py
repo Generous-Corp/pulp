@@ -27,7 +27,7 @@ def resolve(variable: str = "", dispatch: str = "") -> tuple[object, str]:
          "--mode", "default", "--explicit-env", "DISPATCH",
          "--override-env", "RTSAN_RUNS_ON_JSON", "--default-label", "ubuntu-24.04",
          "--require-linux", SETTING],
-        env=env, capture_output=True, text=True, check=True)
+        env=env, capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(proc.stdout), proc.stderr
 
 
