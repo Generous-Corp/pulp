@@ -1094,27 +1094,23 @@
    "disposition": "lane"
   },
   "pulp-test-text-editor-paint": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-text-editor-policy": {
    "disposition": "triage-pending"
   },
   "pulp-test-text-input": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-text-overflow": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-text-raster-policy": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/widget_gallery.hpp"
   },
   "pulp-test-text-run-planner-icu": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-text-run-planner-parallel": {
    "disposition": "vellum-side-skia"
@@ -1123,22 +1119,19 @@
    "disposition": "vellum-side-skia"
   },
   "pulp-test-theme": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-theme-contrast": {
    "disposition": "vellum-side-render"
   },
   "pulp-test-theme-presets": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-threejs-bridge": {
    "disposition": "triage-pending"
   },
   "pulp-test-threejs-resources": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-timeline-arranger-view": {
    "disposition": "split-pending",
@@ -1149,12 +1142,10 @@
    "note": "not in Vellum: pulp/timeline_view/piano_roll_view.hpp"
   },
   "pulp-test-token-lock": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-toolbar": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-tooltip-window": {
    "disposition": "split-pending",
@@ -1165,43 +1156,36 @@
    "note": "environment: needs a headless GPU adapter (HeadlessSurface), which the lane host did not provide"
   },
   "pulp-test-tracing-badge": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-tracing-canvas-layers": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-tree-view": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-typography-inheritance": {
    "disposition": "vellum-side-skia"
   },
   "pulp-test-ui-components": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-ui-preview-viewport": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-uia-mapping": {
    "disposition": "lane-queued",
    "note": "not in Vellum v0.2.8: range_value_is_writable"
   },
   "pulp-test-vector-scene": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view": {
    "disposition": "lane-queued",
    "note": "constructs Pulp's audio Meter; pulp-vellum-audio's LevelMeter has a feed-based API, so the suite needs a Pulp-side port"
   },
   "pulp-test-view-border-render": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-bridge": {
    "disposition": "split-pending",
@@ -1219,56 +1203,45 @@
    "disposition": "triage-pending"
   },
   "pulp-test-view-corner-radius": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-design-viewport": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-geometry": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-host-bridge": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/inspector_window.hpp"
   },
   "pulp-test-view-layout-widgets": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-lifecycle-bridge": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-lifecycle-contract": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-mask-overflow": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-pool": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-view-zindex-overflow": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-virtual-grid": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-virtual-list": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/midi_keyboard.hpp"
   },
   "pulp-test-virtual-list-sample-manager": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-visual": {
    "disposition": "triage-pending"
@@ -1278,8 +1251,7 @@
    "note": "not in Vellum: pulp/view/visualization_bridge.hpp, pulp/view/visualizers.hpp"
   },
   "pulp-test-w3c-tokens": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-waveform-editor": {
    "disposition": "split-pending",
@@ -1306,8 +1278,7 @@
    "note": "not in Vellum: pulp/view/waveform_overview_view.hpp"
   },
   "pulp-test-waveform-recorder": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-web-compat-animation": {
    "disposition": "triage-pending"
@@ -1322,12 +1293,10 @@
    "disposition": "triage-pending"
   },
   "pulp-test-web-compat-menu-keynav": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-web-compat-overlay": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-web-compat-parser": {
    "disposition": "triage-pending"
@@ -1336,8 +1305,7 @@
    "disposition": "triage-pending"
   },
   "pulp-test-web-compat-react-shims": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-web-compat-reftest": {
    "disposition": "triage-pending"
@@ -1357,8 +1325,7 @@
    "note": "links pulp::view-platform, which the installed SDK does not export"
   },
   "pulp-test-widget-animation": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bounded-repaint": {
    "disposition": "split-pending",
@@ -1372,111 +1339,86 @@
    "note": "not in Vellum: pulp/view/frame_cost_probe.hpp"
   },
   "pulp-test-widget-bridge-canvas2d": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-canvas2d-bridge-fns": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-canvas2d-wave2": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-capabilities": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-captured-lines": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-child-order": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-clip-mask": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-css-animations": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-css-grid": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-css-misc": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-css-per-edge": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-dispatch-document-event": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-dispatch-global-key": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-flex-text-children": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-gpu-tail": {
    "disposition": "triage-pending"
   },
   "pulp-test-widget-bridge-html-aria": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-include-fanout": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-param-binding": {
    "disposition": "lane-queued",
    "note": "constructs Pulp's audio Meter; pulp-vellum-audio's LevelMeter has a feed-based API, so the suite needs a Pulp-side port"
   },
   "pulp-test-widget-bridge-query": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-removal-lifetime": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-rn-oos-fixup": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-rn-outline": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-rn-style": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-runtime-import": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-style-reset": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-svg": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-tier4-oos": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-wave2-cheap": {
    "disposition": "vellum-side-skia"
@@ -1485,40 +1427,32 @@
    "disposition": "vellum-side-skia"
   },
   "pulp-test-widget-bridge-yoga": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-yoga-a4-oos": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-bridge-yoga-border": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-characterization": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-gallery": {
    "disposition": "split-pending",
    "note": "not in Vellum: pulp/view/widget_gallery.hpp"
   },
   "pulp-test-widget-metrics": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-painter": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-promotion": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widget-regressions": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-widgets": {
    "disposition": "split-pending",
@@ -1552,12 +1486,10 @@
    "disposition": "vellum-side-render"
   },
   "pulp-test-yoga-layout-bench": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-test-yoga-tree-reuse": {
-   "disposition": "lane-queued",
-   "note": "builds and passes against the installed v0.2.4 mode SDK; a later lane batch"
+   "disposition": "lane"
   },
   "pulp-view-audio-symbol-floor": {
    "disposition": "triage-pending"
