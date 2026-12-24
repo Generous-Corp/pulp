@@ -6053,8 +6053,9 @@ auto-release deliberately does not hold. Read it as:
   Windows program linked against the SDK can still catch standard exceptions.
   The prebuilt archives carry their own copies of those classes, and the wrong
   copy loses the message. The step downloads the newest published SDK, copies
-  this checkout's `FindSkia.cmake` and `windows_std_exceptions.cpp` over it, and
-  builds and runs a small program. It does not build an SDK from the checkout,
+  this checkout's `FindSkia.cmake`, `PulpLinkObjects.cmake` and
+  `windows_std_exceptions.cpp` over it, and builds and runs a small program. A
+  module that `FindSkia.cmake` newly includes has to join that list. It does not build an SDK from the checkout,
   so a mistake in the install rules or the target export passes here. The
   nightly Windows build is the first run that tests the whole change.
 - **Promoting it to required** needs a `merge_group` trigger plus the ruleset

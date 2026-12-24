@@ -255,7 +255,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cannot download the published SDK' }
           tar -xzf $sdk/pulp-sdk-windows-x64.tar.gz -C $sdk
           if ($LASTEXITCODE -ne 0) { throw 'cannot unpack the published SDK' }
-          Copy-Item -Force tools/cmake/FindSkia.cmake, tools/cmake/windows_std_exceptions.cpp $sdk/pulp-sdk/lib/cmake/Pulp
+          Copy-Item -Force tools/cmake/FindSkia.cmake, tools/cmake/PulpLinkObjects.cmake, tools/cmake/windows_std_exceptions.cpp $sdk/pulp-sdk/lib/cmake/Pulp
           cmake "-DSDK_DIR=$sdk/pulp-sdk" "-DWORK_DIR=$sdk/work" -DPLATFORM=x64 `
             -P test/cmake/test_windows_std_exceptions.cmake
           if ($LASTEXITCODE -ne 0) { throw 'exceptions are lost behind the Skia and Dawn archives' }
