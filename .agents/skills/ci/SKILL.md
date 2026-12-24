@@ -6333,7 +6333,10 @@ bisectable.
   "does Linux CI have a software adapter yet?" stays a measured question rather
   than an assumption. The real gate runs on macOS with `PULP_REQUIRE_WEBGPU=1`,
   which turns "no adapter" from a skip into a failure. If you see the GPU-audio
-  proof "passing" on Linux, it did not run.
+  proof "passing" on Linux, it did not run. The macOS job does not run on pull
+  requests either: `resolve_advisory_macos_runner.py` accepts a self-hosted
+  selector only on `workflow_dispatch`. Dispatch it for a change to
+  `gpu_compute.cpp`, or run `validate-gpu.mjs` and `page-gpu.mjs` on a Mac.
   Two traps when editing that job: `pulp_add_wclap(Foo)` declares the CMake target
   as **`Foo-wclap`** (the bare name is a hard "No rule to make target"), and the
   emsdk `llvm-nm` must be on `PATH` or `verify_wasm_skia_slice.py` — which exits 77

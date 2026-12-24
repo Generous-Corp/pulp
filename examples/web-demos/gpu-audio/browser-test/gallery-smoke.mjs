@@ -34,7 +34,7 @@ const CLOUDFLARE = resolve(REPO, "examples/web-demos/wclap-build/cloudflare");
 const ASSEMBLE = join(CLOUDFLARE, "assemble-gallery.mjs");
 const UI_SRC = resolve(REPO, "examples/web-demos/super-convolver-ui");
 const BRIDGE_SRC = resolve(REPO, "examples/web-demos/gpu-audio/js");
-const BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs"];
+const BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs", "self-test.mjs"];
 const DSP_FILES = ["pulp-gpu-dsp.js", "pulp-gpu-dsp.wasm"];
 
 // The 23 gallery targets + both SuperConvolver modules. Kept in step with

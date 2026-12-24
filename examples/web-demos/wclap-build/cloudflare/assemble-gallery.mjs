@@ -676,7 +676,8 @@ const GPU_SRC = resolve(REPO, "examples/web-demos/gpu-audio/js");
 // navigator.gpu nor spawn a Worker, so the worker is not optional — and
 // gpu-ring.mjs is the SharedArrayBuffer both of them (and the worklet) map. All
 // three must be same-origin, hence the copy into the page dir.
-const GPU_BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs"];
+const GPU_BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs",
+                          "self-test.mjs"];
 // The Skia-free WebGPU DSP module the worker instantiates (examples/web-demos/
 // gpu-audio, target pulp-gpu-dsp). Built with emcmake into its own tree.
 const GPU_DSP_BUILD = resolve(HERE, arg("--gpu-build", "../../gpu-audio/build-gpu-dsp"));

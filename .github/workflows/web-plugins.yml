@@ -47,6 +47,11 @@ on:
       # The browser window host PulpWebUi.cmake compiles.
       - "integrations/legacy-platform-hosts/web/**"
       - "tools/cmake/PulpGpuWasm.cmake"
+      # What PulpGpuWasm.cmake compiles into the browser's GPU DSP module.
+      - "core/render/src/gpu_compute*"
+      - "core/render/src/gpu_diagnostics.cpp"
+      - "core/render/include/pulp/render/gpu_compute.hpp"
+      - "core/render/include/pulp/render/gpu_diagnostics.hpp"
       - "tools/cmake/wasi-toolchain.cmake"
       - ".github/workflows/web-plugins.yml"
   # Deliberately NOT run on `merge_group` — see header-self-contained.yml for the
@@ -172,6 +177,7 @@ jobs:
           probe
           probe --enable-unsafe-swiftshader
           probe --enable-unsafe-swiftshader --use-angle=swiftshader
+          probe --enable-unsafe-webgpu --enable-features=Vulkan --use-webgpu-adapter=swiftshader
 
       # choc at an exact commit (the pulp-webview-dnd-poc2 tag), cloned fresh.
       - name: Vendor choc for the WAM build
@@ -477,6 +483,9 @@ jobs:
 
       - name: gpu-ring semantics (drops, expiries, stale wets, Engine flip)
         run: node examples/web-demos/gpu-audio/js/gpu-ring.test.mjs
+
+      - name: GPU self-test verdicts (wrong samples, rejected commands)
+        run: node --test examples/web-demos/gpu-audio/js/self-test.test.mjs
 
       # ── The GPU-audio demo surface ────────────────────────────────────────
       # No browser, no wasm: runs the assembler against a stub build tree and
