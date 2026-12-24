@@ -193,6 +193,9 @@ it and its tests, and both look like bugs until you know them:
   releases RmlUi's geometry and textures and calls `RendererHooks::trim`. A
   test must prove the first frame after show is complete (geometry compiled
   and drawn again) and that nothing recompiles while hidden.
+  `pulp::vellum::Editor` forwards the hide to its host's
+  `release_gpu_caches()`. That host also frees by itself when its view is hidden
+  or leaves its window, but CLAP's `gui_hide` changes no view.
 
 `pulp::native::GlSurface` is the OpenGL counterpart for Windows and X11. On
 macOS only its offscreen backend exists (CGL into a framebuffer object), for
