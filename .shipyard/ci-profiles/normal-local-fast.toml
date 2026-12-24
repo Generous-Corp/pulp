@@ -92,11 +92,11 @@ targets = ["github.linux-x64", "github.windows-x64"]
 issue_on_failure = true
 
 [targets."macstudio.macos-arm64-vm"]
-runs_on_json = ["self-hosted", "macOS", "ARM64", "pulp-build", "pulp-build-vm", "pulp-gate-fast"]
+runs_on_json = ["self-hosted", "macOS", "ARM64", "pulp-build", "pulp-build-vm", "pulp-build-pr-head"]
 ephemeral = true
 
 [targets."m5.macos-arm64-vm"]
-runs_on_json = ["self-hosted", "macOS", "ARM64", "pulp-build", "pulp-build-vm", "pulp-gate-fast"]
+runs_on_json = ["self-hosted", "macOS", "ARM64", "pulp-build", "pulp-build-vm", "pulp-build-pr-head"]
 ephemeral = true
 
 [targets."macstudio.linux-arm64-vm"]
