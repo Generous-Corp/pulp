@@ -15,6 +15,7 @@
   "vellum_needs_reason": "Vellum owns its framework GPU implementation and this Pulp-only build portability change transfers no authority.",
   "covers_commits": [
     "37da11014a1acff47399c23fa6672d27b060c37c",
+    "85d09a9dea5b38fb6221682a27cc5e8b75861588",
     "d1cefea4dca5b98318968900f2135dc32e3f65bd",
     "e40cfed9bac7fe6bbfbfba3a84f4903fae691283"
   ]
