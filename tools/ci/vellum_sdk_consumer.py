@@ -656,9 +656,11 @@ def judge(clean_rc: int, broken_rc: int, broken_stderr: str, header: str) -> tup
     if broken_rc == 0:
         return NOT_CONFIRMED, f"the compile still succeeds with {header} renamed; the lane cannot see this break"
     leaf = "/".join(Path(header).parts[1:]) or header
-    if f"{leaf}' file not found" not in broken_stderr:
+    # clang quotes the header and says "file not found"; gcc leaves it bare.
+    wordings = (f"{leaf}' file not found", f"{leaf}: No such file or directory")
+    if not any(wording in broken_stderr for wording in wordings):
         return INCONCLUSIVE, f"the planted-break compile failed, but not on a missing {leaf}"
-    return CONFIRMED, f"renaming {header} fails the compile with '{leaf}' file not found"
+    return CONFIRMED, f"renaming {header} fails the compile: {leaf} is missing"
 
 
 def negative_control(args: argparse.Namespace) -> int:
@@ -695,7 +697,8 @@ def negative_control(args: argparse.Namespace) -> int:
         print("--- clean compile stderr ---\n" + clean_run.stderr[-4000:], file=sys.stderr)
         print("--- planted-break compile stderr ---\n" + broken_run.stderr[-4000:], file=sys.stderr)
     else:
-        first = next((l for l in broken_run.stderr.splitlines() if "file not found" in l), "")
+        first = next((l for l in broken_run.stderr.splitlines()
+                      if "file not found" in l or "No such file or directory" in l), "")
         print(f"negative-control: compiler said: {first.strip()}")
     return verdict
 

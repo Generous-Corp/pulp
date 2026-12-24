@@ -2106,6 +2106,16 @@ class CallerLeaseTests(unittest.TestCase):
                 bad = run("run_coverage_ctest unused", RESPONSE=json.dumps(dict(leases=[dict(row, **change)])))
                 self.assertEqual(bad.returncode, 75, bad.stderr)
                 self.assertNotIn("--parallel", bad.stdout)
+            # A floor row has no build_class. A check row has both and compiles nothing.
+            floor_row = {key: value for key, value in row.items() if key != "build_class"}
+            for change, accepted in ((dict(floor=True), True), (dict(), False), (dict(floor="yes"), False),
+                                     (dict(floor=True, build_class="check"), False),
+                                     (dict(floor=True, build_class="interactive"), False),
+                                     (dict(floor=True, process_start_time=""), False)):
+                with self.subTest(floor_row=change):
+                    floor = run('pulp_gate_host_use_lease; echo "JOBS=$PULP_BUILD_JOBS"', CAP="6", RESPONSE=json.dumps(
+                        dict(leases=[dict(floor_row, lease_size_cores=8, **change)])))
+                    self.assertEqual("JOBS=6" in floor.stdout, accepted, floor.stderr)
             oversized = json.dumps(dict(leases=[dict(row, lease_size_cores=8)]))
             clamped = run('pulp_gate_host_use_lease; printf "JOBS=%s/%s/%s/%s/%s\\n" '
                           '"$PULP_BUILD_JOBS" "$CMAKE_BUILD_PARALLEL_LEVEL" "$CTEST_PARALLEL_LEVEL" '
