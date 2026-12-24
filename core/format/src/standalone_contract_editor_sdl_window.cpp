@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -63,6 +64,9 @@ class SdlEditorWindow {
         apply_limits();
         resize_window(session_->size());
         SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        // The editor may look the window up over a display connection of its own,
+        // so the display must have it, at its size, by now.
+        SDL_SyncWindow(window_);
         parent_ = seams_.native_parent ? seams_.native_parent(window_) : sdl_native_parent(window_);
         if (!session_->attach(parent_)) {
             runtime::log_error("Standalone: the editor did not attach to its window");
@@ -145,6 +149,16 @@ class SdlEditorWindow {
         default:
             break;
         }
+    }
+
+    /// Take the size the window has now, ahead of the event that reports it.
+    void follow_window() {
+        int width = 0, height = 0;
+        if (window_ != nullptr && session_ && !closing_ &&
+            SDL_GetWindowSize(window_, &width, &height) &&
+            (to_window(session_->size().width) != width ||
+             to_window(session_->size().height) != height))
+            window_resized(width, height);
     }
 
     /// The editor's session, or null while there is none to call.
@@ -261,6 +275,36 @@ class SdlEditorWindow {
     bool closing_ = false;
 };
 
+/// Runs frames while the user holds the window's edge or title bar on Windows.
+/// The system then keeps the thread in a loop of its own and SDL returns no
+/// events, but it tells event watches, at timer rate, that the window wants
+/// drawing. Without this the editor stands still until the button is let go.
+class SdlLiveFrames {
+  public:
+    SdlLiveFrames(SDL_WindowID window, std::function<void()> frame)
+        : window_(window), frame_(std::move(frame)) {
+        SDL_AddEventWatch(&SdlLiveFrames::seen, this);
+    }
+    ~SdlLiveFrames() {
+        SDL_RemoveEventWatch(&SdlLiveFrames::seen, this);
+    }
+    SdlLiveFrames(const SdlLiveFrames&) = delete;
+    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
+
+  private:
+    static bool SDLCALL seen(void* self, SDL_Event* event) {
+        const auto& live = *static_cast<SdlLiveFrames*>(self);
+        // `data1` is 1 only inside that loop. A watch runs on whichever thread
+        // sends the event.
+        if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 &&
+            event->window.windowID == live.window_ && SDL_IsMainThread())
+            live.frame_();
+        return true;
+    }
+    SDL_WindowID window_;
+    std::function<void()> frame_;
+};
+
 } // namespace
 
 bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, EditorFactory& factory,
@@ -344,7 +388,30 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
     if (!options.headless && !closed)
         window.show();
 
+    using Clock = SdlMainThreadTasks::Clock;
+    constexpr auto kFrame = std::chrono::microseconds(16667);
+    auto frame_end = Clock::now() + kFrame;
+    // True only while the loop waits for events: a frame run from inside one of
+    // the editor's own calls would enter the editor twice.
+    bool waiting = false;
+    const SdlLiveFrames live_frames(SDL_GetWindowID(window.window()), [&] {
+        const auto now = Clock::now();
+        if (!waiting || closed || options.headless || now < frame_end)
+            return;
+        waiting = false;
+        frame_end = now + kFrame;
+        window.follow_window();
+        tasks.run_due();
+        if (!closed) {
+            editor->tick();
+            if (options.on_idle)
+                options.on_idle();
+        }
+        waiting = true;
+    });
+
     const auto handle = [&](const SDL_Event& event) {
+        waiting = false;
         const auto id = SDL_GetWindowID(window.window());
         if (event.type == SDL_EVENT_QUIT ||
             (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == id))
@@ -354,16 +421,16 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
                 sdl_window_key(*editor, keys, event.key);
         } else if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)
             window.handle(event);
+        waiting = true;
     };
 
     bool ok = true;
     int frame = 0;
     int capture_at = -1;
-    using Clock = SdlMainThreadTasks::Clock;
-    constexpr auto kFrame = std::chrono::microseconds(16667);
-    auto frame_end = Clock::now() + kFrame;
     while (!closed) {
+        waiting = true;
         sdl_pump_until(frame_end, closed, handle);
+        waiting = false;
         // After a stall, carry on from now rather than catching up.
         frame_end = std::max(frame_end + kFrame, Clock::now());
         if (!closed)

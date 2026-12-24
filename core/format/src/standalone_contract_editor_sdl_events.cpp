@@ -7,6 +7,7 @@
 #include <deque>
 #include <fstream>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -196,6 +197,21 @@ EditorKeyEvent sdl_contract_key_event(const SDL_KeyboardEvent& key) {
     event.is_repeat = key.down && key.repeat;
     event.physical_key = static_cast<std::uint32_t>(key.scancode) + 1u;
     return event;
+}
+
+SdlAppKeys::SdlAppKeys(std::vector<StandaloneContractMenuItem> items,
+                       std::function<void()> on_transport)
+    : items_(std::move(items)), on_transport_(std::move(on_transport)) {
+    constexpr std::string_view kEditingKeys = "acvxyz";
+    for (auto& item : items_) {
+        if (item.option_modifier || item.key.size() != 1 ||
+            kEditingKeys.find(static_cast<char>(lowercase_ascii(
+                static_cast<unsigned char>(item.key[0])))) == std::string_view::npos)
+            continue;
+        runtime::log_warn("Standalone: \"{}\" gets no shortcut, because Ctrl+{} edits text",
+                          item.title, item.key);
+        item.key.clear();
+    }
 }
 
 bool SdlAppKeys::take(ContractEditorSession& session, const EditorKeyEvent& event, char32_t base,

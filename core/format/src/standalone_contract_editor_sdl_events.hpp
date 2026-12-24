@@ -51,7 +51,8 @@ class SdlMainThreadTasks {
 };
 
 /// Handle events until `frame_end`, or until `closed`, so the editor ticks at an
-/// even rate however many events arrive.
+/// even rate however many events arrive. Past `frame_end` it still handles what
+/// is waiting, once: SDL ends a poll at the events that came after it began.
 void sdl_pump_until(SdlMainThreadTasks::Clock::time_point frame_end, const bool& closed,
                     const std::function<void(const SDL_Event&)>& handle);
 
@@ -65,11 +66,11 @@ EditorKeyEvent sdl_contract_key_event(const SDL_KeyboardEvent& key);
 /// The keys the app acts on: Space is the transport key once the editor
 /// forwards it, and Ctrl (with Alt for some) plus a menu item's key is that
 /// item. There is no menu bar on these platforms, so the shortcut is the only
-/// way to an item.
+/// way to an item. Ctrl with A, C, V, X, Y or Z always stays with the editor: it
+/// edits text there, so an item that asks for one of them gets no shortcut.
 class SdlAppKeys {
   public:
-    SdlAppKeys(std::vector<StandaloneContractMenuItem> items, std::function<void()> on_transport)
-        : items_(std::move(items)), on_transport_(std::move(on_transport)) {}
+    SdlAppKeys(std::vector<StandaloneContractMenuItem> items, std::function<void()> on_transport);
 
     /// Act on a key if it is the app's. True when it is: nothing else may act
     /// on it. `base` is the character of the key without modifiers, 0 for

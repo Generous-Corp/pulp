@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -220,6 +221,55 @@ TEST_CASE("an SDL standalone editor follows the window and its request resizes i
     CHECK(count_calls("set_size:480x360") == 1);
 }
 
+TEST_CASE("an SDL standalone editor keeps drawing and resizing while the user drags the window",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    // What Windows does in a drag: it holds the main thread inside SDL's event
+    // pump, and only event watches hear of the window.
+    struct Drag {
+        Run& run;
+        int frames = 0;
+        std::vector<long> told;
+    } drag{run, 0, {}};
+    const auto hold = [](void* data) {
+        auto& d = *static_cast<Drag*>(data);
+        const int before = d.run.frames;
+        for (const int width : {500, 600, 700}) {
+            const int height = width * 3 / 4; // the shape the editor keeps
+            SDL_SetWindowSize(d.run.window, width, height);
+            SDL_Delay(20);
+            SDL_Event event{.type = SDL_EVENT_WINDOW_EXPOSED};
+            event.window.data1 = 1;
+            d.run.push(event);
+            d.told.push_back(
+                count_calls("set_size:" + std::to_string(width) + "x" + std::to_string(height)));
+        }
+        d.frames = d.run.frames - before;
+    };
+    int nested = -1;
+    std::thread system;
+    run.on_frame = [&](int frame) {
+        if (frame == 2)
+            system = std::thread([&] { SDL_RunOnMainThread(hold, &drag, true); });
+        // The same event from inside the editor's own frame runs no other.
+        if (frame == 10) {
+            SDL_Delay(20);
+            SDL_Event event{.type = SDL_EVENT_WINDOW_EXPOSED};
+            event.window.data1 = 1;
+            run.push(event);
+            nested = run.frames - frame;
+            run.close();
+        }
+    };
+    const bool ran = run();
+    if (system.joinable())
+        system.join();
+    REQUIRE(ran);
+    CHECK(drag.frames == 3);
+    CHECK(drag.told == std::vector<long>{1, 1, 1});
+    CHECK(nested == 0);
+}
+
 TEST_CASE("an SDL standalone window keeps its size when the editor refuses its own request",
           "[standalone][standalone-sdl-window]") {
     Run run;
@@ -363,7 +413,8 @@ TEST_CASE("the SDL standalone window plays, opens settings and toggles panels by
     };
     REQUIRE(run());
     CHECK(run.frames == 7);
-    CHECK(menu == std::vector<std::string>{"Audio/MIDI Settings\u2026", "Typing", "Quit Plain"});
+    CHECK(menu ==
+          std::vector<std::string>{"Audio/MIDI Settings\xE2\x80\xA6", "Typing", "Quit Plain"});
     CHECK(panel.had_window == std::vector<bool>{true, false});
 }
 
