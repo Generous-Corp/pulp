@@ -5191,8 +5191,8 @@ TEST_CASE("AU compact state save time is bounded by copy and table-driven CRC",
     // checks every byte the table-driven CRC reads, which costs more than the
     // bitwise loop's register work, so the ratio measures the instrumentation
     // there (the 2026-12-15 main run saw compact 5179 us, bitwise 2887 us).
-    // At -O0 the table-driven loop is no faster than the bitwise one (the
-    // 2026-12-24 -O0 run saw compact 3775 us, bitwise 3291 us).
+    // At -O0 the whole compact save is no faster than the bitwise CRC alone
+    // (the 2026-12-24 -O0 run saw compact 3775 us, bitwise 3291 us).
     if (kAsanBuild || pulp::test::kUnoptimisedBuild) {
         SUCCEED("the compact-versus-bitwise ratio needs an optimised build without "
                 "AddressSanitizer");

@@ -20,7 +20,8 @@ name: Debug -O0 Suite
 #       ghapp workflow run debug-o0.yml --ref <branch>
 #
 # The configure and ctest selection mirror the Shipyard macOS lane's
-# `[validation.default]` so the two produce the same verdict; examples and the
+# `[validation.default]` so the two produce the same verdict, except that the
+# `gate-inventory` label (manifests of the gate's Release configure) is left out; examples and the
 # GPU backend are OFF so a cold Debug tree fits a hosted runner's disk.
 #
 # Runner: PULP_DEBUG_O0_MACOS_RUNS_ON_JSON when set, otherwise macos-15. Do not

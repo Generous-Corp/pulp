@@ -13,8 +13,9 @@ add_test(NAME processor-restore-consumer COMMAND pulp-processor-restore-consumer
 # arm64: about 5 s in Release, about 51 s Debug + AddressSanitizer (the
 # sanitizer lane's configuration), which a flat 30 s limit cannot hold. Keep the
 # Unsanitized Debug (-O0) on a 3-core hosted macos-15 runner under a parallel
-# ctest run needs about 150 s: a figure derived from the host test's 210 s and
-# 220 s totals, less this limit and the 30 to 40 s its sibling consumers take.
+# ctest run takes over 30 s and under 190 s: on 2026-12-24 the host test took
+# 210 s and 220 s including a 30 s timeout here, and its direct run of the same
+# binary passed within the rest.
 # Keep the tight limit everywhere else so a real hang is still caught quickly;
 # PULP_SANITIZER and the build type are forwarded by the host test
 # (test_g2_processor_restore_sdk_consumer.cmake).
