@@ -24,6 +24,7 @@ void* PulpTestContractSynthFactory(const AudioComponentDescription*);
 void* PulpTestContractMidiFactory(const AudioComponentDescription*);
 }
 
+using pulp::test_support::contract_config;
 using pulp::test_support::contract_log;
 using pulp::test_support::EditorEnvironment;
 using pulp::test_support::reset_contract_recording;
