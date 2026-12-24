@@ -1301,6 +1301,17 @@ it, because the repository's 10 GB Actions cache is already full and a save from
 every dispatch would evict other workflows' entries. A self-hosted runner skips
 both steps and keeps its own storage.
 
+### Android APK contents verification
+
+The Android jobs in `android.yml` and `cross-platform-check.yml` build the
+debug APK for `arm64-v8a` and `x86_64`, then verify that it contains
+`libpulp.so`. The verification step uses Python's built-in `zipfile` module to
+list the archive because `windows-latest` does not provide `unzip`. An archive
+that cannot be read fails before the library-presence check, so an unreadable
+APK cannot be reported as a missing library. The workflow-lint job runs
+`tools/scripts/test_android_apk_contents_check.py` to exercise both steps with
+present, missing, and unreadable APK contents.
+
 ### Windows skips the source-selftest lane
 
 The Windows ctest in `cross-platform-check.yml` excludes the `source-selftest`
