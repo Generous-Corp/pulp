@@ -61,6 +61,7 @@ TEST_CASE("CoreMIDI client is created once for the process",
     const MIDIClientRef second = pulp::midi::mac::shared_client();
 
     // A per-call client would hand back a different handle each time.
+    REQUIRE(first != 0);
     REQUIRE(first == second);
 }
 
