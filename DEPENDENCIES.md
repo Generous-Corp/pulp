@@ -161,7 +161,7 @@ public licensing page (`docs/reference/licensing.md`).
 | Name | License | How Used | Pulp Boundary | Platform |
 |------|---------|----------|---------------|----------|
 | ALSA (alsa-lib / libasound) | LGPL-2.1-or-later | Native audio + MIDI I/O | Dynamically linked (`find_package(ALSA)`); not redistributed | Linux |
-| JACK (libjack; PipeWire JACK layer) | LGPL-2.1-or-later | Optional low-latency audio | Linked only when found at build time (`PULP_HAS_JACK`); not redistributed | Linux |
+| JACK (libjack; PipeWire JACK layer) | LGPL-2.1-or-later | Optional low-latency audio | Compiled in when its headers are found at build time (`PULP_HAS_JACK`); loaded at run time, never linked or redistributed | Linux |
 | D-Bus (libdbus-1) | AFL-2.1 OR GPL-2.0-or-later | Desktop IPC transport (portals, AT-SPI, BlueZ) | Runtime `dlopen("libdbus-1.so.3")`; no build-time link, not redistributed | Linux |
 | BlueZ (org.bluez) | GPL-2.0-or-later (daemon) / LGPL-2.1-or-later (libs) | Bluetooth-LE MIDI scan/connect/GATT | D-Bus IPC to the system `org.bluez` service; not linked or redistributed | Linux |
 | xdg-desktop-portal | LGPL-2.1-or-later | Native file open/save dialogs | D-Bus IPC; not linked or redistributed | Linux |
