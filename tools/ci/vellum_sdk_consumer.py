@@ -7,9 +7,10 @@ resolve
     Find the newest successful "Locked macOS GPU proof" push run on Vellum
     main, download its `vellum-gpu-macos-arm64-evidence` artifact, check the
     SDK archive against the artifact's SHA256SUMS, unpack it, and write a
-    receipt naming the run id, head sha, artifact id and archive sha256. With
-    --previous-receipt it reports `unchanged` when Vellum main's head equals
-    the head that receipt recorded, so a scheduled run can stop early. Any
+    receipt naming the run id, head sha, artifact id, archive sha256 and the
+    Pulp commit checked. With --skip-if-unchanged or --previous-receipt it
+    reports `unchanged` when a green run already checked this Pulp commit
+    against Vellum main's head, so a scheduled run can stop early. Any
     lookup, download or digest failure exits non-zero; nothing is guessed.
 
 negative-control
@@ -444,14 +445,26 @@ def _safe_extract(archive: Path, destination: Path) -> None:
         raise ResolveError(f"extracted tree could not be walked: {error}") from error
 
 
-def previous_head(repository: str, workflow: str, token: str) -> str | None:
-    """The Vellum head the last successful run of `workflow` recorded, if any.
+def receipt_covers(receipt: dict, vellum_head: str, pulp_sha: str) -> bool:
+    """Whether a green run's receipt covers this Vellum head and Pulp commit.
+
+    A pull-request run records its merge commit, so its receipt never covers
+    main. A receipt that names no Pulp commit covers nothing.
+    """
+    return bool(pulp_sha) and receipt.get("pulp_sha") == pulp_sha and receipt.get("vellum_head_sha") == vellum_head
+
+
+def already_checked(repository: str, workflow: str, vellum_head: str, pulp_sha: str, token: str) -> bool:
+    """Whether a green run of `workflow` checked `pulp_sha` against `vellum_head`.
 
     Only a run that finished green counts, so a red run is retried next time.
-    Anything missing (no earlier run, an expired receipt) returns None and the
-    lane runs in full.
+    Anything missing (no earlier run, an expired receipt, an unknown Pulp
+    commit) returns False and the lane runs in full.
     """
-    runs = _api(f"repos/{repository}/actions/workflows/{workflow}/runs?status=success&per_page=10", token)
+    if not pulp_sha:
+        return False
+    runs = _api(f"repos/{repository}/actions/workflows/{workflow}/runs"
+                f"?status=success&head_sha={pulp_sha}&per_page=10", token)
     for run in runs.get("workflow_runs", []):
         artifacts = _api(f"repos/{repository}/actions/runs/{run['id']}/artifacts", token).get("artifacts", [])
         receipt = [a for a in artifacts if a.get("name") == RECEIPT_ARTIFACT and not a.get("expired")]
@@ -461,8 +474,9 @@ def previous_head(repository: str, workflow: str, token: str) -> str | None:
         with zipfile.ZipFile(io.BytesIO(payload)) as bundle:
             if "receipt.json" not in bundle.namelist():
                 continue
-            return json.loads(bundle.read("receipt.json")).get("vellum_head_sha")
-    return None
+            if receipt_covers(json.loads(bundle.read("receipt.json")), vellum_head, pulp_sha):
+                return True
+    return False
 
 
 def resolve(args: argparse.Namespace) -> int:
@@ -509,14 +523,18 @@ def resolve(args: argparse.Namespace) -> int:
         minimum = getattr(args, "min_vellum_sha", None)
         if minimum and not run_contains_commit(token, minimum, head):
             raise ResolveError(f"run {run['id']} (head {head}) does not contain required Vellum commit {minimum}")
-        previous = None
-        if args.previous_receipt and Path(args.previous_receipt).is_file():
-            previous = json.loads(Path(args.previous_receipt).read_text(encoding="utf-8")).get("vellum_head_sha")
+        pulp_sha = os.environ.get("GITHUB_SHA", "")
+        checked = False
+        if args.run_id:
+            pass  # a pinned run is always checked in full
+        elif args.previous_receipt and Path(args.previous_receipt).is_file():
+            checked = receipt_covers(json.loads(Path(args.previous_receipt).read_text(encoding="utf-8")),
+                                     head, pulp_sha)
         elif args.skip_if_unchanged:
             repository, workflow = args.skip_if_unchanged.split(":", 1)
-            previous = previous_head(repository, workflow, token)
-        if previous == head and not args.run_id:
-            print(f"vellum-sdk-consumer: unchanged; Vellum main {head} was already checked")
+            checked = already_checked(repository, workflow, head, pulp_sha, token)
+        if checked:
+            print(f"vellum-sdk-consumer: unchanged; Pulp {pulp_sha} was already checked against Vellum main {head}")
             _write_outputs(args.github_output, {"unchanged": "true", "vellum_head_sha": head})
             return 0
         payload = _api(f"repos/{VELLUM_REPO}/actions/artifacts/{artifact['id']}/zip", token, raw=True)
@@ -550,6 +568,7 @@ def resolve(args: argparse.Namespace) -> int:
         "vellum_run_id": run["id"],
         "vellum_run_url": run.get("html_url"),
         "vellum_head_sha": head,
+        "pulp_sha": pulp_sha or None,
         "artifact_id": artifact["id"],
         "archive": archive.name,
         "archive_sha256": digest,
@@ -891,9 +910,11 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("resolve", help="download and verify Vellum main's SDK archive")
     r.add_argument("--out-dir", required=True)
     r.add_argument("--run-id", help="a specific Vellum GPU proof run instead of the newest on main")
-    r.add_argument("--previous-receipt", help="receipt of the last successful run; report unchanged if its head matches")
+    r.add_argument("--previous-receipt", help="receipt of the last successful run; report unchanged if its Pulp commit "
+                        "(GITHUB_SHA) and Vellum head both match")
     r.add_argument("--skip-if-unchanged", metavar="OWNER/REPO:WORKFLOW_FILE",
-                   help="report unchanged when the last successful run of this workflow checked the same head")
+                   help="report unchanged when a successful run of this workflow checked this "
+                        "Pulp commit (GITHUB_SHA) against the same Vellum head")
     r.add_argument("--min-vellum-sha", help="refuse a run whose head does not contain this Vellum commit")
     r.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     n = sub.add_parser("negative-control", help="prove a renamed SDK header fails one consumer compile")

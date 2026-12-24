@@ -8,6 +8,7 @@
    "integrations/pulp-vellum",
    "integrations/pulp-vellum/tests",
    "integrations/pulp-vellum/tests/CMakeLists.txt",
+   "test/cmake",
    "test/editor_host_slice/vellum_ui/knob_panel.cpp",
    "test/test_pulp_vellum_param_bridge.cpp",
    "tools/ci/test_vellum_sdk_consumer.py",
