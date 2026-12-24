@@ -85,7 +85,7 @@ class SetupBootstrapPlanGuardTest(unittest.TestCase):
     RENDERING_MARKERS = (
         "Staging the pinned Vellum SDK",
         "Vellum SDK not yet available for",
-        "vellum-sdk-",
+        "bundle_vellum_sdk.py --vellum pinned",
         "WebGPU-distribution",
         "wgpu-native",
         "Provisioning prebuilt Skia",
@@ -107,7 +107,7 @@ class SetupBootstrapPlanGuardTest(unittest.TestCase):
         unavailable = "Vellum SDK not yet available for" in output
         self.assertTrue(staged or unavailable, output)
         if staged:
-            self.assertIn("vellum-sdk-", output)
+            self.assertIn("bundle_vellum_sdk.py --vellum pinned", output)
             self.assertIn("WebGPU-distribution", output)
 
     def test_unknown_ui_fails(self) -> None:

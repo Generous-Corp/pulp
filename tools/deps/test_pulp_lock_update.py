@@ -173,6 +173,13 @@ class Tree:
         for source, name in ((LOCK_FILE, "pulp.lock"), (MANIFEST, "tools/deps/manifest.json"),
                              (DEPENDENCIES, "DEPENDENCIES.md"), (NOTICE, "NOTICE.md")):
             shutil.copyfile(source, self.root / name)
+        # The fake release publishes darwin-arm64 unless a test adds more, so the
+        # scratch lock starts there however many platforms the real one pins.
+        path = self.root / "pulp.lock"
+        lock = json.loads(path.read_text(encoding="utf-8"))
+        for kind in ("sdk", "gpu_runtime"):
+            lock["vellum"][kind] = {"darwin-arm64": lock["vellum"][kind]["darwin-arm64"]}
+        path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
     def read(self, name: str) -> str:
         return (self.root / name).read_text(encoding="utf-8")
@@ -241,6 +248,78 @@ class UpdaterTests(unittest.TestCase):
         vellum = json.loads(path.read_text(encoding="utf-8"))["vellum"]
         self.assertNotIn("linux-x64", vellum["sdk"])
         self.assertEqual(vellum["gpu_runtime"]["linux-x64"], {"digest": sha(linux_bytes)})
+
+    def platform_release(self, sdk: dict[str, bytes], gpu: dict[str, bytes] | None = None) -> FakeFetcher:
+        """The fake release, also publishing SDK and gpu-runtime archives for more platforms."""
+        extra = {f"vellum-sdk-{NEW_TAG[1:]}-{key}.tar.gz": data for key, data in sdk.items()}
+        extra.update({f"vellum-gpu-runtime-{NEW_TAG[1:]}-{key}.tar.gz": data
+                      for key, data in (gpu or {}).items()})
+
+        class MultiPlatformRelease(FakeFetcher):
+            def files(self):
+                return {**super().files(), **extra}
+
+        fetcher = MultiPlatformRelease()
+        fetcher.sums_extra.update({name: sha(data) for name, data in extra.items()})
+        return fetcher
+
+    PUBLISHED = {key: sdk_archive_bytes(STAGEABLE + ((f"sdk/lib/{key}.a", key.encode()),))
+                 for key in ("darwin-x64", "darwin-universal", "ios-device-arm64",
+                             "ios-simulator-arm64", "android-arm64-v8a", "android-x86_64")}
+
+    def test_bump_adds_every_published_platform(self) -> None:
+        fetcher = self.platform_release(self.PUBLISHED, {"darwin-universal": b"universal gpu"})
+        run(self.tree, fetcher)
+        lock = json.loads(self.tree.read("pulp.lock"))
+        vellum = lock["vellum"]
+        self.assertEqual(set(vellum["sdk"]), {"darwin-arm64", *self.PUBLISHED})
+        for key, data in self.PUBLISHED.items():
+            self.assertEqual(vellum["sdk"][key], {
+                "url": f"{BASE}vellum-sdk-{NEW_TAG[1:]}-{key}.tar.gz",
+                "digest": sha(data), "manifest_digest": manifest_digest(data)})
+        # An SDK-only platform gets no gpu-runtime entry.
+        self.assertEqual(vellum["gpu_runtime"], {"darwin-arm64": {"digest": sha(b"gpu bytes")},
+                                                 "darwin-universal": {"digest": sha(b"universal gpu")}})
+        self.assertEqual(pulp_lock.validate(lock), [])
+
+    def test_naming_the_pinned_tag_adds_the_platforms_it_left_out(self) -> None:
+        run(self.tree, FakeFetcher())
+        before = self.tree.snapshot()
+        fetcher = self.platform_release(self.PUBLISHED)
+        run(self.tree, fetcher, dry_run=True)
+        self.assertEqual(self.tree.snapshot(), before)
+        run(self.tree, fetcher)
+        after = self.tree.snapshot()
+        old, new = json.loads(before.pop("pulp.lock"))["vellum"], json.loads(after.pop("pulp.lock"))["vellum"]
+        self.assertEqual(after, before, "adding platforms changes only pulp.lock")
+        self.assertEqual(set(new["sdk"]), {"darwin-arm64", *self.PUBLISHED})
+        self.assertEqual(new["sdk"]["darwin-arm64"], old["sdk"]["darwin-arm64"])
+
+    def test_a_pinned_platform_missing_from_the_release_is_refused(self) -> None:
+        run(self.tree, self.platform_release(self.PUBLISHED))
+        self.before = self.tree.snapshot()
+        fewer = {key: data for key, data in self.PUBLISHED.items() if key != "darwin-x64"}
+        self.assertRefused(self.platform_release(fewer), "darwin-x64.tar.gz asset")
+
+    def test_a_new_platform_with_a_wrong_digest_is_refused(self) -> None:
+        fetcher = self.platform_release(self.PUBLISHED)
+        name = f"vellum-sdk-{NEW_TAG[1:]}-darwin-x64.tar.gz"
+        fetcher.sums_extra[name] = fetcher.digest_override[name] = "0" * 64
+        self.assertRefused(fetcher, f"{name} digest mismatch")
+
+    def test_a_new_platform_that_cannot_be_staged_is_reported_and_left_out(self) -> None:
+        broken = sdk_archive_bytes(STAGEABLE[:1])
+        lines: list[str] = []
+        plu.update(self.tree.root, self.platform_release({**self.PUBLISHED, "ios-device-arm64": broken}),
+                   tag=NEW_TAG, latest=False, log=lines.append)
+        sdk = json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk"]
+        self.assertEqual(set(sdk), {"darwin-arm64", *self.PUBLISHED} - {"ios-device-arm64"})
+        self.assertTrue(any("WARNING" in line and "ios-device-arm64" in line for line in lines), lines)
+
+    def test_an_unknown_platform_name_gets_no_entry(self) -> None:
+        # WebAssembly ships inside the SDK as a web payload, not as an SDK of its own.
+        run(self.tree, self.platform_release({"plan9-mips": SDK_BYTES, "wasm32": SDK_BYTES}))
+        self.assertEqual(set(json.loads(self.tree.read("pulp.lock"))["vellum"]["sdk"]), {"darwin-arm64"})
 
     def test_current_v1_release_migrates_without_changing_the_pins(self) -> None:
         self.pin_fake_release()
