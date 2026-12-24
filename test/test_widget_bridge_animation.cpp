@@ -1061,8 +1061,7 @@ static void check_depth_cap_stop(ScriptEngine& engine, int runs, int cap) {
     CHECK((bridge_capped || stack_overflow));
 #if !defined(_WIN32)
     // The stack holds the whole cap here, so the cap is what ended it.
-    if (bridge_capped ||
-        !(pulp::test::kAddressSanitizerBuild || pulp::test::kUnoptimisedBuild))
+    if (bridge_capped || !(pulp::test::kAddressSanitizerBuild || pulp::test::kUnoptimisedBuild))
         CHECK(runs == cap);
     else
         CHECK(runs < cap);

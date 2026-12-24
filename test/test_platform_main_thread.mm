@@ -116,9 +116,11 @@ std::string coarse_host_reason(std::chrono::milliseconds late) {
 // thread's own run loop at the caller's QoS: timers on the main loop would add
 // wake-ups to the count being measured.
 class LatenessDuringWindow {
-public:
+  public:
     LatenessDuringWindow() : thread_([this, qos = qos_class_self()] { sample(qos); }) {}
-    ~LatenessDuringWindow() { finish(); }
+    ~LatenessDuringWindow() {
+        finish();
+    }
 
     // Ends the sampling; the median lateness over the window.
     std::chrono::milliseconds median() {
@@ -129,7 +131,7 @@ public:
         return late_[late_.size() / 2];
     }
 
-private:
+  private:
     void finish() {
         stop_ = true;
         if (thread_.joinable())
@@ -145,7 +147,9 @@ private:
             const auto due = std::chrono::steady_clock::now() + 10ms;
             CFRunLoopTimerRef t = CFRunLoopTimerCreateWithHandler(
                 kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.010, 0, 0, 0,
-                ^(CFRunLoopTimerRef) { *slot = std::chrono::steady_clock::now(); });
+                ^(CFRunLoopTimerRef) {
+                  *slot = std::chrono::steady_clock::now();
+                });
             CFRunLoopTimerSetTolerance(t, 0);
             CFRunLoopAddTimer(CFRunLoopGetCurrent(), t, kCFRunLoopDefaultMode);
             while (fired == std::chrono::steady_clock::time_point{} && !stop_)
@@ -174,7 +178,7 @@ private:
 // the mark only when it passes or is not tested; a try that finds the mark
 // fails. Run any other way than by ctest, there is no mark.
 class RetryLatch {
-public:
+  public:
     explicit RetryLatch(const std::string& name) {
         int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getppid()};
         kinfo_proc parent{};
@@ -189,7 +193,9 @@ public:
                  std::to_string(start.tv_sec) + "." + std::to_string(start.tv_usec));
     }
 
-    bool earlier_try_failed() const { return !path_.empty() && std::filesystem::exists(path_); }
+    bool earlier_try_failed() const {
+        return !path_.empty() && std::filesystem::exists(path_);
+    }
 
     std::string earlier_numbers() const {
         std::ifstream in(path_);
@@ -213,7 +219,7 @@ public:
             std::filesystem::remove(path_, ignored);
     }
 
-private:
+  private:
     std::filesystem::path path_;
 };
 
