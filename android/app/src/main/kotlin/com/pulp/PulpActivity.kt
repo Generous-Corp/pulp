@@ -21,6 +21,7 @@ class PulpActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.i(PulpApplication.LOG_TAG, "PulpActivity.onCreate")
+        newest = this
 
         audioFocus = PulpAudioFocus(this)
 
@@ -85,7 +86,12 @@ class PulpActivity : ComponentActivity() {
 
     override fun onDestroy() {
         audioFocus.abandonFocus()
-        if (PulpApplication.nativeLoaded) nativeOnShutdown()
+        // Android can destroy this Activity after another one has taken over, and
+        // that one uses the same synth.
+        if (newest === this) {
+            newest = null
+            if (PulpApplication.nativeLoaded) nativeOnShutdown()
+        }
         super.onDestroy()
     }
 
@@ -136,6 +142,10 @@ class PulpActivity : ComponentActivity() {
             else -> return
         }
         if (PulpApplication.nativeLoaded) nativeOnMemoryPressure(pressureLevel)
+    }
+
+    private companion object {
+        var newest: PulpActivity? = null
     }
 
     private external fun nativeOnForeground()

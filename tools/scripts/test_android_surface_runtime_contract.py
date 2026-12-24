@@ -24,6 +24,9 @@ KOTLIN = (
     ROOT / "android" / "app" / "src" / "main" / "kotlin" / "com" / "pulp"
     / "render" / "PulpSurfaceView.kt"
 ).read_text(encoding="utf-8")
+ACTIVITY = (
+    ROOT / "android" / "app" / "src" / "main" / "kotlin" / "com" / "pulp" / "PulpActivity.kt"
+).read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
 VELLUM_RESOLVE = (ROOT / "tools" / "cmake" / "PulpVellumResolve.cmake").read_text(encoding="utf-8")
@@ -121,6 +124,12 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         ):
             body = KOTLIN[KOTLIN.index(f"override fun {callback}(") :]
             self.assertIn(native, body[: body.index("\n    }\n")])
+
+    def test_a_replaced_activity_leaves_the_synth_running(self) -> None:
+        self.assertIn("newest = this", ACTIVITY[ACTIVITY.index("override fun onCreate(") :])
+        destroy = ACTIVITY[ACTIVITY.index("override fun onDestroy(") :]
+        destroy = destroy[: destroy.index("\n    }\n")]
+        self.assertLess(destroy.index("if (newest === this)"), destroy.index("nativeOnShutdown()"))
 
     def test_ui_off_keeps_audio_jni_free_of_pulp_ui(self) -> None:
         self.assertIn('option(PULP_ANDROID_UI "Build Pulp\'s legacy Android UI host" OFF)', ANDROID_OPTIONS)
