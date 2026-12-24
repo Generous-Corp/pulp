@@ -5503,6 +5503,21 @@ parses these to map generated elements back to their tweak-layer
 identity. If you write a custom codegen path, preserve this pattern
 so the inspector can still trace identity.
 
+**Document text in a generated comment goes through `comment_line_text()`.**
+Names, anchor ids, labels, `source_file`, asset ids, shortcut keys and the
+annotated-capture manifest name are imported data. A line terminator in one
+(LF, CR, U+2028 or U+2029) ends a `//` comment and turns the rest of the value
+into source. Every emitter that writes such a value into a comment (both JS
+lanes, baked C++, SwiftUI) passes it through
+`core/view/src/design_comment_text.hpp`. The annotated-capture tool cannot
+include that private header, so `tools/import-design/annotated_capture.cpp`
+has its own copy of `cpp_comment_line_text()`; both must stay the same. Keep ordinary text byte-identical:
+`lock_to_source` matches `// @pulp-anchor <id>` by exact text. The helper is for
+line comments only, not `/* */`, and string literals still need their own
+escaper. Generated C++ uses `cpp_comment_line_text()`, which also rewrites a
+final backslash (or `?\?/`) that would splice the next line into the comment. Cases live in
+`test/test_design_codegen_comments.cpp`.
+
 **Phase 0b — `setAnchor()` bridge wiring:** the web-compat codegen
 path *also* emits a functional `setAnchor(<var>._id, '<anchor>')` call
 after each createElement, AND the call is emitted unconditionally —
