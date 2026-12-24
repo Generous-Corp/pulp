@@ -55,3 +55,7 @@ run_step(build "${CMAKE_COMMAND}" -E env PULP_BUILD_JOBS=1
 run_step(ctest "${CMAKE_CTEST_COMMAND}" --test-dir "${_build}" --output-on-failure
     --no-tests=error)
 message(STATUS "${PULP_CONSUMER_EXAMPLE} installed-SDK consumer proof complete")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")
