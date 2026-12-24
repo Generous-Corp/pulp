@@ -28,11 +28,19 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 REPOSITORY = "Generous-Corp/vellum"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 PLATFORM = "darwin-arm64"
+# The platform names Pulp's configure can derive for a target, spelled the way
+# Vellum names its release archives (tools/cmake/PulpVellumLock.cmake).
+PLATFORMS = (
+    "darwin-arm64", "darwin-universal", "darwin-x64",
+    "ios-device-arm64", "ios-simulator-arm64",
+    "android-arm64-v8a", "android-x86_64",
+    "linux-arm64", "linux-x64", "windows-arm64", "windows-x64",
+)
 TAG = re.compile(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
 SUMS_LINE = re.compile(r"^([0-9a-f]{64}) [ *]([A-Za-z0-9._-]+)$")
 MAX_RELEASE_PAGES = 10
@@ -57,6 +65,13 @@ def sdk_asset_name(tag: str, platform: str = PLATFORM) -> str:
 
 def gpu_asset_name(tag: str, platform: str = PLATFORM) -> str:
     return f"vellum-gpu-runtime-{tag.removeprefix('v')}-{platform}.tar.gz"
+
+
+def published_platforms(names: Iterable[str], tag: str) -> tuple[list[str], list[str]]:
+    """The known platforms whose SDK and gpu-runtime archives are among <names>."""
+    present = set(names)
+    return ([p for p in PLATFORMS if sdk_asset_name(tag, p) in present],
+            [p for p in PLATFORMS if gpu_asset_name(tag, p) in present])
 
 
 def download_url(tag: str, name: str) -> str:
