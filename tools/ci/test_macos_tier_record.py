@@ -416,7 +416,7 @@ class WorkflowContractTest(Harness):
         self.assertEqual(self.job["environment"], "tier-record")
         mint = self.steps["Mint the tier-record App token"]
         self.assertEqual(mint["uses"],
-                         "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc")
+                         "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e")
         self.assertEqual(mint["with"]["app-id"], "${{ secrets.TIER_RECORD_APP_ID }}")
         self.assertEqual(mint["with"]["private-key"], "${{ secrets.TIER_RECORD_APP_KEY }}")
         self.assertEqual(mint["with"]["permission-checks"], "write")
