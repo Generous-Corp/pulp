@@ -1210,6 +1210,7 @@
       "pulp/signal/phase_vocoder.hpp",
       "pulp/signal/phaser.hpp",
       "pulp/signal/phaser_stages.hpp",
+      "pulp/signal/physical/detail/bowed_string_waveguide_components.hpp",
       "pulp/signal/pitch_shifter.hpp",
       "pulp/signal/pitched_feedback_delay.hpp",
       "pulp/signal/poly_math.hpp",
