@@ -4369,6 +4369,53 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_core_ui_ownership"
+paths = ["tools/scripts/test_core_ui_ownership.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "core-ui-ownership-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_core_vellum_direction"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
@@ -12946,6 +12993,7 @@ paths = [
   "tools/scripts/test_consumption_census.py",
   "tools/scripts/test_control_profile_downgrade_is_announced.py",
   "tools/scripts/test_control_shipping_native_workflow.py",
+  "tools/scripts/test_core_ui_ownership.py",
   "tools/scripts/test_core_vellum_direction.py",
   "tools/scripts/test_coverage_diff_comment.py",
   "tools/scripts/test_coverage_diff_comment_extra.py",
@@ -13638,6 +13686,7 @@ paths = [
   "tools/scripts/test_consumption_census.py",
   "tools/scripts/test_control_profile_downgrade_is_announced.py",
   "tools/scripts/test_control_shipping_native_workflow.py",
+  "tools/scripts/test_core_ui_ownership.py",
   "tools/scripts/test_core_vellum_direction.py",
   "tools/scripts/test_coverage_diff_comment.py",
   "tools/scripts/test_coverage_diff_comment_extra.py",
