@@ -199,6 +199,9 @@ class DemoSynthScreen {
     }
 
     bool attach(ANativeWindow* window, int width, int height, float density) {
+        width_ = width / density;
+        height_ = height / density;
+        fit();
         return vv::attach_android_surface(*host_, {window, static_cast<std::uint32_t>(width),
                                                    static_cast<std::uint32_t>(height), density});
     }
@@ -206,16 +209,9 @@ class DemoSynthScreen {
         vv::detach_android_surface(*host_);
     }
 
-    // The content stays clear of the system bars and of cut-outs.
-    void set_insets(float top, float bottom, float left, float right) {
-        constexpr float margin = 12.0f;
-        auto& flex = root_.flex();
-        flex.padding_top = std::max(margin, top + 4.0f);
-        flex.padding_bottom = std::max(margin, bottom + 4.0f);
-        flex.padding_left = std::max(margin, left);
-        flex.padding_right = std::max(margin, right);
-        root_.layout_children();
-        host_->mark_dirty();
+    void set_insets(const std::array<float, 4>& insets) {
+        insets_ = insets;
+        fit();
     }
 
     bool touch(JNIEnv* env, jobject event) {
@@ -227,12 +223,32 @@ class DemoSynthScreen {
         data.type = vv::DropData::Type::files;
         data.file_paths = std::move(paths);
         vv::DragSession session;
-        vv::dispatch_drop(root_, session, data, {x, y});
+        vv::dispatch_drop(root_, session, data, {x / scale_, y / scale_});
         host_->mark_dirty();
     }
 
-
   private:
+    // Keeps the content clear of the system bars and of cut-outs, and draws it
+    // smaller where it does not fit, as in landscape.
+    void fit() {
+        constexpr float margin = 12.0f;
+        constexpr float content_height = 820.0f; // the controls and the scope, unsqueezed
+        const auto [top, bottom, left, right] = insets_;
+        const float above = std::max(margin, top + 4.0f);
+        const float below = std::max(margin, bottom + 4.0f);
+        const float room = height_ - above - below;
+        scale_ = room > 0.0f ? std::min(1.0f, room / content_height) : 1.0f;
+        auto& flex = root_.flex();
+        flex.padding_top = above / scale_;
+        flex.padding_bottom = below / scale_;
+        flex.padding_left = std::max(margin, left / scale_);
+        flex.padding_right = std::max(margin, right / scale_);
+        // A size of 0 lets the tree have the surface's own size.
+        const bool shrink = scale_ < 1.0f;
+        host_->set_design_viewport(shrink ? width_ / scale_ : 0.0f,
+                                   shrink ? height_ / scale_ : 0.0f);
+    }
+
     template <typename Widget> Widget& control(const std::string& id) {
         if (auto* widget = dynamic_cast<Widget*>(bridge_->widget(id)))
             return *widget;
@@ -319,6 +335,10 @@ class DemoSynthScreen {
     std::vector<std::pair<vv::Toggle*, std::atomic<bool>*>> toggles_;
     vv::XYPad* xy_pad_ = nullptr;
     unsigned frames_ = 0;
+    std::array<float, 4> insets_{}; // top, bottom, left, right, in dp
+    float width_ = 0.0f;
+    float height_ = 0.0f;
+    float scale_ = 1.0f;
     std::unique_ptr<vv::WindowHost> host_;
     pulp::platform::Environment::Token lifecycle_;
 };
@@ -408,7 +428,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeSet
         auto& s = state();
         s.insets = {top, bottom, left, right};
         if (s.screen)
-            s.screen->set_insets(top, bottom, left, right);
+            s.screen->set_insets(s.insets);
     });
 }
 
@@ -430,7 +450,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnS
         if (s.screen)
             return;
         s.screen = new DemoSynthScreen(pulp::android::read_asset_text("synth_ui.js"));
-        s.screen->set_insets(s.insets[0], s.insets[1], s.insets[2], s.insets[3]);
+        s.screen->set_insets(s.insets);
         vv::set_file_drag_backend(start_file_drag);
     });
 }
