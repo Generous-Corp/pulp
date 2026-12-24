@@ -961,7 +961,7 @@ class WorkflowContractTests(unittest.TestCase):
             script = self.steps(self.jobs()["request"])["Check the request"]["run"]
             if subprocess.run(["bash", "-c", "type mapfile && type jq"], capture_output=True).returncode:
                 self.skipTest("needs jq and a bash with mapfile")
-            proc = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+            proc = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(proc.returncode, 0, proc.stderr)
             key, _, value = (root / "output").read_text(encoding="utf-8").strip().partition("=")
             self.assertEqual(key, "pending")
