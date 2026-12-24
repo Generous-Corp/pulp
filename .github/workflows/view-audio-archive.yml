@@ -254,7 +254,7 @@ jobs:
           if [[ "$PLATFORM" == windows-* ]]; then
             # The default Visual Studio generator. -Brepro replaces MSVC's
             # timestamps with content hashes, which the rebuild needs. It is
-            # the dash form because Git Bash rewrites "=/..." into a path.
+            # the dash form because Git Bash rewrites a slash form into a path.
             arch=x64
             if [[ "$PLATFORM" == windows-arm64 ]]; then arch=ARM64; fi
             configure+=(
