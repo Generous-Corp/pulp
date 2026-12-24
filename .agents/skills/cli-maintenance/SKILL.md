@@ -766,6 +766,15 @@ at a script elsewhere. When nothing resolves the command exits 2 and prints the
 `gh release download` plus `install.sh --version <pin>` lines for the pinned
 Vellum. Never fall back to a silent success.
 
+A CLI in a build tree has no bundled SDK, so a build with
+`PULP_UI_FROM_VELLUM_IN_TREE` writes `tools/cli/vellum-sdk-root` naming the SDK
+it links, and `build_tree_vellum_sdk_root()` reads it last. The file is never
+installed. In that mode `pulp design-debug` and `pulp export-tokens` forward
+too. `forward_design_debug()` sets `VELLUM_DESIGN_DEBUG`, because Vellum v0.2.8
+looks for the tool in `<root>/bin` and installs it in `<root>/sdk/bin`, and
+passes Pulp's design-tool script, which Vellum's SDK does not carry. The
+`cli-vellum-design-forward` ctest covers both.
+
 `pulp import-design` is different: when `find_build_binary()` finds no
 `pulp-import-design`, it exits 2 and prints the `vellum import` spelling
 (`import_design_moved.cpp`) without running anything. Vellum imports into a
