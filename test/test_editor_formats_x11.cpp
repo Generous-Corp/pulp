@@ -312,6 +312,9 @@ struct HostSide {
     std::function<void()> save_state;
     std::function<bool()> restore_state;
     std::function<void(int, int)> resize;
+    /// CLAP hides an editor with a call and leaves its window mapped. VST3 has
+    /// no such call.
+    std::function<bool(bool)> set_visible;
     /// The value the host last heard from the editor, or a negative number.
     std::function<double()> heard;
     /// Close the editor from inside the host's next parameter callback.
@@ -352,6 +355,14 @@ void run_session(const HostSide& side) {
     side.resize(700, 500);
     shows("the host resizes from outside", 102, 255);
     CHECK(side.window->editor_size() == std::pair{700, 500});
+
+    if (side.set_visible) {
+        CHECK(side.set_visible(false));
+        side.set_parameter(0.6);
+        side.loop->run_for(std::chrono::milliseconds(300));
+        CHECK(side.set_visible(true));
+        shows("the host shows the editor it changed while hidden", 153, 255);
+    }
 
     side.window->click();
     shows("the user clicks the page", 255, 255);
@@ -570,6 +581,9 @@ TEST_CASE("a scripted CLAP editor follows its host in an X11 window",
     side.resize = [&](int w, int h) {
         fixture.window.resize(w, h);
         CHECK(gui->set_size(plugin, static_cast<uint32_t>(w), static_cast<uint32_t>(h)));
+    };
+    side.set_visible = [&](bool visible) {
+        return visible ? gui->show(plugin) : gui->hide(plugin);
     };
     side.heard = [&] {
         clap_input_events_t nothing{};
