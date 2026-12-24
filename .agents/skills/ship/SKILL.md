@@ -1248,7 +1248,8 @@ on the Windows lane (a real round-trip needs a cert).
 
 **NSIS installer (W7).** `generate_nsis_script()` is a pure function — assert
 its output in `test_nsis_installer.cpp` (cross-platform, real verification, no
-NSIS/Windows needed). It places VST3/CLAP under `$COMMONFILES\{VST3,CLAP}`
+NSIS/Windows needed). It places VST3/CLAP under `$COMMONFILES64\{VST3,CLAP}`
+(without the `64`, NSIS means `Program Files (x86)`)
 (or `$LOCALAPPDATA\Programs\Common\...` for `--per-user`), and **standalone
 apps get a Start-menu shortcut** under `$SMPROGRAMS\<publisher>` (removed on
 uninstall); plugins get none. When you touch the generator, add/extend the
