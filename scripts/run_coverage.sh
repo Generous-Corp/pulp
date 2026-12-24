@@ -313,8 +313,8 @@ COVERAGE_FREE_AFTER_TESTS="$(coverage_free_kib)"
 echo "=== Free space after tests: ${COVERAGE_FREE_AFTER_TESTS} KiB ==="
 # Name what holds the space while it is still there. Below 5 GiB only.
 if [[ "${COVERAGE_FREE_AFTER_TESTS:-0}" -lt 5242880 ]]; then
-    echo "=== Low disk after tests; largest build-tree entries (KiB) ==="
-    du -sk ./* 2>/dev/null | sort -rn | head -25 || true
+    echo "=== Low disk after tests; largest build-tree and TMPDIR entries (KiB) ==="
+    du -sk ./* "${TMPDIR:-/tmp}"/* 2>/dev/null | sort -rn | head -25 || true
 fi
 if [[ "${CTEST_RC}" -ne 0 ]]; then
     if [[ -s "${FAILED_TESTS_LOG}" ]]; then
