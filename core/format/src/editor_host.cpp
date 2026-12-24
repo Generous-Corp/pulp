@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <unordered_map>
@@ -103,6 +104,8 @@ struct StateStoreParamPort::Link {
     mutable std::condition_variable_any idle;
     state::StateStore* store = nullptr;
     mutable int users = 0;
+    // The port is gone. Its store may live on.
+    bool closed = false;
     std::unordered_map<state::ParamID, int> held;
     std::vector<std::shared_ptr<Registration>> tokens;
     // The parameter list as it was when the port was made, so the pointers
@@ -127,8 +130,10 @@ struct StateStoreParamPort::Link {
             use(*current);
         }
         std::lock_guard lock(mutex);
-        if (--users == 0)
-            idle.notify_all();
+        // Every time, not only at zero: a disconnect() that runs inside calls of
+        // its own thread waits for the others only.
+        --users;
+        idle.notify_all();
         return true;
     }
 
@@ -137,6 +142,19 @@ struct StateStoreParamPort::Link {
     bool connected() const {
         std::lock_guard lock(mutex);
         return store != nullptr;
+    }
+
+    // Take one gesture lease off the ledger. Nothing once disconnected: then
+    // disconnect() ends them.
+    std::optional<state::ParamID> take_held() {
+        std::lock_guard lock(mutex);
+        if (store == nullptr || held.empty())
+            return std::nullopt;
+        const auto first = held.begin();
+        const state::ParamID id = first->first;
+        if (--first->second == 0)
+            held.erase(first);
+        return id;
     }
 
     bool known(state::ParamID id) const {
@@ -155,6 +173,10 @@ StateStoreParamPort::StateStoreParamPort(state::StateStore& store)
 }
 
 StateStoreParamPort::~StateStoreParamPort() {
+    {
+        std::lock_guard lock(link_->mutex);
+        link_->closed = true;
+    }
     release_all();
 }
 
@@ -192,10 +214,15 @@ void StateStoreParamPort::begin(state::ParamID id) {
         // The store counts leases across every port and binding on this
         // store, so the host sees one begin for overlapping gestures; this
         // port counts its own share so it can close exactly what it opened.
-        // Counted before the call: a host that closes the editor in the
-        // begin callback then finds the gesture and ends it.
+        // An end that is still queued goes to the host first. If the host
+        // closes the editor there, nothing may begin any more. The gesture is
+        // counted before its own begin: a host that closes the editor in that
+        // callback then finds the gesture and ends it.
+        store.flush_deferred_gesture_release(id);
         {
             std::lock_guard lock(link->mutex);
+            if (link->closed || link->store == nullptr)
+                return;
             ++link->held[id];
         }
         store.acquire_gesture(id);
@@ -218,6 +245,8 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
         if (store.gesture_open(id)) {
             // Another editor's gesture is open; the write is its value.
             store.acquire_gesture(id);
+            if (!link->connected())
+                return;
             store.set_value(id, plain_value);
             if (link->connected())
                 store.release_gesture(id);
@@ -292,19 +321,11 @@ ParamSubscription StateStoreParamPort::add_listener(Listener listener) {
 
 void StateStoreParamPort::release_all() {
     const auto link = link_;
-    std::unordered_map<state::ParamID, int> ledger;
-    {
-        // Detach the ledger under the lock; call the store after it.
-        std::lock_guard lock(link->mutex);
-        ledger = std::move(link->held);
-        link->held.clear();
-    }
-    if (ledger.empty())
-        return;
     link->with_store([&](state::StateStore& store) {
-        for (const auto& [id, count] : ledger)
-            for (int i = 0; i < count && link->connected(); ++i)
-                store.release_gesture(id);
+        // One at a time: if the host disconnects the port in an end callback,
+        // disconnect() finds the rest here and ends them.
+        while (const auto id = link->take_held())
+            store.release_gesture(*id);
     });
 }
 
@@ -343,8 +364,11 @@ void StateStoreParamPort::disconnect() {
     }
     if (store == nullptr)
         return;
+    // The host may destroy the plug-in, and with it the store, in an end
+    // callback.
+    const auto alive = store->lifetime();
     for (const auto& [id, count] : ledger)
-        for (int i = 0; i < count; ++i)
+        for (int i = 0; i < count && !alive.expired(); ++i)
             store->release_gesture(id);
     for (auto& registration : tokens)
         registration->reset_once();

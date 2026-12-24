@@ -23,9 +23,12 @@
 #include <pulp/state/store.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <string>
@@ -285,7 +288,7 @@ TEST_CASE("a disconnected ParamPort releases its gestures and refuses every late
 
 // A host may close the editor, or destroy the plug-in, in the callback of an
 // edit the editor is making. Run these under a memory checker when changing the
-// port: without one, a read of freed memory can pass.
+// port: a plain pass alone is not conclusive.
 TEST_CASE("a host may destroy a ParamPort from inside any of its edit callbacks",
           "[editor-host][param-port]") {
     const char at = GENERATE('B', 'V', 'E');
@@ -1040,6 +1043,159 @@ TEST_CASE("a contract session whose owner is gone draws no more frames", "[edito
     session->tick();
     REQUIRE(idles == 1);
     session->close_for_owner();
+}
+
+TEST_CASE("disconnecting a ParamPort from inside its own call waits only for other threads",
+          "[editor-host][param-port]") {
+    StateStore store;
+    add_unit_param(store, kGain, "Gain");
+    add_unit_param(store, kMix, "Mix");
+    StateStoreParamPort port(store);
+    std::atomic<bool> inside{false};
+    std::atomic<bool> disconnecting{false};
+    std::atomic<bool> left{false};
+    const auto token = store.add_listener(
+        [&](ParamID id, float) {
+            if (id == kMix) {
+                inside = true;
+                while (!disconnecting)
+                    std::this_thread::yield();
+                // Longer than the first, bounded part of the wait.
+                std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                left = true;
+                return;
+            }
+            disconnecting = true;
+            port.disconnect();
+            // The other call had left the store when disconnect() returned.
+            CHECK(left);
+        },
+        pulp::state::ListenerThread::Audio);
+    std::thread other([&] { port.set(kMix, 1.0f); });
+    while (!inside)
+        std::this_thread::yield();
+    port.set(kGain, 1.0f);
+    other.join();
+    CHECK(left);
+    CHECK_FALSE(port.connected());
+}
+
+TEST_CASE("a queued listener may close the editor or destroy the store",
+          "[editor-host][param-port]") {
+    const bool destroy = GENERATE(false, true);
+    const bool restore = GENERATE(false, true);
+    CAPTURE(destroy, restore);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kMix, "Mix");
+    auto port = std::make_unique<StateStoreParamPort>(*store);
+    int first = 0;
+    int second = 0;
+    int plugin = 0;
+    int watched = 0;
+    // The plug-in's own listener, which outlives the editor but not the store.
+    pulp::state::ListenerToken own;
+    const auto closes = port->add_listener([&](ParamID, float) {
+        ++first;
+        port->disconnect();
+        port.reset();
+        if (destroy) {
+            own.reset();
+            store.reset();
+        }
+    });
+    const auto later = port->add_listener([&](ParamID, float) { ++second; });
+    own = store->add_listener([&](ParamID, float) { ++plugin; }, pulp::state::ListenerThread::Main,
+                              pulp::state::ListenerRestoreBehavior::Reconcile);
+    const auto watch = store->watch_modulation(kGain, [&](std::optional<float>) { ++watched; });
+
+    StateStore* const raw = store.get();
+    if (restore) {
+        REQUIRE(store->deserialize(store->serialize()));
+        raw->reconcile_restore_listeners();
+    } else {
+        store->set_display_modulation(kGain, 0.25f);
+        store->set_value_rt(kGain, 0.9f);
+        store->set_value_rt(kMix, 0.8f);
+        raw->pump_listeners();
+    }
+    CHECK(first == 1);
+    CHECK(second == 0);
+    CHECK(plugin == (destroy ? 0 : 2));
+    CHECK(watched == (destroy || restore ? 0 : 1));
+}
+
+TEST_CASE("an end callback may disconnect the ParamPort that is ending its gestures",
+          "[editor-host][param-port]") {
+    // The first end arrives from release_all() or from disconnect(), and the
+    // host then disconnects the port or destroys the plug-in.
+    const bool destroy = GENERATE(false, true);
+    const bool from_disconnect = GENERATE(false, true);
+    CAPTURE(destroy, from_disconnect);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kMix, "Mix");
+    StateStoreParamPort port(*store);
+    int ends = 0;
+    store->set_gesture_callbacks({}, [&](ParamID) {
+        if (++ends > 1)
+            return;
+        port.disconnect();
+        if (destroy)
+            store.reset();
+    });
+    port.begin(kGain);
+    port.begin(kMix);
+    if (from_disconnect)
+        port.disconnect();
+    else
+        port.release_all();
+    CHECK_FALSE(port.connected());
+    if (!destroy) {
+        CHECK(ends == 2);
+        CHECK(store->open_gesture_count() == 0);
+    } else {
+        // The plug-in went away with a gesture open, unless the nested
+        // disconnect ended it first.
+        CHECK(ends == (from_disconnect ? 1 : 2));
+    }
+}
+
+TEST_CASE("the queued end before a new gesture may close the editor", "[editor-host][param-port]") {
+    const bool destroy = GENERATE(false, true);
+    const bool one_shot = GENERATE(false, true);
+    CAPTURE(destroy, one_shot);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    auto port = std::make_unique<StateStoreParamPort>(*store);
+    int begins = 0;
+    int ends = 0;
+    store->set_gesture_callbacks([&](ParamID) { ++begins; },
+                                 [&](ParamID) {
+                                     if (++ends > 1)
+                                         return;
+                                     if (destroy)
+                                         port->disconnect();
+                                     port.reset();
+                                     if (destroy)
+                                         store.reset();
+                                 });
+    // An editor that went away leaves its end to the next pump.
+    store->acquire_gesture(kGain);
+    store->defer_gesture_release(kGain);
+    REQUIRE(begins == 1);
+    REQUIRE(ends == 0);
+
+    if (one_shot)
+        port->set(kGain, 0.75f);
+    else
+        port->begin(kGain);
+    CHECK(port == nullptr);
+    CHECK(begins == ends);
+    if (destroy || !one_shot)
+        CHECK(begins == 1);
+    if (!destroy)
+        CHECK(store->open_gesture_count() == 0);
 }
 
 TEST_CASE("a parameter listener may close the contract session whose tick delivers it",

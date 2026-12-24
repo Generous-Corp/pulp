@@ -1063,10 +1063,12 @@ proves they are still there:
   plug-in for as long as it runs.
 - `HostParameterEditBridge` checks `lifetime_` between its own callbacks, and
   `StateStoreParamPort` checks `Link::connected()` between its store calls.
+- Code that calls a `StateStore` and may reach the host keeps
+  `StateStore::lifetime()` and checks it before the next use of the store.
 
 A new callback into the host needs the same. The cases are in
-`test/test_editor_host.cpp` (`[editor-host]`); without a memory checker they can
-pass by luck.
+`test/test_editor_host.cpp` (`[editor-host]`); run them under a memory checker,
+because a plain pass alone is not conclusive.
 
 ### A plug-in that mirrors host automation back is not an edit
 
