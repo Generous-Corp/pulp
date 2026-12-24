@@ -375,6 +375,10 @@ retain those fields in the PR/landing evidence.
 
 ## Common traps
 
+- `external/skia-build/VERSION.md` is parsed into every bundle's build info.
+  Keep its `**Release:**` value equal to the manifest's Skia version and keep the
+  words "Skia branch tip is" before the commit; `cmake-bundle-build-info-contract`
+  checks both, and only a configured tree runs it.
 - **Skia and its Dawn archive are invisible to CMake's dependency provider.**
   They come from `fetch_skia_for_release.py`, not from `find_package()` or
   FetchContent, so `PulpDependencies.cmake` and `PulpSkiaDawnProvider.cmake`

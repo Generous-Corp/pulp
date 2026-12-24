@@ -16,10 +16,10 @@ upstream stays on m144, this fork is the active dependency.
 Every platform selects an archive from `chrome/m161-attested.3`, the release
 Vellum's renderer lock pins. They were published by
 [Build Skia](https://github.com/danielraffel/skia-builder/actions/runs/50560362869)
-from Skia `140960a2cd66c39054175e602f777a818bc24432` with skia-builder commit
-`df27b46b562fa60f758735ab9296f15c0045e056`. Both selected Windows archives ship
-pure target-architecture libraries. ARM64EC and ARM64X consumers require
-dedicated slices. The bundled build reports Dawn SHA1
+with skia-builder commit `df27b46b562fa60f758735ab9296f15c0045e056`. The built
+Skia branch tip is `140960a2cd66c39054175e602f777a818bc24432`. Both selected
+Windows archives ship pure target-architecture libraries. ARM64EC and ARM64X
+consumers require dedicated slices. The bundled build reports Dawn SHA1
 `34b40be8613254ef6e726db2c1f856707f9fbfb5` (`include/dawn/dawn_version.h`).
 
 Chromium's M161 DEPS and the matched V8 release record the same Skia revision.
