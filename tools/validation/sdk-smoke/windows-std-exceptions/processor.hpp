@@ -34,7 +34,7 @@ public:
         pulp::midi::MidiBuffer& /*midi_out*/,
         const pulp::format::ProcessContext& /*ctx*/) override
     {
-        // Pass-through — replace with your processing
+        // Pass-through. Replace with your processing.
         const std::size_t n = output.num_samples();
         const std::size_t channels = std::min(output.num_channels(), input.num_channels());
         for (std::size_t ch = 0; ch < channels; ++ch) {
