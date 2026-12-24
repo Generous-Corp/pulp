@@ -34,7 +34,9 @@ on a real PR. Do them in order.
 
 1. **Run `tools/scripts/gates.sh origin/main` before every push.** It runs the
    offline gates CI runs, including both halves of the required `Vellum freeze`
-   check, over the merge-base range. **On a host that carries the required gate
+   check, over the merge-base range. After a failed quick check it skips the
+   stages that take minutes and lists them NOT CHECKED; `--keep-going` runs
+   them. **On a host that carries the required gate
    VMs it refuses its heavy half.** `tools/scripts/gate_host_policy.sh` reads
    `tartci host-profile`, not the hostname: when `TARTCI_SERVES_GATE=1` and
    `TARTCI_ROLE` is anything but `light` (today m3 `dedicated-builder`, m5 and
