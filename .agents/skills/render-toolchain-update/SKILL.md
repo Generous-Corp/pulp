@@ -342,6 +342,12 @@ retain those fields in the PR/landing evidence.
     generation and performs no download. Skip or defer a host only with an
     explicit offline/retired disposition; never copy a checkout cache between
     machines.
+    Run both fetchers for every platform before opening the change. The V8
+    entry's `pair_manifest_sha256` hashes the `pair` object in the release
+    metadata, so it moves with every V8 pin, and no unit test compares it with
+    the release: a stale value fails only when an archive is fetched. Then build
+    with `PULP_JS_ENGINE=v8`. The default engine is QuickJS, so an ordinary build
+    does not compile choc's V8 bridge against the new headers.
 14. Tell the people and agents building on other machines, especially Windows
     builders and the GPU/front-end lanes: the new tags, what moved in the
     release notes, the prewarm commands above, and any new toolchain floor. A
