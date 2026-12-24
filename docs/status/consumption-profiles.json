@@ -245,6 +245,7 @@
       "pulp/dsl/faust_processor.hpp"
     ],
     "core/editor_bridge/include": [
+      "pulp/view/detail/editor_bridge_attachment_declarations.hpp",
       "pulp/view/editor_bridge.hpp"
     ],
     "core/events/include": [
