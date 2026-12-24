@@ -1903,6 +1903,21 @@ A tools test that fails in the Linux Python pass with `ShallowCheckoutError`,
 full history before that pass; if one still fails that way, check that the
 fetch step ran before suspecting the test.
 
+## A red Coverage upload watchdog: check what it counted
+
+`coverage-upload-watchdog.yml` counts a main Coverage run only when each
+required job is in the run's job list and left a Codecov receipt for that SHA.
+Windows coverage joins the matrix only on an explicit dispatch, so the watchdog
+must not require a Windows job: when it did, no scheduled run could count, even
+a green one. "no successful run among those created in the last <N>h" means
+nothing in the scan window qualified; read the per-run skip reasons in the log,
+and check the macOS leg of Coverage first.
+
+On the macOS leg, a disk that fills during the first CTest pass leaves no
+`LastTestsFailed.log`. `run_coverage.sh` then skips the failure replay, because
+`ctest --rerun-failed` without that list runs the whole suite and spends the job
+budget. Read the low-disk listing printed after the tests.
+
 ## Compiler coverage is asymmetric — GCC sees only `core/**`
 
 Before you read a green PR as "this compiles everywhere": every Linux lane in PR
@@ -3384,11 +3399,33 @@ that lacks `--retry-all-errors`.
 
 `view-audio-archive.yml` runs only when dispatched on `main` and builds only
 the commit it runs on, so the commit a consumer re-pins to is whichever `main`
-commit was dispatched. It publishes
+commit was dispatched. For each platform it publishes
 `libpulp-view-audio.a`, its manifest, symbol floor, floor-gate verdict,
-`SHA256SUMS` and the Sigstore bundle as an immutable prerelease tagged
-`artifact/pulp-view-audio/<sha>`. Things that look optional are not:
+`SHA256SUMS` and the Sigstore bundle as an immutable prerelease: darwin-arm64
+at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
+`artifact/pulp-view-audio-<platform>/<sha>` (the Windows asset is
+`pulp-view-audio.lib`). Things that look optional are not:
 
+- **The Windows floor gate checks less.** It compares MSVC names that
+  `pulp-view-audio.lib` defines with names the checked libraries leave
+  undefined. The copied-RTTI half reads Itanium names and weak `W`/`V`
+  letters, so on COFF it flags nothing.
+
+- **One release per platform, listed in `PLATFORMS`.** The table in
+  `view_audio_archive_manifest.py` holds the tag prefix, archive name and
+  runner, and the build and publish matrices come from it; a new platform is a
+  row there plus its object format in `object_platform()`. A shared release
+  would let one failed platform block the rest, and an immutable release can
+  never take a late asset. The prefixes are siblings because git cannot hold
+  both `artifact/pulp-view-audio/<sha>` and a ref below it. `publish` runs past
+  a failed build on purpose: that platform uploaded no artifact, so its leg
+  stops at the download.
+- **An archive only fits its own platform.** GNU `nm` cannot read a Mach-O
+  archive, and libc++ and libstdc++ mangle differently, so a Linux package
+  needs a Linux archive. The manifest records `platform`; `describe`, `verify`
+  and `verify-release` read the machine from every object and refuse another.
+  `--platform` defaults to darwin-arm64, the only platform allowed a manifest
+  without the field, because the first releases predate it.
 - **There is no commit input, on purpose.** An input naming the commit to
   check out made CodeQL's cache-poisoning query fire on the build job (a
   default-branch job running a checked-out tree that an input chose), and
@@ -3414,7 +3451,8 @@ commit was dispatched. It publishes
   do not depend on each other.
 - **A consumer must check the ref and the manifest, not just the signature.**
   `view_audio_archive_manifest.py verify-release --dir <assets> --source-sha
-  <sha> --repository Generous-Corp/pulp` is the whole check in one command, and
+  <sha> --repository Generous-Corp/pulp --platform <platform>` is the whole
+  check in one command, and
   the publish job runs it on the staged draft before publishing. It runs `gh
   attestation verify` on all five attested files with `--bundle` (the only
   reason it works without a token), `--source-ref refs/heads/main` (the only
