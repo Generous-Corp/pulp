@@ -5,13 +5,18 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import email.utils
 import functools
+import hashlib
+import http.server
 import io
 import json
 import os
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,6 +29,16 @@ LOCK_FILE = (Path(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].endswith(".l
 
 sys.path.insert(0, str(ROOT / "tools" / "deps"))
 import audit  # noqa: E402
+import pinned_fetch  # noqa: E402
+
+
+def setUpModule() -> None:
+    """Keep every test here away from the user's own cache of pinned files."""
+    temporary = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temporary.cleanup)
+    patch = mock.patch.dict(os.environ, {pinned_fetch.CACHE_ENV: temporary.name})
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 
 PULP_SHA = "a" * 64
@@ -1342,6 +1357,8 @@ class NetworkTlsFailureTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {audit.VELLUM_CHECKOUT_ENV: ""}), \
                 mock.patch.object(audit.urllib.request, "urlopen", side_effect=self.tls_error()), \
                 mock.patch.object(sys, "argv", ["audit.py", "--strict"]), \
+                mock.patch.object(audit, "fetch_scan_files", lambda _root: []), \
+                mock.patch.object(audit, "split_known_unlisted", lambda _u: ([], [], [])), \
                 contextlib.redirect_stdout(out):
             rc = audit.main()
         text = out.getvalue()
@@ -1377,6 +1394,156 @@ class NetworkTlsFailureTests(unittest.TestCase):
             with self.assertRaises(audit.VellumPinNetworkError):
                 audit.read_vellum_pin_bytes("https://github.com/Generous-Corp/vellum", COMMIT, "a/b.json")
         self.assertIs(seen["context"], sentinel)
+
+
+class PinnedFetchTests(unittest.TestCase):
+    """Reads against a local server; pauses move a fake clock instead of waiting."""
+
+    REPOSITORY = "https://github.com/Generous-Corp/vellum"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cache = Path(temporary.name)
+        self.requests: list[str] = []
+        self.replies: list[tuple[int, dict, bytes]] = []  # the last one repeats
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                test.requests.append(self.path)
+                status, headers, body = (test.replies.pop(0) if len(test.replies) > 1
+                                         else test.replies[0])
+                self.send_response(status)
+                for name, value in {**headers, "Content-Length": str(len(body))}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.now = 0.0
+        self.pauses: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            self.pauses.append(seconds)
+            self.now += seconds
+
+        clock = mock.Mock(monotonic=lambda: self.now, sleep=sleep)
+        for patch in (
+                mock.patch.dict(os.environ, {pinned_fetch.CACHE_ENV: str(self.cache),
+                                             audit.VELLUM_CHECKOUT_ENV: "", "no_proxy": "127.0.0.1"}),
+                mock.patch.object(audit, "RAW_GITHUB", f"http://127.0.0.1:{server.server_address[1]}"),
+                mock.patch.object(pinned_fetch, "time", clock)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def read(self, commit: str = COMMIT, path: str = "a/b.json") -> bytes:
+        return audit.read_vellum_pin_bytes(self.REPOSITORY, commit, path)
+
+    def entry(self) -> Path:
+        [entry] = [path for path in self.cache.rglob("*") if path.is_file()]
+        return entry
+
+    def test_a_rate_limit_then_success_is_retried_with_growing_pauses(self) -> None:
+        self.replies = [(429, {}, b"slow down"), (503, {}, b""), (200, {}, b"lock")]
+        self.assertEqual(self.read(), b"lock")
+        self.assertEqual(self.requests, [f"/Generous-Corp/vellum/{COMMIT}/a/b.json"] * 3)
+        self.assertEqual(self.pauses, [2.0, 4.0])
+
+    def test_retry_after_is_honoured(self) -> None:
+        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=40)  # clock-ok: HTTP-date fixture is relative to the test clock
+        self.replies = [(429, {"Retry-After": "7"}, b""),
+                        (429, {"Retry-After": email.utils.format_datetime(later, usegmt=True)}, b""),
+                        (200, {}, b"lock")]
+        self.assertEqual(self.read(), b"lock")
+        self.assertEqual(self.pauses[0], 7.0)
+        self.assertTrue(30 < self.pauses[1] <= 40, self.pauses)
+
+    def test_a_rate_limit_for_ever_stops_inside_the_budget(self) -> None:
+        for header in ({}, {"Retry-After": "25"}, {"Retry-After": "3600"}):
+            with self.subTest(header=header):
+                self.now, self.pauses[:], self.requests[:] = 0.0, [], []
+                self.replies = [(429, header, b"")]
+                with self.assertRaisesRegex(audit.VellumPinNetworkError,
+                                            "^could not check, network: .*HTTP 429"):
+                    self.read()
+                self.assertLess(self.now, pinned_fetch.TIME_BUDGET)
+                self.assertEqual(len(self.requests), len(self.pauses) + 1)
+        self.assertEqual(self.pauses, [])  # an hour is not waited for
+
+    def test_a_missing_file_is_an_answer_not_a_network_failure(self) -> None:
+        self.replies = [(404, {}, b"")]
+        with self.assertRaises(audit.VellumPinUnavailable) as caught:
+            self.read()
+        self.assertNotIsInstance(caught.exception, audit.VellumPinNetworkError)
+        self.assertEqual((len(self.requests), self.pauses), (1, []))
+
+    def test_a_kept_file_needs_no_network(self) -> None:
+        self.replies = [(200, {}, b"lock")]
+        self.read()
+        self.replies = [(500, {}, b"")]
+        self.assertEqual(self.read(), b"lock")
+        self.assertEqual(len(self.requests), 1)
+        # Another commit or path is another file.
+        for other in ({"commit": "d" * 40}, {"path": "a/c.json"}):
+            with self.subTest(other=other), self.assertRaises(audit.VellumPinNetworkError):
+                self.read(**other)
+
+    def test_a_damaged_entry_is_read_again_and_repaired(self) -> None:
+        self.replies = [(200, {}, b"lock")]
+        self.read()
+        entry = self.entry()
+        good = entry.read_bytes()
+        for damaged in (good[:-1], good + b"x", b"", b"lock"):
+            with self.subTest(damaged=damaged):
+                entry.write_bytes(damaged)
+                self.requests.clear()
+                self.assertEqual(self.read(), b"lock")
+                self.assertEqual(len(self.requests), 1)
+                self.assertEqual(self.entry().read_bytes(), good)
+
+    def test_the_digest_in_pulp_lock_decides_over_a_kept_file(self) -> None:
+        lock = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+        sha, path = lock["vellum"]["sha"], audit.RENDERER_LOCK_PATH
+        lock["render_toolchain"]["lock_digest"] = hashlib.sha256(b"right").hexdigest()
+        with mock.patch.object(audit, "load_pulp_lock", lambda _path: lock):
+            self.replies = [(200, {}, b"wrong")]
+            self.assertEqual(self.read(sha, path), b"wrong")  # returned for the report
+            self.assertEqual([p for p in self.cache.rglob("*") if p.is_file()], [])
+            self.replies = [(200, {}, b"right")]
+            self.assertEqual(self.read(sha, path), b"right")
+            # Self-consistent, but not the file pulp.lock names.
+            pinned_fetch.write_entry(self.entry(), b"wrong")
+            self.assertEqual(self.read(sha, path), b"right")
+            self.assertEqual(len(self.requests), 3)
+
+    def test_an_unwritable_cache_does_not_stop_the_read(self) -> None:
+        (self.cache / "file").write_text("", encoding="utf-8")
+        self.replies = [(200, {}, b"lock")]
+        with mock.patch.dict(os.environ, {pinned_fetch.CACHE_ENV: str(self.cache / "file")}):
+            self.assertEqual(self.read(), b"lock")
+
+    def test_strict_audit_fails_and_names_the_network_once(self) -> None:
+        self.replies = [(429, {}, b"")]
+        with mock.patch.object(sys, "argv", ["audit.py", "--strict"]), \
+                mock.patch.object(audit, "gpu_runtime_pin_agreement", lambda *_a, **_k: []), \
+                mock.patch.object(audit, "fetch_scan_files", lambda _root: []), \
+                mock.patch.object(audit, "split_known_unlisted", lambda _u: ([], [], [])), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(audit.main(), 1)
+        text = out.getvalue()
+        self.assertIn("could not check, network (not a licence, attribution or pin problem", text)
+        self.assertNotIn("pin check failed", text)
+        self.assertNotIn("pulp.lock problems", text)
+        # Both checks read this file; together they spend one budget.
+        self.assertLess(self.now, pinned_fetch.TIME_BUDGET)
 
 
 class LicenseAuditCheckoutTests(unittest.TestCase):
