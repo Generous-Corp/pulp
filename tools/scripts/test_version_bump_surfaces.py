@@ -610,6 +610,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpWebGpuLinkGuard.cmake": "configure-time check of native link closures, not shipped",
     "tools/cmake/PulpWebOptions.cmake": "options shared by standalone web builds",
     "tools/cmake/PulpWebUi.cmake": "browser UI WebAssembly helper, outside the native SDK",
+    "tools/cmake/PulpWebUiVellum.cmake": "the same helper on a Vellum SDK, outside the native SDK",
 }
 
 
