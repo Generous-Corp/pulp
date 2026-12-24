@@ -286,11 +286,11 @@ base_refreshed=0
 early_compile_policy=unchecked
 if [ "$require_compiles" -eq 1 ]; then
     stage_begin "compile host policy"
-    source "$ROOT/tools/scripts/gate_host_policy.sh" || exit 2
+    source "$ROOT/tools/scripts/gate_host_policy.sh" || { stage_end fail; exit 2; }
     early_compile_policy=allowed
     if pulp_gate_host_builds_reserved; then
         early_compile_policy=reserved
-        head_sha="$(git rev-parse --verify HEAD)" || exit 2
+        head_sha="$(git rev-parse --verify HEAD)" || { stage_end fail; exit 2; }
         if [ "${LANE_FINISHER_COMPILES_ATTESTED:-}" != "$head_sha" ]; then
             refresh_base
             base_refreshed=1
@@ -833,6 +833,7 @@ if [ -f "$FMT" ]; then
                 echo "  Demote to advisory: PULP_ENFORCE_PREPUSH_FORMAT=0" >&2
                 gate_fail "diff-scoped clang-format check"
             else
+                stage_note=advisory
                 echo "format_changed: ADVISORY (PULP_ENFORCE_PREPUSH_FORMAT=0) — touched lines are not clang-format clean; run tools/scripts/format_changed.sh" >&2
             fi
             ;;
@@ -1061,7 +1062,7 @@ if [ "$gate_host_python_lanes" -eq 1 ] && [ -f "$ROOT/tools/ci/source_selftests.
         src_lane_args=()
         case "$src_lane" in
             workflow-lint)
-                [ -f "$ROOT/.github/workflows/workflow-lint.yml" ] || continue
+                [ -f "$ROOT/.github/workflows/workflow-lint.yml" ] || { stage_note=skipped; continue; }
                 echo "▸ workflow-lint Python contracts (diff-scoped; read from workflow-lint.yml)" >&2
                 src_lane_args=(--workflow "$ROOT/.github/workflows/workflow-lint.yml") ;;
             pr-fast)
@@ -1718,6 +1719,7 @@ EOF
             echo "    The merge queue rejects it and ejects the PRs batched with you." >&2
             gate_fail "pre-queue guard: ${prequeue_guard%.py}"
         else
+            stage_note=advisory
             echo "  ^ pre-existing on $BASE; not on a path this push changes." >&2
             echo "    Not fatal here, and not a pass: it still reds the required gate." >&2
         fi
