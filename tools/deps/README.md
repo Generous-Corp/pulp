@@ -46,6 +46,13 @@ tuple` equals the row's `version`. The file is read from
 raw.githubusercontent.com, or with `git show` from the clone named by
 `PULP_VELLUM_CHECKOUT`; a read that fails fails `--strict`.
 
+A file read from GitHub is kept in `~/.cache/pulp/pinned-files` (under
+`XDG_CACHE_HOME` when set; `PULP_PINNED_FILE_CACHE` names another directory), by
+commit and path, and is read again only when the kept copy is damaged or is not
+the file `pulp.lock` names. HTTP 429 and 5xx are retried for at most about 90
+seconds. After that the audit fails with `could not check, network`: nothing is
+wrong with a licence or a pin, but the check did not run, so run it again later.
+
 ## Vendored patches
 
 `external/` holds sources copied from upstream. Any change to one of those files must be recorded as a patch, so a version bump can re-apply it and a reviewer can see exactly what differs. `check_patches.py` fails on the first patch that does not reverse cleanly, and on any edit that no patch explains.
