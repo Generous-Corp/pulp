@@ -19,8 +19,8 @@
 
 // Gated on Dawn (webgpu_cpp.h), not on Skia — this header has no Skia in it.
 // Native gets Dawn from the Skia prebuilt slice, the browser from Emscripten's
-// emdawnwebgpu port; both define PULP_HAS_DAWN.
-#ifdef PULP_HAS_DAWN
+// emdawnwebgpu port; both define GPU_HAS_DAWN.
+#ifdef GPU_HAS_DAWN
 
 #include "webgpu/webgpu_cpp.h"
 
@@ -237,4 +237,4 @@ private:
 
 }  // namespace pulp::render::detail
 
-#endif  // PULP_HAS_DAWN
+#endif // GPU_HAS_DAWN

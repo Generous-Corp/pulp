@@ -17,6 +17,23 @@ if(PULP_PARENT_BUILD_TYPE)
 endif()
 string(TOLOWER "${_config}" _config_lower)
 
+# The SDK install script includes FetchContent targets such as mbedtls/everest.
+# Targeted PR-head builds may configure those targets without building them,
+# leaving cmake --install unable to stage a declared archive. Build the same
+# aggregate used by the install rules before staging the external consumer.
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${PULP_BUILD_DIR}"
+            --target pulp-sdk-install-dependencies
+            --config "${_config}" --parallel 2
+    RESULT_VARIABLE _dependency_build_result
+    OUTPUT_VARIABLE _dependency_build_output
+    ERROR_VARIABLE _dependency_build_error)
+if(NOT _dependency_build_result EQUAL 0)
+    message(FATAL_ERROR
+        "Native-surface SDK dependency build failed (${_dependency_build_result})\n"
+        "${_dependency_build_output}\n${_dependency_build_error}")
+endif()
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --install "${PULP_BUILD_DIR}"
             --prefix "${_prefix}" --config "${_config}"

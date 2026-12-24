@@ -32,6 +32,23 @@ if(PULP_PARENT_BUILD_TYPE)
 endif()
 string(TOLOWER "${_config}" _config_lower)
 
+# The SDK install script includes FetchContent targets such as SheenBidi.
+# Targeted PR-head builds may configure those targets without building them,
+# leaving cmake --install unable to stage a declared archive. Build the same
+# aggregate used by the install rules before staging the external consumer.
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${PULP_BUILD_DIR}"
+            --target pulp-sdk-install-dependencies
+            --config "${_config}" --parallel 2
+    RESULT_VARIABLE _dependency_build_result
+    OUTPUT_VARIABLE _dependency_build_output
+    ERROR_VARIABLE _dependency_build_error)
+if(NOT _dependency_build_result EQUAL 0)
+    message(FATAL_ERROR
+        "Installed host runtime SDK dependency build failed (${_dependency_build_result})\n"
+        "${_dependency_build_output}\n${_dependency_build_error}")
+endif()
+
 function(_consumer_run description)
     execute_process(COMMAND ${ARGN}
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)

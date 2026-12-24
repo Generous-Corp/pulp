@@ -1969,6 +1969,26 @@ class SingleOwnerReleasePublication(unittest.TestCase):
                     "immutable release.",
                 )
 
+    def test_dispatch_version_is_validated_before_shell_output(self) -> None:
+        steps = self.workflow["jobs"]["release"]["steps"]
+        step = next(step for step in steps if step.get("name") == "Determine version")
+        run = step["run"]
+        self.assertEqual(step["env"]["DISPATCH_VERSION"], "${{ github.event.inputs.version }}")
+        self.assertEqual(step["env"]["REF_NAME"], "${{ github.ref_name }}")
+        self.assertIn("^v[0-9]+\\.[0-9]+\\.[0-9]+$", run)
+        self.assertIn('TAG="$DISPATCH_VERSION"', run)
+        self.assertIn('printf \'tag=%s\\n\' "$TAG"', run)
+        self.assertNotIn("github.event.inputs.version", run)
+
+    def test_release_lookup_fails_closed_for_unknown_api_errors(self) -> None:
+        steps = self.workflow["jobs"]["release"]["steps"]
+        step = next(step for step in steps if step.get("name") == "Is this tag already published?")
+        run = step["run"]
+        self.assertIn("gh api --include", run)
+        self.assertIn("HTTP/[0-9.]+[[:space:]]404", run)
+        self.assertIn('exit "$gh_status"', run)
+        self.assertNotIn("|| echo \"missing\"", run)
+
     def test_finalizer_rejects_public_release_created_by_this_job(self) -> None:
         """A create step that leaves a public release must fail closed.
 

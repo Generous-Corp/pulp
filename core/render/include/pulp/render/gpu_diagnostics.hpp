@@ -47,6 +47,11 @@ using gpu_runtime::to_string;
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+
+// Shared render sources use provider-neutral trace names. Keep their
+// implementation mapped to the runtime trace API at this boundary.
+#define GPU_TRACE_INSTANT_ARGS PULP_TRACE_INSTANT_ARGS
+#define GPU_TRACE_SCOPE_NAMED PULP_TRACE_SCOPE_NAMED
 #include <string_view>
 
 namespace pulp::render {

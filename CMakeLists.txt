@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.305.4
+    VERSION 1.305.5
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -373,7 +373,7 @@ option(PULP_FETCHCONTENT_UPDATES_DISCONNECTED "Avoid implicit FetchContent updat
 option(PULP_USE_SHARED_FETCHCONTENT_SOURCES "Prefer machine-local shared source caches for FetchContent dependencies" ON)
 option(PULP_BENCHMARK "Enable zero-copy benchmark perf counters. Tooling-only; OFF by default so production builds see zero overhead." OFF)
 if(PULP_BENCHMARK)
-    add_compile_definitions(PULP_BENCHMARK)
+    add_compile_definitions(PULP_BENCHMARK GPU_BENCHMARK)
 endif()
 # Opt-in suite that drives real third-party plugin binaries
 # (Surge XT / Vital / OB-Xd / Dexed) through the host stack. OFF by default

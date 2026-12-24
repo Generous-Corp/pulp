@@ -1,16 +1,16 @@
 #pragma once
 
 // Implementation state behind the handles in <pulp/render/gpu_pass.hpp>.
-// Private to pulp-render; tests that need the Dawn objects include it with
+// Private to gpu-render; tests that need the Dawn objects include it with
 // the render source directory on their include path.
 
 #include <pulp/render/gpu_pass.hpp>
 
-#if defined(PULP_HAS_SKIA) && defined(PULP_HAS_WEBGPU) && !defined(__EMSCRIPTEN__)
-#define PULP_GPU_PASS_HAS_DAWN 1
+#if defined(GPU_HAS_SKIA) && defined(GPU_HAS_WEBGPU) && !defined(__EMSCRIPTEN__)
+#define GPU_PASS_HAS_DAWN 1
 #include "webgpu/webgpu_cpp.h"
 #else
-#define PULP_GPU_PASS_HAS_DAWN 0
+#define GPU_PASS_HAS_DAWN 0
 #endif
 
 #include <cstdint>
@@ -22,7 +22,7 @@
 
 namespace pulp::render::detail {
 
-#if PULP_GPU_PASS_HAS_DAWN
+#if GPU_PASS_HAS_DAWN
 
 struct GpuDeviceState {
     wgpu::Device device;
@@ -115,7 +115,7 @@ struct GpuFrameState {
     void release_writes();
 };
 
-#else // !PULP_GPU_PASS_HAS_DAWN
+#else // !GPU_PASS_HAS_DAWN
 
 struct GpuDeviceState {
     GpuDeviceCapabilities capabilities;
@@ -145,7 +145,7 @@ struct GpuFrameState {
     bool submitted = false;
 };
 
-#endif // PULP_GPU_PASS_HAS_DAWN
+#endif // GPU_PASS_HAS_DAWN
 
 /// Reaches the private state of the public handles.
 struct GpuAccess {

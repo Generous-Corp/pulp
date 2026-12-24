@@ -59,6 +59,7 @@ UNPROJECTED = set("""
     pulp_bind_cli_shellout_target pulp_cli_vellum_pin pulp_consumer_link_closure
     pulp_define_vellum_ui_compat_targets pulp_ensure_aax_sdk_targets pulp_fuzz_instrument_target
     pulp_gpu_boundary_provider_cases pulp_gpu_proof_begin pulp_gpu_proof_end
+    pulp_check_gpu_neutral_sources
     pulp_gpu_runtime_write_carriers pulp_legacy_view_slot_probe pulp_link_closure
     pulp_release_artifact_active_gates pulp_release_artifact_forbid pulp_release_artifact_load
     pulp_release_artifact_probe pulp_release_artifact_require pulp_release_artifact_select
@@ -74,7 +75,7 @@ UNPROJECTED = set("""
 """.split())
 # Includes the replay does not follow: shared CMake modules and sources outside test/cmake.
 EXTERNAL_INCLUDES = re.compile(
-    r'^(?:\$\{(?:CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR|PULP_SOURCE_DIR)\}/'
+    r'^(?:\$\{(?:CMAKE_SOURCE_DIR|PROJECT_SOURCE_DIR|PULP_SOURCE_DIR|PULP_ROOT_DIR)\}/'
     r'(?:tools|examples|core)/|\$\{PULP_ROOT_DIR\}/test/support/|'
     r'\$\{_legacy_view_dir\}/)[\w./+-]+\.cmake$')
 # CMake modules shipped with CMake itself, found without CMAKE_MODULE_PATH.

@@ -888,6 +888,7 @@ lacks the field. Rules that keep the anchor honest:
 `test_release_workflow_test_step.py` now executes the `release-cli.yml` tag guard against a fake `gh` instead of only matching its text. Keep that test when changing the guard; it is the only place the exact-tag-ref rule is proven to refuse.
 
 The release workflow test checks the finalizer's workflow text. If draft creation ran in the current job and the release is already public, the finalizer must fail before it can report success without verifying assets or generating `SHA256SUMS`.
+Keep this behavioral test aligned with the workflow whenever release action pins or finalizer inputs change. It must continue to execute the tag guard against a fake `gh` and reject malformed dispatch versions.
 
 ## A matched V8 fetch in CI needs a GitHub token before any request
 

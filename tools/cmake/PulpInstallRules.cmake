@@ -493,13 +493,21 @@ endif()
 
 # Staging the full prefix also installs third-party libraries and tools.
 foreach(_pulp_sdk_dependency IN ITEMS
-        vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp
+        vst3-sdk clap oboe lv2-headers ausdk yogacore yaml-cpp SheenBidi
+        gpu-runtime-bootstrap gpu-runtime-device gpu-runtime-skia-log-bridge
         pulp-perfetto pulp-tracing hwy mbedcrypto p256m everest mbedx509 mbedtls
         SDL3-static SDL3_Headers
         pulp-control-broker pulp-control-standalone-host pulp-cli pulp-mcp
         pulp-au-instrument-probe pulp-au-effect-ab pulp-clap-conformance
-        pulp-clap-worker pulp-scan-worker pulp-import-design pulp_python)
-    if(TARGET ${_pulp_sdk_dependency})
+        pulp-clap-worker pulp-scan-worker pulp-import-design pulp_python
+        # Not a library: writes share/pulp/runtime-pins.json, which is installed.
+        pulp-runtime-pins)
+    # The query exists only when the UI comes from Vellum in-tree.
+    set(_pulp_sdk_dependency_unbuilt FALSE)
+    if(COMMAND pulp_vellum_in_tree_unbuilt)
+        pulp_vellum_in_tree_unbuilt(${_pulp_sdk_dependency} _pulp_sdk_dependency_unbuilt)
+    endif()
+    if(TARGET ${_pulp_sdk_dependency} AND NOT _pulp_sdk_dependency_unbuilt)
         get_target_property(_pulp_sdk_dependency_imported
             ${_pulp_sdk_dependency} IMPORTED)
         if(NOT _pulp_sdk_dependency_imported)

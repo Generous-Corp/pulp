@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "event_id": "20261218-pulp-gpu-neutral-switches",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-18T23:55:42Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/render/include/pulp/render/gpu_diagnostics.hpp",
+    "core/render/src/gpu_pass.cpp",
+    "core/render/src/gpu_pass_internal.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp's GPU sources now use backend-neutral feature spellings, including SK_GRAPHITE, while the Pulp build retains its existing GPU behavior and public interfaces. Vellum owns its framework GPU implementation, so the next Vellum export does not carry these Pulp-only source changes.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum owns its framework GPU implementation and this Pulp-only build portability change transfers no authority.",
+  "covers_commits": [
+    "37da11014a1acff47399c23fa6672d27b060c37c",
+    "85d09a9dea5b38fb6221682a27cc5e8b75861588",
+    "d1cefea4dca5b98318968900f2135dc32e3f65bd",
+    "e40cfed9bac7fe6bbfbfba3a84f4903fae691283"
+  ]
+}

@@ -2,10 +2,10 @@
 
 // This file contains no Skia. It needs Dawn (webgpu_cpp.h) and nothing else.
 // Dawn happens to be *delivered* by the Skia prebuilt slice on native, which is
-// why the gate used to be spelled PULP_HAS_SKIA; the browser gets Dawn from
-// Emscripten's emdawnwebgpu port with no Skia anywhere in sight. PULP_HAS_DAWN
+// why the gate used to be spelled GPU_HAS_SKIA; the browser gets Dawn from
+// Emscripten's emdawnwebgpu port with no Skia anywhere in sight. GPU_HAS_DAWN
 // says what the code actually depends on.
-#ifdef PULP_HAS_DAWN
+#ifdef GPU_HAS_DAWN
 
 #include "webgpu/webgpu_cpp.h"
 #include <pulp/render/gpu_diagnostics.hpp>
@@ -41,7 +41,7 @@
 #include <unordered_map>
 #include <vector>
 
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
 #include <pulp/render/bench/perf_counters.hpp>
 #endif
 
@@ -1156,7 +1156,7 @@ class DawnGpuCompute : public GpuCompute {
         // Hosted software-GPU lanes opt into Dawn's fallback adapter so the
         // receipt proves WARP/lavapipe execution rather than whichever adapter
         // happens to be present on the runner. The default remains unchanged.
-        if (const auto* value = std::getenv("PULP_GPU_SOFTWARE_ADAPTER")) {
+        if (const auto* value = std::getenv(GPU_SOFTWARE_ADAPTER_ENV)) {
             const std::string_view text(value);
             opts.forceFallbackAdapter =
                 text == "1" || text == "true" || text == "TRUE" || text == "on" || text == "ON";
@@ -3424,7 +3424,7 @@ class DawnGpuCompute : public GpuCompute {
 
     std::size_t readbacks_in_flight() const override { return async_readbacks_.size(); }
 
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
     void set_bench_counters(bench::PerfCounters* counters) override {
         bench_counters_ = counters;
     }
@@ -3523,7 +3523,7 @@ private:
     void set_async_timing_enabled(bool enabled) override { async_timing_enabled_ = enabled; }
     double last_gpu_busy_ns() const override { return last_gpu_busy_ns_; }
 
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
     bench::PerfCounters* bench_counters_ = nullptr;
 #endif
 
@@ -4604,13 +4604,13 @@ private:
     // ── Benchmark timing wrappers ───────────────────────────────────────────
     //
     // Run a block of work, attributing its elapsed time (and, for uploads,
-    // `bytes` moved) to the benchmark counters when PULP_BENCHMARK is defined.
+    // `bytes` moved) to the benchmark counters when GPU_BENCHMARK is defined.
     // Compiled out to a bare call to the work otherwise.
 
     // Time a host→GPU upload block (one or more WriteBuffer calls).
     template <typename Fn>
     void timed_write(Fn&& writes, double bytes) {
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
         const double t0 = bench::now_us();
         writes();
         if (bench_counters_) {
@@ -4628,7 +4628,7 @@ private:
     // Time a dispatch (+ result copy) block.
     template <typename Fn>
     void timed_dispatch_copy(Fn&& work) {
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
         const double t0 = bench::now_us();
         work();
         if (bench_counters_) {
@@ -4642,7 +4642,7 @@ private:
 
     // Time the GPU→host copy out of a mapped readback buffer.
     void timed_readback_memcpy(void* dest, const void* src, uint32_t size) {
-#ifdef PULP_BENCHMARK
+#ifdef GPU_BENCHMARK
         const double t0 = bench::now_us();
         std::memcpy(dest, src, size);
         if (bench_counters_) {
@@ -4952,7 +4952,7 @@ std::unique_ptr<GpuCompute> GpuCompute::create() {
 
 } // namespace pulp::render
 
-#else // !PULP_HAS_DAWN
+#else // !GPU_HAS_DAWN
 
 namespace pulp::render {
 
