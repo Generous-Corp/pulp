@@ -14,6 +14,7 @@
    "tools/deps/cmake_commands.py",
    "tools/deps/gpu_runtime_driver.cmake",
    "tools/deps/pin_transition.json",
+   "tools/deps/pinned_fetch.py",
    "tools/deps/pulp_lock.py",
    "tools/deps/vellum_release.py",
    "tools/packages/test-stubs",
