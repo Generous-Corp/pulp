@@ -27,6 +27,10 @@ and WebCLAP steps run from nested working directories, so those two calls must
 use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 `tools/ci/` path resolves inside the demo tree and fails before compilation.
 
+The workflow's two root configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
+No Vellum SDK targets Emscripten or WASI, so a web build has only Pulp's own UI
+or none (`PULP_WEB_UI` below).
+
 ## Browser editor build option
 
 Standalone web builds default to `PULP_WEB_UI=OFF`. WAM and WebCLAP build

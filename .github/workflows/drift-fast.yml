@@ -131,7 +131,7 @@ jobs:
       - name: Configure (no build)
         if: steps.scope.outputs.mode != 'source'
         run: |
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
 
       - name: Run drift checks
         if: steps.scope.outputs.mode != 'source'

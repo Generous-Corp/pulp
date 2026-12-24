@@ -103,7 +103,7 @@ jobs:
           npm ci --prefix tools/scripts --no-audit --no-fund
 
       - name: Configure
-        run: cmake -S . -B "$PULP_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
+        run: cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
 
       # Keep going past a broken target: the audit covers whatever built and
       # reports the rest as not built.

@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build-bench \
+          cmake -S . -B build-bench -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BENCHMARK=ON \
             -DPULP_BUILD_EXAMPLES=OFF \

@@ -111,6 +111,10 @@ Do not update Pulp's V8 pin until that matched release is published and every re
 platform asset is present. Never substitute the newest weekly V8 merely because it is
 newer.
 
+`release-path-pr-gate.yml` proves a Skia or V8 pin against Pulp's own renderer, so its
+configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`. With the mode on, Vellum's prebuilt
+provider supplies Skia and Dawn, and the gate would pass without using the new pin.
+
 ## Matched release collection
 
 Present the Skia/Dawn and V8 release URLs together as the milestone collection, then

@@ -2891,7 +2891,7 @@ jobs:
             python3 tools/scripts/intel_canary_lint.py --mode=tree
           fi
           echo "Intel canary x86_64 GPU-off compile (sanitizer-matrix config)"
-          cmake -S . -B build-intel-canary \
+          cmake -S . -B build-intel-canary -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_ENABLE_GPU=OFF \
             -DPULP_BUILD_TESTS=OFF \
@@ -3049,6 +3049,9 @@ jobs:
             *) echo "::error::no Vellum UI mode for $RUNNER_OS/$RUNNER_ARCH: '$ui_mode'"; exit 1 ;;
           esac
           echo "PULP_BUILD_UI_FROM_VELLUM=$ui_mode" >> "$GITHUB_ENV"
+          # Passed when it is OFF too: the source default must not decide what
+          # the gate builds, and a reused build directory may hold the other mode.
+          cmake_args+=("-DPULP_UI_FROM_VELLUM_IN_TREE=$ui_mode")
           if [ "$ui_mode" = ON ]; then
             # Verified pinned resolution, keeping the shared staged SDK: in
             # pinned mode the resolver re-hashes an already-staged tree against
@@ -3060,7 +3063,7 @@ jobs:
             cmake_args+=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
               -DPULP_ENABLE_PULP_VELLUM=ON -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
-              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON -DPULP_UI_FROM_VELLUM_IN_TREE=ON)
+              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON)
           fi
           # Ask CMake for its codemodel: the pull-request step that runs the
           # tests a diff reaches maps changed files to targets through it.
@@ -4844,7 +4847,7 @@ jobs:
 
       - name: Configure (matches release-cli.yml)
         run: |
-          cmake -S . -B build `
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_PROFILE=release `
             -DPULP_ENABLE_SCENE3D=OFF `
@@ -4933,7 +4936,7 @@ jobs:
         run: |
           if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = "C:/vcpkg" }
           Write-Host "VCPKG_ROOT = $env:VCPKG_ROOT"
-          cmake -S . -B build-midi2 `
+          cmake -S . -B build-midi2 -DPULP_UI_FROM_VELLUM_IN_TREE=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_BUILD_TESTS=OFF `
             -DPULP_BUILD_EXAMPLES=OFF `
@@ -4994,7 +4997,7 @@ jobs:
       - name: Configure (base Windows SDK — WinRT BLE backend)
         shell: pwsh
         run: |
-          cmake -S . -B build-ble `
+          cmake -S . -B build-ble -DPULP_UI_FROM_VELLUM_IN_TREE=OFF `
             -DCMAKE_BUILD_TYPE=Release `
             -DPULP_BUILD_TESTS=OFF `
             -DPULP_BUILD_EXAMPLES=OFF

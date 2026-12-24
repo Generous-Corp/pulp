@@ -272,7 +272,7 @@ jobs:
         working-directory: examples/web-demos/wasm-build
         run: |
           set -euo pipefail
-          emcmake cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          emcmake cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release \
             -DPULP_WEB_UI="$PULP_WEB_UI" -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON \
             -DPULP_WAM_CHOC_INCLUDE="$PULP_WAM_CHOC_INCLUDE"
           bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh" cmake --build build
@@ -338,7 +338,7 @@ jobs:
         working-directory: examples/web-demos/wclap-build
         run: |
           set -euo pipefail
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DPULP_WEB_UI="$PULP_WEB_UI" -DCMAKE_EXPORT_COMPILE_COMMANDS:BOOL=ON \
             -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/tools/cmake/wasi-toolchain.cmake" \
             -DCMAKE_BUILD_TYPE=Release
