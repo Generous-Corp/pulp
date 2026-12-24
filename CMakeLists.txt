@@ -1593,16 +1593,7 @@ if(ANDROID)
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
     if(PULP_ANDROID_VELLUM_UI)
-        # The SDK comes from CMAKE_PREFIX_PATH, or from the Vellum_DIR that
-        # pulp_resolve_vellum() sets for a release it staged. Without the last
-        # argument, the NDK toolchain would search only its own sysroot.
-        find_package(Vellum CONFIG REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-        target_sources(pulp-jni PRIVATE
-            integrations/pulp-vellum-android/src/demo_synth_screen.cpp)
-        target_compile_definitions(pulp-jni PRIVATE PULP_ANDROID_VELLUM_UI=1)
-        target_link_libraries(pulp-jni PRIVATE
-            Vellum::MirrorView_script Vellum::MirrorView_core Vellum::MirrorRender_2d
-            Vellum::MirrorCanvas Vellum::MirrorFoundation)
+        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)
     endif()
     # Ensure all static library symbols are included (needed for JNI registration)
     # Ensure JNI exports from static libs are included in the shared lib.

@@ -29,6 +29,9 @@ ACTIVITY = (
 ).read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
+VELLUM_ANDROID = (ROOT / "integrations" / "pulp-vellum-android" / "CMakeLists.txt").read_text(
+    encoding="utf-8"
+)
 VELLUM_RESOLVE = (ROOT / "tools" / "cmake" / "PulpVellumResolve.cmake").read_text(encoding="utf-8")
 VELLUM_SCREEN = (
     ROOT / "integrations" / "pulp-vellum-android" / "src" / "demo_synth_screen.cpp"
@@ -154,11 +157,15 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         self.assertIn("PULP_ANDROID_VELLUM_UI AND PULP_ANDROID_UI", ANDROID_OPTIONS)
         # Asking for the UI asks for the SDK, through the one resolver.
         self.assertIn("    PULP_ANDROID_VELLUM_UI\n", VELLUM_RESOLVE)
-        block = CMAKE[CMAKE.index("    if(PULP_ANDROID_VELLUM_UI)") :]
-        block = block[: block.index("    endif()")]
-        self.assertIn("find_package(Vellum CONFIG REQUIRED", block)
-        self.assertIn("target_link_libraries(pulp-jni PRIVATE", block)
-        self.assertNotIn("pulp::", block)
+        self.assertIn(
+            "    if(PULP_ANDROID_VELLUM_UI)\n"
+            "        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)\n"
+            "    endif()\n",
+            CMAKE,
+        )
+        self.assertIn("find_package(Vellum CONFIG REQUIRED", VELLUM_ANDROID)
+        self.assertIn("target_link_libraries(pulp-vellum-android INTERFACE", VELLUM_ANDROID)
+        self.assertNotIn("pulp::", VELLUM_ANDROID)
 
     def test_vellum_screen_and_blank_surface_define_the_same_natives(self) -> None:
         declared = set(re.findall(r"private external fun (\w+)\(", KOTLIN))
@@ -167,10 +174,8 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         for source in (VELLUM_SCREEN, blank):
             defined = re.findall(r"\bJava_com_pulp_render_PulpSurfaceView_(\w+)\(", source)
             self.assertEqual(sorted(defined), sorted(declared))
-        block = CMAKE[CMAKE.index("    if(PULP_ANDROID_VELLUM_UI)") :]
-        block = block[: block.index("    endif()")]
-        self.assertIn("integrations/pulp-vellum-android/src/demo_synth_screen.cpp", block)
-        self.assertIn("PULP_ANDROID_VELLUM_UI=1", block)
+        self.assertIn("/src/demo_synth_screen.cpp", VELLUM_ANDROID)
+        self.assertIn("PULP_ANDROID_VELLUM_UI=1", VELLUM_ANDROID)
 
     def test_every_control_the_screen_reads_is_in_the_script(self) -> None:
         ids = re.findall(r'(?:knob|fader|toggle)\("([\w-]+)", p\.', VELLUM_SCREEN)

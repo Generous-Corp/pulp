@@ -876,6 +876,8 @@ then shows a blank surface.
 - `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` is the whole
   native side. It defines the `PulpSurfaceView` natives, which
   `ui_off_jni.cpp` stubs when the option is off. Add a native to both.
+- `integrations/pulp-vellum-android/` also holds the link to the SDK, because
+  `core_vellum_direction.py` allows no Vellum target in the root `CMakeLists.txt`.
 - Everything runs on the main thread. Vellum's window host draws from
   Choreographer on the thread that calls it, so `PulpSurfaceView` must not
   start a thread or post its surface callbacks.
