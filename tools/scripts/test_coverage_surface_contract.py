@@ -89,7 +89,7 @@ class CoverageSurfaceContract(unittest.TestCase):
         self.assertEqual(policy["merge_behavior"], "advisory")
         self.assertEqual(policy["required_status_contexts"], [])
         self.assertIs(policy["carryforward"], True)
-        self.assertEqual(policy["canonical_refresh_cron"], "17 */8 * * *")
+        self.assertEqual(policy["canonical_refresh_cron"], "17 8 * * *")
 
     def test_exactly_seven_real_upload_flags_are_configured(self):
         producers = self.producers()

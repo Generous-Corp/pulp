@@ -7308,7 +7308,8 @@ an isolated mirror test remains green.
 Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 `windows-latest`, files or updates one deduped issue per broken platform, and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
-nightly Intel workflow unless this one is deliberately retired.
+nightly Intel workflow unless this one is deliberately retired. Its Linux
+ARM64 leg runs on Mondays only until it first passes.
 
 ### `debug-o0.yml` — the clean -O0 full-suite lane
 

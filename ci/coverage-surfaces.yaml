@@ -9,7 +9,7 @@ policy:
   # Preserve the last known dashboard when an advisory producer misses;
   # receipt checks still identify the stale run.
   carryforward: true
-  canonical_refresh_cron: "17 */8 * * *"
+  canonical_refresh_cron: "17 8 * * *"
 
 component_sets:
   native-default:

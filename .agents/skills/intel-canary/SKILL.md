@@ -21,6 +21,10 @@ live in `docs/guides/intel-support.md` — read it first.
 
 ## The Tier-1 Rosetta lane measures logic, not speed
 
+The lane is scheduled weekly and limited to 240 minutes, because a cold build
+plus the full suite under Rosetta does not finish in 90. It goes back to daily
+after the first complete run.
+
 `intel-portability.yml` runs x86_64 binaries under Rosetta on an arm64 runner, at
 roughly a third of native speed. Anything asserting a wall-clock budget therefore
 reports the emulator.
