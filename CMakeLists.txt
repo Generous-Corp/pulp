@@ -1596,6 +1596,9 @@ if(ANDROID)
         # pulp_resolve_vellum() set Vellum_DIR. The NDK toolchain would otherwise
         # look for packages in its own sysroot only.
         find_package(Vellum CONFIG REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        target_sources(pulp-jni PRIVATE
+            integrations/pulp-vellum-android/src/demo_synth_screen.cpp)
+        target_compile_definitions(pulp-jni PRIVATE PULP_ANDROID_VELLUM_UI=1)
         target_link_libraries(pulp-jni PRIVATE
             Vellum::MirrorView_script Vellum::MirrorView_core Vellum::MirrorRender_2d
             Vellum::MirrorCanvas Vellum::MirrorFoundation)

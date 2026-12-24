@@ -10,6 +10,7 @@ during surface recreation.
 from __future__ import annotations
 
 import pathlib
+import re
 import unittest
 
 
@@ -26,6 +27,12 @@ KOTLIN = (
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
 VELLUM_RESOLVE = (ROOT / "tools" / "cmake" / "PulpVellumResolve.cmake").read_text(encoding="utf-8")
+VELLUM_SCREEN = (
+    ROOT / "integrations" / "pulp-vellum-android" / "src" / "demo_synth_screen.cpp"
+).read_text(encoding="utf-8")
+SCRIPT = (ROOT / "android" / "app" / "src" / "main" / "assets" / "synth_ui.js").read_text(
+    encoding="utf-8"
+)
 UI_OFF_JNI = (ROOT / "core" / "platform" / "src" / "android" / "ui_off_jni.cpp").read_text(
     encoding="utf-8"
 )
@@ -100,22 +107,20 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         for name in names:
             self.assertIn(f"Java_com_pulp_render_PulpSurfaceView_{name}", JNI)
 
-    def test_android_owner_and_callbacks_are_wired(self) -> None:
+    def test_surface_view_stays_on_the_main_thread(self) -> None:
         self.assertIn("integrations/legacy-platform-hosts/android/src/surface_runtime_android.cpp", CMAKE)
-        for token in (
-            "HandlerThread(\"PulpRenderThread\")",
-            "renderHandler",
-            "lifecycleLock",
-            "initComplete",
-            "pendingSurfaceHolder",
-            "scheduleDeferredSurfaceCreateLocked",
-            "surfaceCreated while teardown is pending",
-            "handler.post",
-            "CountDownLatch(1)",
-            "nativeOnSurfaceDestroyed()",
-            "surfaceDestroyed during init",
+        # Vellum's window host draws on the thread that calls it, so the view may
+        # neither start a thread nor put off the end of its surface.
+        for forbidden in ("HandlerThread", "Handler(", "Thread(", ".post", "CountDownLatch"):
+            self.assertNotIn(forbidden, KOTLIN)
+        for callback, native in (
+            ("surfaceCreated", "nativeOnSurfaceCreated(holder.surface)"),
+            ("surfaceChanged", "nativeOnSurfaceResized(width, height)"),
+            ("surfaceDestroyed", "nativeOnSurfaceDestroyed()"),
+            ("onTouchEvent", "nativeOnTouchEvent(event)"),
         ):
-            self.assertIn(token, KOTLIN)
+            body = KOTLIN[KOTLIN.index(f"override fun {callback}(") :]
+            self.assertIn(native, body[: body.index("\n    }\n")])
 
     def test_ui_off_keeps_audio_jni_free_of_pulp_ui(self) -> None:
         self.assertIn('option(PULP_ANDROID_UI "Build Pulp\'s legacy Android UI host" OFF)', ANDROID_OPTIONS)
@@ -128,7 +133,7 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         for name in (
             "nativeOnSurfaceCreated",
             "nativeOnSurfaceDestroyed",
-            "nativeOnTouchDown",
+            "nativeOnTouchEvent",
             "nativeOnDrop",
         ):
             self.assertIn(f"Java_com_pulp_render_PulpSurfaceView_{name}", UI_OFF_JNI)
@@ -143,6 +148,25 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         self.assertIn("find_package(Vellum CONFIG REQUIRED", block)
         self.assertIn("target_link_libraries(pulp-jni PRIVATE", block)
         self.assertNotIn("pulp::", block)
+
+    def test_vellum_screen_and_blank_surface_define_the_same_natives(self) -> None:
+        declared = set(re.findall(r"private external fun (\w+)\(", KOTLIN))
+        blank = UI_OFF_JNI[UI_OFF_JNI.index("#if !defined(PULP_ANDROID_VELLUM_UI)") :]
+        blank = blank[: blank.index("#endif // !PULP_ANDROID_VELLUM_UI")]
+        for source in (VELLUM_SCREEN, blank):
+            defined = re.findall(r"\bJava_com_pulp_render_PulpSurfaceView_(\w+)\(", source)
+            self.assertEqual(sorted(defined), sorted(declared))
+        block = CMAKE[CMAKE.index("    if(PULP_ANDROID_VELLUM_UI)") :]
+        block = block[: block.index("    endif()")]
+        self.assertIn("integrations/pulp-vellum-android/src/demo_synth_screen.cpp", block)
+        self.assertIn("PULP_ANDROID_VELLUM_UI=1", block)
+
+    def test_every_control_the_screen_reads_is_in_the_script(self) -> None:
+        ids = re.findall(r'(?:knob|fader|toggle)\("([\w-]+)", p\.', VELLUM_SCREEN)
+        self.assertEqual(len(ids), 20)
+        for control in ids:
+            group = control.rpartition("-")[0]
+            self.assertIn(f'const id = "{group}-" + i;' if group else f'"{control}"', SCRIPT)
 
 
 if __name__ == "__main__":

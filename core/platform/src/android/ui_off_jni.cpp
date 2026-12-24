@@ -2,10 +2,10 @@
 
 #include <jni.h>
 
-// The interim Android UI-off app keeps its audio/lifecycle Activity and uses a
-// blank SurfaceView. These exports preserve that Kotlin ABI while the Vellum
-// surface host is being ported. They deliberately do not include Pulp view,
-// canvas or render headers.
+#if !defined(PULP_ANDROID_VELLUM_UI)
+// The app without a screen keeps its audio/lifecycle Activity and a blank
+// SurfaceView, whose Kotlin class still needs its natives. With
+// PULP_ANDROID_VELLUM_UI, integrations/pulp-vellum-android defines them.
 extern "C" JNIEXPORT void JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeSetDisplayDensity(JNIEnv*, jobject, jfloat) {}
 extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeSetSafeAreaInsets(
@@ -20,17 +20,12 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeGetGpuAdapterInfo(JNIEnv*, jobject) {
     return nullptr;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnTouchDown(
-    JNIEnv*, jobject, jint, jfloat, jfloat, jfloat) {}
-extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnTouchMove(
-    JNIEnv*, jobject, jint, jfloat, jfloat, jfloat) {}
-extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeOnTouchUp(JNIEnv*,
-                                                                                       jobject,
-                                                                                       jint, jfloat,
-                                                                                       jfloat) {}
-extern "C" JNIEXPORT void JNICALL
-Java_com_pulp_render_PulpSurfaceView_nativeOnTouchCancel(JNIEnv*, jobject, jint, jfloat, jfloat) {}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_pulp_render_PulpSurfaceView_nativeOnTouchEvent(JNIEnv*, jobject, jobject) {
+    return JNI_FALSE;
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeOnDrop(JNIEnv*, jobject, jobjectArray, jfloat, jfloat) {}
+#endif // !PULP_ANDROID_VELLUM_UI
 
 #endif // __ANDROID__

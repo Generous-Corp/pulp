@@ -40,18 +40,20 @@ for (let i = 0; i < 4; i++) {
 const toggleRow = createRow("toggle-row", "root");
 setFlex("toggle-row", "justify_content", "space_evenly");
 setFlex("toggle-row", "align_items", "center");
-setFlex("toggle-row", "height", 36);
+setFlex("toggle-row", "height", 46);
 setFlex("toggle-row", "margin_top", 4);
 setFlex("toggle-row", "margin_left", 8);
 setFlex("toggle-row", "margin_right", 8);
 
+const toggleNames = ["Osc 1", "Osc 2", "Oct+", "Sub"];
 const toggleDefaults = [true, false, true, false];
 for (let i = 0; i < 4; i++) {
     const id = "toggle-" + i;
     createToggle(id, "toggle-row");
     setFlex(id, "width", 48);
-    setFlex(id, "height", 28);
+    setFlex(id, "height", 44);
     setValue(id, toggleDefaults[i] ? 1.0 : 0.0);
+    setLabel(id, toggleNames[i]);
 }
 
 // ── XY PAD ───────────────────────────────────────────────────────────────
@@ -122,11 +124,20 @@ setFlex("mixer-label", "margin_top", 6);
 const mixDefaults = [0.75, 0.6, 0.4, 0.2];
 for (let i = 0; i < 4; i++) {
     const id = "mix-" + i;
-    createFader(id, "horizontal", "root");
+    const row = id + "-row";
+    createRow(row, "root");
+    setFlex(row, "align_items", "center");
+    setFlex(row, "height", 22);
+    setFlex(row, "margin_left", 8);
+    setFlex(row, "margin_right", 8);
+    setFlex(row, "margin_top", i === 0 ? 0 : 4);
+    createLabel(id + "-label", String(i + 1), row);
+    setFontSize(id + "-label", 10);
+    setTextColor(id + "-label", "#A6ADC8");
+    setFlex(id + "-label", "width", 14);
+    createFader(id, "horizontal", row);
     setFlex(id, "height", 22);
-    setFlex(id, "margin_left", 8);
-    setFlex(id, "margin_right", 8);
-    setFlex(id, "margin_top", i === 0 ? 0 : 4);
+    setFlex(id, "flex_grow", 1);
     setValue(id, mixDefaults[i]);
 }
 
@@ -142,6 +153,5 @@ setFlex("master", "margin_left", 8);
 setFlex("master", "margin_right", 8);
 setValue("master", 0.8);
 
-// Oscilloscope + VU meter are drawn directly by the C++ render loop
-// using GPU canvas drawing for crisp, animated waveform display.
+// The oscilloscope and the level meter below the controls are a C++ view.
 

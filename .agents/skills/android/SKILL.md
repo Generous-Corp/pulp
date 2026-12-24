@@ -81,6 +81,7 @@ Kotlin (Android UI)          C++ (Pulp core)
 |------|---------|
 | `tools/cmake/PulpAndroid.cmake` | NDK toolchain integration, Oboe, platform wiring |
 | `integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp` | Vulkan surface, touch routing, widget hierarchy |
+| `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` | The app's screen on the Vellum SDK |
 | `android/app/src/main/kotlin/com/pulp/render/PulpSurfaceView.kt` | SurfaceView + touch dispatch |
 | `android/app/src/main/kotlin/com/pulp/PulpApplication.kt` | JNI load, lifecycle |
 | `core/platform/src/android/jni_bridge.cpp` | JNI_OnLoad, class caching, exception guards |
@@ -859,9 +860,28 @@ emulator -avd <avd_name> -wipe-data -no-snapshot
 `PULP_ANDROID_UI` defaults to `OFF` for Android CMake builds. The app and
 generated Gradle template pass `-DPULP_ANDROID_UI=OFF` explicitly. The native
 library still includes the DSP, Oboe audio host and CLAP core. The Kotlin
-activity loads it with a blank surface. For a legacy UI build, configure
-with `-DPULP_ANDROID_UI=ON`. When building through Gradle, change the explicit
-CMake argument there as well.
+activity loads it with a blank surface. `-DPULP_ANDROID_UI=ON` still configures
+and compiles the legacy host, but the app can no longer use it: its Kotlin view
+calls the natives of the Vellum screen.
+
+### The Vellum screen
+
+`./gradlew assembleDebug -Ppulp.android.vellumUi=true` sets
+`PULP_ANDROID_VELLUM_UI` and draws the demo synth with an installed Vellum SDK
+for Android, found through `CMAKE_PREFIX_PATH`.
+
+- `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` is the whole
+  native side. It defines the `PulpSurfaceView` natives, which
+  `ui_off_jni.cpp` stubs when the option is off. Add a native to both.
+- Everything runs on the main thread. Vellum's window host draws from
+  Choreographer on the thread that calls it, so `PulpSurfaceView` must not
+  start a thread or post its surface callbacks.
+- The screen lives as long as the process. A replaced view can report the end
+  of its surface after the new one started, so the natives check which view
+  is calling.
+- The idle callback runs at every vsync and calls `poll_async_results()` and
+  then `service_frame_callbacks()`; without both, script timers never fire.
+- Android has no accessibility support in Vellum yet, so TalkBack sees one view.
 
 ### Guard PulpAndroid.cmake with if(ANDROID)
 

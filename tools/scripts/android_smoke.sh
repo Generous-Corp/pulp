@@ -261,8 +261,8 @@ wait_for_render_ready() {
     # degraded mode (--allow-no-gpu) we accept a "Dawn initialization
     # failed" / "failed to create Dawn GpuSurface" message as a
     # documented prerequisite-missing state instead of a regression.
-    local dawn_ok_pattern="Dawn initialized"
-    local dawn_bad_pattern="Dawn initialization failed|failed to create Dawn GpuSurface"
+    local dawn_ok_pattern="Dawn initialized|Vellum is drawing"
+    local dawn_bad_pattern="Dawn initialization failed|failed to create Dawn GpuSurface|Vellum could not use the surface"
     if [[ "${ALLOW_NO_GPU}" == "1" ]]; then
         wait_for_logcat "${dawn_ok_pattern}|${dawn_bad_pattern}" \
             "GPU init (allow-no-gpu)" "Pulp" || exit 4
@@ -288,7 +288,7 @@ wait_for_render_ready() {
         }
     fi
     # Skia Graphite can fall back to Dawn-only; accept either marker.
-    wait_for_logcat "Skia Graphite context created|Dawn-only mode" "GPU context" "Pulp" || exit 4
+    wait_for_logcat "Skia Graphite context created|Dawn-only mode|Vellum is drawing" "GPU context" "Pulp" || exit 4
 }
 
 wait_for_audio_started() {
