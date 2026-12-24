@@ -42,7 +42,7 @@ verify_contract() {
 verify_ios_source_sdk_targets() {
     local build_dir=$1
     local target_help
-    target_help=$(cmake --build "$build_dir" --target help 2>/dev/null)
+    target_help=$("$root/tools/ci/governed-build.sh" cmake --build "$build_dir" --target help 2>/dev/null)
     for forbidden in \
         pulp-screenshot \
         pulp-import-design \

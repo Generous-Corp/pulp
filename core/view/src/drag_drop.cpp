@@ -373,7 +373,8 @@ bool invoke_file_drag_backend(const FileDragRequest& request) {
     return backend ? backend(request) : false;
 }
 
-#if !(defined(__APPLE__) && !TARGET_OS_IPHONE) && !(defined(__linux__) && defined(PULP_HAS_X11)) && !defined(_WIN32)
+#if !(defined(__APPLE__) && !TARGET_OS_IPHONE) &&                                                  \
+    !(defined(__linux__) && defined(PULP_HAS_X11)) && !defined(_WIN32)
 // Outbound file drag free-function backend, used by View::start_file_drag when
 // the tree is owned by a WindowHost (standalone app) rather than a plugin host.
 // Real backends live per platform: macOS NSDraggingSession (drag_drop_mac.mm),
