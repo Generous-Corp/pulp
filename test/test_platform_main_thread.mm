@@ -750,6 +750,8 @@ TEST_CASE("a repeating timer's first fire is one to two periods away",
         " ms during the window; first fire after " +
         std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(first).count()) +
         " ms, " + std::to_string(fires.load()) + " fires";
+    REQUIRE(latch.mark(numbers));
+    INFO(numbers);
     // A late host delays a fire and cannot bring one forward, so an early one
     // fails whatever the lateness.
     if (fires > 0)
@@ -758,8 +760,6 @@ TEST_CASE("a repeating timer's first fire is one to two periods away",
         latch.clear();
         SKIP("not tested: the host was over the 15 ms limit: " << numbers);
     }
-    REQUIRE(latch.mark(numbers));
-    INFO(numbers);
     REQUIRE(fires >= 1);
     REQUIRE(first >= 195ms);
     REQUIRE(first <= 400ms + 60ms); // two periods + scheduling slack
