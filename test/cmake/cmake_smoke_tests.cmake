@@ -865,6 +865,15 @@ if(PULP_ENABLE_INSPECTOR)
         LABELS "cmake;control;installer;security"
         TIMEOUT 30)
 
+    add_test(NAME cmake-control-host-install-prefix
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_host_install_prefix.cmake)
+    set_tests_properties(cmake-control-host-install-prefix PROPERTIES
+        LABELS "cmake;control;installer"
+        TIMEOUT 120)
+
     # pulp_add_plugin keys a Standalone's control capabilities on this property,
     # so an installed SDK must export it with the build tree's value.
     if(TARGET pulp-inspect-standalone-runtime)

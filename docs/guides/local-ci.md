@@ -2432,6 +2432,12 @@ compiled source, header or CMake input. An attestation in
 both flags to the finisher to defer a compile-refusing round and avoid
 repeating the covered suites on the next host.
 
+When a quick check fails, `gates.sh` skips the stages that take minutes
+(generated test manifests, source suites, the sync job's commands and the shell
+cache tests) and lists them NOT CHECKED, because the run has failed already. The
+quick checks after them still run. `--keep-going` runs everything, to see every
+failure in one run.
+
 Knobs, each of which prints NOT CHECKED when it skips something:
 `PULP_GATES_SKIP_PREFLIGHT=1`, `PULP_GATES_GATE_HOST_PYTHON=0` (refuse the Python
 lanes on a gate host), `PULP_GATES_GATE_HOST_CAP_S` (per-lane wall-time cap,

@@ -320,6 +320,32 @@ void set_child_env(const char* name, const std::string& value) {
 #endif
 }
 
+void print_vellum_install(const std::string& vellum_command) {
+    const std::string version = pinned_vellum_version();
+    std::cerr << "  This Pulp uses Vellum " << version << ". Install it with:\n"
+              << "    bootstrap_dir=\"$(mktemp -d)\"\n"
+              << "    gh release download v" << version
+              << " --repo Generous-Corp/vellum --pattern install.sh --dir \"$bootstrap_dir\"\n"
+              << "    sh \"$bootstrap_dir/install.sh\" --version " << version << "\n"
+              << "  then put ~/.local/bin on PATH (or set PULP_VELLUM_CLI) and run: vellum "
+              << vellum_command << " ...\n";
+}
+
+// The version `vellum --version` reports ("vellum 0.1.7" gives "0.1.7"), or
+// empty when the program prints anything else.
+std::string reported_vellum_version(const fs::path& program) {
+#ifdef _WIN32
+    const std::string quiet = " --version 2>nul";
+#else
+    const std::string quiet = " --version 2>/dev/null";
+#endif
+    const auto output = exec_output(shell_quote(program) + quiet);
+    const std::string prefix = "vellum ";
+    if (output.rfind(prefix, 0) != 0 || output.find_first_of("\r\n") != std::string::npos)
+        return {};
+    return output.substr(prefix.size());
+}
+
 } // namespace
 
 VellumCli find_vellum_cli() {
@@ -328,11 +354,13 @@ VellumCli find_vellum_cli() {
         std::error_code ec;
         return {fs::is_regular_file(explicit_path, ec) ? explicit_path : fs::path{}, {}};
     }
-    if (auto on_path = find_executable_in_path("vellum"); !on_path.empty()) {
-        return {fs::path(on_path), {}};
-    }
+    // This Pulp's own Vellum before PATH: an older `vellum` there may lack the
+    // command being forwarded, and would fail with nothing said about versions.
     if (auto root = own_vellum_sdk_root(); !root.empty()) {
         return {root / "vellum_cli.py", root};
+    }
+    if (auto on_path = find_executable_in_path("vellum"); !on_path.empty()) {
+        return {fs::path(on_path), {}, true};
     }
     return {};
 }
@@ -340,18 +368,23 @@ VellumCli find_vellum_cli() {
 int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
                       const std::vector<std::string>& args, bool stdout_to_stderr) {
     const auto vellum = find_vellum_cli();
-    const std::string version = pinned_vellum_version();
     if (vellum.program.empty()) {
         std::cerr << "pulp " << pulp_command << ": this command is provided by the Vellum CLI, "
-                  << "which was not found.\n"
-                  << "  This Pulp uses Vellum " << version << ". Install it with:\n"
-                  << "    bootstrap_dir=\"$(mktemp -d)\"\n"
-                  << "    gh release download v" << version
-                  << " --repo Generous-Corp/vellum --pattern install.sh --dir \"$bootstrap_dir\"\n"
-                  << "    sh \"$bootstrap_dir/install.sh\" --version " << version << "\n"
-                  << "  then put ~/.local/bin on PATH (or set PULP_VELLUM_CLI) and run: vellum "
-                  << vellum_command << " ...\n";
+                  << "which was not found.\n";
+        print_vellum_install(vellum_command);
         return 2;
+    }
+    if (vellum.from_path) {
+        const auto found = reported_vellum_version(vellum.program);
+        if (found != pinned_vellum_version()) {
+            std::cerr << "pulp " << pulp_command << ": the Vellum CLI found on PATH ("
+                      << vellum.program.string() << ") "
+                      << (found.empty() ? "did not report its version" : "is version " + found)
+                      << ".\n";
+            print_vellum_install(vellum_command);
+            std::cerr << "  To use the one found anyway, set PULP_VELLUM_CLI to its path.\n";
+            return 2;
+        }
     }
     std::vector<std::string> forwarded{vellum_command};
     forwarded.insert(forwarded.end(), args.begin(), args.end());
