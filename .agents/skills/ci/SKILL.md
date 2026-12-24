@@ -5297,6 +5297,11 @@ issue) plus the `runner-topology-selftest` ctest. Lane→label intent lives in
 together, or the drift check fails. Full rationale:
 `docs/guides/local-ci.md` → "Routing contract (checked)".
 
+The macOS target selectors in `.shipyard/ci-profiles/normal-local-fast.toml`
+must carry an event-class label (`pulp-build-pr-head`). `build.yml` rewrites the
+repo variable per event but leaves an explicit dispatch selector as given, so
+`pulp-gate-fast` there queues a job that no runner advertises.
+
 Before editing a lane, run `runner_topology_check.py --mode=static` (offline,
 no token). Its `REACHABLE` means *declared* supply from the checked-in
 advertised-labels snapshot, not live service, so a drifted installed profile

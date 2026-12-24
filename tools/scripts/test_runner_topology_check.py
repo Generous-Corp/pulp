@@ -583,7 +583,7 @@ class TestShippedContract(unittest.TestCase):
         # it happened to be provisioned by when this test was written.
         self.assertEqual(gate_lane.provisioning, "ephemeral")
         self.assertIn("pulp-build-vm", gate_lane.expect)
-        self.assertIn("pulp-gate-fast", gate_lane.expect)
+        self.assertIn("pulp-build-pr-head", gate_lane.expect)
         self.assertNotIn("pulp-build-studio", gate_lane.expect)
 
     def test_vellum_trusted_lane_preserves_hosted_fallback(self):
@@ -661,7 +661,7 @@ class TestEventClassV2Evidence(unittest.TestCase):
             "dynamic_selector": {
                 "base_labels": [
                     "self-hosted", "macOS", "ARM64", "pulp-build",
-                    "pulp-build-vm", "pulp-gate-fast",
+                    "pulp-build-vm", "pulp-build-pr-head",
                 ],
                 "event_labels": {
                     "merge_group": "pulp-build-merge-group",
