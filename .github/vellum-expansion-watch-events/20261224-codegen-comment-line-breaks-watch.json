@@ -13,7 +13,7 @@
   ],
   "rationale": "Design codegen now passes imported text through one helper before writing it into a generated line comment, so a line terminator in a name, anchor id, label, path or shortcut excerpt stays inside the comment. The JavaScript provenance string uses the existing string escaper. Ordinary text is emitted byte for byte as before. No DesignIR schema, renderer, capture or packaging authority moves.",
   "tests": [
-    "ctest --test-dir build -R pulp-test-design-codegen-comments",
+    "ctest --test-dir build -R pulp-test-design-import",
     "ctest --test-dir build -R pulp-test-design-swift-codegen",
     "ctest --test-dir build -R pulp-test-faithful-port-toolkit",
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
