@@ -86,7 +86,8 @@ Every workflow that configures Pulp passes `PULP_UI_FROM_VELLUM_IN_TREE`
 itself, so a change of the platform default cannot change what a lane tests.
 Most lanes pass `OFF` and test Pulp's own UI. The required build gate asks
 `release_build_matrix.py --runner-ui-mode` and passes `ON` where the platform's
-release SDK takes its UI from Vellum. The Vellum lanes always pass `ON`.
+release SDK takes its UI from Vellum. The Vellum suite and product-smoke lanes
+pass `ON`; the Vellum SDK consumer lane builds both ways.
 `tools/scripts/test_workflow_build_dirs.py` fails when a configure names no
 mode.
 
