@@ -202,7 +202,7 @@ try {
     check(`${rel} carries no GPU/Engine surface`, clean,
           clean ? "no gpu/engine token" : "the shipped page mentions gpu/engine");
   }
-  // 4 — a module built on a Vellum SDK has no .data file. One that names the file
+  // 4: a module built on a Vellum SDK has no .data file. One that names the file
   //     and lacks it is a broken build, and its pages use the generated grid.
   const pages = ["super-convolver/wam", "super-convolver/wclap", ...(existsSync(gpuDir) ? ["super-convolver-gpu"] : [])];
   for (const [what, script, mounted] of [
