@@ -338,8 +338,13 @@ class SanitizerWorkflowTests(unittest.TestCase):
         self.assertEqual(len(sanitizer_problems(workflow, {"a-drift"})), 1)
 
 
-PYTHON_ONLY_SELFTESTS = ("deps-audit-vellum-drift-selftest", "clean-lane-builds-selftest",
-                         "format-core-public-headers-ui-free-closure")
+PYTHON_ONLY_SELFTESTS = (
+    "deps-audit-vellum-drift-selftest",
+    "clean-lane-builds-core-selftest",
+    "clean-lane-builds-removal-selftest",
+    "clean-lane-builds-integrity-selftest",
+    "format-core-public-headers-ui-free-closure",
+)
 
 # Python and shell selftests that run no instrumented code and are left to the required
 # lanes. The list is empty here: the guard below is the policy, and the names (with the
@@ -379,8 +384,13 @@ class AsanExcludeSelectionTests(unittest.TestCase):
 
     def test_control_the_previous_filter_selected_them(self) -> None:
         # The filter before the exclusion: the new regex without the three alternatives.
-        old = "|".join(part for part in self.regex().split("|")
-                        if part.strip("^$") not in PYTHON_ONLY_SELFTESTS)
+        old = self.regex()
+        for alternative in (
+            "|^deps-audit-vellum-drift-selftest$",
+            "|^clean-lane-builds-(core|removal|integrity)-selftest$",
+            "|^format-core-public-headers-ui-free-closure$",
+        ):
+            old = old.replace(alternative, "")
         self.assertNotEqual(old, self.regex())
         for name in PYTHON_ONLY_SELFTESTS:
             with self.subTest(name=name):

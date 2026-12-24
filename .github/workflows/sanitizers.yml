@@ -318,8 +318,8 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
-          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
-          # format-core-public-headers-ui-free-closure run Python and a
+          # deps-audit-vellum-drift-selftest, the three clean-lane-builds selftests,
+          # and format-core-public-headers-ui-free-closure run Python and a
           # preprocessor only, so ASan instruments none of what they exercise.
           # They overran their 120 s budget (retry included) at -j<ncpu> on the
           # hosted runner, as in the UBSan lane, which excludes them for the
@@ -329,7 +329,7 @@ jobs:
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory|^sdk$|^installed-sdk$' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-selftest$|^format-core-public-headers-ui-free-closure$'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-(core|removal|integrity)-selftest$|^format-core-public-headers-ui-free-closure$'
 
   tsan:
     needs: resolve-runners
@@ -511,8 +511,8 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
-          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
-          # format-core-public-headers-ui-free-closure run Python and a
+          # deps-audit-vellum-drift-selftest, the three clean-lane-builds selftests,
+          # and format-core-public-headers-ui-free-closure run Python and a
           # preprocessor only, so UBSan instruments none of what they exercise.
           # They need 50 to 90 s on an idle fast host and overran their 120 s
           # budget on every run (retry included) when scheduled at -j<ncpu> on
@@ -523,7 +523,7 @@ jobs:
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-(core|removal|integrity)-selftest|format-core-public-headers-ui-free-closure'
 
   rtsan:
     needs: resolve-runners

@@ -299,14 +299,61 @@
       "timeout": 300.0
     },
     {
-      "name": "clean-lane-builds-selftest",
+      "name": "clean-lane-builds-core-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_lane_builds"
+        "{repo}/tools/scripts/test_clean_lane_builds.py",
+        "BuildGuards",
+        "ArtifactGuards",
+        "LaneGuards",
+        "LaneRetentionGuards",
+        "RootGuard",
+        "Instruments"
       ],
-      "cwd": "{repo}/tools/scripts",
-      "timeout": 120.0
+      "timeout": 360.0
+    },
+    {
+      "name": "clean-lane-builds-removal-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_clean_lane_builds.py",
+        "Removal",
+        "QuarantineGuards",
+        "OptOutGuards",
+        "NestedRepositoryGuards",
+        "DurabilityGuards",
+        "FreshPrState",
+        "ObjectIdShape",
+        "ArgumentGuards",
+        "BuildProvenance",
+        "ActingGuards"
+      ],
+      "timeout": 360.0
+    },
+    {
+      "name": "clean-lane-builds-integrity-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_clean_lane_builds.py",
+        "LockAndCacheFiles",
+        "DurabilityDetails",
+        "PlanOutput",
+        "TrustedGit",
+        "LiveDefaultBranch",
+        "LeftoverVetoes",
+        "EnrolmentMarker",
+        "BoundIdentity",
+        "UnfinishedOperations",
+        "Interpreter",
+        "ReportHygiene",
+        "ExecutionBoundary",
+        "AncestryOverrides",
+        "IndexFlags",
+        "NestedLeftovers",
+        "DescriptorLiveness",
+        "ContentBinding",
+        "RootMarkerAndEscaping",
+        "Installer",
+        "InstrumentFailures"
+      ],
+      "timeout": 360.0
     },
     {
       "name": "clean-worktree-builds-selftest",

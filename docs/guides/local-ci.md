@@ -9590,7 +9590,7 @@ for a person to check and remove, in scoped passes too, and it holds its lane. T
 must be a single-link regular file the user owns; it stops two acting passes at
 once.
 
-Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-selftest`).
+Tests: `tools/scripts/test_clean_lane_builds.py` (ctest `clean-lane-builds-core-selftest`, `clean-lane-builds-removal-selftest`, and `clean-lane-builds-integrity-selftest`).
 The fixtures use their own git config, so a user's commit signing never runs.
 Dry-run tests run on any Python 3.9 or newer; acting tests skip, by name, on an
 interpreter that cannot act.
