@@ -210,7 +210,9 @@ def demangle(symbols: list[str], cxxfilt: str | None) -> list[str]:
         return msvc_undname(symbols, cxxfilt)
     proc = run([cxxfilt], input="\n".join(symbols))
     out = proc.stdout.splitlines()
-    if proc.returncode != 0 or len(out) != len(symbols):
+    if proc.returncode != 0 or len(out) != len(symbols) or any(
+            not result or (symbol.startswith("?") and result == symbol)
+            for symbol, result in zip(symbols, out)):
         raise InputError(f"{cxxfilt} did not demangle {len(symbols)} symbols one-to-one")
     return out
 
@@ -227,7 +229,7 @@ def undname(symbols: list[str], tool: str) -> list[str]:
         proc = run([tool], input="".join(f"{name}\n" for name in mangled))
         blocks = [block.splitlines() for block in proc.stdout.split("\n\n") if block.strip()]
         if proc.returncode != 0 or [block[0] for block in blocks] != mangled \
-                or any(len(block) != 2 for block in blocks):
+                or any(len(block) != 2 or not block[1] or block[1] == block[0] for block in blocks):
             raise InputError(f"{tool} did not demangle {len(mangled)} symbols one-to-one: {proc.stderr.strip()}")
         demangled = {block[0]: block[1] for block in blocks}
     return [demangled.get(name, name) for name in symbols]
@@ -254,7 +256,8 @@ def msvc_undname(symbols: list[str], tool: str) -> list[str]:
     for batch in batches:
         proc = run([tool, *batch])
         pairs = UNDNAME_PAIR.findall(proc.stdout)
-        if proc.returncode != 0 or [name for name, _ in pairs] != batch:
+        if proc.returncode != 0 or [name for name, _ in pairs] != batch \
+                or any(not result or result == name for name, result in pairs):
             raise InputError(f"{tool} did not demangle {len(batch)} symbols one-to-one: {proc.stderr.strip()}")
         demangled.update(pairs)
     return [demangled.get(name, name) for name in symbols]
@@ -419,6 +422,13 @@ def describe_rebuild(build_dir: pathlib.Path | None, rebuild_dir: pathlib.Path |
     for directory in (first, second):
         if not (directory / "CMakeCache.txt").is_file():
             raise InputError(f"{directory} is not a configured build directory")
+    first_configured, second_configured = configured_at(first), configured_at(second)
+    if first_configured is None or second_configured is None:
+        raise InputError("both build caches must record one configured path")
+    if first_configured != first:
+        raise InputError(f"first build cache was configured at {first_configured}, not {first}")
+    if second_configured not in (first, second):
+        raise InputError(f"second build cache was configured at {second_configured}, not {first} or {second}")
     if second not in rebuilt.resolve().parents:
         raise InputError(f"{rebuilt} was not produced in {second}")
     sha = sha256_file(rebuilt)
@@ -435,8 +445,10 @@ def describe_rebuild(build_dir: pathlib.Path | None, rebuild_dir: pathlib.Path |
 def configured_at(directory: pathlib.Path) -> pathlib.Path | None:
     """The path CMake configured this build directory at, from its own cache."""
     text = (directory / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
-    found = re.search(r"^CMAKE_CACHEFILE_DIR:INTERNAL=(.*?)\r?$", text, re.MULTILINE)
-    return pathlib.Path(found.group(1)).resolve() if found else None
+    matches = re.findall(r"^CMAKE_CACHEFILE_DIR:INTERNAL=(.*?)\r?$", text, re.MULTILINE)
+    if len(matches) != 1 or not matches[0].strip():
+        return None
+    return pathlib.Path(matches[0].strip()).resolve()
 
 
 BUNDLE = "pulp-view-audio-archive.sigstore.json"
@@ -467,7 +479,7 @@ def draft_problems(rows: list[dict], ours: dict[str, str], source_sha: str) -> t
     if len(rows) > 1:
         return [f"{len(rows)} releases already use the tag"], False
     row = rows[0]
-    if not row.get("draft"):
+    if row.get("draft") is not True:
         return ["the release is already published"], False
     problems = []
     if row.get("target_commitish") != source_sha:
@@ -621,14 +633,15 @@ def verify(args: argparse.Namespace) -> int:
     gate_sha = sha256_file(args.gate)
     if gate.get("sha256") != gate_sha:
         errors.append(f"symbol floor gate sha256 {gate_sha} != manifest")
-    if args.require_gate_pass and gate.get("exit_code") != 0:
+    if args.require_gate_pass and (type(gate.get("exit_code")) is not int or gate.get("exit_code") != 0):
         errors.append(f"symbol floor gate exit code is {gate.get('exit_code')!r}, not 0")
     if args.require_identical_rebuild:
         rebuild = manifest.get("rebuild") or {}
         kinds = ["separate-build-dir"]
         if args.platform.startswith("windows-"):
             kinds.append(SAME_PATH_REBUILD)
-        if rebuild.get("kind") not in kinds or rebuild.get("identical") is not True:
+        if (rebuild.get("kind") not in kinds or rebuild.get("identical") is not True
+                or rebuild.get("sha256") != actual):
             errors.append(f"no identical rebuild in a separate build directory was recorded: {rebuild or None}")
     for error in errors:
         print(f"view-audio-archive: {error}", file=sys.stderr)

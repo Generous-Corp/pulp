@@ -146,7 +146,9 @@ class ManifestFixture(unittest.TestCase):
     def build_dir(self, name: str) -> pathlib.Path:
         directory = self.root / name
         (directory / "core/view").mkdir(parents=True, exist_ok=True)
-        (directory / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+        (directory / "CMakeCache.txt").write_text(
+            f"CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_CACHEFILE_DIR:INTERNAL={directory}\n",
+            encoding="utf-8")
         return directory
 
     def rebuild(self, first: str, second: str, data: bytes) -> tuple[int, str]:
@@ -247,6 +249,44 @@ class ManifestTests(ManifestFixture):
         self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
         self.assertEqual(self.rebuild("build", "build-rebuild", self.archive.read_bytes())[0], 0)
         self.assertEqual(self.verify("--require-identical-rebuild")[0], 0)
+
+    def test_verify_rejects_boolean_false_as_a_passing_gate_exit(self):
+        self.assertEqual(self.describe()[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["symbol_floor_gate"]["exit_code"] = False
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        code, err = self.verify("--require-gate-pass")
+        self.assertEqual(code, 1)
+        self.assertIn("exit code is False, not 0", err)
+
+    def test_verify_rejects_missing_or_mismatched_rebuild_digest(self):
+        self.assertEqual(self.rebuild("build", "build-rebuild", self.archive.read_bytes())[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        del manifest["rebuild"]["sha256"]
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
+        manifest["rebuild"]["sha256"] = "0" * 64
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
+
+    def test_describe_rejects_missing_or_moved_cache_provenance(self):
+        first = self.build_dir("build")
+        second = self.build_dir("build-rebuild")
+        rebuilt = second / "core/view/libpulp-view-audio.a"
+        rebuilt.write_bytes(self.archive.read_bytes())
+        (first / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+        code, err = self.describe("--build-dir", str(first), "--rebuild-dir", str(second),
+                                  "--rebuild-archive", str(rebuilt))
+        self.assertEqual(code, 2)
+        self.assertIn("both build caches must record", err)
+        (first / "CMakeCache.txt").write_text(
+            f"CMAKE_CACHEFILE_DIR:INTERNAL={first}\n", encoding="utf-8")
+        (second / "CMakeCache.txt").write_text(
+            f"CMAKE_CACHEFILE_DIR:INTERNAL={self.root / 'elsewhere'}\n", encoding="utf-8")
+        code, err = self.describe("--build-dir", str(first), "--rebuild-dir", str(second),
+                                  "--rebuild-archive", str(rebuilt))
+        self.assertEqual(code, 2)
+        self.assertIn("second build cache was configured", err)
 
     def test_describe_refuses_a_rebuild_it_cannot_place(self):
         stray = self.root / "stray.a"
@@ -371,6 +411,23 @@ class ManifestTests(ManifestFixture):
         self.assertEqual(code, 2)
         self.assertIn("one-to-one", err)
         self.assertFalse(self.manifest.exists())
+
+    def test_describe_refuses_blank_or_unchanged_demangled_names(self):
+        for output in ("", "?same@@YAXXZ"):
+            with self.subTest(output=output):
+                bad = write_exe(self.root / "bad-cxxfilt", f"print({output!r})\n")
+                with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+                    tool.demangle(["?same@@YAXXZ"], str(bad))
+
+    def test_msvc_demangler_rejects_blank_or_unchanged_names(self):
+        for output in ("", "?same@@YAXXZ"):
+            with self.subTest(output=output):
+                bad = write_exe(self.root / "undname", (
+                    "import sys\n"
+                    "for name in sys.argv[1:]:\n"
+                    f"    print('Undecoration of :- \\\"' + name + '\\\"\\nis :- \\\"{output}\\\"')\n"))
+                with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+                    tool.demangle(["?same@@YAXXZ"], str(bad))
 
     def test_the_gate_gets_an_absolute_nm_path(self):
         # The gate runs from the source checkout, so a relative nm path that
@@ -714,6 +771,11 @@ class ReleaseCheckTests(unittest.TestCase):
         problems, reusable = self.draft(target_commitish="main")
         self.assertFalse(reusable)
         self.assertIn("draft targets 'main'", problems[0])
+
+    def test_malformed_draft_status_is_not_reusable(self):
+        problems, reusable = self.draft(draft="false")
+        self.assertFalse(reusable)
+        self.assertIn("already published", problems[0])
 
     def test_a_draft_with_an_extra_asset_is_refused(self):
         problems, reusable = self.draft(assets=self.assets + [BUNDLE_ASSET, {"name": "evil.a", "digest": "x"}])
