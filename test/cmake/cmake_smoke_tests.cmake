@@ -851,6 +851,8 @@ if(PULP_ENABLE_INSPECTOR)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_installed_host_runtime_consumer.cmake)
         set_tests_properties(cmake-installed-host-runtime-consumer PROPERTIES
             LABELS "cmake;sdk;inspect;control;headless"
+            # The test installs the whole SDK, so a targeted build needs its archives.
+            PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
             COST 30)
     endif()
 
@@ -2055,11 +2057,13 @@ if(PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL AND NOT ANDROID AND NOT IOS)
         COMMAND ${CMAKE_COMMAND}
             -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
-            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            "-DPULP_CLI=$<TARGET_FILE:pulp-cli>"
             "-DPULP_PARENT_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_standalone_templates_sdk_consumer.cmake)
     set_tests_properties(cmake-create-standalone-templates-sdk-consumer PROPERTIES
-        LABELS "cli;create-template;sdk;slow" TIMEOUT 1800)
+        LABELS "cli;create-template;sdk;slow;gui" TIMEOUT 1800
+        PULP_SELECT_WITH_TARGETS "pulp-cli"
+        REQUIRED_FILES "$<TARGET_FILE:pulp-cli>")
 endif()
 
 # The `pulp create` templates whose program runs StandaloneApp (app, bare) or
@@ -2070,7 +2074,7 @@ endif()
 # Vellum SDK consumer lane too.
 if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
     set(_create_templates_default_args "")
-    set(_create_templates_default_labels "cli;create-template;sdk;slow")
+    set(_create_templates_default_labels "cli;create-template;sdk;slow;gui")
     if(Vellum_DIR)
         set(_create_templates_default_args -DVELLUM_DIR=${Vellum_DIR})
         list(APPEND _create_templates_default_labels pulp-vellum)
@@ -2086,12 +2090,14 @@ if(APPLE AND PULP_ENABLE_GPU AND PROJECT_IS_TOP_LEVEL)
         COMMAND ${CMAKE_COMMAND}
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
             -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/create-templates-default
-            -DPULP_CLI=${CMAKE_BINARY_DIR}/tools/cli/pulp-cpp
+            "-DPULP_CLI=$<TARGET_FILE:pulp-cli>"
             -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
             ${_create_templates_default_args}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_create_templates_default.cmake)
     set_tests_properties(cmake-create-templates-default PROPERTIES
         LABELS "${_create_templates_default_labels}" TIMEOUT 5400
+        PULP_SELECT_WITH_TARGETS "pulp-cli"
+        REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
         SKIP_REGULAR_EXPRESSION "SKIP: ")
     unset(_create_templates_default_args)
     unset(_create_templates_default_labels)

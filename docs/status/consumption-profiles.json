@@ -69,6 +69,8 @@
       "pulp/audio/output_device_session.hpp",
       "pulp/audio/output_guard.hpp",
       "pulp/audio/pcm_capabilities.hpp",
+      "pulp/audio/performance_gesture.hpp",
+      "pulp/audio/performance_gesture_adapter.hpp",
       "pulp/audio/planar_audio_ring_buffer.hpp",
       "pulp/audio/published_sample_store.hpp",
       "pulp/audio/pull_rate_detector.hpp",
@@ -243,6 +245,7 @@
       "pulp/dsl/faust_processor.hpp"
     ],
     "core/editor_bridge/include": [
+      "pulp/view/detail/editor_bridge_attachment_declarations.hpp",
       "pulp/view/editor_bridge.hpp"
     ],
     "core/events/include": [
@@ -934,6 +937,8 @@
       "pulp/audio/output_device_session.hpp",
       "pulp/audio/output_guard.hpp",
       "pulp/audio/pcm_capabilities.hpp",
+      "pulp/audio/performance_gesture.hpp",
+      "pulp/audio/performance_gesture_adapter.hpp",
       "pulp/audio/planar_audio_ring_buffer.hpp",
       "pulp/audio/published_sample_store.hpp",
       "pulp/audio/pull_rate_detector.hpp",
@@ -1210,6 +1215,7 @@
       "pulp/signal/phase_vocoder.hpp",
       "pulp/signal/phaser.hpp",
       "pulp/signal/phaser_stages.hpp",
+      "pulp/signal/physical/detail/bowed_string_waveguide_components.hpp",
       "pulp/signal/pitch_shifter.hpp",
       "pulp/signal/pitched_feedback_delay.hpp",
       "pulp/signal/poly_math.hpp",

@@ -13,6 +13,9 @@ if(NOT KEPT_HEADERS)
     message(FATAL_ERROR "KEPT_HEADERS is required")
 endif()
 string(REPLACE "," ";" _kept_headers "${KEPT_HEADERS}")
+# The mode ships this view-free dispatch header and its declaration-only
+# support. Compile it independently as a consumer of the installed SDK.
+list(APPEND _kept_headers "pulp/view/editor_bridge.hpp")
 set(_sources "")
 foreach(_header IN LISTS _kept_headers)
     string(MAKE_C_IDENTIFIER "${_header}" _id)

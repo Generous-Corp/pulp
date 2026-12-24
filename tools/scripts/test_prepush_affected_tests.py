@@ -435,6 +435,67 @@ class PrepushAffectedTests(unittest.TestCase):
                 {(self.build / "_deps/mbedtls-build/3rdparty/everest/libeverest.a").resolve()},
             )
 
+    @unittest.skipUnless(os.name == "posix", "requires an executable shell fixture")
+    def test_cookbook_refusal_defers_only_when_cli_is_unbuilt(self) -> None:
+        name = "graph-named-bus-cookbook-notation-refusal"
+        cli = self.build / "tools" / "cli" / "pulp-cpp"
+        registration = ROOT / "test/cmake/g11_cookbook_tests.cmake"
+        validator = ROOT / "test/cmake/g11_notation_refusal.cmake"
+        (self.root / "cmake").mkdir()
+        (self.root / "cmake" / validator.name).symlink_to(validator)
+        (self.root / "cli.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        (self.root / "CMakeLists.txt").write_text(
+            f'''cmake_minimum_required(VERSION 3.24)
+project(cookbook_refusal C)
+enable_testing()
+set(PULP_ENABLE_GPU ON)
+add_executable(pulp-cli cli.c)
+set_target_properties(pulp-cli PROPERTIES OUTPUT_NAME pulp-cpp
+    RUNTIME_OUTPUT_DIRECTORY "{cli.parent.as_posix()}")
+include("{registration.as_posix()}")
+''',
+            encoding="utf-8",
+        )
+        subprocess.run(["cmake", "-S", str(self.root), "-B", str(self.build), "-G", "Ninja"],
+                       check=True, capture_output=True, encoding="utf-8")
+
+        self.assertEqual(gate.runner.tests_needing_targets(self.build, [name]),
+                         {name: {"pulp-cli"}})
+        missing = subprocess.run(
+            ["ctest", "--test-dir", str(self.build), "-LE", "gui", "-R", f"^{name}$",
+             "--output-on-failure"],
+            capture_output=True, encoding="utf-8", check=False,
+        )
+        self.assertIn("***Not Run", missing.stdout)
+        self.assertIn("Unable to find required file:", missing.stdout + missing.stderr)
+
+        cli.parent.mkdir(parents=True, exist_ok=True)
+        cli.write_text("#!/bin/sh\necho 'wrong refusal' >&2\nexit 2\n", encoding="utf-8")
+        cli.chmod(0o755)
+        self.assertEqual(gate.runner.tests_needing_targets(self.build, [name]), {})
+        results = gate.runner.run_budgeted(
+            self.build, [name], budget=20, jobs=1, label_exclude="gui",
+            junit_dir=self.build, chunk=1, declared_artifacts=frozenset({str(cli)}),
+        )
+        self.assertEqual(results["failed"], [name])
+        self.assertEqual(results["unbuilt"], {})
+        self.assertIn("expected refusal exit 1, got 2",
+                      gate.runner.junit_case_outputs(self.build / "batch-0.xml")[name])
+
+    def test_direct_cli_script_checks_declare_the_cli_prerequisite(self) -> None:
+        cmake = (ROOT / "tools/cli/CMakeLists.txt").read_text(encoding="utf-8")
+        grouped = cmake.split("set_tests_properties(\n        cli-help", 1)[1].split(
+            "PROPERTIES\n        PULP_SELECT_WITH_TARGETS", 1)[0]
+        for name in (
+                "cli-forge-catalog-json", "cli-forge-help", "cli-doctor",
+                "cli-status", "cli-cache-status", "cli-dsp-help",
+                "cli-minos-help", "cli-minos-measure-self", "cli-projects-help",
+                "cli-doctor-caches-json", "cli-no-new-alias"):
+            with self.subTest(name=name):
+                self.assertIn(name, grouped)
+        catalog = cmake.split("set_tests_properties(cli-forge-catalog-check PROPERTIES", 1)[1]
+        self.assertIn('PULP_SELECT_WITH_TARGETS "pulp-cli"', catalog)
+        self.assertIn('REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"', catalog)
     def test_a_subdirectory_custom_target_resolves_to_its_real_outputs(self) -> None:
         # The shape Ninja prints for add_custom_target(cli DEPENDS tool) in tools/:
         # every alias is phony, and the staged tool has neither a slash nor a suffix.

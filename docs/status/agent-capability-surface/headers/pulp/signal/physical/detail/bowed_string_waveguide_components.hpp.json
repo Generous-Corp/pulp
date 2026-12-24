@@ -1,0 +1,9 @@
+{
+  "domain": "signal",
+  "source": "core/signal/include/pulp/signal/physical/detail/bowed_string_waveguide_components.hpp",
+  "fingerprint": "sha256:7d7475ec9acd3584ae54f08bc95867e463e4fc116be9c73d4422b5721ffb8b9e",
+  "include": "pulp/signal/physical/detail/bowed_string_waveguide_components.hpp",
+  "disposition": "infrastructure",
+  "capability_keys": [],
+  "rationale": "Internal delay and filter components of the bowed-string waveguide."
+}

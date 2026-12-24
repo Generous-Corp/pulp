@@ -123,6 +123,6 @@ set(PULP_HAS_GPU_RUNTIME TRUE)
 # target_link_libraries() from outside pulp-platform's own directory records
 # a directory-scope marker beside the entry, which every reader of the link
 # interface would then see.
-target_compile_definitions(pulp-platform INTERFACE PULP_GPU_RUNTIME=1)
+target_compile_definitions(pulp-platform INTERFACE PULP_GPU_RUNTIME=1 GPU_RUNTIME=1)
 set_property(TARGET pulp-platform APPEND PROPERTY
     INTERFACE_LINK_LIBRARIES VellumGpuRuntime::DeviceApi)

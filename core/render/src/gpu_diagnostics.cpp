@@ -14,15 +14,15 @@
 #include <string_view>
 
 // Skia's log-handler interface arrived in the m153 slice. The header check is
-// belt-and-braces beside PULP_HAS_SKIA: a headers-only worktree can define the
+// belt-and-braces beside GPU_HAS_SKIA: a headers-only worktree can define the
 // macro while the include tree predates SkLogHandler, and that must degrade to
 // `unavailable_no_skia` rather than a build break.
-#if defined(PULP_HAS_SKIA) && PULP_HAS_SKIA && __has_include("include/utils/SkLogHandler.h")
-#define PULP_RENDER_HAS_SK_LOG_HANDLER 1
+#if defined(GPU_HAS_SKIA) && GPU_HAS_SKIA && __has_include("include/utils/SkLogHandler.h")
+#define GPU_RENDER_HAS_SK_LOG_HANDLER 1
 #include "include/core/SkRefCnt.h"
 #include "include/utils/SkLogHandler.h"
 #else
-#define PULP_RENDER_HAS_SK_LOG_HANDLER 0
+#define GPU_RENDER_HAS_SK_LOG_HANDLER 0
 #endif
 
 namespace pulp::render {
@@ -107,8 +107,8 @@ void emit_gpu_diagnostic(GpuDiagnosticSeverity severity, const char* source,
     // One interned event name for every GPU diagnostic; severity and source are
     // low-cardinality annotations, so `GROUP BY` on the slice name still works
     // and the variable text rides along as debug.message.
-    PULP_TRACE_INSTANT_ARGS("gpu", "gpu.diagnostic", "severity", severity_label, "source", tag,
-                            "message", static_cast<const char*>(buffer.data()));
+    GPU_TRACE_INSTANT_ARGS("gpu", "gpu.diagnostic", "severity", severity_label, "source", tag,
+                           "message", static_cast<const char*>(buffer.data()));
 
     if constexpr (runtime::kTracingEnabled) {
         g_traced.fetch_add(1, std::memory_order_relaxed);
@@ -127,12 +127,12 @@ GpuDiagnosticsStats gpu_diagnostics_stats() noexcept {
 }
 
 bool skia_log_bridge_available() noexcept {
-    return PULP_RENDER_HAS_SK_LOG_HANDLER != 0;
+    return GPU_RENDER_HAS_SK_LOG_HANDLER != 0;
 }
 
 bool skia_log_bridge_enabled() noexcept {
     bool value = runtime::kTracingEnabled;
-    env_flag("PULP_GPU_LOG_BRIDGE", value);
+    env_flag(GPU_LOG_BRIDGE_ENV, value);
     return value;
 }
 
@@ -145,7 +145,7 @@ SkiaLogBridgeState skia_log_bridge_state() noexcept {
     return state;
 }
 
-#if PULP_RENDER_HAS_SK_LOG_HANDLER
+#if GPU_RENDER_HAS_SK_LOG_HANDLER
 
 namespace {
 
@@ -182,7 +182,7 @@ class TraceLogHandler final : public SkLogHandler {
         const std::string_view message(buffer.data(), length);
         emit_gpu_diagnostic(severity_of(priority), "skia.log", message);
 
-        // The sink above is a trace signal, which a PULP_TRACING=OFF release
+        // The sink above is a trace signal, which a GPU_TRACING=OFF release
         // build compiles out. Copy the record into the text log too — the one
         // thing a user can send — within a fixed budget so a chatty Skia
         // cannot flood it.
@@ -243,7 +243,7 @@ SkiaLogBridgeStatus install_skia_log_bridge() noexcept {
     return SkiaLogBridgeStatus::unavailable_no_skia;
 }
 
-#endif // PULP_RENDER_HAS_SK_LOG_HANDLER
+#endif // GPU_RENDER_HAS_SK_LOG_HANDLER
 
 SkiaLogBridgeStatus install_skia_log_bridge_if_enabled() noexcept {
     if (!skia_log_bridge_enabled()) {

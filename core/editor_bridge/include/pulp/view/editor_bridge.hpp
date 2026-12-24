@@ -239,5 +239,5 @@ private:
 // only the dispatch core does not, and a use of an attachment there is a
 // compile error rather than an undefined symbol.
 #if defined(PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS) && PULP_EDITOR_BRIDGE_VIEW_ATTACHMENTS
-#include <pulp/view/editor_bridge_attach.hpp>
+#include <pulp/view/detail/editor_bridge_attachment_declarations.hpp>
 #endif

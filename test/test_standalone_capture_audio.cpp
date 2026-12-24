@@ -317,6 +317,23 @@ TEST_CASE("Standalone without a screenshot still opens the audio device",
     CHECK(calls.closed == 1);
 }
 
+TEST_CASE("Standalone keeps an injected audio factory in offscreen mode",
+          "[format][standalone][audio-device][null-device]") {
+    ScopedEnv test_env("PULP_TEST_OFFSCREEN", "1");
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+    app.set_config(base_config());
+
+    REQUIRE(app.start());
+    CHECK(calls.systems_created == 1);
+    CHECK(calls.devices_created == 1);
+    CHECK(dynamic_cast<detail::NullAudioDevice*>(StandaloneAudioDeviceTestAccess::device(app)) ==
+          nullptr);
+
+    app.stop();
+}
+
 TEST_CASE("Standalone dual-device input owns a separate lifecycle",
           "[format][standalone][audio-device][external-input]") {
     DeviceCalls calls;
@@ -600,6 +617,25 @@ TEST_CASE("a standalone under PULP_TEST_OFFSCREEN opens the null device",
     CHECK(is_null);
 }
 
+TEST_CASE("PULP_AUDIO_DEVICE=null overrides an injected audio factory",
+          "[format][standalone][audio-device][null-device]") {
+    ScopedEnv device_env("PULP_AUDIO_DEVICE", "null");
+
+    DeviceCalls calls;
+    StandaloneApp app(&make_capture_probe);
+    install_fake_audio(app, calls);
+    app.set_config(base_config());
+
+    REQUIRE(app.start());
+    auto* device = StandaloneAudioDeviceTestAccess::device(app);
+    REQUIRE(device != nullptr);
+    CHECK(dynamic_cast<detail::NullAudioDevice*>(device) != nullptr);
+    CHECK(calls.systems_created == 0);
+    CHECK(calls.devices_created == 0);
+
+    app.stop();
+}
+
 TEST_CASE("NullAudioDevice delivers blocks at the real-time rate",
           "[audio][null-device]") {
     detail::NullAudioDevice device;
@@ -673,7 +709,7 @@ TEST_CASE("NullAudioDevice catches up a late wake instead of dropping it",
               std::chrono::duration<double>(4 * 4096.0 / 8000.0)));
 }
 
-TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null runs audio without a device",
+TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null bypasses the product factory and saved device",
           "[format][standalone][audio-device][null-device]") {
     ScopedEnv device_env("PULP_AUDIO_DEVICE", "null");
     ScopedEnv signal_env("PULP_TEST_SIGNAL", "sine");
@@ -682,12 +718,16 @@ TEST_CASE("Standalone with PULP_AUDIO_DEVICE=null runs audio without a device",
     CountingProcessor::first_tick = 0;
     CountingProcessor::last_tick = 0;
 
+    DeviceCalls calls;
     StandaloneApp app(&make_counting_probe);
+    install_fake_audio(app, calls);
     StandaloneConfig cfg = base_config();
     cfg.input_channels = 2;
     cfg.headless = true;
+    cfg.audio_device_id = "output-device";
     app.set_config(cfg);
     REQUIRE(app.start());
+    CHECK(calls.systems_created == 0);
 
     auto* device = StandaloneAudioDeviceTestAccess::device(app);
     REQUIRE(device != nullptr);

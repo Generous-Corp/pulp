@@ -52,6 +52,11 @@ set -u
 log="$STUB_LOG"
 if [ "${1:-}" = "--build" ]; then
     dir="$2"
+    if [ "${3:-}" = "--target" ] && [ "${4:-}" = "help" ]; then
+        printf '%s\n' "pulp-timebase" "pulp-timeline" "pulp-playback" "pulp-sequence" \
+            "pulp-smf-interop" "pulp-smf-interchange" "pulp-midi"
+        exit 0
+    fi
     echo "build $dir" >>"$log"
     case "${STUB_FAIL:-}" in
         "build:"*) pat="${STUB_FAIL#build:}"; case "$dir" in *"$pat") exit 3;; esac;;

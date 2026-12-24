@@ -1,0 +1,58 @@
+{
+  "id": "ios-source-sdk-playback-target-boundary",
+  "title": "iOS source SDK excludes the Android playback fixture runner",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "ios-source-sdk-playback-target-boundary-20261223",
+  "owned_paths": [
+    "core/playback/CMakeLists.txt",
+    "docs/status/sequencer-exposure/rows/ios-source-sdk-playback-target-boundary.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/playback/CMakeLists.txt",
+      "needles": [
+        "if(NOT IOS)",
+        "add_executable(pulp-android-fixture-runner"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "The iOS source SDK no longer configures a desktop Android fixture executable. Portable playback libraries and their installed targets remain unchanged.",
+      "evidence": [
+        {
+          "kind": "sdk_target",
+          "path": "core/playback/CMakeLists.txt",
+          "needles": [
+            "if(NOT IOS)",
+            "add_executable(pulp-android-fixture-runner"
+          ]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No Timeline command, flag, handler, or document shape changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP tool definition, schema entry, or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live product capability, operation, grant, or policy changes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No design-time authoring capability changes."
+    }
+  }
+}
