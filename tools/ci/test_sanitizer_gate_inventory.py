@@ -19,6 +19,7 @@ A new drift check registered the same way is caught here until it is labelled.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
@@ -741,6 +742,33 @@ class SanitizerLaneScriptSelftestTests(unittest.TestCase):
             WORKFLOW.read_text(encoding="utf-8"), SCRIPT_ONLY_SELFTESTS, workflows, gate,
             source, set(SOURCE_LANE_SELFTESTS), cmake,
             required_steps={BUILD_WORKFLOW.name: "ctest"}), [])
+
+
+def unregistered_test_classes(cmake: str, module: str, source: str) -> set[str]:
+    """Classes of a module that CTest runs class by class, but that no entry names."""
+    named = set(re.findall(rf"\b{re.escape(module)}\.(\w+)", cmake))
+    with_tests = {node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)
+                  and any(isinstance(item, ast.FunctionDef) and item.name.startswith("test")
+                          for item in node.body)}
+    return with_tests - named if named else set()
+
+
+class SplitSelftestRegistrationTests(unittest.TestCase):
+    """clean-lane-builds is registered as three lists of classes; a class in no list never runs."""
+
+    MODULE = "test_clean_lane_builds"
+
+    def setUp(self) -> None:
+        self.cmake = "\n".join(cmake_texts().values())
+        self.source = (REPO / "tools" / "scripts" / f"{self.MODULE}.py").read_text(encoding="utf-8")
+
+    def test_every_class_with_tests_is_registered(self) -> None:
+        self.assertIn(f"{self.MODULE}.", self.cmake)
+        self.assertEqual(unregistered_test_classes(self.cmake, self.MODULE, self.source), set())
+
+    def test_control_a_new_class_is_reported(self) -> None:
+        source = self.source + "\n\nclass Added(Removal):\n    def test_x(self):\n        pass\n"
+        self.assertEqual(unregistered_test_classes(self.cmake, self.MODULE, source), {"Added"})
 
 
 if __name__ == "__main__":
