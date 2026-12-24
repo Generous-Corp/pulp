@@ -20,13 +20,16 @@ unknown. ARM64 packaging must measure the final binary; do not apply the x64
 ### Ubuntu / Debian
 
 ```bash
-sudo apt-get install build-essential cmake git libasound2-dev
+sudo apt-get install build-essential cmake git libasound2-dev libx11-dev libfontconfig-dev
 ```
 
+X11 and fontconfig are for plug-ins with an editor. JACK is optional: Pulp loads
+it at run time where it is installed, and a build needs nothing for it.
+`pulp doctor` checks for all of these. They are enough to build against the SDK;
+building Pulp itself needs more (see [Building from source](../build.md)).
+
 A plug-in with an editor is linked against Skia, which calls fontconfig for
-font lookup. Install fontconfig's development package on the build machine
-(`sudo apt-get install libfontconfig-dev`; `fontconfig-devel` on Fedora,
-`fontconfig` on Arch). A plug-in built with `pulp_add_plugin()`, or by linking
+font lookup. A plug-in built with `pulp_add_plugin()`, or by linking
 the installed SDK's `Pulp::view` / `Pulp::canvas`, then records `libfontconfig`
 as a needed library, so it loads in a host that has not loaded fontconfig
 itself. End users need the runtime package (`libfontconfig1`), which every
@@ -38,13 +41,13 @@ list `libfontconfig` and no `undefined symbol` lines.
 ### Fedora / RHEL
 
 ```bash
-sudo dnf install gcc-c++ cmake git alsa-lib-devel
+sudo dnf install gcc-c++ cmake git alsa-lib-devel libX11-devel fontconfig-devel
 ```
 
 ### Arch
 
 ```bash
-sudo pacman -S base-devel cmake git alsa-lib
+sudo pacman -S base-devel cmake git alsa-lib libx11 fontconfig
 ```
 
 ## External SDKs

@@ -234,3 +234,8 @@ jobs:
           test -s "$PREFIX/lib/cmake/Pulp/PulpTargets.cmake"
           echo "OK: installed targets name no system library path."
         shell: bash
+
+      - name: Build a plug-in with only the documented packages
+        if: runner.os == 'Linux'
+        run: tools/ci/documented_packages_smoke.sh "${RUNNER_TEMP}/pulp-install"
+        shell: bash
