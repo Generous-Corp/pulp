@@ -789,6 +789,14 @@ class JudgeTests(unittest.TestCase):
         other = "knob_panel.cpp:5:3: error: use of undeclared identifier 'oops'"
         self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
 
+    def test_gcc_wording_is_the_same_break(self):
+        gcc = "consumer.cpp:1:10: fatal error: vellum/canvas/canvas.hpp: No such file or directory"
+        self.assertEqual(vsc.judge(0, 1, gcc, self.HEADER)[0], vsc.CONFIRMED)
+
+    def test_another_header_missing_under_gcc_is_not_this_break(self):
+        other = "fatal error: vellum/view/view.hpp: No such file or directory"
+        self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
+
     def test_another_missing_header_is_not_this_break(self):
         other = "fatal error: 'vellum/view/view.hpp' file not found"
         self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
