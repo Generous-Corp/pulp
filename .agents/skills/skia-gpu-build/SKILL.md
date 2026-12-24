@@ -118,7 +118,7 @@ headers with another's libraries.
 
 ## Building from source (only when no cached libs anywhere)
 
-`tools/build-skia.sh` builds the currently pinned chrome/m161 Skia+Dawn from source — slow
+`tools/build-skia.sh` builds the currently pinned chrome/m161 Skia+Dawn from source, which is slow
 (tens of minutes). It passes the manifest's exact `skia_commit` to skia-builder
 (`-revision`, so the builder ref must support it) and refuses to copy output
 unless the built Skia and synced Dawn HEADs equal `skia_commit` / `built_dawn`;
