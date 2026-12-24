@@ -1943,7 +1943,7 @@
         "release_metadata_url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/release-metadata.json",
         "release_metadata_sha256": "8d10846e0e661dd1668e85ee9f736f8a3bc4571ed4d8979167848789ada492da",
         "release_immutable": false,
-        "pair_manifest_sha256": "8683f27de9aaf6b475674a010f2e440da1eee27aef49be868fce979f468d1bf8",
+        "pair_manifest_sha256": "d30ec4833eb6a970e4f38d407e365a02ab9cea52ddda4e59719bcbb6ef1d9276",
         "chromium_revision": "42804a2a5aca5f9b6d198f8331f9819179555a0d",
         "chromium_deps_blob": "361afc75c54fb47605849599ac01028bb2d0cd08",
         "chromium_branch": "8219",
