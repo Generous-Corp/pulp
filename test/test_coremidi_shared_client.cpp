@@ -36,8 +36,27 @@ namespace {
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <thread>
+
+namespace {
+// Client creation has failed with -304 on a gate host, and the same case passed
+// seconds later. shared_client() keeps its first answer for the whole process,
+// so wait, with a limit, until the server will create a client before asking
+// for it. The probe client stays alive with the process. When the limit passes
+// the assertions run anyway and fail as they would have.
+void wait_for_midi_server() {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    MIDIClientRef probe = 0;
+    while (MIDIClientCreate(CFSTR("PulpTestProbe"), nullptr, nullptr, &probe) != noErr &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+}
+} // namespace
+
 TEST_CASE("CoreMIDI client is created once for the process",
           "[midi][coremidi]") {
+    wait_for_midi_server();
     const MIDIClientRef first = pulp::midi::mac::shared_client();
     const MIDIClientRef second = pulp::midi::mac::shared_client();
 
@@ -47,6 +66,7 @@ TEST_CASE("CoreMIDI client is created once for the process",
 
 TEST_CASE("CoreMIDI shared client survives opening and closing ports",
           "[midi][coremidi]") {
+    wait_for_midi_server();
     const MIDIClientRef before = pulp::midi::mac::shared_client();
 
     // Ports are disposed on close(); the client they were created against is

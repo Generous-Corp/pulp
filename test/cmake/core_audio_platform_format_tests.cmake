@@ -386,7 +386,9 @@ pulp_add_test_suite(pulp-test-headless GROUP pulp-test-group-cap-format
 if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-standalone-persistence-mac
         SOURCES test_standalone_persistence_mac.mm
-        LIBRARIES ${PULP_TEST_STANDALONE})
+        LIBRARIES ${PULP_TEST_STANDALONE}
+        # The cases write opposite values into one user-defaults domain.
+        PROPERTIES RESOURCE_LOCK pulp_appkit_restoration_defaults)
 endif()
 pulp_add_test_suite(pulp-test-format-hardening GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
