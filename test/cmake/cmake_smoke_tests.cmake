@@ -980,7 +980,7 @@ add_test(NAME cmake-pulp-link-objects-behind-imported
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_link_objects_behind_imported.cmake)
 set_tests_properties(cmake-pulp-link-objects-behind-imported PROPERTIES
     LABELS "cmake;sdk"
-    TIMEOUT 600)
+    TIMEOUT 120)
 if(MSVC AND PULP_HAS_SKIA)
     # Exceptions thrown by a consumer's library behind the Skia and Dawn archives.
     # The consumer is a Visual Studio project whichever generator builds Pulp.
