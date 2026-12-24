@@ -882,6 +882,9 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
         "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
+    # No test's temporary repository starts background git maintenance.
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestGitMaintenance.cmake")
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # The D3 manifest describes the GPU-backed Vellum extraction graph. Keep
     # its positive graph receipt/gate on GPU-enabled configurations: the
