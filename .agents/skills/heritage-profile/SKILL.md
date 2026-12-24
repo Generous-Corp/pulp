@@ -241,6 +241,12 @@ passes at `2.08`; order 16 is the smallest lever that crosses it. Useful in both
 directions: it is the break to reach for when confirming the assertion can fail,
 and it is the reason not to assume a passing run had margin to spare.
 
+**Time the chain on the thread's CPU clock.** The budget gate reads
+`CLOCK_THREAD_CPUTIME_ID`, so time the host gives to something else (a busy or
+virtual machine) is not charged to the chain. CPU time does not move the ratio
+between two kinds of work on a different core, so a host that reads high every
+run is telling you about its CPU, not about load.
+
 ## Copy-paste prompt
 
 For a ready-to-send prompt that asks another agent to perform this workflow,
