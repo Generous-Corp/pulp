@@ -30,4 +30,20 @@ inline std::string comment_line_text(std::string_view text) {
     return out;
 }
 
+// comment_line_text() for a comment in generated C++. There a backslash at the
+// end of a line joins the next line to the comment, and GCC and Clang do so even
+// with whitespace after it, so a final backslash is written as `\x5C`. The same
+// goes for the `/` of a final `?\?/`, the trigraph spelling of a backslash.
+inline std::string cpp_comment_line_text(std::string_view text) {
+    std::string out = comment_line_text(text);
+    const auto last = out.find_last_not_of(" \t\v\f");
+    if (last == std::string::npos)
+        return out;
+    if (out[last] == '\\')
+        out.replace(last, 1, "\\x5C");
+    else if (last >= 2 && out.compare(last - 2, 3, "?\?/") == 0)
+        out.replace(last, 1, "\\x2F");
+    return out;
+}
+
 }  // namespace pulp::view

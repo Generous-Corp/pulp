@@ -5512,7 +5512,8 @@ lanes, baked C++, SwiftUI, the annotated-capture header) passes it through
 `core/view/src/design_comment_text.hpp`. Keep ordinary text byte-identical:
 `lock_to_source` matches `// @pulp-anchor <id>` by exact text. The helper is for
 line comments only, not `/* */`, and string literals still need their own
-escaper. Cases live in `test/test_design_codegen_comments.cpp`.
+escaper. Generated C++ uses `cpp_comment_line_text()`, which also rewrites a
+final backslash (or `?\?/`) that would splice the next line into the comment. Cases live in `test/test_design_codegen_comments.cpp`.
 
 **Phase 0b — `setAnchor()` bridge wiring:** the web-compat codegen
 path *also* emits a functional `setAnchor(<var>._id, '<anchor>')` call
