@@ -560,7 +560,8 @@ TEST_CASE("MCP CLI resolvers use the build directory PULP_BUILD_DIR names",
         std::ofstream(cli) << "fake";
     }
 
-    for (const auto& value : {std::string("build-other"), (project.path / "build-other").string()}) {
+    for (const auto& value :
+         {std::string("build-other"), (project.path / "build-other").string()}) {
         const ScopedEnvVar build_dir("PULP_BUILD_DIR", value);
         INFO(value);
         CHECK(pulp_mcp::resolve_inspect_cli_binary(project.path) == named);
