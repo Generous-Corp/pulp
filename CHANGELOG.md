@@ -9,6 +9,31 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13070"></a>
+## [1.307.0] - 2026-12-24
+
+- release/version bump ([#14046](https://github.com/Generous-Corp/pulp/pull/14046))
+- lane/pulp gate stage times pr ([#14043](https://github.com/Generous-Corp/pulp/pull/14043))
+- dependabot/github_actions/github actions 4c611ed624 ([#14027](https://github.com/Generous-Corp/pulp/pull/14027))
+- feat/gpu model eligibility clean ([#14040](https://github.com/Generous-Corp/pulp/pull/14040))
+- lane/pulp cli script tests required files ([#14038](https://github.com/Generous-Corp/pulp/pull/14038))
+- lane/pulp ios source install ([#14036](https://github.com/Generous-Corp/pulp/pull/14036))
+- refactor/bowed waveguide component sdk location 20261224 ([#14035](https://github.com/Generous-Corp/pulp/pull/14035))
+- fix/vellum sdk editor header closure 20261224 ([#14033](https://github.com/Generous-Corp/pulp/pull/14033))
+
+<a id="v13060"></a>
+## [1.306.0] - 2026-12-24
+
+- release/version bump ([#14032](https://github.com/Generous-Corp/pulp/pull/14032))
+- lane/pulp gpu neutral switches ([#13941](https://github.com/Generous-Corp/pulp/pull/13941))
+- feature/physical modeling unified controls final 20261223 ([#14018](https://github.com/Generous-Corp/pulp/pull/14018))
+- lane/pulp timebomb detector ([#14030](https://github.com/Generous-Corp/pulp/pull/14030))
+- refactor/bowed waveguide implementation 20261223 ([#14029](https://github.com/Generous-Corp/pulp/pull/14029))
+- lane/pulp dependabot 14005x ([#14017](https://github.com/Generous-Corp/pulp/pull/14017))
+- feat/bowed waveguide dsp base 20261223 ([#14026](https://github.com/Generous-Corp/pulp/pull/14026))
+- lane/pulp inspector bridge relocate ([#14024](https://github.com/Generous-Corp/pulp/pull/14024))
+- lane/pulp rust cli test target ([#14022](https://github.com/Generous-Corp/pulp/pull/14022))
+
 <a id="v13055"></a>
 ## [1.305.5] - 2026-12-23
 
@@ -15080,6 +15105,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.307.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.307.0
+[1.306.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.306.0
 [1.305.5]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.5
 [1.305.4]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.4
 [1.305.3]: https://github.com/Generous-Corp/pulp/releases/tag/v1.305.3

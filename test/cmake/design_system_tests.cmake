@@ -2,14 +2,11 @@
 # Included by test/CMakeLists.txt; keep related test registrations here.
 
 if(TARGET pulp-design-ab)
-    pulp_test_retired_in_vellum_mode(pulp.design-ab-forward _pulp_retired)
-    if(NOT _pulp_retired)
-        add_test(NAME pulp.design-ab-forward
-            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/design_ab_forward_test.sh"
-                    $<TARGET_FILE:pulp-design-ab>)
-        # The script runs the built tool, so a tree without it leaves this test to CI.
-        set_property(TEST pulp.design-ab-forward PROPERTY PULP_SELECT_WITH_TARGETS pulp-design-ab)
-    endif()
+    add_test(NAME pulp.design-ab-forward
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/design_ab_forward_test.sh"
+                $<TARGET_FILE:pulp-design-ab>)
+    # The script runs the built tool, so a tree without it leaves this test to CI.
+    set_property(TEST pulp.design-ab-forward PROPERTY PULP_SELECT_WITH_TARGETS pulp-design-ab)
 endif()
 
 # One executable for this manifest's pulp::view suites. Each member keeps its

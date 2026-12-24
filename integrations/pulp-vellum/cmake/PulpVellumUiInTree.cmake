@@ -37,6 +37,11 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumUiCompat.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumUiInTreeTests.cmake")
 
+# Pulp's root directory, where this file is included. The deferred calls below
+# run there, not in the top-level directory: under add_subdirectory(Pulp) the
+# parent project does not have the lists and patterns this file sets.
+set(_PULP_VELLUM_IN_TREE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+
 # <dir>|<reason>. Vellum provides what each directory provides.
 set(PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS
     "core/canvas|Vellum::MirrorCanvas serves pulp::canvas"
@@ -80,7 +85,6 @@ set(PULP_VELLUM_IN_TREE_UNBUILT_TARGETS
     "pulp-svg-probe|includes pulp/view headers"
     "pulp-annotated-capture|includes pulp/view headers"
     "pulp-annotated-capture-import|includes pulp/view headers"
-    "pulp-design-ab|tools/design-ab includes pulp/view headers"
     "pulp-design-debug|tools/design includes pulp/view headers"
     "pulp-screenshot|tools/screenshot includes pulp/view headers"
 )
@@ -133,10 +137,10 @@ set(PULP_VELLUM_IN_TREE_SDK_ORPHAN_HEADERS
 )
 
 # Removes PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS from an install of this tree.
-# Deferred to the end of the top-level directory, so it runs after every
+# Deferred to the end of Pulp's root directory, so it runs after every
 # directory's header installs.
 function(pulp_vellum_in_tree_drop_installed_headers)
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+    cmake_language(DEFER DIRECTORY "${_PULP_VELLUM_IN_TREE_DIR}"
         CALL _pulp_vellum_in_tree_drop_installed_headers_now)
 endfunction()
 
@@ -259,12 +263,12 @@ function(pulp_vellum_in_tree_define_ui_targets)
     # Deferred twice: test/ defers its own registrations (the control e2e
     # suites) to the end of the top-level directory, after this call, so the
     # scan queues itself again behind them and sees every target.
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
-        CALL cmake_language DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
-        CALL _pulp_vellum_in_tree_report_unported "${CMAKE_SOURCE_DIR}")
+    cmake_language(DEFER DIRECTORY "${_PULP_VELLUM_IN_TREE_DIR}"
+        CALL cmake_language DEFER DIRECTORY "${_PULP_VELLUM_IN_TREE_DIR}"
+        CALL _pulp_vellum_in_tree_report_unported "${_PULP_VELLUM_IN_TREE_DIR}")
     if(PULP_BUILD_TESTS)
-        cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
-            CALL cmake_language DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        cmake_language(DEFER DIRECTORY "${_PULP_VELLUM_IN_TREE_DIR}"
+            CALL cmake_language DEFER DIRECTORY "${_PULP_VELLUM_IN_TREE_DIR}"
             CALL _pulp_vellum_in_tree_check_retired_tests)
     endif()
     set(PULP_SDK_VELLUM_UI_COMPAT_TARGETS "${PULP_SDK_VELLUM_UI_COMPAT_TARGETS}" PARENT_SCOPE)
@@ -472,7 +476,7 @@ function(pulp_vellum_in_tree_drop_unbuilt_targets list_var)
             list(APPEND _unbuilt "${_name}")
         endif()
     endforeach()
-    _pulp_vellum_in_tree_dependents("${CMAKE_SOURCE_DIR}" "${_unbuilt}" _followers)
+    _pulp_vellum_in_tree_dependents("${_PULP_VELLUM_IN_TREE_DIR}" "${_unbuilt}" _followers)
     set(_dropped "")
     foreach(_target IN LISTS _unbuilt _followers)
         if(_target IN_LIST _targets)
@@ -485,7 +489,7 @@ function(pulp_vellum_in_tree_drop_unbuilt_targets list_var)
         message(STATUS "Pulp UI from Vellum (in tree): not exported, as they do not build in this mode: ${_names}")
     endif()
     set_property(GLOBAL PROPERTY PULP_VELLUM_IN_TREE_EXPORTED "${_targets}")
-    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+    cmake_language(DEFER DIRECTORY "${_PULP_VELLUM_IN_TREE_DIR}"
         CALL _pulp_vellum_in_tree_check_exported)
     set(${list_var} "${_targets}" PARENT_SCOPE)
 endfunction()

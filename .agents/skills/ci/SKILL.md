@@ -34,7 +34,9 @@ on a real PR. Do them in order.
 
 1. **Run `tools/scripts/gates.sh origin/main` before every push.** It runs the
    offline gates CI runs, including both halves of the required `Vellum freeze`
-   check, over the merge-base range. **On a host that carries the required gate
+   check, over the merge-base range. After a failed quick check it skips the
+   stages that take minutes and lists them NOT CHECKED; `--keep-going` runs
+   them. **On a host that carries the required gate
    VMs it refuses its heavy half.** `tools/scripts/gate_host_policy.sh` reads
    `tartci host-profile`, not the hostname: when `TARTCI_SERVES_GATE=1` and
    `TARTCI_ROLE` is anything but `light` (today m3 `dedicated-builder`, m5 and
@@ -1903,6 +1905,21 @@ A tools test that fails in the Linux Python pass with `ShallowCheckoutError`,
 full history before that pass; if one still fails that way, check that the
 fetch step ran before suspecting the test.
 
+## A red Coverage upload watchdog: check what it counted
+
+`coverage-upload-watchdog.yml` counts a main Coverage run only when each
+required job is in the run's job list and left a Codecov receipt for that SHA.
+Windows coverage joins the matrix only on an explicit dispatch, so the watchdog
+must not require a Windows job: when it did, no scheduled run could count, even
+a green one. "no successful run among those created in the last <N>h" means
+nothing in the scan window qualified; read the per-run skip reasons in the log,
+and check the macOS leg of Coverage first.
+
+On the macOS leg, a disk that fills during the first CTest pass leaves no
+`LastTestsFailed.log`. `run_coverage.sh` then skips the failure replay, because
+`ctest --rerun-failed` without that list runs the whole suite and spends the job
+budget. Read the low-disk listing printed after the tests.
+
 ## Compiler coverage is asymmetric — GCC sees only `core/**`
 
 Before you read a green PR as "this compiles everywhere": every Linux lane in PR
@@ -3384,11 +3401,40 @@ that lacks `--retry-all-errors`.
 
 `view-audio-archive.yml` runs only when dispatched on `main` and builds only
 the commit it runs on, so the commit a consumer re-pins to is whichever `main`
-commit was dispatched. It publishes
+commit was dispatched. For each platform it publishes
 `libpulp-view-audio.a`, its manifest, symbol floor, floor-gate verdict,
-`SHA256SUMS` and the Sigstore bundle as an immutable prerelease tagged
-`artifact/pulp-view-audio/<sha>`. Things that look optional are not:
+`SHA256SUMS` and the Sigstore bundle as an immutable prerelease: darwin-arm64
+at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
+`artifact/pulp-view-audio-<platform>/<sha>` (the Windows asset is
+`pulp-view-audio.lib`). Things that look optional are not:
 
+- **The Windows floor gate checks less.** It compares MSVC names that
+  `pulp-view-audio.lib` defines with names the checked libraries leave
+  undefined. The copied-RTTI half reads Itanium names and weak `W`/`V`
+  letters, so on COFF it flags nothing.
+
+- **The Windows symbol tools are looked up before the build.** `windows-2022`
+  has no `llvm-undname` on `PATH`. `view_audio_archive_manifest.py msvc-tools`
+  takes `llvm-nm` and `llvm-undname` from `PATH` or Visual Studio's LLVM
+  folder, and demangles with the default MSVC toolset's `undname.exe` when
+  there is no `llvm-undname`. It installs nothing. `undname.exe` takes names as
+  arguments and prints a different format from `llvm-undname`, so the two have
+  separate parsers, and a symbol floor's text depends on which one ran.
+- **One release per platform, listed in `PLATFORMS`.** The table in
+  `view_audio_archive_manifest.py` holds the tag prefix, archive name and
+  runner, and the build and publish matrices come from it; a new platform is a
+  row there plus its object format in `object_platform()`. A shared release
+  would let one failed platform block the rest, and an immutable release can
+  never take a late asset. The prefixes are siblings because git cannot hold
+  both `artifact/pulp-view-audio/<sha>` and a ref below it. `publish` runs past
+  a failed build on purpose: that platform uploaded no artifact, so its leg
+  stops at the download.
+- **An archive only fits its own platform.** GNU `nm` cannot read a Mach-O
+  archive, and libc++ and libstdc++ mangle differently, so a Linux package
+  needs a Linux archive. The manifest records `platform`; `describe`, `verify`
+  and `verify-release` read the machine from every object and refuse another.
+  `--platform` defaults to darwin-arm64, the only platform allowed a manifest
+  without the field, because the first releases predate it.
 - **There is no commit input, on purpose.** An input naming the commit to
   check out made CodeQL's cache-poisoning query fire on the build job (a
   default-branch job running a checked-out tree that an input chose), and
@@ -3400,6 +3446,12 @@ commit was dispatched. It publishes
   `setup.sh` and build in a job whose actions can write the default branch's
   cache scope. A contract test fails on any `actions/cache`, `setup-*` action
   or cache input in that job.
+- **The Windows rebuild reuses the build path.** MSVC writes each object's
+  absolute `.obj` path into its `.debug$S` section, so two build directories
+  never give the same `.lib`, on x64 or ARM64. The first build moves aside, the
+  second runs at the same path, and `describe` records `same-path-rebuild` from
+  the moved directory's own `CMakeCache.txt`. `verify` accepts that kind for
+  Windows platforms only. The build path is therefore part of the recipe.
 - **`ZERO_AR_DATE=1` is load-bearing.** Apple `ar`/`ranlib` stamp member and
   symbol-table times. The workflow's `rebuild` field records a second clean
   configure and build of the same checkout into a separate build directory on
@@ -3414,7 +3466,8 @@ commit was dispatched. It publishes
   do not depend on each other.
 - **A consumer must check the ref and the manifest, not just the signature.**
   `view_audio_archive_manifest.py verify-release --dir <assets> --source-sha
-  <sha> --repository Generous-Corp/pulp` is the whole check in one command, and
+  <sha> --repository Generous-Corp/pulp --platform <platform>` is the whole
+  check in one command, and
   the publish job runs it on the staged draft before publishing. It runs `gh
   attestation verify` on all five attested files with `--bundle` (the only
   reason it works without a token), `--source-ref refs/heads/main` (the only
@@ -11612,7 +11665,7 @@ Locally:
 - Every push the hook sees appends one JSON line to `~/.local/state/pulp/prepush-receipts.jsonl` (`PULP_PREPUSH_RECEIPT_LOG` overrides; dir 0700, file 0600): time, host, worktree, pushed head and refs, merge-base, whether `core.hooksPath` is `.githooks`, whether the head is a merge of the base, each gate run (with its exit) or skipped or demoted with the reason, the bypass knobs (`PULP_SKIP_PREPUSH`, `PULP_DISABLE_PREPUSH_GATES`, ...; `SHIPYARD_AGENT_ID` as present or absent only) and the exit code. When a CI check fails on a push the local gates should have caught, read the receipt for that head first: a missing line means the hook did not run. Writing it never fails a push (`tools/scripts/prepush_receipt.py`).
 - `PULP_SKIP_PREPUSH=1` does not skip skill-sync when `SHIPYARD_AGENT_ID` is set (every fleet lane exports it). The check runs directly, outside the gate supervisor, and blocks on a miss; the fix is the SKILL.md note or the `Skill-Update: skip` trailer it names. A human skip is unchanged. `tools/scripts/test_refresh_push_check.py` (`case_agent_skip_still_runs_skill_sync`) pins all four outcomes.
 - Gotcha: agent sandboxes can forbid spawning `ps`. `.githooks/lib/gate-supervisor.py` then cannot read the hook's caller, so it runs the gate supervised by the hook only and prints a `supervised by the hook only` note; the gate's verdict is still authoritative. If every gate in a push reads as failed with a Python traceback from the supervisor, the hook is broken, not the gates: fix the supervisor rather than skipping the hook.
-- Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed best-effort. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
+- Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed. The replay waits for a slow reader of a nonblocking pipe and gives up only after 5 s without progress; `cat` lost everything after 64 KB there, with the name of the failed test. `prepush_affected_tests.py` ends with one line per test that did not pass and keeps the CTest reports in `<build>/prepush-affected-junit`. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
 - A blocked pre-push ends with `FAILED GATE(S):`, one line per failing gate with the line that says why and its fix line, followed by the "gate failure(s) above" verdict. Every failure site in `.githooks/pre-push` calls `prepush_fail` (never a bare `fail=1`), which names the gate that ran last, or takes a label for a check that is not a captured gate; a gate that exits non-zero without failing the push (a skipped lane) is not named. `tools/scripts/test_prepush_gate_output.py` fails if a bare `fail=1` is added.
 - `tools/scripts/docs_noise_lint.py` (pre-push only, report mode) — scans changed/added lines for transient breadcrumbs across the markdown default scope (docs/reference + skills) **and source comments + test tags** under `core/examples/tools/test/apple/inspect/ship`. Source is diff-scoped only (never `--all`), so the historical backlog never blocks; it is comment-aware (only `//`, `/* */`, `#` comment text + string-literal Catch2 `[tag]`s, never code). Escape a legitimate line with an inline `docs-noise-lint: skip <reason>` comment. Full guidance on *writing* durable comments lives in the `code-comments` skill.
 - `tools/scripts/gates.sh` — on-demand runner for JUST the cheap gates (skill-sync + skill-path-map lint + version-bump + compat-sync + compat-aggregate + node-ABI + hotspot-size + deps-audit + codecov-config). Runs in ~1 second, exits non-zero on any hard failure with a one-liner pointing at the right surgical bypass. On a deps-audit failure (here and in the pre-push hook) the audit's own last 40 lines are printed; a network/TLS pin read is reported as `unreadable (network/TLS)` with the interpreter path, not as drift. If `python3` lacks CA certificates (python.org builds before running Install Certificates), use another interpreter or `pip install certifi`. The codecov-config gate is a *global invariant* (not diff-scoped): it runs the `test_codecov_config.py` / `test_codecov_components.py` contract tests so a new `core/<sub>/` subsystem can't land without a matching `codecov.yml` flag+component (graph/scene drifted onto main exactly this way), no platform subtree gets double-counted, and `codecov.yml`'s `ignore:` stays mirrored to `coverage_config.json`'s `diff_cover_excludes`. Needs PyYAML locally; skips cleanly if absent (the CI `codecov-config-validation` job in `coverage.yml` is the authoritative gate). Use it before `git push` when you've made changes that might touch mapped paths but you don't want to wait for the pre-push hook OR the 20-minute CI roundtrip. Independent of the git hook (no install step needed). Named to align with Shipyard's planned `shipyard gates` subcommand (see `planning/2026-05-19-shipyard-preflight-upstream-proposal.md`); avoids collision with Shipyard's existing `preflight` namespace (SSH backend reachability probes).
@@ -14456,10 +14509,12 @@ about that path are not obvious:
   `vellum_sdk_consumer.py labelled-targets` (`--prepare` before configure,
   `--verify` after the build) selects executables from the CMake file API, so a
   new `pulp-vellum*` test target needs no workflow edit.
-- **Skip by head, but only from a green run.** The nightly lane stops early when
-  Vellum main's head equals the head recorded in the last *successful* run's
-  receipt artifact, and it uploads that receipt only when the whole run is
-  green, so a red night is retried on the next one rather than forgotten.
+- **Skip by both commits, and only from a green run.** The nightly lane stops
+  early when a *successful* run's receipt names both this Pulp commit and Vellum
+  main's head. The Vellum head alone is not enough: a pull request's green run
+  would then stand in for a `main` it never built. The receipt is uploaded only
+  when the consumer job is green, and the lookup reads only successful runs, so
+  a red night is retried on the next one rather than forgotten.
 - **A reuse source is usually a merge-queue run.** Vellum's GPU proof skips
   the build when the tree is unchanged and names the run whose evidence it
   reuses, and that run is normally the `merge_group` run on
@@ -14576,8 +14631,11 @@ in the lane and has its own job and time budget. It needs
 `PULP_ENABLE_PULP_VELLUM_GRAPH=ON` (the mode refuses to configure without it).
 The installed-SDK consumer tests it drives come from a default-mode tests-on
 configure that is never built; that tree only supplies the registered commands,
-because the mode cannot configure with tests on until the UI test suites are
-ported. A consumer that cannot run in the mode goes on the driver's own list
+because a tests-on configure of the mode retires them. That configure passes
+`-DPULP_UI_FROM_VELLUM_IN_TREE=OFF` by name, since the driver refuses a registry
+in the mode whatever the option's default is. `pulp.lock` is on the lane's
+`paths:` because its commit pins the gpu-runtime source Pulp builds beside the
+SDK the lane resolves. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
 
 The lane is also the one CI place that compares Pulp's trace categories with
@@ -14706,6 +14764,6 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 `codeql-advanced.yml` has no `pull_request` trigger: it runs on push to main, on its schedule and on dispatch, so a PR gets no CodeQL annotations. The hosted macOS Swift autobuild cost thousands of minutes a week and found nothing, and CodeQL is not a required check. `release-path-pr-gate.yml` builds only linux-x64 on `pull_request` and `merge_group`; the darwin-arm64 leg builds on its daily schedule and on dispatch. Do not restore either trigger without a catch rate to justify it; `HostedAdvisoryTriggerPolicyTests` pins both.
 
 Local gates on reserved hosts require a live background caller lease. Job counts clamp to
-`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse. Run
+`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse, floor grants count as background. Run
 `~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
 share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.

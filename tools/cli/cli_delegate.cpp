@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <utility>
 
@@ -283,17 +284,83 @@ fs::path bundled_vellum_sdk_root(const fs::path& executable) {
     return root;
 }
 
+fs::path build_tree_vellum_sdk_root(const fs::path& executable) {
+    std::error_code ec;
+    const auto exe = fs::canonical(executable, ec);
+    if (ec || exe.empty())
+        return {};
+    // A multi-config build puts the CLI one directory further down.
+    auto cli_dir = exe.parent_path();
+    if (cli_dir.filename() != "cli")
+        cli_dir = cli_dir.parent_path();
+    if (cli_dir.filename() != "cli" || cli_dir.parent_path().filename() != "tools")
+        return {};
+    std::ifstream in(cli_dir / "vellum-sdk-root");
+    std::string line;
+    if (!std::getline(in, line) || line.empty())
+        return {};
+    const fs::path root(line);
+    return fs::is_regular_file(root / "vellum_cli.py", ec) ? root : fs::path{};
+}
+
+namespace {
+
+// The Vellum SDK beside this CLI, whichever way it was laid out.
+fs::path own_vellum_sdk_root() {
+    const auto self = current_executable_path();
+    auto root = bundled_vellum_sdk_root(self);
+    return root.empty() ? build_tree_vellum_sdk_root(self) : root;
+}
+
+void set_child_env(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
+void print_vellum_install(const std::string& vellum_command) {
+    const std::string version = pinned_vellum_version();
+    std::cerr << "  This Pulp uses Vellum " << version << ". Install it with:\n"
+              << "    bootstrap_dir=\"$(mktemp -d)\"\n"
+              << "    gh release download v" << version
+              << " --repo Generous-Corp/vellum --pattern install.sh --dir \"$bootstrap_dir\"\n"
+              << "    sh \"$bootstrap_dir/install.sh\" --version " << version << "\n"
+              << "  then put ~/.local/bin on PATH (or set PULP_VELLUM_CLI) and run: vellum "
+              << vellum_command << " ...\n";
+}
+
+// The version `vellum --version` reports ("vellum 0.1.7" gives "0.1.7"), or
+// empty when the program prints anything else.
+std::string reported_vellum_version(const fs::path& program) {
+#ifdef _WIN32
+    const std::string quiet = " --version 2>nul";
+#else
+    const std::string quiet = " --version 2>/dev/null";
+#endif
+    const auto output = exec_output(shell_quote(program) + quiet);
+    const std::string prefix = "vellum ";
+    if (output.rfind(prefix, 0) != 0 || output.find_first_of("\r\n") != std::string::npos)
+        return {};
+    return output.substr(prefix.size());
+}
+
+} // namespace
+
 VellumCli find_vellum_cli() {
     if (const char* env = std::getenv("PULP_VELLUM_CLI"); env && *env) {
         fs::path explicit_path(env);
         std::error_code ec;
         return {fs::is_regular_file(explicit_path, ec) ? explicit_path : fs::path{}, {}};
     }
-    if (auto on_path = find_executable_in_path("vellum"); !on_path.empty()) {
-        return {fs::path(on_path), {}};
-    }
-    if (auto root = bundled_vellum_sdk_root(current_executable_path()); !root.empty()) {
+    // This Pulp's own Vellum before PATH: an older `vellum` there may lack the
+    // command being forwarded, and would fail with nothing said about versions.
+    if (auto root = own_vellum_sdk_root(); !root.empty()) {
         return {root / "vellum_cli.py", root};
+    }
+    if (auto on_path = find_executable_in_path("vellum"); !on_path.empty()) {
+        return {fs::path(on_path), {}, true};
     }
     return {};
 }
@@ -301,18 +368,23 @@ VellumCli find_vellum_cli() {
 int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
                       const std::vector<std::string>& args, bool stdout_to_stderr) {
     const auto vellum = find_vellum_cli();
-    const std::string version = pinned_vellum_version();
     if (vellum.program.empty()) {
         std::cerr << "pulp " << pulp_command << ": this command is provided by the Vellum CLI, "
-                  << "which was not found.\n"
-                  << "  This Pulp uses Vellum " << version << ". Install it with:\n"
-                  << "    bootstrap_dir=\"$(mktemp -d)\"\n"
-                  << "    gh release download v" << version
-                  << " --repo Generous-Corp/vellum --pattern install.sh --dir \"$bootstrap_dir\"\n"
-                  << "    sh \"$bootstrap_dir/install.sh\" --version " << version << "\n"
-                  << "  then put ~/.local/bin on PATH (or set PULP_VELLUM_CLI) and run: vellum "
-                  << vellum_command << " ...\n";
+                  << "which was not found.\n";
+        print_vellum_install(vellum_command);
         return 2;
+    }
+    if (vellum.from_path) {
+        const auto found = reported_vellum_version(vellum.program);
+        if (found != pinned_vellum_version()) {
+            std::cerr << "pulp " << pulp_command << ": the Vellum CLI found on PATH ("
+                      << vellum.program.string() << ") "
+                      << (found.empty() ? "did not report its version" : "is version " + found)
+                      << ".\n";
+            print_vellum_install(vellum_command);
+            std::cerr << "  To use the one found anyway, set PULP_VELLUM_CLI to its path.\n";
+            return 2;
+        }
     }
     std::vector<std::string> forwarded{vellum_command};
     forwarded.insert(forwarded.end(), args.begin(), args.end());
@@ -329,13 +401,8 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
                       << vellum.sdk_root.string() << ") needs python3 on PATH.\n";
             return 2;
         }
-#ifdef _WIN32
-        _putenv_s("VELLUM_SDK_ROOT", vellum.sdk_root.string().c_str());
-        _putenv_s("PYTHONDONTWRITEBYTECODE", "1");
-#else
-        setenv("VELLUM_SDK_ROOT", vellum.sdk_root.c_str(), 1);
-        setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
-#endif
+        set_child_env("VELLUM_SDK_ROOT", vellum.sdk_root.string());
+        set_child_env("PYTHONDONTWRITEBYTECODE", "1");
         forwarded.insert(forwarded.begin(), vellum.program.string());
         program = python;
     }
@@ -352,4 +419,32 @@ int forward_to_vellum(const std::string& pulp_command, const std::string& vellum
         cmd += " 1>&2";
     return run(cmd);
 #endif
+}
+
+int forward_design_debug(const std::vector<std::string>& args) {
+    // Vellum's CLI looks for this tool in <root>/bin, but the SDK installs it
+    // in <root>/sdk/bin, so name it. Only for the CLI of that same SDK: a
+    // `vellum` chosen another way may be another version and finds its own tool.
+    if (const char* chosen = std::getenv("VELLUM_DESIGN_DEBUG"); !chosen || !*chosen) {
+        const auto sdk = find_vellum_cli().sdk_root;
+        const auto tool = platform_executable(sdk / "sdk" / "bin" / "vellum-design-debug");
+        std::error_code ec;
+        if (!sdk.empty() && fs::is_regular_file(tool, ec))
+            set_child_env("VELLUM_DESIGN_DEBUG", tool.string());
+    }
+    auto forwarded = args;
+    // `--script=x` names a script too. Vellum refuses that form, and must be the
+    // one to say so rather than run the default in its place.
+    if (std::none_of(args.begin(), args.end(), [](const std::string& arg) {
+            return arg == "--script" || arg.rfind("--script=", 0) == 0;
+        })) {
+        const auto root = find_project_root();
+        const auto script = root / "examples" / "design-tool" / "design-tool-core.js";
+        std::error_code ec;
+        if (!root.empty() && fs::is_regular_file(script, ec)) {
+            forwarded.push_back("--script");
+            forwarded.push_back(script.string());
+        }
+    }
+    return forward_to_vellum("design-debug", "design-debug", forwarded);
 }
