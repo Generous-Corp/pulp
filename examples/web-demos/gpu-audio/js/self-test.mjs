@@ -56,7 +56,10 @@ export async function withGpuErrors(device, body) {
     failure = e;
   }
   const error = await device.popErrorScope().catch(() => null);   // rejects on a lost device
-  if (!failure) return result;
+  if (!failure) {
+    if (error) console.warn("WebGPU rejected a command during bring-up: " + error.message);
+    return result;
+  }
   if (!error) throw failure;
   throw new Error("gpu-validation:" + error.message + " [" + ((failure && failure.message) || failure) + "]");
 }

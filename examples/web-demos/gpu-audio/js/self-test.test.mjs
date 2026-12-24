@@ -59,8 +59,10 @@ test("a failure WebGPU had no part in keeps its own reason", async () => {
   assert.equal(device.depth, 0);
 });
 
-test("a body that succeeds returns its value and closes the scope", async () => {
+test("a body that succeeds returns its value, and a rejected command is logged", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const device = deviceReporting("unrelated");
   assert.equal(await withGpuErrors(device, async () => 7), 7);
   assert.equal(device.depth, 0);
+  assert.match(warn.mock.calls[0].arguments[0], /unrelated/);
 });
