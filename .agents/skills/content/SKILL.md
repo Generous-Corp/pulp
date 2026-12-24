@@ -27,6 +27,7 @@ Content packs are valuable because:
 
 Trust rules:
 
+- content commands use no `pulp control` session, so none of the control operations a Vellum UI lacks (`docs/reference/capability-control.md`) affects them;
 - content commands copy data only; they never run package CMake, JavaScript, scripts, dynamic libraries, or network fetches;
 - `.pulpcontent` archives must include `files.sha256.json`, and every payload file must be listed and hash-matched before preview/install/update;
 - update uses an explicit local path, not registry resolution, and rolls back a replaced version on failure;
