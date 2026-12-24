@@ -261,8 +261,7 @@ int pulp_ui_init(const char* canvas_selector, int width, int height, float dpr) 
 
     g_ui = std::make_unique<SuperConvolverUi>(g_store, g_spectrum, g_host);
 
-    web::install_browser_window_host(
-        canvas_selector ? canvas_selector : "#canvas");
+    web::install_browser_window_host(canvas_selector ? canvas_selector : "#canvas");
 
     vw::WindowOptions options;
     options.title = "SuperConvolver";

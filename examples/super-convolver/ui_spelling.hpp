@@ -18,7 +18,7 @@ namespace canvas = ::vellum::canvas;
 namespace pulp::examples {
 namespace cv = ::vellum::canvas;
 namespace vw = ::vellum::view;
-}
+} // namespace pulp::examples
 #else
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/view/theme.hpp>
@@ -27,5 +27,5 @@ namespace vw = ::vellum::view;
 namespace pulp::examples {
 namespace cv = pulp::canvas;
 namespace vw = pulp::view;
-}
+} // namespace pulp::examples
 #endif
