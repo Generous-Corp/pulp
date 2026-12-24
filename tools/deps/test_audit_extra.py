@@ -404,7 +404,7 @@ class V8NoticeTests(unittest.TestCase):
     def manifest(self, platform: str = "mac", **changes: object) -> dict:
         remote = "https://example.invalid/"
         return {
-            "archive": {"name": f"{platform}.zip"}, "exhaustive": True, "gaps": [],
+            "archive": {"name": f"v8-{platform}-arm64-m161-1.zip"}, "exhaustive": True, "gaps": [],
             "target": {"platform": platform, "arch": "arm64"},
             "linked_objects": {
                 "a.o": ["source:LICENSE", "source:third_party/simdutf/LICENSE"],
@@ -415,8 +415,8 @@ class V8NoticeTests(unittest.TestCase):
                 "source:third_party/simdutf/LICENSE": {"text": self.MIT},
                 "source:third_party/rust/chromium_crates_io/vendor/yoke-v0_8/LICENSE": {"text": "UNICODE LICENSE V3"}},
             "repositories": {
-                ".": {"commit": "1", "remote": remote + "v8.git"},
-                "third_party/rust": {"commit": "2", "remote": remote + "rust"}},
+                ".": {"commit": "1" * 40, "remote": remote + "v8.git"},
+                "third_party/rust": {"commit": "2" * 40, "remote": remote + "rust"}},
             "toolchain_inputs": ["lib/libclang_rt.osx.a", "/library/vendor/libc-0.2.191/src/lib.rs"],
             **changes}
 
@@ -429,14 +429,16 @@ class V8NoticeTests(unittest.TestCase):
             "- **LLVM compiler-rt**: Apache-2.0 WITH LLVM-exception.",
             "- **Rust standard library**: MIT OR Apache-2.0.",
             "- **simdutf**: MIT. Copyright (c) 2021 The Example Authors."
-            " [LICENSE](https://example.invalid/v8/+/1/third_party/simdutf/LICENSE)",
+            " [LICENSE](https://example.invalid/v8/+/" + "1" * 40 + "/third_party/simdutf/LICENSE)",
             "- **yoke 0.8 (Rust)**: Unicode-3.0."
-            " [LICENSE](https://example.invalid/rust/+/2/chromium_crates_io/vendor/yoke-v0_8/LICENSE)"])
+            " [LICENSE](https://example.invalid/rust/+/" + "2" * 40 + "/chromium_crates_io/vendor/yoke-v0_8/LICENSE)"])
 
     def test_names_the_platforms_of_a_component_not_linked_everywhere(self) -> None:
-        other = self.manifest("ios", linked_objects={"a.o": ["source:LICENSE"]}, toolchain_inputs=[])
+        other = self.manifest("ios-simulator", linked_objects={"a.o": ["source:LICENSE"]}, toolchain_inputs=[])
         self.assertTrue(all(line.endswith(" (mac-arm64 only)")
                             for line in v8_notices.components([self.manifest(), other])))
+        self.assertIn(" (ios-simulator-arm64 only)", v8_notices.components([
+            self.manifest("ios-simulator"), self.manifest(linked_objects={}, toolchain_inputs=[])])[0])
 
     def test_unknown_terms_stop_the_list(self) -> None:
         manifest = self.manifest()
@@ -447,13 +449,56 @@ class V8NoticeTests(unittest.TestCase):
             v8_notices.components([self.manifest(toolchain_inputs=["/library/vendor/newcrate-1.0.0/lib.rs"])])
 
     def test_borrowed_v8_code_keeps_its_own_entry(self) -> None:
-        self.assertEqual(v8_notices.component("LICENSE.fdlibm"), "fdlibm")
-        for path in ("LICENSE", "LICENSE.v8", "src/compiler/phase.cc"):
-            self.assertIsNone(v8_notices.component(path))
+        self.assertEqual(v8_notices.component("source:LICENSE.fdlibm"), "fdlibm")
+        for path in ("LICENSE", "LICENSE.v8", "src/compiler/turboshaft/copying-phase.cc"):
+            self.assertIsNone(v8_notices.component("source:" + path))
+
+    def test_unplaced_license_files_stop_the_list(self) -> None:
+        for key in ("builder:LICENSE", "generated:a.rs", "source:src/new/LICENSE", "source:COPYING", "source:NOTICE.txt"):
+            with self.subTest(key), self.assertRaises(ValueError):
+                v8_notices.component(key)
+
+    def test_compiler_builtins_has_its_own_terms(self) -> None:
+        inputs = ["/rust/library/compiler-builtins/libm/src/math/sin.rs"]
+        self.assertIn("- **compiler_builtins (in the Rust standard library)**: MIT AND Apache-2.0 WITH LLVM-exception"
+                      " AND (MIT OR Apache-2.0).", v8_notices.components([self.manifest(toolchain_inputs=inputs)]))
+
+    def test_manifest_text_cannot_format_or_hide_the_notices(self) -> None:
+        key = "source:third_party/simdutf/LICENSE"
+        manifest = self.manifest()
+        manifest["licenses"][key]["text"] = self.MIT.replace(
+            "The Example Authors", "<script>x</script> <!-- [a](https://b.invalid) `*_~| www.c.invalid")
+        line = next(line for line in v8_notices.components([manifest]) if "simdutf" in line)
+        self.assertIn(r"&lt;script&gt;x&lt;/script&gt; &lt;!-- \[a\](https:\//b.invalid) \`\*\_\~\| www\.c.invalid", line)
+        for char in ("\x1b", "\r", "\x85", "\u2028", "\u202e"):
+            manifest["licenses"][key]["text"] = self.MIT.replace("Example", f"Exa{char}mple")
+            with self.subTest(char), self.assertRaisesRegex(ValueError, "control character"):
+                v8_notices.components([manifest])
+
+    def test_paths_and_repositories_must_need_no_escaping(self) -> None:
+        for path in ("third_party/a)b/LICENSE", "third_party/a\nb/LICENSE", "third_party/<b>/LICENSE", "third_party/../LICENSE"):
+            with self.subTest(path), self.assertRaisesRegex(ValueError, "unexpected characters"):
+                v8_notices.component("source:" + path)
+        with self.assertRaisesRegex(ValueError, "unexpected characters"):
+            v8_notices.components([self.manifest(toolchain_inputs=["/library/vendor/libc-0.2<!--/lib.rs"])])
+        for field, value in (("remote", "https://x.invalid/)[a](b"), ("remote", "javascript:x"), ("commit", "main")):
+            manifest = self.manifest()
+            manifest["repositories"]["."][field] = value
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "unexpected characters"):
+                v8_notices.components([manifest])
+
+    def test_one_unrecognised_file_of_a_component_is_reported(self) -> None:
+        manifest = self.manifest()
+        manifest["linked_objects"]["a.o"].append("source:third_party/simdutf/license.html")
+        manifest["licenses"]["source:third_party/simdutf/license.html"] = {"text": "Moved."}
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            v8_notices.components([manifest])
+        self.assertIn("simdutf: no known license terms in third_party/simdutf/license.html", stderr.getvalue())
 
     def test_release_must_have_a_complete_manifest_for_every_archive(self) -> None:
-        name = "mac.zip.legal.sha256-" + "b" * 64 + ".json"
-        metadata = {"assets": {"mac.zip": {}}, "provenance": {"mac.zip": {"legal_manifest": name}}}
+        name = "v8-mac-arm64-m161-1.zip.legal.sha256-" + "b" * 64 + ".json"
+        archive = "v8-mac-arm64-m161-1.zip"
+        metadata = {"assets": [archive], "provenance": {archive: {"legal_manifest": name}}}
         with mock.patch.object(v8_notices, "fetch", side_effect=[metadata, self.manifest()]) as fetch:
             self.assertEqual(len(v8_notices.legal_manifests(self.v8)), 1)
         self.assertEqual(fetch.call_args.args, ("https://example.invalid/v8-one/" + name, "b" * 64))
@@ -461,7 +506,7 @@ class V8NoticeTests(unittest.TestCase):
             with self.subTest(changes), self.assertRaisesRegex(ValueError, "not a complete manifest"), \
                     mock.patch.object(v8_notices, "fetch", side_effect=[metadata, self.manifest(**changes)]):
                 v8_notices.legal_manifests(self.v8)
-        metadata["assets"]["ios.zip"] = {}
+        metadata["assets"].append("ios.zip")
         with self.assertRaisesRegex(ValueError, "every archive"), \
                 mock.patch.object(v8_notices, "fetch", side_effect=[metadata]):
             v8_notices.legal_manifests(self.v8)

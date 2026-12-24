@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import sys
+import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -38,8 +40,31 @@ TERMS = (
     ("Zlib", r"must not be misrepresented; you must not claim that you wrote"),
 )
 # Crates vendored inside the Rust standard library; a new one needs its terms read.
+# compiler_builtins is a package of the library itself, and its math part is MIT;
+# its terms are its Cargo.toml's at V8's Rust revision, b8794ab3b96c.
+COMPILER_BUILTINS = "MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)"
 RUST_VENDORED = {"cfg-if": "MIT OR Apache-2.0", "hashbrown": "MIT OR Apache-2.0", "libc": "MIT OR Apache-2.0",
                  "memchr": "Unlicense OR MIT", "object": "MIT OR Apache-2.0", "rustc-demangle": "MIT OR Apache-2.0"}
+
+
+# V8's own files that hold license text. The second pair says only that V8's LICENSE applies.
+V8_OWN = {"LICENSE", "LICENSE.v8", "src/compiler/turboshaft/copying-phase.cc",
+          "src/compiler/turboshaft/copying-phase.h"}
+
+
+def printable(text: str) -> str:
+    """Third-party text as one literal Markdown line; it must not format, link or hide anything."""
+    if any(unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in text):
+        raise ValueError(f"control character in {text!r}")
+    text = re.sub(r"([\\`*_\[\]~|])", r"\\\1", html.escape(text, quote=False))
+    return text.replace("://", ":\\//").replace("www.", "www\\.")  # no automatic links
+
+
+def safe(value: str, pattern: str = r"[\w.+/-]+") -> str:
+    """A path, revision or URL that needs no escaping."""
+    if not re.fullmatch(pattern, value, re.ASCII) or ".." in value:
+        raise ValueError(f"unexpected characters in {value!r}")
+    return value
 
 
 def fetch(url: str, sha256: str) -> dict:
@@ -74,51 +99,68 @@ def terms(text: str) -> list[str]:
 
 
 def copyrights(text: str) -> list[str]:
-    lines = (re.sub(r"\s+", " ", line).strip(" */#") for line in text.splitlines())
+    lines = (re.sub(r"[ \t]+", " ", line).strip(" */#") for line in re.split(r"\r?\n", text))
     return list(dict.fromkeys(
         line for line in lines if re.match(r"(?i)copyright\b.*(\d{4}|authors)", line) and "[yyyy]" not in line))
 
 
-def component(path: str) -> str | None:
+def component(key: str) -> str | None:
     """The bundled project a license file belongs to; None for V8's own files."""
+    kind, _, path = key.partition(":")
+    if kind != "source":
+        raise ValueError(f"{key} is not a source file")
+    if path in V8_OWN:
+        return None
+    safe(path)
     crate = re.match(r"third_party/rust/chromium_crates_io/vendor/([^/]+)-v([\d_]+)/", path)
     if crate:
         return f"{crate[1]} {crate[2].replace('_', '.')} (Rust)"
-    borrowed = re.fullmatch(r"LICENSE\.(?!v8$)(\w+)", path)
+    borrowed = re.fullmatch(r"LICENSE\.(\w+)", path)
     if borrowed:
         return borrowed[1]
     directory = path.rpartition("/")[0]
     if not directory or directory.startswith("src/"):
-        return None
+        raise ValueError(f"{key} is neither a known V8 file nor in a bundled project")
     return directory.replace("third_party/", "").removesuffix("/src")
+
+
+def platform_name(manifest: dict) -> str:
+    """The archive's own platform, which tells the iOS simulator from a device."""
+    name = re.match(r"v8-([\w-]+?)-m\d+-", manifest["archive"]["name"])
+    if not name or not name[1].endswith("-" + manifest["target"]["arch"]):
+        raise ValueError(f"no platform in {manifest['archive']['name']}")
+    return name[1]
 
 
 def components(manifests: list[dict]) -> list[str]:
     found: dict[str, dict] = {}
-    every = {f"{m['target']['platform']}-{m['target']['arch']}" for m in manifests}
+    every = {platform_name(manifest) for manifest in manifests}
     for manifest in manifests:
-        platform = f"{manifest['target']['platform']}-{manifest['target']['arch']}"
+        platform = platform_name(manifest)
         repositories = manifest["repositories"]
         for key in sorted({key for keys in manifest["linked_objects"].values() for key in keys}):
-            kind, _, path = key.partition(":")
-            name = component(path) if kind == "source" else None
+            name = component(key)
             if name is None:
                 continue
+            path = key.partition(":")[2]
             repository = max((r for r in repositories if r == "." or path.startswith(r + "/")), key=lambda r: (r != ".", len(r)))
             pin = repositories[repository]
             relative = path if repository == "." else path[len(repository) + 1:]
             row = found.setdefault(name, {"platforms": set(), "files": {}})
             row["platforms"].add(platform)
-            row["files"][path] = (f"{pin['remote'].removesuffix('.git')}/+/{pin['commit']}/{relative}",
+            row["files"][path] = (safe(pin["remote"].removesuffix(".git"), r"https://[\w./-]+") + "/+/"
+                                  + safe(pin["commit"], r"[0-9a-f]{40}") + "/" + relative,
                                   manifest["licenses"][key]["text"])
         inputs = "\n".join(manifest["toolchain_inputs"])
         toolchain = {}
         if any("rustlib/" in name for name in manifest["linked_objects"]):
             toolchain["Rust standard library"] = "MIT OR Apache-2.0"
+            if "/library/compiler-builtins/" in inputs:
+                toolchain["compiler_builtins (in the Rust standard library)"] = COMPILER_BUILTINS
             for crate, version in set(re.findall(r"/library/vendor/(.+?)-(\d[^/]*)/", inputs)):
                 if crate not in RUST_VENDORED:
                     raise ValueError(f"Rust's standard library vendors {crate}, which has no recorded license")
-                toolchain[f"{crate} {version} (in the Rust standard library)"] = RUST_VENDORED[crate]
+                toolchain[f"{crate} {safe(version)} (in the Rust standard library)"] = RUST_VENDORED[crate]
         if "clang_rt." in inputs:
             toolchain["LLVM compiler-rt"] = "Apache-2.0 WITH LLVM-exception"
         for name, license_id in toolchain.items():
@@ -126,13 +168,16 @@ def components(manifests: list[dict]) -> list[str]:
     lines = []
     for name, row in sorted(found.items(), key=lambda item: item[0].lower()):
         texts = [text for _, (_, text) in sorted(row["files"].items())]
+        for path, (_, text) in sorted(row["files"].items()):
+            if not terms(text):
+                print(f"v8-notices: warning: {name}: no known license terms in {path}", file=sys.stderr)
         license_id = row.get("terms") or ", ".join(dict.fromkeys(t for text in texts for t in terms(text)))
         if not license_id:
             raise ValueError(f"{name}: no known license terms in {', '.join(row['files'])}")
         owners = list(dict.fromkeys(line for text in texts for line in copyrights(text)))
         line = f"- **{name}**: {license_id}."
         if owners:
-            line += " " + "; ".join(owners[:3]).rstrip(".,") + ("; and others." if len(owners) > 3 else ".")
+            line += " " + "; ".join(printable(owner) for owner in owners[:3]).rstrip(".,") + ("; and others." if len(owners) > 3 else ".")
         line += "".join(f" [{path.rpartition('/')[2]}]({url})" for path, (url, _) in sorted(row["files"].items()))
         if row["platforms"] != every:
             line += f" ({', '.join(sorted(row['platforms']))} only)"
