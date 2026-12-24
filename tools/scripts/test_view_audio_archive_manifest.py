@@ -805,6 +805,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--rebuild-dir source/build-rebuild", describe)
         self.assertIn('--rebuild-archive "source/build-rebuild/', describe)
 
+    def test_windows_steps_survive_git_bash_and_require_the_msvc_tools(self):
+        steps = self.steps(self.jobs()["build"])
+        configure = steps["Build pulp-view-audio"]["run"]
+        self.assertIn("-DCMAKE_CXX_FLAGS_INIT=-Brepro", configure)
+        # MSYS turns a "=/flag" argument into a Windows path.
+        self.assertNotIn("=/", configure)
+        describe = steps["Describe the archive"]["run"]
+        self.assertIn("for tool in llvm-nm llvm-undname; do", describe)
+        self.assertIn('echo "::error::${tool} is not on this runner"', describe)
+
     def test_a_failing_floor_gate_stops_before_publish(self):
         describe = self.steps(self.jobs()["build"])["Describe the archive"]["run"]
         self.assertIn("--require-gate-pass", describe)

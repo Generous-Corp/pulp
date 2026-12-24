@@ -252,8 +252,9 @@ jobs:
           )
           libdir=core/view
           if [[ "$PLATFORM" == windows-* ]]; then
-            # The default Visual Studio generator. /Brepro replaces MSVC's
-            # timestamps with content hashes, which the rebuild needs.
+            # The default Visual Studio generator. -Brepro replaces MSVC's
+            # timestamps with content hashes, which the rebuild needs. It is
+            # the dash form because Git Bash rewrites "=/..." into a path.
             arch=x64
             if [[ "$PLATFORM" == windows-arm64 ]]; then arch=ARM64; fi
             configure+=(
@@ -262,9 +263,9 @@ jobs:
               -DPULP_ENABLE_GPU=ON
               -DPULP_SKIA_AUTOFETCH=OFF
               "-DSKIA_DIR=${SKIA_DIR}"
-              -DCMAKE_C_FLAGS_INIT=/Brepro
-              -DCMAKE_CXX_FLAGS_INIT=/Brepro
-              -DCMAKE_STATIC_LINKER_FLAGS_INIT=/Brepro
+              -DCMAKE_C_FLAGS_INIT=-Brepro
+              -DCMAKE_CXX_FLAGS_INIT=-Brepro
+              -DCMAKE_STATIC_LINKER_FLAGS_INIT=-Brepro
             )
             libdir=core/view/Release
           else
@@ -309,6 +310,14 @@ jobs:
             prefix=
             suffix=lib
             # The runner's LLVM reads COFF archives and MSVC names.
+            # Without both, describe would fall back to tools that leave MSVC
+            # names mangled.
+            for tool in llvm-nm llvm-undname; do
+              if ! command -v "${tool}" >/dev/null; then
+                echo "::error::${tool} is not on this runner"
+                exit 1
+              fi
+            done
             symbol_tools=(--nm llvm-nm --cxxfilt "$(command -v llvm-undname)")
           fi
           python3 source/tools/scripts/view_audio_archive_manifest.py describe \
