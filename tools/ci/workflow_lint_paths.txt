@@ -142,6 +142,7 @@ tools/scripts/fork_runner_guard_check.py
 tools/scripts/test_fork_runner_guard_check.py
 tools/scripts/resolve_runs_on.py
 tools/scripts/test_resolve_runs_on_fork.py
+tools/scripts/test_resolve_runs_on_linux_only.py
 tools/scripts/ctest_scheduling_policy.py
 tools/scripts/test_ctest_scheduling_contract.py
 tools/scripts/test_api_contracts_workflow.py
