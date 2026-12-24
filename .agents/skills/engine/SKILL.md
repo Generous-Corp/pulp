@@ -452,6 +452,9 @@ the names by index instead. Every value crossing the bridge goes through
 bridge regression shows up everywhere, not only in one script. Upstream
 Tracktion/choc still carries the `Iterate` walk.
 
+Since V8 16 `FunctionCallbackInfo::Data()` returns `Local<Data>`, so choc's
+native callback casts it with `.As<v8::Value>()` before reading the handle.
+
 ## Windows sealed v8-builder V8 (clang-cl + Chromium libc++ `__Cr`)
 
 The v8-builder sealed Windows `v8.dll` (e.g. `v8-m161-16.1.169.2-5c08698e9a53`) is a special
