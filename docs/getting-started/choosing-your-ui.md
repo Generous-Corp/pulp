@@ -81,7 +81,7 @@ read these settings.
 | `PULP_VELLUM` | Release |
 |---------------|---------|
 | `pinned` (default) | The one `pulp.lock` names, which this Pulp was tested with |
-| `latest` | The newest published, non-prerelease release with a darwin-arm64 SDK, looked up at most once a day per build directory (`-DPULP_VELLUM_REFRESH=ON` looks again on that configure) |
+| `latest` | The newest published, non-prerelease release with an SDK for the target platform, looked up at most once a day per build directory (`-DPULP_VELLUM_REFRESH=ON` looks again on that configure) |
 | `vX.Y.Z` | That release |
 
 `latest` and an explicit tag print one warning when they select a release other
@@ -102,9 +102,10 @@ option off, so nothing is found or downloaded and editor-less plug-ins build.
 Setting `PULP_UI=vellum` again turns back on what it turned off.
 In CMake it affects Vellum only; `PULP_UI=none ./setup.sh` also skips the Skia
 and Dawn downloads.
-The prebuilt SDK is darwin-arm64 only; on Linux, Windows, iOS and Intel or
-universal macOS, `PULP_UI=vellum` builds without Vellum and says so in one
-line, while a `PULP_ENABLE_PULP_VELLUM*` option needs your own `Vellum_DIR`.
+Each target uses the SDK `pulp.lock` pins for its own platform, such as
+`darwin-x64` for Intel macOS or `darwin-universal` for a universal build. When
+the lock has no entry for the target, configure stops and names the platforms
+that are pinned; point `Vellum_DIR` at your own SDK or use `PULP_UI=none`.
 When the release cannot be downloaded, configure stops with one line naming the
 release and the fix. `PULP_VELLUM_SDK_CACHE` and `PULP_VELLUM_SDK_ROOT` move the
 archive cache and the staging root.
