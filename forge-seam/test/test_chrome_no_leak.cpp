@@ -9906,6 +9906,14 @@ TEST_CASE("a two-finger drag pans the rack", "[rack][view]") {
     wheel.scroll_delta_x = 25.0f;
     preview.on_mouse_event(wheel);
     CHECK(preview.view().pan_x == Approx(-25.0f));
+
+    // A classic mouse wheel reports lines of 40 pixels.
+    wheel.scroll_precise = false;
+    wheel.scroll_delta_x = 0.0f;
+    wheel.scroll_delta_y = 1.0f;
+    preview.on_mouse_event(wheel);
+    CHECK(preview.view().pan_y == Approx(-80.0f));
+    CHECK(preview.view().pan_x == Approx(-25.0f));
 }
 
 TEST_CASE("the cable a pointer finds is the cable that was drawn, zoomed",
