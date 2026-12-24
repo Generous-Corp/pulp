@@ -296,14 +296,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
     }
 
-    // X11 is not offered: an X11 parent carries its window in window_id with a
-    // null handle, and PluginViewHost attaches only to a pointer parent, so a
-    // claimed X11 parent could never attach. Add it once the host takes an id.
     bool supports_parent(format::NativeParentKind kind) const override {
         return kind == format::NativeParentKind::none ||
                kind == format::NativeParentKind::cocoa_view ||
                kind == format::NativeParentKind::uikit_view ||
-               kind == format::NativeParentKind::win32_window;
+               kind == format::NativeParentKind::win32_window ||
+               kind == format::NativeParentKind::x11_window;
     }
 
     bool attach(const format::NativeParent& parent) override {
@@ -311,13 +309,19 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
         if (parent.kind == format::NativeParentKind::none)
             return true;
-        if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
+        // Vellum's X11 host takes the parent's window id as the handle value.
+        // An X11 parent carries that id in window_id and leaves handle null.
+        void* const handle =
+            parent.kind == format::NativeParentKind::x11_window
+                ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(parent.window_id))
+                : parent.handle;
+        if (host_ == nullptr || handle == nullptr || !supports_parent(parent.kind) ||
             attached_ || closing_)
             return false;
         // The start of an editor open, for a trace that compares editor stacks;
         // Vellum's host marks the other end with `editor_first_present`.
         PULP_TRACE_INSTANT("render", "editor_attach_begin");
-        if (!host_->try_attach_to_parent(parent.handle))
+        if (!host_->try_attach_to_parent(handle))
             return false;
         if (!env_.lifetime_) {
             env_.lifetime_ = std::make_shared<EditorEnv::Attachment>();
