@@ -21,7 +21,7 @@ namespace pulp::format {
 /// What was dropped: files or text, never both.
 struct EditorDrop {
     std::vector<std::string> files; ///< absolute paths, UTF-8
-    std::string text;               ///< UTF-8, lines separated by "\n"
+    std::string text;               ///< UTF-8, "\n" between lines; blank lines may be missing
 };
 
 /// One drag at a time: any number of `drag_moved()`, then one `dropped()` or
@@ -35,7 +35,8 @@ class EditorDropTarget {
   public:
     /// A drag is over the editor. What it carries is known only at the drop.
     virtual void drag_moved(double x, double y) = 0;
-    /// The user let go. True when the editor used the drop.
+    /// The user let go. True when the editor used the drop; the standalone
+    /// ignores the answer.
     virtual bool dropped(const EditorDrop& drop, double x, double y) = 0;
     /// The drag left the editor or was given up.
     virtual void drag_left() = 0;

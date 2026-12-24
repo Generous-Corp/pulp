@@ -129,7 +129,10 @@ using WindowSize = std::pair<int, int>;
 class DropEditor final : public test_support::RecordingContractEditor,
                          public format::EditorDropTarget {
   public:
-    using RecordingContractEditor::RecordingContractEditor;
+    DropEditor(format::EditorContext& context, format::EditorRole role,
+               std::weak_ptr<const void> owner)
+        : RecordingContractEditor(context, role, std::move(owner)),
+          who_(role == format::EditorRole::settings ? "settings " : "") {}
     void drag_moved(double x, double y) override {
         note("move " + at(x, y));
     }
@@ -150,14 +153,15 @@ class DropEditor final : public test_support::RecordingContractEditor,
     static std::string at(double x, double y) {
         return std::to_string(static_cast<int>(x)) + "," + std::to_string(static_cast<int>(y));
     }
-    static void note(const std::string& call) {
-        contract_log().calls.push_back(call);
+    void note(const std::string& call) const {
+        contract_log().calls.push_back(who_ + call);
     }
+    std::string who_;
 };
 class DropFactory final : public format::EditorFactory {
   public:
     bool supports(format::EditorRole role) const override {
-        return role == format::EditorRole::editor;
+        return role == format::EditorRole::editor || role == format::EditorRole::settings;
     }
     std::unique_ptr<format::Editor> create(format::Processor&, format::EditorContext& context,
                                            format::EditorRole role) override {
@@ -654,6 +658,31 @@ TEST_CASE("the SDL standalone hands each drag to an editor that takes drops",
     REQUIRE(run());
     CHECK(count_calls("left") == 1);
     CHECK(index_of("left") < index_of("detach"));
+}
+
+TEST_CASE("the SDL standalone's settings window takes its own drops and no lost ones",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    DropFactory factory;
+    run.factory_used = &factory;
+    run.options.test_open_plugin_settings_frame = 1;
+    run.on_frame = [&](int frame) {
+        if (frame == 4) {
+            REQUIRE(run.id != run.main_id);
+            contract_log().calls.clear();
+            // The first drag never ends; its file must not join the second.
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_FILE, "/lost.wav", 1, 2);
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 3, 4);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 3, 4);
+        }
+        if (frame == 6) {
+            CHECK(contract_log().calls == std::vector<std::string>{"settings drop 3,4 /a.wav"});
+            run.close_app();
+        }
+    };
+    REQUIRE(run());
 }
 
 TEST_CASE("an SDL standalone editor without the drop interface hears nothing of a drag",

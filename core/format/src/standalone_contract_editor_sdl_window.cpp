@@ -163,6 +163,10 @@ class SdlEditorWindow {
         if (target == nullptr)
             return;
         switch (event.type) {
+        case SDL_EVENT_DROP_BEGIN:
+            // Nothing of an earlier drag whose end never came.
+            drop_ = {};
+            break;
         case SDL_EVENT_DROP_POSITION:
             dragging_ = true;
             target->drag_moved(event.x, event.y);
@@ -203,8 +207,13 @@ class SdlEditorWindow {
 
     /// Bring the window in front of the app's others.
     void raise() {
-        if (shown_)
-            SDL_RaiseWindow(window_);
+        if (!shown_)
+            return;
+        // Raising alone leaves a minimized window where it is. Restoring any
+        // other would undo a maximized one.
+        if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0)
+            SDL_RestoreWindow(window_);
+        SDL_RaiseWindow(window_);
     }
 
     /// The editor's session, or null while there is none to call.
@@ -429,6 +438,9 @@ class SdlPluginSettings {
 /// The system then keeps the thread in a loop of its own and SDL returns no
 /// events, but it tells event watches, at timer rate, that the window wants
 /// drawing. Without this the editor stands still until the button is let go.
+/// SDL does the same while a popup menu owned by the window is open, so an
+/// editor that shows one is ticked from inside its own menu call, as a plug-in
+/// host's timer does too.
 class SdlLiveFrames {
   public:
     explicit SdlLiveFrames(std::function<void(SDL_WindowID)> frame) : frame_(std::move(frame)) {
