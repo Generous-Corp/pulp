@@ -5,6 +5,12 @@
     python3 tools/deps/pulp_lock_update.py --tag v0.2.4 [--dry-run]
     python3 tools/deps/pulp_lock_update.py --anchor-only [--dry-run]
 
+The lock gains an entry for every platform the release publishes that Pulp can
+name (vellum_release.PLATFORMS). A platform already in the lock must be in the
+release, so an entry is never dropped. Naming the pinned tag again adds the
+platforms a pin made without them left out. A new platform whose verified SDK
+archive cannot be staged is reported and gets no entry.
+
 ``--anchor-only`` keeps the pinned release and recomputes the manifest anchor
 for each SDK archive. Every other pin must already match the release.
 Successful writes use pulp.lock.v2, including updates from the v1 Darwin pin.
@@ -118,17 +124,36 @@ class Verified:
         self.gpu_runtime: dict[str, dict[str, str]] = {}
         self.sdk_archives: dict[str, Path] = {}
         self.gpu_archives: dict[str, Path] = {}
+        self.left_out: dict[str, str] = {}  # published platforms whose SDK cannot be staged
 
 
-def verify_release(fetcher: Fetcher, tag: str, workdir: Path, vellum: dict) -> Verified:
-    platforms = sorted(vellum["sdk"].keys() | vellum["gpu_runtime"].keys())
+def release_assets(fetcher: Fetcher, tag: str) -> set[str]:
+    """The asset names of release <tag>; read_release verifies each one used."""
+    release = fetcher.api(f"repos/{REPOSITORY}/releases/tags/{tag}")
+    assets = release.get("assets") if isinstance(release, dict) else None
+    if not isinstance(assets, list):
+        raise Refusal(f"release for {tag} not found")
+    return {a["name"] for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str)}
+
+
+def verify_release(fetcher: Fetcher, tag: str, workdir: Path, vellum: dict, *,
+                   add_published: bool = False) -> Verified:
+    """Verify every archive the lock pins, and with <add_published> every other one it could."""
+    sdk_platforms, gpu_platforms = set(vellum["sdk"]), set(vellum["gpu_runtime"])
+    if add_published:
+        semver(tag)
+        sdk_published, gpu_published = vellum_release.published_platforms(
+            release_assets(fetcher, tag), tag)
+        sdk_platforms.update(sdk_published)
+        gpu_platforms.update(gpu_published)
+    platforms = sorted(sdk_platforms | gpu_platforms)
     if not platforms:
         raise Refusal("pulp.lock has no Vellum SDK or gpu-runtime platforms to update")
     sha = tag_commit(fetcher, tag)
     verified = Verified(tag, sha, fetcher.raw(REPOSITORY_URL, sha, RENDERER_LOCK_PATH))
     for platform in platforms:
-        need_sdk = platform in vellum["sdk"]
-        need_gpu = platform in vellum["gpu_runtime"]
+        need_sdk = platform in sdk_platforms
+        need_gpu = platform in gpu_platforms
         release = vellum_release.read_release(fetcher, tag, workdir, platform=platform,
                                              need_sdk=need_sdk, need_gpu=need_gpu)
         if need_sdk:
@@ -138,6 +163,12 @@ def verify_release(fetcher: Fetcher, tag: str, workdir: Path, vellum: dict) -> V
             try:
                 manifest = archive_manifest_digest(archive, digest)
             except (OSError, ValueError, tarfile.TarError) as error:
+                if platform not in vellum["sdk"]:
+                    # Its bytes match the release, but Pulp could not stage it. That
+                    # must not hold back the platforms the lock already pins.
+                    verified.left_out[platform] = str(error)
+                    archive.unlink()
+                    continue
                 raise Refusal(f"{name} cannot be staged to compute its manifest: {error}") from error
             verified.sdk[platform] = {"url": vellum_release.download_url(tag, name),
                                       "digest": digest, "manifest_digest": manifest}
@@ -357,20 +388,32 @@ def update(root: Path, fetcher: Fetcher, *, tag: str | None, latest: bool,
         return current
 
     with tempfile.TemporaryDirectory(prefix="vellum-release-") as scratch:
-        verified = verify_release(fetcher, target, Path(scratch), old["vellum"])
+        verified = verify_release(fetcher, target, Path(scratch), old["vellum"], add_published=True)
+        for platform, reason in sorted(verified.left_out.items()):
+            log(f"WARNING: {target} publishes a {platform} SDK that cannot be staged, "
+                f"so pulp.lock gets no entry for it: {reason}")
+        added = sorted((verified.sdk.keys() - vellum["sdk"].keys())
+                       | (verified.gpu_runtime.keys() - vellum["gpu_runtime"].keys()))
         if target == current:
             renderer_digest = hashlib.sha256(verified.renderer_lock).hexdigest()
-            vellum = old["vellum"]
-            same = (verified.sha, verified.sdk, verified.gpu_runtime, renderer_digest) == (
-                vellum["sha"], vellum["sdk"], vellum["gpu_runtime"],
-                old["render_toolchain"]["lock_digest"])
+            same = (verified.sha, renderer_digest) == (
+                vellum["sha"], old["render_toolchain"]["lock_digest"]) and all(
+                published.get(platform) == entry
+                for published, locked in ((verified.sdk, vellum["sdk"]),
+                                          (verified.gpu_runtime, vellum["gpu_runtime"]))
+                for platform, entry in locked.items())
             if not same:
                 raise Refusal(f"{current} is pinned but the published release no longer matches the lock")
-            if original != old:
-                migrated = rewrite_lock(lock_text, original, verified, renderer_digest)
+            if original != old or added:
+                rewritten = rewrite_lock(lock_text, original, verified, renderer_digest)
+                if added:
+                    manifest = root / "tools/deps/manifest.json"
+                    check_staged(root, rewritten, manifest.read_text(encoding="utf-8"), verified)
                 if not dry_run:
-                    write_all({lock_path: migrated})
+                    write_all({lock_path: rewritten})
             log(f"pulp.lock matches the published {current}")
+            if added:
+                log(f"{'dry run: would add' if dry_run else 'added'} {', '.join(added)}")
             return current
         renderer_digest = hashlib.sha256(verified.renderer_lock).hexdigest()
         new_lock = rewrite_lock(lock_text, original, verified, renderer_digest)
@@ -384,11 +427,12 @@ def update(root: Path, fetcher: Fetcher, *, tag: str | None, latest: bool,
         new_notice = rewrite_notice_md(notice_path.read_text(encoding="utf-8"), old_sha, verified.sha)
         check_staged(root, new_lock, new_manifest, verified)
         if dry_run:
-            log(f"dry run: {current} -> {target} verified; nothing written")
+            log(f"dry run: {current} -> {target} verified for {', '.join(sorted(verified.sdk))}; "
+                "nothing written")
             return target
         write_all({lock_path: new_lock, manifest_path: new_manifest,
                    deps_path: new_deps, notice_path: new_notice})
-    log(f"pinned Vellum {target} ({verified.sha})")
+    log(f"pinned Vellum {target} ({verified.sha}) for {', '.join(sorted(verified.sdk))}")
     return target
 
 
