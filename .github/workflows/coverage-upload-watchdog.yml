@@ -236,8 +236,12 @@ jobs:
           if [ -n "${last_success_at}" ]; then
             succ_epoch="$(date -u -d "${last_success_at}" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "${last_success_at}" +%s)"
             age_h=$(( (now_epoch - succ_epoch) / 3600 ))
+            age_text="last success ~${age_h}h ago"
           else
-            age_h=99999  # no success at all in the window
+            # Older than any threshold, so the stall check fires. Messages use
+            # age_text, which states what was searched instead of this number.
+            age_h=99999
+            age_text="no successful run among those created in the last $(( MAX_AGE_HOURS + 30 ))h"
           fi
           current_main_sha="$(gh api -X GET "repos/${REPO}/commits/main" --jq .sha)"
           coverage_lag="unknown"
@@ -256,7 +260,7 @@ jobs:
               scan_incomplete=1
             fi
           fi
-          echo "Last Codecov-processed main receipt set: ${last_success_at:-<none in scan window>} (run ${last_success_run:-<none>}, sha ${last_success_sha:-<none>}, age ~${age_h}h, current-main lag ${coverage_lag}, threshold ${MAX_AGE_HOURS}h)"
+          echo "Last Codecov-processed main receipt set: ${last_success_at:-<none in scan window>} (run ${last_success_run:-<none>}, sha ${last_success_sha:-<none>}, ${age_text}, current-main lag ${coverage_lag}, threshold ${MAX_AGE_HOURS}h)"
 
           if [ "${scan_incomplete}" -ne 0 ]; then
             echo "Coverage receipt/Codecov scan incomplete; leaving watchdog issue state unchanged."
@@ -264,7 +268,7 @@ jobs:
           fi
 
           if [ "${age_h}" -ge "${MAX_AGE_HOURS}" ]; then
-            error_line="::error::Coverage uploads stalled: no successful main Coverage run in ~${age_h}h (threshold ${MAX_AGE_HOURS}h)."
+            error_line="::error::Coverage uploads stalled: ${age_text} (threshold ${MAX_AGE_HOURS}h)."
             printf '%s\n' "$error_line" > "$RUNNER_TEMP/pulp-bookkeeping-error"
             echo "$error_line"
             if [ "${DRY_RUN}" != "true" ]; then
@@ -273,7 +277,7 @@ jobs:
               exit 1
             fi
           else
-            echo "Coverage uploads healthy within the configured freshness SLO (last Codecov-processed success ~${age_h}h ago; current-main lag ${coverage_lag})."
+            echo "Coverage uploads healthy within the configured freshness SLO (Codecov-processed: ${age_text}; current-main lag ${coverage_lag})."
             if [ "${DRY_RUN}" != "true" ]; then
               python3 tools/ci/bookkeeping_issue.py coverage-upload-watchdog --state ok
             fi
