@@ -760,6 +760,13 @@
       ]
     },
     {
+      "name": "future-clock-canary-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_future_clock_tests.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "gallery-diff-selftest",
       "argv": [
         "-m",
