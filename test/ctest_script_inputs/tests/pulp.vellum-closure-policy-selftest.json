@@ -54,6 +54,7 @@
    "tools/cmake/PulpWgslShaders.cmake",
    "tools/cmake/scripts/embed_wgsl.py",
    "tools/cmake/scripts/encode_binary_data.py",
+   "tools/cmake/windows_std_exceptions.cpp",
    "tools/deps/manifest.json",
    "tools/deps/render-toolchain-candidate.json",
    "tools/import-design/jsx-runtime/package-lock.json",

@@ -418,6 +418,20 @@ shipping artifact.
   install-layout regression `cmake-pulp-install-skia-compat-source` passes and
   inspect the release asset with `nm -uC libskia.a | rg
   'RawPtrBackupRefImpl|PartitionAddressSpace::setup_'`.
+- **Windows: exceptions thrown behind the Skia/Dawn archives.** The archives are
+  built with `_HAS_EXCEPTIONS=0`, where MSVC's standard exception classes have
+  another layout under the same names, and the linker keeps the first copy it
+  reads. `FindSkia.cmake` therefore links `tools/cmake/windows_std_exceptions.cpp`
+  as an object file, which comes before every library. Without it, a library
+  linked after `dawn_combined.lib` loses the text of a `std::runtime_error` or
+  crashes when it catches a `std::bad_variant_access`. The ctest
+  `cmake-pulp-windows-std-exceptions` covers it and says when it can go. It runs
+  nightly in `cross-platform-check.yml`; `windows-cli-compile.yml` runs the same
+  test on pull requests that reach the Windows CLI, `tools/cmake/` included. The
+  source is the same file as Vellum's `gpu-runtime/src/windows_std_exceptions.cpp`:
+  change both together (a digest in `test_vellum_closure.py` fails otherwise), and
+  remove both when https://github.com/Generous-Corp/vellum/issues/1568 is done.
+  The Vellum export leaves this one file out.
 - **The `external/skia-build/build` symlink loop → Shipyard tree-drift.** This
   path is materialized per-machine (a symlink into the shared
   `~/.cache/pulp/skia-build` cache) and is **untracked + `.gitignore`d as of PR

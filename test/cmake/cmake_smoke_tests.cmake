@@ -970,6 +970,20 @@ add_test(NAME cmake-pulp-install-skia-compat-source
 set_tests_properties(cmake-pulp-install-skia-compat-source PROPERTIES
     LABELS "cmake;sdk;skia;linux;slow"
     TIMEOUT 120)
+if(MSVC AND PULP_HAS_SKIA)
+    # Exceptions thrown by a consumer's library behind the Skia and Dawn archives.
+    # The consumer is a Visual Studio project whichever generator builds Pulp.
+    add_test(NAME cmake-pulp-windows-std-exceptions
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -DWORK_DIR=${CMAKE_BINARY_DIR}/windows-std-exceptions
+            -DPLATFORM=${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}
+            -DCONFIG=$<CONFIG>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_windows_std_exceptions.cmake)
+    set_tests_properties(cmake-pulp-windows-std-exceptions PROPERTIES
+        LABELS "cmake;sdk;skia;windows"
+        TIMEOUT 900)
+endif()
 # Skia wasm slice invariants that FindSkia.cmake's EMSCRIPTEN arm depends on:
 # Ganesh/WebGL2 entry points present, zero wgpu/Dawn symbols, and libskottie.a
 # still unlinkable (undefined skjson::*) so the skottie/sksg exclusion stays

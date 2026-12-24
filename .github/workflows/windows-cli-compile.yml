@@ -240,6 +240,26 @@ jobs:
           bash tools/ci/governed-build.sh cmake --build build-win-cli --target pulp-cli pulp-mcp -- -k 0
           if ($LASTEXITCODE -ne 0) { throw "MSVC build of the CLI targets failed ($LASTEXITCODE)" }
 
+      # This job builds too little to install an SDK, so the test uses the newest
+      # published one with this checkout's files. cross-platform-check.yml runs
+      # the same test nightly on an SDK installed from its own full build.
+      - name: Test exceptions behind the Skia and Dawn archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = "$env:RUNNER_TEMP/sdk-exceptions".Replace('\', '/')
+          New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+          gh release download --repo Generous-Corp/pulp --pattern pulp-sdk-windows-x64.tar.gz --dir $sdk
+          if ($LASTEXITCODE -ne 0) { throw 'cannot download the published SDK' }
+          tar -xzf $sdk/pulp-sdk-windows-x64.tar.gz -C $sdk
+          if ($LASTEXITCODE -ne 0) { throw 'cannot unpack the published SDK' }
+          Copy-Item -Force tools/cmake/FindSkia.cmake, tools/cmake/windows_std_exceptions.cpp $sdk/pulp-sdk/lib/cmake/Pulp
+          cmake "-DSDK_DIR=$sdk/pulp-sdk" "-DWORK_DIR=$sdk/work" -DPLATFORM=x64 `
+            -P test/cmake/test_windows_std_exceptions.cmake
+          if ($LASTEXITCODE -ne 0) { throw 'exceptions are lost behind the Skia and Dawn archives' }
+
       - name: Compiler cache stats
         if: always()
         shell: pwsh
