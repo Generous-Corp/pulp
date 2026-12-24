@@ -26,7 +26,9 @@ from pulp_ui_render_boundary import RENDER_2D
 ROOT = Path(__file__).resolve().parents[2]
 ROOTS = ("core/view", "core/canvas", "core/render")
 DATA_PATH = "tools/scripts/core_ui_ownership.json"
-PIN_PATH = ".github/vellum-export-receipt/pin.json"
+# The test input scanner tracks this directory because the pin names the receipt.
+RECEIPT_DIR = ".github/vellum-export-receipt"
+PIN_PATH = f"{RECEIPT_DIR}/pin.json"
 D3_PATH = "tools/scripts/vellum_d3_units.json"
 MOVES, STAYS, DELETED = "moves_to_vellum", "stays_in_pulp", "deleted_with"
 OWNERS = (MOVES, STAYS, DELETED)

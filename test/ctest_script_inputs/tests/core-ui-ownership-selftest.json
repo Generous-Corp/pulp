@@ -3,8 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_core_ui_ownership.py",
   "inputs": [
-   ".github/vellum-export-receipt/pin.json",
-   ".github/vellum-export-receipt/receipt.json",
+   ".github/vellum-export-receipt",
    "core/canvas",
    "core/render",
    "core/render/src/skia_surface.cpp",

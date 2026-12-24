@@ -83,6 +83,8 @@
    "tools/local-ci/package.json",
    "tools/scene3d",
    "tools/scripts/changed_surface_inventory.py",
+   "tools/scripts/core_ui_ownership.json",
+   "tools/scripts/core_ui_ownership.py",
    "tools/scripts/fetch_skia_for_release.py",
    "tools/scripts/fetch_v8_for_release.py",
    "tools/scripts/gate_common.py",
@@ -90,7 +92,9 @@
    "tools/scripts/pulp_ui_render_boundary.py",
    "tools/scripts/script_inputs_store.py",
    "tools/scripts/script_test_inputs.py",
+   "tools/scripts/test_core_ui_ownership.py",
    "tools/scripts/test_pulp_ui_deletion_inventory.py",
+   "tools/scripts/vellum_d3_units.json",
    "tools/ui-build",
    "tools/wgsl/CMakeLists.txt"
   ],
