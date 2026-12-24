@@ -195,6 +195,21 @@ class GatesModeTests(unittest.TestCase):
         self.assertIn("fixture ran run --workflow", local.stderr)
         self.assertNotIn("workflow-lint: skipped:", local.stderr)
 
+    def test_a_failed_quick_check_skips_the_long_stages_unless_asked(self):
+        (self.root / "tools/scripts/vellum_boundary_lint.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        late = self.root / "tools/scripts/text_encoding_lint.py"
+        late.write_text("print('late quick check ran')\n", encoding="utf-8")
+        self.commit_all()
+        failed = self.run_gates()
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertNotIn("fixture ran", failed.stderr)
+        self.assertIn("[long stages] NOT CHECKED", failed.stderr)
+        self.assertIn("late quick check ran", failed.stdout + failed.stderr)
+        everything = self.run_gates("--keep-going")
+        self.assertEqual(everything.returncode, 1, everything.stderr)
+        self.assertEqual(everything.stderr.count("fixture ran"), 5)
+        self.assertNotIn("[long stages]", everything.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
