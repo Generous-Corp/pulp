@@ -115,7 +115,8 @@ fs::path find_build_binary(const fs::path& relative_binary);
 
 // The Vellum CLI to run, in this order: $PULP_VELLUM_CLI when set (none if that
 // file is missing), `vellum` on PATH, then the Vellum this installed SDK
-// carries (bundled_vellum_sdk_root). `program` is empty when none is found.
+// carries (bundled_vellum_sdk_root) or this build tree links
+// (build_tree_vellum_sdk_root). `program` is empty when none is found.
 struct VellumCli {
     fs::path program;
     // Set for the bundled Vellum: `program` is its vellum_cli.py, run by
@@ -135,6 +136,12 @@ const char* pinned_vellum_version();
 // lead the CLI to run a script from somewhere else.
 fs::path bundled_vellum_sdk_root(const fs::path& executable);
 
+// The Vellum SDK the build tree holding `executable` links: the directory
+// named by the `vellum-sdk-root` file that a build with Vellum's UI writes in
+// <build>/tools/cli. Empty for a CLI anywhere else, or when that directory has
+// no vellum_cli.py.
+fs::path build_tree_vellum_sdk_root(const fs::path& executable);
+
 // Run `vellum <vellum_command> <args...>` and return its exit status. When no
 // Vellum CLI is found, print the command that installs the pinned Vellum and
 // return 2.
@@ -144,6 +151,11 @@ fs::path bundled_vellum_sdk_root(const fs::path& executable);
 // Windows, where child output remains inherited.
 int forward_to_vellum(const std::string& pulp_command, const std::string& vellum_command,
                       const std::vector<std::string>& args, bool stdout_to_stderr = false);
+
+// `pulp design-debug` through `vellum design-debug`, which has no default
+// script outside a Vellum checkout: pass Pulp's design-tool entry module when
+// the caller names none and the project has it.
+int forward_design_debug(const std::vector<std::string>& args);
 
 // ── Path / Project Detection ────────────────────────────────────────────────
 

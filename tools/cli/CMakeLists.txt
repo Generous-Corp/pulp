@@ -206,6 +206,16 @@ set(_pulp_cli_design_import "${PULP_ENABLE_DESIGN_IMPORT}")
 if(PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_cli_design_import OFF)
     target_compile_definitions(pulp-cli PRIVATE PULP_CLI_DESIGN_FROM_VELLUM=1)
+    # The commands Vellum serves need its CLI. A CLI in this build tree has no
+    # bundled SDK beside it, so name the one this build links. Not installed.
+    get_filename_component(_pulp_cli_vellum_sdk_root "${Vellum_DIR}/../../../.." REALPATH)
+    if(EXISTS "${_pulp_cli_vellum_sdk_root}/vellum_cli.py")
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vellum-sdk-root" "${_pulp_cli_vellum_sdk_root}\n")
+    else()
+        file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/vellum-sdk-root")
+    endif()
+else()
+    file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/vellum-sdk-root")
 endif()
 if(_pulp_cli_design_import)
     target_sources(pulp-cli PRIVATE
@@ -534,6 +544,17 @@ if(PULP_BUILD_TESTS)
             REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
             ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
             PASS_REGULAR_EXPRESSION "PASS: pulp ui forwards to vellum")
+        if(PULP_UI_FROM_VELLUM_IN_TREE)
+            add_test(NAME cli-vellum-design-forward
+                COMMAND sh "${CMAKE_SOURCE_DIR}/test/cli_vellum_design_forward_test.sh"
+                    "$<TARGET_FILE:pulp-cli>")
+            set_tests_properties(cli-vellum-design-forward PROPERTIES
+                LABELS "cli"
+                PULP_SELECT_WITH_TARGETS "pulp-cli"
+                REQUIRED_FILES "$<TARGET_FILE:pulp-cli>"
+                ENVIRONMENT "PULP_UPDATE_CHECK_DISABLED=1"
+                PASS_REGULAR_EXPRESSION "PASS: the design tools reach Vellum")
+        endif()
     endif()
 
     add_test(NAME cli-forge-catalog-json
