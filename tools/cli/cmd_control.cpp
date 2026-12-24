@@ -48,6 +48,7 @@ struct Connection {
 };
 
 using OperationDeadline = pulp::cli::control::OperationDeadline;
+using pulp::cli::control::explain_refusal;
 
 std::filesystem::path broker_executable() {
     const auto self = current_executable_path();
