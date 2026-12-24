@@ -1456,7 +1456,7 @@ class PinnedFetchTests(unittest.TestCase):
         self.assertEqual(self.pauses, [2.0, 4.0])
 
     def test_retry_after_is_honoured(self) -> None:
-        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=40)
+        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=40)  # clock-ok: HTTP-date fixture is relative to the test clock
         self.replies = [(429, {"Retry-After": "7"}, b""),
                         (429, {"Retry-After": email.utils.format_datetime(later, usegmt=True)}, b""),
                         (200, {}, b"lock")]
