@@ -142,6 +142,16 @@ static int delegate_to_binary(const BinaryCommand& bc, const std::vector<std::st
         if (find_build_binary(bc.binary_path).empty())
             return pulp::cli::report_import_design_moved(args);
     }
+#if defined(PULP_CLI_DESIGN_FROM_VELLUM)
+    // This build has neither tool; Vellum serves both with the same options.
+    if (std::string_view(bc.name) == "design-debug")
+        return forward_design_debug(args);
+    if (std::string_view(bc.name) == "export-tokens") {
+        std::vector<std::string> forwarded{"export-tokens"};
+        forwarded.insert(forwarded.end(), args.begin(), args.end());
+        return forward_to_vellum("export-tokens", "design", forwarded);
+    }
+#endif
     return delegate_to_build_binary(bc.binary_path, args,
                                     bc.extra_arg ? std::string(bc.extra_arg) : std::string{});
 }
