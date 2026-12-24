@@ -4,8 +4,12 @@
   "entry": "tools/scripts/test_pulp_web_ui_vellum.py",
   "inputs": [
    "examples/web-demos/super-convolver-ui",
+   "examples/web-demos/super-convolver-ui/CMakeLists.txt",
    "examples/web-demos/wasm-build/browser-test",
+   "examples/web-demos/wasm-build/browser-test/CMakeLists.txt",
+   "tools/cmake/PulpWebOptions.cmake",
    "tools/cmake/PulpWebUi.cmake",
+   "tools/cmake/PulpWebUiVellum.cmake",
    "tools/scripts/test_pulp_web_ui_vellum.py"
   ],
   "kind": "python"
