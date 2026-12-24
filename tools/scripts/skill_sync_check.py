@@ -163,7 +163,12 @@ def self_check(skill_map: SkillMap, skills_dir: Path) -> list[str]:
 def changed_section_patterns(
     changed: list[str], skill_map: SkillMap, base: str, head: str,
 ) -> set[str]:
-    """The map's ``file.md#section`` patterns whose section this range changed."""
+    """The map's ``file.md#section`` patterns whose section this range changed.
+
+    A section that neither side of the range has, or a page whose changed lines
+    cannot be told, counts as changed: the check must never pass by not finding
+    what it was told to watch.
+    """
     wanted: dict[str, set[str]] = {}
     for patterns in skill_map.skills.values():
         for pattern in patterns:
@@ -172,8 +177,15 @@ def changed_section_patterns(
                 wanted.setdefault(path, set()).add(pattern)
     touched: set[str] = set()
     for path, patterns in wanted.items():
-        sections = {f"{path}#{name}" for name in git_changed_sections(base, head, path)}
-        touched |= patterns & sections
+        sections = git_changed_sections(base, head, path)
+        if sections is None:
+            touched |= patterns
+            continue
+        changed_names, known = sections
+        for pattern in patterns:
+            name = pattern.partition("#")[2]
+            if name in changed_names or name not in known:
+                touched.add(pattern)
     return touched
 
 

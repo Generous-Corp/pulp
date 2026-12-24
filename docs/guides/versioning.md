@@ -138,7 +138,7 @@ Answers "did the diff touch paths mapped to a skill, and was that skill's SKILL.
 Skill-Update: skip skill=<name> reason="mechanical rename, no new lesson"
 ```
 
-A pattern may name one section of a markdown file by its heading anchor, as in `docs/reference/cli.md#kit`. It matches only when the range changes a line of that section or of its subsections, so a page that several skills describe does not ask all of them for an update.
+A pattern may name one section of a markdown file by its heading anchor, as in `docs/reference/cli.md#kit`. It matches only when the range changes a line of that section or of its subsections, so a page that several skills describe does not ask all of them for an update. When the section cannot be found, or the page cannot be read or compared, the whole page counts as changed. A section pattern makes the check ask for less than the whole page would, so each new one needs its own review of what the skill stops being asked about.
 
 The script's self-check also fails if any directory under `.agents/skills/` lacks an entry in the map — the map is deliberately explicit so it's reviewed alongside skill changes.
 

@@ -311,8 +311,8 @@ class EmptyRuleTests(unittest.TestCase):
     def test_a_section_pattern_needs_a_heading_of_a_tracked_page(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            (repo / "page.md").write_text("# Page\n\n### Alpha `beta`\n\n```sh\n# gamma\n```\n")
-            (repo / "notes.txt").write_text("# gamma\n")
+            (repo / "page.md").write_text("# Page\n\n### Alpha `beta`\n\n```sh\n# gamma\n```\n", encoding="utf-8")
+            (repo / "notes.txt").write_text("# gamma\n", encoding="utf-8")
             files = ["page.md", "notes.txt"]
             for pattern, refusal in (
                 ("page.md#alpha-beta", None),
