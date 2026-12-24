@@ -1048,6 +1048,9 @@ TEST_CASE("WidgetBridge runs the after-dispatch hook once the outermost batch re
 // only under AddressSanitizer or at -O0, whose larger frames can exhaust the
 // stack before the cap, and only when the engine reports a stack overflow. A
 // bridge cap that fires early is a bug and must still fail, whatever the build.
+// Measured at -O0 with the 1 MB stack limit: a __dispatch__ recursion stops at
+// 9 and a __dispatchCallbackOnly__ one at 12, against the cap of 32 that an
+// optimised build reaches and must keep reaching.
 static void check_depth_cap_stop(ScriptEngine& engine, int runs, int cap) {
     const bool bridge_capped =
         engine.evaluate("__pulpLastDispatchError__.indexOf('dispatch nested more than') >= 0")

@@ -115,6 +115,15 @@ jobs:
           --repeat until-pass:2 --exclude-regex AudioWorkgroup
           --label-exclude "validation|slow|performance|bench|quality-lab|gate-inventory"
 
+      # The consumer's own run time, which its passing host test does not print.
+      # Its Debug limit is to be set from this figure.
+      - name: Report the processor-restore consumer time
+        if: always()
+        shell: bash
+        run: |
+          grep -hE "processor-restore-consumer|Total Test time" \
+            build-o0/Testing/Temporary/g2-processor-restore-*.log || true
+
       - name: Report disk use after the tests
         if: always()
         shell: bash

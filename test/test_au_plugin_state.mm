@@ -5184,6 +5184,22 @@ TEST_CASE("AU compact state save time is bounded by copy and table-driven CRC",
         volatile uint32_t sink = reference_crc32(envelope.data(), envelope.size());
         (void)sink;
     });
+    // Every build checks that what was timed restores to the same data.
+    {
+        CFPropertyListRef saved = nullptr;
+        REQUIRE(saver.SaveState(&saved) == noErr);
+        pulp::format::au::PulpAUEffect loader(nullptr);
+        auto* loaded = g_last_effect_processor;
+        REQUIRE(loaded != proc);
+        loaded->plugin_state = "stale";
+        REQUIRE(loader.RestoreState(saved) == noErr);
+        for (std::size_t i = 0; i < 500; ++i) {
+            const auto id = static_cast<pulp::state::ParamID>(100 + i);
+            REQUIRE(loaded->state().get_value(id) == proc->state().get_value(id));
+        }
+        REQUIRE((loaded->plugin_state == proc->plugin_state));
+        CFRelease(saved);
+    }
     CAPTURE(compact_us, envelope_us, bitwise_us);
     // Not slower than the envelope save (copy and CRC dominate both) ...
     REQUIRE(compact_us < envelope_us * 2.0);

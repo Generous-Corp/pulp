@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -97,6 +98,12 @@ std::chrono::milliseconds median_timer_lateness(std::chrono::milliseconds stall 
 // property of the machine. A host that is not that coarse still runs them.
 bool host_resolves_timers() {
     return median_timer_lateness() <= 15ms;
+}
+
+// The measured figure goes into the message: a retry that skips where the first
+// try ran has to show how close the host was to the limit.
+std::string coarse_host_reason(std::chrono::milliseconds late) {
+    return "median timer lateness " + std::to_string(late.count()) + " ms is over 15 ms";
 }
 
 const CFStringRef kTrackingMode = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
@@ -526,8 +533,11 @@ struct WakeCounter {
 TEST_CASE("staggered repeating timers share main-thread wake-ups",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
-    if (!host_resolves_timers())
-        SKIP("this host wakes the run loop too late to tell timers 25 ms apart");
+    const auto lateness = median_timer_lateness();
+    if (lateness > 15ms)
+        SKIP("this host wakes the run loop too late to tell timers 25 ms apart: "
+             << coarse_host_reason(lateness));
+    INFO("median timer lateness before the measurement: " << lateness.count() << " ms");
     pump_for(20ms);
     constexpr int kTimers = 8;
     constexpr auto kSpan = 4000ms;
