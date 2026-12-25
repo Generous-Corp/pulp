@@ -80,6 +80,7 @@ if [ "$1" = "host-profile" ]; then
   [ -n "${STUB_PROFILE_JOBS:-}" ] || exit 1
   echo "TARTCI_AGENT_QOS=${STUB_AGENT_QOS:-normal}"
   echo "PULP_BUILD_JOBS=${STUB_PROFILE_JOBS}"
+  [ -n "${STUB_HOST_FLOOR_QOS:-}" ] && echo "TARTCI_AGENT_FLOOR_QOS=${STUB_HOST_FLOOR_QOS}"
   if [ -n "${STUB_GOVERNOR:-}" ]; then
     echo "TARTCI_GOVERNOR_SCHEMA=1"
     echo "TARTCI_INTERACTIVE_BUILD_JOBS=${STUB_INTERACTIVE_JOBS:-14}"
@@ -204,7 +205,7 @@ class GovernedBuildTests(unittest.TestCase):
                   "PULP_TARTCI_TASKPOLICY", "PULP_BUILD_CLASS",
                   "PULP_GOVERNED_BUILD_WAIT_SECS",
                   "STUB_GOVERNOR", "STUB_INTERACTIVE_JOBS", "STUB_INTERACTIVE_MIN",
-                  "STUB_CLASS_GRANT", "STUB_AGENT_QOS", "STUB_ARGS_LOG",
+                  "STUB_CLASS_GRANT", "STUB_AGENT_QOS", "STUB_ARGS_LOG", "STUB_HOST_FLOOR_QOS",
                   "STUB_ACQUIRE_ERROR", "STUB_PAD_BYTES",
                   "TARTCI_GUEST_CORES", "TARTCI_GUEST_MEM_MB"):
             env.pop(k, None)
@@ -1667,6 +1668,29 @@ class BuildClassTests(unittest.TestCase):
         self.assertIn("TASKPOLICY=-b", r.stdout, r.stderr)
         self.assertTrue(any("--allow-floor" in line and "--class background" in line
                             for line in args), args)
+
+    def test_a_leaseless_background_build_runs_at_the_hosts_floor_qos(self) -> None:
+        """2026-12-25: a denied one-core generator got 16 s of CPU in 17 minutes under -b."""
+        denied = dict(STUB_PROFILE_JOBS="6", STUB_CLASS_GRANT="0", STUB_FREE_CORES="0")
+        for name, env, want in (
+                ("denied", {}, "-c"),
+                ("denied, older tartci", {"STUB_GOVERNOR": ""}, "-c"),
+                ("host says background", {"STUB_HOST_FLOOR_QOS": "background"}, "-b"),
+                ("host says nothing", {"STUB_HOST_FLOOR_QOS": ""}, "-b"),
+                ("host says something unknown", {"STUB_HOST_FLOOR_QOS": "realtime"}, "-b"),
+                ("a lease keeps the class's QoS", {"STUB_CLASS_GRANT": "4"}, "-b"),
+                ("a floor lease keeps its grant's QoS", {"STUB_FLOOR_GRANT": "5"}, "-b"),
+                ("the class is not throttled", {"STUB_AGENT_QOS": "normal"}, None),
+                ("opted out", {"PULP_TARTCI_TASKPOLICY": "0"}, None)):
+            with self.subTest(name):
+                r = self._run_class("background", **{
+                    "STUB_GOVERNOR": "1", "STUB_AGENT_QOS": "background",
+                    "STUB_HOST_FLOOR_QOS": "utility", **denied, **env})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                got = [t.split("=")[1] for t in r.stdout.split() if t.startswith("TASKPOLICY=")]
+                self.assertEqual(got, [want] if want else [], r.stderr)
+                if "GRANT" not in "".join(env):
+                    self.assertEqual(self._granted(r), FLOOR, r.stderr)
 
     # --- the fallback log names the real reason ------------------------------
     #

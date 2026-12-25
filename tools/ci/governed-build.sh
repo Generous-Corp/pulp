@@ -888,6 +888,16 @@ if [ -n "$requested_jobs" ] && [ "$requested_jobs" -ge 1 ] 2>/dev/null \
   log "applying requested lower parallelism cap -j$jobs"
 fi
 
+# A denied background build ran below a granted floor lease: `taskpolicy -b`
+# also throttles disk reads, and on a host that is never idle such a run hardly
+# moves (one list generator got 16 s of CPU in 17 minutes). The host names the
+# QoS a floor build may have, so use it with and without a lease.
+if [ "$qos" = "background" ] && [ -z "$LEASE_ID" ] \
+    && [ "$(profile_value "$profile" TARTCI_AGENT_FLOOR_QOS)" = "utility" ]; then
+  qos=utility
+  log "leaseless floor runs at the host's floor QoS (utility)"
+fi
+
 export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 
 # Rewrite the command's own -j/--parallel value to the governed share, so the
@@ -1020,6 +1030,9 @@ elif [ "$FLOOR_GRANTED" = "1" ] && command -v taskpolicy >/dev/null 2>&1; then
 elif [ "$qos" = "background" ] && command -v taskpolicy >/dev/null 2>&1 \
     && [ "${PULP_TARTCI_TASKPOLICY:-}" != "0" ]; then
   taskpolicy -b "$@" || rc=$?
+elif [ "$qos" = "utility" ] && command -v taskpolicy >/dev/null 2>&1 \
+    && [ "${PULP_TARTCI_TASKPOLICY:-}" != "0" ]; then
+  taskpolicy -c utility "$@" || rc=$?
 else
   "$@" || rc=$?
 fi
