@@ -303,7 +303,7 @@ though Pulp does not distribute them:
 | [ViSQOL](https://github.com/google/visqol) | Apache-2.0 | `PULP_VISQOL_BIN` | full-reference perceptual MOS-LQO (music + speech) |
 | PEAQ (ITU-R BS.1387; e.g. GstPEAQ, PeaqB) | GPL | `PULP_PEAQ_BIN` | classic broadcast perceptual ODG — developer-local only |
 | [AQUA-Tk](https://github.com/Ashvala/AQUA-Tk) | GPL-3.0 | `PULP_AQUATK_BIN` | PEAQ port + embedding distances — developer-local only |
-| [aubio](https://github.com/aubio/aubio) | GPL-3.0 | `PULP_AUBIO_BIN` | MIR structural oracle (onset count) — a feature extractor, *not* a perceptual metric; developer-local only |
+| [aubio](https://github.com/aubio/aubio) | GPL-3.0 | `PULP_AUBIO_BIN` | MIR structural oracle (onset count), a feature extractor, *not* a perceptual metric; developer-local only |
 
 The perceptual layer is deliberately full-reference and music/general-audio; speech
 (PESQ, POLQA) and no-reference neural speech metrics (DNSMOS, NISQA) are out of scope.
