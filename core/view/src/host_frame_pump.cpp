@@ -2,9 +2,28 @@
 
 #include <pulp/view/view.hpp>
 
+#include <memory>
+
 namespace pulp::view {
 
 namespace {
+
+// Whether a callback closed the editor that this frame runs on. Closing takes
+// the root off its clock, or destroys the clock with the host.
+class ClosedInFrame {
+  public:
+    ClosedInFrame(const View* root, const FrameClock& clock)
+        : root_(root), clock_(root ? root->frame_clock() : nullptr),
+          alive_(clock.liveness_token()) {}
+    bool operator()() const {
+        return alive_.expired() || (root_ && root_->frame_clock() != clock_);
+    }
+
+  private:
+    const View* root_;
+    const FrameClock* clock_;
+    std::weak_ptr<const void> alive_;
+};
 
 // False when `closed` said, after one view's step, that the editor is gone.
 template <typename Closed> bool advance_tree(View* view, float dt, const Closed& closed) {
@@ -99,7 +118,9 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
     // Activity probes run every host tick, BEFORE the repaint decision, and never
     // imply a repaint themselves — a probe that flips a liveness flag right now
     // is reflected in this tick's decision.
-    if (!clock.pump_activity(tick.dt)) {
+    const ClosedInFrame closed(root, clock);
+    clock.pump_activity(tick.dt);
+    if (closed()) {
         tick.closed = true;
         return tick;
     }
@@ -118,10 +139,9 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
 }
 
 bool advance_host_frame(View* root, FrameClock& clock, float dt) {
-    const auto alive = clock.liveness_token();
-    const auto pass = clock.ended_passes();
-    const auto closed = [&] { return alive.expired() || clock.ended_passes() != pass; };
-    if (!clock.tick(dt))
+    const ClosedInFrame closed(root, clock);
+    clock.tick(dt);
+    if (closed())
         return false;
     if (!root)
         return true;

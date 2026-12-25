@@ -611,8 +611,7 @@ void ViewBridge::close_impl(bool retire_owner) {
     // on the tree, if any, ends here.
     if (!released_ && inside_editor_call) {
         tell_tree_owner_released();
-        if (auto* clock = view_raw_->frame_clock())
-            clock->end_pass();
+        view_raw_->set_frame_clock(nullptr);
     }
     // Detach the surfaces from the tree BEFORE dropping either. A released view
     // (release_view()) outlives this bridge's surface, so leaving the pointer in

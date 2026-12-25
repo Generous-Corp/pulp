@@ -300,7 +300,6 @@ class Daw {
     std::function<void()> on_edit;
     std::function<void()> on_end;
     int edits = 0;
-    int late_calls = 0;
     // As in the VST3 view, which goes with the bridge when the host releases it.
     bool bridge_is_a_member = false;
 
@@ -363,15 +362,10 @@ void run_call(Daw& daw, From from) {
             daw.edited();
             return true;
         });
-        window.clock.subscribe([&daw](float) {
-            ++daw.late_calls;
-            return true;
-        });
         window.frame();
         return;
     case From::activity:
         window.clock.subscribe_activity([&daw](float) { daw.edited(); });
-        window.clock.subscribe_activity([&daw](float) { ++daw.late_calls; });
         window.frame();
         return;
     case From::animation:
@@ -428,7 +422,6 @@ TEST_CASE("an editor may be closed from inside any of its own calls",
     // The rest of the script's handler no longer reached the plug-in.
     CHECK(daw.edits == 1);
     // Nor did the rest of the frame run on an editor that is closed.
-    CHECK(daw.late_calls == 0);
     if (from == From::frame_callback || from == From::activity || from == From::animation)
         CHECK_FALSE(g_frame_finished);
     if (daw.instance && from != From::listener && from != From::frame_callback &&

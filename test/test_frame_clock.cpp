@@ -329,29 +329,3 @@ TEST_CASE("FrameClock reset clears activity probes",
     clock.reset();
     REQUIRE_FALSE(clock.has_activity_subscribers());
 }
-
-TEST_CASE("ending a pass stops the frame that is running, and only that one",
-          "[view][frame_clock]") {
-    FrameClock clock;
-    int first = 0;
-    int second = 0;
-    clock.subscribe([&](float) {
-        if (++first == 1)
-            clock.end_pass();
-        return true;
-    });
-    clock.subscribe([&](float) {
-        ++second;
-        return true;
-    });
-    CHECK_FALSE(clock.tick(0.02f));
-    CHECK(second == 0);
-    CHECK(clock.tick(0.02f));
-    CHECK(second == 1);
-
-    int probes = 0;
-    clock.subscribe_activity([&](float) { clock.end_pass(); });
-    clock.subscribe_activity([&](float) { ++probes; });
-    CHECK_FALSE(clock.pump_activity(0.02f));
-    CHECK(probes == 0);
-}

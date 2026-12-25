@@ -12,12 +12,9 @@
 namespace pulp::view {
 
 class FrameClock {
-  public:
+public:
     /// Advance the clock by dt seconds. Called once per frame by the host.
-    /// False when a subscriber closed the editor: it destroyed this clock or
-    /// called end_pass(). No later subscriber ran, and the caller must touch
-    /// neither the clock nor its owner.
-    bool tick(float dt);
+    void tick(float dt);
 
     /// Current elapsed time (seconds since first tick).
     float time() const { return time_; }
@@ -65,20 +62,8 @@ class FrameClock {
     /// Fire every activity probe with dt. Call once per host tick, on the UI
     /// thread, BEFORE the host's repaint decision. Never advances the render
     /// clock (time/dt/frame) and never fires render subscribers — an idle frame
-    /// calls this but skips tick(). False as for tick().
-    bool pump_activity(float dt);
-
-    /// Ends the tick() or pump_activity() that is running now, and the frame it
-    /// belongs to. For whoever closes the editor from inside a frame while the
-    /// clock lives on. Later ticks run as usual.
-    void end_pass() noexcept {
-        ++ended_passes_;
-    }
-
-    /// Changes with every end_pass(), so a frame can tell that it was ended.
-    uint64_t ended_passes() const noexcept {
-        return ended_passes_;
-    }
+    /// calls this but skips tick().
+    void pump_activity(float dt);
 
     /// Reset all state (for testing).
     void reset();
@@ -106,7 +91,6 @@ private:
     float time_ = 0;
     float dt_ = 0;
     uint64_t frame_ = 0;
-    uint64_t ended_passes_ = 0;
     int next_id_ = 1;
     std::shared_ptr<const void> alive_ = std::make_shared<const char>('\0');
 };
