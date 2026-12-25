@@ -41,6 +41,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -322,7 +323,7 @@ def configure_input_paths(build: Path, source: Path) -> list[str]:
         except ValueError:
             continue
         if not rel.startswith("build"):
-            found.append(rel)
+            found.append(posixpath.normpath(rel))  # CMake keeps a `..`, a diff never has one
     return sorted(set(found))
 
 

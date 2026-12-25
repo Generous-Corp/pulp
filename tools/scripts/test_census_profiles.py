@@ -548,9 +548,79 @@ class CensusProfilesTests(unittest.TestCase):
         (self.root / "tools").mkdir(exist_ok=True)
         for name in ("a.json", "b.h.in"):
             (self.root / "tools" / name).write_text("", encoding="utf-8")
-        listed = " ".join(str(self.root / n) for n in ("tools/a.json", "tools/b.h.in", "build-x/gen.cmake"))
+        listed = " ".join(f"{self.root}/{n}" for n in ("tools/x/../a.json", "tools/b.h.in", "build-x/gen.cmake"))
         (build / "build.ninja").write_text(f"build build.ninja: RERUN_CMAKE | {listed} || x\n", encoding="utf-8")
         self.assertEqual(cp.configure_input_paths(build, self.root), ["tools/a.json", "tools/b.h.in"])
+
+    def gate(self, reasons: list[str], profile: str = KEY_ALL, rc: int = 0, listed: str = "CMakeLists.txt tools/a.json",
+             extra: dict | None = None) -> tuple[list[str], str]:
+        """The scripts `check_census` starts for these reasons, and what it prints."""
+        build = self.root / "build-x"
+        build.mkdir(exist_ok=True)
+        (build / "build.ninja").write_text(
+            f"build build.ninja: RERUN_CMAKE | {' '.join(f'{self.root}/{p}' for p in listed.split())} || x\n"
+            if listed else "", encoding="utf-8")
+        (self.root / cp.census.CENSUS_RELPATH).write_text(census(extra), encoding="utf-8")
+        seen: list[str] = []
+
+        def fake_run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
+            seen.append(Path(cmd[1]).name)
+            return (rc if len(seen) == 1 else 0), f"consumption_census_verified=true targets=1 profile={profile}"
+
+        out = io.StringIO()
+        with mock.patch.object(gsi, "run_tool", fake_run_tool), clean_gate_env(), contextlib.redirect_stdout(out):
+            self.assertEqual(gsi.check_census(self.root, build, "build-x", reasons), 0)
+        return seen, out.getvalue()
+
+    def test_a_change_no_configure_reads_measures_no_other_profile(self) -> None:
+        seen, out = self.gate(["README.md", "tools/b.py"])
+        self.assertEqual(seen, ["consumption_census.py"], "the local profile is still checked")
+        self.assertIn("no other profile needs a configure", out)
+
+    def test_control_a_change_that_can_move_a_profile_measures_them_all(self) -> None:
+        both = ["consumption_census.py", "census_profiles.py"]
+        for path in ("tools/a.json", "core/CMakeLists.txt", "cmake/x.cmake", "core/x.cmake.in", "core/include/b.hpp",
+                     *gsi.CENSUS_INPUT_FILES):
+            with self.subTest(path):
+                self.assertEqual(self.gate(["README.md", path])[0], both)
+
+    def test_a_file_cmake_names_measures_them_all_although_ninja_does_not_list_it(self) -> None:
+        for name, text in {"core/read.cmake": 'file(READ "${DIR}/pins.json" p) # reads it\n',
+                           "core/run.cmake": 'execute_process(\n  COMMAND py # notes.md (\n  "${DIR}/x)/run.py" -v)\n',
+                           "core/two.cmake": 'set(F "a/same.txt")\n',
+                           "test/t.cmake": 'add_test(NAME a COMMAND py only_a_test.py)\n# notes.md\n'}.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        for name in ("a/same.txt", "b/same.txt", "tools/only_a_test.py", "docs/notes.md", "tools/pins.json", "tools/run.py"):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text("", encoding="utf-8")
+        sh(self.root, "git", "add", "-A")
+        for path in ("tools/pins.json", "tools/run.py", "a/same.txt"):
+            with self.subTest(path):
+                self.assertEqual(self.gate([path])[0], ["consumption_census.py", "census_profiles.py"])
+        for path in ("b/same.txt", "tools/only_a_test.py", "docs/notes.md"):
+            with self.subTest(path):
+                self.assertEqual(self.gate([path])[0], ["consumption_census.py"])
+
+    def test_control_the_reads_ninja_leaves_out_of_this_checkout_are_named(self) -> None:
+        # Traced on 2026-12-25; each read lacks CMAKE_CONFIGURE_DEPENDS.
+        reads = ["pulp.lock", "tools/deps/shared-source-contract.txt", "tools/cmake/threejs-runtime-manifest.json",
+                 "tools/scripts/release_product_matrix.json", "tools/ci/checkout_location_guard.py",
+                 "tools/import-design/browser_capture/runtime_manifest.txt", "tools/scripts/fetch_skia_for_release.py",
+                 "tools/toolchain/check_env.py", "tools/cmake/scripts/icu_data_subset.py"]
+        self.assertEqual(gsi.named_by_cmake(HERE.parents[1], [*reads, "docs/guides/test-lanes.md"]), reads)
+
+    def test_control_a_build_that_proves_nothing_measures_them_all(self) -> None:
+        both = ["consumption_census.py", "census_profiles.py"]
+        for name, args in {"a build with fewer features": {"profile": KEY_NONE},
+                           "a profile that is not recorded": {"profile": f"{HOST}-other"},
+                           "a skipped local check": {"rc": 77},
+                           "no list of files": {"listed": ""},
+                           "a list that is cut short": {"listed": "tools/a.json"},
+                           "a profile with a feature this build lacks":
+                               {"extra": {f"{HOST}-js+skia": {"features": features("OFF", gpu="ON")}}}}.items():
+            with self.subTest(name):
+                self.assertEqual(self.gate(["README.md"], **args)[0], both)
 
     def test_the_configure_never_takes_the_checkouts_index_lock(self) -> None:
         record = Path(self._tmp.name) / "source-arg"

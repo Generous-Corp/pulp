@@ -1,5 +1,6 @@
 #include <pulp/vellum_audio/audio_display_provider.hpp>
 #include <pulp/vellum_audio/audio_widgets.hpp>
+#include <vellum/canvas/recording_canvas.hpp>
 #include <vellum/view/data_display.hpp>
 
 #include <vellum/view/screenshot.hpp>
@@ -367,15 +368,38 @@ TEST_CASE("Vellum LevelMeter matches legacy thresholds, ballistics, hold, and ac
     CHECK(green.r < yellow.r);
     CHECK(green.g > yellow.g);
     CHECK(red.g < yellow.g);
-    meter.set_levels(0.2f, 0.95f);
-    CHECK(meter.displayed_peak() > 0.0f);
-    CHECK(meter.held_peak() == 0.95f);
-    CHECK(meter.get_current_value() == meter.displayed_peak());
-    const auto held = meter.held_peak();
+
+    // A feed's levels go through the ballistics.
+    pulp::vellum_audio::AudioDisplayProvider provider({
+        {.name = "level", .shape = ::vellum::value::ChannelShape::meter},
+    });
+    const auto level = provider.find("level", ::vellum::value::ChannelShape::meter);
+    REQUIRE(level);
+    pulp::vellum_audio::LevelMeter fed(&provider);
+    fed.set_channel(*level);
+    fed.set_bounds({0, 0, 16, 96});
+    provider.publish_meter(*level, std::array{0.2f}, std::array{0.95f});
+    fed.sample();
+    CHECK(fed.displayed_peak() > 0.0f);
+    CHECK(fed.held_peak() == 0.95f);
+    CHECK(fed.get_current_value() == fed.displayed_peak());
+    ::vellum::canvas::RecordingCanvas marks;
+    fed.paint(marks);
+    CHECK(marks.count(::vellum::canvas::DrawCommand::Type::stroke_line) == 2);
+    const auto held = fed.held_peak();
     for (int i = 0; i < 120; ++i)
-        meter.set_levels(0.0f, 0.0f);
-    CHECK(meter.displayed_peak() < 0.01f);
-    CHECK(meter.held_peak() < held);
+        fed.sample();
+    CHECK(fed.displayed_peak() < 0.01f);
+    CHECK(fed.held_peak() < held);
+
+    // Levels set directly are shown at once and hold no peak: nothing ticks
+    // this meter, so a held mark would stay for good.
+    meter.set_levels(0.2f, 0.95f);
+    CHECK(meter.displayed_peak() == 0.95f);
+    CHECK(meter.held_peak() == 0.0f);
+    CHECK(meter.get_current_value() == meter.displayed_peak());
+    meter.set_levels(0.0f, 0.0f);
+    CHECK(meter.displayed_peak() == 0.0f);
 }
 
 TEST_CASE("Vellum LevelMeter honours an explicit level fill over threshold colours",
@@ -399,9 +423,7 @@ TEST_CASE("Vellum LevelMeter renders its explicit level fill colour",
     meter.set_bounds({0, 0, 128, 96});
     meter.set_level_fill(::vellum::canvas::Color{0.0f, 0.0f, 0.0f, 1.0f},
                          {::vellum::canvas::Color{0.0f, 0.0f, 1.0f, 1.0f}});
-    meter.set_levels(1.0f, 0.0f); // full-height bar after one ballistics tick
-    for (int i = 0; i < 120; ++i)
-        meter.set_levels(1.0f, 0.0f);
+    meter.set_levels(1.0f, 0.0f); // a full-height bar at once
     const auto frame = render(meter);
     REQUIRE(frame.width == 128);
     // Sample near the bottom centre, inside the bar and away from peak lines.
@@ -578,6 +600,45 @@ TEST_CASE("Vellum AnalyzerScope feed changes are rendered inside its bounds",
     const auto repeat = render(scope);
 
     require_feed_render_contract(first, second, repeat, 0, 0, 128, 96);
+}
+
+TEST_CASE("Vellum AnalyzerScope draws a themed curve and fill, as Pulp's spectrum does",
+          "[pulp-vellum-audio][render]") {
+    if (!::vellum::view::raw_rgba_render_available())
+        SKIP("Vellum CPU raster backend unavailable");
+
+    using ::vellum::canvas::Color;
+    ::vellum::view::Theme theme;
+    theme.colors["bg.surface"] = Color::rgba8(240, 240, 240);
+    theme.colors["waveform.line"] = Color::rgba8(200, 0, 0);
+    theme.colors["waveform.fill"] = Color::rgba8(0, 0, 200);
+    theme.colors["waveform.grid"] = Color::rgba8(240, 240, 240);
+    pulp::vellum_audio::AnalyzerScope scope;
+    scope.set_theme(theme);
+    scope.set_bounds({0, 0, 128, 96});
+    // Supplied bins are drawn on Pulp's -80 to 0 dB range, one every 32 pixels:
+    // along the top, level at y = 60, then down to the bottom edge.
+    const std::array bins{0.0f, 0.0f, -50.0f, -50.0f, -80.0f};
+    scope.set_bins(bins.data(), bins.size());
+
+    const auto frame = render(scope);
+    REQUIRE(frame.width == 128);
+    enum class Paint { surface, curve, fill, other };
+    const auto at = [&](std::uint32_t x, std::uint32_t y) {
+        const auto* p = &frame.pixels[static_cast<std::size_t>(y) * frame.width * 4 + x * 4];
+        if (p[0] > 220 && p[1] > 220 && p[2] > 220)
+            return Paint::surface;
+        if (p[0] > 120 && p[1] < 90 && p[2] < 90)
+            return Paint::curve;
+        return p[0] < 40 && p[1] < 40 && p[2] > 160 ? Paint::fill : Paint::other;
+    };
+    CHECK(at(16, 6) == Paint::fill);
+    CHECK(at(16, 90) == Paint::fill);
+    CHECK(at(80, 40) == Paint::surface);
+    CHECK(at(80, 60) == Paint::curve);
+    CHECK(at(80, 90) == Paint::fill);
+    CHECK(at(112, 65) == Paint::surface);
+    CHECK(at(112, 90) == Paint::fill);
 }
 
 TEST_CASE("Vellum audio provider never exposes a torn frame", "[pulp-vellum-audio][threading]") {
