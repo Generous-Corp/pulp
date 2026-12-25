@@ -466,6 +466,7 @@ void require_self_signed_refused(TlsLoopbackServer& loopback,
         trusting.set_connection_timeout(2);
         trusting.set_read_timeout(2);
         auto result = trusting.Get("/tls");
+        INFO("trusting client error: " << httplib::to_string(result.error()));
         REQUIRE(result);
         REQUIRE(result->status == 200);
         REQUIRE(result->body == "secret");
