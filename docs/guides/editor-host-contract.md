@@ -48,6 +48,14 @@ scalars, vectors and events the processor publishes from `process()`:
 - When the owner goes away, the session cuts the port with the parameter port.
   Afterwards it reports no channels and reads nothing, even if the processor
   is destroyed on another thread straight after.
+- `pulp::vellum::Editor` also takes the views out of the window before it closes
+  one whose owner has gone, so the release or cancel the window then sends to a
+  held control does not run that view's callbacks. A view that uses the
+  processor directly can ask `EditorEnv::owner_reachable()` first, and must
+  where this does not help: input to the root view itself, the `on_cancelled` of
+  a gesture in progress, the end of a drag, and `on_detached()`, which removing a
+  view can run. Input and painting between the owner's destruction and the close
+  also still run view code.
 
 Declare channels before audio runs and keep the set for the processor's life;
 the port relies on it.
@@ -430,6 +438,9 @@ reference without touching it and makes no further host calls.
 `uikit_view` (`UIView*`), `win32_window` (`HWND`), `x11_window` (an X11
 `Window` id in `window_id`), or `none` for an offscreen editor. A host asks
 `supports_parent()` before choosing a windowing API.
+
+A Vellum editor takes every kind. For an X11 parent it reads only `window_id`
+and refuses id 0; `handle` stays null.
 
 ## Performance
 

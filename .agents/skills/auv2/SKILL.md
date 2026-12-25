@@ -302,7 +302,12 @@ per plug-in, and the factory class is exported. Things to keep straight:
   sessions alive. That is why the registry holds sessions weakly and the view
   holds its session in a `shared_ptr`. By the time the editor closes the
   processor is gone, so an editor must reach the plug-in only through its
-  context.
+  context. `pulp::vellum::Editor` enforces part of that: once the port is cut
+  it takes its views out of the tree before the host detaches, because
+  detaching still sends a held control its last drag and a cancel. Taking a
+  view out can still run a gesture's `on_cancelled`, the end of a drag and
+  `on_detached()`; code there, and a root view that handles the pointer itself,
+  asks `EditorEnv::owner_reachable()` before it uses the processor.
 - `uiViewForAudioUnit:` returns an autoreleased view. A test that must observe
   the view's `-dealloc` before disposing the unit has to drain its own
   autorelease pool first. Otherwise the view outlives the unit and the
