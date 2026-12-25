@@ -26,7 +26,7 @@ const char* to_string(OpenUrlResult result) noexcept;
 /// insensitive).
 bool open_url_scheme_allowed(std::string_view url) noexcept;
 
-/// Open `url` (macOS: NSWorkspace; Linux: xdg-open, without
+/// Open `url` (macOS: NSWorkspace; Windows: the shell; Linux: xdg-open, without
 /// the host's LD_LIBRARY_PATH). Callable from the main thread. On Linux
 /// `opened` means that xdg-open was started: its own result is not known.
 OpenUrlResult open_url(std::string_view url);

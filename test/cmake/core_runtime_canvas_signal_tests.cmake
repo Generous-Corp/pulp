@@ -1534,6 +1534,11 @@ target_include_directories(pulp-test-platform-dialog-delivery PRIVATE
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pulp_add_test_suite(pulp-test-linux-native-dialogs
         LIBRARIES pulp::platform)
+elseif(WIN32)
+    pulp_add_test_suite(pulp-test-windows-native-dialogs
+        LIBRARIES pulp::platform user32 ole32)
+    target_include_directories(pulp-test-windows-native-dialogs PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/platform/src)
 endif()
 
 # D-Bus client + Linux xdg-desktop-portal file-dialog backend
