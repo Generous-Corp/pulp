@@ -22,6 +22,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
+#include "support/thread_progress.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -619,15 +620,13 @@ TEST_CASE("X11 plugin host sizes its window in physical pixels",
 
     const auto window_is = [&](unsigned want_w, unsigned want_h) {
         unsigned int w = 0, h = 0, border = 0, depth = 0;
-        for (int i = 0; i < 200; ++i) {
+        pulp::test::wait_for_condition([&] {
             host->pump_x_events();
             Window root_return = 0;
             int x = 0, y = 0;
             XGetGeometry(daw, child, &root_return, &x, &y, &w, &h, &border, &depth);
-            if (w == want_w && h == want_h)
-                break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+            return w == want_w && h == want_h;
+        });
         CHECK(w == want_w);
         CHECK(h == want_h);
     };
