@@ -126,16 +126,17 @@ inline bool classify_ordinary_loop_wrap(
 /// that reports success with an unfilled or previous-bar downbeat is refused.
 /// Call after writing the position and time signature.
 inline void set_host_bar_start(ProcessContext& ctx, double quarter_notes) noexcept {
-    if (!std::isfinite(quarter_notes)) return;
+    if (!std::isfinite(quarter_notes))
+        return;
     if (ctx.has_transport(TransportField::BeatPosition) &&
-        ctx.has_transport(TransportField::TimeSignature) &&
-        ctx.time_sig_numerator > 0 && ctx.time_sig_denominator > 0) {
+        ctx.has_transport(TransportField::TimeSignature) && ctx.time_sig_numerator > 0 &&
+        ctx.time_sig_denominator > 0) {
         // Absorbs hosts that derive the bar line from float values.
         constexpr double kTolerance = 1.0e-5;
         const double into_bar = ctx.position_beats - quarter_notes;
-        const double bar_length =
-            4.0 * ctx.time_sig_numerator / ctx.time_sig_denominator;
-        if (!(into_bar > -kTolerance && into_bar < bar_length - kTolerance)) return;
+        const double bar_length = 4.0 * ctx.time_sig_numerator / ctx.time_sig_denominator;
+        if (!(into_bar > -kTolerance && into_bar < bar_length - kTolerance))
+            return;
     }
     ctx.bar_start_beats = quarter_notes;
     ctx.transport_validity.set(TransportField::BarStart);

@@ -780,7 +780,8 @@ OSStatus auv2_test_musical_time(void* user_data,
                                 Float64* out_measure_downbeat) {
     auto* state = static_cast<AUv2TransportCallbackState*>(user_data);
     if (out_delta_samples) *out_delta_samples = 0;
-    if (out_time_sig_numerator) *out_time_sig_numerator = state->time_sig_numerator;
+    if (out_time_sig_numerator)
+        *out_time_sig_numerator = state->time_sig_numerator;
     if (out_time_sig_denominator) {
         *out_time_sig_denominator = state->time_sig_denominator;
     }
@@ -1667,8 +1668,8 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
     REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
     transport.writes_downbeat = true;
 
-    for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
-                             std::numeric_limits<double>::infinity()}) {
+    for (const double bad :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
         transport.measure_downbeat = bad;
         const auto refused = render(0);
         REQUIRE_FALSE(refused.has_transport(TransportField::BarStart));
@@ -1736,13 +1737,19 @@ TEST_CASE("AU v3 publishes the bar start the musical context reports",
         __block bool writes_downbeat = true;
         unit.musicalContextBlock = ^BOOL(double* tempo, double* numerator, NSInteger* denominator,
                                          double* beat, NSInteger* to_next, double* out_downbeat) {
-            if (tempo) *tempo = 120.0;
-            if (numerator) *numerator = 3.0;
-            if (denominator) *denominator = 4;
-            if (beat) *beat = position;
-            if (to_next) *to_next = 0;
-            if (out_downbeat && writes_downbeat) *out_downbeat = downbeat;
-            return YES;
+          if (tempo)
+              *tempo = 120.0;
+          if (numerator)
+              *numerator = 3.0;
+          if (denominator)
+              *denominator = 4;
+          if (beat)
+              *beat = position;
+          if (to_next)
+              *to_next = 0;
+          if (out_downbeat && writes_downbeat)
+              *out_downbeat = downbeat;
+          return YES;
         };
 
         AudioUnitRenderActionFlags flags = 0;

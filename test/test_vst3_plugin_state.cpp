@@ -3122,15 +3122,15 @@ TEST_CASE("VST3 publishes barPositionMusic only when the host marks it valid",
     REQUIRE(absent.bar == 1);
 
     process_context.barPositionMusic = std::numeric_limits<double>::quiet_NaN();
-    REQUIRE_FALSE(run(kMusical | SdkContext::kBarPositionValid)
-                      .has_transport(TransportField::BarStart));
+    REQUIRE_FALSE(
+        run(kMusical | SdkContext::kBarPositionValid).has_transport(TransportField::BarStart));
 
     // A previous bar's position, or an unfilled zero, is not this bar's.
     for (const double stale : {1.0, 0.0, 2.0, 8.0}) {
         CAPTURE(stale);
         process_context.barPositionMusic = stale;
-        REQUIRE_FALSE(run(kMusical | SdkContext::kBarPositionValid)
-                          .has_transport(TransportField::BarStart));
+        REQUIRE_FALSE(
+            run(kMusical | SdkContext::kBarPositionValid).has_transport(TransportField::BarStart));
     }
     // Without a meter there is nothing to check it against.
     process_context.barPositionMusic = 1.0;

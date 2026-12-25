@@ -145,9 +145,9 @@ TEST_CASE("host transport mapper publishes only a supplied, finite bar start",
     CHECK(supplied.bar_start_beats == 4.0);
     CHECK(supplied.bar == absent.bar);
 
-    for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
-                             std::numeric_limits<double>::infinity(),
-                             -std::numeric_limits<double>::infinity()}) {
+    for (const double bad :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+          -std::numeric_limits<double>::infinity()}) {
         CAPTURE(bad);
         transport.bar_start_beats = bad;
         const auto refused = apply(transport);

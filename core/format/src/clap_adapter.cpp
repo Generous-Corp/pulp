@@ -195,8 +195,7 @@ boundary::HostTransport decode_clap_transport(const clap_event_transport_t* tr,
     if ((flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) &&
         (flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE)) {
         transport.validity.set(TransportField::BarStart);
-        transport.bar_start_beats =
-            static_cast<double>(tr->bar_start) / CLAP_BEATTIME_FACTOR;
+        transport.bar_start_beats = static_cast<double>(tr->bar_start) / CLAP_BEATTIME_FACTOR;
     }
 
     // Cycle / loop range. CLAP gates this on CLAP_TRANSPORT_IS_LOOP_ACTIVE;

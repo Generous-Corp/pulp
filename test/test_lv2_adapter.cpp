@@ -1736,8 +1736,8 @@ TEST_CASE("LV2 bar start comes from one Position's beat and barBeat",
 
     // A later Position without barBeat does not inherit the old bar line.
     (void)h.run(32, {position(10.0, 1.0)});
-    REQUIRE_FALSE(h.run(32, {position(30.0, std::nullopt)}).has_transport(
-        TransportField::BarStart));
+    REQUIRE_FALSE(
+        h.run(32, {position(30.0, std::nullopt)}).has_transport(TransportField::BarStart));
 
     REQUIRE_FALSE(h.run(32, {position(10.0, std::numeric_limits<double>::quiet_NaN())})
                       .has_transport(TransportField::BarStart));

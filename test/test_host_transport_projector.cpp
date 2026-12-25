@@ -779,9 +779,8 @@ TEST_CASE("host bar start follows a loop wrap only into the reported bar",
         context.position_samples = 1'000;
         context.bar_start_beats = 4.0;
         for (auto field : {format::TransportField::BeatPosition, format::TransportField::Tempo,
-                           format::TransportField::SamplePosition,
-                           format::TransportField::Looping, format::TransportField::LoopRange,
-                           format::TransportField::BarStart})
+                           format::TransportField::SamplePosition, format::TransportField::Looping,
+                           format::TransportField::LoopRange, format::TransportField::BarStart})
             context.transport_validity.set(field);
         TransportSnapshot projected;
         REQUIRE(projector.project(context, projected) ==
