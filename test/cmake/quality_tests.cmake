@@ -188,6 +188,14 @@ if(Python3_Interpreter_FOUND)
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
     set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
 
+    # Every file under core/view, core/canvas and core/render has one owner for
+    # the Vellum cutover. The self-test checks this checkout and plants each
+    # violation (no owner, listed twice, stale row).
+    add_test(NAME core-ui-ownership-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_ui_ownership.py")
+    set_tests_properties(core-ui-ownership-selftest PROPERTIES TIMEOUT 120)
+
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
     # elsewhere a line naming one may only guard on it or comment on it.
