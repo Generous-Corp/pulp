@@ -316,6 +316,10 @@ stopped compiling and no Pulp check noticed.
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
   artifact, which also names the Pulp commit. Any lookup or digest failure
   fails the step; nothing falls back.
+  Its negative control renames the mirrored header and requires the consumer
+  compile to report that exact header as missing. It accepts both Clang's
+  `file not found` wording and GCC's `No such file or directory` wording, while
+  rejecting a diagnostic for a different header.
   Extraction refuses a member or hard link that leaves the destination (a hard
   link is resolved from the archive root), and tarfile's `data` filter repeats
   the checks. The lane refuses to extract when
@@ -911,6 +915,15 @@ both directions: the sanitizer lane goes red exactly as before, while every othe
 lane quietly stops exercising the code. `pulp-test-control-runtime-closure-sanitizer-guard`
 asserts whichever direction is true for the build it is compiled into, so each
 lane checks its own.
+
+## Git: tests start no background maintenance
+
+`git commit` can start `git maintenance run --auto`, which repacks in the
+background and can write into `.git` while a test deletes its temporary
+repository. ctest (`tools/cmake/PulpTestGitMaintenance.cmake`) and the script
+test runner (`tools/ci/source_selftests.py`) switch it off for every test. A
+test that builds git's environment from nothing must pass `maintenance.auto=false`
+and `gc.auto=0` itself, as `test_script_inputs_store.py` does.
 
 ## Windows: tests render offscreen by default
 
