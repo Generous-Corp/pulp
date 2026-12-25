@@ -228,6 +228,20 @@ def run_child(cmd: list[str], root: Path, env: dict[str, str] | None = None,
     return proc.returncode, text or ""
 
 
+def first_cmake_error(lines: list[str]) -> str:
+    """CMake's first error on one line, or "". The callers keep only the end of a
+    long log, and CMake prints hundreds of lines after the error that stopped it."""
+    for i, line in enumerate(lines):
+        if line.startswith("CMake Error"):
+            parts = [line.strip()]
+            for more in lines[i + 1:i + 12]:
+                if more.startswith(("CMake ", "Call Stack", "-- ")):
+                    break
+                parts.append(more.strip())
+            return " ".join(part for part in parts if part)[:400]
+    return ""
+
+
 def _run(cmd: list[str], root: Path, env: dict[str, str] | None = None) -> str:
     """Run one setup or configure step; "" on success, else why not."""
     shown = " ".join(cmd[:4])
@@ -240,7 +254,8 @@ def _run(cmd: list[str], root: Path, env: dict[str, str] | None = None) -> str:
     if rc != 0:
         for line in lines[-15:]:
             say(f"  {line}")
-        return f"`{shown} …` exited {rc}"
+        cause = first_cmake_error(lines)
+        return f"`{shown} …` exited {rc}" + (f": {cause}" if cause else "")
     # The lease the governor granted is the evidence the share was bounded.
     for line in lines:
         if line.startswith("[governed-build]"):
