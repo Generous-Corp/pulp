@@ -1203,8 +1203,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   at -j3 the tests that configure and build whole trees slow each other 2-4x,
   so one runner ran out of ctest time with about 1,700 tests unrun. The
   `full-build` job is a matrix of ctest shards: each builds the full tree and
-  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
-  whole suite once. A final `report` job reads each shard's recorded status,
+  runs the tests whose names hash to it (`tools/ci/nightly_shard.py`). Test
+  numbers cannot be used for this, because Catch2 lists cases in random order
+  and each build numbers them differently. Each shard uploads the list of all
+  its tests and of the ones it picked; the run fails when a test is picked
+  twice, or when any build has a test that no shard picked. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
   `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
