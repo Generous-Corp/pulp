@@ -1888,7 +1888,12 @@ request (1–300000 ms, default 3000); each stage receives only the time remaini
 Use a value longer than the operation's own schema-level timeout for offline work.
 `artifact` reauthorizes every chunk against original
 receipt/grant lineage. Human output and `--json` describe the same result;
-usage errors exit 2 and broker/policy/operation failures exit 1.
+usage errors exit 2 and broker/policy/operation failures exit 1. A failed operation prints
+why. An operation the instance does not declare is refused as `capability-unavailable`
+before a grant is requested, whatever `--profile` or `--grant` says. With an SDK whose UI
+comes from Vellum, a refusal of one of the
+[operations that UI does not serve yet](capability-control.md#operations-a-vellum-ui-does-not-serve-yet)
+also names the tracking issue and what to use instead.
 
 ### trace
 

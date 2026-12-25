@@ -1819,6 +1819,15 @@ audit` operational, and have live commands fail explicitly with
 `control-unavailable`. Pin both sides with an inspector-off shell-out test and a
 forge-dev SDK build/probe.
 
+The operations a Vellum-UI Standalone does not serve are listed three times: `kVellumControlGaps`
+(`tools/cli/control_vellum_guidance.hpp`), `vellum_mode_control_guidance()` in `pulp_mcp.cpp`, and the
+`contract` branch of `PulpPlugin.cmake`. When one starts being served, remove it from all three and from
+the table in `docs/reference/capability-control.md`. Add guidance only to a typed `not_built` or
+`capability-unavailable`: a consent or connection failure is not evidence that the target lacks it.
+Both front ends compare the operation with the instance record's `capabilities`
+(`tools/cli/control_target_capabilities.hpp`) before they request a grant. Keep that order: the broker
+grants the part of a profile the target has and then answers `permission-denied`, which hides the gap.
+
 `control capabilities` is the offline catalog verb: it answers "what can be
 called and what gates it" with no broker connection and no live instance, the
 same admission shape as `profiles`. Its `--json` prints
