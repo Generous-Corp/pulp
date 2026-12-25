@@ -129,6 +129,21 @@ class FleetSnapshot(unittest.TestCase):
                 self.assertIn("STALE" if rc else "WARNING", proc.stdout)
                 self.assertIn("Regenerate:", proc.stdout)
 
+    def test_rows_that_share_a_key_are_unreadable(self):
+        """Host, lane and class label name a row. Two of them would hide each other: one Pulp row
+        removed beside a Vellum row with the same three would read as "registration order changed"."""
+        pulp, vellum = _reg("hosta"), _reg("hosta", repo="Generous-Corp/vellum")
+        other = {**pulp, "labels": ["self-hosted", "other"]}
+        for before, after in (([pulp, vellum], [vellum]), ([vellum, pulp], [vellum]),
+                              ([pulp, other], [other]), ([pulp], [pulp, vellum])):
+            with self.subTest(before=before, after=after):
+                self._profile("hosta", before)
+                self.assertEqual(self._run("--write").returncode, 0)
+                self._profile("hosta", after)
+                proc = self._run("--check")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("more than once: hosta:pulp-gate/pulp-build-pr-head", proc.stderr)
+
     def test_a_snapshot_without_pulp_lanes_is_unreadable(self):
         """Otherwise a renamed repository would turn every removal into a warning."""
         self._profile("hosta", [_reg("hosta", repo="Other/repo")])

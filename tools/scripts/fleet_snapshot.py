@@ -186,6 +186,14 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"fleet-snapshot: UNREADABLE: {args.snapshot}: {exc}", file=sys.stderr)
         return 2
+    # Rows that share a key hide each other in compare(), so a lost Pulp row could read as a new order.
+    for name, side in ((str(args.snapshot), current), (origin, fresh)):
+        keys = [_key(r) for r in side.get("registrations", [])]
+        twice = sorted({_name(k) for k in keys if keys.count(k) > 1})
+        if twice:
+            print(f"fleet-snapshot: UNREADABLE: {name} registers more than once: "
+                  + ", ".join(twice), file=sys.stderr)
+            return 2
     # Without this, a wrong REPO would turn every removal into a warning.
     if not any(r.get("repo") == REPO for r in current.get("registrations", [])):
         print(f"fleet-snapshot: UNREADABLE: {args.snapshot} has no registration for {REPO}",
