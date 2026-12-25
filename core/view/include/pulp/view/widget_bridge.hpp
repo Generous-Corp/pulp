@@ -293,6 +293,10 @@ public:
     // could not be prepared. Retires the complete attached root rather than
     // leave any View callback borrowing a realm that is about to be destroyed.
     void force_retire_root_for_owner_teardown() noexcept;
+    // The editor is closing, perhaps from inside this bridge's own script. After
+    // this call the bridge uses its parameter store no more, not even when it is
+    // destroyed.
+    void cut_off_from_owner() noexcept;
     // Constant-work fail-close used when the realm-replacement deadline has
     // already expired. The retained realm is hidden and removed from every
     // host pump/fan-out path, then reclaimed with the owning session.
@@ -315,10 +319,6 @@ public:
     // app using @pulp/react / WidgetBridge gets `window.addEventListener
     // ('keydown', ...)` and `registerShortcut(...)` delivery without the
     // app having to install its own `View::on_global_key` lambda.
-    // Bridges register themselves in the static `all_bridges_` set in
-    // their constructor and unregister in their destructor; the set is
-    // mutex-protected because bridge construction can happen off the
-    // platform main thread in some embedding contexts.
     static void dispatch_global_key(int key_code, uint16_t modifiers, bool is_down);
 
     // Static fan-out: fire a document-level event (`mousedown`,

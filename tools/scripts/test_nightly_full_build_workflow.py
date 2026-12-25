@@ -36,13 +36,32 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
+    def test_picture_tests_get_their_python_packages_before_ctest(self) -> None:
+        names = list(self.steps)
+        step = self.steps["Install visual-analysis Python dependencies"]
+        self.assertLess(names.index("Install visual-analysis Python dependencies"), names.index("test"))
+        self.assertIn("tools/ci/install_visual_python_deps.sh", step["run"])
+        # A pip outage must not cancel the night's test run.
+        self.assertTrue(step["continue-on-error"])
+
+    def test_cmake_picks_a_python_the_locked_packages_support(self) -> None:
+        names = list(self.steps)
+        select = self.steps["Select Python"]
+        self.assertTrue(select["uses"].startswith("actions/setup-python@"))
+        version = str(select["with"]["python-version"])
+        self.assertIn(version, ("3.12", "3.13", "3.14"))
+        configure = next(n for n in names if n.startswith("Configure"))
+        self.assertLess(names.index("Select Python"), names.index(configure))
+
     def test_job_budget_is_below_the_reaper_cutoff(self):
         reaper = (WORKFLOWS / "stale-run-reaper.yml").read_text(encoding="utf-8")
         cutoff = int(re.search(r"github\.event\.inputs\.in_progress_max_minutes \|\| '(\d+)'", reaper).group(1))
         self.assertLess(self.job["timeout-minutes"], cutoff)
         # Setup (checkout, deps, configure) took about 7 minutes; allow 13.
         # Five more cover recording the result and uploading the diagnostics.
-        budget = self.steps["build"]["timeout-minutes"] + self.steps["test"]["timeout-minutes"] + 13 + 5
+        limits = {name: step["timeout-minutes"] for name, step in self.steps.items() if "timeout-minutes" in step}
+        self.assertLessEqual({"build", "test", "Install visual-analysis Python dependencies"}, set(limits))
+        budget = sum(limits.values()) + 13 + 5
         self.assertLessEqual(budget, self.job["timeout-minutes"])
         # The reaper counts from the run's start, and the report job starts
         # after the slowest shard: a shard that runs out its budget must still
@@ -92,11 +111,21 @@ class NightlyBudgetTests(unittest.TestCase):
     def test_suite_is_split_into_shards_that_cover_every_test(self):
         shards = int(self.job["env"]["CTEST_SHARDS"])
         self.assertGreaterEqual(shards, 2)
-        # Shard k of N runs tests k, k+N, k+2N, ...; shards 1..N cover the suite once.
+        # A shard runs the tests whose names hash to it. Not `-I k,,N`: two
+        # runners number the same tests differently.
         self.assertEqual(self.job["strategy"]["matrix"]["shard"], list(range(1, shards + 1)))
         self.assertEqual(self.job["env"]["CTEST_SHARD"], "${{ matrix.shard }}")
         self.assertIs(self.job["strategy"]["fail-fast"], False)
-        self.assertRegex(self.steps["test"]["run"], r'-I "\$\{CTEST_SHARD\},,\$\{CTEST_SHARDS\}"')
+        run = self.steps["test"]["run"]
+        self.assertIn('nightly_shard.py select', run)
+        self.assertIn('--shard "${CTEST_SHARD}" --of "${CTEST_SHARDS}"', run)
+        self.assertEqual(re.findall(r"-I (\S+)", run), ['"${GITHUB_WORKSPACE}/ctest-index.txt"'])
+        self.assertIn("nightly_shard.py ran --inventory ctest-inventory.json --log ctest-nightly.log || ctest_status=incomplete", run)
+        self.assertIn("ctest-inventory.json", self.steps["Upload build + test logs"]["with"]["path"])
+        report = steps(self.nightly, "report")["report"]["run"]
+        self.assertRegex(report, r'nightly_shard\.py covered --of "\$\{CTEST_SHARDS\}"')
+        self.assertIn("result=failure", report)
+        self.assertLess(report.index("nightly_ctest_report.py decide"), report.index("nightly_shard.py covered"))
         self.assertEqual(int(self.nightly["jobs"]["report"]["env"]["CTEST_SHARDS"]), shards)
 
     def test_ctest_status_comes_from_the_log_not_the_exit_code_alone(self):
@@ -110,13 +139,15 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertIn('echo "status=${ctest_status}"', run)
         self.assertNotRegex(run, r"if ctest ")
 
-    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True):
+    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True, picked=("a", "b")):
         """Run the real status block of the test step with a stub ctest and tee."""
-        import subprocess, tempfile
+        import json, subprocess, tempfile
         run = self.steps["test"]["run"]
         block = run[run.index("set +e"):run.index('echo "status=${ctest_status}"') + len('echo "status=${ctest_status}"')]
         # Keep only the ctest pipeline and the status logic: drop the long comment-only parts.
         with tempfile.TemporaryDirectory() as tmp:
+            inventory = {"shard": 1, "tests": list(picked), "picked": {str(n): t for n, t in enumerate(picked, 1)}}
+            (pathlib.Path(tmp) / "ctest-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
             out = pathlib.Path(tmp) / "out"  # GITHUB_OUTPUT target; the block's echo is read from stdout
             tee = "tee() { cat > /dev/null; return 3; }" if not tee_ok else 'tee() { command tee "$@"; }'
             script = "\n".join([
@@ -136,6 +167,54 @@ class NightlyBudgetTests(unittest.TestCase):
 
     def test_status_block_reports_a_complete_failing_run_as_fail(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8), "status=fail")
+
+    def test_status_block_reports_incomplete_when_a_picked_test_has_no_result(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8, picked=("a", "b", "c")), "status=incomplete")
+
+    def report_block(self, inventories, shard_status="build=pass\ntest=pass\n"):
+        """Run the real report step on two shards' records; return (outputs, summary)."""
+        import json, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "tools").symlink_to(ROOT / "tools")
+            for shard, inventory in inventories.items():
+                folder = root / f"shards/nightly-full-build-logs-shard-{shard}"
+                folder.mkdir(parents=True)
+                (folder / "shard-status.txt").write_text(shard_status, encoding="utf-8")
+                if inventory is not None:
+                    (folder / "ctest-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": tmp, "CTEST_SHARDS": "2",
+                   "GITHUB_OUTPUT": str(root / "out"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+            run = steps(self.nightly, "report")["report"]["run"]
+            proc = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", run], env=env, cwd=tmp,
+                                  capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            # GitHub keeps the last value written for a name.
+            outputs = dict(line.split("=", 1) for line in (root / "out").read_text(encoding="utf-8").splitlines())
+            return outputs, (root / "summary").read_text(encoding="utf-8")
+
+    @staticmethod
+    def shard_list(shard, picked, tests=("a", "b", "c")):
+        return {"shard": shard, "tests": list(tests), "picked": {str(n): t for n, t in enumerate(picked, 1)}}
+
+    def test_report_passes_only_when_the_shards_cover_every_test_once(self):
+        whole = {1: self.shard_list(1, ["a"]), 2: self.shard_list(2, ["b", "c"])}
+        outputs, summary = self.report_block(whole)
+        self.assertEqual(outputs["result"], "success")
+        self.assertIn("cover all 3 test names once", summary)
+        for name, second in {"gap": self.shard_list(2, ["b"]), "overlap": self.shard_list(2, ["a", "b", "c"]),
+                             "a test only one build has": self.shard_list(2, ["b", "c"], ("a", "b", "c", "d")),
+                             "no list": None}.items():
+            with self.subTest(name):
+                outputs, summary = self.report_block({1: whole[1], 2: second})
+                self.assertEqual(outputs["result"], "failure")
+                self.assertIn("ctest split: ", outputs["reason"])
+                self.assertNotIn("cover all", summary)
+
+    def test_report_keeps_the_reason_of_a_broken_build(self):
+        outputs, _ = self.report_block({1: None, 2: None}, "build=fail\ntest=\n")
+        self.assertEqual(outputs["result"], "failure")
+        self.assertIn("build fail", outputs["reason"])
 
     def test_status_block_reports_incomplete_when_tee_fails_even_with_a_perfect_log(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8, tee_ok=False), "status=incomplete")

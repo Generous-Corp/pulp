@@ -215,9 +215,13 @@ session through processor state should check that the published session still
 belongs to that root before clearing it.
 
 View damage schedules repaint through the Vellum host. The idle tick also
-requests a frame when the editor's visual feed has published new data. If Dawn
-bootstrap fails, the editor logs the failure once per plug-in image and rejects
-attachment. The caller can read the reason through `Editor::attach_error()`.
+requests a frame when the editor's visual feed has published new data. In an X11
+parent each tick also reads the window's input and paints the frame that is due,
+because the Vellum host has no loop of its own there.
+
+If Dawn bootstrap fails, the editor logs the failure once per plug-in image and
+rejects attachment. The caller can read the reason through
+`Editor::attach_error()`.
 
 For a root-owned `vellum::view::ScriptedUiSession`, construct the session with
 `env.params` and register the existing JSON dispatcher with
@@ -438,6 +442,9 @@ reference without touching it and makes no further host calls.
 `uikit_view` (`UIView*`), `win32_window` (`HWND`), `x11_window` (an X11
 `Window` id in `window_id`), or `none` for an offscreen editor. A host asks
 `supports_parent()` before choosing a windowing API.
+
+A Vellum editor takes every kind. For an X11 parent it reads only `window_id`
+and refuses id 0; `handle` stays null.
 
 ## Performance
 

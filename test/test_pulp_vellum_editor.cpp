@@ -53,6 +53,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -217,6 +218,17 @@ class StubHost final : public ::vellum::view::PluginViewHost {
         return true;
     }
 
+    // The callback may destroy this host, so nothing here follows it.
+    void advance_frame(double timestamp_seconds) override {
+        frame_times.push_back(timestamp_seconds);
+        repaints_at_frame = repaint_calls;
+        if (const auto callback = on_advance_frame)
+            callback();
+    }
+
+    std::vector<double> frame_times;
+    int repaints_at_frame = 0;
+    std::function<void()> on_advance_frame;
     int resume_presentation_calls = 0;
     int design_viewport_calls = 0;
     int fixed_aspect_calls = 0;
@@ -484,11 +496,6 @@ TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-ve
     CHECK(editor->size().width == 400);
     CHECK(editor->size().height == 300);
     REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::none}));
-    // An X11 parent carries window_id, not handle; the editor must not claim a
-    // parent kind its attach path cannot use.
-    CHECK_FALSE(editor->supports_parent(pulp::format::NativeParentKind::x11_window));
-    CHECK_FALSE(
-        editor->attach({.kind = pulp::format::NativeParentKind::x11_window, .window_id = 42}));
     REQUIRE(editor->size_hints().preferred_width == editor->size().width);
     REQUIRE(editor->size_hints().preferred_height == editor->size().height);
     REQUIRE(editor->set_size({640, 480, 2.0}));
@@ -499,6 +506,41 @@ TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-ve
 
     editor->invalidate();
     editor.reset();
+}
+
+TEST_CASE("Vellum editor attaches to an X11 parent by its window id", "[pulp-vellum][editor]") {
+    using pulp::format::NativeParentKind;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
+            auto stub = std::make_unique<StubHost>(options.size);
+            host = stub.get();
+            return stub;
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    REQUIRE(host != nullptr);
+    REQUIRE(editor->supports_parent(NativeParentKind::x11_window));
+
+    // StubHost attaches only to its own address, so that address stands in for
+    // the window id. Id 0 is no window, whatever the unused handle holds.
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::x11_window}));
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::x11_window, .handle = host}));
+    CHECK_FALSE(host->is_attached());
+    // The other kinds still need a handle; an id does not replace it.
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(host));
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::win32_window, .window_id = id}));
+    CHECK_FALSE(host->is_attached());
+
+    CHECK(editor->attach({.kind = NativeParentKind::x11_window, .window_id = id}));
+    CHECK(host->is_attached());
+    editor->detach();
+    CHECK_FALSE(host->is_attached());
 }
 
 TEST_CASE("Vellum view observes a bridged parameter after the UI pump", "[pulp-vellum][editor]") {
@@ -1200,6 +1242,60 @@ TEST_CASE("Vellum editor idle repaints for visual publishes and preserves view d
     fixture.editor->idle();
     CHECK(fixture.host->repaint_calls == 1);
     CHECK(fixture.host->pending_dirty_bounds().width == 3.0f);
+}
+
+TEST_CASE("Vellum editor idle drives the host's frames in an X11 parent",
+          "[pulp-vellum][editor][idle-frames]") {
+    using pulp::format::NativeParentKind;
+    TestVisualPort visual_port;
+    HookFixture fixture(&visual_port);
+    StubHost& host = *fixture.host;
+    // StubHost attaches only to its own address, so that stands in for the id.
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&host));
+
+    // Not attached: no frame.
+    fixture.editor->idle();
+    CHECK(host.frame_times.empty());
+
+    REQUIRE(fixture.editor->attach({.kind = NativeParentKind::x11_window, .window_id = id}));
+    fixture.editor->idle();
+    fixture.editor->idle();
+    REQUIRE(host.frame_times.size() == 2);
+    CHECK(host.frame_times[0] > 0.0);
+    CHECK(host.frame_times[1] >= host.frame_times[0]);
+
+    // A publish asks for its frame before the tick that paints it.
+    host.repaint_calls = 0;
+    ++visual_port.frame;
+    fixture.editor->idle();
+    REQUIRE(host.frame_times.size() == 3);
+    CHECK(host.repaints_at_frame == 1);
+
+    fixture.editor->detach();
+    fixture.editor->idle();
+    CHECK(host.frame_times.size() == 3);
+
+    // A host with its own display loop is not driven a second time.
+    REQUIRE(fixture.editor->attach({.kind = NativeParentKind::cocoa_view, .handle = &host}));
+    fixture.editor->idle();
+    CHECK(host.frame_times.size() == 3);
+}
+
+TEST_CASE("Vellum editor may be destroyed by the X11 frame it drives",
+          "[pulp-vellum][editor][idle-frames]") {
+    HookFixture fixture;
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(fixture.host));
+    REQUIRE(fixture.editor->attach(
+        {.kind = pulp::format::NativeParentKind::x11_window, .window_id = id}));
+    int frames = 0;
+    fixture.host->on_advance_frame = [&] {
+        ++frames;
+        fixture.editor.reset();
+    };
+    fixture.editor->idle();
+    CHECK(frames == 1);
+    CHECK(fixture.editor == nullptr);
+    CHECK(fixture.lifecycle.closes == 1);
 }
 
 TEST_CASE("Vellum editor in a host session asks for a frame when the processor publishes",

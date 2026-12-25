@@ -296,14 +296,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
     }
 
-    // X11 is not offered: an X11 parent carries its window in window_id with a
-    // null handle, and PluginViewHost attaches only to a pointer parent, so a
-    // claimed X11 parent could never attach. Add it once the host takes an id.
     bool supports_parent(format::NativeParentKind kind) const override {
         return kind == format::NativeParentKind::none ||
                kind == format::NativeParentKind::cocoa_view ||
                kind == format::NativeParentKind::uikit_view ||
-               kind == format::NativeParentKind::win32_window;
+               kind == format::NativeParentKind::win32_window ||
+               kind == format::NativeParentKind::x11_window;
     }
 
     bool attach(const format::NativeParent& parent) override {
@@ -311,19 +309,26 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
         if (parent.kind == format::NativeParentKind::none)
             return true;
-        if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
-            attached_ || closing_)
+        // Vellum's X11 host takes the parent's window id as the handle value.
+        // An X11 parent carries that id in window_id and leaves handle null.
+        void* const handle =
+            parent.kind == format::NativeParentKind::x11_window
+                ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(parent.window_id))
+                : parent.handle;
+        if (host_ == nullptr || handle == nullptr || !supports_parent(parent.kind) || attached_ ||
+            closing_)
             return false;
         // The start of an editor open, for a trace that compares editor stacks;
         // Vellum's host marks the other end with `editor_first_present`.
         PULP_TRACE_INSTANT("render", "editor_attach_begin");
-        if (!host_->try_attach_to_parent(parent.handle))
+        if (!host_->try_attach_to_parent(handle))
             return false;
         if (!env_.lifetime_) {
             env_.lifetime_ = std::make_shared<EditorEnv::Attachment>();
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
+        idle_drives_frames_ = parent.kind == format::NativeParentKind::x11_window;
         // No editor_first_frame slices here: they time Pulp-UI's synchronous
         // content-first open, which this editor does not do. An editor open is
         // compared across UI layers from editor_attach_begin above to the
@@ -415,7 +420,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return;
         if (presentation_pending_)
             resume_presentation_when_ready(/*timeout_applies=*/true);
-        // View damage already schedules a repaint through PluginViewHost.
+        // View damage already marks the frame as needed through PluginViewHost.
         bool published = false;
         for (std::size_t i = 0; i < visual_publish_counts_.size(); ++i) {
             const auto count = visual_feed_->publish_count(i);
@@ -424,6 +429,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         }
         if (published)
             host_->request_frame();
+        // Vellum's X11 host has no loop of its own: it reads its input and
+        // paints only here. This call may destroy the editor, so it is last.
+        if (attached_ && idle_drives_frames_)
+            host_->advance_frame(
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
     }
 
     // CLAP hides an editor with a call and leaves its view shown, so the host
@@ -711,6 +722,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     bool presentation_pending_ = false;
     bool presentation_resumed_ = false;
     bool attached_ = false;
+    // The parent is an X11 window, so idle() drives the host's frames.
+    bool idle_drives_frames_ = false;
     bool closing_ = false;
     bool invalidated_ = false;
     // Set when the host's key offers follow the native key-equivalent pass,

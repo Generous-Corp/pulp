@@ -76,6 +76,7 @@ def observation_problem(data):
     if data.get("schema_version") != 2:
         return f"schema_version {data.get('schema_version')!r}"
     for key, kind in (("plugin", str), ("attach_ok", bool), ("render_errors", int), ("block", int),
+                      ("block_count", int),
                       ("rt_audio", dict), ("reopens", list)):
         if not isinstance(data.get(key), kind) or (kind is int and isinstance(data.get(key), bool)):
             return f"{key} missing or not {kind.__name__}: {data.get(key)!r}"
@@ -210,19 +211,20 @@ def wav_peak(path):
 def wav_coverage_problem(d, path, lo=0.05, hi=0.5):
     """Why the WAV does not hold exactly the blocks that rendered, at a live level, or None.
 
-    Every block the run processed is counted in its step's audio_blocks; a failed one is in
-    render_errors and must not be in the WAV. So the WAV holds (blocks - errors) stereo blocks, up
-    to a couple of blocks run outside any step, and its peak sits in [lo, hi): silent or empty
-    audio fails the lower bound, the planted 0.9 level of a failed block the upper one."""
+    The record's block_count is every block the run processed, including those between steps (the
+    steps' own audio_blocks leave those out). A failed one is in render_errors and is not written,
+    so the WAV holds exactly (block_count - render_errors) stereo blocks, and its peak sits in
+    [lo, hi): silent or empty audio fails the lower bound, the planted 0.9 level of a failed block
+    the upper one."""
     try:
         peak, n = wav_peak(path)
     except (OSError, ValueError) as e:
         return f"WAV unreadable: {e}"
     block = d["block"]
-    blocks = sum(s.get("audio_blocks", 0) for s in d["steps"])
+    blocks = d["block_count"]
     want = blocks - d["render_errors"]
     got = n / (2 * block)
-    if n == 0 or abs(got - want) > 2:
+    if n == 0 or got != want:
         return f"WAV holds {got:g} blocks; {blocks} rendered minus {d['render_errors']} failed is {want}"
     if not lo <= peak < hi:
         return f"WAV peak {peak:.3f} outside [{lo}, {hi})"
@@ -633,8 +635,11 @@ def bad_observations_are_rejected(ctx):
           f"the good WAV is rejected: {wav_coverage_problem(good, run / 'out.wav')}")
     wav = (run / "out.wav").read_bytes()
     at = wav.index(b"data") + 8
+    one_block = bytes(good["block"] * 2 * 4)
     for body, label in ((wav[:at], "empty WAV"), (wav[:at] + bytes(len(wav) - at), "silent WAV"),
                         (wav[:at] + wav[at:at + (len(wav) - at) // 2], "half the blocks"),
+                        (wav[:-len(one_block)], "one block short"),
+                        (wav + wav[-len(one_block):], "one block extra"),
                         (wav[:at] + array.array("f", [0.9] * ((len(wav) - at) // 4)).tobytes(), "a 0.9 block")):
         path = ctx.tmp / f"bad-{label.replace(' ', '_')}.wav"
         path.write_bytes(body)

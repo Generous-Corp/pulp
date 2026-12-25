@@ -83,6 +83,16 @@ void register_editor_assets(const EditorAssets& assets) noexcept;
 /// The binary-wide record from `register_editor_assets()`, or an empty record.
 EditorAssets registered_editor_assets() noexcept;
 
+/// Name the environment variable that turns on hot reload in a DAW-hosted
+/// editor. The source `pulp_add_plugin()` generates calls this in a dev build
+/// (`PULP_DEV_BUILD`) only. The Pulp libraries are compiled once for every
+/// plug-in, so a name spelled in them would ship in every release binary.
+/// `name` must be a string literal. Static-init safe.
+void register_dev_hot_reload_env(const char* name) noexcept;
+
+/// The name from `register_dev_hot_reload_env()`, or null in a release build.
+const char* registered_dev_hot_reload_env() noexcept;
+
 /// Editor assets for the plug-in with reverse-DNS id `plugin_id`. A keyed
 /// bundle registration (`PluginRegistration::ui_*`) that declares any asset
 /// wins, so each plug-in in a multi-plug-in bundle can carry its own editor;
@@ -98,7 +108,7 @@ EditorAssets editor_assets_for(const char* plugin_id) noexcept;
 /// script runtime. Static-init safe.
 void install_scripted_editor_builder() noexcept;
 
-/// Test-only: clear the binary-wide record. NOT for production use.
+/// Test-only: clear the binary-wide record and the hot-reload variable. NOT for production use.
 void reset_editor_assets_for_testing() noexcept;
 
 } // namespace pulp::format
