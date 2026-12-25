@@ -287,13 +287,11 @@ def ownership(root: Path) -> tuple[dict[str, dict], list[str]]:
         successor = row["successor"]
         if successor:
             try:
-                successor_file = repository_file(root, successor, f"successor of {path}", repository_tracked)
-            except OwnershipError:
-                successor_file = None
-            if successor_file is None:
-                problems.append(f"successor of {path} is missing or invalid: {successor}")
-            elif not successor.startswith(tuple(directory + "/" for directory in SUCCESSOR_ROOTS)):
-                problems.append(f"successor of {path} is outside the declared successor directories: {successor}")
+                repository_file(root, successor, f"successor of {path}", repository_tracked)
+                if not successor.startswith(tuple(directory + "/" for directory in SUCCESSOR_ROOTS)):
+                    problems.append(f"successor of {path} is outside the declared successor directories: {successor}")
+            except OwnershipError as error:
+                problems.append(f"successor of {path} is missing or invalid: {error}")
         if path in kept and row["owner"] != STAYS:
             problems.append(f"{path} is pulp_kept in {D3_PATH} but {row['owner']} here")
         if (path.startswith("core/render/") and PurePosixPath(path).stem in RENDER_2D

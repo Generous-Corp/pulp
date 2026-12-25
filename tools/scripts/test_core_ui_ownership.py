@@ -64,23 +64,13 @@ class Fixture(unittest.TestCase):
             self.write(path, "\n")
             self.assertProblem(f"no owner: {path}")
 
-    def test_file_in_two_groups_fails(self):
-        value = groups()
-        value[1]["paths"].append(KEPT)
-        self.data(value)
-        self.assertProblem(f"listed twice: {KEPT}")
-
-    def test_file_twice_in_one_group_fails(self):
-        value = groups()
-        value[1]["paths"].append(MAC)
-        self.data(value)
-        self.assertProblem(f"listed twice: {MAC}")
-
-    def test_exported_file_listed_again_fails(self):
-        value = groups()
-        value[1]["paths"].append(EXPORTED)
-        self.data(value)
-        self.assertProblem(f"listed twice: {EXPORTED} (export receipt")
+    def test_file_listed_twice_fails(self):
+        for path, expected in ((KEPT, f"listed twice: {KEPT}"), (MAC, f"listed twice: {MAC}"),
+                               (EXPORTED, f"listed twice: {EXPORTED} (export receipt")):
+            value = groups()
+            value[1]["paths"].append(path)
+            self.data(value)
+            self.assertProblem(expected)
 
     def test_exported_override(self):
         value = groups() + [{"id": "override", "owner": "stays_in_pulp", "reason": "r",
@@ -130,27 +120,18 @@ class Fixture(unittest.TestCase):
         self.data(value)
         self.assertProblem("needs vellum_paths")
 
-    def test_kept_code_cannot_move_and_2d_renderer_cannot_stay(self):
+    def test_kept_code_must_stay(self):
         self.write(D3_PATH, json.dumps({"units": [{"pulp_kept": {"files": [KEPT]}}]}))
-        value = groups()
-        value[0] = {"id": "moved", "owner": "moves_to_vellum", "reason": "r", "paths": [KEPT],
-                    "vellum_gap": True}
-        self.data(value)
-        self.assertProblem("is pulp_kept")
+        for extra in ({"owner": "moves_to_vellum", "vellum_gap": True},
+                      {"owner": "deleted_with", "platforms": ["macos"]}):
+            self.data([{"id": "other", "reason": "r", "paths": [KEPT], **extra}, groups()[1]])
+            self.assertProblem(f"{KEPT} is pulp_kept in {D3_PATH} but {extra['owner']}")
+
+    def test_2d_renderer_cannot_stay(self):
         surface = "core/render/src/skia_surface.cpp"
         self.write(surface, "\n")
-        value = groups()
-        value.append({"id": "renderer", "owner": "stays_in_pulp", "reason": "r", "paths": [surface]})
-        self.data(value)
+        self.data([*groups(), {"id": "renderer", "owner": "stays_in_pulp", "reason": "r", "paths": [surface]}])
         self.assertProblem(f"{surface} is 2D renderer source")
-
-    def test_kept_code_rejects_deleted_owner(self):
-        self.write(D3_PATH, json.dumps({"units": [{"pulp_kept": {"files": [KEPT]}}]}))
-        value = groups()
-        value[0] = {"id": "deleted", "owner": "deleted_with", "reason": "r",
-                    "platforms": ["macos"], "paths": [KEPT]}
-        self.data(value)
-        self.assertProblem(f"{KEPT} is pulp_kept")
 
     def test_malformed_receipt_and_pin_path_fail_closed(self):
         self.write(".github/vellum-export-receipt/receipt.json", json.dumps({"files": [EXPORTED, EXPORTED]}))
