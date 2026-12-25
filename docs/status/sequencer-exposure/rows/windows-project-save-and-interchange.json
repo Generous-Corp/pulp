@@ -1,0 +1,57 @@
+{
+  "id": "windows-project-save-and-interchange",
+  "title": "Projects save, and DAWproject archives export and import, on Windows",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "77603abc-ba85-4ff6-bb9a-e1aeef782289",
+  "owned_paths": [
+    "core/project_package/src/native_io.cpp",
+    "test/test_project_package.cpp",
+    "tools/timeline/src/bounded_zip_archive.cpp",
+    ".agents/skills/timeline/SKILL.md",
+    "docs/status/sequencer-exposure/rows/windows-project-save-and-interchange.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/project_package/src/native_io.cpp",
+      "needles": [
+        "bool replace_open_path(",
+        "FILE_FLAG_OPEN_REPARSE_POINT); // no FILE_ATTRIBUTE_* here"
+      ]
+    },
+    {
+      "path": "tools/timeline/src/bounded_zip_archive.cpp",
+      "needles": [
+        "entries.reset();"
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "a reader that has the old `project.json` open keeps it and the save succeeds"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "The project package API and its results are unchanged; its Windows code now does what the API already promised."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No CLI verb or flag changes; export and import already existed and failed on Windows."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP tool definition or handler changes; the tools reach the same package code."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live control or capability is added."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No agent capability is added or changed."
+    }
+  }
+}
