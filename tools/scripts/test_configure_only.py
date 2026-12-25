@@ -429,7 +429,9 @@ TERM_CHILD = ("import os, pathlib, signal, sys, time\n"
               "def on_term(*_):\n"
               "    (out / 'child-term').write_text('x', encoding='utf-8'); sys.exit(143)\n"
               "signal.signal(signal.SIGTERM, on_term)\n"
-              "(out / 'child-pid').write_text(str(os.getpid()), encoding='utf-8')\n"
+              # Publish by rename: the test reads child-pid as soon as it exists.
+              "(out / 'child-pid.tmp').write_text(str(os.getpid()), encoding='utf-8')\n"
+              "os.replace(out / 'child-pid.tmp', out / 'child-pid')\n"
               "time.sleep(120)\n")
 
 # A caller that imports run_child and installs no SIGTERM handler of its own.
