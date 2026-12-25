@@ -996,7 +996,9 @@ in no ctest output at all and no label names it. `PULP_ENABLE_SCENE3D` defaults
 OFF, and for a long time nothing in `.github/workflows/` or
 `.shipyard/config.toml` set it, so the whole Renderer3D and scene3d surface ran
 nowhere while the required gate stayed green. `.github/workflows/scene3d-advisory.yml`
-is the lane that now covers it.
+is the lane that now covers it. It downloads the prebuilt Skia and Dawn archive
+that `tools/deps/manifest.json` pins (chrome/m161), so a toolchain bump changes
+what this lane tests without any workflow edit.
 
 So when you add a test behind an opt-in flag, or add a flag that gates existing
 tests, name the lane that sets it. The one-line check:
