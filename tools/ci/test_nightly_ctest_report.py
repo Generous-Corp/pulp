@@ -347,6 +347,7 @@ class RetireTests(unittest.TestCase):
     def test_a_night_with_the_test_back_restarts_the_absence_count(self):
         state = {"absent:gone": 2}
         state, removals = self.retire([[("gone", "fail")]], state, 1)
+        self.assertEqual(state["absent:gone"], 0)
         state, removals = self.retire([[("fails", "fail")]], state, 1)
         self.assertEqual(state["absent:gone"], 1)
         self.assertNotIn("gone", [name for name, _ in removals])

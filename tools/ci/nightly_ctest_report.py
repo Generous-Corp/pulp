@@ -191,6 +191,9 @@ def retire_entries(junit_paths: list[str], known: dict[str, dict], previous: dic
             if complete and streaks[absent_key] >= RETIRE_AFTER:
                 removals.append((name, f"not in the last {streaks[absent_key]} nightlies"))
             continue
+        # Seeing the name again ends any prior absence streak, even if the
+        # persisted state contains counters from earlier nights.
+        streaks[absent_key] = 0
         # A name shared by several tests has passed only when all of them ran and passed.
         streaks[name] = int(previous.get(name, 0)) + 1 if seen == {"run"} else 0
         if streaks[name] >= RETIRE_AFTER:
