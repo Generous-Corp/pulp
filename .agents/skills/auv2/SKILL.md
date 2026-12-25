@@ -944,7 +944,9 @@ during a gesture stops Logic writing its automation). `RestoreState` runs inside
 `detail::StateDirtyWatch::RestoreScope`. The save prompt itself has not been
 verified in a real DAW. REAPER 7.86 subscribes to neither property (it listens
 to 3, 12, 20 and 25) and marks a project only for parameter signals: a value
-event, a gesture or `AUParameterListenerNotify`, even with nothing changed.
+event, a gesture or `AUParameterListenerNotify`, even with nothing changed. Do
+not add one: each of those, `kAUParameterListener_AnyParameter` included, wrote
+into an existing envelope in touch and latch modes, stopped and playing.
 
 ### `pending_midi_` mutex is a slow-path correctness tool, not a fast path
 
