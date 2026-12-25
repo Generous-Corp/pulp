@@ -144,8 +144,7 @@ TEST_CASE("Script data reaches the registered widgets and paints",
     const auto after = render(ui.root);
     CHECK(changed_in_column(before, after, 0, 80) > 200);
     CHECK(changed_in_column(before, after, 80, 80) > 200);
-    // The spectrum is a thin rising line, so it changes fewer pixels.
-    CHECK(changed_in_column(before, after, 160, 80) > 100);
+    CHECK(changed_in_column(before, after, 160, 80) > 200);
 
     if (const char* dir = std::getenv("PULP_VELLUM_AUDIO_PNG_DIR"))
         CHECK(::vellum::view::render_to_file(
@@ -194,10 +193,21 @@ TEST_CASE("A silent meter paints the theme track with no peak marks, as Pulp's M
     }
     CHECK(off_track == 0);
 
-    // With a level the fill and both marks appear.
+    // With a level the fill and the peak mark appear.
     meter.set_levels(0.5f, 0.8f);
     ::vellum::canvas::RecordingCanvas lit;
     meter.paint(lit);
     CHECK(lit.count(::vellum::canvas::DrawCommand::Type::fill_rect) == 1);
-    CHECK(lit.count(::vellum::canvas::DrawCommand::Type::stroke_line) == 2);
+    CHECK(lit.count(::vellum::canvas::DrawCommand::Type::stroke_line) == 1);
+    CHECK(meter.held_peak() == 0.0f);
+
+    // An owner that advances the meter gets the held-peak mark as well, and
+    // setting a level directly clears it again.
+    meter.advance_levels(0.5f, 0.8f, 1.0f / 60.0f);
+    CHECK(meter.held_peak() > 0.0f);
+    ::vellum::canvas::RecordingCanvas advanced;
+    meter.paint(advanced);
+    CHECK(advanced.count(::vellum::canvas::DrawCommand::Type::stroke_line) == 2);
+    meter.set_levels(0.5f, 0.8f);
+    CHECK(meter.held_peak() == 0.0f);
 }

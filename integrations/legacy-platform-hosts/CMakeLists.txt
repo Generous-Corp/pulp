@@ -49,6 +49,10 @@ if(NOT _legacy_view_defs)
     set(_legacy_view_defs "")
 endif()
 
+# The plug-in hosts read their debug switches from the environment only in a dev
+# build; a release library must not carry the names.
+set(_legacy_dev_build PULP_DEV_BUILD=$<BOOL:${PULP_DEV_BUILD}>)
+
 if(APPLE)
     if(PULP_IOS)
         target_sources(pulp-view-core PRIVATE
@@ -71,6 +75,7 @@ elseif(WIN32)
     if(PULP_HAS_SKIA)
         target_sources(pulp-view-tooling PRIVATE
             ${_legacy_hosts}/win/src/plugin_view_host_win.cpp)
+        target_compile_definitions(pulp-view-tooling PRIVATE ${_legacy_dev_build})
     endif()
     if(TARGET pulp-view-webview-backend)
         target_sources(pulp-view-webview-backend PRIVATE
@@ -86,6 +91,7 @@ elseif(UNIX AND NOT ANDROID)
             ${_legacy_hosts}/linux/src/drag_drop_linux.cpp)
         target_sources(pulp-view-tooling PRIVATE
             ${_legacy_hosts}/linux/src/plugin_view_host_linux.cpp)
+        target_compile_definitions(pulp-view-tooling PRIVATE ${_legacy_dev_build})
     endif()
     if(TARGET pulp-view-webview-backend)
         target_sources(pulp-view-webview-backend PRIVATE
@@ -93,5 +99,6 @@ elseif(UNIX AND NOT ANDROID)
     endif()
 endif()
 
+unset(_legacy_dev_build)
 unset(_legacy_view_defs)
 unset(_legacy_hosts)
