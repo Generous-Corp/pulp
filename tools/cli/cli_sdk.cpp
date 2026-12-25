@@ -9,6 +9,8 @@
 
 #include "cli_common.hpp"
 #include "fetchcontent_cache.hpp"
+#include "move_directory.hpp"
+#include "powershell_download.hpp"
 #include "private_temp_dir.hpp"
 #include "release_checksum.hpp"
 #include "upgrade_url.hpp"
@@ -103,7 +105,7 @@ fs::path sdk_cache_path(const std::string& version) {
 // including an HTTP error status.
 static std::string download_command(const std::string& url, const std::string& dest) {
 #ifdef _WIN32
-    return "powershell -Command \"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + dest + "'\"";
+    return "powershell -NoProfile -Command \"" + pulp::cli::powershell_download(url, dest) + "\"";
 #else
     return "curl -fsSL -o " + shell_quote(dest) + " " + shell_quote(url);
 #endif
@@ -370,14 +372,7 @@ fs::path ensure_sdk(const std::string& version) {
     }
 
     try {
-        for (auto& entry : fs::directory_iterator(extracted)) {
-            auto dest = sdk_dir / entry.path().filename();
-            if (entry.is_directory()) {
-                fs::copy(entry.path(), dest, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-            } else {
-                fs::copy_file(entry.path(), dest, fs::copy_options::overwrite_existing);
-            }
-        }
+        pulp::cli::move_directory_contents(extracted, sdk_dir);
     } catch (const std::exception& e) {
         std::cerr << "Error installing SDK to cache: " << e.what() << "\n";
         fs::remove_all(sdk_dir);

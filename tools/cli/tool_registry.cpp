@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "tool_registry.hpp"
+#include "powershell_download.hpp"
 #include "json_parser.hpp"
 #include "json_writer.hpp"
 #include "tar_program.hpp"
@@ -1377,8 +1378,10 @@ ToolInstallResult install_binary_tool(const ToolDescriptor& tool, bool force) {
     // Download
     std::cout << "  Downloading " << tool.display_name << " " << version << "...\n";
 #ifdef _WIN32
-    auto dl = pulp::platform::exec("powershell", {"-Command",
-        "Invoke-WebRequest -Uri '" + url + "' -OutFile '" + archive_path.string() + "'"}, 300000);
+    auto dl = pulp::platform::exec(
+        "powershell",
+        {"-NoProfile", "-Command", pulp::cli::powershell_download(url, archive_path.string())},
+        300000);
 #else
     auto dl = pulp::platform::exec("curl", {"-sSfL", "-o", archive_path.string(), url}, 300000);
 #endif
