@@ -19,6 +19,7 @@
     "core/view/src/widget_bridge.cpp",
     "core/view/src/widget_bridge/bridge_dispatch.cpp",
     "core/view/src/widget_bridge/bridge_dispatch.hpp",
+    "core/view/src/widget_bridge/event_api.cpp",
     "core/view/src/widget_bridge/realm_lifecycle.cpp"
   ],
   "vellum_inherits": false,
@@ -27,6 +28,7 @@
   "vellum_ref": "Generous-Corp/vellum#1594",
   "covers_commits": [
     "36375eb0a0e22a90a018cbe39fe01de38db23ee0",
+    "5c6a07a5fff11a078078194ded546335085e3751",
     "6c2f36dd9c620989c8182872c997cd3788e678a3",
     "74d8eb264bf85e5c70b5bdb1a436bc3f13b70977",
     "b0dac4f5b133633f6b7898616f812652f43534c3"
