@@ -791,8 +791,7 @@ TEST_CASE("progress transitions reject stale regressing and retargeted updates",
 
 // The validators accept any single JSON value, so the encoder must too: a peer
 // can send a bare number, and re-encoding what was decoded must not throw.
-TEST_CASE("control codec round-trips scalar JSON payload fields",
-          "[inspect][control-protocol]") {
+TEST_CASE("control codec round-trips scalar JSON payload fields", "[inspect][control-protocol]") {
     const ControlProgressEnvelope progress{.request_id = "request-1",
                                            .receipt_id = "receipt-1",
                                            .sequence = 1,

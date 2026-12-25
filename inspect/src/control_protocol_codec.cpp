@@ -424,7 +424,8 @@ std::string encode_control_envelope(const ControlEnvelope& envelope) {
                 kind = "management-result";
                 if (!valid)
                     return;
-                payload.addMember("data", canonical_value(choc::json::parseValue(message.data_json)));
+                payload.addMember("data",
+                                  canonical_value(choc::json::parseValue(message.data_json)));
                 payload.addMember("explanation", choc::value::createString(message.explanation));
                 payload.addMember("request_id", choc::value::createString(message.request_id));
                 payload.addMember("status_id", choc::value::createString(message.status_id));

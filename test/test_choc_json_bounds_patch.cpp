@@ -15,11 +15,12 @@ namespace {
 // A heap block of exactly the document's size, so that AddressSanitizer reports
 // any read past it.
 struct ExactBuffer {
-    explicit ExactBuffer(std::string_view text)
-        : bytes(new char[text.size()]), size(text.size()) {
+    explicit ExactBuffer(std::string_view text) : bytes(new char[text.size()]), size(text.size()) {
         std::memcpy(bytes.get(), text.data(), text.size());
     }
-    std::string_view view() const { return {bytes.get(), size}; }
+    std::string_view view() const {
+        return {bytes.get(), size};
+    }
 
     std::unique_ptr<char[]> bytes;
     std::size_t size;
@@ -30,9 +31,8 @@ struct ExactBuffer {
 TEST_CASE("CHOC JSON parse rejects truncated documents in an exactly sized buffer",
           "[runtime][choc][json]") {
     for (const std::string_view text :
-         {"[", "[1", "[1,", "[1,2 ", "[ \n\t", "{", "{\"a\"", "{\"a\":", "{\"a\":1",
-          "{\"a\":\"b", "[\"abc", "[\"abc\\", "[\"\\u12", "[tru", "[nul", "[-", "[1.5e",
-          "[\"\xc3"}) {
+         {"[", "[1", "[1,", "[1,2 ", "[ \n\t", "{", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":\"b",
+          "[\"abc", "[\"abc\\", "[\"\\u12", "[tru", "[nul", "[-", "[1.5e", "[\"\xc3"}) {
         INFO("document: " << text);
         const ExactBuffer buffer(text);
         CHECK_THROWS_AS(choc::json::parse(buffer.view()), choc::json::ParseError);
