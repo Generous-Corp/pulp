@@ -140,6 +140,16 @@ if ! grep -q 'Pulp iOS HostApp: PulpSineSynth_HostApp' "${log}"; then
     exit 1
 fi
 
+# The extension's third-party notices, and the app's, name what the extension
+# links. The files are written at the end of the configure.
+for target in PulpSineSynth_AUv3 PulpSineSynth_HostApp; do
+    notices="${build_dir}/build/pulp-notices/${target}/ThirdPartyNotices.json"
+    if ! grep -q '"name": "CHOC"' "${notices}"; then
+        echo "FAIL: ${notices} does not name CHOC, which the extension links"
+        exit 1
+    fi
+done
+
 # Actually BUILD the .appex, not just configure. Configure-only smoke
 # can't catch link-time regressions like the libc++ `to_chars`
 # availability error that landed on iOS-26-SDK hosts.
