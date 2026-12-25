@@ -17,12 +17,14 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools" / "ci"))
@@ -396,8 +398,37 @@ class ScopeTests(unittest.TestCase):
             env=env, capture_output=True, text=True, encoding="utf-8", check=True)
         self.assertEqual(out.stdout.strip(), "true")
 
+    def test_incomplete_compare_records_run_every_leg(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as files:
+            json.dump([{"status": "modified"}], files)
+            files.flush()
+            out = subprocess.run(
+                [sys.executable, str(REPO / "tools/ci/release_configure_matrix.py"), "scope",
+                 "--files", files.name], capture_output=True, text=True, encoding="utf-8",
+                check=True)
+        self.assertEqual(out.stdout.strip(), "true")
+
+    def test_lock_only_change_is_in_release_configure_scope(self):
+        self.assertTrue(rcm.decide(
+            [{"filename": "pulp.lock", "status": "modified"}], inputs=set())[0])
+
+    def test_configure_input_read_error_is_not_silently_out_of_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "CMakeLists.txt"
+            path.write_text('set(x "${CMAKE_SOURCE_DIR}/missing.txt")\n', encoding="utf-8")
+            with mock.patch.object(Path, "read_text", side_effect=OSError("blocked")):
+                with self.assertRaises(rcm.PlanError):
+                    rcm.configure_inputs(root)
+
 
 class RunTests(unittest.TestCase):
+    def test_unterminated_github_env_record_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env"
+            path.write_text("KEY<<EOF\nvalue\n", encoding="utf-8")
+            with self.assertRaisesRegex(rcm.PlanError, "unterminated"):
+                rcm.read_env_file(path)
     def run_plan(self, steps):
         data = {"platform": "darwin-x64", "runner_os": "macOS", "release_tag": "v1.0.0",
                 "job_env": {"CCACHE_DISABLE": "1"}, "steps": steps}

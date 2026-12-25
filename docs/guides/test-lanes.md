@@ -946,10 +946,10 @@ and `gc.auto=0` itself, as `test_script_inputs_store.py` does.
 
 A test must not put a window on the developer's screen. ctest exports
 `PULP_TEST_OFFSCREEN=1` for every registered test unless the caller already
-set it (`tools/cmake/PulpTestOffscreen.cmake`). With Vellum's UI, its windows read
-the same settings as `VELLUM_TEST_OFFSCREEN` and `VELLUM_TEST_SHOW_WINDOWS`; ctest
-copies Pulp's values to them. Under it the macOS window hosts, popup panels and test fixtures present
-into an ordered-in window that is fully transparent, click-through and never
+set it (`tools/cmake/PulpTestOffscreen.cmake`). Vellum popup panels and test
+fixtures read the forwarded `VELLUM_TEST_OFFSCREEN` and
+`VELLUM_TEST_SHOW_WINDOWS` values. Under those settings, macOS window hosts
+present into an ordered-in window that is fully transparent, click-through and never
 activates the application (`pulp/platform/test_visibility.hpp`); the SDL host
 parks its window outside the display. Presentation stays real, so a test that
 checks frames are presented still passes. Running an app by hand is unaffected.

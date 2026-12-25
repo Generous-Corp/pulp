@@ -201,6 +201,18 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ContentError):
                 matrix_with(FULL_PLATFORMS, bad)
 
+    def test_malformed_sdk_entry_is_rejected_before_membership(self) -> None:
+        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        lock["vellum"]["sdk"]["darwin-arm64"] = {"digest": "not-a-pin"}
+        with tempfile.NamedTemporaryFile("w", suffix=".lock", delete=False) as handle:
+            json.dump(lock, handle)
+            path = Path(handle.name)
+        try:
+            with self.assertRaises(MatrixLegError):
+                release_build_matrix.locked_sdk_platforms(path)
+        finally:
+            path.unlink()
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build.yml"

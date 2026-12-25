@@ -96,7 +96,14 @@ def locked_sdk_platforms(lock_path: Path | None = None) -> frozenset[str]:
     """The platforms pulp.lock pins a Vellum SDK for."""
     path = lock_path or pulp_lock.LOCK
     try:
-        return frozenset(pulp_lock.load(path)["vellum"]["sdk"])
+        lock = pulp_lock.load(path)
+        errors = pulp_lock.validate(lock)
+        if errors:
+            raise MatrixLegError("; ".join(errors))
+        sdk = lock["vellum"]["sdk"]
+        if not isinstance(sdk, dict):
+            raise MatrixLegError("vellum.sdk must be a platform map")
+        return frozenset(sdk)
     except (KeyError, TypeError, ValueError) as exc:
         raise MatrixLegError(f"cannot read the Vellum SDK platforms from {path}: {exc}") from exc
 

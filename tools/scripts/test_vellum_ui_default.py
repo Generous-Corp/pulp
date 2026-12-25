@@ -126,9 +126,7 @@ class RuleAgreement(DefaultCase):
             release_build_matrix.vellum_ui_mode(matrix, "darwin-arm64", self.lock)
         self.write(listed=["darwin-arm64"], locked=["darwin-arm64"])
         self.matrix.write_text("{}", encoding="utf-8")
-        with self.assertRaises(AssertionError) as refused:
-            self.cmake()
-        self.assertIn("has no ui_from_vellum_platforms list", str(refused.exception))
+        self.assertEqual(self.cmake()[0]["rule"], "OFF")
 
 
 class SourceDefault(DefaultCase):

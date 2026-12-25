@@ -249,8 +249,8 @@ def configure_inputs(root: Path = REPO) -> set[str]:
             continue
         try:
             text = cmake.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+        except OSError as exc:
+            raise PlanError(f"cannot read configure input {cmake}: {exc}") from exc
         for var, tail in CMAKE_PATH_REF.findall(text):
             tail = tail.rstrip("/.")
             if not tail:
@@ -319,6 +319,8 @@ def decide(files: list[dict], inputs: set[str] | None = None,
            project_version: str | None = None) -> tuple[bool, list[str]]:
     """Return (run, reasons) for compare-API entries {filename, patch, status,
     previous_filename}."""
+    if not files:
+        raise PlanError("compare returned no file records")
     if len(files) >= COMPARE_FILE_CAP:
         return True, [f"{len(files)} changed files: the compare API stops listing at "
                       f"{COMPARE_FILE_CAP}, so nothing can be ruled out"]
@@ -326,7 +328,14 @@ def decide(files: list[dict], inputs: set[str] | None = None,
         inputs = configure_inputs()
     hits = []
     for entry in files:
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str) \
+                or not entry["filename"]:
+            raise PlanError(f"compare returned an incomplete file record: {entry!r}")
         status = entry.get("status") or "modified"
+        if status not in {"added", "modified", "removed", "renamed", "copied"}:
+            raise PlanError(f"compare returned an unknown file status: {status!r}")
+        if status == "renamed" and not isinstance(entry.get("previous_filename"), str):
+            raise PlanError(f"rename record has no previous_filename: {entry!r}")
         names = [entry.get("filename", "")]
         if entry.get("previous_filename"):
             names.append(entry["previous_filename"])
@@ -386,7 +395,12 @@ def cmd_scope(args: argparse.Namespace) -> int:
             print(f"scope unreadable ({exc}); running every leg", file=sys.stderr)
             print("true")
             return 0
-    run, reasons = decide(files)
+    try:
+        run, reasons = decide(files)
+    except PlanError as exc:
+        print(f"scope unreadable ({exc}); running every leg", file=sys.stderr)
+        print("true")
+        return 0
     for reason in reasons:
         print(f"in scope: {reason}", file=sys.stderr)
     if not run:
@@ -699,10 +713,14 @@ def read_env_file(path: Path) -> dict[str, str]:
             continue
         if "<<" in line and ("=" not in line or line.index("<<") < line.index("=")):
             key, delim = line.split("<<", 1)
+            if not key or not delim:
+                raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
             value = []
             while i < len(lines) and lines[i] != delim:
                 value.append(lines[i])
                 i += 1
+            if i == len(lines):
+                raise PlanError(f"unterminated GITHUB_ENV record for {key!r}")
             i += 1
             out[key] = "\n".join(value)
         elif "=" in line:
