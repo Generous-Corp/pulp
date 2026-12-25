@@ -151,7 +151,7 @@
       "until": "2027-01-05"
     },
     {
-      "test": "Character engine bank steady processing keeps realtime reserve",
+      "test": "performance: Character engine bank steady processing keeps realtime reserve",
       "issue": "https://github.com/Generous-Corp/pulp/issues/14154",
       "added": "2026-12-24",
       "until": "2027-01-05"
