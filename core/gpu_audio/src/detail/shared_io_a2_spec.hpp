@@ -3,8 +3,8 @@
 // Private, execution-independent A2 model contract.  This validates the
 // serialized topology before a future provider allocates rings or bindings.
 
-#include <cmath>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -44,7 +44,9 @@ enum class A2SpecError : std::uint8_t {
 
 struct A2SpecValidation {
     A2SpecError error = A2SpecError::None;
-    constexpr bool accepted() const noexcept { return error == A2SpecError::None; }
+    constexpr bool accepted() const noexcept {
+        return error == A2SpecError::None;
+    }
 };
 
 inline constexpr std::size_t kA2LayerCount = 23;
@@ -61,9 +63,13 @@ constexpr std::size_t a2_weight_count(A2Kind kind) noexcept {
     return 179u * channels * channels + 86u * channels + 2u;
 }
 
-constexpr std::uint32_t a2_receptive_field() noexcept { return 6347; }
+constexpr std::uint32_t a2_receptive_field() noexcept {
+    return 6347;
+}
 
 inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
+    if (spec.kind != A2Kind::kLite && spec.kind != A2Kind::kFull)
+        return {A2SpecError::InvalidShape};
     const auto channels = a2_channels(spec.kind);
     if (spec.sample_rate != 48000)
         return {A2SpecError::InvalidRate};
@@ -77,20 +83,19 @@ inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
         if (!std::isfinite(weight))
             return {A2SpecError::NonFiniteWeight};
 
-    // The serialized stream begins with the mono input projection scalar.
-    std::uint64_t expected_offset = 1;
+    // Mono input projection has one weight per output channel.
+    std::uint64_t expected_offset = channels;
     for (std::size_t layer = 0; layer < kA2LayerCount; ++layer) {
         const auto kernel = spec.kernels[layer];
         const auto dilation = spec.dilations[layer];
         constexpr std::array<std::uint32_t, kA2LayerCount> expected_dilations{
-            1, 3, 7, 17, 41, 101, 239,
-            1, 3, 7, 17, 41, 101, 239,
-            1, 13, 1, 3, 7, 17, 41, 101, 239,
+            1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239,
         };
         if ((layer == 14 || layer == 15) ? kernel != 15 : kernel != 6)
             return {A2SpecError::InvalidKernels};
         if (dilation != expected_dilations[layer] ||
-            static_cast<std::uint64_t>(kernel - 1) * dilation + spec.block_size >= kA2MaxRingColumns)
+            static_cast<std::uint64_t>(kernel - 1) * dilation + spec.block_size >=
+                kA2MaxRingColumns)
             return {A2SpecError::InvalidDilations};
         if (spec.offsets.layers[layer] != expected_offset)
             return {A2SpecError::InvalidOffsets};
@@ -100,10 +105,10 @@ inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
             return {A2SpecError::ResourceOverflow};
     }
     if (spec.offsets.head != expected_offset ||
-        spec.offsets.scale != expected_offset + 17u * channels ||
+        spec.offsets.scale != expected_offset + 16u * channels + 1u ||
         spec.offsets.scale + 1u != spec.weights.size())
         return {A2SpecError::InvalidOffsets};
     return {};
 }
 
-}  // namespace pulp::gpu_audio::detail
+} // namespace pulp::gpu_audio::detail
