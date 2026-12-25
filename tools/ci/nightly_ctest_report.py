@@ -123,12 +123,15 @@ def classify_case(status: str, message: str) -> str:
     skipped itself (``SKIP_RETURN_CODE=``, ``SKIP_REGULAR_EXPRESSION_MATCHED``).
     Every other reason ("Build Dependencies Missing", "Unable to find
     executable", ...) and any status this does not know is ``unrun``: the test
-    did not execute, which is never an informational skip.
+    was missing or could not be started, which is never an informational skip.
+    ctest logs a program it cannot start (missing interpreter, no execute bit,
+    not a program) as ``***Not Run`` but writes it here as ``fail`` with the
+    message ``BAD_COMMAND``.
     """
     if status == "run":
         return OUTCOME_PASS
     if status == "fail":
-        return OUTCOME_FAIL
+        return OUTCOME_UNRUN if message == "BAD_COMMAND" else OUTCOME_FAIL
     if status == "disabled" or (status == "notrun" and message.startswith("SKIP_")):
         return OUTCOME_SKIP
     return OUTCOME_UNRUN

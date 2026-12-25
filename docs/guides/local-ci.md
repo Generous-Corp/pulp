@@ -1233,7 +1233,8 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   status, and the report job reads that, or a shard with no record, as an
   incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking issue then
   names the tests still running when it stopped. A finished shard in which a
-  selected test did not run (a missing build dependency or executable; only a
+  selected test did not run (a build dependency or executable that is missing or
+  could not be started; only a
   test that skipped itself or is disabled counts as a skip) also fails, and the
   issue names the test with ctest's reason. A shard counts as incomplete when
   the exit code disagrees with the results, or when `tee` failed while writing

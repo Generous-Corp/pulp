@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,6 +75,29 @@ class ClassifyTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(report.classify_case("notrun", message), "unrun")
         self.assertEqual(report.classify_case("new-status", ""), "unrun")
+
+    @unittest.skipIf(os.name != "posix" or shutil.which("cmake") is None or shutil.which("ctest") is None,
+                     "needs a POSIX system with cmake and ctest")
+    def test_a_program_that_cannot_be_started_is_unrun_in_real_ctest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            programs = {"no-interpreter": ("#!/nonexistent/interpreter\n", 0o755),
+                        "no-execute-bit": ("#!/bin/sh\n", 0o644),
+                        "not-a-program": ("\x01\x02 garbage", 0o755)}
+            for name, (text, mode) in programs.items():
+                (root / name).write_text(text, encoding="utf-8")
+                (root / name).chmod(mode)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\nproject(unstartable NONE)\nenable_testing()\n"
+                + "".join(f'add_test(NAME {name} COMMAND "{(root / name).as_posix()}")\n' for name in programs),
+                encoding="utf-8")
+            subprocess.run(["cmake", "-S", str(root), "-B", str(root / "b")], check=True, capture_output=True)
+            junit_path = root / "junit.xml"
+            code = subprocess.run(["ctest", "--test-dir", str(root / "b"), "--output-junit", str(junit_path)],
+                                  capture_output=True).returncode
+            found = report.read_junit(str(junit_path))
+        self.assertEqual({case.name: case.outcome for case in found}, {name: "unrun" for name in programs})
+        self.assertEqual(report.classify_junit(found, code), "unrun")
 
     def test_exit_code_must_agree_with_the_results(self):
         self.assertEqual(report.classify_junit(cases("pass"), 8), "incomplete")
