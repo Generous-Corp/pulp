@@ -1571,12 +1571,13 @@ the server: the Linux plug-in host builds GPU surfaces regardless of
 case sets `PULP_TEST_X11_HOST_CPU_ONLY=1` and stays unattached.
 
 `pulp-test-editor-formats-x11` never skips: with no display it fails, with or
-without a variable. Only a Linux build with Vellum's UI has it, so no pull
-request check runs it until `pulp.lock` pins a Linux Vellum SDK and the job turns
-that mode on. A green Linux job says nothing about it before then. Its editors
-draw on Mesa's software Vulkan driver, for which the job already installs
-`mesa-vulkan-drivers` and `libvulkan1` beside `xvfb`; without them every case
-fails at the first picture.
+without a variable. Only a Linux build with Vellum's UI has it, and
+`x11-editor-gate.yml` makes that build. A green Linux job of `build.yml` says
+nothing about it. The gate names each case in `tools/ci/x11_editor_cases.py` and
+fails when one is missing, skipped or disabled, so a new or renamed `TEST_CASE`
+in `test/test_editor_formats_x11.cpp` has to be added there. Its editors draw on
+Mesa's software Vulkan driver (`mesa-vulkan-drivers`, `libvulkan1`); without it
+every case fails at the first picture.
 A test that opens a real window must not use `EditorEnvironment`, which sets
 `DISPLAY` to a placeholder.
 

@@ -1282,6 +1282,12 @@ if(Python3_Interpreter_FOUND)
         "${CMAKE_SOURCE_DIR}/tools/ci/test_ctest_gate_args.py")
     set_tests_properties(ctest-gate-args-selftest PROPERTIES TIMEOUT 120)
 
+    # x11-editor-cases-selftest pins what the X11 editor gate accepts: each case
+    # by name, run and passed, never one that is missing, skipped or disabled.
+    add_test(NAME x11-editor-cases-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_x11_editor_cases.py")
+    set_tests_properties(x11-editor-cases-selftest PROPERTIES TIMEOUT 60)
+
     # ctest-cost-data-selftest pins the trusted cost-data restore: which
     # events may download it and what a partial or hostile archive may do.
     add_test(NAME ctest-cost-data-selftest COMMAND ${Python3_EXECUTABLE}

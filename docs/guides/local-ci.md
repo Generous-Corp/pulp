@@ -4719,9 +4719,13 @@ or its own message), and the fix is to add it to `PULP_PR_FAST_NEEDS_BUILD`.
 The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
 virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
 `libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
-on. The job does not build that suite yet: it needs a Linux build with Vellum's
-UI, and `pulp.lock` pins no Linux Vellum SDK. To run it on an Ubuntu machine,
-install the same packages and configure Pulp with such an SDK.
+on. That suite needs a Linux build with Vellum's UI, which `x11-editor-gate.yml`
+makes on the Vellum SDK that `pulp.lock` pins for Linux. The gate reports on every
+pull request and merge group, and passes without building when the change cannot
+reach the suite. Otherwise it fails unless every case ran and passed. To run the
+suite on an Ubuntu machine, install the same packages, use the gate's configure
+line, build `pulp-test-editor-formats-x11`, and run
+`python3 tools/ci/x11_editor_cases.py run --build-dir <dir>`.
 
 ### The full-lane dispatch tests the merge ref (`pr_number`)
 

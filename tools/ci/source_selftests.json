@@ -2303,6 +2303,13 @@
       ]
     },
     {
+      "name": "x11-editor-cases-selftest",
+      "argv": [
+        "{repo}/tools/ci/test_x11_editor_cases.py"
+      ],
+      "timeout": 60.0
+    },
+    {
       "name": "yoga-oracle-pin-lockstep-selftest",
       "argv": [
         "{repo}/tools/scripts/test_check_yoga_oracle_pin.py"

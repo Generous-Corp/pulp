@@ -1,0 +1,13 @@
+{
+ "name": "x11-editor-cases-selftest",
+ "record": {
+  "entry": "tools/ci/test_x11_editor_cases.py",
+  "inputs": [
+   ".github/workflows/x11-editor-gate.yml",
+   "test/test_editor_formats_x11.cpp",
+   "tools/ci/test_x11_editor_cases.py",
+   "tools/ci/x11_editor_cases.py"
+  ],
+  "kind": "python"
+ }
+}
