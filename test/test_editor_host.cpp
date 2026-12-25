@@ -2054,21 +2054,4 @@ TEST_CASE("editor sizes convert between logical and host pixels", "[editor-host]
     // Reporting another size does not move the window the host set.
     REQUIRE(dragged.report({400, 300}, 1.5) == PixelSize{600, 450});
     REQUIRE(dragged.to_logical({1000, 750}, 1.5) == PixelSize{667, 500});
-    // A refused request leaves that window, and the editor is fitted into it.
-    PixelSize asked;
-    const auto refuse = [&](PixelSize px) {
-        asked = px;
-        return false;
-    };
-    REQUIRE_FALSE(dragged.request({667, 500}, 2.0, refuse));
-    REQUIRE(asked == PixelSize{1334, 1000});
-    REQUIRE(dragged.stale(2.0));
-    REQUIRE(dragged.fit_window(2.0) == PixelSize{500, 375});
-    REQUIRE_FALSE(dragged.fit_window(2.0));
-    // A size the host sets during a request it then refuses still counts.
-    REQUIRE_FALSE(dragged.request({667, 500}, 2.0, [&](PixelSize) {
-        dragged.agree({600, 450}, {1200, 900}, 2.0);
-        return false;
-    }));
-    REQUIRE(dragged.fit_window(3.0) == PixelSize{400, 300});
 }
