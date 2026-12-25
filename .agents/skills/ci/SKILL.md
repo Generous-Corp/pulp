@@ -6464,6 +6464,12 @@ bisectable.
   `clap.state` round-trip. The lane also runs the `@danielraffel/web-player` adapter unit
   tests (`packages/pulp-web-player` — `npm test`), which include an ABI-parity
   check that the worklet's inlined CLAP struct offsets match `wclap-abi.mjs`.
+  Those two pages host PulpGain, an effect, so they cannot see an instrument
+  that loads and stays silent. Two more steps do: `wclap-processor-sound.mjs`
+  drives the shipped worklet in Node with the in-repo `TestTone` and PulpGain,
+  and `validate-pages.mjs` starts every assembled page and checks its output.
+  The gallery repositories are not pinned, so on pull requests and merge groups
+  a failing gallery page only warns; a publishing run fails and does not deploy.
   Hard-won gotchas encoded there: posting a `WebAssembly.Module` INTO an
   AudioWorklet is silently dropped in Chrome (transfer the raw bytes and compile
   in-worklet), and transferring an `ArrayBuffer` OUT of an AudioWorklet is
