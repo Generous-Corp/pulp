@@ -37,7 +37,7 @@
               "type": "string",
               "minLength": 1,
               "pattern": "^(?!/)(?!\\./)(?!.*(?:\\\\|/{2,}|\\s|/$))(?!(?:.*/)?\\.\\.(?:/|$)).+$",
-              "description": "Anchored at the repo root: no leading '/' or './', no backslashes, no whitespace, no '..' segment, no doubled or trailing slash. A leading dot is fine — .github/ and .agents/ are real ownership surfaces."
+              "description": "Anchored at the repo root: no leading '/' or './', no backslashes, no whitespace, no '..' segment, no doubled or trailing slash. A markdown file may name one section by its heading anchor, 'docs/reference/cli.md#kit'; each new one narrows the check and needs its own review. A leading dot is fine — .github/ and .agents/ are real ownership surfaces."
             }
           },
           "_doc": {

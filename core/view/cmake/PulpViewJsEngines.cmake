@@ -80,18 +80,18 @@ if(PULP_JS_ENGINE STREQUAL "v8")
     # acceptance or packaging contract, so selection fails loudly.
     if(IOS OR PULP_IOS)
         message(FATAL_ERROR
-            "PULP_JS_ENGINE=v8 is not supported on iOS: the pinned m158 V8 "
+            "PULP_JS_ENGINE=v8 is not supported on iOS: the pinned m161 V8 "
             "artifact is a jitless simulator framework validated only for "
             "provider provenance/header consumption; Pulp has no device/AUv3 "
             "runtime acceptance or packaging contract. Use QuickJS (the default) "
             "or JSC.")
     endif()
-    # The sealed m158 Android provider was built with NDK API 29. Refuse a
+    # The sealed m161 Android provider was built with NDK API 29. Refuse a
     # lower-minSdk consumer instead of allowing a library that may load only on
     # newer devices than the application advertises.
     if(ANDROID AND ANDROID_NATIVE_API_LEVEL LESS 29)
         message(FATAL_ERROR
-            "PULP_JS_ENGINE=v8 on Android requires API 29+ for the pinned m158 "
+            "PULP_JS_ENGINE=v8 on Android requires API 29+ for the pinned m161 "
             "provider (configured API ${ANDROID_NATIVE_API_LEVEL}). Raise "
             "ANDROID_NATIVE_API_LEVEL/minSdk, use QuickJS, or rebuild V8 for the "
             "lower API and update the provider receipt.")
@@ -105,6 +105,13 @@ if(PULP_JS_ENGINE STREQUAL "v8")
             "the advanced V8_INCLUDE_DIR + V8_LIB_DIR overrides for a local build.")
     endif()
     target_link_libraries(pulp-view-script PRIVATE v8::v8)
+    # A macOS plug-in or app that links this engine loads @rpath/libv8.dylib, so
+    # the library has to travel inside the bundle. Registering it here, before
+    # any plug-in target exists, makes pulp_stage_runtime_dependencies() copy it
+    # beside every image that has a load command for it, and only those.
+    if(APPLE)
+        pulp_register_macho_linked_runtime_dependency_target(v8::v8)
+    endif()
     set(PULP_HAS_V8_ACTUAL ON)
 
     # Provider identity — the pinned provider IS the sealed v8-builder libv8
@@ -127,7 +134,7 @@ if(PULP_JS_ENGINE STREQUAL "v8")
         # regardless of sibling-field order within the entry (a name→version text
         # bridge breaks when a braces-delimited field like "upstream": { ... } is
         # reordered ahead of "version"). The tag may carry an LKGR suffix (e.g.
-        # "v8-m158-15.8.62.6-<sha>", "v8-15.2.24-lkgr-<sha>", or the older
+        # "v8-m161-16.1.169.2-<sha>", "v8-15.2.24-lkgr-<sha>", or the older
         # bare "v8-15.1.27"); discard an optional milestone prefix and reduce
         # it to the dotted-numeric run so the gate compares the runtime version
         # rather than the full release tag.

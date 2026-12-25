@@ -500,7 +500,7 @@
       "name": "Dawn",
       "category": "render",
       "license": "BSD-3-Clause",
-      "version": "chrome/m158 deps (bundled in Skia toolchain)",
+      "version": "chrome/m161 deps (bundled in Skia toolchain)",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://dawn.googlesource.com/dawn",
       "upstream": {
@@ -510,7 +510,7 @@
       "documented_in_notice_md": true,
       "link_targets": ["gpu-runtime-dawn", "skia::dawn", "skia::skia"],
       "link_feature": "PULP_SKIA_PROVIDES_DAWN",
-      "notes": "Bundled through the Skia chrome/m158 prebuilt toolchain (danielraffel/skia-builder fork). Exact Dawn revision tracks Skia's DEPS file at be7d7c3e996e567eda7dc9774274f7a0103cdb8c; the bundled build reports Dawn SHA1 1716e88cc9e58398fab5d4473f7f2e858667b677 (include/dawn/dawn_version.h).",
+      "notes": "Bundled through the Skia chrome/m161 prebuilt toolchain (danielraffel/skia-builder fork). Exact Dawn revision tracks Skia's DEPS file at 140960a2cd66c39054175e602f777a818bc24432; the bundled build reports Dawn SHA1 34b40be8613254ef6e726db2c1f856707f9fbfb5 (include/dawn/dawn_version.h).",
       "source_files": [
         "CMakeLists.txt",
         "tools/build-skia.sh",
@@ -707,7 +707,7 @@
       "name": "ICU",
       "category": "canvas",
       "license": "Unicode-3.0 (+ ICU, BSD, IPADIC/ICOT notices for bundled dictionaries)",
-      "version": "78.2 (bundled in Skia chrome/m158)",
+      "version": "78.2 (bundled in Skia chrome/m161)",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://github.com/unicode-org/icu",
       "upstream": {
@@ -722,7 +722,7 @@
         "tools/cmake/PulpSkiaIcuData.cmake",
         "tools/cmake/scripts/icu_data_subset.py"
       ],
-      "notes": "Linked through Skia's prebuilt libskunicode_icu.a (danielraffel/skia-builder chrome/m158); the embedded data identifies itself as ICU 78.2 (icuver.res, symbol icudt78_dat). License text from unicode-org/icu tag release-78.2. Pulp links the data subsetted by tools/cmake/scripts/icu_data_subset.py (PULP_ICU_DATA_SUBSET): collation, time-zone, currency, display-name, unit, transliteration, spell-out, IDNA, converter and spoof data removed; break-iterator rules and dictionaries (cjdict, lao, burmese, thai, khmer), normalization, properties, converter aliases and locale resolution kept."
+      "notes": "Linked through Skia's prebuilt libskunicode_icu.a (danielraffel/skia-builder chrome/m161); the embedded data identifies itself as ICU 78.2 (icuver.res, symbol icudt78_dat). License text from unicode-org/icu tag release-78.2. Pulp links the data subsetted by tools/cmake/scripts/icu_data_subset.py (PULP_ICU_DATA_SUBSET): collation, time-zone, currency, display-name, unit, transliteration, spell-out, IDNA, converter and spoof data removed; break-iterator rules and dictionaries (cjdict, lao, burmese, thai, khmer), normalization, properties, converter aliases and locale resolution kept."
     },
     {
       "name": "Inter",
@@ -1633,7 +1633,7 @@
       "name": "Skia",
       "category": "canvas",
       "license": "BSD-3-Clause",
-      "version": "chrome/m158",
+      "version": "chrome/m161",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://skia.googlesource.com/skia.git",
       "upstream": {
@@ -1642,7 +1642,7 @@
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["skia::skia"],
-      "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Linux, Windows, Android closure exports and all three macOS selectors use chrome/m158-attested.2, matching the assets in gpu-runtime's renderer lock. The universal macOS archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. iOS and Wasm use the chrome/m158 source revisions, with iOS archives from chrome/m158-attested.2. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
+      "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Every selector uses chrome/m161-attested.3, matching the assets in gpu-runtime's renderer lock; the three macOS selectors share its universal archive. That archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
       "vellum_mirror_renderer": {
         "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip",
         "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc",
@@ -1653,73 +1653,73 @@
       "vellum_renderer_drift_check": {
         "note": "tools/deps/audit.py --strict reads gpu-runtime's renderer lock at this commit, which must equal vellum-gpu-runtime's upstream.commit, and fails unless its macos-arm64 sha256 equals release_assets.mac-universal.sha256, every other mac-* release asset carries that same digest (an x86_64-only or arm64-only macOS build forwards to gpu-runtime too, and its lock pins one macOS asset), and its milestone equals this entry's version. PULP_VELLUM_CHECKOUT=<vellum checkout> reads the same commit from a local clone instead of raw.githubusercontent.com.",
         "repository": "https://github.com/Generous-Corp/vellum",
-        "commit": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835",
+        "commit": "55940e93598fe529a70da8b17015fce3d34944d4",
         "path": "gpu-runtime/renderer-lock.json",
         "lock_platform": "macos-arm64",
         "pulp_release_asset": "mac-universal"
       },
       "determinism": {
-        "skia_branch": "chrome/m158",
-        "skia_commit": "be7d7c3e996e567eda7dc9774274f7a0103cdb8c",
-        "built_dawn": "1716e88cc9e58398fab5d4473f7f2e858667b677",
-        "skia_builder_ref": "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2",
+        "skia_branch": "chrome/m161",
+        "skia_commit": "140960a2cd66c39054175e602f777a818bc24432",
+        "built_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+        "skia_builder_ref": "df27b46b562fa60f758735ab9296f15c0045e056",
         "skia_builder_fork": "https://github.com/danielraffel/skia-builder",
         "skia_python_smoke_version": "144.0.post2",
         "release_assets": {
           "android-arm64-v8a": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-android-arm64-v8a-gpu-release.zip",
-            "sha256": "d3918db7623dad9835c8ac171ff5d75b75a9b6322672329df7845fedc0957734"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-android-arm64-v8a-gpu-release.zip",
+            "sha256": "3937ef24b187020a5dfa46fea6c0412b7c11eb277d32676a607afee543039d65"
           },
           "android-x86_64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-android-x86_64-gpu-release.zip",
-            "sha256": "17d5a1784ad8cb143cc7b02a6e10064f9c7bf04ddfbd9c994fd0fdb5232643b1"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-android-x86_64-gpu-release.zip",
+            "sha256": "a912b1b6c70b5acdc8220834940a918f9ccf199b7645d5e3aa739b44844c9162"
           },
           "ios-device-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-ios-device-arm64-gpu-release.zip",
-            "release_tag": "chrome/m158-attested.2",
-            "sha256": "a7fa6acf1a9ca0f7d208e7ec913bbfe65d8acef1b0cf909e84c00b5dbb8c5070"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-ios-device-arm64-gpu-release.zip",
+            "release_tag": "chrome/m161-attested.3",
+            "sha256": "bd775440cc435c490d7447bf5168a773e11680f62d125e6ce6df550c242ef123"
           },
           "ios-simulator-arm64-x86_64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
-            "release_tag": "chrome/m158-attested.2",
-            "sha256": "c112e1f0866891cd356c096c05b435f26e11381e4e81de81fb0cbf36dd2a4cb8"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-ios-simulator-arm64-x86_64-gpu-release.zip",
+            "release_tag": "chrome/m161-attested.3",
+            "sha256": "9eaeac48f387c4751bb2920735b010eb6b3471d9854b11728bd401ac457b60c6"
           },
           "linux-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-linux-arm64-gpu-release.zip",
-            "sha256": "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-linux-arm64-gpu-release.zip",
+            "sha256": "28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c"
           },
           "linux-x64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-linux-x64-gpu-release.zip",
-            "release_tag": "chrome/m158-attested.2",
-            "sha256": "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-linux-x64-gpu-release.zip",
+            "release_tag": "chrome/m161-attested.3",
+            "sha256": "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd"
           },
           "mac-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
-            "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip",
+            "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
           },
           "mac-universal": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
-            "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip",
+            "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
           },
           "mac-x86_64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-mac-universal-gpu-release.zip",
-            "sha256": "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip",
+            "sha256": "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
           },
           "wasm-wasm32": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158/skia-build-wasm-wasm32-gpu-release.zip",
-            "sha256": "a3382b3a53d13780667f7db9d9969c42d531451e55de35faaadf4e62f64ce357"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-wasm-wasm32-gpu-release.zip",
+            "sha256": "da554f54e2d71bb829e7cf2b29042d5d5c2582cfdcc5ba15152dc568e03a96c3"
           },
           "win-arm64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-win-arm64-gpu-release.zip",
-            "sha256": "b66098dddaebf1185b7b6778709b02eccfeaad6774836f63bd36c7cf46b6d248"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-win-arm64-gpu-release.zip",
+            "sha256": "e0c9cd3f7cd96adebee32e4ea02e89a5028be66e62d96a4fce0c79c2e68a8d87"
           },
           "win-x64": {
-            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m158-attested.2/skia-build-win-x64-gpu-release.zip",
-            "sha256": "6ce4bc023a4d3254301598eb351e13c1f1cef82fd284daa7f7a9fb637aec50d0"
+            "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-win-x64-gpu-release.zip",
+            "sha256": "57436033c670e1fe42155046e16cc2c1e40bb59ffbb9b8ddad1770ac96753883"
           }
         },
         "web_toolchain": {
-          "emscripten": "6.0.2",
+          "emscripten": "7.0.0",
           "wasi_sdk": "25.0",
           "note": "Skia's C++ headers and Emscripten's webgpu_cpp.h are not stable APIs. The wasm slice is only validated against this toolchain tuple; bump the tuple and the Skia pin together."
         },
@@ -1914,7 +1914,7 @@
       "name": "V8",
       "category": "view",
       "license": "BSD-3-Clause",
-      "version": "v8-m158-15.8.62.6-38351a002e2c",
+      "version": "v8-m161-16.1.169.2-5c08698e9a53",
       "external_names": [
         "v8-build"
       ],
@@ -1931,60 +1931,60 @@
         "tools/cmake/PulpV8Windows.cmake",
         "tools/scripts/fetch_v8_for_release.py"
       ],
-      "notes": "Optional JS engine backend, selected with PULP_JS_ENGINE=v8 (default is QuickJS; JSC is opt-in on Apple). Sealed, embeddable, shared V8 prebuilt via the danielraffel/v8-builder fork — exports only v8::/cppgc::, keeps ICU/zlib/Abseil internal so it coexists with Skia's bundled ICU without ODR clashes; Intl on supported desktop/mobile backends. The m158 Android provider has NDK API level 29, so V8 selection fails closed below Android API 29 while Pulp's general QuickJS-capable Android floor remains 26. V8 remains unavailable as a Pulp iOS runtime, where QuickJS and JSC are supported; the published jitless simulator framework is retained only for provider/header provenance validation and is marked library=false so Pulp cannot select it. This V8 release is milestone-matched to Pulp's active Skia chrome/m158 and built-Dawn generation. paired_skia and paired_dawn are the exact revisions actually built into the validated chrome/m158 provider pair; chromium_dawn records Chromium M158's separate Dawn DEPS pin, and dawn_matches_chromium states whether they coincide. The provider-identity/ODR gate remains mandatory even for matched milestones. Re-bake CI goldens when either provider pin moves. Consumed by tools/scripts/fetch_v8_for_release.py + tools/cmake/FindV8.cmake (unpacks to external/v8-build/<platform>/).",
+      "notes": "Optional JS engine backend, selected with PULP_JS_ENGINE=v8 (default is QuickJS; JSC is opt-in on Apple). Sealed, embeddable, shared V8 prebuilt via the danielraffel/v8-builder fork — exports only v8::/cppgc::, keeps ICU/zlib/Abseil internal so it coexists with Skia's bundled ICU without ODR clashes; Intl on supported desktop/mobile backends. The m161 Android provider has NDK API level 29, so V8 selection fails closed below Android API 29 while Pulp's general QuickJS-capable Android floor remains 26. V8 remains unavailable as a Pulp iOS runtime, where QuickJS and JSC are supported; the published jitless simulator framework is retained only for provider/header provenance validation and is marked library=false so Pulp cannot select it. This V8 release is milestone-matched to Pulp's active Skia chrome/m161 and built-Dawn generation. paired_skia and paired_dawn are the exact revisions actually built into the validated chrome/m161 provider pair; chromium_dawn records Chromium M161's separate Dawn DEPS pin, and dawn_matches_chromium states whether they coincide. The provider-identity/ODR gate remains mandatory even for matched milestones. Re-bake CI goldens when either provider pin moves. Consumed by tools/scripts/fetch_v8_for_release.py + tools/cmake/FindV8.cmake (unpacks to external/v8-build/<platform>/).",
       "determinism": {
         "v8_builder_fork": "https://github.com/danielraffel/v8-builder",
-        "v8_builder_ref": "bf4751122bf0c2c916336c73e7806e1d714536d6",
-        "v8_builder_tag_ref_url": "https://api.github.com/repos/danielraffel/v8-builder/git/ref/tags/v8-m158-15.8.62.6-38351a002e2c",
+        "v8_builder_ref": "17b560892f1635067bdd7c2bf365f7ab50906b93",
+        "v8_builder_tag_ref_url": "https://api.github.com/repos/danielraffel/v8-builder/git/ref/tags/v8-m161-16.1.169.2-5c08698e9a53",
         "pair_kind": "chromium-milestone",
-        "milestone": 158,
-        "skia_release_tag": "chrome/m158",
-        "built_revision": "38351a002e2c2890eca99d3abb6622728bfd7798",
-        "release_metadata_url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/release-metadata.json",
-        "release_metadata_sha256": "5393fe41d2b16e39bed2e5e526dab8e08bc1d4b865eb13ea5b3056c05b67e6b1",
+        "milestone": 161,
+        "skia_release_tag": "chrome/m161",
+        "built_revision": "5c08698e9a53c4eb8817c2567ec1685316084e3c",
+        "release_metadata_url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/release-metadata.json",
+        "release_metadata_sha256": "8d10846e0e661dd1668e85ee9f736f8a3bc4571ed4d8979167848789ada492da",
         "release_immutable": false,
-        "pair_manifest_sha256": "8683f27de9aaf6b475674a010f2e440da1eee27aef49be868fce979f468d1bf8",
-        "chromium_revision": "d2067763a368f109b39e92ca32e96bac3d5c864d",
-        "chromium_deps_blob": "cff14be9b26dd7437794494ac0112934a282a46d",
-        "chromium_branch": "8127",
-        "chromium_skia": "759bfdeaae370993f1ddc5f2168145770936288d",
-        "paired_skia": "be7d7c3e996e567eda7dc9774274f7a0103cdb8c",
-        "skia_matches_chromium": false,
-        "paired_dawn": "1716e88cc9e58398fab5d4473f7f2e858667b677",
-        "chromium_dawn": "9d8c987511586369a104a619f137b6700e9b05e2",
+        "pair_manifest_sha256": "d30ec4833eb6a970e4f38d407e365a02ab9cea52ddda4e59719bcbb6ef1d9276",
+        "chromium_revision": "42804a2a5aca5f9b6d198f8331f9819179555a0d",
+        "chromium_deps_blob": "361afc75c54fb47605849599ac01028bb2d0cd08",
+        "chromium_branch": "8219",
+        "chromium_skia": "140960a2cd66c39054175e602f777a818bc24432",
+        "paired_skia": "140960a2cd66c39054175e602f777a818bc24432",
+        "skia_matches_chromium": true,
+        "paired_dawn": "34b40be8613254ef6e726db2c1f856707f9fbfb5",
+        "chromium_dawn": "48844d8a3b785f3d5128e2743580c7b24142a8b2",
         "dawn_matches_chromium": false,
         "release_assets": {
           "mac-arm64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-mac-arm64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "828ec374aad252afd284da044743c2099ce3c9401d5e914df79aec4713517eff"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-mac-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "fd80ed7c08c7f1f6fcc1eeafc712073d2bba3b35d057b5093cdbfab1c70ed93c"
           },
           "mac-x86_64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-mac-x86_64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "1a7469d27467d6aa53a7911c03cb274ce5028128eea560239c9fef2615a4bc67"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-mac-x86_64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "174218f21dfbbd080c36934ad56114ab3d5bb566f01e301719744476703bbdff"
           },
           "linux-x64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-linux-x64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "3b0c433ce3038fbad07b53ff8c8332af44f5ccdae1002f9841777d05d5076ecc"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-linux-x64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "e1d205e6892bb8e3a36b72b618761a40a8e6bb08f35fadce0ea20915f8ff3fda"
           },
           "linux-arm64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-linux-arm64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "43bd0d9a364204b4551114cc154734ff7f1c41c9e9fd52e9d009ad908c3432ff"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-linux-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "12f27542c364acec8a4da55003405e416bea4b5a179646ff11fa02ab1673f30c"
           },
           "win-x64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-win-x64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "9ef7851535bada1cdf0124767127a744df3aa1cf39dc233cd4df6e270c1d4795"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-win-x64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "8237a6a76ed747bbf5cb2c1ba775e6ac594c3d1294fc3de430916a7200c27d51"
           },
           "win-arm64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-win-arm64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "f07ec4ad02d33b84ab2f0e2d3ff7587f2bccf3e0ff3e824f4f53faf227b837b7"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-win-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "805ea5907c885b5726eb8aa00a11a808dfeb664716089405df7f23d960f59dc4"
           },
           "android-arm64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-android-arm64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "f20c3befdcc4d2a84662f274b295aa3cae369b86865873221e396c9083ac9ca9"
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-android-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "5c1cdfb3851da12ef7d5f86386b805b6b0b0e9892372be0d974fbfae8622dc63"
           },
           "ios-simulator-arm64": {
-            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m158-15.8.62.6-38351a002e2c/v8-ios-simulator-arm64-m158-15.8.62.6-38351a002e2c.zip",
-            "sha256": "9f27c71898d28db825d92b2c22afa5510ddf2d521d9959e28d42f3e3cadc4ee1",
+            "url": "https://github.com/danielraffel/v8-builder/releases/download/v8-m161-16.1.169.2-5c08698e9a53/v8-ios-simulator-arm64-m161-16.1.169.2-5c08698e9a53.zip",
+            "sha256": "9256520b9a3d20f3ad455d59865543be7ab797d97a0363f09a58361c430dcb98",
             "library": false
           }
         }
@@ -1994,13 +1994,13 @@
       "name": "vellum-gpu-runtime",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.8 (9b6edb5f)",
+      "version": "0.2.12 (55940e93)",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {
         "kind": "git-commit",
-        "ref": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835",
-        "commit": "9b6edb5fb2fef91e6a999d674b03a6bbf9404835"
+        "ref": "55940e93598fe529a70da8b17015fce3d34944d4",
+        "commit": "55940e93598fe529a70da8b17015fce3d34944d4"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -2035,7 +2035,7 @@
       "name": "vellum-sdk",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.8",
+      "version": "0.2.12",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {

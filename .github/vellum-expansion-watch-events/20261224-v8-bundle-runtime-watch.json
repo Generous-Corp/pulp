@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261224-v8-bundle-runtime-watch",
+  "created_at": "2026-12-24T15:11:44Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-source-ingest",
+    "render-assets-and-backends"
+  ],
+  "rationale": "A macOS plug-in or app built with the optional V8 JavaScript engine now carries libv8.dylib, and every macOS bundle is checked for libraries it loads but does not carry. The three design-panel examples stop linking the view library into their AUv3 extension stub and host app; their panels and import are the same. The V8 pin, the renderer, its assets and the default QuickJS build's contents are unchanged, and no design-import, Chromium or rendering authority moves.",
+  "tests": [
+    "cmake -DPULP_SOURCE_DIR=<src> -DPULP_BUILD_DIR=<build> -P test/cmake/test_v8_bundle_runtime.cmake",
+    "python3 tools/cmake/scripts/test_check_bundle_relocatable.py",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

@@ -78,3 +78,7 @@ run_step(consumer "${_build}/graph-file-reload-consumer" "${_fixture}/live.pat")
 if(NOT _G2_LAST_STDOUT MATCHES "^PASS ")
     message(FATAL_ERROR "G2 consumer exited 0 without its PASS line; fixture=${_fixture}")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

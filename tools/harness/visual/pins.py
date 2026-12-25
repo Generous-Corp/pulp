@@ -4,7 +4,7 @@ These constants mirror ``tools/deps/manifest.json`` so tests and tooling can
 fail early when the deterministic rendering stack drifts without an explicit
 manifest update.
 
-Skia is pinned at chrome/m158 via the danielraffel/skia-builder fork
+Skia is pinned at chrome/m161 via the danielraffel/skia-builder fork
 (see manifest.json determinism.skia_builder_fork). The fork tracks
 upstream olilarkin's tag pattern and adds iOS/visionOS/mac-x86_64
 slices upstream does not. ``SKIA_COMMIT`` and ``SKIA_BUILDER_REF`` bind the
@@ -13,9 +13,9 @@ published archive to the exact Skia source and skia-builder workflow revision.
 
 from __future__ import annotations
 
-SKIA_BRANCH = "chrome/m158"
-SKIA_COMMIT = "be7d7c3e996e567eda7dc9774274f7a0103cdb8c"
-SKIA_BUILDER_REF = "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2"
+SKIA_BRANCH = "chrome/m161"
+SKIA_COMMIT = "140960a2cd66c39054175e602f777a818bc24432"
+SKIA_BUILDER_REF = "df27b46b562fa60f758735ab9296f15c0045e056"
 SKIA_BUILDER_FORK = "https://github.com/danielraffel/skia-builder"
 SKIA_PYTHON_SMOKE_VERSION = "144.0.post2"
 
@@ -31,18 +31,18 @@ FONT_SHA256 = {
 RELEASE_ASSET_SHA256 = {
     # The Linux archives match the Vellum renderer lock.
     "linux-arm64": (
-        "368ea9bfa07a97decea0fd0e3db93456a8a31c5c1d38d77fbeef82740d1ab349"
+        "28bb03d51d36288418de67f93c48e8102bbd0127b29bd8b2e7dc81d32c71388c"
     ),
     "linux-x64": (
-        "ecc2a8c8042116ce3f342f8b768c13c4ececdb5abe51b5d42de9f4e8f6e14cfc"
+        "160e69ee2e39e7ad1cdd538564cc5625c08fdb28f160fa4bf27a209846bc35fd"
     ),
     # The mac-arm64 key selects the verified universal archive: its arm64 Dawn
     # slice retains the verified 13.0 deployment target.
     "mac-arm64": (
-        "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
+        "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
     ),
     "mac-universal": (
-        "598c45fe77d926925c7bc37c1e5e2e3dddfe08fad26f89fb0c3e3be6788f8cba"
+        "e9ea44a53827884fea838ff6603e6a7203b4c9002855f5729f99d3b9fbbc92dc"
     ),
 }
 
