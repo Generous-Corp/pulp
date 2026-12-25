@@ -1532,6 +1532,8 @@ Do not replace that override with the picker's fallback before bootstrap runs.
 The Python pass in `coverage.yml` is `continue-on-error`, so read its log for
 `=== FAIL:` rather than the job's colour. A test that only means something on
 macOS goes in `MACOS_ONLY_TESTS` in `run_python_coverage.py`, with the reason.
+This pass runs on Linux only, so register such a file with CTest under
+`if(APPLE)` or it runs nowhere.
 A new module under `core/` needs a tier in `ci/coverage-targets.yaml`.
 
 ## Every test file must run somewhere
