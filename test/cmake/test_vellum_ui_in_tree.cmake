@@ -1255,7 +1255,13 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(WRITE "${_root}/elsewhere/core.hpp" "#pragma once\n")
     file(REMOVE_RECURSE "${_linked_copy}/sdk/include/vellum")
     file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
-    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
+    # Windows refuses the same copy one check later, because the link itself is
+    # not an entry of the release.
+    set(_linked_reason "resolves outside the installed tree")
+    if(CMAKE_HOST_WIN32)
+        set(_linked_reason "sdk/include/vellum is not part of the staged release")
+    endif()
+    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "${_linked_reason}")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
     # Windows files have no such permission bits, so the policy and its cases
