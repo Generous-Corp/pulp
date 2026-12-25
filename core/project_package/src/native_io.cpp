@@ -1354,10 +1354,10 @@ NoReplaceOutcome publish_no_replace(const std::filesystem::path& source,
 // open: they keep reading the file they opened, as after a POSIX rename.
 bool replace_open_path(const std::filesystem::path& source,
                        const std::filesystem::path& destination) noexcept {
-    const auto handle = ::CreateFileW(source.c_str(), DELETE | SYNCHRONIZE,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, OPEN_EXISTING,
-                                      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
+    const auto handle = ::CreateFileW(
+        source.c_str(), DELETE | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
     if (handle == INVALID_HANDLE_VALUE)
         return false;
     const auto& name = destination.native();
