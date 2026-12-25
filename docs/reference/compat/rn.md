@@ -192,3 +192,6 @@ RN-style elements lowered through `@pulp/react` share the core WidgetBridge
 dispatch path. Native wheel events are normalized and fanned out once, while
 realm-quarantine teardown restores root visibility before requesting repaint.
 The change does not expand the RN prop, layout, transform, or SvgPath surface.
+
+A press handler may close its editor. It runs to its end, and prop
+updates that follow the close do not reach the native views.
