@@ -140,6 +140,14 @@ it and its tests, and both look like bugs until you know them:
   holds the controller's view, never the window: AppKit pins an AU view
   controller's window to its `preferredContentSize`, so a `setContentSize:` is
   ignored, and a root view resized behind the container's back snaps back.
+- **A VST3 or CLAP editor view must not autoresize with its parent (macOS).**
+  The host states each size (`onSize`, `set_size`) and also resizes its own
+  view, in either order. A view that autoresizes takes the delta on top of the
+  stated size, so it ends up larger than its window by the last step (seen in
+  REAPER). `pulp::platform::fill_superview_on_resize` sets the view to the
+  parent's bounds instead. An editor behind the contract session gets this
+  through `EditorNativeView`; a wrapper editor must forward it. Test both orders
+  (`test_editor_view_fills_host.mm`).
 - **A headless Mac has no display link.** `CVDisplayLinkCreateWithActiveCGDisplays`
   fails on a host with no active display (m1, CI VMs), so a pump that relied
   on it would skip every test on exactly the hosts that run them.

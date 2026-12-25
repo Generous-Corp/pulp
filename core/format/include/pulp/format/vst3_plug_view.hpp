@@ -15,9 +15,14 @@
 #include <pulp/view/plugin_view_host.hpp>
 
 #include <memory>
+#include <utility>
 
 // VST3 SDK
 #include <public.sdk/source/common/pluginview.h>
+
+namespace pulp::platform {
+class SuperviewFill;
+}
 
 namespace pulp::format::vst3 {
 
@@ -27,7 +32,8 @@ namespace pulp::format::vst3 {
 class PulpPlugView : public Steinberg::CPluginView {
 public:
     PulpPlugView(Processor& processor, state::StateStore& store,
-                 runtime::AliveToken::Handle owner_alive = {});
+                 runtime::AliveToken::Handle owner_alive = {},
+                 std::shared_ptr<RememberedEditorSize> remembered = nullptr);
     ~PulpPlugView() override;
 
     // IPlugView overrides
@@ -72,6 +78,10 @@ public:
     state::StateStore& store_;
     ViewBridge bridge_;
     std::unique_ptr<view::PluginViewHost> editor_host_;
+    std::unique_ptr<platform::SuperviewFill> fill_;
+    std::shared_ptr<RememberedEditorSize> remembered_;
+    /// The remembered size, or the editor's preferred one.
+    std::pair<uint32_t, uint32_t> initial_size() const;
     // Forwards the host's GPU-surface transitions into the scripted UI session.
     // Declared AFTER editor_host_ so destruction order alone already drops it
     // before the host; removed() resets it explicitly because bridge_ (which

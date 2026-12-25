@@ -423,6 +423,17 @@ class EditorAttachDiagnostics {
     ~EditorAttachDiagnostics() = default;
 };
 
+/// Optional: the native view an editor adds to its host's window, so that a
+/// format can keep it the size the host gives it.
+class EditorNativeView {
+  public:
+    /// NSView* or the platform's equivalent; null while there is none.
+    virtual void* native_view() const noexcept = 0;
+
+  protected:
+    ~EditorNativeView() = default;
+};
+
 /// One editor instance in one native window.
 ///
 /// Lifecycle: the factory creates it unattached. The size members may be

@@ -42,6 +42,7 @@ if(APPLE AND NOT IOS)
         platform/mac/popup_window_mac.mm
         platform/mac/file_drag_mac.mm
         platform/mac/objc_unique_class_mac.mm
+        platform/mac/view_fill_mac.mm
         platform/posix/child_process_posix.cpp
     )
     target_link_libraries(pulp-platform PRIVATE

@@ -81,9 +81,17 @@ class ContractPlugView;
 // the two must agree: a GUI-capable adapter linked against a non-GUI
 // vst3_plug_view.cpp leaves this symbol undefined at link time rather than
 // silently losing the editor.
+/// The size the host last gave an instance's editor, so that a view opened
+/// again takes it. Zero until a host has sized one.
+struct RememberedEditorSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
 Steinberg::IPlugView* make_plug_view(Processor& processor,
                                      state::StateStore& store,
-                                     runtime::AliveToken::Handle owner_alive);
+                                     runtime::AliveToken::Handle owner_alive,
+                                     std::shared_ptr<RememberedEditorSize> remembered = nullptr);
 
 // The process-context fields this adapter's decoder actually consumes,
 // as an IProcessContextRequirements flag mask.
@@ -333,6 +341,11 @@ class PulpVst3Processor : public Steinberg::Vst::SingleComponentEffect,
     /// destroyed, so the adapter stops tracking it.
     void forget_contract_view(ContractPlugView* view);
 
+    /// Shared with this instance's views, which may outlive it.
+    const std::shared_ptr<RememberedEditorSize>& remembered_editor_size() const {
+        return remembered_editor_size_;
+    }
+
   private:
     // Tell every live contract view that the processor is going away, so each
     // invalidates and destroys its editor while the processor that owns the
@@ -389,6 +402,8 @@ class PulpVst3Processor : public Steinberg::Vst::SingleComponentEffect,
     runtime::AliveToken owner_alive_;
     // Contract views the host still holds (not owned: the host releases them).
     std::vector<ContractPlugView*> contract_views_;
+    std::shared_ptr<RememberedEditorSize> remembered_editor_size_ =
+        std::make_shared<RememberedEditorSize>();
 
     // Working buffers
     std::vector<float*> input_ptrs_;

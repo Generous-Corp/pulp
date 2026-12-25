@@ -5,6 +5,7 @@
 #include <pulp/format/native_surface_host.hpp>
 
 #include <pulp/format/processor.hpp>
+#include <pulp/platform/view_fill.hpp>
 #include <pulp/format/value_channel_visual_port.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
@@ -341,13 +342,16 @@ ContractEditorSession::create(Processor& processor, state::StateStore& store,
 
 ContractEditorSession::ContractEditorSession(Processor& processor, state::StateStore& store,
                                              HostHooks hooks, IdleSource idle)
-    : idle_source_(idle), store_(store), port_(std::make_unique<StateStoreParamPort>(store)),
+    : idle_source_(idle), store_(store),
+      host_states_every_size_(hooks.host_states_every_size),
+      port_(std::make_unique<StateStoreParamPort>(store)),
       context_(std::make_unique<Context>(*this, *port_, processor.editor_host_kind(),
                                          std::move(hooks), make_visual_port(processor))),
       snap_timer_(snap_timer_factory() ? snap_timer_factory()()
                                        : std::make_unique<MainThreadSnapTimer>()) {}
 
 ContractEditorSession::~ContractEditorSession() {
+    unfill_parent();
     stop_idle();
     cancel_snap_request();
     // Destroyed while attached: the host tore its window down without an
@@ -390,11 +394,33 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
     // and a host that attaches a hidden editor says so with visibility_changed.
     visible_ = true;
     attached_ = true;
+    fill_parent();
     start_idle();
     return true;
 }
 
+// The editor's view can be replaced under the session (a logic reload), so
+// this also runs on every tick.
+void ContractEditorSession::fill_parent() {
+    if (!host_states_every_size_ || !attached_)
+        return;
+    const auto* native = dynamic_cast<const EditorNativeView*>(editor_.get());
+    void* const view = native != nullptr ? native->native_view() : nullptr;
+    if (view == filled_view_)
+        return;
+    unfill_parent();
+    fill_ = platform::fill_superview_on_resize(view);
+    if (fill_)
+        filled_view_ = view;
+}
+
+void ContractEditorSession::unfill_parent() {
+    fill_.reset();
+    filled_view_ = nullptr;
+}
+
 void ContractEditorSession::detach() {
+    unfill_parent();
     if (context_)
         context_->cancel_resize_request();
     stop_idle();
@@ -423,6 +449,7 @@ void ContractEditorSession::close_for_owner() {
 }
 
 void ContractEditorSession::invalidate() {
+    unfill_parent();
     stop_idle();
     cancel_snap_request();
     // As in detach(): every gesture ends first, while the session is whole.
@@ -439,6 +466,7 @@ void ContractEditorSession::invalidate() {
 }
 
 void ContractEditorSession::destroy_editor() {
+    unfill_parent();
     cancel_snap_request();
     editor_.reset();
     context_.reset();
@@ -452,6 +480,7 @@ void ContractEditorSession::tick() {
     const auto open = [this] { return editor_ && attached_ && !owner_gone_.load(); };
     if (!open())
         return;
+    fill_parent();
     // A listener below can end in a host callback that closes this editor, or
     // destroys the plug-in with its store.
     const std::weak_ptr<const bool> alive = alive_;

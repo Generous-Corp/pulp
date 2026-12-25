@@ -1321,7 +1321,7 @@ IPlugView* PLUGIN_API PulpVst3Processor::createView(FIDString name) {
         if (processor_ && processor_->has_editor()) {
             trace.mark("before_make_plug_view");
             return make_plug_view(
-                *processor_, store_, owner_alive_.capture());
+                *processor_, store_, owner_alive_.capture(), remembered_editor_size_);
         }
 #endif
     }

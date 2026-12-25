@@ -54,6 +54,7 @@ class StateStore;
 namespace pulp::format::vst3 {
 
 class PulpVst3Processor;
+struct RememberedEditorSize;
 
 class ContractPlugView final : public Steinberg::CPluginView,
                                public Steinberg::IPlugViewContentScaleSupport {
@@ -131,6 +132,7 @@ class ContractPlugView final : public Steinberg::CPluginView,
     std::unique_ptr<struct HostRunLoopLeaseBox> run_loop_lease_;
 #endif
     std::unique_ptr<ContractEditorSession> session_;
+    std::shared_ptr<RememberedEditorSize> remembered_;
 };
 
 } // namespace pulp::format::vst3

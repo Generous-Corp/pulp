@@ -170,7 +170,9 @@ template <typename Options> bool request_caller_presents_first_frame(Options& op
 inline constexpr bool kSkipAttachPresentWhenSettling = true;
 
 template <typename ViewType>
-class Editor final : public format::Editor, public format::EditorAttachDiagnostics {
+class Editor final : public format::Editor,
+                     public format::EditorAttachDiagnostics,
+                     public format::EditorNativeView {
     static_assert(std::is_base_of_v<::vellum::view::View, ViewType>,
                   "a Pulp Vellum editor must derive from vellum::view::View");
 
@@ -382,6 +384,10 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
 
     format::EditorSize size() const override {
         return size_;
+    }
+
+    void* native_view() const noexcept override {
+        return host_ != nullptr ? host_->native_handle() : nullptr;
     }
 
     bool set_size(const format::EditorSize& size) override {

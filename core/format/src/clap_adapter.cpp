@@ -2741,6 +2741,7 @@ void gui_destroy(const clap_plugin_t* plugin) {
     stop_native_gui_timer(*p);
     legacy_gui(*p).editor_parent_attached = false;
     legacy_gui(*p).gpu_surface_binding.reset();
+    legacy_gui(*p).fill.reset();
     legacy_gui(*p).editor_host.reset();
     if (legacy_gui(*p).bridge) {
         legacy_gui(*p).bridge->close();
@@ -2923,6 +2924,9 @@ bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
 #endif
     if (attached && legacy_gui(*p).bridge) {
         legacy_gui(*p).editor_parent_attached = true;
+        // CLAP states sizes through set_size.
+        legacy_gui(*p).fill =
+            platform::fill_superview_on_resize(legacy_gui(*p).editor_host->native_handle());
         legacy_gui(*p).bridge->notify_attached();
         // Content-first: the first frame the host composites is the mounted
         // document (ViewBridge::prepare_first_frame()).

@@ -51,6 +51,10 @@ namespace pulp::state {
 class StateStore;
 }
 
+namespace pulp::platform {
+class SuperviewFill;
+}
+
 namespace pulp::format {
 
 class ContractEditorSession;
@@ -115,6 +119,10 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// The host never shows the editor's window; the context then answers
         /// `editor_offscreen_extension_id`.
         bool offscreen = false;
+        /// The format tells the editor every size (VST3 onSize, CLAP
+        /// set_size), so the editor's native view must not also autoresize by
+        /// its parent's change: it is kept filling the parent instead. macOS.
+        bool host_states_every_size = false;
     };
 
     /// Who calls `tick()` while attached.
@@ -260,9 +268,14 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     // Declared in dependency order so the editor is destroyed first, then the
     // context it was created with, then the port the context hands out.
     state::StateStore& store_;
+    bool host_states_every_size_ = false;
     std::unique_ptr<StateStoreParamPort> port_;
     std::unique_ptr<Context> context_;
     std::unique_ptr<Editor> editor_;
+    std::unique_ptr<platform::SuperviewFill> fill_;
+    void* filled_view_ = nullptr;
+    void fill_parent();
+    void unfill_parent();
     bool attached_ = false;
     detail::MainThreadTimer idle_timer_;
     // False while the host has the editor hidden: the editor gets no idle().

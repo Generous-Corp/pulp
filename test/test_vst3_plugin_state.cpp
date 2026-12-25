@@ -1027,6 +1027,33 @@ TEST_CASE("VST3 editor removed mid-gesture releases the open beginEdit",
 #endif // PULP_FORMAT_LEGACY_VIEW
 
 #if PULP_FORMAT_LEGACY_VIEW
+TEST_CASE("VST3 opens an editor again at the size the host last gave it",
+          "[vst3][editor][view-fill]") {
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+
+    auto* view = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    REQUIRE(view != nullptr);
+    Steinberg::ViewRect first;
+    REQUIRE(view->getSize(&first) == Steinberg::kResultTrue);
+    Steinberg::ViewRect given(0, 0, first.getWidth() + 300, first.getHeight() + 200);
+    REQUIRE(view->onSize(&given) == Steinberg::kResultTrue);
+    view->release();
+
+    view = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    REQUIRE(view != nullptr);
+    Steinberg::ViewRect again;
+    REQUIRE(view->getSize(&again) == Steinberg::kResultTrue);
+    CHECK(again.getWidth() == given.getWidth());
+    CHECK(again.getHeight() == given.getHeight());
+    view->release();
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+#endif // PULP_FORMAT_LEGACY_VIEW
+
+#if PULP_FORMAT_LEGACY_VIEW
 TEST_CASE("VST3 does not echo host automation back during an open gesture",
           "[vst3][editor][gesture][automation][wah-5]") {
     // The adapter used to decide "did the editor write this?" by checking

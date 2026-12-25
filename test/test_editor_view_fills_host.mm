@@ -1,0 +1,162 @@
+// After any resize the editor's native view fills the host's view exactly,
+// whoever set the size first. A VST3 or CLAP host states a size (onSize,
+// set_size) and also resizes its own view, in either order; an editor view
+// that additionally tracked its parent by autoresizing took the last step
+// twice.
+
+#include <catch2/catch_test_macros.hpp>
+
+#import <AppKit/AppKit.h>
+
+#include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/processor.hpp>
+#include <pulp/state/store.hpp>
+#include <pulp/vellum/editor.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+class Root final : public ::vellum::view::View {
+  public:
+    explicit Root(pulp::vellum::EditorEnv&) {}
+    pulp::format::ViewSize editor_view_size() const {
+        return {.preferred_width = 1000,
+                .preferred_height = 620,
+                .min_width = 760,
+                .min_height = 420,
+                .max_width = 2400,
+                .max_height = 1600};
+    }
+    bool editor_paints_on_cpu() const {
+        return true;
+    }
+};
+
+class Processor final : public pulp::format::Processor {
+  public:
+    pulp::format::PluginDescriptor descriptor() const override {
+        pulp::format::PluginDescriptor d;
+        d.name = "Fill";
+        d.manufacturer = "Pulp";
+        d.bundle_id = "dev.pulp.test.editor-fill";
+        d.version = "1.0.0";
+        return d;
+    }
+    void define_parameters(pulp::state::StateStore&) override {}
+    void prepare(const pulp::format::PrepareContext&) override {}
+    void process(pulp::audio::BufferView<float>&, const pulp::audio::BufferView<const float>&,
+                 pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
+                 const pulp::format::ProcessContext&) override {}
+};
+
+struct HostSize {
+    std::uint32_t width;
+    std::uint32_t height;
+};
+
+struct Host {
+    pulp::state::StateStore store;
+    Processor processor;
+    NSWindow* window = nil;
+    NSView* parent = nil;
+    std::unique_ptr<pulp::format::ContractEditorSession> session;
+
+    explicit Host(HostSize initial_parent) {
+        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 2600, 1700)
+                                             styleMask:NSWindowStyleMaskBorderless
+                                               backing:NSBackingStoreBuffered
+                                                 defer:NO];
+        window.releasedWhenClosed = NO;
+        parent = [[NSView alloc]
+            initWithFrame:NSMakeRect(0, 0, initial_parent.width, initial_parent.height)];
+        [window.contentView addSubview:parent];
+        pulp::format::ContractEditorSession::HostHooks hooks;
+        hooks.host_states_every_size = true;
+        session = pulp::format::ContractEditorSession::create(
+            processor, store, *pulp::vellum::editor_factory<Root>(), std::move(hooks));
+        REQUIRE(session);
+        pulp::format::NativeParent native;
+        native.kind = pulp::format::NativeParentKind::cocoa_view;
+        native.handle = (__bridge void*)parent;
+        REQUIRE(session->attach(native));
+        REQUIRE(parent.subviews.count == 1);
+    }
+    ~Host() {
+        session.reset();
+        [parent removeFromSuperview];
+        [parent release];
+        [window release];
+    }
+    void host_resizes_view(HostSize size) {
+        [parent setFrameSize:NSMakeSize(size.width, size.height)];
+    }
+    /// What VST3 onSize and CLAP set_size reach the session with.
+    void host_states_size(HostSize size) {
+        bool snapped = false;
+        REQUIRE(session->set_host_size(size.width, size.height, snapped));
+    }
+    std::string view_frame() const {
+        const NSRect f = parent.subviews.firstObject.frame;
+        return std::to_string(static_cast<int>(f.origin.x)) + "," +
+               std::to_string(static_cast<int>(f.origin.y)) + " " +
+               std::to_string(static_cast<int>(f.size.width)) + "x" +
+               std::to_string(static_cast<int>(f.size.height));
+    }
+};
+
+std::string filling(HostSize size) {
+    return "0,0 " + std::to_string(size.width) + "x" + std::to_string(size.height);
+}
+
+} // namespace
+
+TEST_CASE("an editor view fills the host's view in either order of a resize",
+          "[editor-host][view-fill]") {
+    const std::vector<std::vector<HostSize>> drags = {
+        {{1400, 900}},
+        {{1100, 660}, {1200, 700}, {1300, 800}, {1400, 900}},
+        {{1400, 900}, {900, 500}, {1000, 620}},
+    };
+    for (const bool view_first : {true, false}) {
+        for (const auto& drag : drags) {
+            @autoreleasepool {
+                Host host({1000, 620});
+                for (const HostSize size : drag) {
+                    if (view_first) {
+                        host.host_resizes_view(size);
+                        host.host_states_size(size);
+                    } else {
+                        host.host_states_size(size);
+                        host.host_resizes_view(size);
+                    }
+                    CAPTURE(view_first, size.width, size.height);
+                    CHECK(host.view_frame() == filling(size));
+                    CHECK(host.session->size().width == size.width);
+                    CHECK(host.session->size().height == size.height);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("an editor view follows a host that resizes only its own view",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        Host host({1000, 620});
+        host.host_resizes_view({1400, 900});
+        CHECK(host.view_frame() == filling({1400, 900}));
+    }
+}
+
+TEST_CASE("an editor view fills a host view that is laid out after the attach",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        Host host({0, 0});
+        host.host_resizes_view({1000, 620});
+        CHECK(host.view_frame() == filling({1000, 620}));
+    }
+}
