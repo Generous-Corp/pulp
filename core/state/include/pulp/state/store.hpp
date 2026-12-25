@@ -170,6 +170,12 @@ class StateStore {
     StateStore();
     ~StateStore();
 
+    /// Expires when this store is destroyed. A listener or a host callback may
+    /// destroy the store that called it; check this before using it again.
+    std::weak_ptr<const void> lifetime() const noexcept {
+        return lifetime_;
+    }
+
     StateStore(const StateStore&) = delete;
     StateStore& operator=(const StateStore&) = delete;
 
@@ -508,6 +514,10 @@ class StateStore {
     /// host end callback is queued for flush_deferred_gesture_releases().
     void defer_gesture_release(ParamID id);
     void flush_deferred_gesture_releases() noexcept;
+    /// Send only the queued host end for @p id, if there is one.
+    /// acquire_gesture() does this first; a caller that must know what the
+    /// host did in that callback can do it beforehand.
+    void flush_deferred_gesture_release(ParamID id) noexcept;
 
     /// Close every gesture still open and report each end to the host.
     ///
@@ -767,6 +777,7 @@ class StateStore {
     // thread. Empty for the overwhelmingly common no-trigger store.
     std::vector<std::size_t> trigger_indices_;
     std::shared_ptr<detail::ListenerRegistry> registry_;
+    std::shared_ptr<const void> lifetime_ = std::make_shared<const char>('\0');
 
   public:
     struct ModulationWatchers {
@@ -843,9 +854,6 @@ class StateStore {
     std::unordered_map<ParamID, std::size_t> gesture_leases_;
     std::vector<ParamID> deferred_gesture_releases_;
 
-    // Close a retired owner's pending host bracket before a replacement owner
-    // is allowed to begin the same parameter again.
-    void flush_deferred_gesture_release(ParamID id) noexcept;
     std::uint64_t advance_state_generation() noexcept;
 
     // Off-main-thread gesture-misuse counter. Bumped (relaxed) by

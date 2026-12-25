@@ -423,6 +423,13 @@
       ]
     },
     {
+      "name": "core-ui-ownership-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_core_ui_ownership.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "create-templates-verify",
       "argv": [
         "{repo}/tools/scripts/test_verify_create_templates.py"

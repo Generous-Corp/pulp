@@ -210,7 +210,7 @@ def interface_library_targets_from_text(text: str) -> set[str]:
 # target counts as header-only. A source directory missing from this list fails
 # closed - its targets stay in the archive set and the release-matrix
 # comparison reports the drift.
-INTERFACE_TARGET_SOURCE_DIRS = ("core", "inspect", "ship", "tools")
+INTERFACE_TARGET_SOURCE_DIRS = ("core", "inspect", "integrations", "ship", "tools")
 
 
 def interface_target_definition_files(root: Path = ROOT) -> list[Path]:

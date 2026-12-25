@@ -86,6 +86,12 @@ the Rust crate would ship a check nobody reaches. Verify the split rather than
 assuming it: run the built `./build/pulp doctor` and confirm the C++ check names
 appear in its output.
 
+The Linux development packages an SDK user needs are one table there,
+`kDevPackages`. Each row is checked by preprocessing its headers with the
+compiler, not with `pkg-config`, which a machine with only the documented
+packages does not have. Keep the table and the install lines of
+`docs/guides/platforms/linux.md` the same; the install consumer smoke runs both.
+
 The WidgetBridge doctor row keeps its own list of the generator's input files
 (`input_rels`). When the generator reads a capability table from a new header,
 mirror the path there too, or the row reports a stale surface as current.
