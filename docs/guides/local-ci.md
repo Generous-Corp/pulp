@@ -4719,7 +4719,9 @@ or its own message), and the fix is to add it to `PULP_PR_FAST_NEEDS_BUILD`.
 The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
 virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
 `libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
-on. To run that suite on an Ubuntu machine, install the same packages.
+on. The job does not build that suite yet: it needs a Linux build with Vellum's
+UI, and `pulp.lock` pins no Linux Vellum SDK. To run it on an Ubuntu machine,
+install the same packages and configure Pulp with such an SDK.
 
 ### The full-lane dispatch tests the merge ref (`pr_number`)
 
