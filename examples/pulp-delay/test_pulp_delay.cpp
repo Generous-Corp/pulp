@@ -564,19 +564,13 @@ TEST_CASE("Character engine bank steady processing keeps realtime reserve",
     // warm cache. The assertion below is a capability claim ("this bank fits
     // inside the callback"), and the minimum is the right statistic for one. It
     // is not weaker: a real regression raises the floor, not just the spread.
-    const auto measure = [](auto&& process_block) {
-        std::array<double, kTrials> elapsed_us{};
-        for (std::size_t trial = 0; trial < kTrials; ++trial) {
-            const auto begin = std::clock();
-            for (std::size_t block = 0; block < kBlocksPerTrial; ++block)
-                process_block();
-            const auto end = std::clock();
-            elapsed_us[trial] =
-                static_cast<double>(end - begin) * 1.0e6
-                / static_cast<double>(CLOCKS_PER_SEC)
-                / static_cast<double>(kBlocksPerTrial);
-        }
-        return *std::min_element(elapsed_us.begin(), elapsed_us.end());
+    const auto trial_us = [](auto&& process_block) {
+        const auto begin = std::clock();
+        for (std::size_t block = 0; block < kBlocksPerTrial; ++block)
+            process_block();
+        const auto end = std::clock();
+        return static_cast<double>(end - begin) * 1.0e6 /
+               static_cast<double>(CLOCKS_PER_SEC) / static_cast<double>(kBlocksPerTrial);
     };
 
     for (int block = 0; block < 32; ++block) {
@@ -584,13 +578,19 @@ TEST_CASE("Character engine bank steady processing keeps realtime reserve",
         bank.process(bank_left.data(), bank_right.data(), kBlockSize,
                      alternate_left.data(), alternate_right.data());
     }
-    const double baseline_us = measure([&] {
-        baseline.process(baseline_left.data(), baseline_right.data(), kBlockSize);
-    });
-    const double bank_us = measure([&] {
-        bank.process(bank_left.data(), bank_right.data(), kBlockSize,
-                     alternate_left.data(), alternate_right.data());
-    });
+    // The two sides alternate trial by trial, so a change in what the host is
+    // doing reaches both and not only the one measured second.
+    double baseline_us = std::numeric_limits<double>::max();
+    double bank_us = std::numeric_limits<double>::max();
+    for (std::size_t trial = 0; trial < kTrials; ++trial) {
+        baseline_us = std::min(baseline_us, trial_us([&] {
+            baseline.process(baseline_left.data(), baseline_right.data(), kBlockSize);
+        }));
+        bank_us = std::min(bank_us, trial_us([&] {
+            bank.process(bank_left.data(), bank_right.data(), kBlockSize,
+                         alternate_left.data(), alternate_right.data());
+        }));
+    }
     const double relative_cost = bank_us / std::max(baseline_us, 0.001);
     const double callback_fraction = bank_us / kCallbackUs;
 
