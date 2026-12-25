@@ -137,8 +137,7 @@ class ReaperHostBenchSmokeTests(unittest.TestCase):
                 return subprocess.CompletedProcess(["REAPER"], 0, "stdout", "stderr")
 
             with mock.patch.object(runner, "run_reaper", side_effect=fake_run_reaper), \
-                 mock.patch.object(sys, "stdout", new_callable=lambda: mock.Mock()) as fake_stdout:
-                fake_stdout.write = mock.Mock()
+                 mock.patch.object(sys, "stdout", new_callable=io.StringIO) as fake_stdout:
                 rc = runner.main([
                     "--format", "vst3",
                     "--reaper", str(reaper),
@@ -147,7 +146,7 @@ class ReaperHostBenchSmokeTests(unittest.TestCase):
                 ])
 
             self.assertEqual(rc, 0)
-            written = "".join(call.args[0] for call in fake_stdout.write.call_args_list)
+            written = fake_stdout.getvalue()
             payload = json.loads(written)
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["event_counts"]["prepare"], 1)
@@ -172,8 +171,7 @@ class ReaperHostBenchSmokeTests(unittest.TestCase):
                 return subprocess.CompletedProcess(["REAPER"], 0, "", "")
 
             with mock.patch.object(runner, "run_reaper", side_effect=fake_run_reaper), \
-                 mock.patch.object(sys, "stdout", new_callable=lambda: mock.Mock()) as fake_stdout:
-                fake_stdout.write = mock.Mock()
+                 mock.patch.object(sys, "stdout", new_callable=io.StringIO) as fake_stdout:
                 rc = runner.main([
                     "--format", "clap",
                     "--reaper", str(reaper),
@@ -181,7 +179,7 @@ class ReaperHostBenchSmokeTests(unittest.TestCase):
                 ])
 
             self.assertEqual(rc, 1)
-            written = "".join(call.args[0] for call in fake_stdout.write.call_args_list)
+            written = fake_stdout.getvalue()
             payload = json.loads(written)
             self.assertFalse(payload["ok"])
             self.assertEqual(
