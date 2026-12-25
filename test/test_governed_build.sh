@@ -15,6 +15,12 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # on PATH; a test run must never write rows into a developer's real store.
 export PULP_BUILD_METRICS=0
 
+# ctest may itself run under the wrapper, which exports its own job cap and
+# lease to every child. Inherited, they would cap the grants these cases stub.
+unset CMAKE_BUILD_PARALLEL_LEVEL CTEST_PARALLEL_LEVEL CARGO_BUILD_JOBS \
+  PULP_BUILD_JOBS PULP_TARTCI_LEASES PULP_TARTCI_LEASE_HELD PULP_TARTCI_BIN \
+  PULP_GOVERNED_TARTCI_BIN LEASED_BUILD_ID
+
 # The build command records the parallelism the wrapper handed it.
 probe="$tmp/probe.sh"
 cat >"$probe" <<'SH'
