@@ -9,10 +9,10 @@
 
 #include "../tools/cli/sdk_cache_paths.hpp"
 #include "../tools/cli/tar_program.hpp"
+#include "support/unique_temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -112,8 +112,8 @@ TEST_CASE("sdk_tarball_filename: literal input is preserved for cache-key transp
 TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on PATH",
           "[cli][cache]") {
     namespace fs = std::filesystem;
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("pulp-tar-" + std::to_string(stamp));
+    const pulp::test::ScopedTempDir dir("pulp-tar-");
+    const auto& root = dir.path;
     fs::create_directories(root / "System32");
     CHECK(pulp::cli::windows_tar_program(root.string()) == "tar");
 
@@ -127,5 +127,4 @@ TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on P
     fs::create_directories(spaced / "System32");
     std::ofstream(spaced / "System32" / "tar.exe") << "";
     CHECK(pulp::cli::windows_tar_program(spaced.string()) == "tar");
-    fs::remove_all(root);
 }
