@@ -56,14 +56,24 @@ class Contract(unittest.TestCase):
         self.assertFalse(gate.is_relevant(["docs/guides/local-ci.md", "README.md", "test/test_view.cpp"]))
         self.assertFalse(gate.is_relevant([]))
 
-    def test_the_workflow_reports_on_every_pull_request_and_merge_group(self) -> None:
+    def test_the_workflow_runs_on_every_pull_request_and_push_to_main(self) -> None:
         text = (gate.REPO / WORKFLOW).read_text(encoding="utf-8")
         triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertIn("  pull_request:\n", triggers)
-        self.assertIn("  merge_group:\n", triggers)
+        self.assertIn("  push:\n    branches: [main]\n", triggers)
         self.assertNotIn("paths", triggers)
+        # The scope step skips only against a pull request's base, so main runs every case.
+        self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha }}\n", text)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", text)
         self.assertNotIn("continue-on-error", text)
         self.assertIn("x11_editor_cases.py run", text)
+
+    def test_a_red_main_run_is_reported(self) -> None:
+        report = (gate.REPO / WORKFLOW).read_text(encoding="utf-8").split("\n  offgate-report:\n", 1)[1]
+        self.assertIn("needs: [x11-editor]\n", report)
+        self.assertIn("report_issue: ${{ github.event_name == 'push' && ", report)
+        self.assertIn("platform: linux\n", report)
+        self.assertIn("conclusion: ${{ needs.x11-editor.result }}\n", report)
 
 
 if __name__ == "__main__":

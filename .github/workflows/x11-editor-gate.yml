@@ -3,22 +3,27 @@ name: X11 editor gate
 # Opens a CLAP and a VST3 editor in a real X11 window, on the Vellum SDK that
 # pulp.lock pins for Linux, and types into them. No other pull request job does:
 # the Linux leg of build.yml builds the whole tree, runs only the tests a diff
-# reaches, and never runs in a merge group.
+# reaches, and does not run on main.
 #
-# It is not path-filtered at the trigger: a filtered workflow never reports on a
-# pull request that misses its paths, and a required check that never reports
-# blocks that pull request for good. The job decides inside and passes in
-# seconds when the diff cannot reach the cases.
+# Not a required check: Pulp requires no Linux check. On a pull request the job
+# decides inside whether the diff can reach the cases and passes in seconds when
+# it cannot. Every push to main runs all cases, and a red one opens or updates
+# the `off-gate red: x11-plugin-editor` issue (PARKED/linux), which the next
+# green one closes. A merge group is not tested: the push that follows it tests
+# the same commit. To make this check required, add the merge_group trigger.
 on:
   pull_request:
-  merge_group:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# On main a running run finishes. Pushes that land meanwhile share the next run,
+# which tests the newest of them.
 concurrency:
-  group: x11-editor-gate-${{ github.ref }}
+  group: x11-editor-gate-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -36,7 +41,7 @@ jobs:
       - name: Decide whether this change can reach the cases
         id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           relevant=true
@@ -78,3 +83,19 @@ jobs:
       - name: Run the cases
         if: steps.scope.outputs.relevant == 'true'
         run: python3 tools/ci/x11_editor_cases.py run --build-dir build-x11
+
+  offgate-report:
+    name: Off-gate report
+    needs: [x11-editor]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: x11-plugin-editor
+      severity: advisory
+      platform: linux
+      conclusion: ${{ needs.x11-editor.result }}
+      report_issue: ${{ github.event_name == 'push' && github.repository == 'Generous-Corp/pulp' }}
