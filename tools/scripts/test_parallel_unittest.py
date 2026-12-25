@@ -4,15 +4,15 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
-HERE = pathlib.Path(__file__).resolve().parent
+import parallel_unittest
 
-HEAD = f"""import os, sys, unittest
-sys.path.insert(0, {str(HERE)!r})
+HEAD = """import os, sys, unittest
 import parallel_unittest
 class A(unittest.TestCase):
     def note(self):
@@ -30,6 +30,7 @@ class ParallelUnittestTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.tmp = pathlib.Path(folder.name)
+        shutil.copy(parallel_unittest.__file__, self.tmp)
 
     def run_file(self, body: str, *args: str) -> tuple[subprocess.CompletedProcess, list[str]]:
         path, ran = self.tmp / "test_sample.py", self.tmp / "ran"
