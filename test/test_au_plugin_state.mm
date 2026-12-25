@@ -11,6 +11,7 @@
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/au_v2_adapter.hpp>
 #include <pulp/format/au_v2_instrument.hpp>
+#include <pulp/format/au_v2_midi_processor.hpp>
 #include <pulp/format/audio_workgroup_client.hpp>
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/host_type.hpp>
@@ -61,11 +62,24 @@ int g_pending_au_tail_samples = 0;
 // capture processor cover both the opt-in and the non-opt-in (null mpe_input)
 // paths.
 bool g_au_mpe_declare = true;
+// Raise flag_state_dirty() from inside a restore, as a processor that flags
+// every state change would.
+bool g_au_flag_dirty_on_restore = false;
+// Raise it from release() and the destructor, while the adapter is going away.
+bool g_au_flag_dirty_on_teardown = false;
 
 class TestAUEffectProcessor : public pulp::format::Processor,
                               public pulp::format::AudioWorkgroupClient {
 public:
     TestAUEffectProcessor() { g_last_effect_processor = this; }
+    ~TestAUEffectProcessor() override {
+        if (g_au_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
+    void release() override {
+        if (g_au_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
 
     pulp::format::PluginDescriptor descriptor() const override {
         return {
@@ -140,6 +154,8 @@ public:
 
     bool deserialize_plugin_state(std::span<const uint8_t> data) override {
         plugin_state.assign(data.begin(), data.end());
+        if (g_au_flag_dirty_on_restore)
+            flag_state_dirty();
         return true;
     }
 
@@ -181,6 +197,14 @@ public:
 class TestAUInstrumentProcessor : public pulp::format::Processor {
 public:
     TestAUInstrumentProcessor() { g_last_instrument_processor = this; }
+    ~TestAUInstrumentProcessor() override {
+        if (g_au_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
+    void release() override {
+        if (g_au_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
 
     pulp::format::PluginDescriptor descriptor() const override {
         return {
@@ -239,6 +263,8 @@ public:
 
     bool deserialize_plugin_state(std::span<const uint8_t> data) override {
         plugin_state.assign(data.begin(), data.end());
+        if (g_au_flag_dirty_on_restore)
+            flag_state_dirty();
         return true;
     }
 
@@ -719,6 +745,34 @@ struct CapturingAUInstrument : pulp::format::au::PulpAUInstrument {
 
 std::unique_ptr<pulp::format::Processor> create_latency_tail_instrument_processor() {
     return std::make_unique<TestAULatencyTailInstrumentProcessor>();
+}
+
+/// Counts the two notices a flag_state_dirty() produces in AU v2.
+template <typename Adapter> struct DirtyCapturing : Adapter {
+    using Adapter::Adapter;
+    int class_info = 0;
+    int present_preset = 0;
+    void PropertyChanged(AudioUnitPropertyID id, AudioUnitScope scope,
+                         AudioUnitElement element) override {
+        if (id == kAudioUnitProperty_ClassInfo)
+            ++class_info;
+        if (id == kAudioUnitProperty_PresentPreset)
+            ++present_preset;
+        Adapter::PropertyChanged(id, scope, element);
+    }
+};
+
+template <typename Done> bool run_main_loop_until(Done done) {
+    for (int i = 0; i < 100 && !done(); ++i)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    return done();
+}
+
+// Long enough for several polls, whether or not the run loop has other work.
+void run_main_loop_for(std::chrono::milliseconds time) {
+    const auto end = std::chrono::steady_clock::now() + time;
+    while (std::chrono::steady_clock::now() < end)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
 }
 
 void require_plst_blob(const uint8_t* bytes, std::size_t size) {
@@ -3791,6 +3845,8 @@ public:
 
     bool deserialize_plugin_state(std::span<const uint8_t> data) override {
         plugin_state.assign(data.begin(), data.end());
+        if (g_au_flag_dirty_on_restore)
+            flag_state_dirty();
         return true;
     }
 
@@ -5665,4 +5721,216 @@ TEST_CASE("AU v2 instrument announces the plug-in's bundle once, before define_p
     }
     CHECK(g_au_instrument_descriptor_seen.announced_at_define_parameters == 1);
     CHECK(au_announcements_of("com.pulp.test.au-instrument-runtime-context") == 1);
+}
+
+// ── flag_state_dirty() reaching the host ───────────────────────────────────
+
+namespace {
+
+template <typename Adapter>
+void require_au_v2_dirty_notices(pulp::format::ProcessorFactory factory) {
+    ScopedFactoryRegistration registration(factory);
+    g_au_flag_dirty_on_restore = false;
+    DirtyCapturing<Adapter> au(nullptr);
+    pulp::format::Processor* processor = nullptr;
+    pulp::state::StateStore* store = nullptr;
+    pulp::format::au::PulpEditorContext context{};
+    if (au.GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global, 0,
+                       &context) == noErr) {
+        processor = static_cast<pulp::format::Processor*>(context.processor);
+        store = static_cast<pulp::state::StateStore*>(context.store);
+    }
+    REQUIRE(processor != nullptr);
+    REQUIRE(store != nullptr);
+    au.class_info = au.present_preset = 0;
+
+    au.publish_state_dirty();
+    CHECK(au.class_info == 0);
+
+    // Several raises, no editor, one notice of each, delivered by the poll.
+    processor->flag_state_dirty();
+    processor->flag_state_dirty();
+    REQUIRE(run_main_loop_until([&] { return au.present_preset > 0; }));
+    au.publish_state_dirty();
+    CHECK(au.class_info == 1);
+    CHECK(au.present_preset == 1);
+
+    // Held while an automation gesture is open.
+    store->begin_gesture(1);
+    processor->flag_state_dirty();
+    au.publish_state_dirty();
+    CHECK(au.present_preset == 1);
+    store->end_gesture(1);
+    au.publish_state_dirty();
+    CHECK(au.present_preset == 2);
+
+    // Loading a project is not an edit.
+    CFPropertyListRef saved = nullptr;
+    REQUIRE(au.SaveState(&saved) == noErr);
+    g_au_flag_dirty_on_restore = true;
+    REQUIRE(au.RestoreState(saved) == noErr);
+    g_au_flag_dirty_on_restore = false;
+    CFRelease(saved);
+    CHECK_FALSE(processor->state_dirty_pending());
+    // AUBase::RestoreState announces PresentPreset itself; count only what
+    // follows the load.
+    au.class_info = au.present_preset = 0;
+    CHECK_FALSE(run_main_loop_until([&] { return au.present_preset > 0; }));
+    au.publish_state_dirty();
+    CHECK(au.class_info == 0);
+    CHECK(au.present_preset == 0);
+
+    // And the next edit is still reported.
+    processor->flag_state_dirty();
+    au.publish_state_dirty();
+    CHECK(au.present_preset == 1);
+}
+
+} // namespace
+
+TEST_CASE("AU v2 effect tells the host about non-parameter state changes",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_dirty_notices<pulp::format::au::PulpAUEffect>(create_effect_processor);
+}
+
+TEST_CASE("AU v2 instrument tells the host about non-parameter state changes",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_dirty_notices<pulp::format::au::PulpAUInstrument>(create_instrument_processor);
+}
+
+TEST_CASE("AU v2 MIDI processor tells the host about non-parameter state changes",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_dirty_notices<pulp::format::au::PulpAUMidiProcessor>(create_instrument_processor);
+}
+
+namespace {
+
+template <typename Adapter>
+void require_au_v2_teardown_silent(pulp::format::ProcessorFactory factory,
+                                   pulp::format::Processor* (*last)()) {
+    ScopedFactoryRegistration registration(factory);
+    static int notices = 0;
+    struct Counting : Adapter {
+        using Adapter::Adapter;
+        void PropertyChanged(AudioUnitPropertyID id, AudioUnitScope, AudioUnitElement) override {
+            if (id == kAudioUnitProperty_PresentPreset || id == kAudioUnitProperty_ClassInfo)
+                ++notices;
+        }
+    };
+    auto au = std::make_unique<Counting>(nullptr);
+    notices = 0;
+    last()->flag_state_dirty();
+    g_au_flag_dirty_on_teardown = true;
+    au->Cleanup();
+    notices = 0;
+    au.reset();
+    run_main_loop_for(std::chrono::milliseconds(350));
+    g_au_flag_dirty_on_teardown = false;
+    CHECK(notices == 0);
+}
+
+pulp::format::Processor* last_effect() {
+    return g_last_effect_processor;
+}
+pulp::format::Processor* last_instrument() {
+    return g_last_instrument_processor;
+}
+
+} // namespace
+
+TEST_CASE("AU v2 effect raising a state change during teardown notifies nobody",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_teardown_silent<pulp::format::au::PulpAUEffect>(create_effect_processor,
+                                                                  last_effect);
+}
+
+TEST_CASE("AU v2 instrument raising a state change during teardown notifies nobody",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_teardown_silent<pulp::format::au::PulpAUInstrument>(create_instrument_processor,
+                                                                      last_instrument);
+}
+
+TEST_CASE("AU v2 MIDI processor raising a state change during teardown notifies nobody",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_teardown_silent<pulp::format::au::PulpAUMidiProcessor>(
+        create_instrument_processor, last_instrument);
+}
+
+@interface PulpDirtyObserver : NSObject {
+  @public
+    int changes;
+}
+@end
+@implementation PulpDirtyObserver
+- (void)observeValueForKeyPath:(NSString*)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary*)change
+                       context:(void*)context {
+    ++changes;
+}
+@end
+
+TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][state-dirty]") {
+    ScopedFactoryRegistration registration(create_effect_processor);
+    g_au_flag_dirty_on_restore = false;
+    @autoreleasepool {
+        AudioComponentDescription desc{};
+        desc.componentType = kAudioUnitType_Effect;
+        desc.componentSubType = 'TstE';
+        desc.componentManufacturer = 'Plup';
+        NSError* error = nil;
+        PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                          options:0
+                                                                            error:&error];
+        REQUIRE(unit != nil);
+        auto* processor = g_last_effect_processor;
+        PulpDirtyObserver* document = [[PulpDirtyObserver alloc] init];
+        PulpDirtyObserver* preset = [[PulpDirtyObserver alloc] init];
+        [unit addObserver:document forKeyPath:@"fullStateForDocument" options:0 context:nullptr];
+        [unit addObserver:preset forKeyPath:@"currentPreset" options:0 context:nullptr];
+
+        [unit pulpPublishStateDirty];
+        CHECK(document->changes == 0);
+
+        processor->flag_state_dirty();
+        processor->flag_state_dirty();
+        REQUIRE(run_main_loop_until([&] { return document->changes > 0; }));
+        [unit pulpPublishStateDirty];
+        CHECK(document->changes == 1);
+        CHECK(preset->changes == 1);
+
+        [unit pulpStore]->begin_gesture(1);
+        processor->flag_state_dirty();
+        [unit pulpPublishStateDirty];
+        CHECK(document->changes == 1);
+        [unit pulpStore]->end_gesture(1);
+        [unit pulpPublishStateDirty];
+        CHECK(document->changes == 2);
+
+        NSDictionary<NSString*, id>* saved = [unit fullState];
+        g_au_flag_dirty_on_restore = true;
+        [unit setFullState:saved];
+        g_au_flag_dirty_on_restore = false;
+        CHECK_FALSE(processor->state_dirty_pending());
+        const int after_load = document->changes; // setFullState: itself notifies
+        [unit pulpPublishStateDirty];
+        CHECK(document->changes == after_load);
+
+        [unit removeObserver:document forKeyPath:@"fullStateForDocument"];
+        [unit removeObserver:preset forKeyPath:@"currentPreset"];
+        // Teardown: a change still waiting, then more raised by release() and
+        // the processor's destructor. An observer is kept to hear any notice.
+        [unit addObserver:document forKeyPath:@"fullStateForDocument" options:0 context:nullptr];
+        processor->flag_state_dirty();
+        const int before_teardown = document->changes;
+        g_au_flag_dirty_on_teardown = true;
+        [unit deallocateRenderResources];
+        [unit removeObserver:document forKeyPath:@"fullStateForDocument"];
+        [unit release];
+        run_main_loop_for(std::chrono::milliseconds(350));
+        g_au_flag_dirty_on_teardown = false;
+        CHECK(document->changes == before_teardown);
+        [document release];
+        [preset release];
+    }
 }

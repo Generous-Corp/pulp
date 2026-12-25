@@ -33,6 +33,8 @@ class FactoryPresetTable;
 // macOS / iOS AU v3 view controllers to construct a ViewBridge against
 // the same Processor that runs the audio callback (avoids the
 // dual-Processor parameter-drift bug the AU v2 path used to hit).
+/// One check of Processor::flag_state_dirty(), as the paced poll makes it.
+- (void)pulpPublishStateDirty;
 - (pulp::format::Processor *)pulpProcessor;
 - (pulp::state::StateStore *)pulpStore;
 - (pulp::runtime::AliveToken::Handle)pulpOwnerAlive;

@@ -791,11 +791,22 @@ public:
     /// ever being offered a save prompt. A Processor raises this whenever such
     /// state changes.
     ///
-    /// The adapter republishes it by whatever route the format sanctions.
-    /// VST3 is wired: `IComponentHandler2::setDirty(true)`, delivered on the
-    /// main thread. CLAP's equivalent is `clap_host_state::mark_dirty`; the
-    /// other adapters do not consume the flag, so raising it is harmless but
-    /// inert there.
+    /// The adapter republishes it on the main thread, with or without an
+    /// editor open; several raises before delivery arrive as one.
+    ///   * VST3: `IComponentHandler2::setDirty(true)`.
+    ///   * CLAP: `clap_host_state::mark_dirty`, asked for through
+    ///     `request_callback`.
+    ///   * AU v2: property notices for `ClassInfo` and `PresentPreset`.
+    ///   * AUv3: KVO on `fullState`, `fullStateForDocument`, `currentPreset`.
+    ///     Apple documents no "state changed" notice for either AU, so whether
+    ///     a given host then offers to save is up to that host.
+    ///   * Standalone: saves its state file.
+    ///   * AAX and LV2 do not consume the flag.
+    /// The AU adapters wait for open parameter gestures to end.
+    ///
+    /// Do not raise it while applying a restore, including from a worker the
+    /// restore starts: CLAP and AU discard a flag raised during the load call,
+    /// but cannot tell a later one from a user's edit.
     ///
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.

@@ -932,6 +932,18 @@ With `AUMIDIEffectBase`, fall-through calls should go to `AUMIDIEffectBase::GetP
 
 `core/format/include/pulp/format/au_v2_adapter.hpp` pulls `AudioUnitSDK/AUMIDIEffectBase.h`, which on AudioUnitSDK 1.4 uses `std::expected` (C++23). Apple clang only exposes `std::expected` when the *consuming TU* compiles at `-std=c++23`. Any test executable that includes the adapter header must set `CXX_STANDARD 23` explicitly — linking `pulp::format` is not enough because CMake treats `CMAKE_CXX_STANDARD=20` at the root as authoritative per target. See `core/format/CMakeLists.txt` for the equivalent pin.
 
+### Unsaved state: notify ClassInfo *and* PresentPreset
+
+Apple documents no dirty notification. On `Processor::flag_state_dirty()` all
+three adapters call `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and
+`kAudioUnitProperty_PresentPreset`: third-party testing
+([clap-wrapper #578](https://github.com/free-audio/clap-wrapper/pull/578))
+found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
+open ([#612](https://github.com/free-audio/clap-wrapper/pull/612): PresentPreset
+during a gesture stops Logic writing its automation). `RestoreState` runs inside
+`detail::StateDirtyWatch::RestoreScope`. The save prompt itself has not been
+verified in a real DAW.
+
 ### `pending_midi_` mutex is a slow-path correctness tool, not a fast path
 
 The `std::mutex` guarding `pending_midi_` is contended only on the MIDI-delivery thread (where the host calls `HandleMIDIEvent`) and the audio thread (once per block, to drain). It is NOT the right primitive for per-event audio-thread publication. Do not extend this pattern to any new path that runs multiple times per block — switch to `choc::fifo::SingleReaderSingleWriterFIFO` if you need lock-free MIDI delivery inside a single block.

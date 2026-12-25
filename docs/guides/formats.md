@@ -8,6 +8,34 @@ Each format is activated by including a single entry-point header and calling a 
 
 ---
 
+## Marking unsaved state
+
+Hosts learn about parameter edits from the parameter system. State outside it (a
+loaded sample, a generated patch, anything in `serialize_plugin_state()`) is
+invisible to them, so call `Processor::flag_state_dirty()` after changing it.
+The call is a single atomic store and is safe from any thread. Changes raised
+close together are reported once.
+
+| Format | What the host is told |
+|--------|-----------------------|
+| VST3 | `IComponentHandler2::setDirty(true)` |
+| CLAP | `clap_host_state::mark_dirty` on the main thread, editor open or closed (outside macOS, only while the host is calling `process()`) |
+| AU v2 | `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and `kAudioUnitProperty_PresentPreset` |
+| AU v3 | KVO change notifications for `fullState`, `fullStateForDocument` and `currentPreset` |
+| Standalone | The settings file is saved |
+| AAX, LV2 | Nothing |
+
+Apple documents no "state is dirty" notification for Audio Units. The AU rows
+tell the host that the state it read before is stale; whether it then offers to
+save is the host's decision. Both AU adapters wait while a parameter gesture is
+open, because a preset notification during a gesture can stop a host recording
+its automation.
+
+A flag raised while the host is loading state is dropped, so opening a project
+does not mark it modified. A load that fails keeps an earlier unreported change.
+The adapters cannot recognise a flag raised later by work that a load started,
+so do not raise it there.
+
 ## CLAP
 
 **Entry point header:** `<pulp/format/clap_entry.hpp>`

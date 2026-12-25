@@ -441,6 +441,14 @@ Serialisation goes through the single `StateStore::serialize()` /
 the Pulp binary blob — identical bytes across CLAP / VST3 / AU, so
 round-trip parity is trivial to test.
 
+`Processor::flag_state_dirty()` becomes `clap_host_state::mark_dirty`. The flag
+can be raised with no `process()` running and no editor, so
+`detail::StateDirtyWatch` (`main_thread_timer.hpp`) polls it on the main thread
+and calls `request_callback`; `clap_on_main_thread` consumes it and marks.
+`state_load` runs inside a `RestoreScope` so a flag raised while loading is
+dropped. `clap_destroy` stops the watch first. Without a main-thread dispatcher
+backend (non-mac today) delivery depends on `process()` asking for the callback.
+
 ### Transport context
 
 `clap_process()` maps `process->transport` into `ProcessContext` when

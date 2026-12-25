@@ -411,6 +411,9 @@ Three things that are easy to get wrong:
   restart pending would never reach delivery through a host entrypoint if that
   check did not also test `state_dirty_pending()`.
 
+A flag raised *during* `setState` is consumed right after the restore, or
+opening a project would mark it modified.
+
 Regression: `[vst3][state][dirty]`, which covers both the v2 host and the
 v1-only host that drops the edge.
 

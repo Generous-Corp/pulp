@@ -3,6 +3,7 @@
 #include "host_run_loop_lease.hpp"
 
 #include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/platform/main_thread.hpp>
 
 #include <atomic>
@@ -250,6 +251,27 @@ bool post_to_main_thread(std::function<void()>& fn) {
     fn = std::move(*box);
     return false;
 #endif
+}
+
+void StateDirtyWatch::begin_polls() {
+    state_->backend = events::register_plugin_backend();
+    schedule(state_);
+}
+
+void StateDirtyWatch::end_polls() {
+    if (state_->backend != 0) {
+        events::unregister_plugin_backend(state_->backend);
+        state_->backend = 0;
+    }
+}
+
+void StateDirtyWatch::schedule(const std::shared_ptr<State>& state) {
+    events::MainThreadDispatcher::call_async_after(
+        [state] {
+            if (poll(*state))
+                schedule(state);
+        },
+        kPollIntervalMs);
 }
 
 } // namespace pulp::format::detail

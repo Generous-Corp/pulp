@@ -51,6 +51,9 @@ namespace {
 
 constexpr pulp::state::ParamID kGain = 1;
 bool g_processor_has_factory = true;
+bool g_flag_dirty_on_restore = false;
+int g_restores = 0;
+bool g_flag_dirty_on_teardown = false;
 
 class ContractProcessor final : public pulp::format::Processor {
   public:
@@ -79,6 +82,23 @@ class ContractProcessor final : public pulp::format::Processor {
     }
     pulp::format::EditorFactory* editor_factory() override {
         return has_factory_ ? &factory_ : nullptr;
+    }
+    ~ContractProcessor() override {
+        if (g_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
+    void release() override {
+        if (g_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
+    std::vector<std::uint8_t> serialize_plugin_state() const override {
+        return {'s'};
+    }
+    bool deserialize_plugin_state(std::span<const std::uint8_t>) override {
+        ++g_restores;
+        if (g_flag_dirty_on_restore)
+            flag_state_dirty();
+        return true;
     }
 
   private:
@@ -297,6 +317,90 @@ const char* platform_api() {
 }
 
 } // namespace
+
+TEST_CASE("CLAP marks its state dirty with the editor closed", "[clap][state-dirty]") {
+    reset_contract_recording();
+    g_processor_has_factory = false;
+    MainLoop loop;
+    static int callbacks = 0;
+    callbacks = 0;
+    FakeHost host;
+    host.host.request_callback = [](const clap_host_t*) { ++callbacks; };
+    OpenPlugin p(host);
+    auto& processor =
+        *static_cast<pulp::format::clap_adapter::PulpClapPlugin*>(p.plugin->plugin_data)->processor;
+    CHECK(host.dirty_marks == 0);
+
+    // Raised off the main thread, with the plug-in not processing: the poll
+    // asks for the callback, and the callback marks the project once.
+    std::thread([&] {
+        processor.flag_state_dirty();
+        processor.flag_state_dirty();
+    }).join();
+    REQUIRE(loop.run_until([] { return callbacks > 0; }));
+    CHECK(host.dirty_marks == 0); // only on_main_thread talks to the host
+    p.plugin->on_main_thread(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+
+    // Teardown with a change waiting and more raised from release() and the
+    // destructor: nothing is asked of the host.
+    processor.flag_state_dirty();
+    g_flag_dirty_on_teardown = true;
+    const int before = callbacks;
+    p.destroy();
+    g_flag_dirty_on_teardown = false;
+    loop.run_for(0.3);
+    CHECK(callbacks == before);
+    CHECK(host.dirty_marks == 1);
+}
+
+TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-dirty]") {
+    reset_contract_recording();
+    g_processor_has_factory = false;
+    g_flag_dirty_on_restore = true;
+    FakeHost host;
+    OpenPlugin p(host);
+    auto& processor =
+        *static_cast<pulp::format::clap_adapter::PulpClapPlugin*>(p.plugin->plugin_data)->processor;
+    const auto* state =
+        static_cast<const clap_plugin_state_t*>(p.plugin->get_extension(p.plugin, CLAP_EXT_STATE));
+    REQUIRE(state != nullptr);
+
+    std::vector<std::uint8_t> bytes;
+    clap_ostream_t out{&bytes, [](const clap_ostream_t* s, const void* data, uint64_t n) {
+                           auto* to = static_cast<std::vector<std::uint8_t>*>(s->ctx);
+                           const auto* from = static_cast<const std::uint8_t*>(data);
+                           to->insert(to->end(), from, from + n);
+                           return static_cast<int64_t>(n);
+                       }};
+    REQUIRE(state->save(p.plugin, &out));
+    struct Reader {
+        const std::vector<std::uint8_t>* bytes;
+        std::size_t at = 0;
+    } reader{&bytes};
+    clap_istream_t in{&reader, [](const clap_istream_t* s, void* data, uint64_t n) {
+                          auto* from = static_cast<Reader*>(s->ctx);
+                          const auto count =
+                              std::min<std::size_t>(n, from->bytes->size() - from->at);
+                          std::memcpy(data, from->bytes->data() + from->at, count);
+                          from->at += count;
+                          return static_cast<int64_t>(count);
+                      }};
+    REQUIRE(state->load(p.plugin, &in));
+    REQUIRE(g_restores == 1);
+    g_flag_dirty_on_restore = false;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 0);
+
+    // A refused load keeps an edit that had not been reported yet.
+    processor.flag_state_dirty();
+    bytes.assign(8, 0xFF);
+    reader = {&bytes};
+    REQUIRE_FALSE(state->load(p.plugin, &in));
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+}
 
 TEST_CASE("CLAP opens, sizes and closes a contract editor, twice",
           "[clap][editor-host][clap-contract]") {

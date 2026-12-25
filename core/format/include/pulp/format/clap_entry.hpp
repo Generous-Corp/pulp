@@ -371,16 +371,21 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     // processor that reconciles derived state there cannot stall the audio
     // thread for the length of that work.
     bool ok = false;
+    // Covers the reconcile tick below too: neither is an edit by the user.
+    std::optional<detail::StateDirtyWatch::RestoreScope> loading(std::in_place, self->state_dirty);
     {
         auto restore_lock = self->state_restore_gate.lock_for_restore();
         ok = plugin_state_io::deserialize(data, self->store, *self->processor);
     }
+    if (!ok)
+        loading->failed();
     // state.load is a main-thread call. A restored state can name a different
     // derived source than the live one (SuperConvolver: a different impulse
     // response), and a worker-less processor — every wasm build — has no thread
     // to notice. Reconcile here or the audio thread renders the OLD state for
     // the rest of the session. Default no-op for processors that don't opt in.
     self->processor->on_non_realtime_tick();
+    loading.reset();
     // CLAP hosts cache parameter values. A successful state restore changes
     // those values without emitting automation, so invalidate that cache.
     if (ok && self->host && self->host_params && self->host_params->rescan) {

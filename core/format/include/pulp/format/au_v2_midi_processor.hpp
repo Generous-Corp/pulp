@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/runtime/alive_token.hpp>
 
 // The AU v2 MIDI-processor adapter wraps Apple's AudioUnitSDK (Apple-only,
@@ -139,6 +140,10 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
+    void publish_state_dirty() {
+        state_dirty_.poll();
+    }
 
     Float64 GetLatency() override;
 
@@ -215,6 +220,7 @@ private:
     // the render thread.
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
+    detail::StateDirtyWatch state_dirty_;
 
     // Parameter-event sidecar, set on the Processor each block so the
     // param-events contract is uniform across formats. AU v2 has no scheduled /
