@@ -865,6 +865,15 @@ if(PULP_ENABLE_INSPECTOR)
         LABELS "cmake;control;installer;security"
         TIMEOUT 30)
 
+    add_test(NAME cmake-control-host-install-prefix
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_host_install_prefix.cmake)
+    set_tests_properties(cmake-control-host-install-prefix PROPERTIES
+        LABELS "cmake;control;installer"
+        TIMEOUT 120)
+
     # pulp_add_plugin keys a Standalone's control capabilities on this property,
     # so an installed SDK must export it with the build tree's value.
     if(TARGET pulp-inspect-standalone-runtime)
@@ -1467,6 +1476,11 @@ if(UNIX)
     if(PULP_SANITIZER STREQUAL "address")
         target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
             PULP_TEST_EXPECT_ASAN=1)
+    endif()
+    if(NOT MSVC)
+        target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
+            "$<$<CONFIG:Debug>:PULP_TEST_EXPECT_UNOPTIMISED=1>"
+            "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:PULP_TEST_EXPECT_UNOPTIMISED=0>")
     endif()
     catch_discover_tests(pulp-test-address-sanitizer-build-guard)
     add_test(NAME pulp-header-weight-sanitizer-gating
