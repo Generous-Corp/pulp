@@ -1697,10 +1697,9 @@ if(Python3_Interpreter_FOUND)
         PROCESSORS 8)
     add_test(NAME gpu-first-visible-role-producers-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_first_visible_a3_role_producers.py")
-    # Five positive roles plus thirty-nine planted negatives, each a sealed
-    # build driving its own subprocess tree, run one after another: user+sys
-    # time tracks wall time, so the work occupies about one core. Two slots
-    # declare that cost with room for the child tree, without holding every
+    # Fifty-one producer runs, each a sealed build driving its own subprocess
+    # tree, three at a time. One run mostly waits on its children, so the three
+    # together use about 1.6 cores. Two slots declare that, without holding every
     # slot: a full-width reservation cannot start until the rest of the suite
     # drains, which made this test run alone at the end of the gate. COST
     # starts it early. A clean run took 256s at background priority on a busy
