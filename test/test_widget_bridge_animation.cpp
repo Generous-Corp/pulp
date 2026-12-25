@@ -540,40 +540,96 @@ TEST_CASE("WidgetBridge native message dispatch is typed and defers requestAnima
     REQUIRE(repaint_requests == repaint_requests_before_fallback + 1);
 }
 
-TEST_CASE("a native message's receiver may close the editor",
-          "[view][bridge][native-message][lifetime]") {
-    auto engine = std::make_unique<ScriptEngine>();
-    auto root = std::make_unique<View>();
-    root->set_bounds({0, 0, 400, 300});
-    root->set_theme(Theme::dark());
+namespace {
+// An editor that its owner closes when the script calls closeEditor(): the
+// views go at once, the bridge and its engine when the call that the script
+// runs in has returned.
+struct ClosableEditor {
+    std::unique_ptr<ScriptEngine> engine = std::make_unique<ScriptEngine>();
+    std::unique_ptr<View> root = std::make_unique<View>();
     StateStore store;
-    auto bridge = std::make_unique<WidgetBridge>(*engine, *root, store);
+    std::unique_ptr<WidgetBridge> bridge;
+    int closes = 0;
     int repaints = 0;
-    int calls = 0;
-    // As the editor's owner closes it: the views go at once, the script when
-    // the call that it runs in has returned.
-    engine->register_function("closeEditor", [&](choc::javascript::ArgumentList) {
-        ++calls;
+
+    explicit ClosableEditor(const std::string& script) {
+        root->set_bounds({0, 0, 400, 300});
+        root->set_theme(Theme::dark());
+        bridge = std::make_unique<WidgetBridge>(*engine, *root, store);
+        engine->register_function("closeEditor", [this](choc::javascript::ArgumentList) {
+            close();
+            return choc::value::Value();
+        });
+        bridge->load_script("createCol('page', '');" + script);
+        bridge->set_repaint_callback([this] { ++repaints; });
+    }
+    // Takes the views out early, so that the close itself marks no damage.
+    void take_views_out() {
         bridge->force_retire_root_for_owner_teardown();
+    }
+    void close() {
+        ++closes;
+        take_views_out();
         bridge->cut_off_from_owner();
         root.reset();
         EditorCallScope::release(std::move(bridge));
         EditorCallScope::release(std::move(engine));
-        return choc::value::Value();
-    });
-    bridge->load_script(R"(
-        createCol('page', '');
-        globalThis.receive = function() { setBackground('page', '#ff0000'); closeEditor(); };
+    }
+    void check_closed() const {
+        CHECK(closes == 1);
+        CHECK(repaints == 0);
+        CHECK(root == nullptr);
+        CHECK(bridge == nullptr);
+        CHECK(engine == nullptr);
+    }
+};
+} // namespace
+
+TEST_CASE("a native message's receiver may close the editor",
+          "[view][bridge][native-message][lifetime]") {
+    ClosableEditor editor(R"(
+        globalThis.restyleAndClose = function() { setBackground('page', '#ff0000'); closeEditor(); };
+        globalThis.onlyClose = function() { closeEditor(); };
     )");
-    bridge->set_repaint_callback([&] { ++repaints; });
+    const auto payload = choc::value::createObject("Tick");
+    SECTION("after a change to the views") {
+        editor.bridge->dispatch_native_message("restyleAndClose", "tick", payload);
+    }
+    SECTION("without a change to the views") {
+        editor.take_views_out();
+        editor.bridge->dispatch_native_message("onlyClose", "tick", payload);
+    }
+    SECTION("and a second message in the same call reaches nobody") {
+        const EditorCallScope call;
+        WidgetBridge& bridge = *editor.bridge;
+        bridge.dispatch_native_message("restyleAndClose", "tick", payload);
+        bridge.dispatch_native_message("restyleAndClose", "tick", payload);
+    }
+    editor.check_closed();
+}
 
-    bridge->dispatch_native_message("receive", "tick", choc::value::createObject("Tick"));
-
-    CHECK(calls == 1);
-    CHECK(repaints == 0);
-    CHECK(root == nullptr);
-    CHECK(bridge == nullptr);
-    CHECK(engine == nullptr);
+TEST_CASE("a polled callback may close the editor",
+          "[view][bridge][native-message][async-result][lifetime]") {
+    SECTION("a result") {
+        ClosableEditor editor(R"(
+            __callbacks__['ready:result'] = function() { closeEditor(); };
+            queryIndexBuild('lib', ['a', 'b'], 'ready');
+        )");
+        for (int i = 0; i < 400 && editor.bridge != nullptr; ++i) {
+            editor.bridge->poll_async_results();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        editor.check_closed();
+    }
+    SECTION("a frame callback") {
+        ClosableEditor editor("");
+        // After the load, which runs the frame callbacks of its own script.
+        editor.engine->evaluate("requestAnimationFrame(function() { closeEditor(); }); void 0");
+        editor.take_views_out();
+        editor.repaints = 0;
+        editor.bridge->poll_async_results();
+        editor.check_closed();
+    }
 }
 
 // pulp #1412 — host idle pump must drain timers, not just rAF + async results.

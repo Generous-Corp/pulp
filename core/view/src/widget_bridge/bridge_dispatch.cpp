@@ -507,6 +507,8 @@ void WidgetBridge::dispatch_native_message(std::string_view receiver, std::strin
     // The receiver may close the editor. That releases this bridge and its
     // engine, so keep them until this call returns.
     const EditorCallScope call;
+    if (engine_.closed())
+        return;
     const auto repaint_generation_before = repaint_request_generation_;
     const DamageLedger ledger = damage_ledger();
     invoke_or_throw(engine_, receiver, type, payload, id, context);

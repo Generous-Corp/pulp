@@ -951,6 +951,9 @@ std::unique_ptr<View> WidgetBridge::make_widget_for_tag(const std::string& tag,
 }
 
 void WidgetBridge::poll_async_results() {
+    // A result handler or a frame callback may close the editor: keep the
+    // bridge until this returns, and leave the views alone from then on.
+    const EditorCallScope call;
     std::vector<AsyncExecResult> pending;
     {
         std::lock_guard<std::mutex> lock(*async_exec_mutex_);
@@ -961,7 +964,11 @@ void WidgetBridge::poll_async_results() {
     for (const auto& result : pending) {
         auto payload = choc::json::toString(choc::value::createString(result.output), false);
         dispatch_event(engine_, result.callback_id, "result", payload);
+        if (engine_.closed())
+            break;
     }
+    if (engine_.closed())
+        return;
 
     // Skip this drain when the previous service pass already ran the frame
     // callbacks: a self-rearming rAF refills pending_frame_ids_ from inside
@@ -975,6 +982,8 @@ void WidgetBridge::poll_async_results() {
     if (had_pending_frames && !serviced) {
         engine_.evaluate("if (typeof __flushFrames__ === 'function') __flushFrames__();void 0");
         flushed = true;
+        if (engine_.closed())
+            return;
     }
 
     // Frames this poll drained that marked their own damage (and only that)
