@@ -75,7 +75,8 @@ jobs:
     # the slowest shard, so shard + report + queue slack stays under its
     # 240-minute cutoff; a caller's tier budget allows 229 for the longest
     # needs chain. Step budgets: setup <= 13 (about 7 measured), build 103
-    # (about 90 measured), Python packages 5, ctest 90, recording and uploads 5.
+    # (about 90 measured), Python packages 5, reload
+    # suites 3, ctest 87, recording and uploads 5.
     timeout-minutes: 216
     permissions:
       contents: read
@@ -171,12 +172,23 @@ jobs:
         shell: bash
         run: bash tools/ci/install_visual_python_deps.sh "${BUILD_DIR}"
 
+      - name: Run the reload suites of Pulp's own UI in full
+        # No required job runs these two suites, and the suite below counts a
+        # skipped test as fine. One shard is enough. The outcome is judged at
+        # the end, so a failure here does not cost the night its test run.
+        id: own_ui_reload
+        if: matrix.shard == 1
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: python3 tools/ci/own_ui_reload_suites.py "${BUILD_DIR}"
+
       - name: Run test suite (informational — does not gate the run)
         id: test
         # The status output is written only when ctest returns. A step that is
         # killed by this timeout never writes it, and "Compute result" reads
         # that as an unfinished suite rather than a pass.
-        timeout-minutes: 90
+        timeout-minutes: 87
         shell: bash
         run: |
           set -o pipefail
@@ -243,11 +255,12 @@ jobs:
         env:
           BUILD_STATUS: ${{ steps.build.outputs.status }}
           TEST_STATUS: ${{ steps.test.outputs.status }}
+          RELOAD_OUTCOME: ${{ steps.own_ui_reload.outcome }}
         run: |
           set -euo pipefail
           # An empty status is a step that never finished (timeout or cancel).
           # The report job reads a shard with no record the same way.
-          printf 'build=%s\ntest=%s\n' "${BUILD_STATUS}" "${TEST_STATUS}" > shard-status.txt
+          printf 'build=%s\ntest=%s\nown_ui_reload=%s\n' "${BUILD_STATUS}" "${TEST_STATUS}" "${RELOAD_OUTCOME}" > shard-status.txt
           incomplete=""
           case "${TEST_STATUS}" in pass|fail) ;; *) incomplete="--incomplete" ;; esac
           {
@@ -290,12 +303,17 @@ jobs:
         env:
           BUILD_STATUS: ${{ steps.build.outputs.status }}
           TEST_STATUS: ${{ steps.test.outputs.status }}
+          RELOAD_OUTCOME: ${{ steps.own_ui_reload.outcome }}
         run: |
           [ "${BUILD_STATUS}" = "pass" ] || { echo "Shard ${CTEST_SHARD}: build ${BUILD_STATUS:-did not finish}."; exit 1; }
           case "${TEST_STATUS}" in
             pass|fail) ;;
             *) echo "Shard ${CTEST_SHARD}: ctest did not finish (${TEST_STATUS:-no status})."; exit 1 ;;
           esac
+          # Only the first shard runs them; on the others the step is skipped.
+          if [ "${CTEST_SHARD}" = 1 ] && [ "${RELOAD_OUTCOME}" != success ]; then
+            echo "Shard ${CTEST_SHARD}: the reload suites of Pulp's own UI: ${RELOAD_OUTCOME:-did not run}."; exit 1
+          fi
 
   report:
     name: Report nightly result
@@ -366,6 +384,12 @@ jobs:
             if grep -qx 'result=success' decision.txt; then
               printf 'result=failure\nreason=ctest split: %s\n' "${split}" | tee -a decision.txt >> "$GITHUB_OUTPUT"
             fi
+          fi
+          # Pulp's own UI ships until its last platform moves to Vellum's; its two
+          # reload suites must have run, whole, on the first shard.
+          if grep '^result=' decision.txt | tail -n 1 | grep -qx 'result=success' \
+              && ! grep -qsx 'own_ui_reload=success' shards/nightly-full-build-logs-shard-1/shard-status.txt; then
+            printf 'result=failure\nreason=the reload suites of the own UI did not all pass\n' | tee -a decision.txt >> "$GITHUB_OUTPUT"
           fi
           cat decision.txt
           echo "${split}" | tee -a ctest-summary.md

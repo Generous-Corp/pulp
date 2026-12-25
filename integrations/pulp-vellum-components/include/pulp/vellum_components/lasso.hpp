@@ -42,6 +42,10 @@ class LassoComponent : public View {
     /// Called when the drag ends with the final selection rectangle.
     std::function<void(const SelectionRect&)> on_selection_complete;
 
+    /// Called instead of `on_selection_complete` when the drag is cancelled, so
+    /// the parent can drop the highlights it showed during the drag.
+    std::function<void()> on_selection_cancelled;
+
     /// Start a new lasso selection at the given point.
     void begin_selection(float x, float y) {
         active_ = true;
@@ -73,6 +77,17 @@ class LassoComponent : public View {
 
         active_ = false;
         set_visible(false);
+    }
+
+    /// Drop the selection without completing it: the rectangle disappears and
+    /// `on_selection_complete` does not fire.
+    void cancel_selection() {
+        if (!active_)
+            return;
+        active_ = false;
+        set_visible(false);
+        if (on_selection_cancelled)
+            on_selection_cancelled();
     }
 
     /// Whether a lasso selection is currently active.
@@ -116,6 +131,12 @@ class LassoComponent : public View {
 
     void on_mouse_up(Point /*pos*/) override {
         end_selection();
+    }
+
+    // Without this the base class turns a cancel into on_mouse_up, which would
+    // complete the selection.
+    void on_mouse_cancel(Point /*pos*/) override {
+        cancel_selection();
     }
 
     bool wants_mouse_input() const override {
