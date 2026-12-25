@@ -55,6 +55,11 @@ pulp_test_data(pulp-test-view-bridge NO_DEFINE
         core/format/src/au_v2_cocoa_view.mm core/format/src/aax_effect_gui.cpp
         core/format/src/standalone.cpp)
 
+# Closing an editor from inside its own calls: a separate executable, so it can
+# run alone under AddressSanitizer or Guard Malloc.
+pulp_add_test_suite(pulp-test-editor-close-inside-call
+    LIBRARIES pulp::format)
+
 # Script engine tests (legacy API)
 pulp_add_test_suite(pulp-test-script GROUP pulp-test-group-script-view
     SOURCES test_script_engine.cpp
