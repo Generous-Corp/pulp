@@ -462,6 +462,29 @@ def _test_artifact_targets(build_dir: Path, model: Codemodel,
     return extras
 
 
+def expected_failure_targets(build_dir: Path) -> set[str]:
+    """Targets that a test builds in order to watch the build fail.
+
+    Such a test runs ``cmake --build ... --target X`` and passes on a marker
+    in the output (PASS_REGULAR_EXPRESSION) or on failure (WILL_FAIL). Putting
+    X in a coverage build fails that build instead of the test.
+    """
+    failing: set[str] = set()
+    for test in _ctest_json(build_dir):
+        command = [str(token) for token in test.get("command") or []]
+        if "--build" not in command or "--target" not in command:
+            continue
+        properties = {p.get("name"): p.get("value")
+                      for p in test.get("properties") or []}
+        if not (properties.get("PASS_REGULAR_EXPRESSION") or properties.get("WILL_FAIL")):
+            continue
+        for token in command[command.index("--target") + 1:]:
+            if token.startswith("-"):
+                break
+            failing.add(token)
+    return failing
+
+
 # ── plan ───────────────────────────────────────────────────────────────────
 
 
@@ -541,6 +564,11 @@ def compute_plan(repo: Path, build_dir: Path, base: str, config_json: Path,
     except (OSError, subprocess.CalledProcessError, ValueError):
         # CTest may not be configured yet during a cold selector probe.
         pass
+    try:
+        expected_failures = expected_failure_targets(build_dir)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        expected_failures = set()
+    closure_set -= expected_failures
     closure = sorted(closure_set)
     if not closure:
         plan["mode"] = "all"
@@ -562,7 +590,7 @@ def compute_plan(repo: Path, build_dir: Path, base: str, config_json: Path,
                         name for name in refs
                         if model.targets.get(name, {}).get("type") in BUILDABLE_TYPES
                     }
-                    closure_set |= extras
+                    closure_set |= extras - expected_failures
                     closure = sorted(closure_set)
                     plan["closure_targets"] = closure
                     # Keep a likely test and every command artifact it uses
@@ -574,7 +602,7 @@ def compute_plan(repo: Path, build_dir: Path, base: str, config_json: Path,
             if not likely:
                 blocker = "no test source names or includes a changed file"
     if blocker is None:
-        chosen = sorted(owners | likely)
+        chosen = sorted((owners | likely) - expected_failures)
         plan["tier"] = "likely"
         plan["targets"] = chosen
         plan["reason"] = (
