@@ -171,8 +171,7 @@ inline constexpr bool kX11Window = false;
 /// it is given. Its X11 host kept a logical window until it declared
 /// `physical_x11_window`; before that a scale would only enlarge the drawing
 /// inside the window, so the editor stays at 1 there.
-template <typename Host>
-constexpr bool window_takes_scale(bool x11 = kX11Window) {
+template <typename Host> constexpr bool window_takes_scale(bool x11 = kX11Window) {
     if constexpr (requires { requires Host::physical_x11_window; })
         return true;
     else
