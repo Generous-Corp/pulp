@@ -16,7 +16,7 @@
       "path": "core/project_package/src/native_io.cpp",
       "needles": [
         "bool replace_open_path(",
-        "FILE_FLAG_OPEN_REPARSE_POINT); // no FILE_ATTRIBUTE_* here"
+        "FILE_FLAG_OPEN_REPARSE_POINT | // no FILE_ATTRIBUTE_* here"
       ]
     },
     {

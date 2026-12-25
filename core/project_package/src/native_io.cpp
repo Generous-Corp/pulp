@@ -57,6 +57,18 @@ NtCreateFileFunction nt_create_file() noexcept {
     return function;
 }
 
+using NtSetInformationFileFunction = NTSTATUS(NTAPI*)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG,
+                                                      ULONG);
+
+constexpr ULONG file_rename_information = 10;
+constexpr auto status_object_name_collision = static_cast<NTSTATUS>(0xC0000035L);
+
+NtSetInformationFileFunction nt_set_information_file() noexcept {
+    static const auto function = reinterpret_cast<NtSetInformationFileFunction>(
+        ::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "NtSetInformationFile"));
+    return function;
+}
+
 HANDLE open_relative(HANDLE parent, const std::filesystem::path& component, bool directory,
                      bool* created = nullptr) noexcept {
     if (created != nullptr)
@@ -450,7 +462,10 @@ std::optional<PinnedFile> PinnedFile::open(const AnchoredDirectory& parent,
         return std::nullopt;
 #if defined(_WIN32)
     const auto access = fence_capable ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
-    const auto sharing = FILE_SHARE_READ | (allow_rename ? FILE_SHARE_DELETE : 0);
+    // A writer still holds the file it has just published, to set its
+    // permissions. Its bytes are complete by then, so read beside it.
+    const auto sharing =
+        FILE_SHARE_READ | (allow_rename ? FILE_SHARE_DELETE | FILE_SHARE_WRITE : 0);
     const auto handle = open_relative_existing(reinterpret_cast<HANDLE>(parent.native_), relative,
                                                false, access, sharing);
     if (handle == INVALID_HANDLE_VALUE)
@@ -1205,7 +1220,8 @@ std::optional<PinnedFile> PinnedFile::reopen_for_publication() const noexcept {
     const auto handle = ::ReOpenFile(reinterpret_cast<HANDLE>(native_),
                                      GENERIC_READ | GENERIC_WRITE | WRITE_DAC | DELETE,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     FILE_FLAG_OPEN_REPARSE_POINT); // no FILE_ATTRIBUTE_* here
+                                     FILE_FLAG_OPEN_REPARSE_POINT | // no FILE_ATTRIBUTE_* here
+                                         FILE_FLAG_WRITE_THROUGH);
     if (handle == INVALID_HANDLE_VALUE)
         return std::nullopt;
     return PinnedFile(reinterpret_cast<std::intptr_t>(handle));
@@ -1229,19 +1245,24 @@ PinnedFile::publish_no_replace(const AnchoredDirectory& destination_parent,
     const auto name_bytes = native_name.size() * sizeof(wchar_t);
     if (name_bytes > (std::numeric_limits<DWORD>::max)())
         return NoReplaceOutcome::Failed;
-    std::vector<std::byte> storage(offsetof(FILE_RENAME_INFO, FileName) + name_bytes);
+    std::vector<std::byte> storage(sizeof(FILE_RENAME_INFO) + name_bytes);
     auto* info = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
     info->ReplaceIfExists = FALSE;
     info->RootDirectory = reinterpret_cast<HANDLE>(destination_parent.native_);
     info->FileNameLength = static_cast<DWORD>(name_bytes);
     std::memcpy(info->FileName, native_name.data(), name_bytes);
-    if (::SetFileInformationByHandle(reinterpret_cast<HANDLE>(native_), FileRenameInfo, info,
-                                     static_cast<DWORD>(storage.size())) != 0)
+    // SetFileInformationByHandle makes the name absolute, which cannot be
+    // combined with RootDirectory. The system call takes the name as it is.
+    const auto function = nt_set_information_file();
+    IO_STATUS_BLOCK status_block{};
+    const auto status = function == nullptr
+                            ? static_cast<NTSTATUS>(-1)
+                            : function(reinterpret_cast<HANDLE>(native_), &status_block, info,
+                                       static_cast<ULONG>(storage.size()), file_rename_information);
+    if (status >= 0)
         return NoReplaceOutcome::Published;
-    const auto error = ::GetLastError();
-    return error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS
-               ? NoReplaceOutcome::DestinationExists
-               : NoReplaceOutcome::Failed;
+    return status == status_object_name_collision ? NoReplaceOutcome::DestinationExists
+                                                  : NoReplaceOutcome::Failed;
 #else
     (void)destination_parent;
     (void)destination_name;
