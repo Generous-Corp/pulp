@@ -2751,8 +2751,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "4ace3e700bc2eafc628c4f67e0b5b344a863b0c7",
-          "object_id": "1df48e18e42e8c609a8c6c094be16cd8f4b102df",
+          "revision": "c33001706def7c2096c372485fa347f3b2965d84",
+          "object_id": "ba4a1434ee5e7766fbc109a9092ec556e1261202",
           "object_type": "blob"
         },
         {
@@ -3074,8 +3074,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "4587761821343555265498ae730f272a9e55be93",
-          "object_id": "af20dd30255e0b44a158cce0062aa2286e92158c",
+          "revision": "7797f1f2748727a1d2c01f43b9cb15782d978348",
+          "object_id": "209a78b23c1cc2c514cdf2d21b4b3c936faa19f1",
           "object_type": "blob"
         }
       ],

@@ -206,6 +206,24 @@ the factory editor is neither created nor used to answer size queries there.
 A factory-only editor therefore needs another format on Windows. AAX control
 highlight forwarding to contract editors remains unimplemented.
 
+## Saved State
+
+Pro Tools saves parameters in the AAX controls chunk. When a processor returns
+bytes from `serialize_plugin_state()`, the adapter adds a second chunk holding
+those bytes and hands them back through `deserialize_plugin_state()` on reopen.
+Parameters come only from the controls chunk: values a restore writes to the
+store are replaced with the saved ones. Audio passes through unprocessed for
+any block that lands while a restore is running.
+
+- A processor with no state of its own keeps the single controls chunk.
+- Sessions saved before the state chunk existed load unchanged, and the
+  processor keeps its current state.
+- A state chunk appears once the processor has produced a non-empty payload. A
+  processor that starts empty writes no chunk until then, so loading such a
+  save does not clear state already in the plug-in.
+- A change to processor state alone does not light Compare; the SDK's change
+  count follows parameters and chunk loads.
+
 ## Validation Workflow
 
 When DigiShell + AAX Validator are installed:
