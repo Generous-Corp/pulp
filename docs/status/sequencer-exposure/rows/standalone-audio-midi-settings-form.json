@@ -1,0 +1,50 @@
+{
+  "id": "standalone-audio-midi-settings-form",
+  "title": "A UI package can draw the standalone's Audio/MIDI settings",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "standalone-audio-midi-settings-form-20261224",
+  "owned_paths": [
+    "core/format/include/pulp/format/audio_midi_settings.hpp",
+    "core/format/src/audio_midi_settings.cpp",
+    "core/format/src/standalone_audio_midi_settings.cpp",
+    "test/test_standalone_settings_model.cpp",
+    "docs/status/sequencer-exposure/rows/standalone-audio-midi-settings-form.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/format/include/pulp/format/audio_midi_settings.hpp",
+      "needles": [
+        "install_audio_midi_settings_form"
+      ]
+    },
+    {
+      "path": "test/test_standalone_settings_model.cpp",
+      "needles": [
+        "a settings form selects, applies and sees a failed Apply undone"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "The new header lets a UI package draw the standalone's device settings. It adds no sequencer or timeline contract to the SDK."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI command, flag, or output contract changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation, schema, or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "The form changes the app's audio and MIDI devices from the app's own window. It adds no broker operation, grant, or control profile."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The change is application settings infrastructure and adds no generator-facing design capability."
+    }
+  }
+}

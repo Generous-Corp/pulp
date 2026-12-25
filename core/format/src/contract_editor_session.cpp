@@ -12,8 +12,8 @@
 
 #include <algorithm>
 #include <atomic>
-#include <exception>
 #include <chrono>
+#include <exception>
 #include <optional>
 #include <thread>
 #include <utility>
@@ -222,11 +222,13 @@ class ContractEditorSession::Context final : public EditorContext {
     void* query_extension(std::string_view id) override {
         if (id == native_surface_extension_id)
             return as_extension(native_surface_);
-        if (id == editor_keys_after_native_pass_extension_id && hooks_.keys_after_native_pass)
-            return &hooks_;
-        if (id == editor_offscreen_extension_id && hooks_.offscreen)
-            return &hooks_;
-        return nullptr;
+        if (id == editor_keys_after_native_pass_extension_id)
+            return hooks_.keys_after_native_pass ? &hooks_ : nullptr;
+        if (id == editor_offscreen_extension_id)
+            return hooks_.offscreen ? &hooks_ : nullptr;
+        if (owner_gone_.load() || !hooks_.extension)
+            return nullptr;
+        return hooks_.extension(id);
     }
     NativeSurfaceHostState& native_surface() {
         return native_surface_;

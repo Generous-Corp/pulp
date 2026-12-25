@@ -813,6 +813,8 @@ macOS.
 - **`gate_suite_executed.py` reads both lanes as `tier-only`.** Use the
   `deferred` annotation, or the skipped `Build` step, to tell them apart.
 - **Shipyard's arm guard reads the tier record, not annotations.**
+  The publisher is off until Pulp names tiered checks: its job needs the
+  repository variable `PULP_MACOS_TIER_RECORD` to be `on`.
   `macos-tier-record.yml` publishes a `shipyard-test-tier/macos` check run per
   completed same-repository Build and Test run, bound to that run and attempt.
   It is created with a dedicated App's token from the main-only `tier-record`
@@ -6470,6 +6472,12 @@ bisectable.
   `clap.state` round-trip. The lane also runs the `@danielraffel/web-player` adapter unit
   tests (`packages/pulp-web-player` — `npm test`), which include an ABI-parity
   check that the worklet's inlined CLAP struct offsets match `wclap-abi.mjs`.
+  Those two pages host PulpGain, an effect, so they cannot see an instrument
+  that loads and stays silent. Two more steps do: `wclap-processor-sound.mjs`
+  drives the shipped worklet in Node with the in-repo `TestTone` and PulpGain,
+  and `validate-pages.mjs` starts every assembled page and checks its output.
+  The gallery repositories are not pinned, so on pull requests and merge groups
+  a failing gallery page only warns; a publishing run fails and does not deploy.
   Hard-won gotchas encoded there: posting a `WebAssembly.Module` INTO an
   AudioWorklet is silently dropped in Chrome (transfer the raw bytes and compile
   in-worklet), and transferring an `ArrayBuffer` OUT of an AudioWorklet is

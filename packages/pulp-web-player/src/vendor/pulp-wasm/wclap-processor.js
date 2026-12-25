@@ -83,6 +83,8 @@ const IN_EVENTS = { size: 12, ctx: 0, count: 4, get: 8 };
 const OUT_EVENTS = { size: 8, ctx: 0, try_push: 4 };
 const PROCESS = { size: 40, frames: 8, transport: 12, audio_in: 16, audio_out: 20, in_count: 24, out_count: 28, in_events: 32, out_events: 36 };
 const AUDIO_BUFFER = { size: 24, data32: 0, data64: 4, channels: 8, latency: 12, constant_mask: 16 };
+// clap_audio_port_info_t: id, char name[256], flags, channel_count, ...
+const AUDIO_PORT_INFO = { size: 276, channel_count: 264 };
 const HOST = { size: 48, name: 16, vendor: 20, url: 24, version: 28, get_extension: 32, request_restart: 36, request_process: 40, request_callback: 44 };
 const STATE_EXT = { save: 0, load: 4 };
 const OSTREAM = { size: 8, ctx: 0, write: 4 };
@@ -731,7 +733,7 @@ class WorkletWclapHost {
 class RealtimeWclapPlugin {
   constructor(host, ptr, descriptor) {
     this.host = host; this.ptr = ptr; this.descriptor = descriptor;
-    this.channels = 2; this.maxFrames = 128;
+    this.maxFrames = 128;
     this._paramPool = []; this._midiPool = []; this._sysexPool = []; this._sysexBufs = [];
     this._curEvents = [];       // pooled event pointers handed to the plugin this quantum
     this._outParamEvents = [];  // captured host-visible param changes
@@ -745,6 +747,27 @@ class RealtimeWclapPlugin {
     return this;
   }
   _ext(id) { return this.host.call(this._fn(PLUGIN.get_extension), this.ptr, this.host.cstr(id)); }
+
+  // Channel width of every audio port the plugin declares, per direction, from
+  // clap.audio-ports. An instrument has no input port and a MIDI effect has
+  // neither. process() must be handed exactly these: Pulp's CLAP adapter answers
+  // any other count or width with a silent block. Main-thread op.
+  audioPortLayout() {
+    const h = this.host;
+    const ext = this._ext(CLAP_EXT_AUDIO_PORTS);
+    if (!ext) return { in: [], out: [] };
+    const info = h.ex.malloc(AUDIO_PORT_INFO.size);
+    const widths = (isInput) => {
+      const n = h.call(h.u32(ext + 0), this.ptr, isInput);
+      return Array.from({ length: n }, (_, i) => {
+        if (!h.call(h.u32(ext + 4), this.ptr, i, isInput, info)) throw new Error("audio port " + i + " unreadable");
+        return h.u32(info + AUDIO_PORT_INFO.channel_count);
+      });
+    };
+    const layout = { in: widths(1), out: widths(0) };
+    h.ex.free(info);
+    return layout;
+  }
 
   // Honest descriptor flags from clap.audio-ports / clap.note-ports.
   descriptorFlags() {
@@ -912,24 +935,34 @@ class RealtimeWclapPlugin {
   }
 
   // Allocate every wasm structure ONCE. After this, processQuantum() is
-  // allocation-free and audio-thread-safe.
-  prepare(channels, maxFrames) {
+  // allocation-free and audio-thread-safe. `layout` is audioPortLayout().
+  prepare(layout, maxFrames) {
     const h = this.host;
-    this.channels = channels; this.maxFrames = maxFrames;
-
-    const chBuf = (arr) => { const p = h.ex.malloc(maxFrames * 4); arr.push(p); return p; };
-    this._inCh = []; this._outCh = [];
-    const inPtrs = [], outPtrs = [];
-    for (let c = 0; c < channels; c++) { inPtrs.push(chBuf(this._inCh)); outPtrs.push(chBuf(this._outCh)); }
+    this.maxFrames = maxFrames;
 
     const ptrArray = (ptrs) => { const p = h.ex.malloc(ptrs.length * 4);
       ptrs.forEach((q, i) => h.setU32(p + i * 4, q)); return p; };
-    const audioBuf = (chPtrs) => { const p = h.ex.malloc(AUDIO_BUFFER.size);
-      h.setU32(p + AUDIO_BUFFER.data32, ptrArray(chPtrs)); h.setU32(p + AUDIO_BUFFER.data64, 0);
-      h.setU32(p + AUDIO_BUFFER.channels, chPtrs.length); h.setU32(p + AUDIO_BUFFER.latency, 0);
-      h.setU32(p + AUDIO_BUFFER.constant_mask, 0); h.setU32(p + AUDIO_BUFFER.constant_mask + 4, 0); return p; };
-    this._inBuf = audioBuf(inPtrs);
-    this._outBuf = audioBuf(outPtrs);
+    // One clap_audio_buffer_t per declared port, contiguous. Returns the array
+    // and each port's channel pointers. Buffers start silent, so a port the page
+    // has nothing to feed (a sidechain) stays silent.
+    const audioPorts = (widths) => {
+      const base = widths.length ? h.ex.malloc(widths.length * AUDIO_BUFFER.size) : 0;
+      const channels = widths.map((width, port) => {
+        const chPtrs = Array.from({ length: width }, () => h.ex.malloc(maxFrames * 4));
+        for (const q of chPtrs) new Float32Array(h.memory.buffer, q, maxFrames).fill(0);
+        const p = base + port * AUDIO_BUFFER.size;
+        h.setU32(p + AUDIO_BUFFER.data32, ptrArray(chPtrs)); h.setU32(p + AUDIO_BUFFER.data64, 0);
+        h.setU32(p + AUDIO_BUFFER.channels, chPtrs.length); h.setU32(p + AUDIO_BUFFER.latency, 0);
+        h.setU32(p + AUDIO_BUFFER.constant_mask, 0); h.setU32(p + AUDIO_BUFFER.constant_mask + 4, 0);
+        return chPtrs;
+      });
+      return { base, channels };
+    };
+    const ins = audioPorts(layout.in), outs = audioPorts(layout.out);
+    // The page's source feeds the first input port; the first output port is
+    // what the page hears.
+    this._inCh = ins.channels[0] || [];
+    this._outCh = outs.channels[0] || [];
 
     // Reusable in/out event lists. get()/size() index this._curEvents; try_push
     // CAPTURES param + note/midi output events (the "drops output events" fix).
@@ -961,9 +994,10 @@ class RealtimeWclapPlugin {
     h.setU32(this._proc + 0, 0); h.setU32(this._proc + 4, 0);           // steady_time i64
     h.setU32(this._proc + PROCESS.frames, maxFrames);
     h.setU32(this._proc + PROCESS.transport, 0);
-    h.setU32(this._proc + PROCESS.audio_in, this._inBuf);
-    h.setU32(this._proc + PROCESS.audio_out, this._outBuf);
-    h.setU32(this._proc + PROCESS.in_count, 1); h.setU32(this._proc + PROCESS.out_count, 1);
+    h.setU32(this._proc + PROCESS.audio_in, ins.base);
+    h.setU32(this._proc + PROCESS.audio_out, outs.base);
+    h.setU32(this._proc + PROCESS.in_count, layout.in.length);
+    h.setU32(this._proc + PROCESS.out_count, layout.out.length);
     h.setU32(this._proc + PROCESS.in_events, this._inEvents);
     h.setU32(this._proc + PROCESS.out_events, this._outEvents);
 
@@ -1030,7 +1064,7 @@ class RealtimeWclapPlugin {
   // Returns { params: [...], midi: [...] } captured host-visible output events.
   processQuantum(inputChannels, frames, paramEvents, midiEvents, sysexEvents, outputChannels) {
     const h = this.host;
-    for (let c = 0; c < this.channels; c++) {
+    for (let c = 0; c < this._inCh.length; c++) {
       const src = inputChannels[c] || inputChannels[0];
       new Float32Array(h.memory.buffer, this._inCh[c], frames).set(src.subarray(0, frames));
     }
@@ -1055,8 +1089,11 @@ class RealtimeWclapPlugin {
     cur.length = 0;
     if (status < 0) throw new Error("process() status " + status);
 
-    for (let c = 0; c < this.channels; c++) {
-      const out = new Float32Array(h.memory.buffer, this._outCh[c], frames);
+    // A mono main output feeds both speakers; no output port means silence.
+    for (let c = 0; c < outputChannels.length; c++) {
+      const width = this._outCh.length;
+      if (!width) { outputChannels[c].fill(0); continue; }
+      const out = new Float32Array(h.memory.buffer, this._outCh[Math.min(c, width - 1)], frames);
       outputChannels[c].set(out.subarray(0, frames));
     }
 
@@ -1200,7 +1237,7 @@ class WclapProcessor extends AudioWorkletProcessor {
         this.plugin.activate(sampleRate, 1, 128);
         const flags = this.plugin.descriptorFlags();
         this.paramList = this.plugin.params();
-        this.plugin.prepare(2, 128);
+        this.plugin.prepare(this.plugin.audioPortLayout(), 128);
         this._latencySamples = this.plugin.currentLatency();
         this.ready = true;
         this.port.postMessage({ type: "ready",
