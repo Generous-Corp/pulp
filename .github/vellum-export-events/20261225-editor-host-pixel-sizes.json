@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-editor-host-pixel-sizes",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T08:53:07Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/include/pulp/view/plugin_view_host.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Only a comment about Pulp's own Linux host changes: the scale no longer comes from RANDR.",
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum has its own copy of this header and its own X11 host.",
+  "covers_commits": [
+    "8c952ef09d11fc8aa2caf68175b4e9956da8bbb2"
+  ]
+}
