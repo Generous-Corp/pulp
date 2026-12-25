@@ -3795,10 +3795,13 @@ Key layout:
   because no released CLI can be upgraded to it yet.
 - **`tools/scripts/build_migration_index.py`** — standalone Python
   codegen. Parses the TOML frontmatter, escapes the Markdown body for
-  a C++ string literal, sorts entries by parsed semver, and writes
+  C++ string literals, sorts entries by parsed semver, and writes
   `tools/cli/generated/migration_index.cpp`. Runs from
   `tools/cli/CMakeLists.txt` via `add_custom_command`; also invokable
-  directly for iteration.
+  directly for iteration. A long text becomes several adjacent literals:
+  MSVC before 14.51 (all of Visual Studio 2022) rejects one of more than
+  16380 bytes, and the hosted release runner has a newer compiler, so CI
+  would not notice.
 - **`tools/cli/migration_index.hpp`** — schema (`MigrationEntry`),
   `EvalContext`, `evaluate_applies_if`, `entries_for_hop`,
   `applicable_entries`, `render_notes_text`, `render_notes_json`.

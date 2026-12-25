@@ -28,6 +28,9 @@
 #       pinned archive whose manifest does not match the lock is recorded as
 #       local. Anything else is recorded as local, unverified, with the reason.
 include_guard(GLOBAL)
+# A generated cmake_install.cmake sets no policies, and CMake 3 then has no
+# IN_LIST and drops empty list elements.
+cmake_policy(VERSION 3.24)
 
 function(pulp_vellum_sdk_dedicated_root root out)
     set(${out} "" PARENT_SCOPE)

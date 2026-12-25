@@ -79,7 +79,11 @@ try {
     # Verify
     $PulpExe = Join-Path $InstallDir "pulp.exe"
     if (Test-Path $PulpExe) {
-        $InstalledVersion = & $PulpExe --version 2>$null
+        # Windows PowerShell 5 turns redirected stderr into a terminating error
+        # under "Stop". A CLI that refuses --version (up to v1.309.0) must not
+        # end the installation here, before PATH is set.
+        try { $InstalledVersion = & $PulpExe --version 2>$null } catch { $InstalledVersion = $null }
+        if (-not $InstalledVersion) { $InstalledVersion = "unknown" }
         Write-Host "Installed: pulp $InstalledVersion" -ForegroundColor Green
     }
 
