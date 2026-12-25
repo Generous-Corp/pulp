@@ -10343,6 +10343,10 @@ outgrew the reaper's 240-minute cutoff):
   `--build`/`--test` pair per shard).
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
+- A dispatch on a branch checks out full history; runs on `main` stay at depth 1.
+  Several tests compare against `origin/main`, and with a shallow branch
+  checkout they fail on the missing ref alone, which reads as a regression in
+  the branch being proven.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
