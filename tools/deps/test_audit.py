@@ -546,14 +546,14 @@ class StrictAuditTests(unittest.TestCase):
     inventory should succeed. If this fails, something is missing from
     DEPENDENCIES.md, NOTICE.md, or docs/reference/licensing.md."""
 
-    def test_render_candidate_preserves_active_lock_agreement(self) -> None:
+    def test_active_renderer_matches_the_lock_and_other_pins_do_not(self) -> None:
         document = json.loads(audit.MANIFEST.read_text(encoding="utf-8"))
         self.assertIn("chrome/m161", document.get("render_toolchain_candidates", {}))
         candidate = document["render_toolchain_candidates"]["chrome/m161"]
         active = audit.load_manifest()
         skia = next(dep for dep in active if dep["name"] == "Skia")
         v8 = next(dep for dep in active if dep["name"] == "V8")
-        self.assertEqual(skia["version"], "chrome/m158")
+        self.assertEqual(skia["version"], "chrome/m161")
         self.assertEqual(v8["determinism"]["skia_release_tag"], skia["version"])
         candidate_skia = candidate["skia"]["determinism"]
         candidate_v8 = candidate["v8"]["determinism"]
@@ -570,14 +570,18 @@ class StrictAuditTests(unittest.TestCase):
 
         self.assertEqual(audit.vellum_renderer_drift(active, read_lock), ("match", []))
 
-        promoted = {**skia, **candidate["skia"]}
-        status, problems = audit.vellum_renderer_drift(
-            [promoted if dep is skia else dep for dep in active], read_lock
-        )
-        self.assertEqual(status, "mismatch")
-        self.assertTrue(any("archive digest differs" in problem for problem in problems), problems)
-        self.assertTrue(any("Skia release differs" in problem and "chrome/m161" in problem
-                            for problem in problems), problems)
+        assets = skia["determinism"]["release_assets"]
+        other_archive = {**skia, "determinism": {**skia["determinism"], "release_assets": {
+            **assets, "mac-universal": {**assets["mac-universal"], "sha256": "0" * 64}}}}
+        other_milestone = {**skia, "version": "chrome/m158"}
+        for replacement, expected in ((other_archive, "archive digest differs"),
+                                      (other_milestone, "Skia release differs")):
+            with self.subTest(expected=expected):
+                status, problems = audit.vellum_renderer_drift(
+                    [replacement if dep is skia else dep for dep in active], read_lock
+                )
+                self.assertEqual(status, "mismatch")
+                self.assertTrue(any(expected in problem for problem in problems), problems)
 
     def test_audit_strict_passes(self) -> None:
         result = subprocess.run(

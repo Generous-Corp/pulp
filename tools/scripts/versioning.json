@@ -72,6 +72,7 @@
         "tools/cmake/PulpIosHostApp.cmake",
         "tools/cmake/PulpJsBytecode.cmake",
         "tools/cmake/PulpLinkFontconfig.cmake",
+        "tools/cmake/PulpLinkObjects.cmake",
         "tools/cmake/PulpMacosArchiveFloor.cmake",
         "tools/cmake/PulpMidiTuning.cmake",
         "tools/cmake/PulpMinOs.cmake",

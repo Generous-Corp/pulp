@@ -25,9 +25,10 @@
 # NOTE on rpath: this module deliberately does NOT set INSTALL_RPATH. The
 # in-tree build resolves @rpath/libv8.dylib (and $ORIGIN on Linux) via CMake's
 # default build-tree rpath because IMPORTED_LOCATION's directory is on the link
-# path. Packaging/signing for shipped artifacts is owned by packaging helpers
-# (PulpV8ImportedTarget.cmake + a target_copy_v8_binaries helper), mirroring
-# how PulpWebGpuImportedTarget.cmake handles wgpu — see the migration plan.
+# path. On macOS, plug-in and app bundles do not use that rpath: the caller
+# (PulpViewJsEngines.cmake) registers v8::v8 as a linked runtime, and
+# pulp_stage_runtime_dependencies() copies libv8.dylib beside each binary that
+# loads it. On Linux and Windows nothing copies the library into a bundle yet.
 
 include_guard(GLOBAL)
 

@@ -47,9 +47,9 @@ labels = ["self-hosted", "Linux", "ARM64", "pulp-host-macbook-air"]
 # The three Apple Silicon Macs serving the required `macos` gate (m3, m5, m1) are
 # deliberately NOT declared here, and adding them would make the view less accurate,
 # not more. Matching is by label subset and those hosts carry no host-identifying
-# label: every gate runner on all three registers the same `pulp-build-vm` +
-# `pulp-gate-fast` set, so a per-host entry matches the whole pool and reports all
-# three online while only one is serving. Their per-host state comes from
+# label: gate runners on all of them register the same `pulp-build-vm` set plus
+# one event-class label, so a per-host entry matches the whole pool and reports
+# every host online while only one is serving. Their per-host state comes from
 # `fleet-status`'s `hosts[]` array instead, keyed by class and read over SSH.
 # See docs/guides/local-ci.md, "Why the macOS gate hosts are not declared as
 # expected hosts".

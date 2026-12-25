@@ -10,7 +10,10 @@ during surface recreation.
 from __future__ import annotations
 
 import pathlib
+import re
 import unittest
+
+import check_android_jni_exports
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -25,6 +28,10 @@ KOTLIN = (
 ).read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
+VELLUM_ANDROID = (ROOT / "integrations" / "pulp-vellum-android" / "CMakeLists.txt").read_text(
+    encoding="utf-8"
+)
+VELLUM_RESOLVE = (ROOT / "tools" / "cmake" / "PulpVellumResolve.cmake").read_text(encoding="utf-8")
 UI_OFF_JNI = (ROOT / "core" / "platform" / "src" / "android" / "ui_off_jni.cpp").read_text(
     encoding="utf-8"
 )
@@ -131,6 +138,46 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
             "nativeOnDrop",
         ):
             self.assertIn(f"Java_com_pulp_render_PulpSurfaceView_{name}", UI_OFF_JNI)
+
+    def test_vellum_ui_is_opt_in_and_excludes_the_legacy_host(self) -> None:
+        self.assertIn("option(PULP_ANDROID_VELLUM_UI", ANDROID_OPTIONS)
+        self.assertIn("PULP_ANDROID_VELLUM_UI AND PULP_ANDROID_UI", ANDROID_OPTIONS)
+        # Asking for the UI asks for the SDK, through the one resolver.
+        self.assertIn("    PULP_ANDROID_VELLUM_UI\n", VELLUM_RESOLVE)
+        self.assertIn(
+            "    if(PULP_ANDROID_VELLUM_UI)\n"
+            "        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)\n"
+            "    endif()\n",
+            CMAKE,
+        )
+        self.assertIn("find_package(Vellum CONFIG REQUIRED", VELLUM_ANDROID)
+        self.assertIn("target_link_libraries(pulp-vellum-android INTERFACE", VELLUM_ANDROID)
+        self.assertNotIn("pulp::", VELLUM_ANDROID)
+
+    def test_ui_off_defines_every_declared_native(self) -> None:
+        # The APK export check runs only on push and nightly; this is the
+        # pre-merge half: each native the app declares has a UI-off definition.
+        declared = set()
+        for path in (ROOT / "android" / "app" / "src" / "main").rglob("*"):
+            if path.suffix in (".kt", ".java"):
+                declared.update(check_android_jni_exports.declared_natives(path))
+        defined = set()
+        for source in (
+            "core/platform/src/android/jni_bridge.cpp",
+            "core/platform/src/android/ui_off_jni.cpp",
+            "core/platform/src/android/file_provider.cpp",
+            "core/platform/src/android/lifecycle.cpp",
+            "core/platform/src/android/permissions.cpp",
+            "core/platform/src/android/permissions_backend.cpp",
+            "core/audio/platform/android/audio_jni.cpp",
+            "core/audio/platform/android/tone_generator.cpp",
+            "core/midi/platform/android/android_midi.cpp",
+            "core/midi/platform/android/ble_midi_android.cpp",
+        ):
+            text = (ROOT / source).read_text(encoding="utf-8")
+            defined.update(re.findall(r"\b(Java_com_\w+)\s*\(", text))
+        self.assertTrue(declared)
+        self.assertEqual(sorted(declared - defined), [])
 
 
 if __name__ == "__main__":
