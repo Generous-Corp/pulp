@@ -186,3 +186,21 @@ TEST_CASE("a menu still showing is cancelled by scope teardown", "[platform][dia
     set_menu_presenter({});
     REQUIRE(cancels == 1);
 }
+
+TEST_CASE("the scope keeps a dialog whose session was dropped", "[platform][dialog-delivery]") {
+    std::weak_ptr<detail::DialogSessionState> watch;
+    int closed = 0;
+    {
+        MainThreadScope scope;
+        auto state = std::make_shared<detail::DialogSessionState>();
+        state->close = [&] { ++closed; };
+        detail::bind_to_scope(scope, state);
+        watch = state;
+        state.reset();
+        // Otherwise a dialog's own thread could be left with the last reference.
+        REQUIRE_FALSE(watch.expired());
+        REQUIRE(closed == 0);
+    }
+    REQUIRE(closed == 1);
+    REQUIRE(watch.expired());
+}

@@ -1510,6 +1510,12 @@ pulp_add_test_suite(pulp-test-platform-dialog-delivery
 target_include_directories(pulp-test-platform-dialog-delivery PRIVATE
     ${CMAKE_SOURCE_DIR}/core/platform/src)
 
+# Links and asynchronous file dialogs through the real platform code.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    pulp_add_test_suite(pulp-test-linux-native-dialogs
+        LIBRARIES pulp::platform)
+endif()
+
 # D-Bus client + Linux xdg-desktop-portal file-dialog backend
 pulp_add_test_suite(pulp-test-dbus GROUP pulp-test-group-core-platform
     LIBRARIES pulp::platform)

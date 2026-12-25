@@ -71,7 +71,11 @@ RevealOutcome reveal_in_file_manager(const std::filesystem::path& path) {
     options.timeout_ms = 5000;
     options.capture_stdout = false;
     options.capture_stderr = false;
-    const ProcessResult result = ChildProcess::run("xdg-open", {folder.string()}, options);
+    // Without the host's LD_LIBRARY_PATH: a file manager that loads the
+    // libraries a host bundles can die at start.
+    const ProcessResult result = ChildProcess::run(
+        "/bin/sh", {"-c", "unset LD_LIBRARY_PATH; exec xdg-open \"$1\"", "sh", folder.string()},
+        options);
     if (result.timed_out)
         return RevealOutcome::failed;
     // 127 / -1: the launcher is absent, which is "no file manager", not a failure.
