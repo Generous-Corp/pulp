@@ -103,7 +103,9 @@ def main():
         elif name == "control_chars":
             check_control_chars(checker, modules.pop(name), errors)
     for name, module in modules.items():
+        start = time.monotonic()
         checks = run(checker, module)
+        took = time.monotonic() - start
         want = EXPECT_FAIL.get(name)
         for cname, c in checks.items():
             expected = "FAIL" if cname == want else None
@@ -132,7 +134,8 @@ def main():
         cost = checks.get("scan-cost")
         if cost and cost["status"] != "FAIL" and "instructions n/a" in cost["detail"]:
             shown["scan-cost"] = "CPU NOT MEASURED"
-        print(name, shown)
+        # Flushed with its time so a run ctest kills still says where the time went.
+        print(name, shown, f"{took:.1f}s", flush=True)
     if errors:
         print("\n".join(errors))
         raise SystemExit(1)

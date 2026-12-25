@@ -251,6 +251,7 @@ class CtestSummary:
     finished: int = 0
     total: int = 0
     failed: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
     timed_out: list[str] = field(default_factory=list)
     in_flight: list[str] = field(default_factory=list)
 
@@ -279,6 +280,8 @@ def parse_ctest_log(text: str) -> CtestSummary:
             summary.timed_out.append(ended.group("name"))
         elif outcome in (OUTCOME_FAIL, OUTCOME_UNRUN):
             summary.failed.append(ended.group("name"))
+        elif outcome == OUTCOME_SKIP:
+            summary.skipped.append(ended.group("name"))
     summary.in_flight = [name for _, name in sorted(running.items(), key=lambda kv: int(kv[0]))]
     return summary
 
@@ -300,6 +303,10 @@ def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) 
             lines.extend(f"- {name}" for name in names[:limit])
             if len(names) > limit:
                 lines.append(f"- ... and {len(names) - limit} more")
+    if summary.skipped:
+        # Named in full: a skipped test asserted nothing and must not read as a pass.
+        lines.append(f"Skipped, so not verified ({len(summary.skipped)}):")
+        lines.extend(f"- {name}" for name in summary.skipped)
     return "\n".join(lines) + "\n"
 
 

@@ -275,5 +275,13 @@ class FreshnessTests(unittest.TestCase):
         self.assertTrue(freshness.evaluate([], self.NOW)["stale"])
 
 
+class SkippedSummaryTests(unittest.TestCase):
+    def test_skipped_tests_are_counted_and_all_named(self):
+        log = "".join(f"{n}/45 Test  #{n}: t{n} ......***Skipped   0.01 sec\n" for n in range(1, 46))
+        text = report.render_summary(report.parse_ctest_log(log), incomplete=False)
+        self.assertIn("Skipped, so not verified (45):", text)
+        self.assertIn("- t45\n", text)
+
+
 if __name__ == "__main__":
     unittest.main()
