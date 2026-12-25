@@ -1,7 +1,9 @@
 # Private A2 provider integration status
 
-The verified A2 CPU/WGSL and Metal parity probe remains private and does not
-establish provider execution or eligibility.
+The private A2 CPU/WGSL and Metal consistency probe remains diagnostic and does
+not establish independent model correctness, provider execution, or eligibility.
+The registered test below checks deterministic CPU reference output, shader-plan
+invariants, and WGSL source presence. It does not execute Dawn or Metal.
 
 The next provider seam is currently blocked at the source level. `DawnSharedIoProvider`
 can allocate its fixed input/output slot resources and can dispatch a prepared
