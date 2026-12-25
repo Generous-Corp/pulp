@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/deps/audit.py",
   "inputs": [
+   "CMakeLists.txt",
    "tools/ci/tart-provision.sh",
    "tools/cmake",
    "tools/cmake/PulpFetchContent.cmake",

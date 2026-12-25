@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import parallel_unittest  # noqa: E402
 import version_at_land as val  # noqa: E402
 from version_bump_surfaces import load_config  # noqa: E402
 from gate_common import git_diff_names  # noqa: E402
@@ -3360,4 +3361,4 @@ class WriterAllowlistHelpersTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parallel_unittest.main(__file__)

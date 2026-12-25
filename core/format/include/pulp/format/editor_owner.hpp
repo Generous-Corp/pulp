@@ -11,9 +11,11 @@ namespace pulp::format {
 /// interface, root first, on the main thread: from the editor idle pump on
 /// its first tick after the instance retires, from
 /// ViewBridge::notify_processor_destroyed(), or at the latest when the editor
-/// closes. After the call the instance is gone; the view must not touch it
+/// closes. An editor that is closed from inside one of its own calls lives until
+/// that call returns. If the instance ends before that, its views are told then.
+/// After the call the instance is gone; the view must not touch it
 /// again and should draw a neutral state. It is never called while the
-/// instance is alive. Do not add or remove views from inside it.
+/// instance stays alive. Do not add or remove views from inside it.
 ///
 /// A view inherits it beside pulp::view::View:
 ///

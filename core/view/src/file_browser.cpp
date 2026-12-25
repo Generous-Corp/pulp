@@ -193,12 +193,13 @@ void ContentSharer::share_text(const std::string&, void*) {}
 #else
 
 void ContentSharer::share_file(const std::filesystem::path& file, void*) {
-    // posix_spawnp with xdg-open — uses PATH lookup, no hardcoded path
+    // xdg-open from PATH, without the host's LD_LIBRARY_PATH: an application
+    // that loads the libraries a host bundles can die at start.
     std::string path = file.string();
-    const char* argv[] = {"xdg-open", path.c_str(), nullptr};
+    const char* argv[] = {"sh", "-c",         "unset LD_LIBRARY_PATH; exec xdg-open \"$1\"",
+                          "sh", path.c_str(), nullptr};
     pid_t pid;
-    posix_spawnp(&pid, "xdg-open", nullptr, nullptr,
-                const_cast<char**>(argv), environ);
+    posix_spawnp(&pid, "/bin/sh", nullptr, nullptr, const_cast<char**>(argv), environ);
 }
 
 void ContentSharer::share_text(const std::string&, void*) {}

@@ -1389,6 +1389,18 @@ pulp_add_test_suite(pulp-test-standalone-settings-model GROUP pulp-test-group-co
 # Test signal source (sine tone, file playback)
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
+# The SDL half of the contract-editor standalone, on SDL's dummy video driver.
+# Compiled into the test, so a Mac build, whose standalone uses AppKit, checks
+# the same code.
+if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
+    set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
+    pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
+        SOURCES test_standalone_contract_editor_sdl_events.cpp
+            ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
+        LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+endif()
+
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or
 # open a real audio device, so PROCESSORS remains a scheduling weight, not
 # isolation.
@@ -1517,6 +1529,17 @@ pulp_add_test_suite(pulp-test-platform-dialog-delivery
     LIBRARIES pulp::platform)
 target_include_directories(pulp-test-platform-dialog-delivery PRIVATE
     ${CMAKE_SOURCE_DIR}/core/platform/src)
+
+# Links and asynchronous file dialogs through the real platform code.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    pulp_add_test_suite(pulp-test-linux-native-dialogs
+        LIBRARIES pulp::platform)
+elseif(WIN32)
+    pulp_add_test_suite(pulp-test-windows-native-dialogs
+        LIBRARIES pulp::platform user32 ole32)
+    target_include_directories(pulp-test-windows-native-dialogs PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/platform/src)
+endif()
 
 # D-Bus client + Linux xdg-desktop-portal file-dialog backend
 pulp_add_test_suite(pulp-test-dbus GROUP pulp-test-group-core-platform

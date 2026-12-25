@@ -69,6 +69,7 @@ tiers:
     line_target: 70
     paths:
       - core/view/**
+      - core/dataplane/**        # moved out of core/view, so it keeps this floor
       - core/editor_bridge/**
       - core/render/**
       - core/scene/**
@@ -97,6 +98,7 @@ tiers:
       - core/interchange/**
       - core/osc/**
       - core/project_package/**
+      - core/device/**        # hardware package documents and their parser
       - core/authoring_capsule/**   # capsule archive, manifest and staging
       - core/content/**        # content-pack registry (pulp/state/content_registry)
       - ship/**

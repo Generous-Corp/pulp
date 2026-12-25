@@ -558,6 +558,30 @@ class Walker:
             cand = self.root / rel
             if cand.exists():
                 found.append(cand)
+        if entry.suffix == ".py":
+            found += self._declared_paths(text)
+        return found
+
+    def _declared_paths(self, text: str) -> list[Path]:
+        """Files named by a module-level DECLARED_SCRIPT_INPUTS tuple. A
+        declaration may name any file, including one at the repository root,
+        which no prefixed literal can: a bare "CMakeLists.txt" elsewhere is
+        usually a fixture's own file, so it is never guessed."""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        found: list[Path] = []
+        for node in tree.body:
+            if not (isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "DECLARED_SCRIPT_INPUTS" for t in node.targets)):
+                continue
+            try:
+                values = ast.literal_eval(node.value)
+            except ValueError:
+                continue
+            if isinstance(values, (tuple, list)):
+                found += [self.root / v for v in values if isinstance(v, str) and (self.root / v).is_file()]
         return found
 
 
@@ -816,11 +840,13 @@ def loader_coverage(root: Path) -> list[str]:
     load_apis = [re.compile(r"\b" + api) for api in LOAD_APIS]
     headers = "\n".join(strip_c_comments(p.read_text(encoding="utf-8", errors="replace"))
                         for p in sorted((root / "core/host/include").rglob("*.hpp")))
+    # Collected in one pass: a search of all headers per definition took 6 of the 7 seconds.
+    declared = set(re.findall(r"\b(\w+)\s*\(", headers))
     exempt = set((_read_json(root / LOAD_API_EXEMPTIONS) or {}).get("exemptions") or {})
     missing, seen = [], set()
     for name, rel, body in definitions:
         short = name.split("::")[-1]
-        public = rel.startswith("core/host/include/") or re.search(r"\b%s\s*\(" % re.escape(short), headers)
+        public = rel.startswith("core/host/include/") or short in declared
         if not public or name in seen:
             continue
         if not (_PLATFORM_LOADER.search(body) or seed_call.search(body) or any(a.search(body) for a in load_apis)):

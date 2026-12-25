@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-pulp-own-dev-switches",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T05:59:20Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/render/include/pulp/render/skp_capture.hpp",
+    "core/render/src/skp_capture.cpp",
+    "core/view/platform/mac/window_host_mac.mm"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp compiles its own copies of the capture variable and the macOS window host's debug variables only with PULP_DEV_BUILD. Vellum gates the same code behind its own option, VELLUM_ENABLE_DEV_HOOKS, so its copy keeps that form.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@887ea3e8f685b424905ae0c16a26788462e5b6bf"
+}

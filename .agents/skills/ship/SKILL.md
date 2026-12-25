@@ -335,6 +335,8 @@ Release and SDK configures compile the JS `exec`/`execAsync` bridge body out of 
 
 `-DPULP_PROFILE=release` (`tools/cmake/PulpProfiles.cmake`) is the only security flag a release configure passes. The from-source checkout SDK that `pulp sdk install` builds from a checkout (`ensure_checkout_sdk`, `tools/cli/cli_sdk.cpp`) is the deliberate exception, not a drift: it is a developer SDK, so it passes `-DPULP_PROFILE=dev` (the dev profile keeps hot reload and the dev bridge working for a project built against it) plus the stripped flags explicitly, and its stamp records `build_profile: dev`; `pulp-test-cli-local-sdk-profile` reads that configure out of the source so a later "hardening" to `release` fails there. A release SDK comes only from `release-cli.yml`. It forces `PULP_BUILD_TESTS`, `PULP_BUILD_EXAMPLES`, `PULP_ENABLE_AUDIO_PROBES`, `PULP_DEV_BRIDGE_EXEC`, `PULP_DEV_BUILD` (the on-disk `UI_SCRIPT` hot-reload path), `PULP_TRACING`, `PULP_ENABLE_FUZZING`, `PULP_BENCHMARK` and `PULP_RT_WORK_COUNTERS` OFF and refuses a configure whose cache or command line says ON for any of them (`PULP_PROFILE_ALLOW_OVERRIDE=ON` is the loud, warn-per-option escape hatch for a development build and must never reach a release site; it publishes `PULP_PROFILE_OVERRIDDEN=ON` to the cache, which `sdk_provenance.py` refuses to mint from and which the source-install stamp and dev-experiment document record as `build_profile: dev`). `PULP_ENABLE_INSPECTOR` and `PULP_ENABLE_DESIGN_IMPORT` are profile-neutral and stay per site. Every `sdk-provenance.json` writer records the profile as top-level `build_profile` (`release` on the official marker, `dev` on forge-dev/trace, the configure's value on a source-install stamp or dev-experiment document); `sdk_provenance.py` refuses to mint a release marker from a cache whose `PULP_PROFILE` is not `release`, `PulpSdkProvenance.cmake` exports `PULP_SDK_BUILD_PROFILE` and fails a release marker that says anything else, and `release_artifact_contents.py` refuses a release archive whose marker carries a non-release profile. Markers minted before the key existed verify as before. Prove a build dir with `grep '^PULP_PROFILE' <dir>/CMakeCache.txt`.
 
+The profile does not decide where the UI comes from. `release-cli.yml` and `sign-and-release.yml` pass `-DPULP_UI_FROM_VELLUM_IN_TREE` themselves: the CLI and `sign-and-release.yml` are OFF, and the macOS SDK leg starts OFF and turns ON only for darwin-arm64. A changed CMake default therefore cannot change what a release ships; edit the workflow.
+
 ## Release-artifact forbidden-marker list
 
 Every "a shipped binary must not contain X" check reads ONE list:
@@ -373,6 +375,9 @@ is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
 plug-in-bundle and standalone scans exist only in a build with the scripted
 Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
 neither and says nothing, because the scan helper skips a missing target.
+When no gate holds (a `PULP_TRACING=ON` build) no class scan registers, but the
+SDK-library scan is still asked about: a Vellum-UI tree lists it as pending, and
+its configure fails on a listed test that nothing asked about.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of

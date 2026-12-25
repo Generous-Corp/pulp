@@ -27,6 +27,9 @@ import textwrap
 import unittest
 from pathlib import Path
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "tools" / "deps" / "audit.py"

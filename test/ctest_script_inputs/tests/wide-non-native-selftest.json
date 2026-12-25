@@ -7,6 +7,7 @@
    ".github/workflows/build-macos.yml",
    ".github/workflows/build.yml",
    ".github/workflows/version-skill-check.yml",
+   "CMakeLists.txt",
    "core/view/src/widgets.cpp",
    "test/CMakeLists.txt",
    "test/cmake/quality_tests.cmake",
