@@ -80,8 +80,8 @@ TEST_CASE("A2 shader plan reserves one persistent history arena", "[gpu_audio][a
         REQUIRE(plan->params.size() == 7u + 5u * kA2LayerCount);
         CHECK(plan->params[0] == spec.block_size);
         CHECK(plan->params[1] == a2_channels(kind));
-        CHECK(plan->params[3] == plan->state_samples -
-                               std::bit_ceil(15u + spec.block_size) * a2_channels(kind));
+        CHECK(plan->params[3] ==
+              plan->state_samples - std::bit_ceil(15u + spec.block_size) * a2_channels(kind));
         CHECK(plan->state_samples > plan->params[3]);
         CHECK(plan->params[6] == spec.offsets.scale);
     }
