@@ -967,8 +967,7 @@ bool ChildProcess::start_impl(const std::string& command, const std::vector<std:
             stop->store(true);
             do {
                 CancelSynchronousIo(writer.native_handle());
-            } while (completed.wait_for(std::chrono::milliseconds(1)) !=
-                     std::future_status::ready);
+            } while (completed.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready);
         }
         writer.join();
         const bool delivered = ready == std::future_status::ready && completed.get();
