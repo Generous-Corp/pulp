@@ -720,6 +720,22 @@ latency after a Mixing GPU/CPU switch while AU, VST3 and CLAP re-aligned.
 Test: "AAX model republishes a latency the processor changed at run time"
 (`pending_latency_report_for_test`).
 
+### Processor state travels in a second chunk
+
+The SDK's controls chunk holds parameters only. `aax_runtime.cpp` adds `PlpS`
+with the raw `serialize_plugin_state()` bytes (not the `plugin_state_io`
+envelope, which would restore parameters twice). Keep these rules:
+
+- `GetChunkSize` snapshots the bytes and `GetChunk` writes that snapshot, so
+  state that changes between the calls cannot overrun the host's buffer.
+- The model retains the last restored or captured bytes and applies them to
+  instances created later and to the fallback editor processor.
+- Restores hold `InstanceState::restore_gate`; the render callback only tries
+  it. Never take `binding_mutex()` or `state_mutex_` while rendering. Lock order
+  is `state_mutex_`, then `binding_mutex()`.
+- `test/test_aax_state.cpp` runs in `pulp-test-aax-entry-registration`, which
+  exists only when the AAX SDK is configured. CI without the SDK runs none of it.
+
 ### Every declared layout is its own component; render through the instance's
 
 `supported_bus_layouts` becomes one AAX component per layout (its own
