@@ -365,6 +365,7 @@ if(PULP_HAS_AAX)
     # placeholders a real target gets from pulp_add_plugin.
     pulp_add_test_suite(pulp-test-aax-entry-registration
         SOURCES test_aax_entry_registration.cpp
+                test_aax_state.cpp
                 "${CMAKE_SOURCE_DIR}/core/format/src/aax_runtime.cpp"
                 "${CMAKE_SOURCE_DIR}/core/format/src/aax_effect_gui.cpp"
                 "$<$<PLATFORM_ID:Darwin>:${CMAKE_SOURCE_DIR}/core/format/src/aax_native_view_mac.mm>"
