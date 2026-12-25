@@ -31,7 +31,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import skill_sync_check as ssc  # noqa: E402  — path inserted above
+import skill_path_map_lint as lint  # noqa: E402
+import skill_sync_check as ssc  # noqa: E402
 
 PATH_MAP = REPO / "tools" / "scripts" / "skill_path_map.json"
 
@@ -65,6 +66,10 @@ class NoSilentEmptyPatterns(unittest.TestCase):
             empty_ok = isinstance(doc, dict) and bool(doc.get("empty-ok"))
 
             for pat in patterns:
+                if "#" in pat:
+                    if lint.section_error(REPO, skill, pat, files):
+                        offenders.append(f"{skill}: {pat}")
+                    continue
                 hits = [f for f in files if ssc._glob_match(f, pat)]
                 if hits:
                     continue
@@ -104,6 +109,10 @@ class NoSilentEmptyPatterns(unittest.TestCase):
                 continue
             patterns = entry.get("paths", []) or []
             for pat in patterns:
+                if "#" in pat:
+                    if lint.section_error(REPO, skill, pat, files):
+                        offenders.append(f"{skill}: {pat}")
+                    continue
                 hits = [f for f in files if ssc._glob_match(f, pat)]
                 if hits:
                     continue
