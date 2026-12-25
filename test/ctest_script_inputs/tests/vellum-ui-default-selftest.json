@@ -1,0 +1,17 @@
+{
+ "name": "vellum-ui-default-selftest",
+ "record": {
+  "entry": "tools/scripts/test_vellum_ui_default.py",
+  "inputs": [
+   "inspect/include/pulp/inspect/control_registry_digest.inc",
+   "tools/cmake/PulpVellumUiDefault.cmake",
+   "tools/scripts/json_schema_lite.py",
+   "tools/scripts/release_artifact_contents.py",
+   "tools/scripts/release_build_matrix.py",
+   "tools/scripts/sdk_capability_handoff.py",
+   "tools/scripts/sdk_provenance.py",
+   "tools/scripts/test_vellum_ui_default.py"
+  ],
+  "kind": "python"
+ }
+}
