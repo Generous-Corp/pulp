@@ -922,6 +922,45 @@ class ProbeJobsTests(unittest.TestCase):
 
 
 @unittest.skipIf(sys.platform == "win32", "POSIX wrapper")
+class HeldLeaseTests(unittest.TestCase):
+    """--held-lease-jobs asks tartci for the lease that an ancestor of this process holds."""
+
+    def ask(self, failures: int, lease: str = "mine") -> tuple[subprocess.CompletedProcess, int]:
+        start = subprocess.check_output(["ps", "-p", str(os.getpid()), "-o", "lstart="],
+                                        text=True, encoding="utf-8").strip()
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            row = {"id": lease, "lease_size_cores": 5, "pid": os.getpid(), "process_start_time": start}
+            (tmp / "status.json").write_text(json.dumps({"leases": [row]}), encoding="utf-8")
+            stub = tmp / "tartci"
+            stub.write_text(f"""#!/bin/bash
+[ "$1" = host-profile ] && exit 0
+echo x >> "{tmp}/asked"
+if [ "$(wc -l < "{tmp}/asked")" -le {failures} ]; then echo "store is locked" >&2; exit 1; fi
+cat "{tmp}/status.json"
+""", encoding="utf-8")
+            stub.chmod(0o755)
+            got = subprocess.run(["bash", str(SCRIPT), "--held-lease-jobs"], capture_output=True, text=True, check=False,
+                                 encoding="utf-8", env={**os.environ, "PULP_TARTCI_BIN": str(stub), "LEASED_BUILD_ID": "mine",
+                                                        "PULP_LEASE_STATUS_RETRY_S": "0"})
+            return got, len((tmp / "asked").read_text(encoding="utf-8").splitlines())
+
+    def test_a_status_read_that_fails_twice_does_not_lose_the_lease(self) -> None:
+        for failures in (0, 2):
+            got, asked = self.ask(failures)
+            self.assertEqual((got.returncode, got.stdout.strip(), asked), (0, "5", failures + 1), got.stderr)
+
+    def test_three_failures_refuse_and_say_why(self) -> None:
+        got, asked = self.ask(3)
+        self.assertEqual((got.returncode, got.stdout, asked), (75, "", 3))
+        self.assertIn("exited 1 three times: store is locked", got.stderr)
+
+    def test_an_answer_without_the_lease_is_final(self) -> None:
+        got, asked = self.ask(0, lease="another")
+        self.assertEqual((got.returncode, asked), (75, 1))
+        self.assertIn("lease absent or ambiguous", got.stderr)
+
+
 class BuildDirLockTests(unittest.TestCase):
     """A second `cmake --build` into a live tree is refused, naming its holder."""
 
