@@ -1262,6 +1262,14 @@ pulp_add_test_suite(pulp-test-flow-pans GROUP pulp-test-group-core-gpu-audio-sig
     SOURCES test_flow_pans.cpp
     LIBRARIES pulp::gpu-audio pulp::audio)
 
+pulp_add_test_suite(pulp-test-gpu-shared-io-a2-spec
+    GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_shared_io_a2_spec.cpp
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+    LIBRARIES pulp::gpu-audio)
+
 # GPU convolver node: golden test vs direct convolution when GPU/render is
 # available, plus CPU-fallback coverage in GPU-off builds.
 # These suites create real Dawn/Metal devices + blocking GPU readbacks, so they
@@ -1381,6 +1389,18 @@ pulp_add_test_suite(pulp-test-standalone-settings-model GROUP pulp-test-group-co
 # Test signal source (sine tone, file playback)
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
+# The SDL half of the contract-editor standalone, on SDL's dummy video driver.
+# Compiled into the test, so a Mac build, whose standalone uses AppKit, checks
+# the same code.
+if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
+    set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
+    pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
+        SOURCES test_standalone_contract_editor_sdl_events.cpp
+            ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
+        LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+endif()
+
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or
 # open a real audio device, so PROCESSORS remains a scheduling weight, not
 # isolation.

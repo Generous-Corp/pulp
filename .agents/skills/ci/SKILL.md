@@ -635,6 +635,12 @@ runner, and is not a required check.
   `vellum-suite-lane-selftest` ctest runs the same check on the repository
   manifest. So a PR that makes a suite run in the mode must also delete its
   row, or the check reports it as a stale entry.
+- **The lane builds Pulp's tests against the pinned Vellum, which is older than
+  Pulp main.** A case that needs something newer stops the whole build, not one
+  suite. Put it in `#ifndef <guard>` and add the guard with its header and
+  declaration to `NEWER_API` in the lane script. The lane then leaves the case
+  out, prints a `NOT RUN` line that names the suite, and runs it again with the
+  first pin that has the declaration. Pulp's own builds never define the guard.
 - **Retired entries come in three spellings:** `name|reason`,
   `name|reason:detail` and `name|reason|OPTION`, the last in force only when
   that option is on. A parser that misses one form reports the suites as stale.
@@ -2404,6 +2410,11 @@ consequences worth knowing before you debug:
   checkout without them; the checkout is never touched. Results are cached per
   digest of the tracked CMake files, header inventory and census (under the git
   common dir, never committed), so an unchanged input costs no configure.
+  A gate host clone starts without that cache. There the lane asks the build it
+  already configured: when that build has every other profile's features, and no
+  changed file is an input CMake records for regeneration or is named by a CMake
+  command (test registrations aside), no other profile is configured. A changed
+  CMake file, header or census input always measures them all.
   Regenerate all of them in one command: `python3 tools/scripts/census_profiles.py
   --write`. `PULP_GATES_CENSUS_LOCAL_ONLY=1` checks only the local build's profile
   and lists the rest NOT CHECKED.
@@ -2700,6 +2711,10 @@ competes with the person waiting on their own build, which is the exact
 an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
+A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
+`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+stand still for minutes without an error, so check `ps -o pri` (4 = background)
+before looking for a hang.
 
 ### The pre-push coverage build skips itself on a starved host: a skip, not a pass
 
@@ -10318,6 +10333,10 @@ What it does:
   with `cmake --build … -- -k 0` (Ninja keep-going — `cmake` itself has
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
+- Selects Python 3.13 before the configure. The locked scikit-image has no
+  wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
+  would fail. When a lock update adds that wheel, raise the version here and in
+  `test_nightly_full_build_workflow.py` together.
 - **The run is gated on the BUILD step only.** ctest still runs but is
   *informational*: the nightly runs on GitHub-hosted `macos-15`, which
   lacks the M1's GPU, installed fonts, and registered AU components, so
@@ -10344,10 +10363,21 @@ outgrew the reaper's 240-minute cutoff):
   -j3 the tests that configure and build whole trees slow each other 2-4x
   (`cmake-ios-*` went from 464-744 s serial to 1900-2200 s), so ctest ran out
   of its 95 minutes with 1,700 tests unrun. The suite is split into ctest
-  shards (`-I k,,N`, matrix `shard`, `CTEST_SHARDS`), each its own runner with
+  shards (matrix `shard`, `CTEST_SHARDS`), each its own runner with
   its own full build; a final `report` job combines the shards' recorded
   statuses and owns the tracking issue. Add a shard rather than raising a
   budget when the suite grows; the repo is public, so hosted minutes are free.
+- Never split tests across runners by number (`ctest -I k,,N`). Catch2 lists its
+  cases in random order, so two builds give the same test different numbers;
+  the nightly once ran 6,656 test names twice and left about as many out.
+  `tools/ci/nightly_shard.py` splits by a hash of the test name, and its
+  `covered` command fails the run when a test is in two shards or in none.
+  Before citing a nightly as proof for one test, look that test up in the
+  shards' JUnit.
+- The first shard also runs `pulp-test-hot-reload` and `pulp-test-scripted-ui` in
+  full (`tools/ci/own_ui_reload_suites.py`), because no required job does. A
+  failed, skipped or missing case fails the night. When you add cases to either
+  suite, raise its count there. The step goes with the last of Pulp's own UI.
 - Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
   queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
   the run's start), so a slow run ends in a named step timeout and a filed
@@ -11652,6 +11682,16 @@ macos-15 + ubuntu-24.04: builds Pulp, `cmake --install`s it to a temp
 prefix, then configures a minimal downstream `find_package(Pulp)` +
 `pulp_add_plugin(...)` project against that prefix. Failures here
 match what a real downstream (e.g. Spectr) would hit.
+
+On Linux it also runs `tools/ci/documented_packages_smoke.sh`, which builds an
+editor plug-in in a clean `ubuntu:24.04` container with exactly the packages the
+`apt-get install` line of `docs/guides/platforms/linux.md` names. If that fails
+because a library is missing, either stop the SDK from needing it (load it at
+run time, as Pulp does with libjack) or add it to the guide and to
+`kDevPackages` in `tools/cli/cli_doctor_helpers.cpp`. Adding it to the runner's
+own package set hides the fault from users. The target check beside it rejects
+a system library named by full path: `${X11_LIBRARIES}` and most `Find*` results
+are paths, and a static library passes its link line on to every consumer.
 
 Defense-in-depth guard: greps the installed CMake config files for
 `${CMAKE_SOURCE_DIR}/tools/cmake/...` or `${CMAKE_SOURCE_DIR}/core/...` —

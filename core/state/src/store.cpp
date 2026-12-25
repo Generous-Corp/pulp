@@ -39,6 +39,10 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
     // bogus default.
     std::function<std::optional<float>(ParamID)> value_getter;
 
+    // Expires with the owning store. A callback may destroy the store, while
+    // the loop that called it still holds this registry.
+    std::weak_ptr<const void> store;
+
     struct EntryList {
         EntryList() = default;
         explicit EntryList(std::vector<Entry> values)
@@ -178,12 +182,28 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
         return false;
     }
 
+    // Whether a listener from @p snap is still registered. An earlier callback
+    // of the same loop may have removed it, for example by closing the editor
+    // it belongs to.
+    bool still_registered(const EntryList& snap, std::uint64_t id) const {
+        if (rt_entries.load(std::memory_order_acquire) == &snap)
+            return true;
+        const auto now = load_snapshot();
+        return now && now->find(id) != nullptr;
+    }
+
     void notify(ParamID param_id, float value) {
         auto snap = load_snapshot();
         if (!snap || snap->empty()) return;
+        // A callback may destroy the store that owns this registry.
+        const auto self = shared_from_this();
         auto* loop = main_loop.load(std::memory_order_acquire);
         for (const auto& entry : *snap) {
             if (!entry.callback) continue;
+            if (store.expired())
+                return;
+            if (!still_registered(*snap, entry.id))
+                continue;
             if (entry.thread == ListenerThread::Audio || loop == nullptr) {
                 entry.callback(param_id, value);
             } else {
@@ -294,7 +314,10 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
 
         auto snap = load_snapshot();
         if (!snap || snap->empty()) return drained;
+        const auto self = shared_from_this();
         for (const ParamID id : changed) {
+            if (store.expired())
+                return drained;
             // Read the live value once per changed param. If the param is
             // absent (not / no longer registered), skip it rather than
             // delivering a bogus value.
@@ -302,9 +325,12 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
                 value_getter ? value_getter(id) : std::nullopt;
             if (!current) continue;
             for (const auto& entry : *snap) {
-                if (entry.callback && entry.thread == ListenerThread::Main) {
+                if (!entry.callback || entry.thread != ListenerThread::Main)
+                    continue;
+                if (store.expired())
+                    return drained;
+                if (still_registered(*snap, entry.id))
                     entry.callback(id, *current);
-                }
             }
         }
         return drained;
@@ -322,14 +348,25 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
                 listener_ids.push_back(entry.id);
         }
 
+        // The list belongs to the store, which a listener may destroy.
+        std::vector<ParamID> ids;
+        ids.reserve(params.size());
+        for (const auto& param : params)
+            ids.push_back(param.id);
+
+        const auto self = shared_from_this();
         std::size_t invoked = 0;
-        for (const auto& param : params) {
-            const auto current =
-                value_getter ? value_getter(param.id) : std::nullopt;
+        for (const ParamID id : ids) {
+            if (store.expired())
+                return invoked;
+            const auto current = value_getter ? value_getter(id) : std::nullopt;
             if (!current) continue;
-            for (const auto listener_id : listener_ids)
-                if (invoke_if_present(listener_id, param.id, *current))
+            for (const auto listener_id : listener_ids) {
+                if (store.expired())
+                    return invoked;
+                if (invoke_if_present(listener_id, id, *current))
                     ++invoked;
+            }
         }
         return invoked;
     }
@@ -378,6 +415,7 @@ StateStore::StateStore()
     // drain skips changes for absent parameters. `this` outlives registry_
     // (member declaration order in store.hpp puts the parameter storage
     // before registry_, so registry_ is destroyed first).
+    registry_->store = lifetime_;
     registry_->value_getter =
         [this](ParamID id) -> std::optional<float> {
             auto it = id_to_index_.find(id);
@@ -387,6 +425,7 @@ StateStore::StateStore()
 }
 
 StateStore::~StateStore() {
+    lifetime_.reset();
     // Drop permanent tokens BEFORE the registry shared_ptr goes away so
     // their reset() can lock the weak_ptr cleanly. (Member destruction
     // order would handle this anyway, but being explicit makes the
@@ -631,8 +670,10 @@ StateStore::set_value_rt_if_baseline(const ParameterFeedbackBaseline& baseline, 
 }
 
 std::size_t StateStore::pump_listeners() {
+    const auto alive = lifetime();
     const std::size_t drained = registry_ ? registry_->drain_main_listeners() : 0;
-    service_modulation_watchers();
+    if (!alive.expired())
+        service_modulation_watchers();
     return drained;
 }
 
@@ -682,9 +723,11 @@ StateStore::watch_modulation(ParamID id, std::function<void(std::optional<float>
 
 void StateStore::service_modulation_watchers() {
     // Iterate by index over a snapshot of ids: a callback may unwatch (drop
-    // its own token) or watch something new.
-    auto& entries = modulation_watchers_->entries;
-    for (std::size_t i = 0; i < entries.size(); ++i) {
+    // its own token), watch something new, or destroy this store.
+    const auto alive = lifetime();
+    const auto watchers = modulation_watchers_;
+    auto& entries = watchers->entries;
+    for (std::size_t i = 0; i < entries.size() && !alive.expired(); ++i) {
         const auto now = displayed_modulation(entries[i].param);
         const auto& last = entries[i].last;
         const bool same = (!now && !last) || (now && last && std::abs(*now - *last) < 1.0e-5f);
@@ -946,7 +989,11 @@ void StateStore::begin_gesture(ParamID id) {
     // A retired realm can leave its host end queued until the next UI pump.
     // Close that old bracket before a replacement realm opens the same
     // parameter, otherwise the queued end would terminate the new gesture.
+    // The host may destroy this store there.
+    const auto alive = lifetime();
     flush_deferred_gesture_release(id);
+    if (alive.expired())
+        return;
     // Preserve the direct API's duplicate-suppression contract while sharing
     // host ownership with lease-based editor bindings.
     if (!direct_gestures_.insert(id).second) return;
@@ -970,8 +1017,11 @@ void StateStore::end_gesture(ParamID id) {
 
 void StateStore::acquire_gesture(ParamID id) {
     // See begin_gesture(): replacement leases must not overtake a queued end
-    // for the same host parameter.
+    // for the same host parameter. The host may destroy this store there.
+    const auto alive = lifetime();
     flush_deferred_gesture_release(id);
+    if (alive.expired())
+        return;
     auto& leases = gesture_leases_[id];
     if (leases++ != 0) return;
     const bool opened = open_gestures_.insert(id).second;
@@ -1019,9 +1069,13 @@ void StateStore::defer_gesture_release(ParamID id) {
 }
 
 void StateStore::flush_deferred_gesture_releases() noexcept {
+    const auto alive = lifetime();
     auto pending = std::move(deferred_gesture_releases_);
     deferred_gesture_releases_.clear();
     for (const auto id : pending) {
+        // The host may have destroyed this store on the previous end.
+        if (alive.expired())
+            return;
 #if defined(__cpp_exceptions)
         try {
 #endif
@@ -1075,8 +1129,13 @@ void StateStore::release_open_gestures() {
     }
     for (const ParamID id : held)
         open_gestures_.erase(id);
-    if (on_end_gesture_)
-        for (const ParamID id : held) on_end_gesture_(id);
+    const auto alive = lifetime();
+    for (const ParamID id : held) {
+        // The host may have destroyed this store on the previous end.
+        if (alive.expired() || !on_end_gesture_)
+            return;
+        on_end_gesture_(id);
+    }
 }
 
 void StateStore::run_gesture_on_main(std::function<void()> gesture) {

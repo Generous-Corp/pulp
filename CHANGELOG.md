@@ -9,6 +9,44 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13100"></a>
+## [1.310.0] - 2026-12-25
+
+- lane/pulp wide non native speed pr ([#14185](https://github.com/Generous-Corp/pulp/pull/14185))
+- release/version bump ([#14184](https://github.com/Generous-Corp/pulp/pull/14184))
+- lane/pulp split migration notes ([#14183](https://github.com/Generous-Corp/pulp/pull/14183))
+- lane/pulp vellum sdk install cmake3 ([#14182](https://github.com/Generous-Corp/pulp/pull/14182))
+- lane/pulp version flag pr ([#14178](https://github.com/Generous-Corp/pulp/pull/14178))
+- lane/pulp diff cover negative probes pr ([#14179](https://github.com/Generous-Corp/pulp/pull/14179))
+- docs/midi clip verification ([#14180](https://github.com/Generous-Corp/pulp/pull/14180))
+- lane/pulp linux sdk consumer ([#14177](https://github.com/Generous-Corp/pulp/pull/14177))
+- lane/pulp cutover inventory pr ([#14060](https://github.com/Generous-Corp/pulp/pull/14060))
+- feat/gpu a2 descriptor ([#14173](https://github.com/Generous-Corp/pulp/pull/14173))
+- lane/pulp retried gate tests 2 pr ([#14171](https://github.com/Generous-Corp/pulp/pull/14171))
+- lane/pulp mac editor close crash pr ([#14170](https://github.com/Generous-Corp/pulp/pull/14170))
+- lane/pulp param port pr ([#14165](https://github.com/Generous-Corp/pulp/pull/14165))
+- lane/pulp android vellum sdk pr ([#14159](https://github.com/Generous-Corp/pulp/pull/14159))
+- lane/pulp nightly visual deps pr ([#14166](https://github.com/Generous-Corp/pulp/pull/14166))
+- lane/pulp m161 record followups pr ([#14163](https://github.com/Generous-Corp/pulp/pull/14163))
+- lane/pulp skill map sections pr ([#14161](https://github.com/Generous-Corp/pulp/pull/14161))
+- lane/pulp v8 runtime staging pr ([#14147](https://github.com/Generous-Corp/pulp/pull/14147))
+
+<a id="v13090"></a>
+## [1.309.0] - 2026-12-25
+
+- release/version bump ([#14158](https://github.com/Generous-Corp/pulp/pull/14158))
+- lane/pulp vellum x11 parent pr ([#14146](https://github.com/Generous-Corp/pulp/pull/14146))
+- lane/pulp adopt vellum 0212 pr ([#14143](https://github.com/Generous-Corp/pulp/pull/14143))
+- lane/pulp win std exceptions pr ([#14102](https://github.com/Generous-Corp/pulp/pull/14102))
+- lane/pulp debug o0 pr ([#14142](https://github.com/Generous-Corp/pulp/pull/14142))
+- lane/pulp vellum owner gone input pr ([#14144](https://github.com/Generous-Corp/pulp/pull/14144))
+- lane/pulp retired platform pr ([#14126](https://github.com/Generous-Corp/pulp/pull/14126))
+- lane/pulp no git maintenance pr ([#14124](https://github.com/Generous-Corp/pulp/pull/14124))
+- lane/pulp android ui off jni pr ([#14125](https://github.com/Generous-Corp/pulp/pull/14125))
+- lane/pulp auv2 follow container pr ([#14123](https://github.com/Generous-Corp/pulp/pull/14123))
+- lane/pulp control names vellum pr ([#14118](https://github.com/Generous-Corp/pulp/pull/14118))
+- lane/pulp runner topology contract pr ([#14122](https://github.com/Generous-Corp/pulp/pull/14122))
+
 <a id="v13081"></a>
 ## [1.308.1] - 2026-12-24
 
@@ -15138,6 +15176,8 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.310.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.310.0
+[1.309.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.309.0
 [1.308.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.308.1
 [1.308.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.308.0
 [1.307.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.307.0
