@@ -112,7 +112,10 @@ def test_run_ignores_the_event_of_the_job_around_it() -> None:
         _, out, _ = _run(
             ["--target-name", "Linux (x64)", "--mode", "provider", "--github-hosted-label", "ubuntu-latest",
              "--explicit-env", "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON"],
-            env_extra={"REQUESTED_PROVIDER": "github-hosted",
+            env_extra={"GITHUB_EVENT_NAME": "pull_request",
+                       "GITHUB_REPOSITORY": "Generous-Corp/pulp",
+                       "PR_HEAD_REPO": "Generous-Corp/pulp",
+                       "REQUESTED_PROVIDER": "github-hosted",
                        "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON": '"own-label"'})
     finally:
         if before is None:
