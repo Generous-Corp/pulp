@@ -464,6 +464,9 @@ class ProductMatrix:
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
+    # The first release whose SDK must carry a whole license text for every
+    # third-party library in it.
+    sdk_license_texts_floor: str = "999999.0.0"
 
     @classmethod
     def load(cls, path: Path) -> ProductMatrix:
@@ -509,6 +512,7 @@ class ProductMatrix:
                     doc.get("control_broker_floor", "999999.0.0")
                 ),
                 cli_ui_mode_floor=str(doc.get("cli_ui_mode_floor", "999999.0.0")),
+                sdk_license_texts_floor=str(doc.get("sdk_license_texts_floor", "999999.0.0")),
                 control_standalone_host_floor=str(
                     doc.get("control_standalone_host_floor", "999999.0.0")
                 ),
@@ -1854,6 +1858,12 @@ def required_sdk_members(
         if platform.startswith("windows-")
         else "pulp-sdk/lib/libvst3-sdk.a"
     )
+    if (
+        version is not None
+        and version_tuple(version) >= version_tuple(matrix.sdk_license_texts_floor)
+    ):
+        required |= {"pulp-sdk/NOTICE.md", "pulp-sdk/share/pulp/notices/notices.json",
+                     "pulp-sdk/share/pulp/notices/licenses/vst3-sdk.txt"}
     if control_standalone_host_required(platform, matrix, version):
         required.add(CONTROL_STANDALONE_HOST_SDK_MANIFEST)
     if (
@@ -2173,6 +2183,25 @@ def _control_registry_digest() -> str:
     if match is None:
         raise ContentError(f"invalid frozen control registry digest: {path}")
     return match.group(1)
+
+
+def _license_texts():
+    """tools/deps/license_texts.py of the checkout being released.
+
+    A backfill runs this verifier from a temporary directory without tools/deps, so
+    the workflow's checkout is used there.
+    """
+    own = Path(__file__).resolve().parents[2] / "tools" / "deps"
+    directory = str(own if (own / "license_texts.py").is_file()
+                    else Path(os.environ.get("GITHUB_WORKSPACE", own.parents[1]), "tools", "deps"))
+    sys.path.insert(0, directory)
+    try:
+        import license_texts
+    except ImportError as exc:
+        raise ContentError(f"could not load license_texts.py from {directory}: {exc}") from exc
+    finally:
+        sys.path.remove(directory)
+    return license_texts
 
 
 def _canonical_standalone_manifest(document: dict[str, object]) -> bytes:
@@ -2598,6 +2627,11 @@ def verify_sdk_archive(
                 expected_registry_digest,
                 ui_from_vellum=sdk_ui_from_vellum(archive),
             )
+
+        if version_tuple(version) >= version_tuple(matrix.sdk_license_texts_floor):
+            problems = _license_texts().sdk_problems(sorted(names), archive.read, platform)
+            if problems:
+                raise ContentError(f"{path.name}: incomplete license texts: {problems}")
 
         if not platform.startswith("darwin-"):
             apple_libraries = {fold_member_path(name) for name in (

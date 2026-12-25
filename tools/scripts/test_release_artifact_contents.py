@@ -336,6 +336,16 @@ def member_payload(name: str, platform: str = "linux-x64") -> bytes:
         rac.CONTROL_STANDALONE_HOST_SDK_MEMBER,
     }:
         return standalone_host_payload()
+    if name == "pulp-sdk/share/pulp/notices/notices.json":
+        return json.dumps({"entries": [{
+            "name": "VST3 SDK", "license_text": "licenses/vst3-sdk.txt",
+            "license": "LicenseRef-PublicDomain", "sha256": hashlib.sha256(b"public domain").hexdigest(),
+            # The third-party libraries the fixtures put into an SDK.
+            "required_by": ["vst3-sdk", "ausdk", "webgpu", "optional", "vellum-runtime",
+                            *(f"static-{little}-{wide}" for little in (True, False) for wide in (True, False))],
+        }]}).encode()
+    if name == "pulp-sdk/share/pulp/notices/licenses/vst3-sdk.txt":
+        return b"public domain"
     if name == "pulp-sdk/version.txt":
         return f"{VERSION}\n".encode()
     if name == "pulp-sdk/sdk_build_type.txt":
@@ -693,6 +703,36 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                     ),
                     node_payload,
                 )
+
+    def test_sdk_license_texts_are_checked_from_their_release_floor(self) -> None:
+        manifest = "pulp-sdk/share/pulp/notices/notices.json"
+        for platform in ("linux-x64", "windows-x64"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                _, sdk = make_platform(Path(td), platform)
+                path = Path(td) / rac.sdk_asset_name(platform)
+                rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+                empty = {manifest: json.dumps({"entries": []}).encode()}
+                write_archive(path, sdk, as_zip=platform.startswith("windows-"),
+                              platform=platform, payload_overrides=empty)
+                with self.assertRaisesRegex(rac.ContentError, "incomplete license texts: .*vst3-sdk"):
+                    rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+                rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA,
+                                       replace(rac.DEFAULT_MATRIX, sdk_license_texts_floor="999999.0.0"))
+        floor = rac.DEFAULT_MATRIX.sdk_license_texts_floor
+        self.assertIn(manifest, rac.required_sdk_members("linux-x64", rac.DEFAULT_MATRIX, floor))
+        self.assertNotIn(manifest, rac.required_sdk_members("linux-x64", rac.DEFAULT_MATRIX, "1.310.0"))
+
+    def test_the_relocated_verifier_loads_license_texts_from_the_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(sys.modules), mock.patch.object(
+            rac, "__file__", str(Path(td) / "a/b/release_artifact_contents.py")
+        ):
+            sys.modules.pop("license_texts", None)
+            with mock.patch.dict(os.environ, {"GITHUB_WORKSPACE": td}), self.assertRaisesRegex(
+                rac.ContentError, "could not load license_texts.py"
+            ):
+                rac._license_texts()
+            with mock.patch.dict(os.environ, {"GITHUB_WORKSPACE": str(ROOT)}):
+                self.assertTrue(rac._license_texts().sdk_problems)
 
     def test_control_broker_contract_is_darwin_only_and_version_floored(self) -> None:
         self.assertNotIn(
