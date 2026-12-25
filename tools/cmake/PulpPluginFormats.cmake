@@ -21,7 +21,7 @@
 # helpers are visible to user-side `pulp_add_plugin(... FORMATS vst3 clap)`
 # calls.
 
-if(APPLE AND NOT COMMAND pulp_make_bundle_relocatable)
+if(NOT COMMAND pulp_make_bundle_relocatable)
     include("${CMAKE_CURRENT_LIST_DIR}/PulpBundleRelocatable.cmake")
 endif()
 
@@ -306,6 +306,7 @@ function(_pulp_add_vst3 target name bundle_id version manufacturer category)
     else()
         pulp_stage_runtime_dependencies(${target}_VST3)
     endif()
+    _pulp_check_format_bundle(${target}_VST3)
 
     if(WIN32)
         # Copy exactly the files declared by the shared staging helper.  Do
@@ -512,6 +513,7 @@ function(_pulp_add_clap target name bundle_id version manufacturer category)
         pulp_stage_runtime_dependencies(${target}_CLAP)
     endif()
     pulp_assert_runtime_dependencies_staged(${target}_CLAP)
+    _pulp_check_format_bundle(${target}_CLAP)
     _pulp_attach_plugin_runtime_manifest(${target} ${target}_CLAP)
     _pulp_attach_control_shipping(${target} ${target}_CLAP CLAP)
 endfunction()
@@ -571,6 +573,7 @@ function(_pulp_add_lv2 target name bundle_id version manufacturer category)
         pulp_stage_runtime_dependencies(${target}_LV2)
     endif()
     pulp_assert_runtime_dependencies_staged(${target}_LV2)
+    _pulp_check_format_bundle(${target}_LV2 BINARY_ONLY)
     _pulp_attach_plugin_runtime_manifest(${target} ${target}_LV2)
     _pulp_attach_control_shipping(${target} ${target}_LV2 LV2)
 
@@ -724,6 +727,7 @@ function(_pulp_add_aax target name bundle_id version manufacturer category manuf
         pulp_stage_runtime_dependencies(${target}_AAX)
         pulp_assert_runtime_dependencies_staged(${target}_AAX)
     endif()
+    _pulp_check_format_bundle(${target}_AAX)
     _pulp_attach_plugin_runtime_manifest(${target} ${target}_AAX)
     _pulp_attach_control_shipping(${target} ${target}_AAX AAX)
 endfunction()
