@@ -4826,6 +4826,12 @@ head issues a receipt" in the CI skill).
 
 ### The tier record the arm guard reads
 
+The publisher is off: its job runs only when the repository variable
+`PULP_MACOS_TIER_RECORD` is `on`. `.shipyard/config.toml` names no tiered
+check, so the guard reads no record. To opt in, set the variable, add the App's
+secrets and `[queue] tiered_required_checks`, and remove the variable gate and
+its test.
+
 Shipyard's queue-arm-guard does not read `shipyard-test-tier` annotations, since
 any step, including the code under test, can print one. It reads a *tier
 record* instead (Shipyard `docs/ghapp-guards.md`, "A tiered required check must
