@@ -20,7 +20,8 @@ name: Debug -O0 Suite
 #       ghapp workflow run debug-o0.yml --ref <branch>
 #
 # The configure and ctest selection mirror the Shipyard macOS lane's
-# `[validation.default]` so the two produce the same verdict; examples and the
+# `[validation.default]` so the two produce the same verdict, except that the
+# `gate-inventory` label (manifests of the gate's Release configure) is left out; examples and the
 # GPU backend are OFF so a cold Debug tree fits a hosted runner's disk.
 #
 # Runner: PULP_DEBUG_O0_MACOS_RUNS_ON_JSON when set, otherwise macos-15. Do not
@@ -89,14 +90,47 @@ jobs:
             -DPython3_EXECUTABLE="${ci_python}"
           grep -q '^CMAKE_BUILD_TYPE:STRING=Debug$' build-o0/CMakeCache.txt
 
+      - name: Install visual-analysis Python dependencies
+        shell: bash
+        run: bash tools/ci/install_visual_python_deps.sh build-o0
+
       - name: Build
         run: tools/ci/governed-build.sh cmake --build build-o0
 
+      # How much room the lane needs has not been measured: two nights ran out
+      # near the end of the suite. These figures say what holds the space.
+      - name: Report disk use after the build
+        if: always()
+        shell: bash
+        run: |
+          df -h /System/Volumes/Data || df -h .
+          du -sh build-o0 2>/dev/null || true
+          du -sk build-o0/* 2>/dev/null | sort -rn | head -15 || true
+
+      # gate-inventory tests compare manifests generated from the gate's Release
+      # configure, which this configure differs from by design.
       - name: Test
         run: >-
           tools/ci/governed-build.sh ctest --test-dir build-o0 --output-on-failure
           --repeat until-pass:2 --exclude-regex AudioWorkgroup
-          --label-exclude "validation|slow|performance|bench|quality-lab"
+          --label-exclude "validation|slow|performance|bench|quality-lab|gate-inventory"
+
+      # The consumer's own run time, which its passing host test does not print.
+      # Its Debug limit is to be set from this figure.
+      - name: Report the processor-restore consumer time
+        if: always()
+        shell: bash
+        run: |
+          grep -hE "processor-restore-consumer|Total Test time" \
+            build-o0/Testing/Temporary/g2-processor-restore-*.log || true
+
+      - name: Report disk use after the tests
+        if: always()
+        shell: bash
+        run: |
+          df -h /System/Volumes/Data || df -h .
+          du -sh build-o0 2>/dev/null || true
+          du -sk build-o0/* 2>/dev/null | sort -rn | head -15 || true
 
   report:
     # A nightly red that nobody reads is the failure mode this lane replaces,
