@@ -1317,6 +1317,17 @@ void pulp_plugin_apply_held_button_cursor(NSView* view, NSEvent* event,
   }
 }
 
+// Keeps `view` alive until the current event or frame is over. A handler may
+// close the editor, which gives up the last reference to its view while the
+// view's own method is still running.
+static void pulp_keep_view_for_this_event(NSView* view) {
+#if !__has_feature(objc_arc)
+    [[view retain] autorelease];
+#else
+    (void)view;
+#endif
+}
+
 // The editor view that is briefly handing first responder to the host's view in
 // pulp_plugin_forward_key_to_host, or nil. That handoff is not the host taking
 // the keyboard, so that view's resignFirstResponder must not end its focused
@@ -1512,6 +1523,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     [super flagsChanged:event];
 }
 - (void)keyDown:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     if (!pulp_plugin_key_down(self, self.rootView, event, _scriptKeys) &&
         !_scriptKeys.dispatch(self.rootView, event)) {
         // No focused field consumed it — try to hand it to the DAW host
@@ -1618,6 +1630,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     pulp_plugin_refresh_hover_cursor(self.rootView, &_hoverCursor);
 }
 - (void)mouseDown:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     if (!self.rootView) return;
     pulp_set_host_took_keyboard(self, self.rootView,
                                 false); // a press in the editor is a new interaction
@@ -1631,6 +1644,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
         enabled ? true : false, pulp_plugin_drag_deliverer(self.rootView, &_dragTarget));
 }
 - (void)flushCoalescedPointerInput {
+    pulp_keep_view_for_this_event(self);
     _dragCoalescer.flush_frame(pulp_plugin_drag_deliverer(self.rootView, &_dragTarget));
 }
 - (void)discardCoalescedPointerInput {
@@ -1640,6 +1654,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     return _dragCoalescer.frame_driver_running() ? YES : NO;
 }
 - (void)mouseDragged:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     // Held motion only needs the display link's dispatch gate opened: the next
     // tick delivers it, and whatever it moves asks for its own (bounded)
     // repaint. Marking the whole view here re-rasterized the editor at the
@@ -1650,6 +1665,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
         self.onNeedsDisplay();
 }
 - (void)mouseUp:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     pulp_plugin_mouse_up(self.rootView, event, [self localPoint:event], &_dragTarget,
                          &_dragCoalescer);
     [self setNeedsDisplay:YES];
@@ -1660,24 +1676,27 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
 // DAW reached no view. TextEditor's own context menu and every JS onContextMenu
 // handler were dead in-host while working in the standalone.
 - (void)rightMouseDown:(NSEvent*)event {
-  @try {
-    try {
-        if (!self.rootView) { [super rightMouseDown:event]; return; }
-        const auto result = pulp_plugin_context_press(
-            self.rootView, [self localPoint:event]);
-        if (result.handled || result.overlay_dismissed)
-            [self setNeedsDisplay:YES];
-        if (!result.handled)
-            [super rightMouseDown:event];  // let the host show its own menu
-    } catch (const std::exception& e) {
-        std::cerr << "PulpPluginView rightMouseDown error: " << e.what() << "\n";
-    } catch (...) {
-        std::cerr << "PulpPluginView rightMouseDown error: unknown exception\n";
+    pulp_keep_view_for_this_event(self);
+    @try {
+        try {
+            if (!self.rootView) {
+                [super rightMouseDown:event];
+                return;
+            }
+            const auto result = pulp_plugin_context_press(self.rootView, [self localPoint:event]);
+            if (result.handled || result.overlay_dismissed)
+                [self setNeedsDisplay:YES];
+            if (!result.handled)
+                [super rightMouseDown:event]; // let the host show its own menu
+        } catch (const std::exception& e) {
+            std::cerr << "PulpPluginView rightMouseDown error: " << e.what() << "\n";
+        } catch (...) {
+            std::cerr << "PulpPluginView rightMouseDown error: unknown exception\n";
+        }
+    } @catch (NSException* exception) {
+        std::cerr << "PulpPluginView rightMouseDown NSException: " << [[exception name] UTF8String]
+                  << "\n";
     }
-  } @catch (NSException* exception) {
-    std::cerr << "PulpPluginView rightMouseDown NSException: "
-              << [[exception name] UTF8String] << "\n";
-  }
 }
 - (void)rightMouseDragged:(NSEvent*)event {
     pulp_plugin_apply_held_button_cursor(self, event, self.rootView, [self localPoint:event],
@@ -1700,6 +1719,7 @@ static bool pulp_plugin_forward_key_to_host(NSView* self, NSEvent* event) {
     [super otherMouseUp:event];
 }
 - (void)scrollWheel:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     if (!self.rootView) return;
     pulp_plugin_wheel(self.rootView, [self localPoint:event], event);
     [self setNeedsDisplay:YES];
@@ -2177,6 +2197,9 @@ public:
                     });
                 }
                 [self->view_ flushCoalescedPointerInput];
+                // The motion may have closed the editor, which frees `self`.
+                if (!state->alive.load(std::memory_order_acquire))
+                    return;
                 // Copy the idle callback locally so running it can't free the
                 // std::function out from under its own call; then drain
                 // host-automation listeners to the UI (bind_parameter widgets
@@ -2567,6 +2590,7 @@ Class gpu_plugin_layer_class() {
     [super flagsChanged:event];
 }
 - (void)keyDown:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     if (!pulp_plugin_key_down(self, self.rootView, event, _scriptKeys) &&
         !_scriptKeys.dispatch(self.rootView, event)) {
         // No focused field consumed it — try to hand it to the DAW host
@@ -2668,6 +2692,7 @@ Class gpu_plugin_layer_class() {
     pulp_plugin_refresh_hover_cursor(self.rootView, &_hoverCursor);
 }
 - (void)mouseDown:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     if (!self.rootView) return;
     pulp_set_host_took_keyboard(self, self.rootView,
                                 false); // a press in the editor is a new interaction
@@ -2676,24 +2701,27 @@ Class gpu_plugin_layer_class() {
     [self syncKeyFocus];
 }
 - (void)rightMouseDown:(NSEvent*)event {
-  @try {
-    try {
-        if (!self.rootView) { [super rightMouseDown:event]; return; }
-        const auto result = pulp_plugin_context_press(
-            self.rootView, [self localPoint:event]);
-        if (result.handled || result.overlay_dismissed)
-            self.rootView->request_repaint();
-        if (!result.handled)
-            [super rightMouseDown:event];
-    } catch (const std::exception& e) {
-        std::cerr << "PulpGpuPluginView rightMouseDown error: " << e.what() << "\n";
-    } catch (...) {
-        std::cerr << "PulpGpuPluginView rightMouseDown error: unknown exception\n";
+    pulp_keep_view_for_this_event(self);
+    @try {
+        try {
+            if (!self.rootView) {
+                [super rightMouseDown:event];
+                return;
+            }
+            const auto result = pulp_plugin_context_press(self.rootView, [self localPoint:event]);
+            if (self.rootView && (result.handled || result.overlay_dismissed))
+                self.rootView->request_repaint();
+            if (!result.handled)
+                [super rightMouseDown:event];
+        } catch (const std::exception& e) {
+            std::cerr << "PulpGpuPluginView rightMouseDown error: " << e.what() << "\n";
+        } catch (...) {
+            std::cerr << "PulpGpuPluginView rightMouseDown error: unknown exception\n";
+        }
+    } @catch (NSException* exception) {
+        std::cerr << "PulpGpuPluginView rightMouseDown NSException: " <<
+            [[exception name] UTF8String] << "\n";
     }
-  } @catch (NSException* exception) {
-    std::cerr << "PulpGpuPluginView rightMouseDown NSException: "
-              << [[exception name] UTF8String] << "\n";
-  }
 }
 
 - (void)setCoalescePointerInput:(BOOL)enabled {
@@ -2701,6 +2729,7 @@ Class gpu_plugin_layer_class() {
         enabled ? true : false, pulp_plugin_drag_deliverer(self.rootView, &_dragTarget));
 }
 - (void)flushCoalescedPointerInput {
+    pulp_keep_view_for_this_event(self);
     _dragCoalescer.flush_frame(pulp_plugin_drag_deliverer(self.rootView, &_dragTarget));
 }
 - (void)discardCoalescedPointerInput {
@@ -2710,6 +2739,7 @@ Class gpu_plugin_layer_class() {
     return _dragCoalescer.frame_driver_running() ? YES : NO;
 }
 - (void)mouseDragged:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     // One repaint per HELD RUN, not per raw AppKit event. It marks the editor
     // dirty AND keeps the display link's dispatch gate open, so a flush is
     // guaranteed to come; issuing one per sample is the O(events) cost this
@@ -2721,6 +2751,7 @@ Class gpu_plugin_layer_class() {
     }
 }
 - (void)mouseUp:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     pulp_plugin_mouse_up(self.rootView, event, [self localPoint:event], &_dragTarget,
                          &_dragCoalescer);
     if (self.rootView) self.rootView->request_repaint();
@@ -2747,6 +2778,7 @@ Class gpu_plugin_layer_class() {
     [super otherMouseUp:event];
 }
 - (void)scrollWheel:(NSEvent*)event {
+    pulp_keep_view_for_this_event(self);
     if (!self.rootView) return;
     pulp_plugin_wheel(self.rootView, [self localPoint:event], event);
     if (self.rootView) self.rootView->request_repaint();
@@ -3665,6 +3697,9 @@ private:
                         });
                     }
                     [self->metal_view_ flushCoalescedPointerInput];
+                    // The motion may have closed the editor, which frees `self`.
+                    if (!alive->load(std::memory_order_acquire))
+                        return;
                     // Copy the idle callback locally so running it can't free the
                     // std::function out from under its own call; pump idle
                     // (scripted poll: async results, timers, rAF) FIRST so any

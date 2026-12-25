@@ -2,8 +2,10 @@
 #include <pulp/view/scripted_ui_prewarm.hpp>
 #include <pulp/view/accessibility_provider.hpp>
 #include <pulp/view/value_channel_set.hpp>
+#include <pulp/view/view_lifecycle.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/safe_relative_path.hpp>
+#include <pulp/runtime/scope_guard.hpp>
 #include <pulp/view/font_container.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <algorithm>
@@ -279,7 +281,6 @@ LogCallback ScriptedUiSession::engine_log_callback() {
 
 ScriptedUiSession::~ScriptedUiSession() {
     release_root();
-    store_.flush_deferred_gesture_releases();
 }
 
 void ScriptedUiSession::release_root() noexcept {
@@ -328,6 +329,7 @@ void ScriptedUiSession::release_root() noexcept {
             // leaving callbacks that borrow the realm about to be destroyed.
             bridge_->force_retire_root_for_owner_teardown();
         }
+        bridge_->cut_off_from_owner();
         runtime_realm_teardown_owner_->current_engine = std::move(engine_);
         runtime_realm_teardown_owner_->current_bridge = std::move(bridge_);
     }
@@ -339,12 +341,19 @@ void ScriptedUiSession::release_root() noexcept {
     // Drop the session's own hold now, while the root exists: the retired
     // engines and bridges reference it, and a session can outlive its root
     // once this has run. An accessibility lease that still needs them keeps
-    // its own reference.
-    runtime_realm_teardown_owner_.reset();
+    // its own reference. So does a script that is running now, when it is the
+    // one that closed the editor.
+    EditorCallScope::release(std::shared_ptr<void>(std::move(runtime_realm_teardown_owner_)));
     // Nothing may evaluate into, or reload over, a realm whose root is gone.
     runtime_realm_quarantined_ = true;
     document_load_pending_ = false;
-    reloader_.reset();
+    document_loaded_callback_ = {};
+    EditorCallScope::release(std::move(reloader_));
+    if (loading_bridge_ != nullptr)
+        loading_bridge_->cut_off_from_owner();
+    // The last use of the store: a session closed from inside its own script
+    // is destroyed later, when the store may be gone.
+    store_.flush_deferred_gesture_releases();
 }
 
 // Late-attach of the host's GpuSurface. Hosts (e.g. au_view_controller_ios.mm)
@@ -361,6 +370,8 @@ void ScriptedUiSession::attach_gpu_surface(render::GpuSurface* gpu_surface) {
 }
 
 bool ScriptedUiSession::load(std::string* error) {
+    const EditorCallScope call;
+    const std::weak_ptr<const void> alive = lifetime_;
     if (runtime_realm_quarantined_) {
         if (error) *error = "scripted UI runtime realm is quarantined";
         return false;
@@ -372,6 +383,8 @@ bool ScriptedUiSession::load(std::string* error) {
     // when it is slow enough for a user to see.
     const auto started = std::chrono::steady_clock::now();
     const bool loaded = load_now(error);
+    if (alive.expired())
+        return false;
     const auto elapsed_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - started).count();
     if (elapsed_ms >= kBlockingLoadWarningMs) {
@@ -388,6 +401,7 @@ bool ScriptedUiSession::load(std::string* error) {
 }
 
 bool ScriptedUiSession::load_deferrable(std::string* error) {
+    const EditorCallScope call;
     if (runtime_realm_quarantined_) {
         if (error) *error = "scripted UI runtime realm is quarantined";
         return false;
@@ -423,6 +437,7 @@ bool ScriptedUiSession::settling() const noexcept {
 }
 
 bool ScriptedUiSession::complete_pending_load(std::string* error) {
+    const EditorCallScope call;
     if (!document_load_pending_) return bridge_ != nullptr;
     return load_now(error);
 }
@@ -442,7 +457,10 @@ bool ScriptedUiSession::load_now(std::string* error) {
         return report(false);
     }
 
+    const std::weak_ptr<const void> alive = lifetime_;
     if (!rebuild_from_code(code, script_path_, false, sink)) {
+        if (alive.expired())
+            return false;
         return report(false);
     }
 
@@ -472,7 +490,10 @@ bool ScriptedUiSession::load_now(std::string* error) {
         }
         reloader_ = std::make_unique<HotReloader>(script_path_, [this](const std::string& next_code) {
             std::string reload_error;
+            const std::weak_ptr<const void> alive = lifetime_;
             if (!rebuild_from_code(next_code, script_path_, true, &reload_error)) {
+                if (alive.expired())
+                    return;
                 runtime::log_error("Scripted UI hot reload failed for '{}': {}",
                                    script_path_.string(), reload_error);
                 return;
@@ -497,6 +518,7 @@ bool ScriptedUiSession::load_now(std::string* error) {
 }
 
 bool ScriptedUiSession::reload(std::string* error) {
+    const EditorCallScope call;
     if (runtime_realm_quarantined_) {
         if (error) *error = "scripted UI runtime realm is quarantined";
         return false;
@@ -513,6 +535,7 @@ bool ScriptedUiSession::reload(std::string* error) {
 }
 
 bool ScriptedUiSession::reload_from(std::filesystem::path script_path, std::string* error) {
+    const EditorCallScope call;
     if (script_path.empty() && script_source_.empty()) {
         if (error)
             *error = "reload_from: no script path and no embedded script source";
@@ -545,6 +568,10 @@ std::string ScriptedUiSession::current_script_code(std::string* error) const {
 }
 
 bool ScriptedUiSession::poll(std::string* error) {
+    EditorCallScope call;
+    // Expires when the owner destroys this session from inside a callback.
+    const std::weak_ptr<const void> alive = lifetime_;
+    const auto closed = [&] { return alive.expired() || root_released_; };
     if (document_load_pending_) {
         // The first poll after a deferred load() lets the host present one
         // frame of the empty, correctly sized editor; the second evaluates the
@@ -556,6 +583,8 @@ bool ScriptedUiSession::poll(std::string* error) {
         }
         std::string load_error;
         if (!load_now(&load_error)) {
+            if (alive.expired())
+                return false;
             runtime::log_error("Scripted UI document failed to load from '{}': {}", script_label(),
                                load_error);
             if (error) *error = load_error;
@@ -634,8 +663,10 @@ bool ScriptedUiSession::poll(std::string* error) {
         // before its first frame can accept input. Clear first so a callback
         // that re-enters poll() cannot run twice for one replacement.
         post_evaluation_reset_callback_pending_ = false;
-        if (post_evaluation_reset_callback_)
-            post_evaluation_reset_callback_();
+        if (const auto notify = post_evaluation_reset_callback_)
+            notify();
+        if (closed())
+            return false;
     }
     bool changed = false;
     if (bridge_) {
@@ -650,7 +681,11 @@ bool ScriptedUiSession::poll(std::string* error) {
         //   native-tracked timers + flushes frames.
         // Together they form the full per-vsync bridge pump.
         bridge_->poll_async_results();
+        if (closed())
+            return false;
         bridge_->service_frame_callbacks();
+        if (closed())
+            return false;
     }
     // Drain one queued inspector evaluate on the engine thread here — after the
     // frame pump, never mid-paint / mid-layout — so an off-thread
@@ -660,9 +695,13 @@ bool ScriptedUiSession::poll(std::string* error) {
     // escape the request watchdog and execute later without a deadline.
     if (inspector_port_ && inspector_port_->pump())
         changed = true;
+    if (closed())
+        return false;
     if (reloader_ && reloader_->poll_reload()) {
         changed = true;
     }
+    if (closed())
+        return false;
     if (poll_theme_reload(error)) {
         changed = true;
     }
@@ -793,7 +832,9 @@ bool ScriptedUiSession::rebuild_from_code(
         // Deadline recovery is fail-closed: once native nodes are retired, a
         // partially cleared or provisional realm must not become observable to
         // assistive technology. poll() republishes only a successful reset.
-        if (!accessibility_retired || deadline) return;
+        // A closed editor has nothing left to publish.
+        if (!accessibility_retired || deadline || root_released_)
+            return;
         try {
             accessibility_tree_changed(root_);
         } catch (const std::exception& e) {
@@ -965,8 +1006,26 @@ bool ScriptedUiSession::rebuild_from_code(
         }
         {
             PULP_TRACE_SCOPE_NAMED("js", "scripted_ui_live_realm");
-            load_script_before_deadline(*next_bridge, *next_engine, code, deadline);
+            loading_bridge_ = next_bridge.get();
+            const std::weak_ptr<const void> alive = lifetime_;
+            const runtime::ScopeGuard loaded([this, &alive] {
+                if (!alive.expired())
+                    loading_bridge_ = nullptr;
+            });
+            // The script may close the editor, and an owner may then destroy
+            // this session at once.
+            try {
+                load_script_before_deadline(*next_bridge, *next_engine, code, deadline);
+            } catch (...) {
+                if (alive.expired())
+                    return false;
+                throw;
+            }
+            if (alive.expired())
+                return false;
         }
+        if (root_released_)
+            throw std::runtime_error("the editor was closed by the script it was loading");
         check_deadline();
         if (!deadline)
             base_theme_ = root_.theme();

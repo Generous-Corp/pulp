@@ -1174,8 +1174,8 @@ pulp ship package --version 1.0.0 --format appimage \
 `pulp ship package` on Linux builds a Debian package from the plugin
 bundles in `build/{VST3,CLAP,LV2}` via `pulp::ship::create_deb`
 (`ship/platform/linux/package_linux.cpp`), installing them under
-`/usr/lib/{vst3,clap,lv2}`. When `dpkg-deb` is not on `PATH` it falls back
-to a `.tar.gz`. Linux has no signing requirement.
+`/usr/lib/{vst3,clap,lv2}`. When the `.deb` cannot be built it prints
+`dpkg-deb`'s reason and falls back to a `.tar.gz`. Linux has no signing requirement.
 
 **AppImage (standalone apps):** `--format appimage` routes to
 `pulp::ship::create_appimage`, which wraps a single standalone executable
@@ -1217,6 +1217,13 @@ the compile-time `debian_architecture()` helper in `installer.hpp`, so a
 native build labels the package for its own arch (arm64/amd64/…) rather
 than a fixed value. Keep that helper and the package field in sync.
 
+**Name and dependencies:** `Package:` is `debian_package_name(product)`, never
+the product name itself, which `dpkg-deb` refuses when it has a space.
+`Depends:` comes from `dpkg-shlibdeps` (package `dpkg-dev`) over the staged ELF
+files. A build host without it still gets a package, plus a warning that it
+lists no dependencies. Print the message `create_deb` returns rather than
+guessing at a cause.
+
 ### Android: Build → Package (includes Gradle build + optional signing) → Verify
 
 ```bash
@@ -1253,7 +1260,8 @@ on the Windows lane (a real round-trip needs a cert).
 
 **NSIS installer (W7).** `generate_nsis_script()` is a pure function — assert
 its output in `test_nsis_installer.cpp` (cross-platform, real verification, no
-NSIS/Windows needed). It places VST3/CLAP under `$COMMONFILES\{VST3,CLAP}`
+NSIS/Windows needed). It places VST3/CLAP under `$COMMONFILES64\{VST3,CLAP}`
+(without the `64`, NSIS means `Program Files (x86)`)
 (or `$LOCALAPPDATA\Programs\Common\...` for `--per-user`), and **standalone
 apps get a Start-menu shortcut** under `$SMPROGRAMS\<publisher>` (removed on
 uninstall); plugins get none. When you touch the generator, add/extend the

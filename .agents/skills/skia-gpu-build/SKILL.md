@@ -118,7 +118,7 @@ headers with another's libraries.
 
 ## Building from source (only when no cached libs anywhere)
 
-`tools/build-skia.sh` builds the currently pinned chrome/m158 Skia+Dawn from source — slow
+`tools/build-skia.sh` builds the currently pinned chrome/m161 Skia+Dawn from source, which is slow
 (tens of minutes). It passes the manifest's exact `skia_commit` to skia-builder
 (`-revision`, so the builder ref must support it) and refuses to copy output
 unless the built Skia and synced Dawn HEADs equal `skia_commit` / `built_dawn`;
@@ -131,7 +131,7 @@ directory and renamed into place, so another revision's slice never survives
 beside the new one and a failed copy keeps the previous generation.
 `PULP_SKIA_DRY_RUN=1` prints the resolved pins and builder command without
 cloning anything. Prefer the release zip from
-`danielraffel/skia-builder` (chrome/m158, see `external/skia-build/VERSION.md`)
+`danielraffel/skia-builder` (chrome/m161, see `external/skia-build/VERSION.md`)
 or the immutable fetcher-owned cache generation above.
 
 For m153, prove the provider exposes both new integration surfaces before a
@@ -764,6 +764,17 @@ mv "$CACHE" "$CACHE.hidden"
 python3 -c "import ctypes; ctypes.CDLL('.../MyPlugin.clap/Contents/MacOS/MyPlugin')"  # loads?
 mv "$CACHE.hidden" "$CACHE"
 ```
+
+The other macOS formats that `pulp_add_plugin` builds (VST3, CLAP, LV2, AAX,
+Standalone, the AUv3 framework and host app) run the same check through
+`_pulp_check_format_bundle()`. A library missing from the bundle always fails; an
+absolute path outside it only warns unless `PULP_STRICT_PORTABLE=ON`, so a local
+build may still use a Homebrew dylib. In these formats, though not in the AU, the
+check runs after the project's own `POST_BUILD` steps, so a library copied there
+counts. `error: libX.dylib is missing from the
+bundle` means nobody registered the library: call
+`pulp_register_macho_linked_runtime_dependency_target(<target>)` before the
+plug-in target exists.
 
 `otool -l <binary> | grep -A2 LC_RPATH` should show `@loader_path`, NOT a
 `/Users/.../Caches/...` path. Caveat for V8/other-dylib plugins: prefer an

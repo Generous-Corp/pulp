@@ -34,6 +34,10 @@ arrive with `key === ","` (or `"<"` when Shift is held). Applications may
 therefore use the same global listener or shortcut registration in native and
 browser-backed React surfaces.
 
+A handler may close its editor. It runs to its end, but React updates that it
+commits after the close do not reach the native tree. With several editors
+open, a global key goes only to those that are still open when their turn comes.
+
 The renderer exposes a typed `<VirtualList>` intrinsic for large rich-row
 lists. It lowers to the native `VirtualList` widget, keeps a bounded recycled
 row pool, and routes `rowCount`, fixed `rowHeight`, `overscan`,

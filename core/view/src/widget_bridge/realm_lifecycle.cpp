@@ -205,6 +205,14 @@ void WidgetBridge::force_retire_root_for_owner_teardown() noexcept {
     commit_realm_retirement(emergency_retired_realm_);
 }
 
+void WidgetBridge::cut_off_from_owner() noexcept {
+    engine_.close();
+    release_all_param_gesture_routes();
+    param_subscriptions_.clear();
+    event_bindings_.clear();
+    param_bindings_.clear();
+}
+
 void WidgetBridge::commit_realm_retirement(
     RetiredRealmState& destination) noexcept {
     assert(destination.children.empty());
