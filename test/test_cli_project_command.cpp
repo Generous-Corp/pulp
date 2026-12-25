@@ -1438,6 +1438,28 @@ TEST_CASE("resolve_standalone_sdk handles custom sdk_path and checkout local cac
     REQUIRE(installed_checkout->detail.find("(local cache)") != std::string::npos);
 }
 
+#ifndef _WIN32
+TEST_CASE("a missing git-lfs does not stop a project that uses an installed SDK",
+          "[project-command][doctor][create]") {
+    TempDir tmp;
+    // Nothing on PATH and nothing in ~/.local/bin, so git-lfs is missing.
+    ScopedEnv path("PATH", tmp.path.string());
+    ScopedEnv home("HOME", tmp.path.string());
+
+    const auto sdk_checks = run_doctor_checks({}, true, "git-lfs");
+    const auto& for_sdk = require_doctor_check(sdk_checks, "git-lfs");
+    REQUIRE_FALSE(for_sdk.passed);
+    REQUIRE_FALSE(for_sdk.fix.empty());
+    REQUIRE_FALSE(doctor_check_gates_project_creation(for_sdk));
+
+    // A source checkout still needs it.
+    const auto checkout_checks = run_doctor_checks(tmp.path, false, "git-lfs");
+    const auto& for_checkout = require_doctor_check(checkout_checks, "git-lfs");
+    REQUIRE_FALSE(for_checkout.passed);
+    REQUIRE(doctor_check_gates_project_creation(for_checkout));
+}
+#endif
+
 TEST_CASE("doctor reports a missing configured MCP path without claiming it was found",
           "[project-command][doctor][mcp]") {
     TempDir tmp;
