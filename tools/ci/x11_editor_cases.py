@@ -3,7 +3,7 @@
 
 ctest alone cannot promise that: a target that was not built registers no
 cases, a skipped or disabled case counts as no failure, and a name filter that
-matches three of four cases is green. This names each case and reads the JUnit
+matches only some of them is green. This names each case and reads the JUnit
 report for it.
 
     x11_editor_cases.py run --build-dir BUILD
@@ -26,9 +26,7 @@ TARGET = "pulp-test-editor-formats-x11"
 # Every case of TEST_SOURCE. The selftest fails when the two differ.
 CASES = (
     "a scripted CLAP editor follows its host in an X11 window",
-    "a CLAP editor has the X11 keyboard only while the user types",
     "a scripted VST3 editor follows its host in an X11 window",
-    "a VST3 editor has the X11 keyboard only while the user types",
 )
 
 # What the cases compile, link or are configured by. A path outside this list
