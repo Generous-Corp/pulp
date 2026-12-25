@@ -94,6 +94,8 @@ jobs:
         run: |
           set -euo pipefail
           resolve() {
+            # $6 (optional): the job runs only on Linux; the repo-variable name
+            # to report when the selector is not a Linux runner.
             # $5 (optional): comma-separated labels the resolved selector must
             # NOT contain. Mirrors coverage.yml. Used to hard-fail if a macOS
             # sanitizer is ever routed onto the required build-gate pool
@@ -106,7 +108,8 @@ jobs:
               --explicit-env "$2" \
               --override-env "$3" \
               --default-label "$4" \
-              ${5:+--deny-labels "$5"}
+              ${5:+--deny-labels "$5"} \
+              ${6:+--require-linux "$6"}
           }
           # macOS sanitizers carry the deny-labels guard so a dedicated
           # ephemeral VM lane (label pulp-sanitizer-vm-macos, #4101) can never
@@ -143,7 +146,9 @@ jobs:
               "RealtimeSanitizer (Linux x86_64)" \
               EXPLICIT_RTSAN_RUNNER_SELECTOR_JSON \
               RTSAN_RUNS_ON_JSON \
-              ubuntu-24.04)
+              ubuntu-24.04 \
+              "" \
+              PULP_SANITIZER_RTSAN_RUNS_ON_JSON)
           else
             rtsan='"ubuntu-24.04"'
           fi
