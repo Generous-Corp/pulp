@@ -461,7 +461,8 @@ bool negotiate_preferred_size(ViewBridge& bridge,
     const auto alive = bridge.alive_token();
     if (!bridge.set_preferred_size(width, height)) return false;
     if (request(width, height)) return true;
-    if (!alive->load()) return false;
+    if (!alive->load())
+        return false;
 
     // The declared bounds never change in set_preferred_size(), so a preferred
     // size that was valid before the transaction remains valid for rollback.

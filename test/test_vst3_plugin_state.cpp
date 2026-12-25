@@ -7185,11 +7185,10 @@ TEST_CASE("VST3 host may close the editor inside a resize the editor asks for",
             pulp::view::PluginViewHost::clear_factory();
         }
     } reset_factory;
-    pulp::view::PluginViewHost::set_factory(
-        [](pulp::view::View&, const pulp::view::PluginViewHost::Options&) {
-            return std::make_unique<AttachedHost>(pulp::view::PluginViewHost::Size{400, 300},
-                                                  scale);
-        });
+    pulp::view::PluginViewHost::set_factory([](pulp::view::View&,
+                                               const pulp::view::PluginViewHost::Options&) {
+        return std::make_unique<AttachedHost>(pulp::view::PluginViewHost::Size{400, 300}, scale);
+    });
     ScopedEnv open_mode("PULP_EDITOR_OPEN");
     open_mode.unset();
 #ifdef _WIN32
