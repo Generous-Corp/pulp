@@ -4,7 +4,10 @@
   "entry": "tools/ci/test_x11_editor_cases.py",
   "inputs": [
    ".github/workflows/x11-editor-gate.yml",
+   "core/format/src/clap_contract_gui.cpp",
+   "integrations/pulp-vellum/include/pulp/vellum/editor.hpp",
    "test/test_editor_formats_x11.cpp",
+   "test/test_view.cpp",
    "tools/ci/test_x11_editor_cases.py",
    "tools/ci/x11_editor_cases.py"
   ],

@@ -47,6 +47,9 @@ class Contract(unittest.TestCase):
     def test_the_names_are_those_of_the_source(self) -> None:
         source = (gate.REPO / gate.TEST_SOURCE).read_text(encoding="utf-8")
         self.assertEqual(re.findall(r'^TEST_CASE\("([^"]+)"', source, re.M), list(gate.CASES))
+        # Any other way to declare a case would escape the line above.
+        declared = re.findall(r"\b(?:TEST_CASE|SCENARIO|METHOD_AS_TEST_CASE)\w*\s*\(", source)
+        self.assertEqual(len(declared), len(gate.CASES))
 
     def test_paths(self) -> None:
         for path in ("pulp.lock", "core/format/src/clap_contract_gui.cpp", gate.TEST_SOURCE, WORKFLOW,
@@ -66,6 +69,12 @@ class Contract(unittest.TestCase):
         self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha }}\n", text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", text)
         self.assertNotIn("continue-on-error", text)
+        # Only the scope step's answer may skip a step, and it skips all that follow.
+        steps = text.split("        id: scope\n", 1)[1].split("\n  offgate-report:\n", 1)[0]
+        self.assertEqual(re.findall(r"^        if: (.*)$", text.split("\n  offgate-report:\n", 1)[0], re.M),
+                         ["steps.scope.outputs.relevant == 'true'"] * steps.count("\n      - name: "))
+        for leg in ("{arch: x64, runner: ubuntu-24.04}", "{arch: arm64, runner: ubuntu-24.04-arm}"):
+            self.assertIn(f"- {leg}\n", text)
         self.assertIn("x11_editor_cases.py run", text)
 
     def test_a_red_main_run_is_reported(self) -> None:

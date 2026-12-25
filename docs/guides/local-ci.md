@@ -4720,8 +4720,9 @@ The Linux job of `build.yml` has no display and no GPU. It installs `xvfb` for a
 virtual X server and Mesa's software Vulkan driver (`mesa-vulkan-drivers`,
 `libvulkan1`), which the scripted editors of `pulp-test-editor-formats-x11` draw
 on. That suite needs a Linux build with Vellum's UI, which `x11-editor-gate.yml`
-makes on the Vellum SDK that `pulp.lock` pins for Linux. The check is not
-required. On a pull request it passes without building when the change cannot
+makes on x64 and ARM64, with the Vellum SDK that `pulp.lock` pins for each. If the
+lock pins none for one of them, that leg fails at configure, on main too. The check
+is not required. On a pull request it passes without building when the change cannot
 reach the suite; otherwise it fails unless every case ran and passed. Each push
 to main runs the whole suite, and a red run opens the
 `off-gate red: x11-plugin-editor` issue, which the next green run closes. To run the

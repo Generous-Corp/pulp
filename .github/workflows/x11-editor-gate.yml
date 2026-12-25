@@ -1,7 +1,7 @@
 name: X11 editor gate
 
 # Opens a CLAP and a VST3 editor in a real X11 window, on the Vellum SDK that
-# pulp.lock pins for Linux, and types into them. No other pull request job does:
+# pulp.lock pins for Linux, on x64 and ARM64. No other pull request job does:
 # the Linux leg of build.yml builds the whole tree, runs only the tests a diff
 # reaches, and does not run on main.
 #
@@ -28,8 +28,14 @@ concurrency:
 
 jobs:
   x11-editor:
-    name: X11 plug-in editor (Linux)
-    runs-on: ubuntu-24.04
+    name: X11 plug-in editor (Linux, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -62,7 +68,8 @@ jobs:
         if: steps.scope.outputs.relevant == 'true'
         run: ./setup.sh --ci --deps-only
 
-      # Without a Linux SDK in pulp.lock this step fails, and so does the check.
+      # Without an SDK for this platform in pulp.lock this step fails, and so does
+      # the check: every relevant pull request and every push to main is then red.
       - name: Configure with Vellum's UI
         if: steps.scope.outputs.relevant == 'true'
         env:
