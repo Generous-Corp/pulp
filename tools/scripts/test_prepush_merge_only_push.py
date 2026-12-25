@@ -160,6 +160,12 @@ class HookWiring(unittest.TestCase):
         self.assertLess(call, build)
         self.assertIn("DIFF COVERAGE BUILD SKIPPED: merge-only push", text)
 
+    def test_the_hook_names_no_pull_request_check_that_measures_coverage(self):
+        """No such check runs, and the texts said for months that one did."""
+        text = HOOK.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"CI (still )?runs (it on the PR|diff coverage)")
+        self.assertEqual(text.count("no PR check measures it"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
