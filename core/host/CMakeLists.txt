@@ -237,7 +237,7 @@ if(TARGET lv2-headers)
             _DARWIN_C_SOURCE HAVE_POSIX_FADVISE=0)
     elseif(WIN32)
         target_compile_definitions(pulp-host-lilv PRIVATE
-            WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+            WIN32_LEAN_AND_MEAN NOMINMAX= _CRT_SECURE_NO_WARNINGS)
     elseif(ANDROID)
         # Bionic declares copy_file_range only from API 34, but zix's detection
         # assumes any __linux__ target has it. Use zix's read/write fallback.
