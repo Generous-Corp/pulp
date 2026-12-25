@@ -1349,9 +1349,36 @@ NoReplaceOutcome publish_no_replace(const std::filesystem::path& source,
 #endif
 }
 
+#if defined(_WIN32)
+// Renames `source` over `destination` even while others have `destination`
+// open: they keep reading the file they opened, as after a POSIX rename.
+bool replace_open_path(const std::filesystem::path& source,
+                       const std::filesystem::path& destination) noexcept {
+    const auto handle = ::CreateFileW(source.c_str(), DELETE | SYNCHRONIZE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    const auto& name = destination.native();
+    const auto name_bytes = name.size() * sizeof(wchar_t);
+    std::vector<std::byte> storage(sizeof(FILE_RENAME_INFO) + name_bytes);
+    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+    info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+    info->FileNameLength = static_cast<DWORD>(name_bytes);
+    std::memcpy(info->FileName, name.data(), name_bytes);
+    const bool replaced = ::SetFileInformationByHandle(handle, FileRenameInfoEx, info,
+                                                       static_cast<DWORD>(storage.size())) != 0;
+    ::CloseHandle(handle);
+    return replaced;
+}
+#endif
+
 bool replace_path(const std::filesystem::path& source,
                   const std::filesystem::path& destination) noexcept {
 #if defined(_WIN32)
+    if (replace_open_path(source, destination))
+        return true;
+    // A volume without that rename, such as FAT, still has the plain one.
     return ::MoveFileExW(source.c_str(), destination.c_str(),
                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
