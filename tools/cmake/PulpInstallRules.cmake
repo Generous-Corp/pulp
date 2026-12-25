@@ -1513,7 +1513,6 @@ if(PULP_HAS_SKIA)
     # used (e.g. a worktree whose external/skia-build holds only headers). Using
     # the resolved SKIA_DIR makes the installed SDK self-contained either way.
     if(SKIA_DIR AND EXISTS "${SKIA_DIR}")
-        include("${CMAKE_CURRENT_LIST_DIR}/PulpSkiaCache.cmake")
         pulp_install_skia_tree("${SKIA_DIR}")
     else()
         install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/external/skia-build"
