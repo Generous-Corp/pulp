@@ -33,6 +33,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/PulpBuildInfo.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpInstall.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpAuv3Entitlements.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpBundleRelocatable.cmake")
 
 function(_pulp_add_auv3 target name bundle_id version manufacturer category plugin_code manufacturer_code accepts_midi)
     if(NOT APPLE)
@@ -188,6 +189,7 @@ function(_pulp_add_auv3_macos_framework target name bundle_id version auv3_entry
         _pulp_apply_ui_script_definition(${fw_target} "${PULP_${target}_UI_SCRIPT}")
     endif()
     pulp_assert_runtime_dependencies_staged(${fw_target})
+    _pulp_check_format_bundle(${fw_target} BINARY_ONLY)
 
     # Sign package dylibs before the framework is signed by the outer bundle
     # step. Nested code must be signed from the inside out.
@@ -337,6 +339,8 @@ function(_pulp_add_auv3_macos_host target name bundle_id version)
         INSTALL_RPATH "@executable_path/../Frameworks"
     )
     target_link_libraries(${host_target} PRIVATE "-framework Cocoa")
+
+    _pulp_check_format_bundle(${host_target})
 
     # Make the host depend on both pieces and copy them into the bundle.
     add_dependencies(${host_target} ${target}_AUv3Framework ${target}_AUv3)
