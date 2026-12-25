@@ -38,6 +38,11 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
+    def test_a_branch_dispatch_checks_out_the_history_main_is_compared_with(self):
+        checkout = self.steps["actions/checkout@v7.0.1"]
+        self.assertEqual(checkout["with"]["fetch-depth"],
+                         "${{ github.ref == 'refs/heads/main' && 1 || 0 }}")
+
     def test_picture_tests_get_their_python_packages_before_ctest(self) -> None:
         names = list(self.steps)
         step = self.steps["Install visual-analysis Python dependencies"]

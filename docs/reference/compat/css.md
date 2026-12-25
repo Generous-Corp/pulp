@@ -1019,3 +1019,6 @@ The bridge now has one owner for DOM wheel-event fan-out and restores root
 visibility before scheduling the repaint that ends realm quarantine. These are
 event/reload lifecycle fixes for CSS-backed widget trees; they do not add or
 reclassify any CSS property in the compatibility matrix.
+
+A handler may also close its editor. Style writes in the rest of that handler
+then have no effect.
