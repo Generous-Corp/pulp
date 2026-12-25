@@ -1,7 +1,6 @@
 // cmd_create.cpp — pulp create command
 
 #include "cli_common.hpp"
-#include "cli_sdk.hpp"
 #include "create_build_commands.hpp"
 #include "create_targets.hpp"
 #include "json_parser.hpp"
