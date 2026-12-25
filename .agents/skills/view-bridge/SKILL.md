@@ -147,7 +147,10 @@ it and its tests, and both look like bugs until you know them:
   REAPER). `pulp::platform::fill_superview_on_resize` sets the view to the
   parent's bounds instead. An editor behind the contract session gets this
   through `EditorNativeView`; a wrapper editor must forward it. Test both orders
-  (`test_editor_view_fills_host.mm`).
+  (`test_editor_view_fills_host.mm`). Where a size is clamped up to the
+  editor's smallest, the view is larger than the host's; AppKit anchors it
+  bottom left, which cuts off the top, so the session hangs it from the top
+  (`set_larger_than_host`), in AU v2 too.
 - **A headless Mac has no display link.** `CVDisplayLinkCreateWithActiveCGDisplays`
   fails on a host with no active display (m1, CI VMs), so a pump that relied
   on it would skip every test on exactly the hosts that run them.

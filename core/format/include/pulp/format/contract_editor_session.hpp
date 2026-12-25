@@ -123,6 +123,10 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// set_size), so the editor's native view must not also autoresize by
         /// its parent's change: it is kept filling the parent instead. macOS.
         bool host_states_every_size = false;
+        /// The host sizes the editor's parent view itself and can force it
+        /// below the editor's smallest (AU v2), so the top is kept in place
+        /// then. macOS. Implied by host_states_every_size.
+        bool host_sizes_parent_view = false;
     };
 
     /// Who calls `tick()` while attached.
@@ -269,6 +273,7 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     // context it was created with, then the port the context hands out.
     state::StateStore& store_;
     bool host_states_every_size_ = false;
+    bool host_sizes_parent_view_ = false;
     std::unique_ptr<StateStoreParamPort> port_;
     std::unique_ptr<Context> context_;
     std::unique_ptr<Editor> editor_;

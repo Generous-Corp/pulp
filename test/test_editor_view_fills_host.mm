@@ -65,7 +65,7 @@ struct Host {
     NSView* parent = nil;
     std::unique_ptr<pulp::format::ContractEditorSession> session;
 
-    explicit Host(HostSize initial_parent) {
+    explicit Host(HostSize initial_parent, bool states_every_size = true) {
         window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 2600, 1700)
                                              styleMask:NSWindowStyleMaskBorderless
                                                backing:NSBackingStoreBuffered
@@ -75,7 +75,8 @@ struct Host {
             initWithFrame:NSMakeRect(0, 0, initial_parent.width, initial_parent.height)];
         [window.contentView addSubview:parent];
         pulp::format::ContractEditorSession::HostHooks hooks;
-        hooks.host_states_every_size = true;
+        hooks.host_states_every_size = states_every_size;
+        hooks.host_sizes_parent_view = !states_every_size;
         session = pulp::format::ContractEditorSession::create(
             processor, store, *pulp::vellum::editor_factory<Root>(), std::move(hooks));
         REQUIRE(session);
@@ -98,6 +99,12 @@ struct Host {
     void host_states_size(HostSize size) {
         bool snapped = false;
         REQUIRE(session->set_host_size(size.width, size.height, snapped));
+    }
+    /// How far the view's top is above the host view's top; positive means the
+    /// top of the editor is cut off.
+    double top_cut() const {
+        const NSRect f = parent.subviews.firstObject.frame;
+        return NSMaxY(f) - parent.bounds.size.height;
     }
     std::string view_frame() const {
         const NSRect f = parent.subviews.firstObject.frame;
@@ -158,5 +165,48 @@ TEST_CASE("an editor view fills a host view that is laid out after the attach",
         Host host({0, 0});
         host.host_resizes_view({1000, 620});
         CHECK(host.view_frame() == filling({1000, 620}));
+    }
+}
+
+TEST_CASE("below the editor's smallest size the top left corner stays put",
+          "[editor-host][view-fill]") {
+    // VST3 and CLAP state every size; an Audio Unit host only resizes its view,
+    // which is this order with the view left to autoresize.
+    struct Case {
+        bool states_every_size;
+        bool view_first;
+    };
+    for (const Case c : {Case{true, true}, Case{true, false}, Case{false, true}}) {
+        @autoreleasepool {
+            Host host({1000, 620}, c.states_every_size);
+            const auto resize = [&](HostSize size) {
+                if (c.view_first) {
+                    host.host_resizes_view(size);
+                    host.host_states_size(size);
+                } else {
+                    host.host_states_size(size);
+                    host.host_resizes_view(size);
+                }
+            };
+            CAPTURE(c.states_every_size, c.view_first);
+            resize({500, 300});
+            CHECK(host.top_cut() == 0.0);
+            CHECK(host.view_frame().rfind("0,", 0) == 0);
+            resize({1400, 900});
+            CHECK(host.view_frame() == filling({1400, 900}));
+        }
+    }
+}
+
+TEST_CASE("an editor view is not moved while a larger size is on its way",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        Host host({1000, 620});
+        host.host_states_size({1400, 900}); // the host's view follows later
+        CHECK(host.view_frame() == filling({1400, 900}));
+        // Above the largest size the view is smaller than its host's and stays.
+        host.host_resizes_view({2600, 1700});
+        host.host_states_size({2600, 1700});
+        CHECK(host.view_frame() == filling({2400, 1600}));
     }
 }

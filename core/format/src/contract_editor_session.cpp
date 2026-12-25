@@ -344,6 +344,7 @@ ContractEditorSession::ContractEditorSession(Processor& processor, state::StateS
                                              HostHooks hooks, IdleSource idle)
     : idle_source_(idle), store_(store),
       host_states_every_size_(hooks.host_states_every_size),
+      host_sizes_parent_view_(hooks.host_sizes_parent_view),
       port_(std::make_unique<StateStoreParamPort>(store)),
       context_(std::make_unique<Context>(*this, *port_, processor.editor_host_kind(),
                                          std::move(hooks), make_visual_port(processor))),
@@ -402,14 +403,16 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
 // The editor's view can be replaced under the session (a logic reload), so
 // this also runs on every tick.
 void ContractEditorSession::fill_parent() {
-    if (!host_states_every_size_ || !attached_)
+    if (!attached_ || !(host_states_every_size_ || host_sizes_parent_view_))
         return;
     const auto* native = dynamic_cast<const EditorNativeView*>(editor_.get());
     void* const view = native != nullptr ? native->native_view() : nullptr;
     if (view == filled_view_)
         return;
     unfill_parent();
-    fill_ = platform::fill_superview_on_resize(view);
+    // A host that states every size has the view filling its own; elsewhere
+    // the view sizes as it did and this only keeps its top in place.
+    fill_ = platform::fill_superview_on_resize(view, host_states_every_size_);
     if (fill_)
         filled_view_ = view;
 }
@@ -593,6 +596,8 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     // In particular, fixed user sizing still permits editor-driven layout changes.
     if (context_->acknowledge_resize(width, height)) {
         cancel_snap_request();
+        if (fill_)
+            fill_->set_larger_than_host(false);
         return set_size(width, height);
     }
     // One pixel is rounding, not a different size: it is never snapped.
@@ -604,6 +609,8 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         if (fixed.width == 0 || fixed.height == 0)
             return false;
         snapped = differs(fixed.width, width) || differs(fixed.height, height);
+        if (fill_)
+            fill_->set_larger_than_host(fixed.width > width + 1 || fixed.height > height + 1);
         width = fixed.width;
         height = fixed.height;
         if (snapped)
@@ -622,6 +629,9 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         w = width;
         h = height;
     }
+    // Before the size is applied, so the view lands in the right place.
+    if (fill_)
+        fill_->set_larger_than_host(w > width + 1 || h > height + 1);
     if (!set_size(w, h))
         return false;
     width = w;
