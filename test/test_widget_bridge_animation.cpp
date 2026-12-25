@@ -540,6 +540,42 @@ TEST_CASE("WidgetBridge native message dispatch is typed and defers requestAnima
     REQUIRE(repaint_requests == repaint_requests_before_fallback + 1);
 }
 
+TEST_CASE("a native message's receiver may close the editor",
+          "[view][bridge][native-message][lifetime]") {
+    auto engine = std::make_unique<ScriptEngine>();
+    auto root = std::make_unique<View>();
+    root->set_bounds({0, 0, 400, 300});
+    root->set_theme(Theme::dark());
+    StateStore store;
+    auto bridge = std::make_unique<WidgetBridge>(*engine, *root, store);
+    int repaints = 0;
+    int calls = 0;
+    // As the editor's owner closes it: the views go at once, the script when
+    // the call that it runs in has returned.
+    engine->register_function("closeEditor", [&](choc::javascript::ArgumentList) {
+        ++calls;
+        bridge->force_retire_root_for_owner_teardown();
+        bridge->cut_off_from_owner();
+        root.reset();
+        EditorCallScope::release(std::move(bridge));
+        EditorCallScope::release(std::move(engine));
+        return choc::value::Value();
+    });
+    bridge->load_script(R"(
+        createCol('page', '');
+        globalThis.receive = function() { setBackground('page', '#ff0000'); closeEditor(); };
+    )");
+    bridge->set_repaint_callback([&] { ++repaints; });
+
+    bridge->dispatch_native_message("receive", "tick", choc::value::createObject("Tick"));
+
+    CHECK(calls == 1);
+    CHECK(repaints == 0);
+    CHECK(root == nullptr);
+    CHECK(bridge == nullptr);
+    CHECK(engine == nullptr);
+}
+
 // pulp #1412 — host idle pump must drain timers, not just rAF + async results.
 //
 // The platform host idle entry point (Mac CVDisplayLink, iOS CADisplayLink,

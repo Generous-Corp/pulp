@@ -762,10 +762,16 @@ void WidgetBridge::dispatch_native_message(
         throw std::invalid_argument(
             "native message receiver must not be empty");
     }
+    // The receiver may close the editor. That releases this bridge and its
+    // engine, so keep them until this call returns.
+    const EditorCallScope call;
     const auto repaint_generation_before = repaint_request_generation_;
     const DamageLedger ledger = damage_ledger();
     invoke_or_throw(engine_, receiver, type, payload, id, context);
     engine_.pump_message_loop();
+    // Closed: the views may be gone.
+    if (engine_.closed())
+        return;
     if (repaint_request_generation_ == repaint_generation_before)
         request_repaint_after(ledger);
 }
