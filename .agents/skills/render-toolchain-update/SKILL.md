@@ -138,6 +138,8 @@ pins. Use nested `skia` and `v8` entries with the same `version`,
 `determinism` and `release_assets` fields as the active entries. Record the
 actual attested Skia tag, builder runs, archive SHA-256 values and bundles.
 Keep the built source commits separate from Chromium's DEPS commits.
+When a rebuild replaces an attested release, update the record with the active
+entry so both name the release that is pinned.
 
 Run the strict audit and its self-tests against the current Vellum lock.
 Promotion requires a matching Vellum release and Pulp's combined
@@ -419,6 +421,11 @@ retain those fields in the PR/landing evidence.
   capture crashes after a V8 bump, split the providers first (old V8 against new
   Skia/Dawn on the same host), then read V8's `src/api/api.cc` history for the
   API choc uses before suspecting Pulp.
+- macOS bundles get a copy of the V8 library (`V8_RUNTIME_LIBRARY`) through the
+  registration in `core/view/cmake/PulpViewJsEngines.cmake`. The test,
+  `cmake-v8-bundle-runtime`, uses a stub library, so after a V8 bump that changes
+  the library's name or its own dependencies, also build one AU and one Standalone
+  with `PULP_JS_ENGINE=v8`.
 - A V8 bump can change the provider's `consumer_defines` (the `manifest.json`
   list of macros the library was built with: embedder field counts, cppgc
   caging and pointer compression, target arch). `FindV8.cmake` applies that
@@ -834,7 +841,9 @@ when it is consumed. Gotchas:
   `_PULP_VELLUM_REQUEST_OPTIONS`). A sub-option such as
   `PULP_ENABLE_PULP_VELLUM_SCRIPTED` defaults ON and is cache-sticky; matching a
   `PULP_ENABLE_PULP_VELLUM*` pattern made `-DPULP_ENABLE_PULP_VELLUM=OFF` still
-  fetch. A new integration option goes in that list.
+  fetch. A new integration option goes in that list, also one for the Android app
+  such as `PULP_ANDROID_VELLUM_UI`. An NDK build must call `find_package(Vellum)`
+  with `NO_CMAKE_FIND_ROOT_PATH`, or CMake searches only the NDK's sysroot.
 - Staging is serialised by a `flock` the helper takes on the staging root, so
   `setup.sh` and configure share it. The selftest's transport is swapped with
   `PULP_VELLUM_TEST_FETCHER` (a Python file defining `Fetcher`); there is no

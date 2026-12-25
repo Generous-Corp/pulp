@@ -216,7 +216,8 @@ class StateStoreParamPort final : public ParamPort {
     /// let go of the store, which may be destroyed once this returns. Waits
     /// for a store call already in progress on another thread to finish; the
     /// port never calls the store while holding its own lock. Any thread;
-    /// idempotent; never from inside one of this port's own store callbacks.
+    /// idempotent. From inside a callback of this port's own store call it does
+    /// not wait for that call, which then leaves the store alone.
     ///
     /// Residual risk, accepted: that wait hangs a host that disconnects (for
     /// example by disposing of the plug-in) off the main thread while holding

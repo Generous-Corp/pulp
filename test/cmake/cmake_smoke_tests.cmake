@@ -470,6 +470,17 @@ if(APPLE)
     set_tests_properties(cmake-macho-linked-runtime-staging PROPERTIES
         LABELS "cmake;sdk;runtime;bundle;macos"
         TIMEOUT 120)
+
+    # A plug-in or app built with PULP_JS_ENGINE=v8 carries libv8.dylib, and a
+    # build that loses it fails. Uses a stub library, so no V8 download.
+    add_test(NAME cmake-v8-bundle-runtime
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_v8_bundle_runtime.cmake)
+    set_tests_properties(cmake-v8-bundle-runtime PROPERTIES
+        LABELS "cmake;js-engine;runtime;bundle;macos"
+        TIMEOUT 120)
 endif()
 
 # SOURCE LINT: every macOS plug-in bundle helper writes Contents/PkgInfo, so a
