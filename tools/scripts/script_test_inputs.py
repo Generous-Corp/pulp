@@ -816,11 +816,13 @@ def loader_coverage(root: Path) -> list[str]:
     load_apis = [re.compile(r"\b" + api) for api in LOAD_APIS]
     headers = "\n".join(strip_c_comments(p.read_text(encoding="utf-8", errors="replace"))
                         for p in sorted((root / "core/host/include").rglob("*.hpp")))
+    # Collected in one pass: a search of all headers per definition took 6 of the 7 seconds.
+    declared = set(re.findall(r"\b(\w+)\s*\(", headers))
     exempt = set((_read_json(root / LOAD_API_EXEMPTIONS) or {}).get("exemptions") or {})
     missing, seen = [], set()
     for name, rel, body in definitions:
         short = name.split("::")[-1]
-        public = rel.startswith("core/host/include/") or re.search(r"\b%s\s*\(" % re.escape(short), headers)
+        public = rel.startswith("core/host/include/") or short in declared
         if not public or name in seen:
             continue
         if not (_PLATFORM_LOADER.search(body) or seed_call.search(body) or any(a.search(body) for a in load_apis)):

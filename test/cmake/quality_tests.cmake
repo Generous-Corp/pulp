@@ -1941,8 +1941,12 @@ if(Python3_Interpreter_FOUND)
     # otherwise inherit. 3x the worst run observed on 2026-09-13, rounded up.
     # On m1 (quiet host, load 6-23) the same test measured 121.6-123.0s alone,
     # so 250s keeps a 2x margin there.
+    # Those are times for one process; the file now splits itself in four
+    # (parallel_unittest.py) and takes about a third of them.
     set_tests_properties(version-at-land-selftest PROPERTIES
         TIMEOUT 250)
+    add_test(NAME parallel-unittest-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_parallel_unittest.py")
 
     # The release bot's bump: build.yml's classify step reports whether the
     # exact-generated-bump fast path was taken (run in Bash with a fake
@@ -2116,8 +2120,8 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
-            COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_SOURCE_DIR}/tools/scripts/test_clean_worktree_builds.py")
         set_tests_properties(clean-worktree-builds-selftest PROPERTIES TIMEOUT 600)
         # Stages live processes and worktrees on the host it runs on.
         set_property(TEST clean-worktree-builds-selftest APPEND PROPERTY LABELS environment-bound)

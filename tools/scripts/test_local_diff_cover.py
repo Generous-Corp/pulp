@@ -1802,6 +1802,17 @@ class BuildCovLockTests(unittest.TestCase):
         self.assertIn("ACQUIRED", r.stdout, r.stderr)
         self.assertIn("reclaiming stale lock", r.stderr)
 
+    @unittest.skipIf(os.geteuid() == 0, "root may signal every process")
+    def test_a_live_owner_that_refuses_signals_is_not_reclaimed(self) -> None:
+        # Process 1 is alive and belongs to root, so `kill -0 1` is refused.
+        refused = subprocess.run(["kill", "-0", "1"], capture_output=True, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.lock.mkdir(parents=True)
+        (self.lock / "pid").write_text("1", encoding="utf-8")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            _lib_eval(self.root, 'acquire_build_cov_lock; echo STOLE', timeout=6)
+        self.assertEqual((self.lock / "pid").read_text(encoding="utf-8"), "1")
+
     def test_live_lock_is_not_reclaimed(self) -> None:
         # Reclaim must prove the owner is dead. This test process is alive, so
         # a run seeing our pid must wait, not steal the lock.
