@@ -143,7 +143,7 @@ class NightlyBudgetTests(unittest.TestCase):
 
     def run_status_block(self, ctest_log, ctest_rc, tee_ok=True, listed="b", picked=("a", "b")):
         """Run the real status block of the test step with a stub ctest and tee."""
-        import json, subprocess, tempfile
+        import json, subprocess, sys, tempfile
         run = self.steps["test"]["run"]
         block = run[run.index("set +e"):run.index('echo "status=${ctest_status}"') + len('echo "status=${ctest_status}"')]
         # Keep only the ctest pipeline and the status logic: drop the long comment-only parts.
@@ -155,9 +155,14 @@ class NightlyBudgetTests(unittest.TestCase):
             (pathlib.Path(tmp) / "ctest-junit-shard-1.xml").write_text(
                 '<testsuite><testcase name="b" status="fail"/></testsuite>', encoding="utf-8")
             known = pathlib.Path(tmp) / "known.json"
-            today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            # Dated by the clock the script under test reads: it runs as a child, which the future-clock
+            # canary does not shift. Ending tomorrow keeps the entry live across UTC midnight.
+            today, tomorrow = subprocess.run(
+                [sys.executable, "-I", "-c", "import datetime as d; n = d.datetime.now(d.timezone.utc).date(); "
+                 "print(n, n + d.timedelta(days=1))"],
+                capture_output=True, text=True, encoding="utf-8", check=True).stdout.split()
             known.write_text(json.dumps({"entries": [{
-                "test": listed, "added": today, "until": today,
+                "test": listed, "added": today, "until": tomorrow,
                 "issue": "https://github.com/Generous-Corp/pulp/issues/1"}]}), encoding="utf-8")
             block = block.replace("--list tools/ci/nightly_known_failures.json", f"--list {known}")
             script = "\n".join([
