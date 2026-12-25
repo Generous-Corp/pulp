@@ -836,7 +836,7 @@ must not touch the Processor or the StateStore by then, so
 An adapter ends its bridge with the static `ViewBridge::close(std::move(bridge))`
 as its last step: ending an open gesture calls the host, which may close again or
 destroy the instance there. A close inside a frame ends that frame
-(`FrameClock::end_pass()`), so no later subscriber or animation runs. The rules
+(`set_frame_clock(nullptr)` on the root), so no later animation runs. The rules
 are in `docs/reference/view-lifecycle.md`; the test is
 `pulp-test-editor-close-inside-call`, which needs AddressSanitizer or Guard
 Malloc to be conclusive.
