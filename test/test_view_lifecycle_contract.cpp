@@ -640,4 +640,4 @@ TEST_CASE("what is released inside nested calls goes when the outermost one ends
     CHECK(order == "abc");
     CHECK_FALSE(EditorCallScope::active());
 }
-#endif  // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
+#endif // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE

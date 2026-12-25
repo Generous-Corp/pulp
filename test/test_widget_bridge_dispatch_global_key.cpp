@@ -431,4 +431,4 @@ TEST_CASE("an event is not sent to an editor that another one has destroyed",
     CHECK(calls == 2);
     CHECK(left->engine.evaluate("after").getWithDefault<int>(-1) == 2);
 }
-#endif  // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
+#endif // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
