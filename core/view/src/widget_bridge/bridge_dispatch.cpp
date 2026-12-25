@@ -4,6 +4,7 @@
 
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
+#include <pulp/view/widget_bridge.hpp>
 
 #include <choc/text/choc_JSON.h>
 
