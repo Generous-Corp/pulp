@@ -110,6 +110,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
         "Pulp GPU-audio includes the Dawn shared-I/O provider" FORCE)
     target_sources(pulp-gpu-audio PRIVATE
         src/detail/dawn_shared_io_provider.cpp
+        src/detail/dawn_shared_io_a2_program.cpp
         src/detail/dawn_shared_io_wavenet_program.cpp
         src/detail/dawn_wavenet_factory.cpp)
     target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)

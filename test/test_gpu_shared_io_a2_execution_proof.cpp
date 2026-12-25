@@ -1,11 +1,14 @@
 #include "detail/a2_cpu_reference.hpp"
 #include "detail/a2_wgsl.hpp"
+#include "detail/cpu_shared_io_provider.hpp"
+#include "detail/shared_io_program_session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 using namespace pulp::gpu_audio::detail;
@@ -85,4 +88,45 @@ TEST_CASE("A2 shader plan reserves one persistent history arena", "[gpu_audio][a
         CHECK(plan->state_samples > plan->params[3]);
         CHECK(plan->params[6] == spec.offsets.scale);
     }
+}
+
+TEST_CASE("CPU provider A2 fallback preserves causal state and lifecycle",
+          "[gpu_audio][a2][cpu-provider]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    auto provider = std::make_unique<CpuSharedIoArenaProvider>();
+    auto program = provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoProgramSession session;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    REQUIRE(session.prepare({std::move(provider), std::move(program)},
+                            {.slots = 2,
+                             .input_bytes_per_slot = bytes,
+                             .output_bytes_per_slot = bytes,
+                             .storage_kind = SharedIoArenaProvider::StorageKind::Staged}));
+
+    A2CpuReference expected_reference(spec);
+    REQUIRE(expected_reference.valid());
+    std::vector<float> input(spec.block_size), expected(spec.block_size), actual(spec.block_size);
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = std::sin(static_cast<float>(i) * 0.11f);
+
+    for (std::uint64_t sequence = 0; sequence < 3; ++sequence) {
+        auto lease = session.acquire_input(sequence, 0);
+        REQUIRE(lease);
+        std::memcpy(lease->bytes.data(), input.data(), bytes);
+        REQUIRE(expected_reference.process(input, expected));
+        REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(lease->token)));
+        session.service(sequence + 1);
+        const auto completion = session.pop_completion();
+        REQUIRE(completion);
+        REQUIRE(completion->status == SharedIoArena::CompletionStatus::RetiredSuccess);
+        auto output = session.acquire_output(*completion);
+        REQUIRE(output);
+        std::memcpy(actual.data(), output->bytes.data(), bytes);
+        CHECK(actual == expected);
+        REQUIRE(session.release_output({output->token}));
+    }
+    REQUIRE(session.release());
 }

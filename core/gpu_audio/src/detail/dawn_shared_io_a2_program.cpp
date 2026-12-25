@@ -1,0 +1,99 @@
+#include "dawn_shared_io_a2_program.hpp"
+
+#include "a2_wgsl.hpp"
+#include "dawn_shared_io_provider.hpp"
+
+#include <limits>
+#include <new>
+#include <optional>
+#include <utility>
+
+namespace pulp::gpu_audio::detail {
+
+namespace {
+std::optional<std::size_t> history_size(const A2ProgramSpec& spec) noexcept {
+    const auto plan = make_a2_shader_plan(spec);
+    if (!plan || static_cast<std::uint64_t>(plan->state_samples) >
+                     std::numeric_limits<std::size_t>::max() / sizeof(float))
+        return std::nullopt;
+    return static_cast<std::size_t>(plan->state_samples) * sizeof(float);
+}
+} // namespace
+
+DawnSharedIoA2Program::DawnSharedIoA2Program(DawnSharedIoProvider* provider,
+                                             const A2ProgramSpec& spec)
+    : provider_(provider), kind_(spec.kind), sample_rate_(spec.sample_rate),
+      block_size_(spec.block_size), weights_(spec.weights.begin(), spec.weights.end()),
+      kernels_(spec.kernels.begin(), spec.kernels.end()),
+      dilations_(spec.dilations.begin(), spec.dilations.end()),
+      layer_offsets_(spec.offsets.layers.begin(), spec.offsets.layers.end()),
+      head_offset_(spec.offsets.head), scale_offset_(spec.offsets.scale) {
+    if (const auto bytes = history_size(spec))
+        history_.resize(*bytes);
+}
+
+std::unique_ptr<DawnSharedIoA2Program> DawnSharedIoA2Program::create(DawnSharedIoProvider& provider,
+                                                                     const A2ProgramSpec& spec) {
+    if (!validate_a2_spec(spec).accepted() || !history_size(spec))
+        return nullptr;
+    try {
+        return std::unique_ptr<DawnSharedIoA2Program>(new DawnSharedIoA2Program(&provider, spec));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+std::unique_ptr<DawnSharedIoA2Program> DawnSharedIoA2Program::create(const A2ProgramSpec& spec) {
+    if (!validate_a2_spec(spec).accepted() || !history_size(spec))
+        return nullptr;
+    try {
+        return std::unique_ptr<DawnSharedIoA2Program>(new DawnSharedIoA2Program(nullptr, spec));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+bool DawnSharedIoA2Program::prepare(SharedIoArenaProvider& provider,
+                                    std::span<const SlotBufferHandle> slots) noexcept {
+    if (prepared_ || provider_ == nullptr || &provider != provider_ || slots.empty())
+        return false;
+    for (const auto& slot : slots)
+        if (!provider.validate_slot_buffers(slot))
+            return false;
+    const A2ProgramSpec spec{
+        .kind = kind_,
+        .sample_rate = sample_rate_,
+        .block_size = block_size_,
+        .kernels = kernels_,
+        .dilations = dilations_,
+        .weights = weights_,
+        .offsets = {.layers = layer_offsets_, .head = head_offset_, .scale = scale_offset_}};
+    prepared_ = provider_->prepare_a2_program(spec, slots);
+    return prepared_;
+}
+
+bool DawnSharedIoA2Program::submit(SharedIoArenaProvider& provider, const SlotResources& resources,
+                                   SlotToken token,
+                                   std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept {
+    return prepared_ && provider_ == &provider &&
+           provider_->submit_a2_program(resources, token, std::move(terminal_inbox));
+}
+
+bool DawnSharedIoA2Program::reset_history(std::uint32_t next_position) noexcept {
+    return prepared_ && provider_ != nullptr && provider_->reset_a2_history(next_position);
+}
+
+bool DawnSharedIoA2Program::release() noexcept {
+    if (prepared_ && provider_ != nullptr && !provider_->release_a2_program())
+        return false;
+    prepared_ = false;
+    provider_ = nullptr;
+    history_.clear();
+    weights_.clear();
+    kernels_.clear();
+    dilations_.clear();
+    layer_offsets_.clear();
+    return true;
+}
+
+} // namespace pulp::gpu_audio::detail

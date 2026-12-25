@@ -6,6 +6,7 @@
 #include "shared_io_arena.hpp"
 #include "shared_io_convolution_session.hpp"
 #include "shared_io_wavenet_spec.hpp"
+#include "shared_io_a2_spec.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -108,6 +109,10 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     // causal history resident in the program, contiguous submit sequences.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
+    // CPU fallback for the provider-owned A2 causal program. This uses the
+    // scalar oracle with persistent per-stream history and the same contiguous
+    // block ordering as the Dawn program.
+    std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     // Diagnostic: the CPU kernel a WaveNet program from this provider runs
     // (block SIMD where the engine covers the topology, else the reference);
     // nullopt for any other program.

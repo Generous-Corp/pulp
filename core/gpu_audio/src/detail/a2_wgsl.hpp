@@ -45,7 +45,10 @@ inline constexpr std::string_view kA2Wgsl = R"WGSL(
 @group(0) @binding(0) var<storage, read> input_data: array<f32>;
 @group(0) @binding(1) var<storage, read_write> output_data: array<f32>;
 @group(0) @binding(2) var<storage, read> weights: array<f32>;
-@group(0) @binding(3) var<storage, read> params: array<u32>;
+// params[2] is the device-resident sample position. Every accepted block
+// advances it after the serial causal pass, so history remains persistent
+// across slot submissions without a host readback or write on the audio path.
+@group(0) @binding(3) var<storage, read_write> params: array<u32>;
 @group(0) @binding(4) var<storage, read_write> history: array<f32>;
 
 fn leaky_relu(x: f32) -> f32 { return max(x, 0.01 * x); }
@@ -109,6 +112,7 @@ fn main() {
         }
         output_data[frame] = y*weights[params[6]];
     }
+    params[2] = params[2] + params[0];
 }
 )WGSL";
 
