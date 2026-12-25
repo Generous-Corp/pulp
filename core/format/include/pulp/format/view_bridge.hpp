@@ -450,15 +450,18 @@ namespace detail {
 /// Internal transaction shared by the CLAP and VST3 adapters. The bridge is
 /// updated before `request` because hosts may synchronously query the plugin's
 /// new size constraints while handling the request. Refusal restores the prior
-/// preferred size and aspect. Live viewport mutation belongs after this
+/// preferred size and aspect, unless the host destroyed the bridge inside the
+/// request. Live viewport mutation belongs after this
 /// function returns true.
 template <typename HostRequest>
 bool negotiate_preferred_size(ViewBridge& bridge,
                               uint32_t width, uint32_t height,
                               HostRequest&& request) {
     const auto previous = bridge.size_hints();
+    const auto alive = bridge.alive_token();
     if (!bridge.set_preferred_size(width, height)) return false;
     if (request(width, height)) return true;
+    if (!alive->load()) return false;
 
     // The declared bounds never change in set_preferred_size(), so a preferred
     // size that was valid before the transaction remains valid for rollback.

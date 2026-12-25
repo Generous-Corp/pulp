@@ -2597,7 +2597,8 @@ static void ask_for_current_pixels(clap_adapter::PulpClapPlugin& plugin) {
     if (!editor.pixels.stale(editor.scale()))
         return;
     const auto size = editor.editor_host->get_size();
-    if (request_host_resize(plugin, size.width, size.height))
+    // The host may destroy the editor inside the call.
+    if (request_host_resize(plugin, size.width, size.height) || !editor.editor_host)
         return;
     // Fit the editor into the window the host keeps instead of letting it be
     // clipped.

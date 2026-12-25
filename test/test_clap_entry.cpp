@@ -1904,6 +1904,8 @@ struct FakeClapGuiHost {
     clap_host_t host{};
     clap_host_gui_t gui{};
     bool accept = true;
+    /// What the host does inside request_resize before it answers.
+    std::function<void()> during_resize;
     uint32_t requested_width = 0;
     uint32_t requested_height = 0;
     int requests = 0;
@@ -1926,6 +1928,8 @@ struct FakeClapGuiHost {
             ++self->requests;
             self->requested_width = width;
             self->requested_height = height;
+            if (self->during_resize)
+                self->during_resize();
             return self->accept;
         };
     }
@@ -2157,7 +2161,29 @@ TEST_CASE("CLAP physical sizes reach the create_view() editor as logical ones",
     REQUIRE(gui_get_size(&data.plugin, &w, &h));
     REQUIRE(gui_set_scale(&data.plugin, 3.0));
     REQUIRE((editor_host->size_.width == 400 && editor_host->size_.height == 300));
-    gui_destroy(&data.plugin);
+    // A host may destroy the editor inside the call and then refuse.
+    host.during_resize = [&] { gui_destroy(&data.plugin); };
+    REQUIRE(gui_set_scale(&data.plugin, 2.0));
+    REQUIRE_FALSE(legacy_gui(data).editor_host);
+}
+
+TEST_CASE("CLAP host may destroy the editor while the editor asks for a size",
+          "[clap][entry][gui][resize][editor-request]") {
+    using namespace pulp::format::clap_generic;
+    using pulp::format::clap_adapter::legacy_gui;
+    const bool accept = GENERATE(true, false);
+    CAPTURE(accept);
+    pulp::format::clap_adapter::PulpClapPlugin data;
+    make_clap_plugin_with_size(data, ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    FakeClapGuiHost host;
+    host.accept = accept;
+    data.host = &host.host;
+    legacy_gui(data).editor_host = std::make_unique<FakePluginViewHost>();
+    install_editor_resize_handler(data);
+    host.during_resize = [&] { gui_destroy(&data.plugin); };
+    REQUIRE(data.processor->request_editor_resize(500, 375) == accept);
+    REQUIRE(host.requests == 1);
+    REQUIRE_FALSE(legacy_gui(data).bridge);
 }
 
 TEST_CASE("CLAP responsive editor resize never re-pins the design viewport",

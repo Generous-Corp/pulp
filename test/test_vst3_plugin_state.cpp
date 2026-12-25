@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <pulp/runtime/plugin_instance_hooks.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/plugin_state_io.hpp>
@@ -7096,7 +7097,7 @@ TEST_CASE("VST3 native attachment refusal tears down the editor and permits retr
 
 namespace {
 
-class ScaledEditorHost final : public pulp::view::PluginViewHost {
+class ScaledEditorHost : public pulp::view::PluginViewHost {
   public:
     ScaledEditorHost(Size size, float scale) : size_(size), scale_(scale) {}
     pulp::view::NativeViewHandle native_handle() override {
@@ -7132,6 +7133,10 @@ class ResizeFrame final : public Steinberg::IPlugFrame {
     Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView* view,
                                              Steinberg::ViewRect* rect) override {
         asked.emplace_back(rect->getWidth(), rect->getHeight());
+        if (during_resize) {
+            during_resize();
+            return accept ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+        }
         if (!accept)
             return Steinberg::kResultFalse;
         view->onSize(rect);
@@ -7148,10 +7153,85 @@ class ResizeFrame final : public Steinberg::IPlugFrame {
         return 1;
     }
     bool accept = true;
+    /// What the host does inside resizeView before it answers.
+    std::function<void()> during_resize;
     std::vector<std::pair<int, int>> asked;
 };
 
 } // namespace
+
+#if defined(_WIN32) || defined(__linux__)
+TEST_CASE("VST3 host may close the editor inside a resize the editor asks for",
+          "[vst3][gui][resize][attach]") {
+    // attached() reaches a registered native host on these platforms only.
+    using pulp::format::detail::HostPixelUnits;
+    pulp::test_support::ScopedHostPixelUnits physical(HostPixelUnits::physical);
+    struct AttachedHost final : ScaledEditorHost {
+        using ScaledEditorHost::ScaledEditorHost;
+        void attach_to_parent(pulp::view::NativeViewHandle) override {
+            attached = true;
+        }
+        void detach() override {
+            attached = false;
+        }
+        bool is_attached() const noexcept override {
+            return attached;
+        }
+        bool attached = false;
+    };
+    static float scale = 1.0f;
+    struct FactoryReset {
+        ~FactoryReset() {
+            pulp::view::PluginViewHost::clear_factory();
+        }
+    } reset_factory;
+    pulp::view::PluginViewHost::set_factory(
+        [](pulp::view::View&, const pulp::view::PluginViewHost::Options&) {
+            return std::make_unique<AttachedHost>(pulp::view::PluginViewHost::Size{400, 300},
+                                                  scale);
+        });
+    ScopedEnv open_mode("PULP_EDITOR_OPEN");
+    open_mode.unset();
+#ifdef _WIN32
+    const auto platform = Steinberg::kPlatformTypeHWND;
+#else
+    const auto platform = Steinberg::kPlatformTypeX11EmbedWindowID;
+#endif
+    Vst3ResizeProcessor proc(ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    pulp::state::StateStore store;
+    ResizeFrame frame;
+    Steinberg::ViewRect rect;
+    int parent = 0;
+    auto* view = new pulp::format::vst3::PulpPlugView(proc, store);
+    view->setFrame(&frame);
+    REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+    const auto close = [&] {
+        view->removed();
+        view->setFrame(nullptr);
+        view->release();
+    };
+
+    SECTION("while it opens at a scale the host did not know") {
+        scale = 1.5f;
+        frame.accept = false;
+        frame.during_resize = [&] { view->removed(); };
+        REQUIRE(view->attached(&parent, platform) == Steinberg::kResultTrue);
+        CHECK(frame.asked == std::vector<std::pair<int, int>>{{600, 450}});
+        CHECK(proc.closed == 1);
+        view->setFrame(nullptr);
+        view->release();
+    }
+    SECTION("while the editor asks for a size of its own") {
+        scale = 1.0f;
+        frame.accept = GENERATE(true, false);
+        CAPTURE(frame.accept);
+        REQUIRE(view->attached(&parent, platform) == Steinberg::kResultTrue);
+        frame.during_resize = close;
+        CHECK(proc.request_editor_resize(500, 375) == frame.accept);
+        CHECK(proc.closed == 1);
+    }
+}
+#endif
 
 TEST_CASE("VST3 physical sizes reach the create_view() editor as logical ones",
           "[vst3][gui][resize][hidpi]") {
@@ -7242,6 +7322,31 @@ TEST_CASE("VST3 physical sizes reach the create_view() editor as logical ones",
             PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));
             CHECK(frame.asked == Asked{{600, 450}});
             CHECK(host.is(267, 200));
+        }
+        SECTION("the host releases the view inside the call") {
+            struct Watched final : ScaledEditorHost {
+                using ScaledEditorHost::ScaledEditorHost;
+                ~Watched() override {
+                    *gone = true;
+                }
+                bool* gone = nullptr;
+            };
+            bool gone = false;
+            auto watched =
+                std::make_unique<Watched>(pulp::view::PluginViewHost::Size{400, 300}, 1.5f);
+            watched->gone = &gone;
+            auto* released = new pulp::format::vst3::PulpPlugView(proc, store);
+            released->setFrame(&frame);
+            REQUIRE(released->getSize(&rect) == Steinberg::kResultTrue);
+            bool gone_during_call = true;
+            frame.accept = false;
+            frame.during_resize = [&] {
+                released->release();
+                gone_during_call = gone;
+            };
+            PulpPlugViewTestAccess::set_editor_host(*released, std::move(watched));
+            CHECK_FALSE(gone_during_call);
+            CHECK(gone);
         }
         SECTION("the host refuses a new scale after the user dragged the window") {
             PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));

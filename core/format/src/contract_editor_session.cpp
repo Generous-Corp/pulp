@@ -177,11 +177,23 @@ class ContractEditorSession::Context final : public EditorContext {
         const auto previous_request = pending_resize_;
         const auto request_id = ++resize_request_id_;
         pending_resize_ = size;
+        const bool correcting = session_.snap_pending_;
         session_.cancel_snap_request();
+        const auto snap_change = session_.snap_changes_;
+        // The host may release the editor, and this context, inside the call: with
+        // its session, or alone when it terminates the plug-in.
+        auto& session = session_;
+        const std::weak_ptr<const bool> alive = session.alive_;
         const bool accepted = hooks_.request_resize(size);
-        if (!accepted && resize_request_id_ == request_id)
+        if (accepted || alive.expired() || !session.context_)
+            return accepted;
+        if (resize_request_id_ == request_id)
             pending_resize_ = previous_request;
-        return accepted;
+        // The refused size replaces nothing: the host still has the window the
+        // correction was for, unless it set another one meanwhile.
+        if (correcting && session_.snap_changes_ == snap_change)
+            session_.schedule_snap_request(session_.snap_width_, session_.snap_height_);
+        return false;
     }
     bool acknowledge_resize(std::uint32_t width, std::uint32_t height) {
         if (!pending_resize_ || pending_resize_->width != width ||
@@ -590,18 +602,24 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
 void ContractEditorSession::schedule_snap_request(std::uint32_t width, std::uint32_t height) {
     snap_width_ = width;
     snap_height_ = height;
+    snap_pending_ = true;
+    ++snap_changes_;
     // Restarting the timer on every snapped size is the debounce: the request
     // goes out only after the host has been quiet for kSnapSettleMs.
-    snap_timer_->start(kSnapSettleMs, [this] {
-        snap_timer_->stop();
-        if (!context_ || !editor_ || !attached_ || owner_gone_.load())
-            return;
-        EditorSize size = editor_->size();
-        size.width = snap_width_;
-        size.height = snap_height_;
-        if (!context_->request_correction(size))
-            context_->correction_refused();
-    });
+    snap_timer_->start(kSnapSettleMs, [this] { send_snap_request(); });
+}
+
+void ContractEditorSession::send_snap_request() {
+    cancel_snap_request();
+    if (!context_ || !editor_ || !attached_ || owner_gone_.load())
+        return;
+    EditorSize size = editor_->size();
+    size.width = snap_width_;
+    size.height = snap_height_;
+    // The host may release the editor, and this session, inside the call.
+    const std::weak_ptr<const bool> alive = alive_;
+    if (!context_->request_correction(size) && !alive.expired() && context_)
+        context_->correction_refused();
 }
 
 void ContractEditorSession::request_current_size() {
@@ -611,6 +629,8 @@ void ContractEditorSession::request_current_size() {
 }
 
 void ContractEditorSession::cancel_snap_request() {
+    snap_pending_ = false;
+    ++snap_changes_;
     if (snap_timer_)
         snap_timer_->stop();
 }

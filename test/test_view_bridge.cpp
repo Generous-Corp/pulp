@@ -2967,6 +2967,14 @@ TEST_CASE("preferred-size host transaction publishes, accepts, and rolls back",
     REQUIRE(bridge.size_hints().aspect_ratio ==
             Catch::Approx(900.0 / 700.0));
 
+    // A host may destroy the editor inside the request it refuses.
+    auto closed = std::make_unique<format::ViewBridge>(p, store);
+    REQUIRE_FALSE(format::detail::negotiate_preferred_size(
+        *closed, 800, 600, [&](uint32_t, uint32_t) {
+            closed.reset();
+            return false;
+        }));
+
     int invalid_request_calls = 0;
     REQUIRE_FALSE(format::detail::negotiate_preferred_size(
         bridge, 900, 800,

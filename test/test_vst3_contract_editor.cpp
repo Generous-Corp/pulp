@@ -639,6 +639,8 @@ class HostFrame final : public Steinberg::IPlugFrame {
                            std::to_string(rect->getHeight()));
         if (inside_host_call)
             ++requests_inside_host_call;
+        if (during_resize)
+            during_resize();
         if (!accept)
             return Steinberg::kResultFalse;
         if (negotiate) {
@@ -668,6 +670,8 @@ class HostFrame final : public Steinberg::IPlugFrame {
     }
 
     bool accept = true;
+    /// What the host does inside resizeView before it answers.
+    std::function<void()> during_resize;
     bool negotiate = false;
     std::vector<std::string> requests;
     int requests_inside_host_call = 0;
@@ -1517,13 +1521,39 @@ TEST_CASE("a VST3 host's physical sizes reach the editor as logical ones",
         REQUIRE_FALSE(settle.armed());
 
         // It is the window's size that counts, not the size the editor took in it.
-        rect = {0, 0, 1200, 1200};
+        rect = {0, 0, 960, 1200};
         REQUIRE(view->onSize(&rect) == Steinberg::kResultTrue);
         REQUIRE(view->setContentScaleFactor(2.0f) == Steinberg::kResultTrue);
         g_log.calls.clear();
         settle.fire();
-        REQUIRE(g_log.saw("set_size:600x450"));
-        close(view);
+        REQUIRE(g_log.saw("set_size:480x360"));
+
+        // A host may release the view inside the call and then refuse.
+        REQUIRE(view->setContentScaleFactor(3.0f) == Steinberg::kResultTrue);
+        const int live = g_log.live;
+        frame.during_resize = [&] { close(view); };
+        g_log.calls.clear();
+        settle.fire();
+        REQUIRE(g_log.live == live - 1);
+        REQUIRE_FALSE(g_log.saw("set_size:320x240"));
+    }
+    SECTION("the host terminates the plug-in while the editor asks for a size") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->setFrame(&frame) == Steinberg::kResultTrue);
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
+                Steinberg::kResultTrue);
+        REQUIRE(view->setContentScaleFactor(1.5f) == Steinberg::kResultTrue);
+        REQUIRE(settle.armed());
+        frame.accept = false;
+        frame.during_resize = [&] { REQUIRE(processor.terminate() == Steinberg::kResultOk); };
+        REQUIRE_FALSE(g_log.context->request_resize({500, 375, 1.0}));
+        REQUIRE(g_log.live == 0);
+        REQUIRE_FALSE(settle.armed());
+        view->removed();
+        view->setFrame(nullptr);
+        view->release();
     }
     SECTION("at 150% known only from the editor's own window") {
         ScopedHostPixelUnits physical(HostPixelUnits::physical);
@@ -1553,6 +1583,14 @@ TEST_CASE("a VST3 host's physical sizes reach the editor as logical ones",
         REQUIRE_FALSE(settle.armed());
         REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
         REQUIRE(is(800, 600));
+        // The host makes the next window from that answer. It has the first
+        // window's scale again, so it is too large, not the size asked for then.
+        frame.requests.clear();
+        REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
+                Steinberg::kResultTrue);
+        REQUIRE(settle.armed());
+        settle.fire();
+        REQUIRE(frame.requests == std::vector<std::string>{"600x450"});
         close(view);
     }
     SECTION("a fixed-size editor's own request survives rounding") {

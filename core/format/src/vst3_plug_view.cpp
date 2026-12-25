@@ -240,6 +240,8 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
         this,
         [this](uint32_t w, uint32_t h) -> bool {
             if (!plugFrame) return false;
+            // The host may close or release this view inside the request.
+            const IPtr<PulpPlugView> keep(this);
             const bool accepted = detail::negotiate_preferred_size(
                 bridge_, w, h,
                 [this](uint32_t requested_width,
@@ -262,13 +264,13 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
     // before attached() returns (ViewBridge::prepare_first_frame()).
     bridge_.prepare_first_frame(*editor_host_);
 
-    // A host that named no scale was told a size before the editor had a
-    // window to read one from.
-    ask_for_current_pixels();
-
     runtime::log_info("VST3 editor: attached ({}x{}, mode={}, gpu={})",
                       hints.preferred_width, hints.preferred_height,
                       gpu.mode, editor_host_->is_gpu_backed());
+
+    // A host that named no scale was told a size before the editor had a
+    // window to read one from. It may close the editor inside this call.
+    ask_for_current_pixels();
     return result;
 }
 
@@ -329,8 +331,10 @@ bool PulpPlugView::request_host_size(std::uint32_t width, std::uint32_t height) 
 void PulpPlugView::ask_for_current_pixels() {
     if (!editor_host_ || !pixels_.stale(scale()))
         return;
+    // The host may close or release this view inside the call.
+    const IPtr<PulpPlugView> keep(this);
     const auto size = editor_host_->get_size();
-    if (request_host_size(size.width, size.height))
+    if (request_host_size(size.width, size.height) || !editor_host_)
         return;
     // Fit the editor into the window the host keeps instead of letting it be
     // clipped.

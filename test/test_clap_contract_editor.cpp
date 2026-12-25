@@ -148,6 +148,8 @@ struct FakeHost {
     std::vector<int> live_fds;
     bool refuse_timers = false;
     bool accept_resize = true;
+    /// What the host does inside request_resize before it answers.
+    std::function<void()> during_resize;
     bool inside_host_call = false;
     int requests_inside_host_call = 0;
     std::vector<std::string> resize_requests;
@@ -197,6 +199,8 @@ struct FakeHost {
             self->resize_requests.push_back(std::to_string(w) + "x" + std::to_string(hh));
             if (self->inside_host_call)
                 ++self->requests_inside_host_call;
+            if (self->during_resize)
+                self->during_resize();
             return self->accept_resize;
         };
         gui.request_show = [](const clap_host_t*) { return false; };
@@ -1273,13 +1277,37 @@ TEST_CASE("a CLAP host's physical sizes reach the editor as logical ones",
         REQUIRE_FALSE(settle.armed());
 
         // It is the window's size that counts, not the size the editor took in it.
-        REQUIRE(p.gui->set_size(p.plugin, 1200, 1200));
-        REQUIRE(contract_log().saw("set_size:400x300"));
+        REQUIRE(p.gui->set_size(p.plugin, 960, 1200));
+        REQUIRE(contract_log().saw("set_size:320x240"));
         REQUIRE(p.gui->set_scale(p.plugin, 2.0));
         contract_log().calls.clear();
         settle.fire();
-        REQUIRE(contract_log().saw("set_size:600x450"));
-        p.gui->destroy(p.plugin);
+        REQUIRE(contract_log().saw("set_size:480x360"));
+
+        // An editor's own request takes the place of a pending correction only
+        // when the host grants it.
+        REQUIRE(p.gui->set_size(p.plugin, 1200, 900));
+        REQUIRE(p.gui->set_scale(p.plugin, 3.0));
+        REQUIRE_FALSE(context.request_resize({500, 375, 1.0}));
+        REQUIRE(settle.armed());
+        contract_log().calls.clear();
+        settle.fire();
+        REQUIRE(contract_log().saw("set_size:400x300"));
+        REQUIRE_FALSE(settle.armed());
+
+        // A window the host sets while it refuses leaves nothing to correct.
+        REQUIRE(p.gui->set_scale(p.plugin, 2.0));
+        host.during_resize = [&] { p.gui->set_size(p.plugin, 800, 600); };
+        REQUIRE_FALSE(context.request_resize({500, 375, 1.0}));
+        REQUIRE_FALSE(settle.armed());
+
+        // A host may destroy the editor and then refuse.
+        REQUIRE(p.gui->set_scale(p.plugin, 3.0));
+        host.during_resize = [&] { p.gui->destroy(p.plugin); };
+        contract_log().calls.clear();
+        settle.fire();
+        REQUIRE_FALSE(contract_log().saw("set_size:267x200"));
+        REQUIRE_FALSE(p.gui->get_size(p.plugin, &w, &h));
     }
     SECTION("a Cocoa host's sizes stay logical at any scale") {
         pulp::test_support::ScopedHostPixelUnits logical(HostPixelUnits::logical);

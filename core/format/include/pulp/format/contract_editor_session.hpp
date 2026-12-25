@@ -260,6 +260,7 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     void stop_idle();
     void destroy_editor();
     void schedule_snap_request(std::uint32_t width, std::uint32_t height);
+    void send_snap_request();
     void cancel_snap_request();
 
     IdleSource idle_source_;
@@ -276,6 +277,11 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     std::unique_ptr<SnapTimer> snap_timer_;
     std::uint32_t snap_width_ = 0;
     std::uint32_t snap_height_ = 0;
+    bool snap_pending_ = false;
+    // Counts every start and stop, so a caller sees one made behind its back.
+    std::uint64_t snap_changes_ = 0;
+    // Expires with this session, however its owner holds it.
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
     std::atomic<bool> owner_gone_{false};
 };
 

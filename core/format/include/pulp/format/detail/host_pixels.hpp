@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace pulp::format::detail {
@@ -47,6 +48,11 @@ struct PixelSize {
 /// and a host reads back the size it set.
 class HostPixels {
   public:
+    HostPixels() = default;
+    // A copy would share `alive_` and outlive the window's owner with it.
+    HostPixels(const HostPixels&) = delete;
+    HostPixels& operator=(const HostPixels&) = delete;
+
     struct Agreed {
         PixelSize logical;
         PixelSize host;
@@ -105,16 +111,22 @@ class HostPixels {
 
     /// Ask the host for a window of `logical` size with `ask(host_size)`, which
     /// returns false when the host refuses. The size is recorded first, because
-    /// a host may set it from inside the call.
+    /// a host may set it from inside the call. A host may also release the
+    /// editor there, and this record with it.
     template <class Ask> bool request(PixelSize logical, double scale, Ask&& ask) {
-        const auto before = *this;
+        const std::weak_ptr<const bool> alive = alive_;
+        const auto agreed = agreed_;
+        const auto window_known = window_known_;
+        const auto windows = windows_;
         const auto host = to_host(logical, scale);
         agreed_ = Agreed{logical, host, scale};
         window_known_ = true;
         if (ask(host))
             return true;
-        if (windows_ == before.windows_)
-            *this = before;
+        if (!alive.expired() && windows_ == windows) {
+            agreed_ = agreed;
+            window_known_ = window_known;
+        }
         return false;
     }
 
@@ -139,6 +151,7 @@ class HostPixels {
     void reset() {
         agreed_.reset();
         window_known_ = false;
+        ++windows_; // a request still open restores nothing
     }
 
   private:
@@ -155,6 +168,8 @@ class HostPixels {
     // Whether agreed_ is a window the host has, not only an answer to it.
     bool window_known_ = false;
     std::uint32_t windows_ = 0;
+    // Expires with this record.
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
 } // namespace pulp::format::detail

@@ -1782,4 +1782,17 @@ TEST_CASE("editor sizes convert between logical and host pixels", "[editor-host]
         return false;
     }));
     REQUIRE(dragged.fit_window(3.0) == PixelSize{400, 300});
+    // A window closed during a request it refuses is not restored.
+    REQUIRE_FALSE(dragged.request({667, 500}, 2.0, [&](PixelSize) {
+        dragged.reset();
+        return false;
+    }));
+    REQUIRE_FALSE(dragged.stale(3.0));
+    // A host may release the editor, and its record, inside the call.
+    auto released = std::make_unique<HostPixels>();
+    released->agree({400, 300}, {600, 450}, 1.5);
+    REQUIRE_FALSE(released->request({500, 375}, 1.5, [&](PixelSize) {
+        released.reset();
+        return false;
+    }));
 }
