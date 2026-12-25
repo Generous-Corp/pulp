@@ -1205,7 +1205,7 @@ std::optional<PinnedFile> PinnedFile::reopen_for_publication() const noexcept {
     const auto handle = ::ReOpenFile(reinterpret_cast<HANDLE>(native_),
                                      GENERIC_READ | GENERIC_WRITE | WRITE_DAC | DELETE,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT);
+                                     FILE_FLAG_OPEN_REPARSE_POINT); // no FILE_ATTRIBUTE_* here
     if (handle == INVALID_HANDLE_VALUE)
         return std::nullopt;
     return PinnedFile(reinterpret_cast<std::intptr_t>(handle));
