@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "tool_registry.hpp"
+#include "powershell_download.hpp"
 #include "json_parser.hpp"
 #include "json_writer.hpp"
-#include "powershell_download.hpp"
 #include <pulp/platform/child_process.hpp>
 
 #include <algorithm>
