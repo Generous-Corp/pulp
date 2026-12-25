@@ -1211,7 +1211,7 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
   `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
-  the Python packages and 90 for
+  the Python packages, 3 for the reload suites and 87 for
   ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
   is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
   for queueing stays under the cutoff), so a shard that runs out its budget still
@@ -1227,6 +1227,12 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   because expressions treat null and false as equal). The concurrency group carries
   `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
   shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
+- **Two suites of Pulp's own UI must pass there.** No required job runs
+  `pulp-test-hot-reload` and `pulp-test-scripted-ui` in full: the macOS job
+  builds with Vellum's UI, and the Linux job leaves out slow cases. The first
+  shard runs both with `tools/ci/own_ui_reload_suites.py`, and the run fails
+  when a case fails, is skipped or is missing. Remove the step when the last
+  platform has moved to Vellum's UI.
 - **An unfinished ctest is a failure, and so is an unlisted failing test.** A
   failing test fails the run unless `tools/ci/nightly_known_failures.json` lists
   it with an issue and an unexpired date of at most 14 days. A shard's ctest
