@@ -6,6 +6,7 @@
    "tools/scripts/gate_host_policy.sh",
    "tools/scripts/gate_python_deps_check.py",
    "tools/scripts/gates.sh",
+   "tools/scripts/sdk_public_surface_check.py",
    "tools/scripts/skill_sync_check.py",
    "tools/scripts/test_gates_named_failures.py",
    "tools/scripts/test_shipyard_pr_watchdog.py",
