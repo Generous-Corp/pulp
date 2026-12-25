@@ -45,14 +45,18 @@ hop/latency contract. Neither is advertised as a realtime analysis source.
 
 The built-in tempo estimate times the gaps between neighbouring onsets and
 reports the most heavily weighted one as a whole BPM, folded into 60 to 180. That
-suits a steady pulse. It has three known limits:
+suits a steady pulse. `tempo_bpm` stays 0 when it finds nothing to time. It has
+three known limits:
 
-- **Swung or syncopated loops can read at a wrong ratio.** A hat two thirds of
-  the way through the beat makes a gap that looks like a beat, so a swung 70 BPM
-  drum loop can read as 105. Doubling or halving does not repair a 3:2 error.
+- **Swung or syncopated loops can read at three halves or two thirds of their
+  tempo.** A hat two thirds of the way through the beat makes a gap that looks
+  like a beat, so a swung 70 BPM drum loop can read as 105. Doubling or halving
+  does not repair this.
 - **The octave can be wrong.** A slow loop with straight eighth or sixteenth hats
   can read as twice its tempo.
-- **The value can be a few BPM off,** most often under held bass or chords.
+- **The value can be far off and unrelated to the tempo.** This happens on swung
+  loops, and on loops with held bass or chords: a lightly swung 68 BPM loop with
+  loud hats can read as 170.
 
 Use a known project tempo when there is one, and let people correct the
 detected value. `tempo_confidence` is the winning gap's share of the total
