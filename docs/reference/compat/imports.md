@@ -118,3 +118,6 @@ native wheel input reaches an imported DOM element through one dispatch path,
 and ending realm quarantine restores root visibility before repaint scheduling.
 This does not change format detection, parser versions, or object-coverage
 classifications.
+
+An imported handler may close its editor; the shared rule in the
+[HTML page](html.md#a-listener-that-closes-its-editor) applies to it unchanged.
