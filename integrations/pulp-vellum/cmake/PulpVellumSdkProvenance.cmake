@@ -221,8 +221,13 @@ endfunction()
 # carry a setuid, setgid or sticky bit, and each file's owner-execute bit must
 # be the one the anchored manifest records. Staging extracts without those
 # bits and the install creates directories 0755, so an honest copy passes.
+# Windows files have none of these bits, so there is nothing to compare there;
+# the manifest check of every file's content still holds.
 function(_pulp_vellum_sdk_mode_mismatch installed out)
     set(${out} "" PARENT_SCOPE)
+    if(CMAKE_HOST_WIN32)
+        return()
+    endif()
     _pulp_vellum_sdk_modes("${installed}" _modes ! -type l)
     if(_modes MATCHES "^ERROR: ")
         string(REGEX REPLACE "^ERROR: " "" _why "${_modes}")
