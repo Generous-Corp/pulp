@@ -22,6 +22,7 @@
 #include <pulp/view/modal.hpp>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <pulp/view/overlay_dismissal.hpp>
 #include <pulp/view/platform/ns_role_mapping.hpp>
 #include <pulp/view/pointer_dispatch.hpp> // dispatch_context_menu (no-Skia builds too)
@@ -2483,6 +2484,11 @@ private:
 // exits, which a busy process may never let happen. Every closed editor left
 // one such layer behind. The drawable's presented handler runs on that same
 // worker after the release, so it commits the transaction there.
+//
+// The handler must not flush on the main thread. Metal can run the handler
+// there, and flushing there can crash the host during a resize. The main run
+// loop commits that thread's transaction itself; worker threads have no run
+// loop to commit for them.
 namespace {
 
 id<CAMetalDrawable> next_drawable_committing_on_present(id self, SEL cmd) {
@@ -2491,7 +2497,8 @@ id<CAMetalDrawable> next_drawable_committing_on_present(id self, SEL cmd) {
         reinterpret_cast<id (*)(objc_super*, SEL)>(objc_msgSendSuper)(&super_layer, cmd);
     // The handler captures nothing, so it cannot keep the drawable alive.
     [drawable addPresentedHandler:^(id<MTLDrawable>) {
-      [CATransaction flush];
+      if (pthread_main_np() == 0)
+          [CATransaction flush];
     }];
     return drawable;
 }

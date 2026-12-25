@@ -14,6 +14,8 @@
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace pulp::view;
@@ -608,3 +610,34 @@ TEST_CASE("reordering children re-solves the row in the new order", "[view][layo
     CHECK(second->bounds().x == 0.0f);
     CHECK(first->bounds().x == 90.0f);
 }
+
+// See NEWER_API in tools/scripts/vellum_suite_lane.py.
+#ifndef PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
+TEST_CASE("what is released inside nested calls goes when the outermost one ends",
+          "[view][lifecycle]") {
+    std::string order;
+    const auto noted = [&order](char name) {
+        return std::shared_ptr<void>(new char, [&order, name](void* p) {
+            delete static_cast<char*>(p);
+            order += name;
+        });
+    };
+    {
+        const EditorCallScope outer;
+        {
+            const EditorCallScope inner;
+            EditorCallScope::release(
+                std::shared_ptr<void>(new char, [&, last = noted('c')](char* p) mutable {
+                    delete p;
+                    order += 'a';
+                    EditorCallScope::release(std::move(last));
+                }));
+            EditorCallScope::release(noted('b'));
+        }
+        CHECK(order.empty());
+        CHECK(EditorCallScope::active());
+    }
+    CHECK(order == "abc");
+    CHECK_FALSE(EditorCallScope::active());
+}
+#endif // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE

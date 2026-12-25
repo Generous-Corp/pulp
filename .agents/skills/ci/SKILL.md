@@ -648,6 +648,12 @@ runner, and is not a required check.
   `vellum-suite-lane-selftest` ctest runs the same check on the repository
   manifest. So a PR that makes a suite run in the mode must also delete its
   row, or the check reports it as a stale entry.
+- **The lane builds Pulp's tests against the pinned Vellum, which is older than
+  Pulp main.** A case that needs something newer stops the whole build, not one
+  suite. Put it in `#ifndef <guard>` and add the guard with its header and
+  declaration to `NEWER_API` in the lane script. The lane then leaves the case
+  out, prints a `NOT RUN` line that names the suite, and runs it again with the
+  first pin that has the declaration. Pulp's own builds never define the guard.
 - **Retired entries come in three spellings:** `name|reason`,
   `name|reason:detail` and `name|reason|OPTION`, the last in force only when
   that option is on. A parser that misses one form reports the suites as stale.
@@ -2438,6 +2444,11 @@ consequences worth knowing before you debug:
   checkout without them; the checkout is never touched. Results are cached per
   digest of the tracked CMake files, header inventory and census (under the git
   common dir, never committed), so an unchanged input costs no configure.
+  A gate host clone starts without that cache. There the lane asks the build it
+  already configured: when that build has every other profile's features, and no
+  changed file is an input CMake records for regeneration or is named by a CMake
+  command (test registrations aside), no other profile is configured. A changed
+  CMake file, header or census input always measures them all.
   Regenerate all of them in one command: `python3 tools/scripts/census_profiles.py
   --write`. `PULP_GATES_CENSUS_LOCAL_ONLY=1` checks only the local build's profile
   and lists the rest NOT CHECKED.
@@ -10386,10 +10397,21 @@ outgrew the reaper's 240-minute cutoff):
   -j3 the tests that configure and build whole trees slow each other 2-4x
   (`cmake-ios-*` went from 464-744 s serial to 1900-2200 s), so ctest ran out
   of its 95 minutes with 1,700 tests unrun. The suite is split into ctest
-  shards (`-I k,,N`, matrix `shard`, `CTEST_SHARDS`), each its own runner with
+  shards (matrix `shard`, `CTEST_SHARDS`), each its own runner with
   its own full build; a final `report` job combines the shards' recorded
   statuses and owns the tracking issue. Add a shard rather than raising a
   budget when the suite grows; the repo is public, so hosted minutes are free.
+- Never split tests across runners by number (`ctest -I k,,N`). Catch2 lists its
+  cases in random order, so two builds give the same test different numbers;
+  the nightly once ran 6,656 test names twice and left about as many out.
+  `tools/ci/nightly_shard.py` splits by a hash of the test name, and its
+  `covered` command fails the run when a test is in two shards or in none.
+  Before citing a nightly as proof for one test, look that test up in the
+  shards' JUnit.
+- The first shard also runs `pulp-test-hot-reload` and `pulp-test-scripted-ui` in
+  full (`tools/ci/own_ui_reload_suites.py`), because no required job does. A
+  failed, skipped or missing case fails the night. When you add cases to either
+  suite, raise its count there. The step goes with the last of Pulp's own UI.
 - Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
   queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
   the run's start), so a slow run ends in a named step timeout and a filed

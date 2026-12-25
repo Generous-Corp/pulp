@@ -123,10 +123,24 @@ public:
     // move with the backend.
     std::weak_ptr<const void> liveness_token() const noexcept { return alive_; }
 
+    /// Cut the script off from native code for good. A script that is running
+    /// now goes on to its end, but its native calls do nothing and return
+    /// undefined, and nothing new is evaluated. Used when an editor is closed
+    /// from inside its own script; the engine itself is destroyed once that
+    /// script has returned.
+    void close() noexcept {
+        closed_->store(true, std::memory_order_release);
+    }
+    bool closed() const noexcept {
+        return closed_->load(std::memory_order_acquire);
+    }
+
 private:
     std::unique_ptr<JsEngine> engine_;
     std::shared_ptr<const void> alive_ = std::make_shared<const char>('\0');
     std::shared_ptr<std::atomic<std::uint64_t>> bridge_call_counter_;
+    // Shared with every registered native function.
+    std::shared_ptr<std::atomic<bool>> closed_ = std::make_shared<std::atomic<bool>>(false);
 
     // For QuickJS backward compatibility: WidgetBridge uses CHOC's Context directly
     // for the stack size hack and pimpl access. We keep a reference to the CHOC
@@ -141,6 +155,8 @@ private:
 template<typename... Args>
 choc::value::Value ScriptEngine::invoke(std::string_view name, Args&&... args) {
     // Convert variadic args to choc::value::Value array
+    if (closed())
+        return {};
     choc::value::Value arg_values[] = { choc::value::Value(std::forward<Args>(args))... };
     return engine_->invoke(name, arg_values, sizeof...(args));
 }
