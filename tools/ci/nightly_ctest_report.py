@@ -99,6 +99,53 @@ def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
 
 TOTALS_RE = re.compile(r"^\s*\d+% tests passed, (\d+) tests? failed out of (\d+)\s*$", re.MULTILINE)
 
+def announced_total(text: str) -> int:
+    """How many tests this ctest selected, from its first result line.
+
+    Captured output of a failing test is printed only after that test's own
+    result line, so the first result line in a log is always the outer ctest's.
+    """
+    for line in text.splitlines():
+        ended = RESULT_RE.match(line)
+        if ended:
+            return int(ended.group("total"))
+    return 0
+
+
+def outer_lines(text: str) -> list[str]:
+    """The log without the lines of a ctest that a failing test ran itself.
+
+    Such a test prints its inner ctest's Start and result lines as its output.
+    They follow a failing result of the outer run and count a different number
+    of tests. Anywhere else a line with another total is kept, so that a
+    concatenated or interleaved log still reads as incomplete.
+    """
+    total = announced_total(text)
+    lines = text.splitlines()
+    dropped: set[int] = set()
+    starts: dict[str, int] = {}
+    in_output = False
+    for index, line in enumerate(lines):
+        ended = RESULT_RE.match(line)
+        if ended:
+            if int(ended.group("total")) == total:
+                in_output = classify_status(ended.group("status")) in (OUTCOME_FAIL, OUTCOME_UNRUN)
+                starts.clear()
+            elif in_output:
+                dropped.add(index)
+                if ended.group("num") in starts:
+                    dropped.add(starts.pop(ended.group("num")))
+            continue
+        started = START_RE.match(line)
+        if started and in_output:
+            starts[started.group(1)] = index
+            continue
+        totals = TOTALS_RE.match(line)
+        if totals and int(totals.group(2)) == total:
+            in_output = False
+    return [line for index, line in enumerate(lines) if index not in dropped]
+
+
 OUTCOME_PASS = "pass"
 OUTCOME_FAIL = "fail"
 OUTCOME_SKIP = "skip"
@@ -144,10 +191,14 @@ def classify_ctest(text: str, exit_code: int) -> str:
       code agrees: 0 with no failing test is ``pass``, non-zero with failing
       tests is ``fail``. Any other combination is incomplete.
     """
-    totals = TOTALS_RE.search(text)
-    if totals is None:
+    # A failing test can print an inner ctest's totals, so only a totals line
+    # for as many tests as this run announced is this run's own.
+    announced = announced_total(text)
+    closing = [m for m in TOTALS_RE.finditer(text)
+               if not announced or int(m.group(2)) == announced]
+    if not closing:
         return INCOMPLETE
-    failed_total, selected = int(totals.group(1)), int(totals.group(2))
+    failed_total, selected = int(closing[-1].group(1)), int(closing[-1].group(2))
     if selected == 0:
         return INCOMPLETE
     results = parse_results(text)
@@ -185,9 +236,9 @@ class Result:
 
 
 def parse_results(text: str) -> list[Result]:
-    """Every result line in the log, in order, with duplicates kept."""
+    """Every result line of this run, in order, with duplicates kept."""
     found = []
-    for line in text.splitlines():
+    for line in outer_lines(text):
         ended = RESULT_RE.match(line)
         if ended:
             found.append(Result(int(ended.group("done")), int(ended.group("total")), ended.group("num"),
@@ -208,7 +259,7 @@ def parse_ctest_log(text: str) -> CtestSummary:
     summary = CtestSummary()
     running: dict[str, str] = {}
     seen: set[str] = set()
-    for line in text.splitlines():
+    for line in outer_lines(text):
         started = START_RE.match(line)
         if started:
             running[started.group(1)] = started.group(2)
