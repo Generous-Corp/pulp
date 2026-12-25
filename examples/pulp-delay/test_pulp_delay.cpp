@@ -594,7 +594,8 @@ TEST_CASE("Character engine bank steady processing keeps realtime reserve",
     const double relative_cost = bank_us / std::max(baseline_us, 0.001);
     const double callback_fraction = bank_us / kCallbackUs;
 
-    INFO("active-only baseline " << baseline_us << " us/block; two-engine bank "
+    // Printed on a pass too, so that nightly logs show how much room the limit has.
+    WARN("active-only baseline " << baseline_us << " us/block; two-engine bank "
                                   << bank_us << " us/block; delta "
                                   << (bank_us - baseline_us) << " us; multiplier "
                                   << relative_cost << "x; callback fraction "
