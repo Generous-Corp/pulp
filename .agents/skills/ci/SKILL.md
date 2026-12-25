@@ -4008,6 +4008,9 @@ treadmill. Regenerate with `--write` against a configured build dir and
 commit the file; `--check --full` shows every stale entry.
 A test the generator cannot bound (cmake-driven, no command) has no entry
 and stays fail-closed; do not hand-edit entries to make a test look narrower.
+A file at the repository root (the root `CMakeLists.txt`) is listed only when
+the test declares it in a module-level `DECLARED_SCRIPT_INPUTS` tuple: a bare
+name in a literal is usually a fixture's own file, so it is never guessed.
 **Never hand-edit `test/ctest_script_inputs/`; regenerate it with
 `--write` against a configured `build-gate`.**
 **Every PR that adds or changes a script-driven test must regenerate the

@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/render_upward_edge_check.py",
   "inputs": [
+   "CMakeLists.txt",
    "core/render",
    "integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp",
    "integrations/legacy-platform-hosts/android/src/gpu_surface_android_internal.hpp",

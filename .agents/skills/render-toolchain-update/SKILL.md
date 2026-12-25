@@ -953,3 +953,9 @@ GitHub's rate limit, so local and external-cloner use is unchanged.
 ## iOS archives come from the attested release
 
 The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.
+
+## The Vellum version gate selftest and the root CMakeLists.txt
+
+`tools/scripts/test_vellum_version_gate.py` reads the root `CMakeLists.txt`.
+It declares that file in `DECLARED_SCRIPT_INPUTS` so that a change to it alone
+selects the test; keep the declaration while the test reads the file.
