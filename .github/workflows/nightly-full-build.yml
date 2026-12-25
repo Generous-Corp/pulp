@@ -381,9 +381,13 @@ jobs:
             echo "::warning title=Known failures to remove::$(wc -l < known-removals.tsv | tr -d ' ') entries in tools/ci/nightly_known_failures.json are due for removal"
           fi
 
-      # Only scheduled runs on main advance a streak; a dispatch reads it.
+      # Only the nightly's own scheduled runs on main advance a streak; a dispatch
+      # reads it. A caller's schedule (postsubmit) is its event too, so the
+      # caller is told apart by `report_issue`.
       - name: Save the pass streaks
-        if: always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+        if: >-
+          always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+          && format('{0}', inputs.report_issue) != 'false'
         uses: actions/cache/save@v6
         with:
           path: known-streaks.json

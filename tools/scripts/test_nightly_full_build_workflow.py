@@ -195,6 +195,13 @@ class KnownFailureGateScopeTests(unittest.TestCase):
         self.assertIn('[ "${KNOWN_GATE:-true}" != false ]', test["run"])
 
 
+    def test_a_callers_schedule_does_not_advance_the_pass_streaks(self):
+        steps = load("nightly-full-build.yml")["jobs"]["report"]["steps"]
+        save = next(s for s in steps if s.get("name") == "Save the pass streaks")
+        self.assertIn("format('{0}', inputs.report_issue) != 'false'", save["if"])
+        self.assertIn("github.event_name == 'schedule'", save["if"])
+
+
 class NightlyCallableTests(unittest.TestCase):
     """Other CI tiers call the nightly as a reusable workflow."""
 

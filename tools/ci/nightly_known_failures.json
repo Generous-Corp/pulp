@@ -142,7 +142,8 @@
       "test": "heritage-performance::Representative chain stays within the shipping CPU budget",
       "issue": "https://github.com/Generous-Corp/pulp/issues/14154",
       "added": "2026-12-24",
-      "until": "2027-01-05"
+      "until": "2027-01-05",
+      "note": "Not repaired: 2.10-2.14 against a 2.10 limit on hosted macos-15; passed on macos-26. A thread-CPU clock ran 1.99-2.29 on a busy M-series host."
     },
     {
       "test": "performance::Audio background readers do not wake the CPU while idle",
