@@ -1894,10 +1894,18 @@ TEST_CASE("Atomic publication remains bound to a renamed destination parent",
     g_rebind_source.clear();
     g_rebind_displaced.clear();
     REQUIRE(committed);
+#if defined(_WIN32)
+    // Windows does not rename a directory while the publisher holds handles to
+    // entries beneath it, so the parent stays where it was.
+    REQUIRE(committed.value() == AtomicPublishOutcome::PublishedDurably);
+    REQUIRE_FALSE(fs::exists(displaced));
+    REQUIRE(read_text(parent / "published" / "original.txt") == "original");
+#else
     REQUIRE(committed.value() == AtomicPublishOutcome::PublishedDurabilityUncertain);
     REQUIRE(read_text(displaced / "published" / "original.txt") == "original");
     REQUIRE(read_text(parent / "replacement.txt") == "replacement");
     REQUIRE_FALSE(fs::exists(parent / "published"));
+#endif
 }
 
 TEST_CASE("Package writer anchors a relative root before publication callbacks",
