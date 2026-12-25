@@ -112,14 +112,26 @@ EOF
     cat > "$mock_bin/curl" <<'EOF'
 #!/bin/sh
 output=
+url=
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "-o" ]; then
         shift
         output="$1"
     fi
+    url="$1"
     shift
 done
 [ -n "$output" ] || exit 2
+case "$url" in
+    */SHA256SUMS)
+        sum=$(shasum -a 256 < "$MOCK_ARCHIVE")
+        for name in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            echo "${sum%% *}  pulp-$name.tar.gz"
+        done > "$output"
+        printf 200
+        exit 0
+        ;;
+esac
 cp "$MOCK_ARCHIVE" "$output"
 EOF
 

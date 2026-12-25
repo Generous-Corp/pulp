@@ -9,8 +9,8 @@
 // the CPU convolver would play, and the GPU engine would simply never appear.
 //
 // So this drives the ASSEMBLED page, in a real browser, exactly as a visitor does:
-// start the audio, look for the Engine toggle, select GPU, and read the worker's own
-// counters back out of the SharedArrayBuffer.
+// start the audio, click the editor's engine chip, and read the worker's own counters
+// back out of the SharedArrayBuffer.
 //
 // The load-bearing assertion is `produced` ADVANCING. Not "the toggle exists" (it could
 // be inert), not "no errors" (a silent CPU fallback is errorless by design), and not a
@@ -99,6 +99,9 @@ try {
   const probe = await page.evaluate(() => window.__gpuProbe);
   if (!probe || !probe.ok) {
     const reason = (probe && probe.reason) || "unknown";
+    // Only a missing GPU may skip. A handshake that got a device and then failed is a bug.
+    if (!/^no-(adapter|navigator-gpu-in-worker)/.test(reason))
+      throw new Error(`the page has a GPU but its handshake failed: ${reason}`);
     if (requireWebGpu) throw new Error(`PULP_REQUIRE_WEBGPU=1 and the page's handshake failed: ${reason}`);
     console.log(`SKIP: webgpu-unavailable (${reason})`);
     await browser.close(); server.close(); process.exit(0);
@@ -109,22 +112,18 @@ try {
   // instantiating, activating, building its IR, publishing it — hangs off this click.
   await page.locator("#ov-start").click();
 
-  // The Engine toggle DOES NOT EXIST until the worker has the plugin's kernel (the page
-  // builds it from the IR handler and nowhere else). So waiting for it is not a UI
-  // convenience — it IS the assertion that the whole handoff chain completed: exports →
-  // worklet poll → adapter latch → lane.setIr() → worker re-prepare.
-  let toggled = true;
-  try {
-    await page.waitForSelector("#engine", { timeout: 30000 });
-  } catch {
-    toggled = false;
-  }
-  check("the Engine toggle appeared — the plugin's IR reached the GPU worker", toggled,
-        toggled ? "the page only builds this control from the IR handler"
-                : "no #engine after 30 s: the IR never made it to the worker, so the page " +
-                  "correctly refused to offer a GPU that would convolve with a unit impulse " +
-                  "(i.e. play no reverb at all). The handoff is broken.");
-  if (!toggled) throw new Error("the IR handoff did not complete on the page");
+  // The page reads the worker's counters only once the plugin's own IR has reached the
+  // worker (it attaches the lane from the IR handler and nowhere else). So the first
+  // reading IS the assertion that the whole handoff chain completed: exports → worklet
+  // poll → adapter latch → lane.setIr() → worker re-prepare.
+  const handedOff = await page
+    .waitForFunction(() => !!window.__gpuStats, null, { timeout: 30000 })
+    .then(() => true, () => false);
+  check("the plugin's IR reached the GPU worker", handedOff,
+        handedOff ? "the page attaches the GPU lane only from the IR handler"
+                  : "no worker counters after 30 s: the GPU would convolve with a unit " +
+                    "impulse (i.e. play no reverb at all). The handoff is broken.");
+  if (!handedOff) throw new Error("the IR handoff did not complete on the page");
 
   // ── Engine=CPU means the GPU IS IDLE. ────────────────────────────────────────────────
   //
@@ -154,7 +153,13 @@ try {
 
   // Flip to GPU and let it run. Read the worker's OWN counters from the SAB — not a
   // label the page prints, which could say anything.
-  await page.selectOption("#engine", "1");
+  // The switch is the chip at the top right of the editor's canvas, placed by layout() in
+  // examples/super-convolver/super_convolver_ui.hpp, so it is clicked as a visitor would.
+  const editor = page.locator("#pulp-ui-canvas");
+  const box = await editor.boundingBox();
+  if (!box) throw new Error("the editor's canvas is not on the page");
+  const scale = Math.max(0.5, box.height / 560);
+  await editor.click({ position: { x: box.width - 112 * scale, y: 34 * scale } });
   await page.evaluate(() => new Promise((r) => setTimeout(r, 2500)));
 
   const sample = () => page.evaluate(() => {
@@ -209,12 +214,12 @@ try {
        "nothing audible: a missed block is covered by the plugin's CPU convolver, which " +
        "runs primed the whole time. Only 'GPU only' removes that net.");
 
-  const engineLabel = await page.evaluate(() => {
-    const el = document.querySelector(".engine-off");
-    return el ? el.textContent : null;
+  const readout = await page.evaluate(() => {
+    const gpu = document.getElementById("es-gpu");
+    return gpu && !gpu.hidden ? gpu.textContent : null;
   });
-  check("the page is not still showing a GPU-unavailable note", !engineLabel,
-        engineLabel ? `still showing: ${engineLabel}` : "the note was replaced by the toggle");
+  check("the page's readout says the GPU is the engine", !!readout,
+        readout || `it still says: ${await page.locator("#es-cpu").textContent()}`);
 } catch (e) {
   check("the page GPU run completed", false, String((e && e.message) || e));
 } finally {
