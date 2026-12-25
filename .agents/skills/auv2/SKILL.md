@@ -302,7 +302,12 @@ per plug-in, and the factory class is exported. Things to keep straight:
   sessions alive. That is why the registry holds sessions weakly and the view
   holds its session in a `shared_ptr`. By the time the editor closes the
   processor is gone, so an editor must reach the plug-in only through its
-  context.
+  context. `pulp::vellum::Editor` enforces part of that: once the port is cut
+  it takes its views out of the tree before the host detaches, because
+  detaching still sends a held control its last drag and a cancel. Taking a
+  view out can still run a gesture's `on_cancelled`, the end of a drag and
+  `on_detached()`; code there, and a root view that handles the pointer itself,
+  asks `EditorEnv::owner_reachable()` before it uses the processor.
 - `uiViewForAudioUnit:` returns an autoreleased view. A test that must observe
   the view's `-dealloc` before disposing the unit has to drain its own
   autorelease pool first. Otherwise the view outlives the unit and the
@@ -374,6 +379,11 @@ per plug-in, and the factory class is exported. Things to keep straight:
   views must give each open/close round its own `@autoreleasepool`. AppKit
   autoreleases the view on a resize, and without a draining pool (a bare
   `main`) the view never deallocates, so the editor never closes.
+- The returned contract view has an autoresizing mask on both axes, as the
+  `create_view()` route's view has: Logic can resize only the container it put
+  the view in, and tells nobody. The view holds the mask off while its own frame
+  changes (`HoldAutoresizing`). Without that, a container that follows the view
+  moves the view again, and the two resize each other without end.
 - An RmlUi or native Metal surface is a child `NSView` of this container with
   an autoresizing mask on both axes, so it follows the container's frame; it
   watches its own window for occlusion and scale. It has no first-frame

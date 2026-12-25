@@ -307,14 +307,14 @@ class CheckSkiaPinTests(unittest.TestCase):
             self.assertEqual(check_skia_pin.main([]), 0)
 
         self.assertIn("matches tools/deps/manifest.json", stdout.getvalue())
-        self.assertEqual(pins.SKIA_BRANCH, "chrome/m158")
+        self.assertEqual(pins.SKIA_BRANCH, "chrome/m161")
         self.assertEqual(
             pins.SKIA_COMMIT,
-            "be7d7c3e996e567eda7dc9774274f7a0103cdb8c",
+            "140960a2cd66c39054175e602f777a818bc24432",
         )
         self.assertEqual(
             pins.SKIA_BUILDER_REF,
-            "a9c9f37255121d4b3d0fe8931fdd81c9eca97da2",
+            "df27b46b562fa60f758735ab9296f15c0045e056",
         )
         self.assertIn("linux-x64", pins.RELEASE_ASSET_SHA256)
         # Bundled Dawn/HarfBuzz/ICU revisions remain Skia-internal; the exact

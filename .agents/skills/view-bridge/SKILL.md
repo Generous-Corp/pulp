@@ -193,6 +193,9 @@ it and its tests, and both look like bugs until you know them:
   releases RmlUi's geometry and textures and calls `RendererHooks::trim`. A
   test must prove the first frame after show is complete (geometry compiled
   and drawn again) and that nothing recompiles while hidden.
+  `pulp::vellum::Editor` forwards the hide to its host's
+  `release_gpu_caches()`. That host also frees by itself when its view is hidden
+  or leaves its window, but CLAP's `gui_hide` changes no view.
 
 `pulp::native::GlSurface` is the OpenGL counterpart for Windows and X11. On
 macOS only its offscreen backend exists (CGL into a framebuffer object), for
@@ -2682,7 +2685,10 @@ is `docs/guides/editor-host-contract.md`. Things that are easy to get wrong:
   `pulp::vellum::Editor`. After the editor's `StateStoreParamPort` is
   disconnected (the instance went away), no hook runs and the store is not
   touched, so a gesture the view opened directly stays for the host's own
-  teardown. The root sizes the view in `layout_children()`, not `on_resized()`:
+  teardown. The editor also takes the views out of the tree then, before the
+  host detaches, so a held control gets no cancel that would reach the
+  destroyed processor. A gesture in progress still gets its `on_cancelled`. The
+  views stay alive until the editor's root is gone. The root sizes the view in `layout_children()`, not `on_resized()`:
   Vellum's flex layout runs after `on_resized()` and would replace the bounds.
   The header only declares; the root lives in `src/view_editor.cpp`, and the
   `pulp-vellum-header-weight-view-editor` test keeps `editor.hpp` and the

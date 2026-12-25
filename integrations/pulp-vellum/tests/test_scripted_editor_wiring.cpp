@@ -144,6 +144,9 @@ class RecordingHost final : public ::vellum::view::PluginViewHost {
         attached = false;
     }
     void repaint() override {}
+    void release_gpu_caches() override {
+        ++cache_releases;
+    }
     void set_size(uint32_t, uint32_t) override {}
     Size get_size() const override {
         return {};
@@ -158,6 +161,7 @@ class RecordingHost final : public ::vellum::view::PluginViewHost {
     float design_width = 0;
     float design_height = 0;
     float aspect_ratio = 0;
+    int cache_releases = 0;
     bool attached = false;
 };
 
@@ -316,6 +320,31 @@ TEST_CASE("Format-core prewarm reaches the Vellum scheduler with both payload li
           std::vector<std::string>{"first document", "second document"});
     CHECK_FALSE(pulp::format::request_editor_prewarm(processor));
     CHECK(prewarm_requests.size() == 1);
+}
+
+TEST_CASE("Hiding an editor returns its unused GPU memory", "[pulp-vellum][scripted-wiring]") {
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(host);
+    pulp::format::Editor& contract = editor; // as CLAP's hide call reaches it
+    contract.visibility_changed(true);
+    CHECK(host->cache_releases == 0);
+    contract.visibility_changed(false);
+    CHECK(host->cache_releases == 1);
+    editor.invalidate(); // no host any more
+    contract.visibility_changed(false);
 }
 
 TEST_CASE("Scripted root preserves processor resize bounds and design viewport",

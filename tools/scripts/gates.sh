@@ -171,7 +171,13 @@ stage_summary_printed=0
 
 stage_now() {
     local now="${EPOCHREALTIME:-}" frac
-    [ -n "$now" ] || now="$(date +%s).000"
+    if [ -z "$now" ]; then
+        if command -v python3 >/dev/null 2>&1; then
+            now="$(python3 -c 'import time; print("%.3f" % time.time())')"
+        else
+            now="$(date +%s).000"
+        fi
+    fi
     now="${now/,/.}"
     frac="${now#*.}000"
     stage_now_ms="${now%.*}${frac:0:3}"

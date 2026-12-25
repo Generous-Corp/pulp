@@ -296,6 +296,35 @@ class RunTests(unittest.TestCase):
             (result,) = lane.run(entries, repo=root, stream=io.StringIO())
         self.assertEqual(result["returncode"], 0, result.get("output"))
 
+    def test_tests_run_without_git_maintenance(self) -> None:
+        """Both runners switch it off and keep git settings the caller passed."""
+        body = (
+            "import subprocess\n"
+            "for key in ('maintenance.auto', 'gc.auto', 'x.y'):\n"
+            "    print(subprocess.run(['git', 'config', '--get', key], check=True,\n"
+            "                         capture_output=True, text=True).stdout.strip())\n"
+        )
+        caller = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "x.y", "GIT_CONFIG_VALUE_0": "kept"}
+        expected = ["false", "0", "kept"]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, caller):
+            root = pathlib.Path(tmp)
+            entries = self._manifest(root, body)
+            (result,) = lane.run(entries, repo=root, stream=io.StringIO())
+            self.assertEqual(result["output"].split(), expected)
+
+            cmake = shutil.which("cmake")
+            if cmake is None:
+                self.skipTest("cmake is not on PATH")
+            # ctest reads the include in script mode, as this does.
+            (root / "t.cmake").write_text(
+                f'include("{lane.REPO_ROOT.as_posix()}/tools/cmake/PulpTestGitMaintenance.cmake")\n'
+                f'execute_process(COMMAND "{pathlib.Path(sys.executable).as_posix()}" '
+                f'"{(root / "t.py").as_posix()}" COMMAND_ERROR_IS_FATAL ANY)\n',
+                encoding="utf-8")
+            done = subprocess.run([cmake, "-P", str(root / "t.cmake")], capture_output=True, encoding="utf-8",
+                                  text=True, check=True)
+            self.assertEqual(done.stdout.split(), expected)
+
     def test_env_and_explicit_cwd_expand_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
