@@ -1527,6 +1527,13 @@ Bootstrap also tries the original `PYTHON` command or path as its venv base:
 an override can meet the version floor while still needing the declared modules.
 Do not replace that override with the picker's fallback before bootstrap runs.
 
+## A green coverage job can hold failing Python tests
+
+The Python pass in `coverage.yml` is `continue-on-error`, so read its log for
+`=== FAIL:` rather than the job's colour. A test that only means something on
+macOS goes in `MACOS_ONLY_TESTS` in `run_python_coverage.py`, with the reason.
+A new module under `core/` needs a tier in `ci/coverage-targets.yaml`.
+
 ## Every test file must run somewhere
 
 `unregistered-tests-check` fails when a tracked `tools/**/test_*.py` is invoked by
