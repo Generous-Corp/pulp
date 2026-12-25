@@ -13,7 +13,8 @@ Help users discover, evaluate, and add third-party audio libraries to their Pulp
 
 Package and license audits read `dependencies` in `tools/deps/manifest.json`.
 Render toolchain candidates live under `render_toolchain_candidates` until
-their provider and lock proofs are ready. Use the active dependency entries
+their provider and lock proofs are ready. The record names the same attested
+releases as the active entries once a candidate is pinned. Use the active dependency entries
 for package attribution.
 
 ## When to Use
@@ -439,8 +440,12 @@ manifest** and keys its cache on the manifest hash, so the audit and the CI lane
 physically cannot disagree about which binary is in use — and a pin bump
 self-invalidates the cache. When you bump either the slice or the toolchain,
 bump them in the manifest, never by editing a URL into a workflow.
+From `chrome/m161-attested.3` on, the release carries an
+`...wasm32-gpu-release.emsdk-toolchain.sha256-*.json` asset that names the
+archive digest and the emcc version that built it (7.0.0). Read that before
+choosing `web_toolchain.emscripten`; the zip itself does not say.
 
-The Skia toolchain itself is pinned at `chrome/m158` via the
+The Skia toolchain itself is pinned at `chrome/m161` via the
 `danielraffel/skia-builder` fork (see `tools/deps/manifest.json` →
 `determinism.skia_builder_fork`). The fork tracks upstream
 `olilarkin/skia-builder`'s tag pattern and additionally publishes iOS
@@ -481,7 +486,7 @@ Apple Silicon dev machines) only needs `arm64`.
 
 The **V8** toolchain follows the same prebuilt-pin pattern (added 2026-06).
 It is the optional JS engine backend (`PULP_JS_ENGINE=v8`), a sealed
-embeddable `libv8` pinned at tag `v8-m158-15.8.62.6-38351a002e2c` via the
+embeddable `libv8` pinned at tag `v8-m161-16.1.169.2-5c08698e9a53` via the
 `danielraffel/v8-builder` fork (`tools/deps/manifest.json` → V8 entry,
 `determinism.release_assets` per-platform URL + sha256). Fetched by
 `tools/scripts/fetch_v8_for_release.py` into `external/v8-build/<platform>/`
@@ -491,8 +496,9 @@ manifest row for V8 (BSD-3-Clause) plus the bundled-component NOTICE
 attribution (ICU/zlib/Abseil), NOT separate manifest rows for the nested
 libs (their distribution boundary is the parent `libv8`). Re-verify the
 NOTICE list against the v8-builder source and artifact evidence when the V8 pin
-bumps; the m153, m157 and m158 assets do not carry a separate third-party manifest, so absence
-of that file is not evidence of an empty bundled dependency set. iOS publishes
+bumps; the m153, m157 and m158 releases publish no separate third-party manifest, so its absence
+is not evidence of an empty bundled dependency set. The m161 release publishes
+`legal-manifest` assets; compare the NOTICE list against those. iOS publishes
 an actual jitless simulator `V8.framework` marked `library: false`: Pulp
 validates its provenance and headers but has no device/AUv3 runtime acceptance
 or packaging contract, so QuickJS remains the default and JSC remains opt-in.
@@ -683,4 +689,4 @@ differ. Edit the lock and the row together.
 
 ## iOS Skia archives use the attested release
 
-The `ios-device-arm64` and `ios-simulator-arm64-x86_64` rows in `tools/deps/manifest.json` take their URL and `release_tag` from `chrome/m158-attested.2`, the same release as the other platforms. Change the archive digest in the manifest and `external/skia-build/VERSION.md` together.
+The `ios-device-arm64` and `ios-simulator-arm64-x86_64` rows in `tools/deps/manifest.json` take their URL and `release_tag` from `chrome/m161-attested.3`, the same release as the other platforms. Change the archive digest in the manifest and `external/skia-build/VERSION.md` together.

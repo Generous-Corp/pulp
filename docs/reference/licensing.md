@@ -231,10 +231,10 @@ setup, the audio-thread gating rule, and the reference plugin.
 
 | Name | License | Purpose | Link |
 |------|---------|---------|------|
-| **Dawn** | BSD-3-Clause | WebGPU implementation (Metal, D3D12, Vulkan), pinned via the DEPS of Skia `chrome/m158` at `be7d7c3e996e` (the bundled build reports Dawn `1716e88cc9e5`) | [dawn.googlesource.com](https://dawn.googlesource.com/dawn) |
+| **Dawn** | BSD-3-Clause | WebGPU implementation (Metal, D3D12, Vulkan), pinned via the DEPS of Skia `chrome/m161` at `140960a2cd66` (the bundled build reports Dawn `34b40be86132`) | [dawn.googlesource.com](https://dawn.googlesource.com/dawn) |
 | **ICU** | Unicode-3.0 (+ ICU, BSD, IPADIC/ICOT dictionary notices) | Unicode text segmentation, bidi and normalization data linked through Skia (`libskunicode_icu.a`), ICU 78.2; data subsetted to what Pulp's text stack reads | [github.com/unicode-org/icu](https://github.com/unicode-org/icu) |
 | **SDL3** | zlib | Cross-platform windowing and input | [github.com/libsdl-org/SDL](https://github.com/libsdl-org/SDL) |
-| **Skia** | BSD-3-Clause | 2D GPU rendering engine (Graphite backend), pinned to `chrome/m158 @ be7d7c3e996e` with bundled HarfBuzz and ICU DEPS revisions locked for deterministic text shaping | [skia.org](https://skia.org) |
+| **Skia** | BSD-3-Clause | 2D GPU rendering engine (Graphite backend), pinned to `chrome/m161 @ 140960a2cd66` with bundled HarfBuzz and ICU DEPS revisions locked for deterministic text shaping | [skia.org](https://skia.org) |
 | **vellum-gpu-runtime** | MIT | The GPU device layer Pulp's macOS device targets forward to (the Vellum repository's `gpu-runtime/`, pinned by commit); adds no third-party code | [github.com/Generous-Corp/vellum](https://github.com/Generous-Corp/vellum) |
 | **vellum-sdk** | MIT | The lock-pinned Vellum SDK release staged whole under the darwin-arm64 Pulp SDK's `share/pulp/vellum-sdk`; redistributes a Node.js runtime, TypeScript, esbuild, RmlUi, three.js and fonts under their own licenses | [github.com/Generous-Corp/vellum](https://github.com/Generous-Corp/vellum) |
 | **WebGPU-distribution** | MIT | WebGPU C API wrapper for Dawn | [github.com/eliemichel/WebGPU-distribution](https://github.com/eliemichel/WebGPU-distribution) |
@@ -263,7 +263,7 @@ packages are installed on demand via `npm`.
 | **scheduler** | MIT | Cooperative-scheduling runtime pulled in transitively by `react-reconciler` for `@pulp/react`; npm-installed | [github.com/facebook/react](https://github.com/facebook/react) |
 | **simdjson** | Apache-2.0 | JSON parser used by fastgltf; fetched only when `PULP_ENABLE_SCENE3D=ON` | [github.com/simdjson/simdjson](https://github.com/simdjson/simdjson) |
 | **three.js** | MIT | Pinned native WebGPU runtime for demos, tests, and installed-SDK consumers; fetched or supplied through `PULP_THREEJS_RUNTIME_DIR` when `PULP_ENABLE_THREEJS_RUNTIME=ON` (the default with GPU support) | [github.com/mrdoob/three.js](https://github.com/mrdoob/three.js) |
-| **V8** | BSD-3-Clause | Optional JS engine backend, selected with `PULP_JS_ENGINE=v8` (default is QuickJS; JSC is opt-in on Apple with `PULP_JS_ENGINE=jsc`). Sealed prebuilt `libv8` (bundles ICU/zlib/Abseil internally — see NOTICE.md); fetched per-platform via `tools/scripts/fetch_v8_for_release.py`. V8 is unavailable as a Pulp iOS runtime; the m158 jitless simulator framework is retained only for provider/header provenance validation | [github.com/danielraffel/v8-builder](https://github.com/danielraffel/v8-builder) |
+| **V8** | BSD-3-Clause | Optional JS engine backend, selected with `PULP_JS_ENGINE=v8` (default is QuickJS; JSC is opt-in on Apple with `PULP_JS_ENGINE=jsc`). Sealed prebuilt `libv8` (bundles ICU/zlib/Abseil internally, see NOTICE.md); fetched per-platform via `tools/scripts/fetch_v8_for_release.py`. V8 is unavailable as a Pulp iOS runtime; the m161 jitless simulator framework is retained only for provider/header provenance validation | [github.com/danielraffel/v8-builder](https://github.com/danielraffel/v8-builder) |
 
 ### Developer-Only Tooling (not shipped)
 
