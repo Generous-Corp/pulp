@@ -49,6 +49,9 @@ opposite failure modes:
 - **`optional`** — advisory everywhere, including `pulp doctor`'s exit code. For
   things that are a speedup, not a requirement (e.g. the Google Android CLI
   accelerator).
+  `git-lfs` is optional only outside a source checkout: a project made from an
+  installed SDK has no LFS files, so `pulp create` must work without it. Before
+  adding a required check, ask whether such a project needs the tool.
 - **`release_only`** — still gates `pulp doctor`, but must NOT gate commands
   that merely build or scaffold. For credentials and capabilities needed to
   PUBLISH.
