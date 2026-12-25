@@ -39,7 +39,7 @@ ALLOWED_EVENTS = {
     "pull-request-ios-paths",
     "pull-request-react-paths",
     "push-main",
-    "schedule-8h",
+    "schedule-daily",
     "workflow-dispatch",
 }
 
@@ -178,8 +178,8 @@ class CoverageSurfaceContract(unittest.TestCase):
                     "only the bounded best-effort Windows producer may be advisory",
                 )
                 self.assertTrue(producer["report"])
-                self.assertTrue(producer["cadence"])
-                self.assertTrue(producer["events"])
+                self.assertEqual(producer["cadence"], "supersession-immune daily refresh")
+                self.assertEqual(producer["events"], ["schedule-daily", "workflow-dispatch"])
                 self.assertLessEqual(set(producer["events"]), ALLOWED_EVENTS)
                 self.assertTrue(producer["uploads"])
                 for upload in producer["uploads"]:
