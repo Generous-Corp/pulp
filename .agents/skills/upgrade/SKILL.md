@@ -351,6 +351,10 @@ commit that added the note), appending to its `vX.Y.Z.md`. A note sitting in
 after release that `v<assigned>.md` exists and that `git merge-base --is-ancestor <merge> vX.Y.Z`
 is true against that tag and false against the previous one.
 
+A folded note may be long: `build_migration_index.py` splits its text for
+compilers that limit a C++ string literal, so never shorten a note to make the
+command line tool compile.
+
 ## Common breaking-change patterns
 
 These are the patterns that have shown up in Pulp migration notes. When

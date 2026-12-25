@@ -2700,6 +2700,10 @@ competes with the person waiting on their own build, which is the exact
 an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
+A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
+`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+stand still for minutes without an error, so check `ps -o pri` (4 = background)
+before looking for a hang.
 
 ### The pre-push coverage build skips itself on a starved host: a skip, not a pass
 
@@ -11656,6 +11660,16 @@ macos-15 + ubuntu-24.04: builds Pulp, `cmake --install`s it to a temp
 prefix, then configures a minimal downstream `find_package(Pulp)` +
 `pulp_add_plugin(...)` project against that prefix. Failures here
 match what a real downstream (e.g. Spectr) would hit.
+
+On Linux it also runs `tools/ci/documented_packages_smoke.sh`, which builds an
+editor plug-in in a clean `ubuntu:24.04` container with exactly the packages the
+`apt-get install` line of `docs/guides/platforms/linux.md` names. If that fails
+because a library is missing, either stop the SDK from needing it (load it at
+run time, as Pulp does with libjack) or add it to the guide and to
+`kDevPackages` in `tools/cli/cli_doctor_helpers.cpp`. Adding it to the runner's
+own package set hides the fault from users. The target check beside it rejects
+a system library named by full path: `${X11_LIBRARIES}` and most `Find*` results
+are paths, and a static library passes its link line on to every consumer.
 
 Defense-in-depth guard: greps the installed CMake config files for
 `${CMAKE_SOURCE_DIR}/tools/cmake/...` or `${CMAKE_SOURCE_DIR}/core/...` —

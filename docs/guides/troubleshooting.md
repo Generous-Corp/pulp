@@ -99,6 +99,7 @@ Each failed check includes a fix command. Common ones:
 | git-lfs missing | `brew install git-lfs && git lfs install` |
 | VST3 SDK missing | `git clone --depth 1 --recursive --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk.git external/vst3sdk` |
 | ALSA headers missing | `sudo apt install libasound2-dev` (Linux) |
+| X11 and fontconfig headers missing | `sudo apt install libx11-dev libfontconfig-dev` (Linux) |
 
 ### No C++20 support
 

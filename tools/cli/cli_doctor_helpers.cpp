@@ -590,24 +590,50 @@ std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool sta
 #endif
 
 #ifdef __linux__
-    if (doctor_check_matches_only_filter(only_filter, "ALSA dev headers")) {
-        DoctorCheck c{"ALSA dev headers", false, {}, {}};
-        int rc = std::system("pkg-config --exists alsa 2>/dev/null");
-        if (rc == 0) {
+    // What building against the SDK needs besides a compiler. The Linux guide
+    // (docs/guides/platforms/linux.md) lists the same packages, and CI builds
+    // a plug-in on a machine with only those.
+    struct DevPackages {
+        const char* check;
+        const char* includes; // preprocessed, because pkg-config may be absent
+        const char* detail;
+        const char* apt;
+        const char* dnf;
+        const char* pacman;
+        const char* zypper;
+    };
+    static constexpr DevPackages kDevPackages[] = {
+        {"ALSA dev headers", "#include <alsa/asoundlib.h>", "alsa/asoundlib.h", "libasound2-dev",
+         "alsa-lib-devel", "alsa-lib", "alsa-devel"},
+        {"X11 and fontconfig dev headers",
+         "#include <X11/Xlib.h>\\n#include <fontconfig/fontconfig.h>",
+         "for plug-ins with an editor", "libx11-dev libfontconfig-dev",
+         "libX11-devel fontconfig-devel", "libx11 fontconfig", "libX11-devel fontconfig-devel"},
+    };
+    for (const auto& need : kDevPackages) {
+        if (!doctor_check_matches_only_filter(only_filter, need.check))
+            continue;
+        DoctorCheck c{need.check, false, {}, {}};
+        const std::string probe = std::string("printf '") + need.includes +
+                                  "\\n' | ${CXX:-c++} -E -x c++ - >/dev/null 2>&1";
+        if (std::system(probe.c_str()) == 0) {
             c.passed = true;
-            c.detail = "libasound2-dev";
+            c.detail = need.detail;
         } else {
-            auto distro_id = exec_output("grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'");
-            if (distro_id == "ubuntu" || distro_id == "debian" || distro_id == "pop" || distro_id == "mint")
-                c.fix = "sudo apt install libasound2-dev";
-            else if (distro_id == "fedora" || distro_id == "rhel" || distro_id == "centos")
-                c.fix = "sudo dnf install alsa-lib-devel";
-            else if (distro_id == "arch" || distro_id == "manjaro")
-                c.fix = "sudo pacman -S alsa-lib";
-            else if (distro_id == "opensuse" || distro_id == "sles")
-                c.fix = "sudo zypper install alsa-devel";
+            const auto distro =
+                exec_output("grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '\"'");
+            if (distro == "ubuntu" || distro == "debian" || distro == "pop" ||
+                distro == "linuxmint")
+                c.fix = std::string("sudo apt install ") + need.apt;
+            else if (distro == "fedora" || distro == "rhel" || distro == "centos")
+                c.fix = std::string("sudo dnf install ") + need.dnf;
+            else if (distro == "arch" || distro == "manjaro")
+                c.fix = std::string("sudo pacman -S ") + need.pacman;
+            else if (distro.starts_with("opensuse") || distro == "sles")
+                c.fix = std::string("sudo zypper install ") + need.zypper;
             else
-                c.fix = "Install ALSA development headers (check your distro's package manager)";
+                c.fix = std::string("Install the development packages for ") + need.check +
+                        " (Debian names: " + need.apt + ")";
         }
         checks.push_back(c);
     }

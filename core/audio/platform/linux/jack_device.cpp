@@ -4,9 +4,6 @@
 #include <cstring>
 #include <algorithm>
 
-extern "C" int jack_recompute_total_latencies(jack_client_t*)
-    __attribute__((weak));
-
 namespace pulp::audio::linux_platform {
 
 // JACK ports are registered one-per-channel and the device path hard-caps
@@ -80,8 +77,13 @@ bool JackDevice::open(const DeviceConfig& config) {
     config_ = config;
 
     // Open a JACK client connection
-    jack_status_t status;
-    client_ = jack_client_open(client_name_.c_str(), JackNoStartServer, &status);
+    api_ = jack_api();
+    if (!api_) {
+        runtime::log_error("JACK: libjack is not installed");
+        return false;
+    }
+    jack_status_t status{};
+    client_ = api_->client_open(client_name_.c_str(), JackNoStartServer, &status);
     if (!client_) {
         runtime::log_error("JACK: could not connect to server (status 0x{:x})",
             static_cast<unsigned>(status));
@@ -89,13 +91,10 @@ bool JackDevice::open(const DeviceConfig& config) {
     }
 
     // Set callbacks
-    jack_set_process_callback(client_, process_callback, this);
-    jack_on_shutdown(client_, shutdown_callback, this);
-    const bool latency_api_available =
-        jack_set_latency_callback != nullptr &&
-        jack_recompute_total_latencies != nullptr;
-    if (latency_api_available &&
-        jack_set_latency_callback(client_, latency_callback, this) != 0) {
+    api_->set_process_callback(client_, process_callback, this);
+    api_->on_shutdown(client_, shutdown_callback, this);
+    if (api_->set_latency_callback != nullptr &&
+        api_->set_latency_callback(client_, latency_callback, this) != 0) {
         runtime::log_error("JACK: could not register latency callback");
         close();
         return false;
@@ -106,8 +105,8 @@ bool JackDevice::open(const DeviceConfig& config) {
     output_ports_.resize(out_channels);
     for (int i = 0; i < out_channels; ++i) {
         std::string port_name = "output_" + std::to_string(i + 1);
-        output_ports_[i] = jack_port_register(client_, port_name.c_str(),
-            JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0);
+        output_ports_[i] = api_->port_register(client_, port_name.c_str(), JACK_DEFAULT_AUDIO_TYPE,
+                                               JackPortIsOutput, 0);
         if (!output_ports_[i]) {
             runtime::log_error("JACK: could not register output port {}", i);
             close();
@@ -120,8 +119,8 @@ bool JackDevice::open(const DeviceConfig& config) {
     input_ports_.resize(in_channels);
     for (int i = 0; i < in_channels; ++i) {
         std::string port_name = "input_" + std::to_string(i + 1);
-        input_ports_[i] = jack_port_register(client_, port_name.c_str(),
-            JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0);
+        input_ports_[i] = api_->port_register(client_, port_name.c_str(), JACK_DEFAULT_AUDIO_TYPE,
+                                              JackPortIsInput, 0);
         if (!input_ports_[i]) {
             runtime::log_error("JACK: could not register input port {}", i);
             close();
@@ -130,8 +129,8 @@ bool JackDevice::open(const DeviceConfig& config) {
     }
 
     // Update config with JACK's actual sample rate and buffer size
-    config_.sample_rate = static_cast<double>(jack_get_sample_rate(client_));
-    config_.buffer_size = static_cast<int>(jack_get_buffer_size(client_));
+    config_.sample_rate = static_cast<double>(api_->get_sample_rate(client_));
+    config_.buffer_size = static_cast<int>(api_->get_buffer_size(client_));
     runtime::log_info("JACK: connected as '{}' at {} Hz, buffer {} frames, {} out / {} in",
         client_name_, config_.sample_rate, config_.buffer_size,
         out_channels, in_channels);
@@ -141,8 +140,8 @@ bool JackDevice::open(const DeviceConfig& config) {
 void JackDevice::close() {
     if (client_) {
         if (is_running_.exchange(false, std::memory_order_acq_rel))
-            jack_deactivate(client_);
-        jack_client_close(client_);
+            api_->deactivate(client_);
+        api_->client_close(client_);
         client_ = nullptr;
     }
     invalidate_audio_io_timing();
@@ -163,7 +162,7 @@ bool JackDevice::start(AudioCallback callback) {
     sample_position_ = 0;
 
     // Activate the client — JACK will start calling process_callback
-    int err = jack_activate(client_);
+    int err = api_->activate(client_);
     if (err != 0) {
         runtime::log_error("JACK: could not activate client (error {})", err);
         callback_ = nullptr;
@@ -174,34 +173,28 @@ bool JackDevice::start(AudioCallback callback) {
     is_running_.store(true, std::memory_order_release);
 
     // Auto-connect to system playback ports
-    const char** playback_ports = jack_get_ports(client_, nullptr, nullptr,
-        JackPortIsPhysical | JackPortIsInput);
+    const char** playback_ports =
+        api_->get_ports(client_, nullptr, nullptr, JackPortIsPhysical | JackPortIsInput);
     if (playback_ports) {
         for (size_t i = 0; i < output_ports_.size() && playback_ports[i]; ++i) {
-            jack_connect(client_,
-                jack_port_name(output_ports_[i]),
-                playback_ports[i]);
+            api_->connect(client_, api_->port_name(output_ports_[i]), playback_ports[i]);
         }
-        jack_free(playback_ports);
+        api_->free(playback_ports);
     }
 
     // Auto-connect from system capture ports
-    const char** capture_ports = jack_get_ports(client_, nullptr, nullptr,
-        JackPortIsPhysical | JackPortIsOutput);
+    const char** capture_ports =
+        api_->get_ports(client_, nullptr, nullptr, JackPortIsPhysical | JackPortIsOutput);
     if (capture_ports) {
         for (size_t i = 0; i < input_ports_.size() && capture_ports[i]; ++i) {
-            jack_connect(client_,
-                capture_ports[i],
-                jack_port_name(input_ports_[i]));
+            api_->connect(client_, capture_ports[i], api_->port_name(input_ports_[i]));
         }
-        jack_free(capture_ports);
+        api_->free(capture_ports);
     }
 
     // JACK only defines connected-port latency after graph connections exist.
     // Recompute requests the server-owned latency callbacks for this graph.
-    if (jack_set_latency_callback != nullptr &&
-        jack_recompute_total_latencies != nullptr &&
-        jack_recompute_total_latencies(client_) != 0)
+    if (api_->recompute_total_latencies != nullptr && api_->recompute_total_latencies(client_) != 0)
         invalidate_audio_io_timing();
 
     return true;
@@ -213,7 +206,7 @@ void JackDevice::stop() {
     is_running_.store(false, std::memory_order_release);
 
     if (client_) {
-        jack_deactivate(client_);
+        api_->deactivate(client_);
     }
 
     callback_ = nullptr;
@@ -230,8 +223,8 @@ DeviceInfo JackDevice::info() const {
     if (client_) {
         info.max_output_channels = static_cast<int>(output_ports_.size());
         info.max_input_channels = static_cast<int>(input_ports_.size());
-        info.sample_rates.push_back(static_cast<double>(jack_get_sample_rate(client_)));
-        info.buffer_sizes.push_back(static_cast<int>(jack_get_buffer_size(client_)));
+        info.sample_rates.push_back(static_cast<double>(api_->get_sample_rate(client_)));
+        info.buffer_sizes.push_back(static_cast<int>(api_->get_buffer_size(client_)));
     } else {
         info.max_output_channels = 2;
         info.max_input_channels = 2;
@@ -242,12 +235,14 @@ DeviceInfo JackDevice::info() const {
 }
 
 double JackDevice::sample_rate() const {
-    if (client_) return static_cast<double>(jack_get_sample_rate(client_));
+    if (client_)
+        return static_cast<double>(api_->get_sample_rate(client_));
     return config_.sample_rate;
 }
 
 int JackDevice::buffer_size() const {
-    if (client_) return static_cast<int>(jack_get_buffer_size(client_));
+    if (client_)
+        return static_cast<int>(api_->get_buffer_size(client_));
     return config_.buffer_size;
 }
 
@@ -314,9 +309,10 @@ void JackDevice::publish_latency(jack_latency_callback_mode_t mode) noexcept {
     jack_latency_range_t aggregate{};
     const auto& ports = mode == JackCaptureLatency ? input_ports_ : output_ports_;
     for (auto* port : ports) {
-        if (jack_port_connected(port) <= 0) continue;
+        if (api_->port_connected(port) <= 0)
+            continue;
         jack_latency_range_t range{};
-        jack_port_get_latency_range(port, mode, &range);
+        api_->port_get_latency_range(port, mode, &range);
         if (!present) {
             aggregate = range;
         } else {
@@ -331,7 +327,7 @@ void JackDevice::publish_latency(jack_latency_callback_mode_t mode) noexcept {
     const auto& destinations =
         mode == JackCaptureLatency ? output_ports_ : input_ports_;
     for (auto* port : destinations)
-        jack_port_set_latency_range(port, mode, &aggregate);
+        api_->port_set_latency_range(port, mode, &aggregate);
 
     if (mode == JackCaptureLatency) {
         staged_input_total_latency_frames_ = aggregate.max;
@@ -352,8 +348,8 @@ void JackDevice::publish_latency(jack_latency_callback_mode_t mode) noexcept {
         return;
     }
     timing_sequence_.fetch_add(1, std::memory_order_acq_rel);
-    period_frames_.store(jack_get_buffer_size(client_), std::memory_order_relaxed);
-    timing_sample_rate_hz_.store(jack_get_sample_rate(client_), std::memory_order_relaxed);
+    period_frames_.store(api_->get_buffer_size(client_), std::memory_order_relaxed);
+    timing_sample_rate_hz_.store(api_->get_sample_rate(client_), std::memory_order_relaxed);
     input_total_latency_frames_.store(
         staged_input_total_latency_frames_, std::memory_order_relaxed);
     output_total_latency_frames_.store(
@@ -371,7 +367,7 @@ int JackDevice::process_callback(jack_nframes_t nframes, void* arg) {
     if (!self->callback_ || !self->is_running_.load(std::memory_order_relaxed)) {
         // Silence all outputs
         for (auto* port : self->output_ports_) {
-            auto* buf = static_cast<float*>(jack_port_get_buffer(port, nframes));
+            auto* buf = static_cast<float*>(self->api_->port_get_buffer(port, nframes));
             std::memset(buf, 0, nframes * sizeof(float));
         }
         return 0;
@@ -382,19 +378,19 @@ int JackDevice::process_callback(jack_nframes_t nframes, void* arg) {
     const float* in_ptrs[8] = {};
 
     for (size_t i = 0; i < self->output_ports_.size() && i < 8; ++i) {
-        out_ptrs[i] = static_cast<float*>(
-            jack_port_get_buffer(self->output_ports_[i], nframes));
+        out_ptrs[i] =
+            static_cast<float*>(self->api_->port_get_buffer(self->output_ports_[i], nframes));
     }
     for (size_t i = 0; i < self->input_ports_.size() && i < 8; ++i) {
-        in_ptrs[i] = static_cast<const float*>(
-            jack_port_get_buffer(self->input_ports_[i], nframes));
+        in_ptrs[i] =
+            static_cast<const float*>(self->api_->port_get_buffer(self->input_ports_[i], nframes));
     }
 
     BufferView<const float> input(in_ptrs, self->input_ports_.size(), nframes);
     BufferView<float> output(out_ptrs, self->output_ports_.size(), nframes);
 
     CallbackContext ctx;
-    ctx.sample_rate = static_cast<double>(jack_get_sample_rate(self->client_));
+    ctx.sample_rate = static_cast<double>(self->api_->get_sample_rate(self->client_));
     ctx.buffer_size = static_cast<int>(nframes);
     ctx.sample_position = self->sample_position_;
 
@@ -413,10 +409,13 @@ void JackDevice::shutdown_callback(void* arg) {
 }
 
 bool jack_is_available() {
-    jack_status_t status;
-    jack_client_t* client = jack_client_open("pulp_probe", JackNoStartServer, &status);
+    const JackApi* api = jack_api();
+    if (!api)
+        return false;
+    jack_status_t status{};
+    jack_client_t* client = api->client_open("pulp_probe", JackNoStartServer, &status);
     if (client) {
-        jack_client_close(client);
+        api->client_close(client);
         return true;
     }
     return false;
@@ -437,13 +436,14 @@ std::vector<DeviceInfo> JackSystem::enumerate_devices() {
     info.buffer_sizes = {64, 128, 256, 512, 1024};
     info.is_default_input = true;
     info.is_default_output = true;
-    jack_status_t status;
-    if (jack_client_t* probe = jack_client_open(
-            "pulp_enum", JackNoStartServer, &status)) {
-        info.sample_rates = {static_cast<double>(jack_get_sample_rate(probe))};
-        int bs = static_cast<int>(jack_get_buffer_size(probe));
+    const JackApi* api = jack_api();
+    jack_status_t status{};
+    if (jack_client_t* probe =
+            api ? api->client_open("pulp_enum", JackNoStartServer, &status) : nullptr) {
+        info.sample_rates = {static_cast<double>(api->get_sample_rate(probe))};
+        int bs = static_cast<int>(api->get_buffer_size(probe));
         if (bs > 0) info.buffer_sizes = {bs};
-        jack_client_close(probe);
+        api->client_close(probe);
     }
     return {info};
 }

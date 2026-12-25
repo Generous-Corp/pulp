@@ -112,15 +112,73 @@ TEST_CASE("NSIS script per-user install uses LOCALAPPDATA", "[ship][installer]")
     REQUIRE_THAT(script, ContainsSubstring("RequestExecutionLevel user"));
 }
 
-TEST_CASE("NSIS script admin install uses PROGRAMFILES and HKLM", "[ship][installer]") {
+TEST_CASE("NSIS script admin install uses the 64-bit program folder and HKLM",
+          "[ship][installer]") {
     auto config = make_test_config();
     config.per_user_install = false;
     auto script = generate_nsis_script(config);
 
-    REQUIRE_THAT(script, ContainsSubstring("$PROGRAMFILES"));
+    REQUIRE_THAT(script, ContainsSubstring("InstallDir \"$PROGRAMFILES64\\"));
     REQUIRE_THAT(script, ContainsSubstring("RequestExecutionLevel admin"));
     REQUIRE_THAT(script, ContainsSubstring("InstallDirRegKey HKLM"));
     REQUIRE_THAT(script, ContainsSubstring("WriteRegStr HKLM"));
+}
+
+TEST_CASE("NSIS script never names the 32-bit folders or registry view as a destination",
+          "[ship][installer]") {
+    auto config = make_test_config();
+    config.plugins.push_back({"/path/to/TestPlugin.exe", "", "standalone"});
+    const auto script = generate_nsis_script(config);
+
+    // In a 32-bit NSIS installer the names without a suffix are the x86 folders.
+    for (const std::string folder : {"$PROGRAMFILES", "$COMMONFILES"}) {
+        REQUIRE_THAT(script, ContainsSubstring(folder + "64\\"));
+        REQUIRE_THAT(script, !ContainsSubstring(folder + "\\"));
+        REQUIRE_THAT(script, !ContainsSubstring("SetOutPath \"" + folder + "32"));
+    }
+    REQUIRE_THAT(script, ContainsSubstring("Function .onInit\n  SetRegView 64"));
+    REQUIRE_THAT(script, ContainsSubstring("Function un.onInit\n  SetRegView 64"));
+}
+
+TEST_CASE("NSIS script creates the install folder before it writes the uninstaller",
+          "[ship][installer]") {
+    // A VST3- or CLAP-only installer has no section that installs to $INSTDIR.
+    const auto script = generate_nsis_script(make_test_config());
+    REQUIRE_THAT(script, ContainsSubstring("SetOutPath \"$INSTDIR\"\n"
+                                           "  WriteUninstaller \"$INSTDIR\\uninstall.exe\""));
+}
+
+TEST_CASE("NSIS admin script removes an earlier 32-bit install before it writes files",
+          "[ship][installer]") {
+    auto config = make_test_config();
+    const auto script = generate_nsis_script(config);
+
+    const auto removal = script.find("Section \"-Remove32BitInstall\"");
+    REQUIRE(removal != std::string::npos);
+    REQUIRE(removal < script.find("Section \"TestPlugin (VST3)\""));
+    REQUIRE_THAT(script, ContainsSubstring("ExecWait '\"$R0\" /S _?=$R2'"));
+    REQUIRE_THAT(script, ContainsSubstring("Delete \"$COMMONFILES32\\VST3\\TestPlugin.vst3\""));
+    REQUIRE_THAT(script, ContainsSubstring("Delete \"$COMMONFILES32\\CLAP\\TestPlugin.clap\""));
+    // Only this publisher's install, or one from the versions that wrote "Pulp".
+    REQUIRE_THAT(script, ContainsSubstring("StrCmp $R1 \"TestCorp\" old_remove"));
+    REQUIRE_THAT(script, ContainsSubstring("StrCmp $R1 \"Pulp\" old_remove old_done"));
+    // Any other uninstall command belongs to another installer.
+    REQUIRE_THAT(script, ContainsSubstring("StrCmp $R2 \"\\uninstall.exe\" 0 old_done"));
+
+    config.per_user_install = true;
+    const auto user_script = generate_nsis_script(config);
+    REQUIRE(user_script.find("Remove32BitInstall") == std::string::npos);
+    REQUIRE(user_script.find("SetRegView") == std::string::npos);
+}
+
+TEST_CASE("NSIS script never names a whole plug-in folder in a delete", "[ship][installer]") {
+    auto config = make_test_config();
+    config.plugins = {{"build/VST3/Slash.vst3/", "", "vst3"}, {"", "", "vst3"}, {"/", "", "clap"}};
+    const auto script = generate_nsis_script(config);
+    REQUIRE_THAT(script, ContainsSubstring("RMDir /r \"$COMMONFILES32\\VST3\\Slash.vst3\""));
+    REQUIRE_THAT(script, !ContainsSubstring("\\VST3\\\""));
+    REQUIRE_THAT(script, !ContainsSubstring("\\CLAP\\\""));
+    REQUIRE_THAT(script, !ContainsSubstring("File \"\""));
 }
 
 TEST_CASE("NSIS script per-user install uses HKCU registry", "[ship][installer]") {
@@ -198,7 +256,7 @@ TEST_CASE("NSIS script recurses into directory bundles", "[ship][installer]") {
     auto script = generate_nsis_script(config);
 
     REQUIRE_THAT(script, ContainsSubstring("File /r \"" + bundle.string() + "\""));
-    REQUIRE_THAT(script, ContainsSubstring("RMDir /r \"$COMMONFILES\\VST3\\TestPlugin.vst3\""));
+    REQUIRE_THAT(script, ContainsSubstring("RMDir /r \"$COMMONFILES64\\VST3\\TestPlugin.vst3\""));
 }
 
 TEST_CASE("NSIS script maps standalone and unknown formats to INSTDIR", "[ship][installer]") {
@@ -237,7 +295,8 @@ TEST_CASE("NSIS script honors configured output path and install root",
     auto script = generate_nsis_script(config);
 
     REQUIRE_THAT(script, ContainsSubstring("OutFile \"dist/TestPlugin Setup.exe\""));
-    REQUIRE_THAT(script, ContainsSubstring("InstallDir \"$PROGRAMFILES\\Acme Audio\\TestPlugin\""));
+    REQUIRE_THAT(script,
+                 ContainsSubstring("InstallDir \"$PROGRAMFILES64\\Acme Audio\\TestPlugin\""));
     REQUIRE_THAT(script, ContainsSubstring("InstallDirRegKey HKLM \"Software\\Acme Audio\\TestPlugin\""));
 }
 
@@ -253,7 +312,7 @@ TEST_CASE("NSIS script installs file plugins without recursive flag",
 
     REQUIRE_THAT(script, ContainsSubstring("File \"" + plugin.string() + "\""));
     REQUIRE(script.find("File /r \"" + plugin.string() + "\"") == std::string::npos);
-    REQUIRE_THAT(script, ContainsSubstring("Delete \"$COMMONFILES\\CLAP\\TestPlugin.clap\""));
+    REQUIRE_THAT(script, ContainsSubstring("Delete \"$COMMONFILES64\\CLAP\\TestPlugin.clap\""));
 }
 
 TEST_CASE("NSIS script uses per-user plugin common directories",
@@ -279,7 +338,7 @@ TEST_CASE("NSIS script keeps install_dir field non-authoritative for format dest
     };
     auto script = generate_nsis_script(config);
 
-    REQUIRE_THAT(script, ContainsSubstring("SetOutPath \"$COMMONFILES\\VST3\""));
-    REQUIRE_THAT(script, ContainsSubstring("SetOutPath \"$COMMONFILES\\CLAP\""));
+    REQUIRE_THAT(script, ContainsSubstring("SetOutPath \"$COMMONFILES64\\VST3\""));
+    REQUIRE_THAT(script, ContainsSubstring("SetOutPath \"$COMMONFILES64\\CLAP\""));
     REQUIRE(script.find("C:/Ignored") == std::string::npos);
 }
