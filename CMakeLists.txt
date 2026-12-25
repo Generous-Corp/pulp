@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.308.1
+    VERSION 1.310.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -1594,6 +1594,9 @@ if(ANDROID)
             integrations/legacy-platform-hosts/android/src/surface_runtime_android.cpp
         )
         target_link_libraries(pulp-jni PRIVATE pulp::render)
+    endif()
+    if(PULP_ANDROID_VELLUM_UI)
+        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)
     endif()
     # Ensure all static library symbols are included (needed for JNI registration)
     # Ensure JNI exports from static libs are included in the shared lib.

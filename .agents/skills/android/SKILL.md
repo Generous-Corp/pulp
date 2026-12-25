@@ -863,6 +863,15 @@ activity loads it with a blank surface. For a legacy UI build, configure
 with `-DPULP_ANDROID_UI=ON`. When building through Gradle, change the explicit
 CMake argument there as well.
 
+### Linking the Vellum SDK
+
+`./gradlew assembleDebug -Ppulp.android.vellumUi=true` sets
+`PULP_ANDROID_VELLUM_UI`, which links `pulp-jni` against an installed Vellum SDK
+for Android. Set `CMAKE_PREFIX_PATH` to that SDK: `pulp.lock` has no Android
+entry yet, so configure stops with an error without it. The link lives in
+`integrations/pulp-vellum-android/`, because `core_vellum_direction.py` allows
+no Vellum target in the root `CMakeLists.txt`.
+
 ### Guard PulpAndroid.cmake with if(ANDROID)
 
 The `include(PulpAndroid.cmake)` in root CMakeLists.txt must be wrapped in `if(ANDROID)` to prevent any side effects on non-Android builds:
@@ -1071,7 +1080,7 @@ The Activity lifecycle causes surface destroy/recreate during normal transitions
 
 1. **Don't stop the synth in `android_surface_destroyed()`** — the surface gets destroyed and recreated during Activity transitions. The synth should survive this.
 2. **Don't abandon audio focus in `onPause()`** — the Activity gets briefly paused during surface transitions. Move `abandonFocus()` to `onDestroy()`.
-3. **Stop the synth only in `nativeOnShutdown()`** — called from `onDestroy()` when the Activity is actually going away.
+3. **Stop the synth only in `nativeOnShutdown()`**, called from `onDestroy()` when the Activity is actually going away. All Activities share one synth, and Android can destroy an old one after a new one has started, so only the newest Activity makes this call.
 
 Violating any of these causes audio to play for 0.4–1.7 seconds then go silent, making it look like an emulator bug when it's actually a lifecycle bug.
 

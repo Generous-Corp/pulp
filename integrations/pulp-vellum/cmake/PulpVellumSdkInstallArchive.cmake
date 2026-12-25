@@ -8,6 +8,9 @@
 # file against that manifest. A Vellum that was not staged (a local Vellum_DIR)
 # carries only sdk/.
 #   PULP_VELLUM_SDK_ROOT, PULP_VELLUM_SDK_DEST
+# A generated cmake_install.cmake sets no policies, and CMake 3 then has no
+# IN_LIST and drops empty list elements.
+cmake_policy(VERSION 3.24)
 get_filename_component(_pulp_vellum_staging "${PULP_VELLUM_SDK_ROOT}/.." ABSOLUTE)
 set(_pulp_vellum_manifest "${_pulp_vellum_staging}/pulp-sdk-manifest.txt")
 if(NOT EXISTS "${_pulp_vellum_staging}/pulp-sdk-digest.txt" OR NOT EXISTS "${_pulp_vellum_manifest}")

@@ -234,7 +234,8 @@ class GateLegTests(unittest.TestCase):
         names how long the gate waited on it after the SDK legs finished, so a
         job log attributes the gate's wall time to the leg that spent it."""
         harness = self.harness()
-        proc = harness.run(STUB_GPU_SLEEP="2")
+        # Long against the stub SDK legs, so that most of it is still ahead when they finish.
+        proc = harness.run(STUB_GPU_SLEEP="8")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         done = dict(re.findall(r"^iOS compile: (.+) done \((\d+)s\)$", proc.stdout, re.M))
         for step in (
@@ -248,16 +249,19 @@ class GateLegTests(unittest.TestCase):
             "iphonesimulator AUv3 ad-hoc signing",
         ):
             self.assertIn(step, done, proc.stdout)
-        self.assertGreaterEqual(int(done["iphonesimulator GPU example build"]), 2)
+        self.assertGreaterEqual(int(done["iphonesimulator GPU example build"]), 8)
         sdk_total = re.search(r"^iOS compile: SDK legs total \((\d+)s\)$", proc.stdout, re.M)
         self.assertIsNotNone(sdk_total, proc.stdout)
         gpu_total = re.search(
             r"^iOS compile: GPU leg total \((\d+)s, waited (\d+)s after the SDK legs\)$",
             proc.stdout, re.M)
         self.assertIsNotNone(gpu_total, proc.stdout)
-        self.assertGreaterEqual(int(gpu_total.group(1)), 2)
-        # The stub SDK legs finish instantly, so the whole GPU sleep is wait.
-        self.assertGreaterEqual(int(gpu_total.group(2)), 1)
+        self.assertGreaterEqual(int(gpu_total.group(1)), 8)
+        # The gate waits for whatever of the GPU leg outlasts the SDK legs. The stub SDK legs are
+        # quick but a loaded runner can spend a second or more in them, which comes off the wait;
+        # one second more is the whole-second rounding of the two readings.
+        self.assertGreaterEqual(
+            int(gpu_total.group(2)), int(gpu_total.group(1)) - int(sdk_total.group(1)) - 1)
         self.assertGreaterEqual(int(gpu_total.group(1)), int(sdk_total.group(1)))
 
     def test_failed_step_reports_elapsed_seconds(self) -> None:

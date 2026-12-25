@@ -570,8 +570,13 @@ falls back), links `v8::v8`, and then fills in the provider-identity compile
 defs from the resolved artifact: `PULP_V8_PROVIDER_KIND` (`v8builder`),
 `PULP_V8_PROVIDER_PATH` (`${V8_RUNTIME_LIBRARY}`), and
 `PULP_V8_EXPECTED_RUNTIME_VERSION` (parsed from the V8 dependency's pinned tag
-in `manifest.json`). The build-tree rpath for `@rpath/libv8.dylib` is handled
-by FindV8's imported target. This is the explicit V8 lane only — it does NOT
+in `manifest.json`). Executables that stay in the build tree find
+`@rpath/libv8.dylib` through CMake's build rpath. macOS plug-in and standalone
+bundles do not: `PulpViewJsEngines.cmake` registers `v8::v8` with
+`pulp_register_macho_linked_runtime_dependency_target()`, which copies the dylib
+beside each binary that loads it, and the bundle check fails the build when it is
+absent (`cmake-v8-bundle-runtime` covers both). Linux and Windows bundles do not
+get a copy. This is the explicit V8 lane only. It does NOT
 change the engine default (`auto` stays QuickJS; iOS is a configure-time
 `FATAL_ERROR` because Pulp has no accepted device/AUv3 V8 runtime or packaging
 contract for the simulator-only jitless provider).
@@ -1092,6 +1097,15 @@ might receive `var(--name)` from JSX — see the `fontFamily` /
 `color` / `borderColor*` / `outlineColor` / `textDecorationColor` /
 `textShadowColor` / `shadowColor` / `background` cases for the
 canonical wiring.
+
+### An engine can be closed while its script is running
+
+`ScriptEngine::close()` is for an editor that its host closes from inside a
+script's native call. The engine cannot be destroyed then, because the backend's
+frames are on the stack. After `close()` every registered native function and
+every evaluate, invoke and pump does nothing; the owner hands the engine to
+`EditorCallScope::release()`, which destroys it when the outermost call into the
+editor has returned. A new way to register or run code needs the same check.
 
 ### Native global name ownership lives in the `JsEngine` base, not per-backend
 
