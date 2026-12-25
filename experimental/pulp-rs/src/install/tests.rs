@@ -1325,3 +1325,15 @@ fn install_extracted_without_a_shipped_runtime_leaves_the_slot_alone() {
     install_extracted(&runtime_plan(bin_dir.path()), &arch).unwrap();
     assert!(!bin_dir.path().join(shared_runtime_basename()).exists());
 }
+
+#[test]
+fn windows_uses_its_own_tar_when_it_has_one() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(windows_tar_program(root.path()), PathBuf::from("tar"));
+
+    let system32 = root.path().join("System32");
+    fs::create_dir(&system32).unwrap();
+    let tar = system32.join("tar.exe");
+    fs::write(&tar, b"").unwrap();
+    assert_eq!(windows_tar_program(root.path()), tar);
+}

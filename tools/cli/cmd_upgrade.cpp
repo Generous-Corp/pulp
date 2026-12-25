@@ -14,6 +14,7 @@
 #include "private_temp_dir.hpp"
 #include "release_checksum.hpp"
 #include "release_floors_gen.h"
+#include "tar_program.hpp"
 #include "update_check.hpp"
 #include "upgrade_install.hpp"
 #include "upgrade_url.hpp"
@@ -381,8 +382,8 @@ int cmd_upgrade(const std::vector<std::string>& args) {
             std::cout << "  " << verdict.message << "\n";
     }
 
-    rc =
-        run("tar -xzf " + shell_quote(fs::path(tmp_dir) / tarball) + " -C " + shell_quote(tmp_dir));
+    rc = run(pulp::cli::tar_program() + " -xzf " + shell_quote(fs::path(tmp_dir) / tarball) +
+             " -C " + shell_quote(tmp_dir));
     if (rc != 0) {
         std::cerr << "Extraction failed.\n";
         discard_tmp();

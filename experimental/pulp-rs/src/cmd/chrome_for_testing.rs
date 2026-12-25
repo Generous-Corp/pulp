@@ -339,17 +339,18 @@ fn extract_verified_archive_with(
     destination: &Path,
     extractor: ZipExtractor,
 ) -> Result<()> {
-    let (program, inspect_args): (&str, &[&str]) = match extractor {
-        ZipExtractor::Unzip => ("unzip", &["-Z1"]),
-        ZipExtractor::Tar => ("tar", &["-tf"]),
+    let (program, inspect_args): (PathBuf, &[&str]) = match extractor {
+        ZipExtractor::Unzip => (PathBuf::from("unzip"), &["-Z1"]),
+        ZipExtractor::Tar => (crate::install::tar_program(), &["-tf"]),
     };
-    let listing = Command::new(program)
+    let listing = Command::new(&program)
         .args(inspect_args)
         .arg(archive)
         .output()
         .map_err(|e| {
             CliError::Other(format!(
-                "could not inspect Chrome-for-Testing archive with {program}: {e}"
+                "could not inspect Chrome-for-Testing archive with {}: {e}",
+                program.display()
             ))
         })?;
     if !listing.status.success() {

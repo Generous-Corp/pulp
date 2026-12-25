@@ -8,9 +8,13 @@
 // stale-cache bug.
 
 #include "../tools/cli/sdk_cache_paths.hpp"
+#include "../tools/cli/tar_program.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using pulp::cli::sdk_tarball_filename;
@@ -103,4 +107,25 @@ TEST_CASE("sdk_tarball_filename: literal input is preserved for cache-key transp
             "pulp-sdk-v 0.92.0 -linux x64.tar.gz");
     REQUIRE(legacy_unversioned_sdk_tarball_filename("linux x64") ==
             "pulp-sdk-linux x64.tar.gz");
+}
+
+TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on PATH",
+          "[cli][cache]") {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("pulp-tar-" + std::to_string(stamp));
+    fs::create_directories(root / "System32");
+    CHECK(pulp::cli::windows_tar_program(root.string()) == "tar");
+
+    const auto tar = root / "System32" / "tar.exe";
+    std::ofstream(tar) << "";
+    CHECK(pulp::cli::windows_tar_program(root.string()) == tar.string());
+
+    CHECK(pulp::cli::windows_tar_program("") == "tar");
+    // Unquoted in a command line, a path with a space would split.
+    const auto spaced = root / "with space";
+    fs::create_directories(spaced / "System32");
+    std::ofstream(spaced / "System32" / "tar.exe") << "";
+    CHECK(pulp::cli::windows_tar_program(spaced.string()) == "tar");
+    fs::remove_all(root);
 }
