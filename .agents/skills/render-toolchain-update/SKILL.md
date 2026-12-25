@@ -342,6 +342,12 @@ retain those fields in the PR/landing evidence.
     generation and performs no download. Skip or defer a host only with an
     explicit offline/retired disposition; never copy a checkout cache between
     machines.
+    Run both fetchers for every platform before opening the change. The V8
+    entry's `pair_manifest_sha256` hashes the `pair` object in the release
+    metadata, so it moves with every V8 pin, and no unit test compares it with
+    the release: a stale value fails only when an archive is fetched. Then build
+    with `PULP_JS_ENGINE=v8`. The default engine is QuickJS, so an ordinary build
+    does not compile choc's V8 bridge against the new headers.
 14. Tell the people and agents building on other machines, especially Windows
     builders and the GPU/front-end lanes: the new tags, what moved in the
     release notes, the prewarm commands above, and any new toolchain floor. A
@@ -369,6 +375,10 @@ retain those fields in the PR/landing evidence.
 
 ## Common traps
 
+- `external/skia-build/VERSION.md` is parsed into every bundle's build info.
+  Keep its `**Release:**` value equal to the manifest's Skia version and keep the
+  words "Skia branch tip is" before the commit; `cmake-bundle-build-info-contract`
+  checks both, and only a configured tree runs it.
 - **Skia and its Dawn archive are invisible to CMake's dependency provider.**
   They come from `fetch_skia_for_release.py`, not from `find_package()` or
   FetchContent, so `PulpDependencies.cmake` and `PulpSkiaDawnProvider.cmake`
@@ -446,7 +456,9 @@ retain those fields in the PR/landing evidence.
   therefore lands in Vellum's lock first, then one Pulp change moves the Skia
   entry, the drift-check commit and the gpu-runtime pin together; pointing
   either commit elsewhere is the negative control. The read is fail-closed (no
-  network means `--strict` fails); `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
+  network means `--strict` fails, reported as `could not check, network` rather
+  than as a pin problem); a file read once is kept by commit in
+  `~/.cache/pulp/pinned-files`, and `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
   the same commit from a local clone.
 - macOS builds forward the GPU device layer to gpu-runtime by default
   (`PULP_USE_GPU_RUNTIME=ON`, `tools/cmake/PulpGpuRuntime.cmake`); `OFF` builds
@@ -533,6 +545,13 @@ retain those fields in the PR/landing evidence.
   their portable releases with a normal ubuntu-latest artifact.
 - `fetch_skia_for_release.py` platform keys must match the manifest exactly (notably
   `wasm-wasm32`).
+- A new wasm slice can come from a newer Emscripten than the web lanes install.
+  Compare the release's `emsdk-toolchain` asset with
+  `determinism.web_toolchain.emscripten`, move both together, and dispatch
+  `web-plugins.yml` yourself: a manifest-only change does not trigger it.
+  A mismatched pair fails to link on libc++ symbols such as
+  `std::__2::__atomic_notify_one_global_table`, in both directions, so neither
+  half can land first.
 - After a Skia pin bump, the gate VMs download the new archive until each tartci
   host's artifact cache holds it (`scripts/artifact-cache.sh add --url <asset>
   --sha256 <pin>` in tartci). That is a speed loss only: the fetcher prefers

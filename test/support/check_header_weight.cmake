@@ -41,7 +41,7 @@ if(DEFINED MAX_LINES_LIBSTDCXX AND NOT "${MAX_LINES_LIBSTDCXX}" STREQUAL ""
     message(STATUS "${HEADER}: libstdc++ line budget of ${MAX_LINES}")
 endif()
 if(RELAX_LINE_BUDGET)
-    message(STATUS "${HEADER}: line budget of ${MAX_LINES} not enforced on this toolchain")
+    message(STATUS "${HEADER}: line budget of ${MAX_LINES} skipped: ${RELAX_REASON}")
 elseif(_lines GREATER MAX_LINES)
     message(FATAL_ERROR "${HEADER}: ${_lines} preprocessed lines, over its budget of ${MAX_LINES}")
 endif()
