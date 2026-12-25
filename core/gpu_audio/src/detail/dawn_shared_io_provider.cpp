@@ -2146,31 +2146,31 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
     if (!impl_ || !impl_->accepting || impl_->a2 || handles.empty() ||
         !validate_a2_spec(spec).accepted())
         return false;
-    const auto shader_plan = make_a2_shader_plan(spec);
-    if (!shader_plan || shader_plan->params.empty() || shader_plan->state_samples == 0)
-        return false;
-    const auto block_bytes = static_cast<std::uint64_t>(spec.block_size) * sizeof(float);
-    if (block_bytes > std::numeric_limits<std::size_t>::max())
-        return false;
-    for (const auto& handle : handles) {
-        if (!validate_slot_buffers(handle) || handle.slot >= impl_->slots.size())
-            return false;
-        const auto* slot = impl_->slots[handle.slot];
-        if (slot == nullptr || slot->retired || slot->input_logical_bytes < block_bytes ||
-            slot->output_logical_bytes < block_bytes)
-            return false;
-    }
-    const auto history_bytes =
-        static_cast<std::uint64_t>(shader_plan->state_samples) * sizeof(float);
-    const auto params_bytes =
-        static_cast<std::uint64_t>(shader_plan->params.size()) * sizeof(std::uint32_t);
-    const auto weights_bytes = static_cast<std::uint64_t>(spec.weights.size()) * sizeof(float);
-    if (history_bytes > std::numeric_limits<std::size_t>::max() ||
-        params_bytes > std::numeric_limits<std::size_t>::max() ||
-        weights_bytes > std::numeric_limits<std::size_t>::max())
-        return false;
-
     try {
+        const auto shader_plan = make_a2_shader_plan(spec);
+        if (!shader_plan || shader_plan->params.empty() || shader_plan->state_samples == 0)
+            return false;
+        const auto block_bytes = static_cast<std::uint64_t>(spec.block_size) * sizeof(float);
+        if (block_bytes > std::numeric_limits<std::size_t>::max())
+            return false;
+        for (const auto& handle : handles) {
+            if (!validate_slot_buffers(handle) || handle.slot >= impl_->slots.size())
+                return false;
+            const auto* slot = impl_->slots[handle.slot];
+            if (slot == nullptr || slot->retired || slot->input_logical_bytes < block_bytes ||
+                slot->output_logical_bytes < block_bytes)
+                return false;
+        }
+        const auto history_bytes =
+            static_cast<std::uint64_t>(shader_plan->state_samples) * sizeof(float);
+        const auto params_bytes =
+            static_cast<std::uint64_t>(shader_plan->params.size()) * sizeof(std::uint32_t);
+        const auto weights_bytes = static_cast<std::uint64_t>(spec.weights.size()) * sizeof(float);
+        if (history_bytes > std::numeric_limits<std::size_t>::max() ||
+            params_bytes > std::numeric_limits<std::size_t>::max() ||
+            weights_bytes > std::numeric_limits<std::size_t>::max())
+            return false;
+
         auto plan = std::make_unique<Impl::A2Plan>();
         plan->block_size = spec.block_size;
         plan->channels = a2_channels(spec.kind);

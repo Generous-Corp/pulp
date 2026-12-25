@@ -12,11 +12,15 @@ namespace pulp::gpu_audio::detail {
 
 namespace {
 std::optional<std::size_t> history_size(const A2ProgramSpec& spec) noexcept {
-    const auto plan = make_a2_shader_plan(spec);
-    if (!plan || static_cast<std::uint64_t>(plan->state_samples) >
-                     std::numeric_limits<std::size_t>::max() / sizeof(float))
+    try {
+        const auto plan = make_a2_shader_plan(spec);
+        if (!plan || static_cast<std::uint64_t>(plan->state_samples) >
+                         std::numeric_limits<std::size_t>::max() / sizeof(float))
+            return std::nullopt;
+        return static_cast<std::size_t>(plan->state_samples) * sizeof(float);
+    } catch (...) {
         return std::nullopt;
-    return static_cast<std::size_t>(plan->state_samples) * sizeof(float);
+    }
 }
 } // namespace
 
