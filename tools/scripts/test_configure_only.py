@@ -255,6 +255,18 @@ class ConfigureOnlyTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(self.temp_trees(), [])
 
+    def test_a_failed_step_names_the_first_cmake_error(self) -> None:
+        # What stopped the configure is followed by more lines than any caller keeps.
+        shown = ("CMake Error at tools/cmake/A.cmake:7 (message):\n  the pin is\n\n  missing\nCall Stack (most recent call first):\n"
+                 "  CMakeLists.txt:3 (include)\nCMake Error at B.cmake:1 (add_library):\n  a later one\n" + "-- more\n" * 40)
+        for text, want in ((shown, "` exited 1: CMake Error at tools/cmake/A.cmake:7 (message): the pin is missing"),
+                           ("[governed-build] no lease\n", "` exited 1")):
+            log = self.tmp / "configure.log"
+            log.write_text(text, encoding="utf-8")
+            why = configure_only._run(["sh", "-c", 'cat "$0"; exit 1', str(log)], self.root)  # noqa: SLF001
+            self.assertTrue(why.endswith(want), why)
+            self.assertNotIn("\n", why)
+
     def test_a_configure_that_compiles_is_refused(self) -> None:
         for planted, expected in (({"FAKE_CMAKE_COMPILES": "1"}, "core/CMakeFiles/pulp-core.dir/a.cpp.o"),
                                   ({"FAKE_CMAKE_NINJA_LOG": "1"}, ".ninja_log")):
