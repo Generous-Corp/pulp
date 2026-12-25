@@ -1,0 +1,24 @@
+{
+ "name": "core-ui-ownership-selftest",
+ "record": {
+  "entry": "tools/scripts/test_core_ui_ownership.py",
+  "inputs": [
+   ".github/vellum-export-receipt",
+   "core/canvas",
+   "core/render",
+   "core/render/src/skia_surface.cpp",
+   "core/view",
+   "core/view/src/view.cpp",
+   "integrations/pulp-vellum-audio",
+   "integrations/pulp-vellum-components",
+   "integrations/pulp-vellum-graph",
+   "integrations/pulp-vellum-renderer3d",
+   "tools/scripts/core_ui_ownership.json",
+   "tools/scripts/core_ui_ownership.py",
+   "tools/scripts/pulp_ui_render_boundary.py",
+   "tools/scripts/test_core_ui_ownership.py",
+   "tools/scripts/vellum_d3_units.json"
+  ],
+  "kind": "python"
+ }
+}
