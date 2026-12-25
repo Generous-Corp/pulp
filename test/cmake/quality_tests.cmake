@@ -1534,6 +1534,13 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME release-trailer-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_release_trailer_guard.py")
 
+    # Runner-selector resolution for build.yml, including the workflow lines
+    # the script reads back.
+    add_test(NAME resolve-runs-on-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_resolve_runs_on.py")
+    add_test(NAME resolve-runs-on-extra-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_resolve_runs_on_extra.py")
+
     # Runner-topology guard: pure reconciliation logic (label matching, the
     # black-hole / offline / ephemeral-idle distinction, contract drift) plus a
     # well-formedness check of the shipped routing contract. No network — the
