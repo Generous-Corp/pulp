@@ -1047,6 +1047,8 @@ function(pulp_add_plugin_bundle target)
         _pulp_attach_build_info(${target} ${target}_${_fmt} ${_fmt}
             "${BUNDLE_BUNDLE_NAME}" "${BUNDLE_BUNDLE_ID}" "${BUNDLE_VERSION}"
             "${BUNDLE_MANUFACTURER}")
+        # Keyed editors have no per-target asset source to carry this.
+        _pulp_attach_dev_hot_reload_source(${target}_${_fmt})
     endforeach()
     # Same ThirdPartyNotices.{json,txt} as pulp_add_plugin(), so a multi-plugin
     # bundle does not ship third-party code without its notices.

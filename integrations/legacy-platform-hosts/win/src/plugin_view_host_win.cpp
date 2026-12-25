@@ -981,10 +981,15 @@ class WinPluginViewHost : public PluginViewHost, private win_input::InputRouterH
         geometry.width = width; // the caller may be mid-resize
         geometry.height = height;
         // FU-2 partial repaint, default OFF.
+#if PULP_DEV_BUILD
         const char* env = std::getenv("PULP_PARTIAL_REPAINT");
+        const bool want_partial_repaint = env && env[0] == '1';
+#else
+        constexpr bool want_partial_repaint = false;
+#endif
         auto surfaces = create_editor_surfaces(static_cast<void*>(hwnd_), geometry,
                                                options_.present_policy, options_.enable_gpu_timing,
-                                               env && env[0] == '1', "WinPluginViewHost");
+                                               want_partial_repaint, "WinPluginViewHost");
 
         if (!surfaces.ok())
             return; // the caller decides what a failure means
