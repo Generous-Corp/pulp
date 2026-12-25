@@ -833,16 +833,14 @@ Every call from a native host into the editor therefore opens a
 checks that the editor is still there (`ViewBridge`'s alive flag, a
 `HostFrameTick`'s `closed`, `ScriptEngine::closed()`).
 `ViewBridge::close()` cuts the editor off at once and hands the session and the
-views to the scope, which frees them when the outermost call has returned. They
-must not touch the Processor or the StateStore by then, so
-`ScriptedUiSession::release_root()` is where the store is used last.
-An adapter ends its bridge with the static `ViewBridge::close(std::move(bridge))`
-as its last step: ending an open gesture calls the host, which may close again or
-destroy the instance there. A close inside a frame ends that frame
+views to the scope, which frees them when the outermost call has returned. An
+adapter ends its bridge with the static `ViewBridge::close(std::move(bridge))`
+as its last step: ending an open gesture calls the host, which may close again
+or destroy the instance there. A close inside a frame ends that frame
 (`set_frame_clock(nullptr)` on the root), so no later animation runs. A released
-view keeps its clock, because its new window drives it. If the plug-in ends after
-the close but before the call returns, the kept views hear `on_owner_released()`
-then, and never while the plug-in stays alive. The rules
+view keeps its clock, because its new window drives it. If the plug-in ends
+after the close but before the call returns, the kept views hear
+`on_owner_released()` then, and never while the plug-in stays alive. The rules
 are in `docs/reference/view-lifecycle.md`; the test is
 `pulp-test-editor-close-inside-call`, which needs AddressSanitizer or Guard
 Malloc to be conclusive.

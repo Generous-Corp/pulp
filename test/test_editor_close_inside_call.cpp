@@ -384,13 +384,12 @@ void run_call(Daw& daw, From from) {
         CountedView::on_advance = [&daw] { daw.edited(); };
         window.frame();
         return;
-    case From::resize:
+    case From::resize: {
         daw.instance->processor.on_resized = [&daw] { daw.edited(); };
-        {
-            const view::EditorCallScope call;
-            window.set_size(300, 150);
-        }
+        const view::EditorCallScope call;
+        window.set_size(300, 150);
         return;
+    }
     }
 }
 
@@ -584,6 +583,39 @@ TEST_CASE("the views of a closed editor hear when their plug-in ends later in th
     }
     CHECK(g_told == 2);
     CHECK(g_destroyed_told == 2);
+    CHECK(g_views == 0);
+}
+
+TEST_CASE("the end of a bridge without a token is not the end of its plug-in",
+          "[view_bridge][close-inside]") {
+    // What the host does before it frees the bridge: c closes the editor, d
+    // announces the end of the plug-in and destroys it.
+    const std::string steps = GENERATE("", "c", "d", "cd", "dc");
+    CAPTURE(steps);
+    Daw daw;
+    auto& plugin = *daw.instance;
+    auto bridge = std::make_unique<format::ViewBridge>(plugin.processor, plugin.store); // as in AAX
+    REQUIRE(bridge->open());
+    bridge->notify_attached();
+    bridge->attach_secondary_view(std::make_unique<CountedView>(), format::ViewRole::Inspector);
+    g_told = g_destroyed_told = 0;
+    const int told = steps.find('d') == std::string::npos ? 0 : 2;
+    {
+        const view::EditorCallScope call;
+        for (const char step : steps) {
+            if (step == 'c') {
+                bridge->close();
+            } else {
+                bridge->notify_processor_destroyed();
+                daw.instance.reset();
+            }
+        }
+        bridge.reset();
+        CHECK(g_told == told);
+        CHECK(g_views == 2);
+    }
+    CHECK(g_told == told);
+    CHECK(g_destroyed_told == told);
     CHECK(g_views == 0);
 }
 

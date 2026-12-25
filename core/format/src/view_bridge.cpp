@@ -141,16 +141,20 @@ void tell_owner_released(view::View* root, const Secondaries& secondaries) noexc
 // The views of a closed editor until the call that it was closed in returns.
 // The owner may end before that. The bridge no longer knows these views then,
 // so they are told from here, while the owner still exists if it retires on
-// this thread, and otherwise before they are destroyed.
+// this thread, and otherwise before they are destroyed. A bridge without
+// a token uses its own, whose end is not the owner's unless that was announced.
 template <typename Secondaries> class ClosedViews {
   public:
     ClosedViews(std::unique_ptr<view::View>& root, Secondaries& secondaries,
-                runtime::AliveToken::Handle owner, bool told)
+                runtime::AliveToken::Handle owner, bool bridge_token, bool told)
         : owner_(std::move(owner)), told_(told) {
-        runtime::AliveToken::on_retire(owner_, this, [this, thread = std::this_thread::get_id()] {
-            if (std::this_thread::get_id() == thread)
-                tell();
-        });
+        runtime::AliveToken::on_retire(
+            owner_, this, [this, bridge_token, thread = std::this_thread::get_id()] {
+                // Only the bridge ends: there is nothing to tell.
+                told_ |= bridge_token && runtime::AliveToken::is_alive(owner_);
+                if (std::this_thread::get_id() == thread)
+                    tell();
+            });
         // Last, so that a failure above leaves the views where they are.
         root_ = std::move(root);
         secondaries_ = std::exchange(secondaries, {});
@@ -686,7 +690,8 @@ void ViewBridge::close_impl(bool retire_owner) {
     }
     PULP_TRY {
         view::EditorCallScope::release(std::make_unique<ClosedViews<decltype(secondaries_)>>(
-            view_, secondaries_, owner_alive_, owner_release_notified_));
+            view_, secondaries_, owner_alive_, owner_alive_ == local_owner_alive_.capture(),
+            owner_release_notified_));
     }
     PULP_CATCH_ALL {
         // Out of memory: destroyed at once.
