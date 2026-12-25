@@ -33,9 +33,15 @@
 
 #include <pulp/state/parameter.hpp>
 #include <pulp/state/store.hpp>
+#if defined(PULP_WEB_UI_VELLUM_SPELLING)
+#include <vellum/view/screenshot.hpp>
+#include <vellum/view/window_host.hpp>
+#include <vellum/web/browser_window_host.hpp>
+#else
 #include <pulp/view/screenshot.hpp>
 #include <pulp/view/web/web_event_translate.hpp>
 #include <pulp/view/window_host.hpp>
+#endif
 
 #include <choc/text/choc_JSON.h>
 
@@ -55,6 +61,12 @@ namespace {
 
 using pulp::examples::SuperConvolverUi;
 using pulp::state::ParamID;
+namespace vw = pulp::examples::vw;
+#if defined(PULP_WEB_UI_VELLUM_SPELLING)
+namespace web = vellum::web;
+#else
+namespace web = vw::web;
+#endif
 
 // The editor's whole world: parameters, the wet-output spectrum, and the four host
 // calls. Constructed at module scope so pulp_ui_add_param can register parameters
@@ -65,7 +77,7 @@ pulp::examples::SpectrumBus g_spectrum;
 pulp::webui::SuperConvolverWebHost g_host;
 
 std::unique_ptr<SuperConvolverUi> g_ui;
-std::unique_ptr<pulp::view::WindowHost> g_window;
+std::unique_ptr<vw::WindowHost> g_window;
 uint32_t g_width = 0;
 uint32_t g_height = 0;
 
@@ -249,16 +261,15 @@ int pulp_ui_init(const char* canvas_selector, int width, int height, float dpr) 
 
     g_ui = std::make_unique<SuperConvolverUi>(g_store, g_spectrum, g_host);
 
-    pulp::view::web::install_browser_window_host(
-        canvas_selector ? canvas_selector : "#canvas");
+    web::install_browser_window_host(canvas_selector ? canvas_selector : "#canvas");
 
-    pulp::view::WindowOptions options;
+    vw::WindowOptions options;
     options.title = "SuperConvolver";
     options.width = static_cast<float>(g_width);
     options.height = static_cast<float>(g_height);
     options.use_gpu = true;
 
-    g_window = pulp::view::WindowHost::create(*g_ui, options);
+    g_window = vw::WindowHost::create(*g_ui, options);
     if (!g_window) return 0;
 
     g_window->show();
@@ -276,8 +287,10 @@ void pulp_ui_resize(int width, int height, float dpr) {
                  // canvas backing store itself.
     g_width = static_cast<uint32_t>(width > 0 ? width : 1);
     g_height = static_cast<uint32_t>(height > 0 ? height : 1);
-    pulp::view::web::notify_browser_host_resized(static_cast<float>(g_width),
-                                                 static_cast<float>(g_height));
+#if !defined(PULP_WEB_UI_VELLUM_SPELLING)
+    // Vellum's host follows the canvas's CSS size by itself.
+    web::notify_browser_host_resized(static_cast<float>(g_width), static_cast<float>(g_height));
+#endif
 }
 
 // Host -> UI. The plugin changing its own value (preset load, host automation, the
@@ -360,7 +373,11 @@ void pulp_ui_repaint() {
 // WEBGL_lose_context revocation.
 EMSCRIPTEN_KEEPALIVE
 int pulp_ui_gpu_available() {
-    return pulp::view::web::browser_host_gpu_available() ? 1 : 0;
+#if defined(PULP_WEB_UI_VELLUM_SPELLING)
+    return g_window && g_window->is_gpu_backed() ? 1 : 0;
+#else
+    return web::browser_host_gpu_available() ? 1 : 0;
+#endif
 }
 
 // Host -> UI. `json` is the page's stats blob (engine / backend / produced /
@@ -386,7 +403,7 @@ void pulp_ui_set_gpu_status(const char* json) {
 EMSCRIPTEN_KEEPALIVE
 int pulp_ui_widget_rect(int index, int kind, float* out_rect) {
     if (!g_ui || !out_rect) return 0;
-    pulp::view::Rect r;
+    vw::Rect r;
     bool ok = false;
     if (kind == 2) {
         r = g_ui->engine_rect();
@@ -412,8 +429,7 @@ int pulp_ui_widget_rect(int index, int kind, float* out_rect) {
 EMSCRIPTEN_KEEPALIVE
 int pulp_ui_capture_png(uint8_t** out_ptr, int* out_len) {
     if (!g_ui || !out_ptr || !out_len) return 0;
-    auto png = pulp::view::render_to_png(*g_ui, g_width, g_height, 1.0f,
-                                         pulp::view::ScreenshotBackend::skia);
+    auto png = vw::render_to_png(*g_ui, g_width, g_height, 1.0f, vw::ScreenshotBackend::skia);
     if (png.empty()) return 0;
     auto* buffer = static_cast<uint8_t*>(std::malloc(png.size()));
     if (!buffer) return 0;
@@ -427,7 +443,7 @@ EMSCRIPTEN_KEEPALIVE
 void pulp_ui_shutdown() {
     g_window.reset();
     g_ui.reset();
-    pulp::view::WindowHost::clear_factory();
+    vw::WindowHost::clear_factory();
 }
 
 }  // extern "C"

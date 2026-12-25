@@ -15,7 +15,8 @@
       "path": ".github/workflows/timeline-fuzz.yml",
       "needles": [
         "tools/ci/governed-build.sh cmake --build build-fuzz",
-        "tools/ci/governed-build.sh cmake --build build-libfuzzer"
+        "tools/ci/governed-build.sh cmake --build build-libfuzzer",
+        "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"
       ]
     },
     {
@@ -28,7 +29,7 @@
   "surfaces": {
     "installed_sdk": {
       "disposition": "not_applicable",
-      "rationale": "This changes only CI build orchestration and its regression guard; no SDK header, target, symbol, or installed artifact changes."
+      "rationale": "This changes only CI build orchestration and its regression guard; no SDK header, target, symbol, or installed artifact changes. The configure names Pulp's own UI, so a change of the default UI does not change what this lane builds."
     },
     "offline_timeline_cli": {
       "disposition": "not_applicable",

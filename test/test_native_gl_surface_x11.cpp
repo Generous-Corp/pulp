@@ -306,6 +306,22 @@ TEST_CASE("mapping and unmapping updates the on-screen state", "[native][gl-surf
                  [&] { return saw_visibility_since(events, before_map, true, false, true); }));
 }
 
+TEST_CASE("a host window mapped after attach is reported on screen", "[native][gl-surface][x11]") {
+    HostConnection conn;
+    HostWindow host(conn.display);
+    XUnmapWindow(conn.display, host.window);
+    XSync(conn.display, False);
+    auto surface = GlSurface::create(any_driver());
+    REQUIRE(surface->attach(host.handle()));
+    std::vector<SurfaceEvent> events;
+    surface->set_listener([&](const SurfaceEvent& e) { events.push_back(e); });
+
+    XMapWindow(conn.display, host.window);
+    XSync(conn.display, False);
+    REQUIRE(pump(*surface, conn.display,
+                 [&] { return saw_visibility_since(events, 0, true, false, true); }));
+}
+
 TEST_CASE("a parent that does not exist is refused without ending the process",
           "[native][gl-surface][x11]") {
     HostConnection conn;

@@ -111,6 +111,10 @@ Do not update Pulp's V8 pin until that matched release is published and every re
 platform asset is present. Never substitute the newest weekly V8 merely because it is
 newer.
 
+`release-path-pr-gate.yml` proves a Skia or V8 pin against Pulp's own renderer, so its
+configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`. With the mode on, Vellum's prebuilt
+provider supplies Skia and Dawn, and the gate would pass without using the new pin.
+
 ## Matched release collection
 
 Present the Skia/Dawn and V8 release URLs together as the milestone collection, then
@@ -408,6 +412,13 @@ retain those fields in the PR/landing evidence.
   control ramp on a real adapter. If a later Skia fails that test, the collision
   is back: restore a refusal rather than loosening the comparison. The suite
   SKIPs without a GPU adapter, so prove it on a Mac with Metal, not a VM.
+- **`PulpDependencies.cmake` patches CHOC headers after fetching them**, and a
+  CHOC bump must keep each `pulp_patch_choc_*` call applying or retire it.
+  `pulp_patch_choc_json_bounded_input` keeps `choc::json::parse(string_view)`
+  and `parseValue` inside the view; upstream parses to a null terminator, so
+  retire it only when `pulp-test-group-cap-audio "[choc][json]"` passes without
+  it. A new patch function also joins the ordered list in
+  `tools/scripts/test_vellum_closure.py`.
 - **QuickJS has its own manifest row** even though it rides inside CHOC's `choc_javascript_QuickJS.h`; its version is the embedded `CONFIG_VERSION`. Bumping CHOC must update that row.
 - A V8 bump can break choc's V8 bridge without any Pulp change: the release-path
   cube capture is the canary, and the m153 to m157 move tripped it. V8 15.4
@@ -720,7 +731,13 @@ fields in the same change, or every GPU editor bundle silently stops naming
 the renderer. The `plugin-third-party-notices` ctest is the check: its
 FULL_EDITOR control must name Skia and Dawn. Libraries the new archives bundle
 (HarfBuzz, libpng and the rest) are credited inside the Skia `NOTICE.md`
-section, which is the text that ships.
+section, which ships together with `tools/deps/NOTICE-Skia.txt` and
+`NOTICE-Dawn.txt`. Those hold the license files the Skia release records for each
+platform. After a pin move, put the SHA-256 of each platform's
+`*.legal-manifest.sha256-<digest>.json` release asset into the Skia entry's
+`legal_manifests` and run `python3 tools/deps/bundled_license_texts.py --write`.
+The strict audit fails until the files match the new pins. If a new library's
+license file only points to another file, name that file in the script's `FILES`.
 
 ## One Skia identity across every platform
 
@@ -942,3 +959,9 @@ GitHub's rate limit, so local and external-cloner use is unchanged.
 ## iOS archives come from the attested release
 
 The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.
+
+## The Vellum version gate selftest and the root CMakeLists.txt
+
+`tools/scripts/test_vellum_version_gate.py` reads the root `CMakeLists.txt`.
+It declares that file in `DECLARED_SCRIPT_INPUTS` so that a change to it alone
+selects the test; keep the declaration while the test reads the file.

@@ -25,6 +25,8 @@ from pathlib import Path
 from unittest import mock
 
 THIS_DIR = Path(__file__).parent
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 SCRIPT = THIS_DIR / "classify_changes.py"
 
 _spec = importlib.util.spec_from_file_location("classify_changes", SCRIPT)

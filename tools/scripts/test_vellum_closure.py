@@ -33,6 +33,9 @@ from vellum_closure import (
     unit_public_headers,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 
 # Edges from the two view umbrellas that the allowlist may admit, by exact
@@ -374,6 +377,7 @@ class EveryExternalRowTests(unittest.TestCase):
         replay = row["patch_recipe"]["replay"]
         self.assertEqual(replay["functions"], ["pulp_patch_choc_v8", "pulp_patch_choc_json_number_exponent",
                                               "pulp_patch_choc_json_number_token_hook",
+                                              "pulp_patch_choc_json_bounded_input",
                                               "pulp_patch_choc_quickjs_msvc_stack_check",
                                               "pulp_patch_choc_file_watcher",
                                               "pulp_patch_choc_wav_extensible_container_bits",

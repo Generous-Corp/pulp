@@ -193,7 +193,7 @@ class WorkletWclapHost {
 class RealtimeWclapPlugin {
   constructor(host, ptr, descriptor) {
     this.host = host; this.ptr = ptr; this.descriptor = descriptor;
-    this.channels = 2; this.maxFrames = 128;
+    this.maxFrames = 128;
     this._paramEventPool = []; // reusable event structs
     this._outParamEvents = []; // captured OUTPUT param events (proves the "drops
                                // output events" gap is fixable worklet-side)
@@ -221,25 +221,47 @@ class RealtimeWclapPlugin {
     return out;
   }
 
+  // Channel width of every declared audio port (clap.audio-ports). process()
+  // must be handed exactly these, or the plugin answers with silence.
+  audioPortLayout() {
+    const h = this.host;
+    const ext = h.call(this._fn(40), this.ptr, h.cstr("clap.audio-ports"));
+    if (!ext) return { in: [], out: [] };
+    const info = h.ex.malloc(276); // clap_audio_port_info_t; channel_count @264
+    const widths = (isInput) => Array.from({ length: h.call(h.u32(ext + 0), this.ptr, isInput) }, (_, i) => {
+      if (!h.call(h.u32(ext + 4), this.ptr, i, isInput, info)) throw new Error("audio port " + i + " unreadable");
+      return h.u32(info + 264);
+    });
+    const layout = { in: widths(1), out: widths(0) };
+    h.ex.free(info);
+    return layout;
+  }
+
   // Allocate every wasm structure ONCE. After this returns, processQuantum() is
   // allocation-free and audio-thread-safe.
-  prepare(channels, maxFrames) {
+  prepare(layout, maxFrames) {
     const h = this.host;
-    this.channels = channels; this.maxFrames = maxFrames;
-
-    const chBuf = (arr) => { const p = h.ex.malloc(maxFrames * 4); arr.push(p); return p; };
-    this._inCh = []; this._outCh = [];
-    const inPtrs = [], outPtrs = [];
-    for (let c = 0; c < channels; c++) { inPtrs.push(chBuf(this._inCh)); outPtrs.push(chBuf(this._outCh)); }
+    this.maxFrames = maxFrames;
 
     const ptrArray = (ptrs) => { const p = h.ex.malloc(ptrs.length * 4);
       ptrs.forEach((q, i) => h.setU32(p + i * 4, q)); return p; };
-    const audioBuf = (chPtrs) => { const p = h.ex.malloc(24);
-      h.setU32(p + 0, ptrArray(chPtrs)); h.setU32(p + 4, 0);
-      h.setU32(p + 8, chPtrs.length); h.setU32(p + 12, 0);
-      h.setU32(p + 16, 0); h.setU32(p + 20, 0); return p; };
-    this._inBuf = audioBuf(inPtrs);
-    this._outBuf = audioBuf(outPtrs);
+    // One clap_audio_buffer_t (24 bytes) per declared port, contiguous.
+    const audioPorts = (widths) => {
+      const base = widths.length ? h.ex.malloc(widths.length * 24) : 0;
+      const channels = widths.map((width, port) => {
+        const chPtrs = Array.from({ length: width }, () => h.ex.malloc(maxFrames * 4));
+        for (const q of chPtrs) new Float32Array(h.memory.buffer, q, maxFrames).fill(0);
+        const p = base + port * 24;
+        h.setU32(p + 0, ptrArray(chPtrs)); h.setU32(p + 4, 0);
+        h.setU32(p + 8, chPtrs.length); h.setU32(p + 12, 0);
+        h.setU32(p + 16, 0); h.setU32(p + 20, 0);
+        return chPtrs;
+      });
+      return { base, channels };
+    };
+    const ins = audioPorts(layout.in), outs = audioPorts(layout.out);
+    this._inCh = ins.channels[0] || [];
+    this._outCh = outs.channels[0] || [];
 
     // Reusable in/out event lists. out_events.try_push now CAPTURES param events
     // instead of dropping them (see _outParamEvents) — the onParamsChanged path.
@@ -264,8 +286,8 @@ class RealtimeWclapPlugin {
     h.setU32(this._proc + 0, 0); h.setU32(this._proc + 4, 0);
     h.setU32(this._proc + 8, maxFrames);
     h.setU32(this._proc + 12, 0);
-    h.setU32(this._proc + 16, this._inBuf); h.setU32(this._proc + 20, this._outBuf);
-    h.setU32(this._proc + 24, 1); h.setU32(this._proc + 28, 1);
+    h.setU32(this._proc + 16, ins.base); h.setU32(this._proc + 20, outs.base);
+    h.setU32(this._proc + 24, layout.in.length); h.setU32(this._proc + 28, layout.out.length);
     h.setU32(this._proc + 32, this._inEvents); h.setU32(this._proc + 36, this._outEvents);
 
     // A small pool of pre-built param-value event structs, filled per quantum.
@@ -295,7 +317,7 @@ class RealtimeWclapPlugin {
   processQuantum(inputChannels, frames, paramEvents, outputChannels) {
     const h = this.host;
     // Copy input into the wasm in-buffers.
-    for (let c = 0; c < this.channels; c++) {
+    for (let c = 0; c < this._inCh.length; c++) {
       const src = inputChannels[c] || inputChannels[0];
       new Float32Array(h.memory.buffer, this._inCh[c], frames).set(src.subarray(0, frames));
     }
@@ -311,8 +333,10 @@ class RealtimeWclapPlugin {
     if (status < 0) throw new Error("process() status " + status);
 
     // Copy wasm out-buffers into the worklet outputs.
-    for (let c = 0; c < this.channels; c++) {
-      const out = new Float32Array(h.memory.buffer, this._outCh[c], frames);
+    const width = this._outCh.length;
+    for (let c = 0; c < outputChannels.length; c++) {
+      if (!width) { outputChannels[c].fill(0); continue; }
+      const out = new Float32Array(h.memory.buffer, this._outCh[Math.min(c, width - 1)], frames);
       outputChannels[c].set(out.subarray(0, frames));
     }
     return this._outParamEvents; // any host-visible param changes this quantum
@@ -357,7 +381,7 @@ class WclapProcessor extends AudioWorkletProcessor {
         trace("params");
         this.paramList = this.plugin.params();
         trace("prepare");
-        this.plugin.prepare(2, 128);
+        this.plugin.prepare(this.plugin.audioPortLayout(), 128);
         trace("ready!");
         this.ready = true;
         this.port.postMessage({ type: "ready", descriptor: this.plugin.descriptor,

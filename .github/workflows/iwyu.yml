@@ -102,7 +102,7 @@ jobs:
         # compile DB scoped to the core subsystems — IWYU on a
         # 2,000-TU test tree blows past the job timeout.
         run: |
-          cmake -S . -B build-iwyu \
+          cmake -S . -B build-iwyu -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_C_COMPILER=clang \
