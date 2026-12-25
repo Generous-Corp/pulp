@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -131,10 +133,15 @@ class DecideTests(unittest.TestCase):
     def test_green_build_and_ctest_is_success(self):
         self.assertEqual(report.decide("pass", "pass")[0], "success")
 
-    def test_failing_tests_alone_stay_informational(self):
+    def test_known_failing_tests_alone_are_success(self):
         result, reason = report.decide("pass", "fail")
         self.assertEqual(result, "success")
-        self.assertIn("informational", reason)
+        self.assertIn("known", reason)
+
+    def test_an_unlisted_failing_test_is_a_failure(self):
+        result, reason = report.decide("pass", "unlisted")
+        self.assertEqual(result, "failure")
+        self.assertIn("not on the known-failures list", reason)
 
     def test_ctest_killed_before_writing_status_is_a_failure(self):
         # A step timeout or a cancel leaves the status output empty.
@@ -165,10 +172,10 @@ class DecideShardsTests(unittest.TestCase):
         self.assertEqual(result, "failure")
         self.assertIn("shard 1: build fail", reason)
 
-    def test_failing_tests_in_a_finished_shard_stay_informational(self):
+    def test_known_failing_tests_in_a_finished_shard_are_success(self):
         result, reason = report.decide_shards(["pass", "pass"], ["fail", "pass"])
         self.assertEqual(result, "success")
-        self.assertIn("informational", reason)
+        self.assertIn("known", reason)
 
     def test_missing_or_unpaired_shard_records_are_a_failure(self):
         self.assertEqual(report.decide_shards([], [])[0], "failure")
@@ -241,6 +248,48 @@ class FreshnessTests(unittest.TestCase):
     def test_no_success_listed_is_stale_not_fresh(self):
         self.assertTrue(freshness.evaluate(_runs(("cancelled", 5), now=self.NOW), self.NOW)["stale"])
         self.assertTrue(freshness.evaluate([], self.NOW)["stale"])
+
+
+class KnownFailureTests(unittest.TestCase):
+    TODAY = dt.date(2026, 3, 10)
+    ISSUE = "https://github.com/Generous-Corp/pulp/issues/1"
+
+    def judge(self, junit_cases, entries):
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text("<testsuite>%s</testsuite>" % "".join(
+                f'<testcase name="{name}" status="{status}"/>' for name, status in junit_cases), encoding="utf-8")
+            known = pathlib.Path(tmp) / "known.json"
+            known.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+            return report.judge_failures(str(junit), str(known), self.TODAY)
+
+    def entry(self, test="beta", until="2026-03-10", issue=ISSUE):
+        return {"test": test, "issue": issue, "until": until}
+
+    def test_a_listed_failure_is_known_through_its_last_day(self):
+        self.assertEqual(self.judge([("alpha", "run"), ("beta", "fail")], [self.entry()]), ("fail", []))
+
+    def test_an_unlisted_failure_is_named(self):
+        status, lines = self.judge([("beta", "fail"), ("gamma", "fail")], [self.entry()])
+        self.assertEqual(status, "unlisted")
+        self.assertEqual(lines, ["not on the known-failures list: gamma"])
+
+    def test_an_expired_entry_no_longer_excuses(self):
+        status, lines = self.judge([("beta", "fail")], [self.entry(until="2026-03-09")])
+        self.assertEqual(status, "unlisted")
+        self.assertIn("expired 2026-03-09: beta", lines[0])
+
+    def test_an_entry_without_an_issue_or_date_excuses_nothing(self):
+        for bad in (self.entry(issue=""), self.entry(until=""), self.entry(until="soon")):
+            self.assertEqual(self.judge([("beta", "fail")], [bad])[0], "unlisted", bad)
+
+    def test_a_junit_file_that_names_no_failure_or_is_missing_is_unlisted(self):
+        self.assertEqual(self.judge([("beta", "run")], [self.entry()])[0], "unlisted")
+        self.assertEqual(report.judge_failures("/nonexistent.xml", "/nonexistent.json", self.TODAY)[0], "unlisted")
+
+    def test_the_committed_list_is_well_formed(self):
+        # Shape only: an expiry must turn the nightly red, not a pull request.
+        report.load_known_failures(str(pathlib.Path(report.__file__).with_name("nightly_known_failures.json")))
 
 
 if __name__ == "__main__":

@@ -10304,20 +10304,21 @@ What it does:
   with `cmake --build … -- -k 0` (Ninja keep-going — `cmake` itself has
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
-- **The run is gated on the BUILD step only.** ctest still runs but is
-  *informational*: the nightly runs on GitHub-hosted `macos-15`, which
-  lacks the M1's GPU, installed fonts, and registered AU components, so
-  ~15 golden / GPU / `auval` / platform-harness tests fail there though
-  they pass on the M1 in PR CI. Gating on ctest would make the nightly
-  red every night; instead ctest results land in the run's step summary
-  for eyeballing.
-- On a **build** failure, opens or updates a single de-duplicated
+- **A failing test fails the run** unless
+  `tools/ci/nightly_known_failures.json` lists it: the exact ctest name, a
+  `Generous-Corp/pulp` issue URL and an `until` date (inclusive). The hosted
+  `macos-15` runner lacks the M1's GPU, installed fonts and registered AU
+  components; a test that fails only for that reason needs an entry too. An
+  expired entry excuses nothing, so fix the test or renew the date in a PR
+  that says why. Remove an entry when its fix lands.
+- On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles, or the ctest step did not finish. Download
+a test target PR CI never compiles, a test outside the known-failures list failed,
+or the ctest step did not finish. Download
 the `nightly-full-build-logs-shard-*` artifacts for the full failure list; the tracker
 body names the tests still running when an unfinished run stopped.
 
@@ -10346,9 +10347,9 @@ outgrew the reaper's 240-minute cutoff):
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
 - A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run; individually failing tests stay
-  informational (`tools/ci/nightly_ctest_report.py decide`, one
-  `--build`/`--test` pair per shard).
+  nothing at all, fails the run, as does a failing test outside the
+  known-failures list (`tools/ci/nightly_ctest_report.py known` per shard,
+  then `decide` with one `--build`/`--test` pair per shard).
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
 

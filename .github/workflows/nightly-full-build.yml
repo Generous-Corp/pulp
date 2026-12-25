@@ -150,7 +150,7 @@ jobs:
             echo "status=fail" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run test suite (informational — does not gate the run)
+      - name: Run test suite
         id: test
         # The status output is written only when ctest returns. A step that is
         # killed by this timeout never writes it, and "Compute result" reads
@@ -195,13 +195,16 @@ jobs:
           else
             ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" || ctest_status=incomplete
           fi
+          : > ctest-unlisted.txt
+          if [ "${ctest_status}" = fail ]; then
+            ctest_status="$(python3 tools/ci/nightly_ctest_report.py known "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" --list tools/ci/nightly_known_failures.json 2> ctest-unlisted.txt)" || ctest_status=unlisted
+            cat ctest-unlisted.txt
+          fi
           echo "status=${ctest_status}" >> "$GITHUB_OUTPUT"
-          # ctest is INFORMATIONAL on the nightly. This job runs on
-          # GitHub-hosted macos-15, which lacks the self-hosted M1's GPU,
-          # installed fonts, and registered AU components — so a chunk of
-          # golden / GPU / auval / platform-harness tests fail here even
-          # though they pass on the M1 in PR CI. A failing TEST does not fail
-          # the run (see "Compute result"); a ctest that never FINISHES does.
+          # A failing test fails the run unless tools/ci/nightly_known_failures.json
+          # lists it with an issue and an unexpired date. The hosted runner lacks
+          # the self-hosted M1's GPU, installed fonts and registered AU
+          # components; a test that fails only for that reason needs an entry too.
           {
             echo "## Nightly ctest shard ${CTEST_SHARD}/${CTEST_SHARDS} (-j${jobs})"
             grep -E 'tests passed|tests failed out of' ctest-nightly.log || true
@@ -223,11 +226,15 @@ jobs:
           # The report job reads a shard with no record the same way.
           printf 'build=%s\ntest=%s\n' "${BUILD_STATUS}" "${TEST_STATUS}" > shard-status.txt
           incomplete=""
-          case "${TEST_STATUS}" in pass|fail) ;; *) incomplete="--incomplete" ;; esac
+          case "${TEST_STATUS}" in pass|fail|unlisted) ;; *) incomplete="--incomplete" ;; esac
           {
             echo "#### Shard ${CTEST_SHARD} of ${CTEST_SHARDS}"
             echo
             python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete}
+            if [ -s ctest-unlisted.txt ]; then
+              echo
+              cat ctest-unlisted.txt
+            fi
           } > ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -255,8 +262,8 @@ jobs:
 
       - name: Fail the shard on a broken build or an incomplete ctest
         # After the uploads, so the diagnostics exist. A completed ctest with
-        # failing tests stays informational; a failed build or a ctest that did
-        # not finish fails this job, so "Re-run failed jobs" rebuilds the shard
+        # only known failing tests passes; a failed build, an unlisted failing
+        # test or a ctest that did not finish fails this job, so "Re-run failed jobs" rebuilds the shard
         # instead of re-reading its failed record.
         if: always()
         shell: bash
@@ -267,6 +274,7 @@ jobs:
           [ "${BUILD_STATUS}" = "pass" ] || { echo "Shard ${CTEST_SHARD}: build ${BUILD_STATUS:-did not finish}."; exit 1; }
           case "${TEST_STATUS}" in
             pass|fail) ;;
+            unlisted) echo "Shard ${CTEST_SHARD}: a failing test is not on the known-failures list (see the summary)."; exit 1 ;;
             *) echo "Shard ${CTEST_SHARD}: ctest did not finish (${TEST_STATUS:-no status})."; exit 1 ;;
           esac
 
@@ -307,10 +315,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Gate on the BUILD (#2462: test targets that do not COMPILE) and on
-          # every shard's ctest FINISHING. A failing test stays informational
-          # because the hosted runner lacks the self-hosted GPU, fonts and AU
-          # components; a shard whose ctest was killed by its step timeout or a
+          # Gate on the BUILD (#2462: test targets that do not COMPILE), on every
+          # shard's ctest FINISHING, and on no failing test outside
+          # tools/ci/nightly_known_failures.json. A shard whose ctest was killed by its step timeout or a
           # cancel, or that recorded nothing, fails the run, since part of the
           # full-suite net did not run.
           args=()

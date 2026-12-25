@@ -110,7 +110,7 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertIn('echo "status=${ctest_status}"', run)
         self.assertNotRegex(run, r"if ctest ")
 
-    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True):
+    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True, listed="b"):
         """Run the real status block of the test step with a stub ctest and tee."""
         import subprocess, tempfile
         run = self.steps["test"]["run"]
@@ -119,6 +119,12 @@ class NightlyBudgetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "out"  # GITHUB_OUTPUT target; the block's echo is read from stdout
             tee = "tee() { cat > /dev/null; return 3; }" if not tee_ok else 'tee() { command tee "$@"; }'
+            (pathlib.Path(tmp) / "ctest-junit-shard-1.xml").write_text(
+                '<testsuite><testcase name="b" status="fail"/></testsuite>', encoding="utf-8")
+            known = pathlib.Path(tmp) / "known.json"
+            known.write_text('{"entries": [{"test": "%s", "until": "2999-01-01", '
+                             '"issue": "https://github.com/Generous-Corp/pulp/issues/1"}]}' % listed, encoding="utf-8")
+            block = block.replace("--list tools/ci/nightly_known_failures.json", f"--list {known}")
             script = "\n".join([
                 "set -eo pipefail", f"ln -s {ROOT}/tools tools",
                 "ctest() { printf '%s' \"$FAKE_LOG\"; return \"$FAKE_RC\"; }", tee,
@@ -137,6 +143,9 @@ class NightlyBudgetTests(unittest.TestCase):
     def test_status_block_reports_a_complete_failing_run_as_fail(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8), "status=fail")
 
+    def test_status_block_reports_an_unlisted_failing_test(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8, listed="a"), "status=unlisted")
+
     def test_status_block_reports_incomplete_when_tee_fails_even_with_a_perfect_log(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8, tee_ok=False), "status=incomplete")
 
@@ -152,8 +161,9 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(final["if"], "always()")
         run = final["run"]
         self.assertIn('"${BUILD_STATUS}" = "pass"', run)
-        # Failing tests of a completed run stay informational.
+        # Only listed failing tests leave a completed run passing.
         self.assertRegex(run, r"pass\|fail\) ;;")
+        self.assertRegex(run, r"unlisted\) .*exit 1")
         self.assertIn("exit 1", run)
 
     def test_each_shard_records_its_statuses_for_the_report(self):

@@ -1,0 +1,24 @@
+{
+  "entries": [
+    {
+      "test": "editor-ab-probe-fixture-windowed",
+      "issue": "https://github.com/Generous-Corp/pulp/issues/14153",
+      "until": "2027-01-07"
+    },
+    {
+      "test": "cmake-g2-processor-restore-sdk-consumer",
+      "issue": "https://github.com/Generous-Corp/pulp/issues/14153",
+      "until": "2027-01-07"
+    },
+    {
+      "test": "generic browser HTML supplies the reference for --fail-below",
+      "issue": "https://github.com/Generous-Corp/pulp/issues/14072",
+      "until": "2027-01-07"
+    },
+    {
+      "test": "cmake-ios-auv3-configure",
+      "issue": "https://github.com/Generous-Corp/pulp/issues/14152",
+      "until": "2027-01-07"
+    }
+  ]
+}

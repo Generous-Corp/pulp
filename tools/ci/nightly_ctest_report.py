@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Decide and describe the outcome of the nightly full build.
 
-The nightly's job result is gated on the BUILD only (a test target that does
-not compile is the failure it exists to catch), but its ctest step is the one
+The nightly's job result is gated on the BUILD (a test target that does not
+compile is the failure it was added to catch) and on its ctest step, the one
 full-suite pass over every label the per-PR gate excludes. A ctest step that
 never finished is therefore not a pass: the net did not run. That used to
 surface only as a run the stale-run reaper cancelled, which reads as
@@ -10,9 +10,10 @@ surface only as a run the stale-run reaper cancelled, which reads as
 step results plus the ctest log into one verdict and one summary that the
 tracking issue carries:
 
-* ``result`` — ``success`` or ``failure``. A failed build, or a ctest step that
-  produced no verdict (killed by a step timeout or a cancel), is a failure.
-  Individual failing tests stay informational, as before.
+* ``result`` — ``success`` or ``failure``. A failed build, a ctest step that
+  produced no verdict (killed by a step timeout or a cancel), or a failing test
+  that ``nightly_known_failures.json`` does not excuse is a failure. A listed
+  test is excused until its entry's ``until`` date, inclusive.
 * ``summary`` — how many tests finished, which ones failed or timed out, and,
   for an incomplete run, which tests were still running when it stopped.
 
@@ -26,17 +27,25 @@ Usage:
     nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
     nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
     nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
+    nightly_ctest_report.py known ctest-junit.xml --list nightly_known_failures.json   # fail|unlisted
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import json
 import re
 import sys
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 
 PASS = "pass"
 FAIL = "fail"
 INCOMPLETE = "incomplete"
+# A finished ctest run with a failing test that no live entry excuses.
+UNLISTED = "unlisted"
+
+ISSUE_RE = re.compile(r"^https://github\.com/Generous-Corp/pulp/issues/\d+$")
 
 # `ctest -j` prints a Start line when a test launches and a result line when it
 # ends. The progress prefix is `<done>/<total>`.
@@ -48,13 +57,13 @@ RESULT_RE = re.compile(
 
 
 def normalize_step_status(value: str) -> str:
-    """Map a step's recorded status to pass / fail / incomplete.
+    """Map a step's recorded status to pass / fail / unlisted / incomplete.
 
     A step that was killed before it wrote its status leaves the value empty,
     which is the signature of a timeout or a cancel.
     """
     value = (value or "").strip().lower()
-    if value in (PASS, FAIL):
+    if value in (PASS, FAIL, UNLISTED):
         return value
     return INCOMPLETE
 
@@ -67,8 +76,10 @@ def decide(build: str, test: str) -> tuple[str, str]:
         return "failure", f"build {build}"
     if test == INCOMPLETE:
         return "failure", "ctest did not finish (step timeout or cancel)"
+    if test == UNLISTED:
+        return "failure", "a failing test is not on the known-failures list, or its entry expired"
     if test == FAIL:
-        return "success", "ctest reported failing tests (informational)"
+        return "success", "only known failing tests failed"
     return "success", "build and ctest passed"
 
 
@@ -93,8 +104,48 @@ def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
     if failures:
         return "failure", "; ".join(failures)
     if informational:
-        return "success", "ctest reported failing tests (informational)"
+        return "success", "only known failing tests failed"
     return "success", "build and ctest passed"
+
+
+def load_known_failures(path: str) -> dict[str, dict]:
+    """Read the list, keyed by ctest name. Raises ``ValueError`` on a bad entry."""
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    known: dict[str, dict] = {}
+    for entry in data["entries"]:
+        name = entry.get("test")
+        if not name or name in known:
+            raise ValueError(f"missing or repeated test name: {name!r}")
+        if not ISSUE_RE.match(str(entry.get("issue", ""))):
+            raise ValueError(f"{name}: issue must be a Generous-Corp/pulp issue URL")
+        dt.date.fromisoformat(str(entry.get("until", "")))
+        known[name] = entry
+    return known
+
+
+def judge_failures(junit_path: str, list_path: str, today: dt.date) -> tuple[str, list[str]]:
+    """Return ``(status, lines)`` for a finished run that had failing tests.
+
+    Names come from ctest's JUnit file, which holds the outer run's tests only
+    and does not shorten them. Anything that cannot be read is ``unlisted``.
+    """
+    try:
+        known = load_known_failures(list_path)
+        cases = ElementTree.parse(junit_path).getroot().iter("testcase")
+        failing = [case.get("name", "") for case in cases if case.get("status") == "fail"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ElementTree.ParseError) as error:
+        return UNLISTED, [f"cannot judge the failures: {error}"]
+    if not failing:
+        return UNLISTED, ["ctest failed but its JUnit file names no failing test"]
+    lines = []
+    for name in failing:
+        entry = known.get(name)
+        if entry is None:
+            lines.append(f"not on the known-failures list: {name}")
+        elif dt.date.fromisoformat(entry["until"]) < today:
+            lines.append(f"known-failure entry expired {entry['until']}: {name} ({entry['issue']})")
+    return (UNLISTED if lines else FAIL), lines
 
 
 TOTALS_RE = re.compile(r"^\s*\d+% tests passed, (\d+) tests? failed out of (\d+)\s*$", re.MULTILINE)
@@ -261,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("classify")
     c.add_argument("log")
     c.add_argument("--exit-code", type=int, required=True)
+    k = sub.add_parser("known")
+    k.add_argument("junit")
+    k.add_argument("--list", required=True)
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
@@ -271,6 +325,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"reason={reason}")
         print("build=" + ", ".join(normalize_step_status(value) for value in args.build))
         print("test=" + ", ".join(normalize_step_status(value) for value in args.test))
+        return 0
+    if args.cmd == "known":
+        status, lines = judge_failures(args.junit, args.list, dt.datetime.now(dt.timezone.utc).date())
+        # stdout is the status the workflow records; the reasons go to the log.
+        for line in lines:
+            print(line, file=sys.stderr)
+        print(status)
         return 0
     try:
         with open(args.log, encoding="utf-8", errors="replace") as handle:
