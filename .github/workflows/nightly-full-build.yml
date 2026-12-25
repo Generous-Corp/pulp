@@ -199,6 +199,7 @@ jobs:
           ctest --test-dir "${BUILD_DIR}" -N | python3 tools/ci/nightly_shard.py select \
               --shard "${CTEST_SHARD}" --of "${CTEST_SHARDS}" \
               --index "${GITHUB_WORKSPACE}/ctest-index.txt" --inventory ctest-inventory.json
+          rm -f "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml"
           set +e
           ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 \
               --output-junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" \
@@ -210,16 +211,20 @@ jobs:
           set -e
           # ctest exits 0 on an empty selection and non-zero on a startup error,
           # so its exit code alone says nothing about whether the shard ran.
-          # `classify` reads the log: a completed run has one distinct terminal
-          # result per selected test and an exit code that agrees with them;
-          # anything else is incomplete. If tee failed, the log may be cut
-          # short, so the run is incomplete whatever the log says.
+          # `classify` reads ctest's JUnit file, not its log: a test that runs
+          # ctest itself prints result lines that look like the shard's own.
+          # ctest writes the file when the run ends, so a stopped run has none.
+          # A selected test with no result is `unrun`. If tee failed, something
+          # is wrong with the runner, and the run is incomplete.
+          junit="${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml"
           if [ "${tee_rc}" -ne 0 ]; then
             echo "tee exited ${tee_rc}; the ctest log is not trustworthy"
             ctest_status=incomplete
           else
-            ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" || ctest_status=incomplete
-            python3 tools/ci/nightly_shard.py ran --inventory ctest-inventory.json --log ctest-nightly.log || ctest_status=incomplete
+            ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify "${junit}" --exit-code "${ctest_rc}")" || ctest_status=incomplete
+            if ! python3 tools/ci/nightly_shard.py ran --inventory ctest-inventory.json --junit "${junit}"; then
+              [ "${ctest_status}" = incomplete ] || ctest_status=unrun
+            fi
           fi
           echo "status=${ctest_status}" >> "$GITHUB_OUTPUT"
           # ctest is INFORMATIONAL on the nightly. This job runs on
@@ -249,11 +254,12 @@ jobs:
           # The report job reads a shard with no record the same way.
           printf 'build=%s\ntest=%s\n' "${BUILD_STATUS}" "${TEST_STATUS}" > shard-status.txt
           incomplete=""
-          case "${TEST_STATUS}" in pass|fail) ;; *) incomplete="--incomplete" ;; esac
+          case "${TEST_STATUS}" in pass|fail|unrun) ;; *) incomplete="--incomplete" ;; esac
           {
             echo "#### Shard ${CTEST_SHARD} of ${CTEST_SHARDS}"
             echo
-            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete}
+            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log \
+                --junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" ${incomplete}
           } > ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -294,6 +300,7 @@ jobs:
           [ "${BUILD_STATUS}" = "pass" ] || { echo "Shard ${CTEST_SHARD}: build ${BUILD_STATUS:-did not finish}."; exit 1; }
           case "${TEST_STATUS}" in
             pass|fail) ;;
+            unrun) echo "Shard ${CTEST_SHARD}: selected tests did not run; see the shard summary."; exit 1 ;;
             *) echo "Shard ${CTEST_SHARD}: ctest did not finish (${TEST_STATUS:-no status})."; exit 1 ;;
           esac
 

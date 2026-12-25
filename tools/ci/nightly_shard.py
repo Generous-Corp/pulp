@@ -16,21 +16,24 @@ Usage:
 
     ctest --test-dir build -N | nightly_shard.py select --shard 1 --of 2 \\
         --index index.txt --inventory inventory.json      # then: ctest -I index.txt
-    nightly_shard.py ran --inventory inventory.json --log ctest-nightly.log
+    nightly_shard.py ran --inventory inventory.json --junit ctest-junit.xml
     nightly_shard.py covered --of 2 INVENTORY...
 """
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
 import pathlib
 import re
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from nightly_ctest_report import read_junit  # noqa: E402
+
 LISTED_RE = re.compile(r"^\s*Test\s+#(\d+): (.*?)(?: \(Disabled\))?$", re.MULTILINE)
 LISTED_TOTAL_RE = re.compile(r"^Total Tests: (\d+)\s*$", re.MULTILINE)
-RESULT_NUMBER_RE = re.compile(r"^\s*\d+/\d+\s+Test\s+#(\d+): ", re.MULTILINE)
 
 # Any salt splits the suite; this one also puts the few tests that build whole
 # trees for half an hour (the cmake-ios-* and cmake-create-* ones) on both of
@@ -73,10 +76,10 @@ def select(text: str, shard: int, shards: int) -> tuple[str, dict]:
                    "picked": {str(number): name for number, name in sorted(picked.items())}}
 
 
-def not_run(inventory: dict, log: str) -> list[str]:
-    """Picked tests with no result line in the shard's ctest log."""
-    ran = set(RESULT_NUMBER_RE.findall(log))
-    return [name for number, name in inventory["picked"].items() if number not in ran]
+def not_run(inventory: dict, results: list[str]) -> list[str]:
+    """Picked tests with no testcase in the shard's JUnit results."""
+    missing = collections.Counter(inventory["picked"].values()) - collections.Counter(results)
+    return sorted(missing.elements())
 
 
 def coverage_problems(inventories: list[dict], shards: int) -> list[str]:
@@ -119,9 +122,9 @@ def main(argv: list[str] | None = None) -> int:
     pick.add_argument("--of", type=int, required=True)
     pick.add_argument("--index", type=pathlib.Path, required=True)
     pick.add_argument("--inventory", type=pathlib.Path, required=True)
-    ran = sub.add_parser("ran", help="fail unless every picked test has a result in the log")
+    ran = sub.add_parser("ran", help="fail unless every picked test is in the JUnit results")
     ran.add_argument("--inventory", type=pathlib.Path, required=True)
-    ran.add_argument("--log", type=pathlib.Path, required=True)
+    ran.add_argument("--junit", type=pathlib.Path, required=True)
     covered = sub.add_parser("covered", help="fail unless the shards cover every test exactly once")
     covered.add_argument("--of", type=int, required=True)
     covered.add_argument("inventories", type=pathlib.Path, nargs="*")
@@ -135,7 +138,10 @@ def main(argv: list[str] | None = None) -> int:
                   f"of {len(inventory['tests'])} tests")
             return 0
         if args.cmd == "ran":
-            missing = not_run(load(args.inventory), args.log.read_text(encoding="utf-8", errors="replace"))
+            results = read_junit(str(args.junit))
+            if results is None:
+                raise SplitError(f"{args.junit} is not a whole JUnit file")
+            missing = not_run(load(args.inventory), [case.name for case in results])
             if missing:
                 raise SplitError(f"{len(missing)} picked test(s) have no result: {', '.join(missing[:5])}")
             print("every picked test has a result")

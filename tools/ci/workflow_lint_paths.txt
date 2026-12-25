@@ -92,6 +92,9 @@ tools/ci/nightly_shard.py
 tools/ci/nightly_freshness.py
 tools/ci/test_nightly_ctest_report.py
 tools/ci/test_nightly_shard.py
+tools/ci/fixtures/nightly_ctest/shard1-inner-ctest.junit.xml
+tools/ci/fixtures/nightly_ctest/shard1-inner-ctest.log
+tools/ci/fixtures/nightly_ctest/shard2-not-run.junit.xml
 tools/scripts/test_postsubmit_workflow.py
 tools/ci/postsubmit.py
 tools/ci/postsubmit_tier.json

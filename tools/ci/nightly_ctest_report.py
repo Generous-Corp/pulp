@@ -7,12 +7,13 @@ full-suite pass over every label the per-PR gate excludes. A ctest step that
 never finished is therefore not a pass: the net did not run. That used to
 surface only as a run the stale-run reaper cancelled, which reads as
 "cancelled" rather than as a named cause. This module turns the build/ctest
-step results plus the ctest log into one verdict and one summary that the
-tracking issue carries:
+step results plus ctest's JUnit file into one verdict and one summary that the
+tracking issue carries. The log is read only for a run that was stopped before
+ctest could write that file:
 
-* ``result`` — ``success`` or ``failure``. A failed build, or a ctest step that
-  produced no verdict (killed by a step timeout or a cancel), is a failure.
-  Individual failing tests stay informational, as before.
+* ``result`` — ``success`` or ``failure``. A failed build, a ctest step that
+  produced no verdict (killed by a step timeout or a cancel), or a selected test
+  that did not run, is a failure. Individual failing tests stay informational.
 * ``summary`` — how many tests finished, which ones failed or timed out, and,
   for an incomplete run, which tests were still running when it stopped.
 
@@ -24,8 +25,8 @@ Usage:
 
     nightly_ctest_report.py decide --build pass --test ''      # prints key=value
     nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
-    nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
-    nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
+    nightly_ctest_report.py summarize ctest-nightly.log [--junit J] [--incomplete]
+    nightly_ctest_report.py classify ctest-junit.xml --exit-code N  # pass|fail|unrun|incomplete
 """
 from __future__ import annotations
 
@@ -33,10 +34,12 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass, field
+from xml.etree import ElementTree
 
 PASS = "pass"
 FAIL = "fail"
 INCOMPLETE = "incomplete"
+UNRUN = "unrun"
 
 # `ctest -j` prints a Start line when a test launches and a result line when it
 # ends. The progress prefix is `<done>/<total>`.
@@ -48,13 +51,13 @@ RESULT_RE = re.compile(
 
 
 def normalize_step_status(value: str) -> str:
-    """Map a step's recorded status to pass / fail / incomplete.
+    """Map a step's recorded status to pass / fail / unrun / incomplete.
 
     A step that was killed before it wrote its status leaves the value empty,
     which is the signature of a timeout or a cancel.
     """
     value = (value or "").strip().lower()
-    if value in (PASS, FAIL):
+    if value in (PASS, FAIL, UNRUN):
         return value
     return INCOMPLETE
 
@@ -67,6 +70,8 @@ def decide(build: str, test: str) -> tuple[str, str]:
         return "failure", f"build {build}"
     if test == INCOMPLETE:
         return "failure", "ctest did not finish (step timeout or cancel)"
+    if test == UNRUN:
+        return "failure", "ctest finished, but selected tests did not run"
     if test == FAIL:
         return "success", "ctest reported failing tests (informational)"
     return "success", "build and ctest passed"
@@ -97,102 +102,81 @@ def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
     return "success", "build and ctest passed"
 
 
-TOTALS_RE = re.compile(r"^\s*\d+% tests passed, (\d+) tests? failed out of (\d+)\s*$", re.MULTILINE)
-
 OUTCOME_PASS = "pass"
 OUTCOME_FAIL = "fail"
 OUTCOME_SKIP = "skip"
 OUTCOME_UNRUN = "unrun"
 
 
-def classify_status(status: str) -> str:
-    """Map one ctest result status to a terminal outcome.
+@dataclass
+class Case:
+    name: str
+    outcome: str
+    reason: str = ""
 
-    ``pass`` and ``fail`` (failed, timed out, crashed) are terminal results of a
-    test that ran. ``skip`` is an intentional skip: ctest's ``Skipped`` and a
-    test disabled on purpose (``Not Run (Disabled)``). Every other status,
-    including a bare ``Not Run`` (the executable was missing or could not be
-    started) and any status this parser does not know, is ``unrun``: the test did
-    not execute, which is an execution failure, never an informational skip.
+
+def classify_case(status: str, message: str) -> str:
+    """Map one JUnit testcase to an outcome.
+
+    ``status`` is ctest's ``run``, ``fail``, ``notrun`` or ``disabled``. A
+    ``notrun`` case is an intentional skip only when its message says the test
+    skipped itself (``SKIP_RETURN_CODE=``, ``SKIP_REGULAR_EXPRESSION_MATCHED``).
+    Every other reason ("Build Dependencies Missing", "Unable to find
+    executable", ...) and any status this does not know is ``unrun``: the test
+    did not execute, which is never an informational skip.
     """
-    text = status.strip().lstrip("*").strip().lower()
-    if text == "passed":
+    if status == "run":
         return OUTCOME_PASS
-    if text.startswith("skipped") or text.startswith("not run (disabled"):
-        return OUTCOME_SKIP
-    if text.startswith("failed") or text.startswith("timeout") or text.startswith("exception") or "abort" in text:
+    if status == "fail":
         return OUTCOME_FAIL
+    if status == "disabled" or (status == "notrun" and message.startswith("SKIP_")):
+        return OUTCOME_SKIP
     return OUTCOME_UNRUN
 
 
-def classify_ctest(text: str, exit_code: int) -> str:
-    """Judge one shard's ctest run from its log and exit code.
+def read_junit(path: str) -> list[Case] | None:
+    """The cases of ``ctest --output-junit``, or None if there is no whole file.
 
-    ctest exits 0 when the selection is empty and non-zero for a startup or
-    pipeline error, so the exit code alone cannot say whether the shard ran. A
-    run is complete only when ALL of these hold:
-
-    * ctest printed its closing totals line for a non-empty selection of N tests;
-    * there is exactly one result line per selected test: N distinct test
-      numbers, N lines, progress ordinals exactly 1..N with none repeated, and
-      every line reports N as its total (a duplicate or missing ordinal means a
-      truncated, interleaved or concatenated log);
-    * no test is still running, and none ended ``unrun`` (a bare ``Not Run`` or an
-      unknown status is an execution failure; only ``Skipped`` and a disabled
-      test are intentional skips);
-    * the totals line's failure count matches the failing results, and the exit
-      code agrees: 0 with no failing test is ``pass``, non-zero with failing
-      tests is ``fail``. Any other combination is incomplete.
+    ctest writes the file when the run ends, so a run that was stopped leaves
+    none. The output a test prints, including the output of a ctest run of its
+    own, stays inside that test's ``system-out`` and is never counted.
     """
-    totals = TOTALS_RE.search(text)
-    if totals is None:
+    try:
+        suite = ElementTree.parse(path).getroot()
+        declared = int(suite.get("tests", ""))
+    except (OSError, ElementTree.ParseError, ValueError):
+        return None
+    cases = []
+    for element in suite.findall("testcase"):
+        detail = element.find("skipped")
+        if detail is None:
+            detail = element.find("failure")
+        message = "" if detail is None else detail.get("message", "")
+        outcome = classify_case(element.get("status", ""), message)
+        cases.append(Case(element.get("name", ""), outcome, message))
+    if suite.tag != "testsuite" or len(cases) != declared:
+        return None
+    return cases
+
+
+def classify_junit(cases: list[Case] | None, exit_code: int) -> str:
+    """Judge one shard's ctest run from its JUnit file and exit code.
+
+    ``incomplete``: no whole JUnit file, an empty selection, or an exit code
+    that disagrees with the results. ``unrun``: ctest finished, but a selected
+    test never executed. Otherwise ``pass`` (exit 0, no failing test) or
+    ``fail`` (non-zero with failing tests).
+    """
+    if not cases:
         return INCOMPLETE
-    failed_total, selected = int(totals.group(1)), int(totals.group(2))
-    if selected == 0:
-        return INCOMPLETE
-    results = parse_results(text)
-    if len(results) != selected or \
-            len({r.number for r in results}) != selected:
-        return INCOMPLETE
-    if sorted(r.done for r in results) != list(range(1, selected + 1)):
-        return INCOMPLETE
-    if any(r.total != selected for r in results):
-        return INCOMPLETE
-    summary = parse_ctest_log(text)
-    if summary.in_flight:
-        return INCOMPLETE
-    outcomes = [classify_status(r.status) for r in results]
+    outcomes = {case.outcome for case in cases}
     if OUTCOME_UNRUN in outcomes:
-        return INCOMPLETE
-    failing = outcomes.count(OUTCOME_FAIL)
-    skipped = outcomes.count(OUTCOME_SKIP)
-    if not failing <= failed_total <= failing + skipped:
-        return INCOMPLETE
-    if exit_code == 0 and failing == 0:
+        return UNRUN
+    if exit_code == 0 and OUTCOME_FAIL not in outcomes:
         return PASS
-    if exit_code != 0 and failing > 0:
+    if exit_code != 0 and OUTCOME_FAIL in outcomes:
         return FAIL
     return INCOMPLETE
-
-
-@dataclass
-class Result:
-    done: int
-    total: int
-    number: str
-    name: str
-    status: str
-
-
-def parse_results(text: str) -> list[Result]:
-    """Every result line in the log, in order, with duplicates kept."""
-    found = []
-    for line in text.splitlines():
-        ended = RESULT_RE.match(line)
-        if ended:
-            found.append(Result(int(ended.group("done")), int(ended.group("total")), ended.group("num"),
-                                ended.group("name"), ended.group("status")))
-    return found
 
 
 @dataclass
@@ -201,11 +185,19 @@ class CtestSummary:
     total: int = 0
     failed: list[str] = field(default_factory=list)
     timed_out: list[str] = field(default_factory=list)
+    unrun: list[str] = field(default_factory=list)
     in_flight: list[str] = field(default_factory=list)
 
 
 def parse_ctest_log(text: str) -> CtestSummary:
+    """What the log of a stopped run shows; a finished run is read from JUnit.
+
+    A test that runs ctest itself prints result lines of its own. They name a
+    smaller selection, so only lines with the largest total are counted.
+    """
     summary = CtestSummary()
+    summary.total = max((int(m.group("total")) for m in map(RESULT_RE.match, text.splitlines()) if m),
+                        default=0)
     running: dict[str, str] = {}
     seen: set[str] = set()
     for line in text.splitlines():
@@ -216,19 +208,29 @@ def parse_ctest_log(text: str) -> CtestSummary:
         ended = RESULT_RE.match(line)
         if not ended:
             continue
-        summary.total = max(summary.total, int(ended.group("total")))
         running.pop(ended.group("num"), None)
-        if ended.group("num") in seen:
+        if int(ended.group("total")) != summary.total or ended.group("num") in seen:
             continue
         seen.add(ended.group("num"))
         summary.finished = len(seen)
-        status = ended.group("status").strip()
-        outcome = classify_status(status)
-        if "Timeout" in status:
+        status = ended.group("status").strip().lstrip("*")
+        if status.startswith("Timeout"):
             summary.timed_out.append(ended.group("name"))
-        elif outcome in (OUTCOME_FAIL, OUTCOME_UNRUN):
+        elif status != "Passed" and status != "Skipped" and not status.startswith("Not Run (Disabled"):
             summary.failed.append(ended.group("name"))
     summary.in_flight = [name for _, name in sorted(running.items(), key=lambda kv: int(kv[0]))]
+    return summary
+
+
+def summarize_cases(cases: list[Case]) -> CtestSummary:
+    summary = CtestSummary(total=len(cases))
+    for case in cases:
+        if case.outcome == OUTCOME_UNRUN:
+            summary.unrun.append(f"{case.name}: {case.reason or 'no reason recorded'}")
+            continue
+        summary.finished += 1
+        if case.outcome == OUTCOME_FAIL:
+            (summary.timed_out if case.reason == "Timeout" else summary.failed).append(case.name)
     return summary
 
 
@@ -243,7 +245,8 @@ def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) 
         if summary.in_flight:
             lines.append("Tests still running when it stopped (hang suspects):")
             lines.extend(f"- {name}" for name in summary.in_flight[:limit])
-    for title, names in (("Timed out", summary.timed_out), ("Failed", summary.failed)):
+    for title, names in (("Did not run", summary.unrun), ("Timed out", summary.timed_out),
+                         ("Failed", summary.failed)):
         if names:
             lines.append(f"{title} ({len(names)}):")
             lines.extend(f"- {name}" for name in names[:limit])
@@ -259,10 +262,11 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--build", action="append", default=[], help="one per shard, in shard order")
     d.add_argument("--test", action="append", default=[], help="one per shard, in shard order")
     c = sub.add_parser("classify")
-    c.add_argument("log")
+    c.add_argument("junit")
     c.add_argument("--exit-code", type=int, required=True)
     s = sub.add_parser("summarize")
     s.add_argument("log")
+    s.add_argument("--junit", help="read a finished run from here rather than the log")
     s.add_argument("--incomplete", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "decide":
@@ -272,15 +276,19 @@ def main(argv: list[str] | None = None) -> int:
         print("build=" + ", ".join(normalize_step_status(value) for value in args.build))
         print("test=" + ", ".join(normalize_step_status(value) for value in args.test))
         return 0
-    try:
-        with open(args.log, encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
-    except OSError:
-        text = ""
     if args.cmd == "classify":
-        print(classify_ctest(text, args.exit_code))
+        print(classify_junit(read_junit(args.junit), args.exit_code))
         return 0
-    sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete))
+    cases = read_junit(args.junit) if args.junit else None
+    if cases is not None:
+        summary = summarize_cases(cases)
+    else:
+        try:
+            with open(args.log, encoding="utf-8", errors="replace") as handle:
+                summary = parse_ctest_log(handle.read())
+        except OSError:
+            summary = parse_ctest_log("")
+    sys.stdout.write(render_summary(summary, incomplete=args.incomplete))
     return 0
 
 

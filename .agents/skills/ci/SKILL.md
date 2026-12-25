@@ -10374,8 +10374,14 @@ outgrew the reaper's 240-minute cutoff):
   input `report_issue` (default true) gating the tracking issue, a concurrency
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
-- A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run; individually failing tests stay
+- A shard is judged from ctest's JUnit file, never by parsing its log: a test
+  that runs ctest itself prints inner result and totals lines, and ctest words
+  the totals line differently between versions. The log is read only for a
+  stopped run, which leaves no JUnit file.
+- A shard whose ctest produced no status (timeout or cancel), that recorded
+  nothing at all, or in which a selected test did not run (`unrun`, named with
+  ctest's reason such as "Build Dependencies Missing"), fails the run;
+  individually failing tests stay
   informational (`tools/ci/nightly_ctest_report.py decide`, one
   `--build`/`--test` pair per shard).
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in

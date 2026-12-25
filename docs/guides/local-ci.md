@@ -1227,15 +1227,17 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   because expressions treat null and false as equal). The concurrency group carries
   `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
   shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
-- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
-  killed by its timeout or a cancel writes no status, and the report job reads
-  that, or a shard with no record, as an incomplete suite
-  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
-  tests still running when it stopped. A shard also counts as incomplete when its
-  log does not show exactly one distinct result per selected test (ordinals 1..N
-  once each), when a test ended `Not Run` (a missing or unstartable executable; only
-  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
-  disagrees with the failing results, or when `tee` failed while writing the log.
+- **An unfinished ctest is a failure, a failing test is not.** Each shard is
+  judged from the JUnit file ctest writes when a run ends, not from its log. A
+  shard whose ctest was killed by its timeout or a cancel writes no file and no
+  status, and the report job reads that, or a shard with no record, as an
+  incomplete suite (`tools/ci/nightly_ctest_report.py`). The tracking issue then
+  names the tests still running when it stopped. A finished shard in which a
+  selected test did not run (a missing build dependency or executable; only a
+  test that skipped itself or is disabled counts as a skip) also fails, and the
+  issue names the test with ctest's reason. A shard counts as incomplete when
+  the exit code disagrees with the results, or when `tee` failed while writing
+  the log.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that

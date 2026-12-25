@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -23,108 +25,86 @@ PARTIAL_LOG = """\
 """
 
 
-COMPLETE_LOG = """\
-      Start   1: alpha
-1/2 Test   #1: alpha ........................................................   Passed    0.10 sec
-      Start   2: beta
-2/2 Test   #2: beta .........................................................***Failed    0.20 sec
+FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "nightly_ctest"
+# Cut from https://github.com/Generous-Corp/pulp/actions/runs/51656295929
+INNER_CTEST_XML = str(FIXTURES / "shard1-inner-ctest.junit.xml")
+INNER_CTEST_LOG = FIXTURES / "shard1-inner-ctest.log"
+NOT_RUN_XML = str(FIXTURES / "shard2-not-run.junit.xml")
 
-50% tests passed, 1 tests failed out of 2
-"""
-CLEAN_LOG = COMPLETE_LOG.replace("***Failed    0.20", "   Passed    0.20").replace(
-    "50% tests passed, 1 tests failed", "100% tests passed, 0 tests failed")
+
+def cases(*outcomes):
+    return [report.Case(f"t{n}", outcome) for n, outcome in enumerate(outcomes)]
+
+
+def junit(*tests, declared=None):
+    """A JUnit file of (name, status, child element) cases, as ctest writes it."""
+    body = "".join(f'<testcase name="{name}" status="{status}">{child}</testcase>' for name, status, child in tests)
+    return f'<testsuite tests="{len(tests) if declared is None else declared}">{body}</testsuite>'
 
 
 class ClassifyTests(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "junit.xml"
+            path.write_text(text, encoding="utf-8")
+            return report.read_junit(str(path))
+
     def test_a_finished_clean_run_is_pass(self):
-        self.assertEqual(report.classify_ctest(CLEAN_LOG, 0), "pass")
+        self.assertEqual(report.classify_junit(cases("pass", "pass", "skip"), 0), "pass")
 
     def test_a_finished_run_with_failing_tests_is_informational_fail(self):
-        self.assertEqual(report.classify_ctest(COMPLETE_LOG, 8), "fail")
+        self.assertEqual(report.classify_junit(cases("pass", "fail"), 8), "fail")
 
     def test_an_empty_selection_is_incomplete_even_with_exit_zero(self):
-        self.assertEqual(report.classify_ctest("No tests were found!!!\n", 0), "incomplete")
-        self.assertEqual(report.classify_ctest("100% tests passed, 0 tests failed out of 0\n", 0), "incomplete")
+        self.assertEqual(report.classify_junit(self.read(junit()), 0), "incomplete")
 
-    def test_a_startup_error_is_incomplete_not_fail(self):
-        self.assertEqual(report.classify_ctest("Errors while running CTest\n", 8), "incomplete")
-        self.assertEqual(report.classify_ctest("", 1), "incomplete")
+    def test_a_run_that_wrote_no_whole_file_is_incomplete(self):
+        self.assertEqual(report.classify_junit(report.read_junit("/nonexistent/junit.xml"), 8), "incomplete")
+        whole = junit(("a", "run", ""), ("b", "run", ""))
+        for broken in ("", whole[:-20], junit(("a", "run", ""), declared=2), "<testsuites tests='0'/>"):
+            with self.subTest(broken=broken):
+                self.assertIsNone(self.read(broken))
 
-    def test_a_run_cut_short_after_results_is_incomplete(self):
-        self.assertEqual(report.classify_ctest(PARTIAL_LOG, 8), "incomplete")
-        cut = COMPLETE_LOG.replace("2/2 Test   #2", "1/1 Test   #2").replace(
-            "***Failed    0.20 sec", "***Failed    0.20 sec")
-        self.assertEqual(report.classify_ctest(cut.replace("out of 2", "out of 3"), 8), "incomplete")
+    def test_only_a_test_that_skipped_itself_or_is_disabled_is_a_skip(self):
+        for message in ("SKIP_RETURN_CODE=4", "SKIP_REGULAR_EXPRESSION_MATCHED"):
+            self.assertEqual(report.classify_case("notrun", message), "skip")
+        self.assertEqual(report.classify_case("disabled", "Disabled"), "skip")
+        for message in ("Build Dependencies Missing", "Unable to find executable", ""):
+            with self.subTest(message=message):
+                self.assertEqual(report.classify_case("notrun", message), "unrun")
+        self.assertEqual(report.classify_case("new-status", ""), "unrun")
 
-    @staticmethod
-    def log(lines, failed, selected):
-        body = "\n".join(lines)
-        pct = 100 * (selected - failed) // selected if selected else 100
-        return f"{body}\n\n{pct}% tests passed, {failed} tests failed out of {selected}\n"
+    def test_exit_code_must_agree_with_the_results(self):
+        self.assertEqual(report.classify_junit(cases("pass"), 8), "incomplete")
+        self.assertEqual(report.classify_junit(cases("fail"), 0), "incomplete")
 
-    DUP = [
-        "1/3 Test   #1: alpha ........................................................   Passed    0.10 sec",
-        "2/3 Test   #2: beta .........................................................   Passed    0.20 sec",
-        "2/3 Test   #2: beta .........................................................   Passed    0.20 sec",
-    ]
+    def test_a_test_that_did_not_run_is_unrun_whatever_the_exit_code(self):
+        for code in (0, 8):
+            self.assertEqual(report.classify_junit(cases("pass", "fail", "unrun"), code), "unrun")
 
-    def test_duplicate_ordinals_do_not_count_as_a_complete_selection(self):
-        # The old reader took the largest ordinal (3 of 3) and called this finished,
-        # although test #3 never reported: two results share ordinal 2.
-        self.assertEqual(report.classify_ctest(self.log(self.DUP, 0, 3), 0), "incomplete")
-        # Same count of lines, but one test number repeated with a different ordinal.
-        repeated = [self.DUP[0], self.DUP[1], self.DUP[1].replace("2/3", "3/3")]
-        self.assertEqual(report.classify_ctest(self.log(repeated, 0, 3), 0), "incomplete")
+    def test_output_of_a_test_that_runs_ctest_itself_is_not_counted(self):
+        found = report.read_junit(INNER_CTEST_XML)
+        self.assertNotIn("processor-restore-consumer", [case.name for case in found])
+        self.assertEqual(report.classify_junit(found, 8), "fail")
+        self.assertEqual(report.summarize_cases(found).failed, ["cmake-g2-processor-restore-sdk-consumer"])
 
-    def test_a_bare_not_run_is_an_execution_failure_not_informational(self):
-        lines = [self.DUP[0], self.DUP[1],
-                 "3/3 Test   #3: gamma ........................................................***Not Run    0.00 sec"]
-        self.assertEqual(report.classify_ctest(self.log(lines, 1, 3), 8), "incomplete")
-        self.assertEqual(report.classify_ctest(self.log(lines, 1, 3), 0), "incomplete")
+    def test_the_real_not_run_test_is_named_with_ctests_reason(self):
+        found = report.read_junit(NOT_RUN_XML)
+        self.assertEqual(report.classify_junit(found, 8), "unrun")
+        text = report.render_summary(report.summarize_cases(found), incomplete=False)
+        self.assertIn("finished 2 of 3", text)
+        self.assertIn("- gpu-dpr-calibration-failure-proof: Build Dependencies Missing", text)
+        self.assertNotIn("did not finish", text)
 
-    def test_an_intentional_skip_or_disabled_test_is_terminal_and_not_a_failure(self):
-        for status in ("***Skipped", "***Not Run (Disabled)"):
-            with self.subTest(status=status):
-                lines = [self.DUP[0], self.DUP[1],
-                         f"3/3 Test   #3: gamma ........................................................{status}    0.00 sec"]
-                self.assertEqual(report.classify_ctest(self.log(lines, 0, 3), 0), "pass")
+    def test_cli_classifies_and_summarizes_from_the_junit_file(self):
+        def run(*args):
+            return subprocess.run([sys.executable, str(pathlib.Path(report.__file__)), *args],
+                                  capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
-    def test_a_truncated_log_is_incomplete_even_with_a_totals_line_and_exit_zero(self):
-        # ctest died after one result; a stray totals line (or one from an earlier command) names 3.
-        lines = [self.DUP[0]]
-        self.assertEqual(report.classify_ctest(self.log(lines, 0, 3), 0), "incomplete")
-        self.assertEqual(report.classify_ctest("\n".join(lines) + "\n", 0), "incomplete")
-
-    def test_exit_code_must_agree_with_the_failing_results(self):
-        clean = [self.DUP[0], self.DUP[1],
-                 "3/3 Test   #3: gamma ........................................................   Passed    0.30 sec"]
-        self.assertEqual(report.classify_ctest(self.log(clean, 0, 3), 8), "incomplete")
-        failing = clean[:2] + ["3/3 Test   #3: gamma ........................................................***Failed    0.30 sec"]
-        self.assertEqual(report.classify_ctest(self.log(failing, 1, 3), 0), "incomplete")
-        self.assertEqual(report.classify_ctest(self.log(failing, 1, 3), 8), "fail")
-        # The totals line must count the failure the results show.
-        self.assertEqual(report.classify_ctest(self.log(failing, 0, 3), 8), "incomplete")
-
-    def test_exception_and_timeout_lines_count_as_failing_results(self):
-        lines = [self.DUP[0],
-                 "2/3 Test   #2: beta .........................................................***Exception: SegFault    0.20 sec",
-                 "3/3 Test   #3: gamma ........................................................***Timeout  120.00 sec"]
-        self.assertEqual(report.classify_ctest(self.log(lines, 2, 3), 8), "fail")
-        summary = report.parse_ctest_log(self.log(lines, 2, 3))
-        self.assertEqual((summary.finished, summary.failed, summary.timed_out), (3, ["beta"], ["gamma"]))
-
-    def test_the_summary_counts_distinct_tests_not_the_largest_ordinal(self):
-        summary = report.parse_ctest_log(self.log(self.DUP, 0, 3))
-        self.assertEqual(summary.finished, 2)
-
-    def test_cli_prints_the_classification(self):
-        import subprocess, tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            log = pathlib.Path(tmp) / "ctest.log"
-            log.write_text("No tests were found!!!\n", encoding="utf-8")
-            out = subprocess.run([sys.executable, str(pathlib.Path(report.__file__)), "classify", str(log),
-                                  "--exit-code", "0"], capture_output=True, text=True, encoding="utf-8", check=True)
-            self.assertEqual(out.stdout.strip(), "incomplete")
+        self.assertEqual(run("classify", NOT_RUN_XML, "--exit-code", "8").strip(), "unrun")
+        self.assertEqual(run("classify", "/nonexistent", "--exit-code", "0").strip(), "incomplete")
+        self.assertIn("finished 2 of 3", run("summarize", str(INNER_CTEST_LOG), "--junit", NOT_RUN_XML))
+        self.assertIn("of 14274", run("summarize", str(INNER_CTEST_LOG), "--junit", "/nonexistent"))
 
 
 class DecideTests(unittest.TestCase):
@@ -144,6 +124,12 @@ class DecideTests(unittest.TestCase):
 
     def test_cancelled_marker_is_a_failure(self):
         self.assertEqual(report.decide("pass", "cancelled")[0], "failure")
+
+    def test_a_finished_ctest_with_unrun_tests_fails_for_that_reason(self):
+        result, reason = report.decide("pass", "unrun")
+        self.assertEqual(result, "failure")
+        self.assertIn("did not run", reason)
+        self.assertNotIn("did not finish", reason)
 
     def test_failed_or_unfinished_build_is_a_failure(self):
         self.assertEqual(report.decide("fail", "pass")[0], "failure")
@@ -187,6 +173,13 @@ class DecideShardsTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
+    def test_a_stopped_runs_log_counts_only_the_outer_runs_results(self):
+        summary = report.parse_ctest_log(INNER_CTEST_LOG.read_text(encoding="utf-8"))
+        self.assertEqual(summary.total, 14274)
+        self.assertEqual(summary.failed, ["cmake-g2-processor-restore-sdk-consumer"])
+        self.assertEqual(summary.timed_out, [])
+        self.assertNotIn("processor-restore-consumer", summary.in_flight)
+
     def test_names_failed_timed_out_and_in_flight_tests(self):
         summary = report.parse_ctest_log(PARTIAL_LOG)
         self.assertEqual(summary.failed, ["beta"])
