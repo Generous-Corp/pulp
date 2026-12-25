@@ -3745,10 +3745,6 @@ silently:
 
 - `ios-compile-gate-legs` is registered only on Apple, so a Linux configure
   does not register it.
-- The gate configures a tree for each census profile only when the change can move one:
-  a CMake file, a public header, a census input, or a file that the gate's own configure read.
-  Its build has the features of every other profile, so Ninja's list of read files answers this.
-  Any other change checks the local profile alone.
 - `consumption-census-drift` and `consumption-census-negative-contract` compare
   against a recorded profile for this host. The census records only
   `darwin-arm64-*` profiles, so on Linux the comparison skips (exit 77); only a
