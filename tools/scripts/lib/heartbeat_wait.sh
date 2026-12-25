@@ -54,8 +54,11 @@ pulp_run_with_heartbeat() {
     # outliving it and printing into a log nobody owns.
     local _hb_parent=$$
     (
-        local _hb_sleep_pid=0
-        trap 'kill "$_hb_sleep_pid" 2>/dev/null || true; exit 0' TERM INT
+        local _hb_sleep_pid _p
+        # Ask the shell for its own jobs rather than a saved pid: a signal can
+        # land before the pid is saved, and `kill 0` signals the whole process
+        # group, the caller included.
+        trap 'for _p in $(jobs -p); do kill "$_p" 2>/dev/null || true; done; exit 0' TERM INT
         _t=0
         while :; do
             sleep "$_hb_interval" &
