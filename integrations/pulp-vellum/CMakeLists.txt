@@ -6,6 +6,12 @@
 # GLOBAL: the imported Vellum targets must resolve outside this directory too,
 # where the plug-in link-floor checks walk pulp-vellum's link closure.
 find_package(Vellum CONFIG REQUIRED GLOBAL)
+# Vellum's view libraries load the Skia Dawn provider at runtime. Register it
+# with Pulp's Mach-O staging registry so every macOS image that actually links
+# the provider carries the dylib in its bundle.
+if(APPLE AND TARGET Vellum::SkiaDawnProvider)
+    pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)
+endif()
 # Recorded for the installed PulpConfig, which requires this exact version, and,
 # for an SDK installed from a tree whose UI comes from Vellum, the package it
 # stages beside the Pulp archives (PulpInstallRules.cmake).

@@ -2700,6 +2700,10 @@ competes with the person waiting on their own build, which is the exact
 an awaited Spectr build ran background-throttled). Read a host's knobs with
 `tartci governor show`; `tartci governor explain` says what each class would get
 now, which is the first thing to run when a build reports a small `-j`.
+A denied `background` build runs leaseless at the host's `TARTCI_AGENT_FLOOR_QOS`.
+`taskpolicy -b` also throttles disk reads: on a busy host a build under it can
+stand still for minutes without an error, so check `ps -o pri` (4 = background)
+before looking for a hang.
 
 ### The pre-push coverage build skips itself on a starved host: a skip, not a pass
 
@@ -6058,6 +6062,15 @@ auto-release deliberately does not hold. Read it as:
   parallelism and build-directory lock contract as the other emitters, and the
   wrapper's MSYS path handles the runner without attempting POSIX-only lock
   probes.
+- The step `Test exceptions behind the Skia and Dawn archives` proves that a
+  Windows program linked against the SDK can still catch standard exceptions.
+  The prebuilt archives carry their own copies of those classes, and the wrong
+  copy loses the message. The step downloads the newest published SDK, copies
+  this checkout's `FindSkia.cmake`, `PulpLinkObjects.cmake` and
+  `windows_std_exceptions.cpp` over it, and builds and runs a small program. A
+  module that `FindSkia.cmake` newly includes has to join that list. It does not build an SDK from the checkout,
+  so a mistake in the install rules or the target export passes here. The
+  nightly Windows build is the first run that tests the whole change.
 - **Promoting it to required** needs a `merge_group` trigger plus the ruleset
   entry. The scope job always reports and an irrelevant change skips the compile
   job (a skipped job satisfies a required check), so nothing else changes.
@@ -6665,7 +6678,12 @@ bisectable.
   *newly* claiming a whole `<root>/<sub>/**` subsystem another skill already
   claims needs `_doc.scope`, because otherwise every edit under it demands
   several SKILL.md updates, which trains reflexive `Skill-Update: skip`
-  trailers). The first three are whole-tree, since the usual cause is the tree
+  trailers). A `file.md#anchor` pattern claims one section of a shared page
+  (`docs/reference/cli.md#kit`): skill-sync then reads which sections the diff
+  changed, and `empty` rejects an anchor the page does not have, so renaming a
+  mapped heading fails the lint until the map follows. A section or page that
+  cannot be read counts as changed whole. Each new section pattern asks for less
+  than the page did, so it needs its own review. The first three are whole-tree, since the usual cause is the tree
   moving out from under a pattern nobody edited. Runs in `gates.sh`, the pre-push
   hook, and the `Versioning & Skill-Sync` workflow. Its schema is enforced by
   `json_schema_lite.py`, a stdlib validator whose defining property is that an
@@ -7175,7 +7193,7 @@ touched nothing:
 - **emsdk is PINNED, never `latest`.** emsdk floats, and has already shipped
   breaking WebGPU API changes and a change to how `SINGLE_FILE` embeds the wasm.
   Each landed here as a mystery red X on an unrelated PR. The lane pins the
-  version it is verified against (6.0.2 today); 4.0.10 is the floor for the
+  version it is verified against (7.0.0 today); 4.0.10 is the floor for the
   emdawnwebgpu port, so a bump stays at or above it. Bump it deliberately, in
   its own PR, and update `determinism.web_toolchain` in `tools/deps/manifest.json`
   in the same change.
@@ -10304,6 +10322,10 @@ What it does:
   with `cmake --build … -- -k 0` (Ninja keep-going — `cmake` itself has
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
+- Selects Python 3.13 before the configure. The locked scikit-image has no
+  wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
+  would fail. When a lock update adds that wheel, raise the version here and in
+  `test_nightly_full_build_workflow.py` together.
 - **A failing test fails the run** unless
   `tools/ci/nightly_known_failures.json` lists it: the exact ctest name, a
   `Generous-Corp/pulp` issue URL and an `until` date (inclusive). The hosted
@@ -10335,10 +10357,17 @@ outgrew the reaper's 240-minute cutoff):
   -j3 the tests that configure and build whole trees slow each other 2-4x
   (`cmake-ios-*` went from 464-744 s serial to 1900-2200 s), so ctest ran out
   of its 95 minutes with 1,700 tests unrun. The suite is split into ctest
-  shards (`-I k,,N`, matrix `shard`, `CTEST_SHARDS`), each its own runner with
+  shards (matrix `shard`, `CTEST_SHARDS`), each its own runner with
   its own full build; a final `report` job combines the shards' recorded
   statuses and owns the tracking issue. Add a shard rather than raising a
   budget when the suite grows; the repo is public, so hosted minutes are free.
+- Never split tests across runners by number (`ctest -I k,,N`). Catch2 lists its
+  cases in random order, so two builds give the same test different numbers;
+  the nightly once ran 6,656 test names twice and left about as many out.
+  `tools/ci/nightly_shard.py` splits by a hash of the test name, and its
+  `covered` command fails the run when a test is in two shards or in none.
+  Before citing a nightly as proof for one test, look that test up in the
+  shards' JUnit.
 - Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
   queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
   the run's start), so a slow run ends in a named step timeout and a filed
@@ -10709,7 +10738,7 @@ If `local_ci.py` doesn't exist, the user likely has an older checkout. Tell them
 
 `ci/visual-harness.Dockerfile` and `.github/workflows/visual-harness.yml`
 provide the deterministic visual-harness smoke environment. The Docker image
-downloads the pinned Skia `chrome/m158` Linux release asset (from the
+downloads the pinned Skia `chrome/m161` Linux release asset (from the
 `danielraffel/skia-builder` fork — adds iOS/visionOS/mac-x86_64 slices the
 upstream `olilarkin/skia-builder` omits), verifies its SHA-256, installs the
 bundled Pulp fonts into fontconfig, and installs `skia-python==144.0.post2`
@@ -11643,6 +11672,16 @@ macos-15 + ubuntu-24.04: builds Pulp, `cmake --install`s it to a temp
 prefix, then configures a minimal downstream `find_package(Pulp)` +
 `pulp_add_plugin(...)` project against that prefix. Failures here
 match what a real downstream (e.g. Spectr) would hit.
+
+On Linux it also runs `tools/ci/documented_packages_smoke.sh`, which builds an
+editor plug-in in a clean `ubuntu:24.04` container with exactly the packages the
+`apt-get install` line of `docs/guides/platforms/linux.md` names. If that fails
+because a library is missing, either stop the SDK from needing it (load it at
+run time, as Pulp does with libjack) or add it to the guide and to
+`kDevPackages` in `tools/cli/cli_doctor_helpers.cpp`. Adding it to the runner's
+own package set hides the fault from users. The target check beside it rejects
+a system library named by full path: `${X11_LIBRARIES}` and most `Find*` results
+are paths, and a static library passes its link line on to every consumer.
 
 Defense-in-depth guard: greps the installed CMake config files for
 `${CMAKE_SOURCE_DIR}/tools/cmake/...` or `${CMAKE_SOURCE_DIR}/core/...` —

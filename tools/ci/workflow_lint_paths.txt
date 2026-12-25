@@ -89,8 +89,10 @@ tools/scripts/test_stale_run_reaper.py
 tools/scripts/test_nightly_full_build_workflow.py
 tools/ci/nightly_ctest_report.py
 tools/ci/nightly_known_failures.json
+tools/ci/nightly_shard.py
 tools/ci/nightly_freshness.py
 tools/ci/test_nightly_ctest_report.py
+tools/ci/test_nightly_shard.py
 tools/scripts/test_postsubmit_workflow.py
 tools/ci/postsubmit.py
 tools/ci/postsubmit_tier.json
