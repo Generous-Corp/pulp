@@ -163,8 +163,10 @@ def retire_entries(junit_paths: list[str], known: dict[str, dict], previous: dic
     """Return ``(streaks, removals)`` after one nightly.
 
     A streak counts consecutive nightlies in which a listed test passed. An entry
-    is due for removal after ``RETIRE_AFTER`` of them, or when no shard knows the
-    name; absence is only believed when every shard's JUnit file was read.
+    is due for removal after ``RETIRE_AFTER`` of them, or after that many
+    nightlies in a row in which no shard knows the name: one night's absence can
+    be a test the shards' split left out. Absence only counts when every shard's
+    JUnit file was read; its count is kept under ``absent:<name>``.
     """
     statuses: dict[str, set[str]] = {}
     read = 0
@@ -181,11 +183,13 @@ def retire_entries(junit_paths: list[str], known: dict[str, dict], previous: dic
     removals = []
     for name, entry in known.items():
         seen = statuses.get(name)
+        absent_key = "absent:" + name
         if seen is None:
-            if complete:
-                removals.append((name, "no such test in this nightly"))
-            else:
-                streaks[name] = int(previous.get(name, 0))
+            # Not run is neither a pass nor a failure: the pass streak stands.
+            streaks[name] = int(previous.get(name, 0))
+            streaks[absent_key] = int(previous.get(absent_key, 0)) + int(complete)
+            if complete and streaks[absent_key] >= RETIRE_AFTER:
+                removals.append((name, f"not in the last {streaks[absent_key]} nightlies"))
             continue
         # A name shared by several tests has passed only when all of them ran and passed.
         streaks[name] = int(previous.get(name, 0)) + 1 if seen == {"run"} else 0

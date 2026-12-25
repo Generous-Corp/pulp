@@ -336,7 +336,20 @@ class RetireTests(unittest.TestCase):
     def test_a_third_pass_in_a_row_and_a_missing_name_are_reported(self):
         streaks, removals = self.retire([[("passes", "run")], [("fails", "fail")]], {"passes": 2, "fails": 2}, 2)
         self.assertEqual((streaks["passes"], streaks["fails"]), (3, 0))
-        self.assertEqual([name for name, _ in removals], ["passes", "gone"])
+        self.assertEqual([name for name, _ in removals], ["passes"])
+
+    def test_a_name_must_be_absent_three_nightlies_to_be_reported(self):
+        state = {}
+        for night in (1, 2, 3):
+            state, removals = self.retire([[("passes", "fail")], [("fails", "fail")]], state, 2)
+            self.assertEqual([name for name, _ in removals], ["gone"] if night == 3 else [], night)
+
+    def test_a_night_with_the_test_back_restarts_the_absence_count(self):
+        state = {"absent:gone": 2}
+        state, removals = self.retire([[("gone", "fail")]], state, 1)
+        state, removals = self.retire([[("fails", "fail")]], state, 1)
+        self.assertEqual(state["absent:gone"], 1)
+        self.assertNotIn("gone", [name for name, _ in removals])
 
     def test_a_missing_shard_neither_retires_nor_resets(self):
         streaks, removals = self.retire([[("fails", "fail")]], {"passes": 2, "gone": 1}, 2)

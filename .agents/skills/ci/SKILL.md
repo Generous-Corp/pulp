@@ -10312,7 +10312,7 @@ What it does:
   expired entry excuses nothing, so fix the test or renew the date in a PR
   that says why. An entry runs 14 days at most (`added` to `until`). The
   report lists entries due for removal (passed three scheduled nightlies in a
-  row, or no such test) and comments once on the entry's issue. Remove them,
+  row, or absent from three in a row) and comments once on the entry's issue. Remove them,
   and remove an entry when its fix lands. A shard in which every test skipped
   is incomplete. `postsubmit.yml` calls this workflow without the gate.
 - On a **failed** run, opens or updates a single de-duplicated
