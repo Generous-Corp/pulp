@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -280,7 +281,35 @@ class SkippedSummaryTests(unittest.TestCase):
         log = "".join(f"{n}/45 Test  #{n}: t{n} ......***Skipped   0.01 sec\n" for n in range(1, 46))
         text = report.render_summary(report.parse_ctest_log(log), incomplete=False)
         self.assertIn("Skipped, so not verified (45):", text)
-        self.assertIn("- t45\n", text)
+        self.assertIn("- t45: no reason recorded\n", text)
+
+
+class SkipReasonTests(unittest.TestCase):
+    CLAP = ("good {'scan-cost': 'CPU NOT MEASURED'} 12.0s\n"
+            "NOT MEASURED: the scan-cost instruction budget. This virtual machine has no instruction "
+            "counter; every other check ran and held.\n")
+
+    def test_the_summary_says_why_the_clap_checker_was_skipped(self):
+        log = "1/1 Test  #1: clap-conformance-checker ......***Skipped   9.00 sec\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text(
+                '<testsuite><testcase name="clap-conformance-checker" status="notrun">'
+                '<skipped message="SKIP_RETURN_CODE=77"/>'
+                f"<system-out>{self.CLAP}</system-out></testcase></testsuite>", encoding="utf-8")
+            text = report.render_summary(report.parse_ctest_log(log), incomplete=False,
+                                         reasons=report.skip_reasons(str(junit)))
+        self.assertIn("- clap-conformance-checker: NOT MEASURED: the scan-cost instruction budget.", text)
+
+    def test_the_script_still_prints_that_line(self):
+        script = pathlib.Path(__file__).resolve().parents[1] / "audio/clap-conformance/test_clap_conformance.py"
+        self.assertIn('print("NOT MEASURED: the scan-cost instruction budget.', script.read_text(encoding="utf-8"))
+
+    def test_a_catch2_skip_gives_its_message_and_silence_falls_back(self):
+        catch2 = "SKIPPED:\nexplicitly with message:\n  no GPU adapter\n=====\ntest cases: 1 | 1 skipped\n"
+        self.assertEqual(report.skip_reason(catch2, "SKIP_RETURN_CODE=4"), "no GPU adapter")
+        self.assertEqual(report.skip_reason("", "SKIP_RETURN_CODE=4"), "SKIP_RETURN_CODE=4")
+        self.assertEqual(report.skip_reasons("/nonexistent.xml"), {})
 
 
 if __name__ == "__main__":

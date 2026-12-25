@@ -24,7 +24,7 @@ Usage:
 
     nightly_ctest_report.py decide --build pass --test ''      # prints key=value
     nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
-    nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
+    nightly_ctest_report.py summarize ctest-nightly.log [--incomplete] [--junit ctest-junit.xml]
     nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
 """
 from __future__ import annotations
@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 
 PASS = "pass"
@@ -286,7 +287,41 @@ def parse_ctest_log(text: str) -> CtestSummary:
     return summary
 
 
-def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) -> str:
+REASON_CHARS = 200
+
+
+def skip_reason(output: str, message: str) -> str:
+    """The most telling line of a skipped test's output, else ctest's own message."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for index in range(len(lines) - 2, -1, -1):
+        # Catch2 prints the SKIP() text on the line after this one.
+        if lines[index] == "explicitly with message:":
+            return lines[index + 1][:REASON_CHARS]
+    plain = [line for line in lines
+             if not line.startswith(("=", "-- Configuring", "test cases:", "assertions:"))]
+    said = [line for line in plain if re.match(r"(?:-- )?(?:skip|not measured)", line, re.IGNORECASE)]
+    return (said or plain or [message or "no reason recorded"])[-1][:REASON_CHARS]
+
+
+def skip_reasons(junit_path: str) -> dict[str, str]:
+    """Reasons by test name from ctest's JUnit file; empty when it cannot be read."""
+    try:
+        cases = list(ElementTree.parse(junit_path).getroot().iter("testcase"))
+    except (OSError, ElementTree.ParseError):
+        return {}
+    reasons = {}
+    for case in cases:
+        skipped = case.find("skipped")
+        if skipped is not None:
+            reasons[case.get("name", "")] = skip_reason(case.findtext("system-out") or "",
+                                                        skipped.get("message", ""))
+        elif case.get("status") == "disabled":
+            reasons[case.get("name", "")] = "disabled"
+    return reasons
+
+
+def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40,
+                   reasons: dict[str, str] | None = None) -> str:
     lines: list[str] = []
     if summary.total:
         lines.append(f"ctest finished {summary.finished} of {summary.total} tests.")
@@ -306,7 +341,8 @@ def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) 
     if summary.skipped:
         # Named in full: a skipped test asserted nothing and must not read as a pass.
         lines.append(f"Skipped, so not verified ({len(summary.skipped)}):")
-        lines.extend(f"- {name}" for name in summary.skipped)
+        lines.extend(f"- {name}: {(reasons or {}).get(name, 'no reason recorded')}"
+                     for name in summary.skipped)
     return "\n".join(lines) + "\n"
 
 
@@ -322,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
+    s.add_argument("--junit", help="ctest's JUnit file, for the reason of each skip")
     args = parser.parse_args(argv)
     if args.cmd == "decide":
         result, reason = decide_shards(args.build, args.test)
@@ -338,7 +375,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "classify":
         print(classify_ctest(text, args.exit_code))
         return 0
-    sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete))
+    reasons = skip_reasons(args.junit) if args.junit else None
+    sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete, reasons=reasons))
     return 0
 
 
