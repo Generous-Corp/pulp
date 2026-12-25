@@ -127,6 +127,38 @@ class ClassifyTests(unittest.TestCase):
             self.assertEqual(out.stdout.strip(), "incomplete")
 
 
+# Test 2 runs a ctest of its own and fails, so ctest prints that run as its
+# output (the shape of cmake-g2-processor-restore-sdk-consumer on the nightly).
+INNER = """\
+CMake Error at run.cmake:21 (message):
+  ctest failed: Test project /tmp/consumer-build
+
+      Start 1: inner-consumer
+  1/1 Test #1: inner-consumer .......***Timeout 30.05 sec
+
+  0% tests passed, 1 tests failed out of 1
+"""
+NESTED_LOG = COMPLETE_LOG.replace("\n\n50% tests", "\n" + INNER + "\n50% tests")
+
+
+class InnerCtestTests(unittest.TestCase):
+    def test_an_inner_run_before_the_totals_does_not_replace_them(self):
+        self.assertIn("out of 1\n", NESTED_LOG.split("50% tests")[0])
+        self.assertEqual(report.classify_ctest(NESTED_LOG, 8), "fail")
+        summary = report.parse_ctest_log(NESTED_LOG)
+        self.assertEqual((summary.finished, summary.total, summary.in_flight), (2, 2, []))
+        self.assertEqual((summary.failed, summary.timed_out), (["beta"], []))
+
+    def test_an_inner_totals_line_after_the_outer_one_is_not_taken(self):
+        log = COMPLETE_LOG + "  0% tests passed, 1 tests failed out of 1\n"
+        self.assertEqual(report.classify_ctest(log, 8), "fail")
+
+    def test_a_run_cut_off_before_its_totals_stays_incomplete(self):
+        cut = NESTED_LOG.split("50% tests")[0]
+        self.assertIn("out of 1\n", cut)
+        self.assertEqual(report.classify_ctest(cut, 8), "incomplete")
+
+
 class DecideTests(unittest.TestCase):
     def test_green_build_and_ctest_is_success(self):
         self.assertEqual(report.decide("pass", "pass")[0], "success")
