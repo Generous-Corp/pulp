@@ -57,3 +57,14 @@ function(pulp_resolve_skia_cache matrix_platform legacy_suffix out_dest out_fetc
     set(${out_dest} "${_pulp_cache_dest}" PARENT_SCOPE)
     set(${out_fetch_args} "${_pulp_fetch_args}" PARENT_SCOPE)
 endfunction()
+
+# Installs the Skia tree the build linked. On Windows the path can come from
+# Python or an environment variable with backslashes, and CMake writes it into
+# cmake_install.cmake unescaped, where "\U" is a syntax error.
+function(pulp_install_skia_tree skia_dir)
+    if(CMAKE_HOST_WIN32)
+        string(REPLACE "\\" "/" skia_dir "${skia_dir}")
+    endif()
+    install(DIRECTORY "${skia_dir}/" DESTINATION external/skia-build
+        PATTERN ".skia-source-archive.zip" EXCLUDE)
+endfunction()
