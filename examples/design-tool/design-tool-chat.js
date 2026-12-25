@@ -1937,6 +1937,13 @@ function submitChat(text) {
     var userText = uploadedImageName ? (text + " [image attached: " + uploadedImageName + "]") : text;
     lastChatRequestText = text;
     addChatMessage("user", userText);
+    // A release build of the UI library has no shell bridge to run the AI CLI.
+    if (typeof exec !== "function" || typeof execAsync !== "function") {
+        addChatMessage("assistant", "AI chat is not available in this build.");
+        setText("status-text", "AI chat is not available in this build");
+        layout();
+        return;
+    }
     setText("chat-input", "");
     setText("status-text", "Generating...");
     chatRequestPending = true;
