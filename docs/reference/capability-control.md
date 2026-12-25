@@ -326,6 +326,35 @@ blank content, malformed producer data, reused lifecycle identity, and missing
 adapter identity all fail closed. This runtime operation remains absent from the
 design-time agent capability manifest.
 
+## Operations a Vellum UI does not serve yet
+
+With `PULP_UI_FROM_VELLUM_IN_TREE=ON`, a Standalone's editor comes from Vellum and
+its control host cannot serve these operations:
+
+| Operation | What is missing |
+|---|---|
+| `dev.pulp.ui/capture@1` | Screenshot of the live editor |
+| `dev.pulp.ui/observe@1` | The live editor's view tree |
+| `dev.pulp.ui/input@1` | Pointer, key and text input to the live editor |
+| `dev.pulp.logs/read@1` | Log reading |
+| `dev.pulp.runtime/evaluate@1` | Running a script in the editor |
+| `dev.pulp.trace/control@1` | Motion trace control |
+| `dev.pulp.gpu/health.read@1` | GPU health |
+
+`pulp_add_plugin` refuses the first six in `CONTROL_CAPABILITIES`. To use one of them now,
+build the plug-in with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`. GPU health is not a plug-in
+capability with either UI: only the control host installed with an SDK that has Pulp's own UI
+serves it.
+
+`pulp control` and the MCP tools look at what the instance declares before they ask for a
+grant. An operation it does not declare is refused as `capability-unavailable`, also with
+`--profile` or an existing `--grant`; one it declares but was built without is `not_built`.
+Neither is reported as a permission failure. When the tool itself was built with its UI from
+Vellum, the refusal adds that the target may come from Vellum mode and links
+[pulp#13175](https://github.com/Generous-Corp/pulp/issues/13175), which tracks these operations.
+For GPU health, the MCP tools link
+[vellum#891](https://github.com/Generous-Corp/vellum/issues/891) instead.
+
 ## Vendor operations
 
 A controlled Standalone target can expose its own operations next to the Pulp
@@ -587,7 +616,7 @@ Interpret common failures literally:
 | `broker-unavailable` | Installed broker binary or owner-local endpoint is unavailable. Run the broker doctor row. |
 | `instance-not-found` / `not-found` | The exact instance is not live. Refresh inventory; never substitute a similar/newest instance. |
 | `ambiguous-instance` | Inventory is invalid for exact selection. Stop and investigate rather than guessing. |
-| `capability-unavailable` | The live registration did not declare any capability in the requested grant profile. Rebuild/relaunch the intended artifact. |
+| `capability-unavailable` | The live registration does not declare the requested operation, or any capability in the requested grant profile. Rebuild/relaunch the intended artifact. |
 | `consent-required` | Broker policy needs a trusted decision. CLI/MCP UI acknowledgement is not authority. |
 | `permission-denied` or stale-grant errors | Re-read status and request a new bounded grant for the current publication; do not retry an ambiguous mutation. |
 | `unknown-needs-refresh` | Work may have applied after the response deadline. Refresh state/receipt before deciding whether to act again. |
@@ -602,7 +631,11 @@ Interpret common failures literally:
    from `pulp control instances --json`. On a clean SDK installation that
    command launches the broker-owned ordinary Standalone host when inventory is
    empty; author-specific hosts still launch only through their trusted Pulp
-   integration.
+   integration. Installing a source build puts an author-specific host in
+   `libexec/pulp/control-hosts` under the install prefix, including one given
+   with `cmake --install --prefix`. A project that uses an installed SDK
+   installs its host into that SDK, whatever its own prefix is, because a broker
+   launches only hosts under its own prefix.
 5. Start read-only with `inspect-readonly`. Request `develop` only for an
    intended mutation and review the broker's consent prompt.
 6. Revoke the returned grant with `pulp control revoke --grant ID`.
