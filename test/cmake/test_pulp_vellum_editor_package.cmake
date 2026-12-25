@@ -158,7 +158,9 @@ if(NOT _build_info_text MATCHES "libvellum-bundle-fixture.dylib")
 endif()
 message(STATUS "UI package libraries reach an assembled bundle and its build-info")
 
-# macOS AUv3 stages UI package libraries beside its framework binary.
+# macOS AUv3 stages UI package libraries beside its framework binary. FRAMEWORK
+# only changes the layout on Apple; elsewhere the same target builds as a plain
+# shared library, and the copy still has to land beside it.
 file(MAKE_DIRECTORY "${FIXTURE_DIR}/auv3-macos")
 file(WRITE "${FIXTURE_DIR}/auv3-macos/module.cpp" "int vellum_auv3_macos_fixture_module() { return 0; }\n")
 file(WRITE "${FIXTURE_DIR}/auv3-macos/root.hpp" "#pragma once\nnamespace test { struct RootView {}; }\n")
@@ -179,7 +181,9 @@ file(WRITE "${FIXTURE_DIR}/auv3-macos/CMakeLists.txt" "cmake_minimum_required(VE
     "get_target_property(B Plugin_AUv3Framework BUILD_WITH_INSTALL_RPATH)\n"
     "get_target_property(P Plugin_AUv3Framework INSTALL_RPATH)\n"
     "if(APPLE)\n set(O @loader_path)\nelse()\n set(O \"\$ORIGIN\")\nendif()\n"
-    "if(NOT B OR NOT O IN_LIST P)\n message(FATAL_ERROR \"AUv3 framework staging: rpath-from-install=\${B} rpath=\${P}\")\nendif()\n")
+    "if(NOT B OR NOT O IN_LIST P)\n message(FATAL_ERROR \"AUv3 framework staging: rpath-from-install=\${B} rpath=\${P}\")\nendif()\n"
+    "file(GENERATE OUTPUT \"\${CMAKE_BINARY_DIR}/staged-path.txt\"\n"
+    "    CONTENT \"$<TARGET_FILE_DIR:Plugin_AUv3Framework>/libvellum-bundle-fixture.dylib\")\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${FIXTURE_DIR}/auv3-macos" -B "${FIXTURE_DIR}/auv3-macos-build"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
@@ -190,9 +194,12 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --build "${FIXTURE_DIR}/auv3-macos-bu
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "macOS AUv3 fixture build failed:\n${output}${error}")
 endif()
-file(GLOB_RECURSE _auv3_runtime "${FIXTURE_DIR}/auv3-macos-build/*/libvellum-bundle-fixture.dylib")
-if(NOT _auv3_runtime)
-    message(FATAL_ERROR "macOS AUv3 framework did not stage the UI package library")
+file(READ "${FIXTURE_DIR}/auv3-macos-build/staged-path.txt" _auv3_runtime)
+if(NOT EXISTS "${_auv3_runtime}")
+    message(FATAL_ERROR "macOS AUv3 framework did not stage the UI package library at ${_auv3_runtime}")
+endif()
+if(APPLE AND NOT _auv3_runtime MATCHES "Plugin_AUv3Framework.framework/")
+    message(FATAL_ERROR "the AUv3 fixture did not build a framework: ${_auv3_runtime}")
 endif()
 message(STATUS "macOS AUv3 stages UI package libraries beside its framework binary with @loader_path")
 

@@ -66,7 +66,10 @@ INPUT                  = ../../core/audio/include \
                          ../../integrations/pulp-native/include \
                          ../../integrations/pulp-vellum/include \
                          ../../integrations/pulp-vellum-audio/include \
-                         ../../integrations/pulp-vellum-components/include
+                         ../../integrations/pulp-vellum-components/include \
+                         ../../integrations/legacy-platform-hosts/linux/include \
+                         ../../integrations/legacy-platform-hosts/web/include \
+                         ../../integrations/legacy-platform-hosts/win/include
 RECURSIVE              = YES
 FILE_PATTERNS          = *.hpp *.h *.inc *.hpp.in
 
