@@ -1,7 +1,8 @@
 // The `pulp create` UI scripts are the first scripted editor most projects
 // start from, so they must load in the real bridge and keep their live data off
 // the per-tick script path: the gain template's meter is bound natively to a
-// processor value channel, and its readout has a pinned width.
+// processor value channel, and its readout has a pinned width. The scripted
+// editors guide prints a first script people copy, so it runs here too.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -40,6 +41,29 @@ std::string template_script(const char* template_name) {
         script.replace(at, placeholder.size(), "Template");
     }
     return script;
+}
+
+// The first ```js block of the scripted editors guide.
+std::string guide_script() {
+    const auto path =
+        std::filesystem::path(PULP_SOURCE_DIR) / "docs" / "guides" / "scripted-editors.md";
+    std::ifstream in(path);
+    REQUIRE(in.good());
+    std::string script;
+    std::string line;
+    bool inside = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (inside && line == "```")
+            return script;
+        if (inside)
+            script += line + "\n";
+        else
+            inside = line == "```js";
+    }
+    FAIL("the guide has no complete js block");
+    return {};
 }
 
 void add_gain_params(StateStore& store) {
@@ -151,4 +175,28 @@ TEST_CASE("gain template fills the editor frame and sizes its toggle",
     REQUIRE(bypass != nullptr);
     CHECK(bypass->bounds().width >= 36.0f);
     CHECK(bypass->bounds().height >= 20.0f);
+}
+
+TEST_CASE("scripted editors guide example writes the parameter and the readout",
+          "[view][bridge][docs]") {
+    ScriptEngine engine;
+    View root;
+    root.set_bounds({0, 0, 400, 300});
+    root.set_theme(Theme::dark());
+    StateStore store;
+    add_gain_params(store);
+    WidgetBridge bridge(engine, root, store);
+    bridge.load_script(guide_script());
+
+    auto* knob = dynamic_cast<Knob*>(bridge.widget("gain-knob"));
+    REQUIRE(knob != nullptr);
+    auto* readout = dynamic_cast<Label*>(bridge.widget("readout"));
+    REQUIRE(readout != nullptr);
+
+    // on() keeps one handler per widget and event, so a script that registers
+    // two for the knob loses the first one's work.
+    REQUIRE(knob->on_change);
+    knob->on_change(0.25f);
+    CHECK_THAT(store.get_normalized(1), WithinAbs(0.25f, 1e-3f));
+    CHECK(readout->text() == "-39.0 dB");
 }

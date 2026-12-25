@@ -53,6 +53,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <span>
@@ -217,6 +218,17 @@ class StubHost final : public ::vellum::view::PluginViewHost {
         return true;
     }
 
+    // The callback may destroy this host, so nothing here follows it.
+    void advance_frame(double timestamp_seconds) override {
+        frame_times.push_back(timestamp_seconds);
+        repaints_at_frame = repaint_calls;
+        if (const auto callback = on_advance_frame)
+            callback();
+    }
+
+    std::vector<double> frame_times;
+    int repaints_at_frame = 0;
+    std::function<void()> on_advance_frame;
     int resume_presentation_calls = 0;
     int design_viewport_calls = 0;
     int fixed_aspect_calls = 0;
@@ -1230,6 +1242,60 @@ TEST_CASE("Vellum editor idle repaints for visual publishes and preserves view d
     fixture.editor->idle();
     CHECK(fixture.host->repaint_calls == 1);
     CHECK(fixture.host->pending_dirty_bounds().width == 3.0f);
+}
+
+TEST_CASE("Vellum editor idle drives the host's frames in an X11 parent",
+          "[pulp-vellum][editor][idle-frames]") {
+    using pulp::format::NativeParentKind;
+    TestVisualPort visual_port;
+    HookFixture fixture(&visual_port);
+    StubHost& host = *fixture.host;
+    // StubHost attaches only to its own address, so that stands in for the id.
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&host));
+
+    // Not attached: no frame.
+    fixture.editor->idle();
+    CHECK(host.frame_times.empty());
+
+    REQUIRE(fixture.editor->attach({.kind = NativeParentKind::x11_window, .window_id = id}));
+    fixture.editor->idle();
+    fixture.editor->idle();
+    REQUIRE(host.frame_times.size() == 2);
+    CHECK(host.frame_times[0] > 0.0);
+    CHECK(host.frame_times[1] >= host.frame_times[0]);
+
+    // A publish asks for its frame before the tick that paints it.
+    host.repaint_calls = 0;
+    ++visual_port.frame;
+    fixture.editor->idle();
+    REQUIRE(host.frame_times.size() == 3);
+    CHECK(host.repaints_at_frame == 1);
+
+    fixture.editor->detach();
+    fixture.editor->idle();
+    CHECK(host.frame_times.size() == 3);
+
+    // A host with its own display loop is not driven a second time.
+    REQUIRE(fixture.editor->attach({.kind = NativeParentKind::cocoa_view, .handle = &host}));
+    fixture.editor->idle();
+    CHECK(host.frame_times.size() == 3);
+}
+
+TEST_CASE("Vellum editor may be destroyed by the X11 frame it drives",
+          "[pulp-vellum][editor][idle-frames]") {
+    HookFixture fixture;
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(fixture.host));
+    REQUIRE(fixture.editor->attach(
+        {.kind = pulp::format::NativeParentKind::x11_window, .window_id = id}));
+    int frames = 0;
+    fixture.host->on_advance_frame = [&] {
+        ++frames;
+        fixture.editor.reset();
+    };
+    fixture.editor->idle();
+    CHECK(frames == 1);
+    CHECK(fixture.editor == nullptr);
+    CHECK(fixture.lifecycle.closes == 1);
 }
 
 TEST_CASE("Vellum editor in a host session asks for a frame when the processor publishes",

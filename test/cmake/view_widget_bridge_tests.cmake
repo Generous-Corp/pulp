@@ -1056,10 +1056,12 @@ pulp_add_test_suite(pulp-test-widget-bridge-param-binding GROUP pulp-test-group-
 
 # `pulp create` UI scripts loaded through the real bridge: the gain template's
 # meter binds natively to a value channel and its readout has a pinned width.
-# Reads the scripts from the source tree, so it declares them as its data.
+# The scripted editors guide's first example runs there too. Reads the scripts
+# from the source tree, so it declares them as its data.
 pulp_add_test_suite(pulp-test-template-ui-scripts
     LIBRARIES pulp::view pulp::state)
-pulp_test_data(pulp-test-template-ui-scripts PATHS tools/templates/*/ui/main.js)
+pulp_test_data(pulp-test-template-ui-scripts PATHS
+    tools/templates/*/ui/main.js docs/guides/scripted-editors.md)
 
 # Widget bridge — Canvas2D surface. Covers canvasSetTransform /
 # canvasClip / canvasGlobalCompositeOperation, canvasMeasureText /
