@@ -3,6 +3,7 @@
  "record": {
   "entry": "test/design_ab_forward_test.sh",
   "inputs": [
+   "pulp.lock",
    "test/design_ab_forward_test.sh"
   ],
   "kind": "shell"
