@@ -1262,6 +1262,14 @@ pulp_add_test_suite(pulp-test-flow-pans GROUP pulp-test-group-core-gpu-audio-sig
     SOURCES test_flow_pans.cpp
     LIBRARIES pulp::gpu-audio pulp::audio)
 
+pulp_add_test_suite(pulp-test-gpu-shared-io-a2-spec
+    GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_shared_io_a2_spec.cpp
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+    LIBRARIES pulp::gpu-audio)
+
 # GPU convolver node: golden test vs direct convolution when GPU/render is
 # available, plus CPU-fallback coverage in GPU-off builds.
 # These suites create real Dawn/Metal devices + blocking GPU readbacks, so they

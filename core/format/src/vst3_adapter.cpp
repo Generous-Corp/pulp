@@ -1032,6 +1032,8 @@ tresult PLUGIN_API PulpVst3Processor::initialize(FUnknown* context) {
         store_, HostParameterEditBridge::Callbacks{
                     [this](state::ParamID id) { beginEdit(static_cast<ParamID>(id)); },
                     [this](state::ParamID id, float normalized, float plain) {
+                        // The host may drop its last reference in performEdit.
+                        const Steinberg::IPtr<FObject> self(static_cast<FObject*>(this));
                         // Report the edited value (the bridge's snapshot, never a
                         // re-read of the store) in double precision so the host
                         // writes back exactly what the editor set; a
