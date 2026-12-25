@@ -329,6 +329,11 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
             [super setFrameSize:NSMakeSize(kept.width, kept.height)];
             _applyingEditorSize = false;
         }
+        // _followedSize keeps its value. It counts container changes, and the
+        // container is back where it was (or never moved). The frame can be
+        // larger than it: the editor's minimum size while the container is
+        // smaller. Taking the frame here would add that difference to the next
+        // container change and make the view too large.
     }
     // A size the editor chose is what follows the container from here on. One
     // that only brings the frame inside the editor's limits is not.
