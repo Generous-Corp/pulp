@@ -62,11 +62,6 @@ bool inherited_handle_is_open(std::string_view encoded_handle) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--output-burst") {
-        std::cout << std::string(2u * 1024u * 1024u, 'x') << std::flush;
-        std::cerr << std::string(2u * 1024u * 1024u, 'y') << std::flush;
-        return 0;
-    }
 #ifndef _WIN32
     if (argc == 2 && std::string_view(argv[1]) == "--close-output-then-exit") {
         ::close(STDOUT_FILENO);

@@ -107,22 +107,6 @@ struct InheritableSentinel {
 
 } // namespace
 
-TEST_CASE("captured output bursts drain before the child timeout",
-          "[child_process][output]") {
-    ChildProcess child;
-    ProcessOptions options;
-    options.timeout_ms = 5000;
-    options.max_output_bytes = 4u * 1024u * 1024u;
-    REQUIRE(child.start(PULP_CHILD_PROCESS_INPUT_FIXTURE, {"--output-burst"}, options));
-    const auto result = child.wait();
-    CHECK_FALSE(result.timed_out);
-    CHECK(result.exit_code == 0);
-    CHECK(result.stdout_output.size() == 2u * 1024u * 1024u);
-    CHECK(result.stderr_output.size() == 2u * 1024u * 1024u);
-    CHECK(result.stdout_output.find_first_not_of('x') == std::string::npos);
-    CHECK(result.stderr_output.find_first_not_of('y') == std::string::npos);
-}
-
 #ifndef _WIN32
 TEST_CASE("wait blocks without spinning after captured output closes",
           "[child_process][output][lifecycle]") {

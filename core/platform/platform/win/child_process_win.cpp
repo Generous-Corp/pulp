@@ -34,9 +34,7 @@ struct WinPipe {
         SECURITY_ATTRIBUTES sa{};
         sa.nLength = sizeof(sa);
         sa.bInheritHandle = TRUE;
-        // A default 4 KiB pipe can fill between polling intervals. On Windows,
-        // timer granularity then makes even a short output burst take seconds.
-        if (!CreatePipe(&read_end, &write_end, &sa, 64u * 1024u))
+        if (!CreatePipe(&read_end, &write_end, &sa, 0))
             return false;
         SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
         return true;
@@ -246,59 +244,6 @@ bool job_is_empty(HANDLE job) noexcept {
     return accounting.ActiveProcesses == 0;
 }
 
-// Handles to the members of a job that is being terminated. The job stops
-// counting a process a moment before the process itself is gone, so an empty
-// job alone does not show that its members are.
-class TerminatedJobMembers {
-  public:
-    TerminatedJobMembers() = default;
-    TerminatedJobMembers(const TerminatedJobMembers&) = delete;
-    TerminatedJobMembers& operator=(const TerminatedJobMembers&) = delete;
-    ~TerminatedJobMembers() {
-        for (const auto& [id, handle] : members_)
-            CloseHandle(handle);
-    }
-
-    void add_current(HANDLE job) {
-        std::vector<std::byte> storage;
-        for (std::size_t capacity = 64; capacity <= 65536; capacity *= 4) {
-            storage.assign(sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + capacity * sizeof(ULONG_PTR),
-                           std::byte{});
-            if (QueryInformationJobObject(job, JobObjectBasicProcessIdList, storage.data(),
-                                          static_cast<DWORD>(storage.size()), nullptr))
-                break;
-            if (GetLastError() != ERROR_MORE_DATA)
-                return;
-        }
-        const auto* list = reinterpret_cast<const JOBOBJECT_BASIC_PROCESS_ID_LIST*>(storage.data());
-        for (DWORD index = 0; index < list->NumberOfProcessIdsInList; ++index) {
-            const auto id = static_cast<DWORD>(list->ProcessIdList[index]);
-            if (std::any_of(members_.begin(), members_.end(),
-                            [&](const auto& member) { return member.first == id; }))
-                continue;
-            const HANDLE handle =
-                OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
-            BOOL in_job = FALSE;
-            if (handle == nullptr)
-                continue;
-            // The identifier can already belong to another process.
-            if (IsProcessInJob(handle, job, &in_job) && in_job)
-                members_.emplace_back(id, handle);
-            else
-                CloseHandle(handle);
-        }
-    }
-
-    bool gone() const noexcept {
-        return std::all_of(members_.begin(), members_.end(), [](const auto& member) {
-            return WaitForSingleObject(member.second, 0) == WAIT_OBJECT_0;
-        });
-    }
-
-  private:
-    std::vector<std::pair<DWORD, HANDLE>> members_;
-};
-
 HANDLE create_retained_job() noexcept {
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     if (job == nullptr)
@@ -372,15 +317,13 @@ ChildProcess::Impl::cleanup_retained(std::chrono::steady_clock::time_point reque
         finished = true;
         return finish_result();
     }
-    TerminatedJobMembers members;
     while (std::chrono::steady_clock::now() < deadline) {
         const auto observation = observe_retained_locked();
         if (observation.state == RetainedProcessState::CustodyLost) {
             result.status = RetainedCleanupStatus::CustodyLost;
             return finish_result();
         }
-        if (observation.state == RetainedProcessState::Exited && job_is_empty(job) &&
-            members.gone()) {
+        if (observation.state == RetainedProcessState::Exited && job_is_empty(job)) {
             // Nothing can join a job whose last member has exited. Release the
             // identity only after that observation.
             this->result.exit_code = observation.exit_code;
@@ -403,7 +346,6 @@ ChildProcess::Impl::cleanup_retained(std::chrono::steady_clock::time_point reque
             std::chrono::milliseconds(10)) {
             // Retry while custody is held: a member may be mid-creation.
             retained_kill_time = std::chrono::steady_clock::now();
-            members.add_current(job);
             const bool sent = TerminateJobObject(job, 1) != FALSE;
             retained_kill_sent = retained_kill_sent || sent;
         }
@@ -908,19 +850,13 @@ bool ChildProcess::start_impl(const std::string& command, const std::vector<std:
         auto completion = std::make_shared<std::promise<bool>>();
         auto completed = completion->get_future();
         const auto input_handle = impl_->standard_input.write_end;
-        const auto stop = std::make_shared<std::atomic_bool>(false);
-        std::thread writer([input_handle, input_bytes, completion, stop] {
-            constexpr std::size_t kLargestWrite = 64u * 1024u;
+        std::thread writer([input_handle, input_bytes, completion] {
             std::size_t written = 0;
             bool delivered = true;
             while (written < input_bytes.size()) {
-                if (stop->load()) {
-                    delivered = false;
-                    break;
-                }
                 DWORD count = 0;
                 const auto remaining = input_bytes.size() - written;
-                const auto chunk = static_cast<DWORD>(std::min(remaining, kLargestWrite));
+                const auto chunk = static_cast<DWORD>(std::min<std::size_t>(remaining, MAXDWORD));
                 if (!WriteFile(input_handle, input_bytes.data() + written, chunk,
                                &count, nullptr) ||
                     count == 0) {
@@ -963,14 +899,8 @@ bool ChildProcess::start_impl(const std::string& command, const std::vector<std:
                 break;
             }
         }
-        if (ready != std::future_status::ready) {
-            // A cancellation reaches only a write that is already waiting, so
-            // repeat it until the writer has seen `stop` or its write failed.
-            stop->store(true);
-            do {
-                CancelSynchronousIo(writer.native_handle());
-            } while (completed.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready);
-        }
+        if (ready != std::future_status::ready)
+            CancelSynchronousIo(writer.native_handle());
         writer.join();
         const bool delivered = ready == std::future_status::ready && completed.get();
         impl_->standard_input.close_write();
