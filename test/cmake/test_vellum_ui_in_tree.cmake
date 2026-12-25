@@ -705,7 +705,8 @@ function(_vellum_in_tree_control_plugin build_dir)
         "        \"${_src}/probe.cmake\")\n"
         "endif()\n")
 
-    # Refused: UI capture is served by the full composition only.
+    # Refused: UI capture is served by the full composition only. The message
+    # names the mode, the issue and the way back.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
             "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.ui/capture@1"
@@ -714,7 +715,7 @@ function(_vellum_in_tree_control_plugin build_dir)
     if(_rc EQUAL 0)
         message(FATAL_ERROR "real: a plug-in declaring UI capture configured against the contract Standalone composition:\n${_text}")
     endif()
-    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' is not yet implemented by the canonical Standalone adapter"
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' needs Pulp's own UI\\..*PULP_UI_FROM_VELLUM_IN_TREE=ON.*pulp/issues/13175\\..*-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"
         "UI capture refused against the contract Standalone composition")
 
     # Accepted: the set a control-proof plug-in declares (Forge's Instrument
@@ -1814,6 +1815,34 @@ elseif(SCENARIO STREQUAL "retired-tests")
     endif()
     _expect("${_text}" "fixture: needs-feature retired=TRUE" "an entry for an option that is on retiring its test")
     _expect("${_text}" "2 tests retired from this mode \\(2 retired, 0 pending, 0 default-only, 0 containers\\)\n" "the count with the option on")
+
+    # Several options joined with "+" (a GPU suite that exists only on macOS):
+    # in force only with all of them on.
+    set(_both_list "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-both|pulp-ui|FIXTURE_FEATURE+FIXTURE_PLATFORM\" \"always|pulp-ui\")\npulp_test_retired_in_vellum_mode(always _r)\n")
+    foreach(_case "ON;OFF" "OFF;ON" "OFF;OFF")
+        list(GET _case 0 _feature)
+        list(GET _case 1 _platform)
+        _retired_fixture(both-${_feature}-${_platform} ON "set(FIXTURE_FEATURE ${_feature})\nset(FIXTURE_PLATFORM ${_platform})\n${_both_list}" _rc _text)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "retired-tests: an entry with an option off (${_case}) was held stale:\n${_text}")
+        endif()
+        _reject("${_text}" "retired test needs-both" "a report for an entry with an option off")
+    endforeach()
+    _retired_fixture(both-on ON "set(FIXTURE_FEATURE ON)\nset(FIXTURE_PLATFORM ON)\n${_both_list}pulp_test_retired_in_vellum_mode(needs-both _r)\nmessage(STATUS \"fixture: needs-both retired=\${_r}\")\n" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: an entry whose options are all on did not configure:\n${_text}")
+    endif()
+    _expect("${_text}" "fixture: needs-both retired=TRUE" "an entry whose options are all on retiring its test")
+    _retired_fixture(both-on-stale ON "set(FIXTURE_FEATURE ON)\nset(FIXTURE_PLATFORM ON)\n${_both_list}" _rc _text)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: a stale entry whose options are all on was accepted:\n${_text}")
+    endif()
+    _expect("${_text}" "needs-both is listed but never asked about" "the stale entry whose options are all on")
+    _retired_fixture(both-registered ON "set(FIXTURE_FEATURE ON)\nset(FIXTURE_PLATFORM OFF)\n${_both_list}add_test(NAME needs-both COMMAND \${CMAKE_COMMAND} -E true)\n" _rc _text)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: a test registered against its entry's options was accepted:\n${_text}")
+    endif()
+    _expect("${_text}" "needs-both is listed for FIXTURE_FEATURE\\+FIXTURE_PLATFORM builds only, but is registered" "the registration that contradicts its entry")
 
     # Each refusal, with the mode on.
     set(_refusals
