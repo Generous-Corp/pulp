@@ -975,7 +975,9 @@ pulp_add_test_suite(pulp-test-widget-bridge-gpu-tail
 # The capability suite also proves the compile-time exec gate, so it needs the
 # same PULP_BRIDGE_EXEC_ENABLED value pulp-view-script was built with. The
 # definition is private to that archive on purpose; mirror the option here.
-if(PULP_DEV_BRIDGE_EXEC)
+# When Vellum serves the UI, the bridge is the pinned release's, which leaves
+# the shell functions out whatever Pulp's own option says.
+if(PULP_DEV_BRIDGE_EXEC AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_bridge_exec_enabled 1)
 else()
     set(_pulp_bridge_exec_enabled 0)
