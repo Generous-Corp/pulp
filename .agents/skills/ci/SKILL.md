@@ -6035,6 +6035,13 @@ explicit: up to ~24 h of latency on a Windows regression, bought with merge-queu
 capacity. Revisit only if Windows parity becomes an active workstream rather than a
 background one.
 
+**`windows-installer.yml` also runs on a pull request.** It runs
+`test/test_installer_checksums.ps1` in Windows PowerShell 5.1 and PowerShell 7
+when `install.ps1` or that test changes: one hosted job of about two minutes. Do
+not run `install.ps1` with `pwsh` on a Mac or Linux machine instead. PowerShell
+there hands `pulp.exe` to the desktop to open, so the script refuses to run off
+Windows.
+
 **The one PR-time exception: `Windows CLI compile (MSVC)`.** The 24 h latency is
 not harmless for the CLI, because `release-cli.yml` compiles it with MSVC on every
 tag: an MSVC-only error under `#ifdef _WIN32` (a helper defined twice in
