@@ -416,6 +416,7 @@ struct RegisteredEditorScript {
         assets.script = kEmbeddedScript;
         assets.script_size = sizeof(kEmbeddedScript) - 1;
         pulp::format::register_editor_assets(assets);
+        pulp::format::register_dev_hot_reload_env("PULP_DEV_HOT_RELOAD");
         RecordingSession::options.reset();
         RecordingSession::host_kind.clear();
     }
