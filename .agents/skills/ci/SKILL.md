@@ -2404,6 +2404,11 @@ consequences worth knowing before you debug:
   checkout without them; the checkout is never touched. Results are cached per
   digest of the tracked CMake files, header inventory and census (under the git
   common dir, never committed), so an unchanged input costs no configure.
+  A gate host clone starts without that cache. There the lane asks the build it
+  already configured: when that build has every other profile's features, and no
+  changed file is an input CMake records for regeneration or is named by a CMake
+  command (test registrations aside), no other profile is configured. A changed
+  CMake file, header or census input always measures them all.
   Regenerate all of them in one command: `python3 tools/scripts/census_profiles.py
   --write`. `PULP_GATES_CENSUS_LOCAL_ONLY=1` checks only the local build's profile
   and lists the rest NOT CHECKED.
