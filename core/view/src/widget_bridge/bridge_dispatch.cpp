@@ -511,7 +511,7 @@ void WidgetBridge::dispatch_global_key(int key_code, uint16_t modifiers, bool is
         // navigation-claim hook must not receive it twice: an open listbox
         // would advance two items per arrow and half its entries become
         // unreachable. But the offer is what makes the delivery a duplicate,
-        // not the claim — the hook reports "handled" only when a JS listener
+        // not the claim: the hook reports "handled" only when a JS listener
         // called `preventDefault()`, and host key paths that return before
         // reaching the hook arrive here having offered nothing. Suppressing on
         // the claim alone drops those keys outright, so match and consume the
@@ -554,7 +554,7 @@ bool WidgetBridge::dispatch_key_for_root(View& root, int key_code, uint16_t modi
 void WidgetBridge::dispatch_document_event(const std::string& event_type,
                                            const std::string& event_json_literal) {
     // FOOTGUN: both arguments are concatenated into a JS expression
-    // verbatim. Call sites MUST pass trusted literals only — never
+    // verbatim. Call sites MUST pass trusted literals only, never
     // user-provided or untrusted strings. Current callers
     // (window_host_mac.mm Esc handler) pass hardcoded "mousedown" /
     // "pointerdown" + a hardcoded literal "{clientX:-1,clientY:-1,
