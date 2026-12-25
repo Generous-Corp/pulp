@@ -171,7 +171,7 @@ class NightlyBudgetTests(unittest.TestCase):
     def test_status_block_reports_incomplete_when_a_picked_test_has_no_result(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8, picked=("a", "b", "c")), "status=incomplete")
 
-    def report_block(self, inventories, shard_status="build=pass\ntest=pass\n"):
+    def report_block(self, inventories, shard_status="build=pass\ntest=pass\nown_ui_reload=success\n"):
         """Run the real report step on two shards' records; return (outputs, summary)."""
         import json, subprocess, tempfile
         with tempfile.TemporaryDirectory() as tmp:
@@ -210,6 +210,36 @@ class NightlyBudgetTests(unittest.TestCase):
                 self.assertEqual(outputs["result"], "failure")
                 self.assertIn("ctest split: ", outputs["reason"])
                 self.assertNotIn("cover all", summary)
+
+    def test_report_fails_when_the_own_ui_reload_suites_did_not_pass(self):
+        whole = {1: self.shard_list(1, ["a"]), 2: self.shard_list(2, ["b", "c"])}
+        for line in ("own_ui_reload=failure\n", "own_ui_reload=\n", ""):
+            with self.subTest(line):
+                outputs, _ = self.report_block(whole, "build=pass\ntest=pass\n" + line)
+                self.assertEqual(outputs["result"], "failure")
+                self.assertIn("reload suites", outputs["reason"])
+
+    def test_the_own_ui_reload_suites_run_once_before_the_long_test_step(self):
+        step = self.steps["own_ui_reload"]
+        names = list(self.steps)
+        self.assertLess(names.index("build"), names.index("own_ui_reload"))
+        self.assertLess(names.index("own_ui_reload"), names.index("test"))
+        self.assertEqual(step["if"], "matrix.shard == 1")
+        self.assertIn('own_ui_reload_suites.py "${BUILD_DIR}"', step["run"])
+        # A failure is judged at the end; it must not cancel the night's tests.
+        self.assertIs(step["continue-on-error"], True)
+        for name in ("Record shard result", "Fail the shard on a broken build or an incomplete ctest"):
+            self.assertEqual(self.steps[name]["env"]["RELOAD_OUTCOME"], "${{ steps.own_ui_reload.outcome }}")
+
+    def test_the_shard_fails_with_its_reload_suites(self):
+        import subprocess
+        run = self.steps["Fail the shard on a broken build or an incomplete ctest"]["run"]
+        for shard, outcome, code in (("1", "success", 0), ("1", "failure", 1), ("1", "", 1), ("2", "skipped", 0)):
+            with self.subTest(shard=shard, outcome=outcome):
+                env = {"PATH": "/usr/bin:/bin", "BUILD_STATUS": "pass", "TEST_STATUS": "pass",
+                       "CTEST_SHARD": shard, "RELOAD_OUTCOME": outcome}
+                done = subprocess.run(["bash", "-e", "-c", run], env=env, capture_output=True)
+                self.assertEqual(done.returncode, code)
 
     def test_report_keeps_the_reason_of_a_broken_build(self):
         outputs, _ = self.report_block({1: None, 2: None}, "build=fail\ntest=\n")
