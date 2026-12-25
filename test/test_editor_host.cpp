@@ -1198,6 +1198,41 @@ TEST_CASE("the queued end before a new gesture may close the editor", "[editor-h
         CHECK(store->open_gesture_count() == 0);
 }
 
+TEST_CASE("the end of a gesture may destroy the store that sends it", "[editor-host][param-port]") {
+    const int route = GENERATE(0, 1, 2);
+    CAPTURE(route);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kGain + 100, "Mix");
+    int begins = 0;
+    int ends = 0;
+    store->set_gesture_callbacks([&](ParamID) { ++begins; },
+                                 [&](ParamID) {
+                                     ++ends;
+                                     store.reset();
+                                 });
+    for (const ParamID id : {kGain, ParamID{kGain + 100}}) {
+        if (route == 1) {
+            store->begin_gesture(id);
+            continue;
+        }
+        store->acquire_gesture(id);
+        store->defer_gesture_release(id);
+    }
+    REQUIRE(begins == 2);
+    REQUIRE(ends == 0);
+
+    if (route == 0)
+        store->flush_deferred_gesture_releases();
+    else if (route == 1)
+        store->release_open_gestures();
+    else
+        store->begin_gesture(kGain);
+    CHECK(store == nullptr);
+    CHECK(ends == 1);
+    CHECK(begins == 2);
+}
+
 namespace {
 
 /// Hands out ticking editors and remembers the port of the last one.
