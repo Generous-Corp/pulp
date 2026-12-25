@@ -26,6 +26,7 @@ Resource-Policy` and MIME types that `COEP: require-corp` demands.
 | `serve-headers.mjs` | Local static server that **parses and applies `_headers`** — so local testing runs under the exact rules Cloudflare will serve. |
 | `validate-deploy.mjs` | Local proof of the single-plugin page (`/`): `crossOriginIsolated`, WebCLAP audio renders (+6 dB param lifts output ~+6 dB), every subresource returns 200. |
 | `validate-player.mjs` | Local proof of the shared-player page (`/player/`): `crossOriginIsolated`, all subresources 200 under COEP, the **shared UI renders** (widget grid + scope + meter), **real-time** render (worklet quanta ≈ `sampleRate/128` per wall-second, context clock in lockstep), and a param change is **audible** (+6 dB) **and updates the shared widget**. |
+| `validate-instruments.mjs` | Starts every gallery page and, for each instrument, plays a note and asserts the page's output is not silent. |
 | `wrangler.toml` | Cloudflare Pages project config (`name`, `pages_build_output_dir = public`). |
 | `../../../../.github/workflows/wclap-cloudflare.yml` | CI: builds the wasm (pinned wasi-sdk 25), assembles, runs the proof, and — once the owner adds the two secrets below — deploys. |
 
