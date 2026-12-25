@@ -1,0 +1,63 @@
+#include "detail/a2_cpu_reference.hpp"
+#include "detail/a2_wgsl.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+using namespace pulp::gpu_audio::detail;
+
+namespace {
+A2ProgramSpec make_spec(A2Kind kind, std::vector<float>& weights,
+                        std::array<std::uint32_t, kA2LayerCount>& kernels,
+                        std::array<std::uint32_t, kA2LayerCount>& dilations,
+                        std::array<std::uint32_t, kA2LayerCount>& offsets) {
+    const auto c = a2_channels(kind);
+    constexpr std::array<std::uint32_t, kA2LayerCount> ds{1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239};
+    std::uint32_t offset = c;
+    for (std::size_t i = 0; i < kA2LayerCount; ++i) {
+        kernels[i] = i == 14 || i == 15 ? 15 : 6;
+        dilations[i] = ds[i];
+        offsets[i] = offset;
+        offset += c * c * kernels[i] + c * c + 3 * c;
+    }
+    weights.assign(a2_weight_count(kind), 0.0f);
+    for (std::size_t i = 0; i < weights.size(); ++i) weights[i] = 0.0001f * static_cast<float>((i % 17) + 1);
+    weights[offset + 16 * c] = 0.125f;
+    weights[offset + 16 * c + 1] = 0.75f;
+    return {.kind = kind, .sample_rate = 48000, .block_size = 128,
+            .kernels = kernels, .dilations = dilations, .weights = weights,
+            .offsets = {.layers = offsets, .head = offset, .scale = offset + 16 * c + 1}};
+}
+}
+
+TEST_CASE("A2 private execution proof is deterministic and causal", "[gpu_audio][a2][execution]") {
+    for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
+        std::vector<float> weights;
+        std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+        const auto spec = make_spec(kind, weights, kernels, dilations, offsets);
+        REQUIRE(validate_a2_spec(spec).accepted());
+        A2CpuReference first(spec), second(spec);
+        REQUIRE(first.valid());
+        REQUIRE(second.valid());
+        std::vector<float> input(128), output(128), repeat(128);
+        for (std::size_t i = 0; i < input.size(); ++i) input[i] = std::sin(static_cast<float>(i) * 0.17f);
+        REQUIRE(first.process(input, output));
+        REQUIRE(second.process(input, repeat));
+        CHECK(output == repeat);
+        CHECK(std::all_of(output.begin(), output.end(), [](float value) { return std::isfinite(value); }));
+        CHECK(output.front() != output.back());
+        first.reset();
+        REQUIRE(first.process(input, repeat));
+        CHECK(output == repeat);
+    }
+}
+
+TEST_CASE("A2 proof carries the private WGSL execution source", "[gpu_audio][a2][execution]") {
+    CHECK(kA2Wgsl.find("@compute") != std::string_view::npos);
+    CHECK(kA2Wgsl.find("leaky_relu") != std::string_view::npos);
+    CHECK(kA2Wgsl.find("params.position") != std::string_view::npos);
+}

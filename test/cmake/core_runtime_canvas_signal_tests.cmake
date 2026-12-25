@@ -867,6 +867,14 @@ pulp_add_test_suite(pulp-test-gpu-spectral-mask-contract
     GROUP pulp-test-group-core-gpu-audio-private
     LIBRARIES pulp::gpu-audio)
 
+pulp_add_test_suite(pulp-test-gpu-shared-io-a2-execution-proof
+    GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_shared_io_a2_execution_proof.cpp
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src
+    LIBRARIES pulp::gpu-audio)
+
 # Dawn-free private contract for P2's explicit algorithmic lead, typed
 # fallback, and bridge telemetry. This is a CPU/fake lane; it intentionally
 # does not expose or link raw provider handles.
