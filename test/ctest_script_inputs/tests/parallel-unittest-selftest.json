@@ -1,0 +1,10 @@
+{
+ "name": "parallel-unittest-selftest",
+ "record": {
+  "entry": "tools/scripts/test_parallel_unittest.py",
+  "inputs": [
+   "tools/scripts/test_parallel_unittest.py"
+  ],
+  "kind": "python"
+ }
+}
