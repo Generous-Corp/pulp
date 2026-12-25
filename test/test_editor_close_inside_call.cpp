@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <pulp/format/editor_idle_pump.hpp>
+#include <pulp/format/editor_owner.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/view_bridge.hpp>
@@ -63,16 +64,24 @@ setParam('Gain', 1); setParam('Gain', 0.25); createLabel('late', 'x', 'page');
 )JS";
 
 int g_views = 0;
+// Views told that their plug-in is gone, and views destroyed after that.
+int g_told = 0;
+int g_destroyed_told = 0;
 // Whether the last frame ran to its end.
 bool g_frame_finished = false;
 
-class CountedView final : public view::View {
+class CountedView final : public view::View, public format::EditorOwnerObserver {
   public:
     CountedView() {
         ++g_views;
     }
     ~CountedView() override {
         --g_views;
+        g_destroyed_told += told_;
+    }
+    void on_owner_released() override {
+        ++g_told;
+        told_ = true;
     }
     void advance_animations(float dt) override {
         View::advance_animations(dt);
@@ -80,6 +89,9 @@ class CountedView final : public view::View {
             run();
     }
     static inline std::function<void()> on_advance;
+
+  private:
+    bool told_ = false;
 };
 
 class ScriptedProcessor final : public format::Processor {
@@ -398,6 +410,7 @@ TEST_CASE("an editor may be closed from inside any of its own calls",
     daw.bridge_is_a_member = member;
     daw.open();
     REQUIRE(g_views == 1);
+    g_told = g_destroyed_told = 0;
     bool closed = false;
     int kept = 0;
     daw.on_edit = [&] {
@@ -409,8 +422,11 @@ TEST_CASE("an editor may be closed from inside any of its own calls",
             daw.open();
         if (then == Then::reopen_and_close)
             daw.close();
+        // The plug-in is still there, so no view hears that it is gone.
+        CHECK(g_told == 0);
         if (then == Then::destroy_instance)
             daw.instance.reset();
+        CHECK(g_told == (then == Then::destroy_instance ? 1 : 0));
         kept = g_views;
     };
     run_call(daw, from);
@@ -419,6 +435,8 @@ TEST_CASE("an editor may be closed from inside any of its own calls",
     // Freed only when the call had returned, and then all of it.
     CHECK(kept == (then == Then::reopen || then == Then::reopen_and_close ? 2 : 1));
     CHECK(g_views == (then == Then::reopen ? 1 : 0));
+    CHECK(g_told == (then == Then::destroy_instance ? 1 : 0));
+    CHECK(g_destroyed_told == g_told);
     // The rest of the script's handler no longer reached the plug-in.
     CHECK(daw.edits == 1);
     // Nor did the rest of the frame run on an editor that is closed.
@@ -538,6 +556,55 @@ TEST_CASE("a bridge that is closing may be closed and opened again",
     // The first close ended the first view only.
     CHECK(daw.bridge->view() != nullptr);
     CHECK(g_views == 1);
+}
+
+TEST_CASE("the views of a closed editor hear when their plug-in ends later in the call",
+          "[view_bridge][close-inside]") {
+    enum class End { here, other_thread, announced };
+    const auto end = GENERATE(End::here, End::other_thread, End::announced);
+    CAPTURE(static_cast<int>(end));
+    Daw daw;
+    daw.open();
+    daw.bridge->attach_secondary_view(std::make_unique<CountedView>());
+    g_told = g_destroyed_told = 0;
+    {
+        const view::EditorCallScope call;
+        view::PluginViewHost::close(std::move(daw.window));
+        daw.bridge->close();
+        CHECK(g_told == 0);
+        if (end == End::here)
+            daw.instance->alive.retire();
+        else if (end == End::other_thread)
+            std::thread([&] { daw.instance->alive.retire(); }).join();
+        else
+            daw.bridge->notify_processor_destroyed();
+        // Views are only ever told on their own thread.
+        CHECK(g_told == (end == End::here ? 2 : 0));
+        CHECK(g_views == 2);
+    }
+    CHECK(g_told == 2);
+    CHECK(g_destroyed_told == 2);
+    CHECK(g_views == 0);
+}
+
+TEST_CASE("a released view keeps its window's clock when its bridge closes inside a call",
+          "[view_bridge][close-inside]") {
+    Daw daw;
+    daw.open();
+    const auto root = daw.bridge->release_view();
+    REQUIRE(root != nullptr);
+    g_told = 0;
+    {
+        const view::EditorCallScope call;
+        daw.bridge->close();
+    }
+    // The view and its window go on; only the bridge is done with them.
+    CHECK(root->frame_clock() == &daw.window->clock);
+    CHECK(g_told == 0);
+    CHECK(g_views == 1);
+    daw.window->frame();
+    CHECK(g_frame_finished);
+    daw.close();
 }
 
 TEST_CASE("an editor closed outside its own calls is freed at once",

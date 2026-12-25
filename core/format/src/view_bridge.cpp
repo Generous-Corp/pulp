@@ -108,6 +108,73 @@ std::size_t sync_design_frames(view::View* v) {
     return synced;
 }
 
+// Tells every EditorOwnerObserver in an editor's trees that its owner is gone.
+template <typename Secondaries>
+void tell_owner_released(view::View* root, const Secondaries& secondaries) noexcept {
+    // Collect first, then deliver: the callback contract forbids changing the
+    // tree, and a stable list keeps a careless callback from skipping views.
+    std::vector<view::View*> views;
+    PULP_TRY {
+        const auto collect = [&views](auto& self, view::View* v) -> void {
+            if (!v)
+                return;
+            views.push_back(v);
+            for (std::size_t i = 0; i < v->child_count(); ++i)
+                self(self, v->child_at(i));
+        };
+        collect(collect, root);
+        for (auto& s : secondaries)
+            collect(collect, s.view.get());
+    }
+    PULP_CATCH_ALL {}
+    for (auto* v : views) {
+        auto* observer = dynamic_cast<EditorOwnerObserver*>(v);
+        if (!observer)
+            continue;
+        PULP_TRY {
+            observer->on_owner_released();
+        }
+        PULP_CATCH_ALL {}
+    }
+}
+
+// The views of a closed editor until the call that it was closed in returns.
+// The owner may end before that. The bridge no longer knows these views then,
+// so they are told from here, while the owner still exists if it retires on
+// this thread, and otherwise before they are destroyed.
+template <typename Secondaries> class ClosedViews {
+  public:
+    ClosedViews(std::unique_ptr<view::View>& root, Secondaries& secondaries,
+                runtime::AliveToken::Handle owner, bool told)
+        : owner_(std::move(owner)), told_(told) {
+        runtime::AliveToken::on_retire(owner_, this, [this, thread = std::this_thread::get_id()] {
+            if (std::this_thread::get_id() == thread)
+                tell();
+        });
+        // Last, so that a failure above leaves the views where they are.
+        root_ = std::move(root);
+        secondaries_ = std::exchange(secondaries, {});
+    }
+    ~ClosedViews() {
+        runtime::AliveToken::cancel_on_retire(owner_, this);
+        if (!runtime::AliveToken::is_alive(owner_))
+            tell();
+    }
+    ClosedViews(const ClosedViews&) = delete;
+    ClosedViews& operator=(const ClosedViews&) = delete;
+
+  private:
+    void tell() noexcept {
+        if (!std::exchange(told_, true))
+            tell_owner_released(root_.get(), secondaries_);
+    }
+
+    Secondaries secondaries_;
+    std::unique_ptr<view::View> root_; // destroyed first
+    runtime::AliveToken::Handle owner_;
+    bool told_;
+};
+
 } // namespace
 
 std::uint32_t resolve_editor_background(const Processor& processor,
@@ -515,38 +582,10 @@ std::size_t ViewBridge::sync_design_frames_from_host() {
 }
 
 bool ViewBridge::notify_owner_released() noexcept {
-    return !owner_is_alive() && tell_tree_owner_released();
-}
-
-bool ViewBridge::tell_tree_owner_released() noexcept {
-    if (owner_release_notified_ || !view_raw_)
+    if (owner_is_alive() || owner_release_notified_ || !view_raw_)
         return false;
     owner_release_notified_ = true;
-    // Collect first, then deliver: the callback contract forbids changing the
-    // tree, and a stable list keeps a careless callback from skipping views.
-    std::vector<view::View*> views;
-    PULP_TRY {
-        const auto collect = [&views](auto& self, view::View* v) -> void {
-            if (!v)
-                return;
-            views.push_back(v);
-            for (std::size_t i = 0; i < v->child_count(); ++i)
-                self(self, v->child_at(i));
-        };
-        collect(collect, view_raw_);
-        for (auto& s : secondaries_)
-            collect(collect, s.view.get());
-    }
-    PULP_CATCH_ALL {}
-    for (auto* v : views) {
-        auto* observer = dynamic_cast<EditorOwnerObserver*>(v);
-        if (!observer)
-            continue;
-        PULP_TRY {
-            observer->on_owner_released();
-        }
-        PULP_CATCH_ALL {}
-    }
+    tell_owner_released(view_raw_, secondaries_);
     return true;
 }
 
@@ -607,12 +646,10 @@ void ViewBridge::close_impl(bool retire_owner) {
             return;
     }
     // Closed from inside one of the editor's own calls, the tree stays until that
-    // call returns, and the owner may be gone by then. The frame that is running
-    // on the tree, if any, ends here.
-    if (!released_ && inside_editor_call) {
-        tell_tree_owner_released();
+    // call returns. The frame that is running on it, if any, ends here. A
+    // released view goes on living, on the clock of the window that has it now.
+    if (!released_ && inside_editor_call)
         view_raw_->set_frame_clock(nullptr);
-    }
     // Detach the surfaces from the tree BEFORE dropping either. A released view
     // (release_view()) outlives this bridge's surface, so leaving the pointer in
     // place would dangle.
@@ -647,7 +684,15 @@ void ViewBridge::close_impl(bool retire_owner) {
             owner_alive_->store(false, std::memory_order_release);
         notify_owner_released();
     }
-    view::EditorCallScope::release(std::move(view_)); // no-op if already released
+    PULP_TRY {
+        view::EditorCallScope::release(std::make_unique<ClosedViews<decltype(secondaries_)>>(
+            view_, secondaries_, owner_alive_, owner_release_notified_));
+    }
+    PULP_CATCH_ALL {
+        // Out of memory: destroyed at once.
+        view_.reset();
+        secondaries_.clear();
+    }
     view::EditorCallScope::release(std::move(host_param_surface_));
     view_raw_ = nullptr;
     in_place_scripted_ui_reload_ = false;
@@ -655,9 +700,6 @@ void ViewBridge::close_impl(bool retire_owner) {
     uses_auto_ui_ = false;
     released_ = false;
     owner_release_notified_ = false;
-    for (auto& s : secondaries_)
-        view::EditorCallScope::release(std::move(s.view));
-    secondaries_.clear();
 }
 
 void ViewBridge::resize(uint32_t width, uint32_t height) {

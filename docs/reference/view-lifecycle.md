@@ -205,7 +205,10 @@ Rules for code that takes part:
   animation and returns false. A callback that was subscribed to the `FrameClock`
   directly can still run in that frame, so it must not use the closed editor.
 - A view that reads the plug-in in its destructor must observe
-  `EditorOwnerObserver::on_owner_released()`.
+  `EditorOwnerObserver::on_owner_released()`. The close itself does not call it.
+  The views hear it if the plug-in ends before the call returns.
+- **A released view is not closed with its bridge.** It keeps its clock, which
+  belongs to the window that shows it now (`ViewBridge::release_view()`).
 
 Not covered: a host that unloads the plug-in's binary before its own call into
 the editor has returned. The tests are in

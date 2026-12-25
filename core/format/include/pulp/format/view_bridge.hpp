@@ -433,11 +433,6 @@ private:
     bool owner_release_notified_ = false; ///< see notify_owner_released()
     bool released_ = false;  ///< true after release_view() transfers ownership
 
-    /// The delivery half of notify_owner_released(), without its check that the
-    /// owner has retired: close() uses it when it keeps the tree for a moment
-    /// longer than the owner.
-    bool tell_tree_owner_released() noexcept;
-
     /// close(), optionally retiring the owner and notifying observers after
     /// on_view_closed and before the tree is forgotten.
     void close_impl(bool retire_owner);
