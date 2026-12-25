@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_vellum_mode_ledger_audit.py",
   "inputs": [
+   "CMakeLists.txt",
    "core",
    "core/gpu_audio/CMakeLists.txt",
    "core/platform",

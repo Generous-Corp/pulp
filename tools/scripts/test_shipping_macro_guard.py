@@ -9,6 +9,9 @@ import pathlib
 import tempfile
 import unittest
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 MODULE_PATH = pathlib.Path(__file__).with_name("shipping_macro_guard.py")
 SPEC = importlib.util.spec_from_file_location("shipping_macro_guard", MODULE_PATH)
 guard = importlib.util.module_from_spec(SPEC)

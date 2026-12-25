@@ -1458,6 +1458,15 @@ diff cannot reach the named tests, compare the totals before debugging the diff.
 `tools/scripts/test_workflow_build_dirs.py` pins the single assembly line and
 asserts no `cmake_args+=` append exists.
 
+**Every workflow that configures Pulp names its UI mode.** Pass
+`-DPULP_UI_FROM_VELLUM_IN_TREE=ON` or `OFF` in each `cmake -S .`. A configure
+that leaves it out takes the source default, so changing that default for a
+platform would silently change what the job builds and tests. Use `OFF` for a job
+that builds or tests Pulp's own UI code, and for one that turns on
+`PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`, which the Vellum mode refuses.
+`WorkflowUiModeTests` in the same test file fails and names the configure that
+leaves it out.
+
 JIT runners exist in GitHub only while claiming a job, so an empty runner list
 is healthy-idle as well as dead. Conversely, an organization-visible idle
 runner is not proof that Pulp can assign it. Prove service with queue age,
@@ -4003,6 +4012,9 @@ treadmill. Regenerate with `--write` against a configured build dir and
 commit the file; `--check --full` shows every stale entry.
 A test the generator cannot bound (cmake-driven, no command) has no entry
 and stays fail-closed; do not hand-edit entries to make a test look narrower.
+A file at the repository root (the root `CMakeLists.txt`) is listed only when
+the test declares it in a module-level `DECLARED_SCRIPT_INPUTS` tuple: a bare
+name in a literal is usually a fixture's own file, so it is never guessed.
 **Never hand-edit `test/ctest_script_inputs/`; regenerate it with
 `--write` against a configured `build-gate`.**
 **Every PR that adds or changes a script-driven test must regenerate the
@@ -6390,7 +6402,10 @@ bisectable.
   "does Linux CI have a software adapter yet?" stays a measured question rather
   than an assumption. The real gate runs on macOS with `PULP_REQUIRE_WEBGPU=1`,
   which turns "no adapter" from a skip into a failure. If you see the GPU-audio
-  proof "passing" on Linux, it did not run.
+  proof "passing" on Linux, it did not run. The macOS job does not run on pull
+  requests either: `resolve_advisory_macos_runner.py` accepts a self-hosted
+  selector only on `workflow_dispatch`. Dispatch it for a change to
+  `gpu_compute.cpp`, or run `validate-gpu.mjs` and `page-gpu.mjs` on a Mac.
   Two traps when editing that job: `pulp_add_wclap(Foo)` declares the CMake target
   as **`Foo-wclap`** (the bare name is a hard "No rule to make target"), and the
   emsdk `llvm-nm` must be on `PATH` or `verify_wasm_skia_slice.py` — which exits 77
@@ -7237,6 +7252,12 @@ Path-filter hygiene: this workflow is `paths:`-filtered, so a new web-facing
 directory (a demo, a `packages/pulp-web-player/**` change, a new `PulpWeb*.cmake`
 module) is **not covered until you add its glob**. A web demo that silently stops
 being built is the failure mode.
+
+The filter lists `PulpWebUiVellum.cmake`, which builds the editor on a Vellum SDK
+(`-DPULP_WEB_UI_FROM_VELLUM=ON`), but the two `web-plugins` jobs still build the
+editor on Pulp's own views. A green run after a change to that file does not prove
+it. Its configure is covered by the `pulp-web-ui-vellum` ctest, and a full build
+needs a Vellum SDK with `web/view/` and Emscripten 7.0.0.
 
 
 ### Required checks read `MISSING`: the workflow never dispatched

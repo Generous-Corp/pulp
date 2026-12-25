@@ -898,7 +898,8 @@ fn is_multi_config_generator(generator: &str) -> bool {
         || generator.ends_with("Multi-Config")
 }
 
-fn cache_flag_on(value: &str) -> bool {
+/// Whether a `CMake` boolean cache value is on.
+pub(crate) fn cache_flag_on(value: &str) -> bool {
     matches!(value.to_ascii_uppercase().as_str(), "ON" | "1" | "TRUE" | "YES" | "Y")
 }
 

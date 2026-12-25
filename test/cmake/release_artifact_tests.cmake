@@ -132,4 +132,7 @@ if(_pulp_pra_gates)
         CALL _pulp_release_artifact_register_class_scans)
 else()
     message(STATUS "release-artifact class scans: no gate holds for this configure; none registered")
+    # The in-tree Vellum UI mode fails on a pending test nobody asks about, and
+    # with no gate (a PULP_TRACING build, say) the deferred scan never does.
+    pulp_test_retired_in_vellum_mode(release-artifact-scan-sdk-libraries _pulp_sdk_scan_retired)
 endif()

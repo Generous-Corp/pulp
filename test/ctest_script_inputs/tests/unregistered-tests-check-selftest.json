@@ -4,6 +4,7 @@
   "entry": "tools/scripts/test_unregistered_tests_check.py",
   "inputs": [
    ".github/workflows",
+   "CMakeLists.txt",
    "test/cmake",
    "test/ctest_script_inputs",
    "tools/ci/source_selftests.json",

@@ -676,7 +676,8 @@ const GPU_SRC = resolve(REPO, "examples/web-demos/gpu-audio/js");
 // navigator.gpu nor spawn a Worker, so the worker is not optional — and
 // gpu-ring.mjs is the SharedArrayBuffer both of them (and the worklet) map. All
 // three must be same-origin, hence the copy into the page dir.
-const GPU_BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs"];
+const GPU_BRIDGE_FILES = ["gpu-bridge.mjs", "gpu-worker.mjs", "gpu-ring.mjs", "adaptive-depth.mjs",
+                          "self-test.mjs"];
 // The Skia-free WebGPU DSP module the worker instantiates (examples/web-demos/
 // gpu-audio, target pulp-gpu-dsp). Built with emcmake into its own tree.
 const GPU_DSP_BUILD = resolve(HERE, arg("--gpu-build", "../../gpu-audio/build-gpu-dsp"));
@@ -1143,9 +1144,13 @@ ${Object.entries(SC_CFG).map(([k, val]) => `    ${k}: ${JSON.stringify(val)},`).
 `;
 }
 
-// The Pulp UI module trio (.js/.wasm/.data — the .data carries icudtl.dat, which
-// SkUnicode needs or every Label shapes to zero width).
-const UI_FILES = [`${UI_MODULE}.js`, `${UI_MODULE}.wasm`, `${UI_MODULE}.data`];
+// The Pulp UI module. A build on Pulp's own Skia also has a .data file, which carries
+// icudtl.dat: without it every Label shapes to zero width. A build on a Vellum SDK has
+// none. The module's script names the file when it will ask for it.
+const UI_JS = join(UI_BUILD, `${UI_MODULE}.js`);
+const UI_FILES = [`${UI_MODULE}.js`, `${UI_MODULE}.wasm`];
+if (existsSync(UI_JS) && (await readFile(UI_JS, "utf8")).includes(`${UI_MODULE}.data`))
+  UI_FILES.push(`${UI_MODULE}.data`);
 
 
 // Copy one Pulp-UI file into a page dir, PRE-COMPRESSING the .data MEMFS image.
@@ -1230,9 +1235,7 @@ async function emitSuperConvolver() {
                  `${BUILD} AND SuperConvolverWorklet.js in ${WAM_BUILD} (--wam-build).`);
     return 0;
   }
-  // The Pulp UI module: <module>.js + .wasm + the .data MEMFS image (it carries
-  // icudtl.dat, which SkUnicode needs for text shaping — a page without it draws
-  // no text). All three, or the pages fall back to the generated grid.
+  // Every file the Pulp UI module needs, or the pages fall back to the generated grid.
   const uiFiles = UI_FILES;
   const withUi = !UI_OFF && uiFiles.every((f) => existsSync(join(UI_BUILD, f)));
   if (!withUi && !UI_OFF)

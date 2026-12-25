@@ -34,6 +34,7 @@ export const REASONS = {
   SHADER: "shader-compile-failed",
   PIPELINE: "pipeline-failed",
   SELFTEST: "selftest-mismatch",
+  VALIDATION: "gpu-validation",
   TIMEOUT: "worker-timeout",
   DEVICE_LOST: "device-lost",
 };

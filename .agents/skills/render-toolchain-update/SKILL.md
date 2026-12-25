@@ -111,6 +111,10 @@ Do not update Pulp's V8 pin until that matched release is published and every re
 platform asset is present. Never substitute the newest weekly V8 merely because it is
 newer.
 
+`release-path-pr-gate.yml` proves a Skia or V8 pin against Pulp's own renderer, so its
+configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`. With the mode on, Vellum's prebuilt
+provider supplies Skia and Dawn, and the gate would pass without using the new pin.
+
 ## Matched release collection
 
 Present the Skia/Dawn and V8 release URLs together as the milestone collection, then
@@ -949,3 +953,9 @@ GitHub's rate limit, so local and external-cloner use is unchanged.
 ## iOS archives come from the attested release
 
 The iOS device and simulator Skia archives are pinned to the same attested release tag as the desktop and Android archives. When the release tag advances, move the iOS manifest rows and their digests in the same change, not on a later pass.
+
+## The Vellum version gate selftest and the root CMakeLists.txt
+
+`tools/scripts/test_vellum_version_gate.py` reads the root `CMakeLists.txt`.
+It declares that file in `DECLARED_SCRIPT_INPUTS` so that a change to it alone
+selects the test; keep the declaration while the test reads the file.
