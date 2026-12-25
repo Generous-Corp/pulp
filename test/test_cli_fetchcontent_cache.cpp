@@ -10,7 +10,9 @@
 // One additional set of tests covers `parse_declared_refs_from_text`
 // (the CMakeLists.txt scrape) and `apply_fixes` (the dry-run path).
 
+#include "support/unique_temp_dir.hpp"
 #include "tools/cli/fetchcontent_cache.hpp"
+#include "tools/cli/move_directory.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -937,4 +939,32 @@ TEST_CASE("default_cache_root: PULP_SHARED_FETCHCONTENT_SOURCE_DIR override",
 #else
     unsetenv("PULP_SHARED_FETCHCONTENT_SOURCE_DIR");
 #endif
+}
+
+TEST_CASE("an unpacked SDK is moved into its cache folder, not written twice", "[cli][cache]") {
+    const fs::path root = pulp::test::make_unique_temp_dir("pulp-sdk-move");
+    const auto write = [](const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << text;
+    };
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto from = root / "from", to = root / "to";
+    write(from / "version.txt", "1.2.3");
+    write(from / "lib/cmake/Pulp.cmake", "new");
+    write(from / "include/a.hpp", "a");
+    // Left by an interrupted install: this directory cannot be renamed over.
+    write(to / "lib/cmake/Pulp.cmake", "old");
+
+    pulp::cli::move_directory_contents(from, to);
+
+    CHECK(read(to / "version.txt") == "1.2.3");
+    CHECK(read(to / "lib/cmake/Pulp.cmake") == "new");
+    CHECK(read(to / "include/a.hpp") == "a");
+    // Moved, where that is possible.
+    CHECK_FALSE(fs::exists(from / "include"));
+    CHECK_FALSE(fs::exists(from / "version.txt"));
+    fs::remove_all(root);
 }

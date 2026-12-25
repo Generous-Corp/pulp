@@ -7,13 +7,10 @@
 // edit can't accidentally drop the version pin and reintroduce the
 // stale-cache bug.
 
-#include "../tools/cli/move_directory.hpp"
 #include "../tools/cli/sdk_cache_paths.hpp"
-#include "support/unique_temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <fstream>
 #include <string>
 
 using pulp::cli::sdk_tarball_filename;
@@ -27,35 +24,6 @@ TEST_CASE("sdk_tarball_filename: encodes the SDK version + platform",
             "pulp-sdk-v1.0.0-linux-x64.tar.gz");
     REQUIRE(sdk_tarball_filename("0.78.3", "windows-arm64") ==
             "pulp-sdk-v0.78.3-windows-arm64.tar.gz");
-}
-
-TEST_CASE("an unpacked SDK is moved into its cache folder, not written twice", "[cli][cache]") {
-    namespace fs = std::filesystem;
-    const fs::path root = pulp::test::make_unique_temp_dir("pulp-sdk-move");
-    const auto write = [](const fs::path& file, const std::string& text) {
-        fs::create_directories(file.parent_path());
-        std::ofstream(file, std::ios::binary) << text;
-    };
-    const auto read = [](const fs::path& file) {
-        std::ifstream in(file, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), {});
-    };
-    const auto from = root / "from", to = root / "to";
-    write(from / "version.txt", "1.2.3");
-    write(from / "lib/cmake/Pulp.cmake", "new");
-    write(from / "include/a.hpp", "a");
-    // Left by an interrupted install: this directory cannot be renamed over.
-    write(to / "lib/cmake/Pulp.cmake", "old");
-
-    pulp::cli::move_directory_contents(from, to);
-
-    CHECK(read(to / "version.txt") == "1.2.3");
-    CHECK(read(to / "lib/cmake/Pulp.cmake") == "new");
-    CHECK(read(to / "include/a.hpp") == "a");
-    // Moved, where that is possible.
-    CHECK_FALSE(fs::exists(from / "include"));
-    CHECK_FALSE(fs::exists(from / "version.txt"));
-    fs::remove_all(root);
 }
 
 TEST_CASE("sdk_tarball_filename: different versions produce different filenames "
