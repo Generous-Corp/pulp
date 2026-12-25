@@ -4,8 +4,18 @@
   "entry": "tools/scripts/test_android_surface_runtime_contract.py",
   "inputs": [
    "CMakeLists.txt",
+   "core/audio/platform/android/audio_jni.cpp",
+   "core/audio/platform/android/tone_generator.cpp",
+   "core/midi/platform/android/android_midi.cpp",
+   "core/midi/platform/android/ble_midi_android.cpp",
+   "core/platform/src/android/file_provider.cpp",
+   "core/platform/src/android/jni_bridge.cpp",
+   "core/platform/src/android/lifecycle.cpp",
+   "core/platform/src/android/permissions.cpp",
+   "core/platform/src/android/permissions_backend.cpp",
    "core/platform/src/android/ui_off_jni.cpp",
    "integrations/legacy-platform-hosts/android/src/surface_runtime_android.cpp",
+   "tools/scripts/check_android_jni_exports.py",
    "tools/scripts/test_android_surface_runtime_contract.py"
   ],
   "kind": "python"
