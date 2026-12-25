@@ -57,7 +57,8 @@ build → `$PATH`; `pulp trace doctor` reports which. For zero-install, run
 `$PULP_HOME` — no manual install, no surprise download inside `query`.
 `trace_processor` is also a first-class entry in Pulp's tool registry, so
 `pulp tool install trace-processor` (and `pulp tool info/doctor trace-processor`)
-fetch the identical pinned artifact — same code path as `pulp trace fetch`. To
+fetch the identical pinned artifact — same code path as `pulp trace fetch`.
+The hash `e3b0c44298fc…` in a mismatch belongs to an empty download. To
 drive `trace_processor` directly:
 
 ```bash
