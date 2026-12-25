@@ -6674,7 +6674,12 @@ bisectable.
   *newly* claiming a whole `<root>/<sub>/**` subsystem another skill already
   claims needs `_doc.scope`, because otherwise every edit under it demands
   several SKILL.md updates, which trains reflexive `Skill-Update: skip`
-  trailers). The first three are whole-tree, since the usual cause is the tree
+  trailers). A `file.md#anchor` pattern claims one section of a shared page
+  (`docs/reference/cli.md#kit`): skill-sync then reads which sections the diff
+  changed, and `empty` rejects an anchor the page does not have, so renaming a
+  mapped heading fails the lint until the map follows. A section or page that
+  cannot be read counts as changed whole. Each new section pattern asks for less
+  than the page did, so it needs its own review. The first three are whole-tree, since the usual cause is the tree
   moving out from under a pattern nobody edited. Runs in `gates.sh`, the pre-push
   hook, and the `Versioning & Skill-Sync` workflow. Its schema is enforced by
   `json_schema_lite.py`, a stdlib validator whose defining property is that an
