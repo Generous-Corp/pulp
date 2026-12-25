@@ -1023,3 +1023,7 @@ execute_process(COMMAND "${_executable}" RESULT_VARIABLE _run_result)
 if(NOT _run_result EQUAL 0)
     message(FATAL_ERROR "Control SDK consumer exited ${_run_result}")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

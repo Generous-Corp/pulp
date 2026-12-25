@@ -1185,6 +1185,12 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   several tests configure and build whole trees. It is never the whole
   machine. `--timeout 120` is the per-PR gate's default for a test that sets no
   `TIMEOUT`; the slow configure and packaging tests set their own.
+- **The picture tests get their Python packages.** The job selects Python 3.13
+  before it configures, because the locked scikit-image has no wheel for the
+  3.15 that Homebrew may install, then runs
+  `tools/ci/install_visual_python_deps.sh`. Without the packages those tests skip
+  themselves, and only this job runs the ones that need the examples. A failed
+  install does not stop the run; `visual-python-deps-present` fails instead.
 - **CTest timing history follows trusted gates.** The build workflow restores
   the newest successful `merge_group` or `main` artifact into
   `Testing/Temporary/CTestCostData.txt` before ctest, running the restore
@@ -1201,7 +1207,8 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   whole suite once. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
-  `timeout-minutes: 216`, with step budgets of 108 for the build and 90 for
+  `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
+  the Python packages and 90 for
   ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
   is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
   for queueing stays under the cutoff), so a shard that runs out its budget still
@@ -7316,6 +7323,12 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired.
 
+After the Windows Release build succeeds, the workflow runs
+`cmake-pulp-windows-std-exceptions` separately from the main CTest suite.
+The probe builds against the installed SDK and checks that C++ exceptions
+propagate through consumers linked with the Skia and Dawn archives. The
+step fails if the probe is missing or fails.
+
 ### `debug-o0.yml` — the clean -O0 full-suite lane
 
 Decisions contract row #9 requires one unoptimised full-suite lane: an ODR
@@ -7323,8 +7336,9 @@ violation between two TUs that compile different bodies for one header symbol
 is invisible at -O3 (each TU inlines its own copy) and red at -O0 (the linker
 keeps one body for both), and NDEBUG-gated assertions only fire unoptimised.
 `.github/workflows/debug-o0.yml` is that lane. It configures Debug with tests
-ON and examples/GPU OFF, runs the same CTest selection as the Shipyard macOS
-lane, and runs clean on a GitHub-hosted `macos-15` runner (row #8 keeps
+ON and examples/GPU OFF, runs the CTest selection of the Shipyard macOS lane
+minus the `gate-inventory` label (those tests compare against the gate's Release
+configure), and runs clean on a GitHub-hosted `macos-15` runner (row #8 keeps
 ODR-prone lanes out of warm self-hosted build directories).
 
 - Nightly on `main`. A scheduled failure opens, or comments on, one tracking
