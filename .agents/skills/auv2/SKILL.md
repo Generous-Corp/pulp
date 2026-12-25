@@ -1849,3 +1849,9 @@ NaN, so a host that returns `noErr` without writing it is not read as a bar at
 beat 0. A scheduled-parameter slice advances `position_beats`, so
 `apply_host_callbacks_to_process_context` drops `TransportField::BarStart` once
 a slice may have left that bar; it never computes the next bar line.
+
+REAPER (7.86) counts this downbeat in denominator beats: in 7/8 it moves on by
+7 quarter notes per bar, not 3.5, so from the second bar it is ahead of the
+playhead. `au_current_bar_start` steps it back by whole bars for denominators
+above 4. Do not widen that to quarter or half meters: there the excess is not a
+whole number of bars. AU v3 is not adjusted; REAPER's AU v3 was not measured.
