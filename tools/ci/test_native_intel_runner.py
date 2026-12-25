@@ -294,7 +294,7 @@ class NativeIntelRunnerContractTests(unittest.TestCase):
         block = step[step.index("run: |\n") + len("run: |\n"):]
         return subprocess.run(
             ["/bin/bash", "-c", textwrap.dedent(block)],
-            env={"A_VERDICT": verdict, "A_INFRA": "true"}, capture_output=True, text=True,
+            env={"A_VERDICT": verdict, "A_INFRA": "true"}, capture_output=True, text=True, encoding="utf-8",
         ).returncode
 
     def test_a_build_stopped_by_its_time_limit_turns_the_run_red(self) -> None:

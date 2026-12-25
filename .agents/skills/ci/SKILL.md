@@ -13150,7 +13150,8 @@ full design in `docs/guides/intel-support.md`). CI-relevant facts:
 - **Tier 2** is `nightly-intel.yml` — job A on the flaky native `macos-15-intel`
   (quarantined here, `timeout-minutes: 120`, infra-vs-product watchdog), job B a
   universal cross-check on `macos-15`. Opens/auto-closes one dedup watchdog
-  issue.
+  issue. The run is red whenever job A built nothing, a build time limit
+  included; that alone files no tracker and closes none.
 - **Tier 3** is the `universal-crosscheck` job in `nightly-intel.yml` (nightly, advisory). It is deliberately NOT on the release path: an advisory gate must never compete with the release for the hosted macOS pool.
 
 Hard rule: **no Intel work ever routes to the self-hosted Studios** (they host
