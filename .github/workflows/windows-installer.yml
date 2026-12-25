@@ -1,0 +1,35 @@
+name: Windows installer
+
+# Runs install.ps1 in both PowerShells when it changes. The test runs nowhere
+# else: it starts pulp.exe, which only Windows can run.
+
+on:
+  pull_request:
+    paths:
+      - 'tools/install/install.ps1'
+      - 'test/test_installer_checksums.ps1'
+      - '.github/workflows/windows-installer.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checksums:
+    name: install.ps1 checks the download
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: test\test_installer_checksums.ps1
+      - name: PowerShell 7
+        shell: pwsh
+        run: test\test_installer_checksums.ps1

@@ -635,6 +635,12 @@ runner, and is not a required check.
   `vellum-suite-lane-selftest` ctest runs the same check on the repository
   manifest. So a PR that makes a suite run in the mode must also delete its
   row, or the check reports it as a stale entry.
+- **The lane builds Pulp's tests against the pinned Vellum, which is older than
+  Pulp main.** A case that needs something newer stops the whole build, not one
+  suite. Put it in `#ifndef <guard>` and add the guard with its header and
+  declaration to `NEWER_API` in the lane script. The lane then leaves the case
+  out, prints a `NOT RUN` line that names the suite, and runs it again with the
+  first pin that has the declaration. Pulp's own builds never define the guard.
 - **Retired entries come in three spellings:** `name|reason`,
   `name|reason:detail` and `name|reason|OPTION`, the last in force only when
   that option is on. A parser that misses one form reports the suites as stale.
@@ -6029,6 +6035,13 @@ explicit: up to ~24 h of latency on a Windows regression, bought with merge-queu
 capacity. Revisit only if Windows parity becomes an active workstream rather than a
 background one.
 
+**`windows-installer.yml` also runs on a pull request.** It runs
+`test/test_installer_checksums.ps1` in Windows PowerShell 5.1 and PowerShell 7
+when `install.ps1` or that test changes: one hosted job of about two minutes. Do
+not run `install.ps1` with `pwsh` on a Mac or Linux machine instead. PowerShell
+there hands `pulp.exe` to the desktop to open, so the script refuses to run off
+Windows.
+
 **The one PR-time exception: `Windows CLI compile (MSVC)`.** The 24 h latency is
 not harmless for the CLI, because `release-cli.yml` compiles it with MSVC on every
 tag: an MSVC-only error under `#ifdef _WIN32` (a helper defined twice in
@@ -10374,6 +10387,10 @@ outgrew the reaper's 240-minute cutoff):
   `covered` command fails the run when a test is in two shards or in none.
   Before citing a nightly as proof for one test, look that test up in the
   shards' JUnit.
+- The first shard also runs `pulp-test-hot-reload` and `pulp-test-scripted-ui` in
+  full (`tools/ci/own_ui_reload_suites.py`), because no required job does. A
+  failed, skipped or missing case fails the night. When you add cases to either
+  suite, raise its count there. The step goes with the last of Pulp's own UI.
 - Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
   queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
   the run's start), so a slow run ends in a named step timeout and a filed

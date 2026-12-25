@@ -293,6 +293,35 @@ class CensusProfilesTests(unittest.TestCase):
                 self.assertEqual(self.kind, cp.BROKEN)
                 self.assertIn(expected, why)
 
+    def test_a_configure_that_got_no_lease_is_neither_broken_nor_a_pass(self) -> None:
+        spec = cp.Spec(KEY_NONE, features("OFF"))
+        with mock.patch.object(cp.configure_only, "_run", return_value="`bash governed-build.sh …` exited 75"):
+            status, detail, inputs = cp.process(self.root, spec, "--check")
+        self.assertEqual((status, inputs), (cp.BUSY, []))
+        self.assertRegex(detail, "^not measured: .* exited 75$")
+        with mock.patch.object(cp.configure_only, "_run", return_value="`bash governed-build.sh …` exited 1"):
+            self.assertEqual(cp.process(self.root, spec, "--check")[0], "error")
+        busy = {KEY_NONE: (cp.BUSY, detail)}
+        rc, err, _ = self.run_main("--check", "--cached", results=busy)
+        self.assertEqual(rc, cp.EXIT_HOST_BUSY, err)
+        self.assertIn("because the host is busy", err)
+        self.assertNotIn("--write", err)
+        _, _, calls = self.run_main("--check", "--cached", results=busy)
+        self.assertIn(KEY_NONE, calls, "it is measured again, never remembered")
+
+    def test_drift_and_errors_outrank_a_busy_host(self) -> None:
+        for other in ("drift", "error"):
+            rc, _, _ = self.run_main("--check", results={KEY_ALL: (cp.BUSY, "x"), KEY_NONE: (other, "y")})
+            self.assertEqual(rc, 1, other)
+        rc, _, _ = self.run_main("--check", results={KEY_ALL: (cp.BUSY, "x"), KEY_NONE: ("not-configurable", "y")})
+        self.assertEqual(rc, cp.EXIT_HOST_BUSY)
+
+    def test_a_write_with_an_unmeasured_profile_publishes_nothing(self) -> None:
+        path = self.root / cp.census.CENSUS_RELPATH
+        before = path.stat().st_ino
+        rc, _, _ = self.run_main("--write", results={KEY_NONE: (cp.BUSY, "x")})
+        self.assertEqual((rc, path.stat().st_ino), (cp.EXIT_HOST_BUSY, before))
+
     def test_control_established_unavailability_stays_unavailable(self) -> None:
         self.configure(cp.Spec(f"{HOST}-js+skia", features("OFF", gpu="ON")), features("OFF"))
         self.assertEqual(self.kind, cp.UNAVAILABLE)
@@ -588,14 +617,16 @@ class CensusProfilesTests(unittest.TestCase):
         for name, text in {"core/read.cmake": 'file(READ "${DIR}/pins.json" p) # reads it\n',
                            "core/run.cmake": 'execute_process(\n  COMMAND py # notes.md (\n  "${DIR}/x)/run.py" -v)\n',
                            "core/two.cmake": 'set(F "a/same.txt")\n',
+                           "core/escaped.cmake": 'add_test(NAME b COMMAND py \\" \\()\nfile(READ "${DIR}/after.json" p)\n',
                            "test/t.cmake": 'add_test(NAME a COMMAND py only_a_test.py)\n# notes.md\n'}.items():
             (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text(text, encoding="utf-8")
-        for name in ("a/same.txt", "b/same.txt", "tools/only_a_test.py", "docs/notes.md", "tools/pins.json", "tools/run.py"):
+        for name in ("a/same.txt", "b/same.txt", "tools/only_a_test.py", "docs/notes.md", "tools/pins.json", "tools/run.py",
+                     "tools/after.json"):
             (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text("", encoding="utf-8")
         sh(self.root, "git", "add", "-A")
-        for path in ("tools/pins.json", "tools/run.py", "a/same.txt"):
+        for path in ("tools/pins.json", "tools/run.py", "a/same.txt", "tools/after.json"):
             with self.subTest(path):
                 self.assertEqual(self.gate([path])[0], ["consumption_census.py", "census_profiles.py"])
         for path in ("b/same.txt", "tools/only_a_test.py", "docs/notes.md"):
@@ -804,6 +835,14 @@ class GatesIntegrationTests(unittest.TestCase):
                 result = gsi.check_other_profiles(root, key)
         return result, err.getvalue(), seen
 
+    def test_a_busy_host_stays_red_and_asks_for_no_regeneration(self) -> None:
+        self.assertEqual(gsi.CENSUS_PROFILES_BUSY, cp.EXIT_HOST_BUSY)
+        result, err, _ = self.check(cp.EXIT_HOST_BUSY)
+        self.assertEqual(result, 1)
+        self.assertIn("NOT MEASURED", err)
+        for wrong in ("DRIFT", "--write", "failure of the check itself"):
+            self.assertNotIn(wrong, err)
+
     def test_a_missing_checker_fails_the_gate(self) -> None:
         result, err, seen = self.check(0, missing_script=True)
         self.assertEqual((result, seen), (1, []))
@@ -909,7 +948,7 @@ class GatesIntegrationTests(unittest.TestCase):
 
     def test_only_the_documented_statuses_are_verdicts_everything_else_fails_the_gate(self) -> None:
         # 2 is census_profiles' internal error; negative is a signal; 126/127 an interpreter that did not run.
-        for rc in (2, -9, -15, 126, 127, 4, 77):
+        for rc in (2, -9, -15, 126, 127, 5, 77):
             with self.subTest(rc=rc):
                 result, err, _ = self.check(rc, "boom")
                 self.assertEqual(result, 1, f"status {rc} must fail the gate")
