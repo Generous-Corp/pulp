@@ -10314,7 +10314,9 @@ What it does:
 
 - Triggers on a nightly `schedule:` cron (`13 9 * * *`, off-peak UTC)
   plus `workflow_dispatch:` for manual runs.
-- Runs on GitHub-hosted `macos-15` — **deliberately not** the
+- Runs on GitHub-hosted `macos-26`, whose AppleClang matches the
+  generation the header-weight line budgets are measured on (`macos-15`
+  preprocesses the same headers to about 18% more lines) — **deliberately not** the
   self-hosted M1 runners: a nightly must not compete with PR CI for the
   M1's 2 runners, and overnight latency is irrelevant for a sweep.
 - Configures the **full tree** (`examples ON`, tests ON — no
@@ -10329,7 +10331,7 @@ What it does:
 - **A failing test fails the run** unless
   `tools/ci/nightly_known_failures.json` lists it: the exact ctest name, a
   `Generous-Corp/pulp` issue URL and an `until` date (inclusive). The hosted
-  `macos-15` runner lacks the M1's GPU, installed fonts and registered AU
+  `macos-26` runner lacks the M1's GPU, installed fonts and registered AU
   components; a test that fails only for that reason needs an entry too. An
   expired entry excuses nothing, so fix the test or renew the date in a PR
   that says why. An entry runs 14 days at most (`added` to `until`). The

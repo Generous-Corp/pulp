@@ -61,6 +61,7 @@ function(pulp_add_header_weight_test name)
             "-DFORBID=${_hw_FORBID}"
             "-DMAX_LINES=${_hw_MAX_LINES}"
             "-DRELAX_LINE_BUDGET=${_relax_budget}"
+            "-DSYSROOT=${CMAKE_OSX_SYSROOT}"
             "-DRELAX_REASON=${_relax_reason}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/header_weight"
             -P "${PULP_ROOT_DIR}/test/support/check_header_weight.cmake")

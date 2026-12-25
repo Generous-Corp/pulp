@@ -30,7 +30,7 @@ name: Nightly full build
 # (tools/scripts/test_nightly_full_build_workflow.py holds the invariant).
 # nightly-freshness-check.yml opens an issue when no run has succeeded for 36h.
 #
-# Runner: GitHub-hosted macos-15 — free for public repos and
+# Runner: GitHub-hosted macos-26 — free for public repos and
 # deliberately NOT the self-hosted M1 runners. A nightly must not
 # compete with PR CI for the M1's 2 runners, and overnight latency is
 # irrelevant for a scheduled coverage sweep.
@@ -70,7 +70,10 @@ jobs:
   full-build:
     name: Full build + ctest shard ${{ matrix.shard }}
     if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
-    runs-on: macos-15
+    # macos-26 carries the toolchain generation the PR gate builds with. The
+    # header-weight line budgets are measured there; the older SDK on macos-15
+    # preprocesses the same headers to about 18% more lines.
+    runs-on: macos-26
     # The reaper counts from the run's start, and the report job runs after
     # the slowest shard, so shard + report + queue slack stays under its
     # 240-minute cutoff; a caller's tier budget allows 229 for the longest
@@ -247,7 +250,7 @@ jobs:
           fi
           echo "status=${ctest_status}" >> "$GITHUB_OUTPUT"
           # A failing test fails the run unless tools/ci/nightly_known_failures.json
-          # lists it with an issue and an unexpired date. The hosted runner lacks
+          # lists it with an issue and an unexpired date. The hosted macos-26 runner lacks
           # the self-hosted M1's GPU, installed fonts and registered AU
           # components; a test that fails only for that reason needs an entry too.
           {
