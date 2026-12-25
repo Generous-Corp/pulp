@@ -115,6 +115,9 @@ tested as such. The on-disk path is honored only by a hot-reloading editor and
 only while that file exists, so the standalone host and a DAW launched with
 `PULP_DEV_HOT_RELOAD=1` keep reading the file a developer is editing, while a
 release build, which records no path, depends on nothing outside the bundle.
+The variable works in a plug-in built with `PULP_DEV_BUILD=ON`, which is what
+`pulp build` configures, also with an installed SDK. The build `pulp ship`
+makes does not contain it.
 
 An embedded session asked for `enable_hot_reload` has nothing to watch: it
 keeps the flag, creates no `HotReloader` (`hot_reload_watching()` stays false),
