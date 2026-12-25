@@ -458,6 +458,9 @@ reference without touching it and makes no further host calls.
 `Window` id in `window_id`), or `none` for an offscreen editor. A host asks
 `supports_parent()` before choosing a windowing API.
 
+A Vellum editor takes every kind. For an X11 parent it reads only `window_id`
+and refuses id 0; `handle` stays null.
+
 ## Performance
 
 An editor opened through the contract owes the host the same frame, focus
