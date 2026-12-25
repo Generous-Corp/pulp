@@ -10579,8 +10579,11 @@ advisory`, and is not in protected main's required-check set. It may report red
 without blocking queue admission, but it must still fail honestly when its
 inputs or threshold fail.
 It does not run at present: the workflow starts for a pull request only on
-`auto_merge_enabled`, and the job leaves that event out. So the pre-push build
-is the only diff-coverage measurement, and a push from a gate host has none.
+`auto_merge_enabled`, and the job leaves that event out. On that event the
+coverage reports do go to Codecov, whose advisory `codecov/patch` check then
+measures the diff. The fleet's landing path does not enable auto-merge, so for
+those pull requests the pre-push build is the only measurement, and a push from
+a gate host has none.
 When it runs, it has `needs: [classify, coverage]` + `if: always() && github.event_name
 == 'pull_request'`, and its first step ("Evaluate coverage gate
 preconditions", id `gate_preconditions`) implements **exactly three
