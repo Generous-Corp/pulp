@@ -3400,6 +3400,9 @@ evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
 
+The same artifact carries `test/fail-below-artifacts/` when the browser-HTML
+`--fail-below` case fails: the captured reference, the render and the diff.
+
 **Contexts are read from their own check suite.** A required context produced
 by a workflow other than `build.yml` is read from that merge-group run's check
 suite (`check-suites/<id>/check-runs`, paginated), never from the commit-wide

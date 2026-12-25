@@ -1543,6 +1543,12 @@ This pass runs on Linux only, so register such a file with CTest under
 `if(APPLE)` or it runs nowhere.
 A new module under `core/` needs a tier in `ci/coverage-targets.yaml`.
 
+## Images from a failed `--fail-below` import
+
+The test's temporary directory is deleted with the job, so the case copies it to
+`build/test/fail-below-artifacts/` on failure and `build.yml` uploads that with
+`ctest-logs-<key>`.
+
 ## Every test file must run somewhere
 
 `unregistered-tests-check` fails when a tracked `tools/**/test_*.py` is invoked by
