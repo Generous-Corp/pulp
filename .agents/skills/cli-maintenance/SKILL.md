@@ -3882,6 +3882,10 @@ Plumbing:
 
 Gotchas:
 
+- **Move an unpacked SDK, do not copy it.** `move_directory_contents()`
+  (`tools/cli/move_directory.hpp`) renames it into `~/.pulp/sdk/<version>`, which
+  is on the same volume. A copy writes thousands of files a second time, and on
+  Windows that is a large part of a first `pulp create`.
 - **Don't compare the local filename against the URL filename.** They're
   intentionally different — local pins the version (so cache lookup
   misses on stale tarballs), URL doesn't (because that's the GitHub

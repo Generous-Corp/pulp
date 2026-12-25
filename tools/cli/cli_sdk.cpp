@@ -9,6 +9,7 @@
 
 #include "cli_common.hpp"
 #include "fetchcontent_cache.hpp"
+#include "move_directory.hpp"
 #include "private_temp_dir.hpp"
 #include "release_checksum.hpp"
 #include "upgrade_url.hpp"
@@ -368,14 +369,7 @@ fs::path ensure_sdk(const std::string& version) {
     }
 
     try {
-        for (auto& entry : fs::directory_iterator(extracted)) {
-            auto dest = sdk_dir / entry.path().filename();
-            if (entry.is_directory()) {
-                fs::copy(entry.path(), dest, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-            } else {
-                fs::copy_file(entry.path(), dest, fs::copy_options::overwrite_existing);
-            }
-        }
+        pulp::cli::move_directory_contents(extracted, sdk_dir);
     } catch (const std::exception& e) {
         std::cerr << "Error installing SDK to cache: " << e.what() << "\n";
         fs::remove_all(sdk_dir);
