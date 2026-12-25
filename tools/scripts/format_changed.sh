@@ -191,6 +191,10 @@ is_source() {
     case "$1" in
         core/view/src/*_svg.cpp|core/view/*/src/*_svg.cpp) return 1 ;;
     esac
+    # test_vellum_closure.py pins this copy to Vellum's source bytes.
+    case "$1" in
+        tools/cmake/windows_std_exceptions.cpp) return 1 ;;
+    esac
     case "/$1" in
         /external/*|*/external/*|*/build/*|*/_deps/*|*/generated/*) return 1 ;;
     esac
