@@ -6,7 +6,7 @@
 #error "jack_device.hpp is Linux-only"
 #endif
 
-#include <jack/jack.h>
+#include "jack_api.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -64,6 +64,7 @@ private:
     void invalidate_audio_io_timing() noexcept;
 
     std::string client_name_;
+    const JackApi* api_ = nullptr; // set before client_, and valid while it is
     jack_client_t* client_ = nullptr;
     std::vector<jack_port_t*> output_ports_;
     std::vector<jack_port_t*> input_ports_;
@@ -88,7 +89,7 @@ private:
     std::uint32_t staged_output_total_latency_frames_ = 0;
 };
 
-// Check if a JACK server is available
+// Check if a JACK server is available. False when libjack is not installed.
 bool jack_is_available();
 
 /// AudioSystem wrapper that routes create_device() to JackDevice when

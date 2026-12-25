@@ -374,3 +374,43 @@ For custom chains, the acceptance floor is:
 4. bounded output under maximum-density patterns and flush;
 5. real-host MIDI input/output behavior, including stopped transport;
 6. format validation appropriate to the shipped target.
+
+## Verify an imported clip edit
+
+Use a fixed Standard MIDI File fixture with a known tempo, ticks per quarter
+and note order. Keep the source file and edit separately. For a first
+fixture, use one constant-tempo track with a note pair inside the editable
+range, a note pair outside it, and a controller event. Define the expected
+changes before running the editor.
+
+Read the source and exported revision with
+`pulp::midi::read_midi_file` from `<pulp/midi/midi_file.hpp>` and link
+`pulp::midi`. Compare the track events in order, using
+`TimedMidiEvent::time_seconds` for timing and `MidiEvent::data()` and
+`MidiEvent::size()` for message bytes. For a constant-tempo fixture, one tick
+is `60 / (tempo_bpm * ticks_per_quarter)` seconds. When an edit moves a
+note, check the attack and release together to verify its duration. Check
+unaffected pitches, channels, velocities, controllers and timing with the
+same comparison. Run `write_midi_file` on the edited file data and repeat
+the comparison after reimporting the output.
+
+The SDK reader honors a tempo map when computing event times. The writer
+represents a single tempo, and its event model does not preserve arbitrary
+SMF metadata. Use a constant-tempo fixture for this round-trip check. For a
+lossless editor, keep the original SMF data and verify protected metadata
+against it separately.
+
+For the plug-in check, feed the same events and transport to the format
+adapter at 128, 257 and 512 frames. Convert each output event to an
+absolute sample position by adding the block start to its sample offset.
+Compare the resulting ordered traces. Cover transport stop and a full
+output buffer to check that every accepted attack receives its release.
+
+For a roll control, bind a stable host parameter to repeat spacing and use
+the existing parameter gesture and readback path. Capture the emitted
+events at two values and verify the spacing, velocity curve and note
+lengths. Also check that automation playback updates the editor display.
+Keep note lists and comparison results in clip or test artifacts. Use
+[capability controls](capability-control-mcp.md) for parameter operations
+and [Audio Quality Lab](audio-quality-lab.md) when an instrument renders
+the MIDI and an audible comparison is useful.

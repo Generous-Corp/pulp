@@ -38,6 +38,7 @@
 #endif
 
 #include "support/fixture_root.hpp"
+#include "support/retry_latch.hpp"
 
 using namespace pulp::gpu_audio::detail;
 namespace ns = pulp::gpu_audio::detail::neural_simd;
@@ -521,6 +522,13 @@ TEST_CASE("a public WaveNet node runs its GPU path when the provider is availabl
     using namespace pulp::gpu_audio;
     constexpr std::uint32_t kChannels = 2, kBlock = 64, kLead = 4, kBlocks = 400,
                             kRecoveryBlocks = 128;
+    // A skip below on a retry must not replace a failed first try. Every check in
+    // this case is a REQUIRE so that a failed one cannot reach a skip.
+    const pulp::test::RetryLatch latch("public-wavenet-gpu-path");
+    if (latch.earlier_try_failed())
+        FAIL("an earlier try of this case failed in this ctest run, and a retry does not "
+             "replace it");
+    REQUIRE(latch.mark("the try did not finish"));
     const auto path = fixture_path();
     auto descriptor_source = load_nam(path, NamCpuKernel::Reference);
     std::vector<GpuWaveNetLayerDescriptor> layers;
@@ -533,9 +541,11 @@ TEST_CASE("a public WaveNet node runs its GPU path when the provider is availabl
         .descriptor = descriptor, .weights = weights, .slots = 4};
     {
         auto probe = GpuWaveNetSession::create(session);
-        if (!probe)
+        if (!probe) {
+            latch.clear();
             SKIP("GPU WaveNet provider unavailable (error=" << static_cast<int>(probe.error)
                                                             << ")");
+        }
         REQUIRE(probe.session->release());
     }
     std::array<std::unique_ptr<NamTcnArtifact>, kChannels> shadows, oracles;
@@ -646,11 +656,12 @@ TEST_CASE("a public WaveNet node runs its GPU path when the provider is availabl
     // Every callback block is accounted for: priming, a GPU block, or a
     // shadow substitute. A miss is never silent, and every substitute the
     // transport selected is one the node reports.
-    CHECK(delivery.priming_blocks + delivery.gpu_blocks + delivery.cpu_fallback_blocks == rendered);
-    CHECK(delivery.silence_blocks == 0);
-    CHECK(delivery.passthrough_blocks == 0);
-    CHECK(delivery.invalid_blocks == 0);
-    CHECK(status.fallback_blocks == delivery.cpu_fallback_blocks);
+    REQUIRE(delivery.priming_blocks + delivery.gpu_blocks + delivery.cpu_fallback_blocks ==
+            rendered);
+    REQUIRE(delivery.silence_blocks == 0);
+    REQUIRE(delivery.passthrough_blocks == 0);
+    REQUIRE(delivery.invalid_blocks == 0);
+    REQUIRE(status.fallback_blocks == delivery.cpu_fallback_blocks);
     // Every emitted block, GPU or shadow, nulls against the model delayed by
     // the lead. This runs before the VM skips below, so garbage GPU output
     // from before a fence still fails, and REQUIRE stops before those skips.
@@ -672,16 +683,20 @@ TEST_CASE("a public WaveNet node runs its GPU path when the provider is availabl
     // property. On real hardware, and for every other recovery, the test
     // still fails.
     if (node.epoch() == 0 && virtual_mac_host() &&
-        node.recovery_reason() == GpuAudioRecoveryReason::ProviderUnresponsive)
+        node.recovery_reason() == GpuAudioRecoveryReason::ProviderUnresponsive) {
+        latch.clear();
         SKIP("paravirtual Metal fell behind the provider watchdog after "
              << delivery.gpu_blocks << " GPU blocks (missed=" << status.missed_blocks
              << "); staying on the GPU needs a host that meets the block deadline");
+    }
     if (node.epoch() != 0 && lagging() && virtual_mac_host() &&
-        node.recovery_reason() == GpuAudioRecoveryReason::None)
+        node.recovery_reason() == GpuAudioRecoveryReason::None) {
+        latch.clear();
         SKIP("paravirtual Metal stayed behind the block deadline for "
              << kRecoveryBlocks << " slack blocks after " << delivery.gpu_blocks
              << " GPU blocks (missed=" << status.missed_blocks << ")");
-    CHECK(delivery.gpu_blocks >= kBlocks / 2);
+    }
+    REQUIRE(delivery.gpu_blocks >= kBlocks / 2);
     REQUIRE(node.gpu_kernel_available());
     REQUIRE(node.epoch() > 0);
     REQUIRE_FALSE(lagging());
@@ -689,6 +704,7 @@ TEST_CASE("a public WaveNet node runs its GPU path when the provider is availabl
     REQUIRE(status.provider_state == GpuAudioProviderState::Ready);
     transport.release();
     REQUIRE(node.release());
+    latch.clear();
 }
 #endif
 
