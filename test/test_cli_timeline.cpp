@@ -175,6 +175,14 @@ std::string quote(const std::filesystem::path& path) {
 
 int run_cli(std::string command) {
 #ifdef _WIN32
+    // cmd.exe spells the null device and an empty argument its own way.
+    const auto replace_all = [&](std::string_view from, std::string_view to) {
+        for (auto at = command.find(from); at != std::string::npos;
+             at = command.find(from, at + to.size()))
+            command.replace(at, from.size(), to);
+    };
+    replace_all("/dev/null", "NUL");
+    replace_all("''", "\"\"");
     command = "set PULP_UPDATE_CHECK_DISABLED=1 && " + command;
 #else
     command = "PULP_UPDATE_CHECK_DISABLED=1 " + command;
@@ -364,7 +372,8 @@ TEST_CASE("timeline CLI validates edits and renders through the installed comman
 #endif
     const auto changed_project = read_text(changed_path);
     for (const auto& entry : std::filesystem::directory_iterator(temp.path()))
-        REQUIRE_FALSE(entry.path().filename().string().starts_with("changed.json.tmp."));
+        REQUIRE_FALSE(
+            entry.path().filename().u8string().starts_with(u8"changed.json.tmp."));
 
     const auto oversized_commands = temp.path() / "oversized-commands.json";
     const auto oversized_error = temp.path() / "oversized-error.txt";
