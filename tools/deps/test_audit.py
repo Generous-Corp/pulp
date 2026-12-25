@@ -573,8 +573,9 @@ class StrictAuditTests(unittest.TestCase):
 
         self.assertEqual(audit.vellum_renderer_drift(active, read_lock), ("match", []))
 
-        # The candidate record names an earlier archive of the same milestone.
-        other_archive = {**skia, **candidate["skia"]}
+        assets = skia["determinism"]["release_assets"]
+        other_archive = {**skia, "determinism": {**skia["determinism"], "release_assets": {
+            **assets, "mac-universal": {**assets["mac-universal"], "sha256": "0" * 64}}}}
         other_milestone = {**skia, "version": "chrome/m158"}
         for replacement, expected in ((other_archive, "archive digest differs"),
                                       (other_milestone, "Skia release differs")):

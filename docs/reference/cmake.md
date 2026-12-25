@@ -1169,12 +1169,24 @@ pulp_verify_runtime_dependencies_staged(MyCustomModule)   # optional but cheap
 | File | When | Why it is not optional |
 |---|---|---|
 | wgpu-native runtime (`libwgpu_native.*` / `wgpu_native.dll`) | whenever the `webgpu` imported target exists | the module links against it |
+| `libv8.dylib` | macOS, `PULP_JS_ENGINE=v8`, when the binary links it | the plug-in or app does not start without it |
 | `icudtl.dat` | Windows, Skia builds | SkParagraph's ICU-backed `SkUnicode` returns **null** without it and deliberately traps on its `fUnicode` check during the first label render — the host process dies on first paint, it does not fall back to simpler text |
 
 On Apple the helper also sets `BUILD_WITH_INSTALL_RPATH` and appends
 `@loader_path` to `INSTALL_RPATH`, so a signed Developer ID bundle resolves the
 staged runtime from inside itself rather than from the SDK prefix used at build
 time (library validation rejects the latter).
+
+On macOS every finished plug-in and standalone bundle is then checked for
+libraries it loads but does not carry. Except for an AU, the check runs after the
+`POST_BUILD` steps your `CMakeLists.txt` adds to the target. A missing library fails the build and is
+named in the error. A library at an absolute path outside the bundle, such as a
+Homebrew dylib, is a warning in a normal build; an AU, or any format with
+`-DPULP_STRICT_PORTABLE=ON`, fails. To ship your own shared library, pass its
+target to `pulp_register_macho_linked_runtime_dependency_target()` before
+`pulp_add_plugin()`. AUv3 `.appex` stubs, the iOS AUv3 extension,
+`pulp_add_app` targets and `PULP_DEV_SHARED_UI` modules are not checked. On Linux and Windows, V8 is not
+copied into the bundle.
 
 ### ICU data resolution
 

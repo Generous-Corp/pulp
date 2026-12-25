@@ -27,7 +27,12 @@ distributed, by reading Mach-O load commands (not just strings — the weaker
      toolchain runtime.
 
 Usage:
-  check_bundle_relocatable.py <bundle-or-binary> [--strict] [--label NAME]
+  check_bundle_relocatable.py <bundle-or-binary> [--strict]
+      [--warn-absolute-paths] [--label NAME]
+
+`--warn-absolute-paths` turns a dependency named by an absolute path outside the
+bundle into a warning. Pulp's format helpers pass it for inner-loop builds; a
+library that is missing from the bundle still fails.
 
 Exit codes: 0 = relocatable (or warn-only), 1 = findings in --strict mode,
 2 = bad usage / unreadable / otool missing.
@@ -187,6 +192,20 @@ def check_binary(binary, bundle_root, allow_toolchain_runtime=False):
     return ext, unres, toolchain
 
 
+def bundle_file_names(bundle_root):
+    """Names of every file under the bundle."""
+    return {name for _root, _dirs, files in os.walk(bundle_root) for name in files}
+
+
+def describe_unresolved(dep, bundled_names):
+    """Say whether the library is absent or only unreachable."""
+    name = os.path.basename(dep)
+    if dep.startswith("@") and name not in bundled_names:
+        return f"{name} is missing from the bundle (the binary loads {dep})"
+    return (f"{dep} not resolvable inside the bundle "
+            "(no @loader_path rpath to it)")
+
+
 def bundle_context(target):
     """Return a normalized target and the directory boundary its deps may use."""
     target = os.path.abspath(os.path.normpath(target))
@@ -203,6 +222,11 @@ def main():
         "--allow-toolchain-runtime",
         action="store_true",
         help="allow unresolved compiler sanitizer runtimes (test-only builds)",
+    )
+    ap.add_argument(
+        "--warn-absolute-paths",
+        action="store_true",
+        help="warn, not fail, on a dependency at an absolute path outside the bundle",
     )
     args = ap.parse_args()
 
@@ -221,6 +245,7 @@ def main():
     # (e.g. a leftover Xcode toolchain rpath on a pure-Swift app whose runtime
     # loads from the OS /usr/lib/swift) — harmless, surfaced for hygiene only.
     hard, soft = [], []
+    bundled_names = bundle_file_names(bundle_root)
     for binary in _macho_binaries(target):
         ext, unres, toolchain = check_binary(
             binary, bundle_root, args.allow_toolchain_runtime
@@ -231,8 +256,13 @@ def main():
                 f"{rel}: compiler sanitizer runtime remains external: {dep} "
                 "(test-only instrumentation)"
             )
+        if args.warn_absolute_paths:
+            for dep in unres:
+                if not dep.startswith("@"):
+                    soft.append(f"{rel}: {dep} is outside the bundle; another Mac may not have it")
+            unres = [dep for dep in unres if dep.startswith("@")]
         for dep in unres:
-            hard.append(f"{rel}: {dep} not resolvable inside the bundle (no @loader_path rpath to it)")
+            hard.append(f"{rel}: {describe_unresolved(dep, bundled_names)}")
         # An external rpath only matters if a dependency would be unresolved
         # without it. If there are no unresolved deps, it's dead weight → warn.
         for rp in ext:
@@ -241,7 +271,7 @@ def main():
                 + ("" if unres else " (dangling — no dependency uses it)"))
 
     if soft:
-        print(f"check_bundle_relocatable: {label} — note (harmless):", file=sys.stderr)
+        print(f"check_bundle_relocatable: {label} — note:", file=sys.stderr)
         for s in soft:
             print(f"  - {s}", file=sys.stderr)
     if not hard:
@@ -252,8 +282,10 @@ def main():
     print(f"{tag}: {label} is NOT relocatable — would fail on another Mac:", file=sys.stderr)
     for f in hard:
         print(f"  - {f}", file=sys.stderr)
-    print("  Fix: bundle the dylib in Contents/MacOS and add an @loader_path rpath "
-          "(BUILD_WITH_INSTALL_RPATH). See the skia-gpu-build skill.", file=sys.stderr)
+    print("  Fix: put the library beside the binary and give the binary an @loader_path "
+          "rpath. Pulp does both for a library target registered with "
+          "pulp_register_macho_linked_runtime_dependency_target() before the plug-in "
+          "or app is created. See the skia-gpu-build skill.", file=sys.stderr)
     return 1 if args.strict else 0
 
 
