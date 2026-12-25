@@ -36,6 +36,11 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
+    def test_a_branch_dispatch_checks_out_the_history_main_is_compared_with(self):
+        checkout = self.steps["actions/checkout@v7.0.1"]
+        self.assertEqual(checkout["with"]["fetch-depth"],
+                         "${{ github.ref == 'refs/heads/main' && 1 || 0 }}")
+
     def test_job_budget_is_below_the_reaper_cutoff(self):
         reaper = (WORKFLOWS / "stale-run-reaper.yml").read_text(encoding="utf-8")
         cutoff = int(re.search(r"github\.event\.inputs\.in_progress_max_minutes \|\| '(\d+)'", reaper).group(1))

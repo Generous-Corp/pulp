@@ -94,6 +94,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           lfs: false
+          # A dispatch on a branch needs origin/main and the merge base, or the
+          # tests that compare against main fail on the missing ref alone.
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
 
       - name: Hydrate bounded GPU provenance commits
         shell: bash
