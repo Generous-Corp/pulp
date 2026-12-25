@@ -1170,8 +1170,6 @@ TEST_CASE("Windows attached editor requires detach before changing parent",
     if (had_gpu) {
         REQUIRE(original_surface.state == PluginViewHost::GpuSurfaceState::ready);
         REQUIRE(original_surface.surface != nullptr);
-    } else {
-        WARN("Dawn GPU unavailable: only the window and timer checks run");
     }
     int surface_notifications = 0;
     auto subscription = host->observe_gpu_surface(
@@ -1255,6 +1253,9 @@ TEST_CASE("Windows attached editor requires detach before changing parent",
         CHECK(surface_notifications == 3);
     }
     host->detach();
+    // The window and timer checks above ran; a failed one still fails the test.
+    if (!had_gpu)
+        SKIP("Dawn GPU unavailable: repeated-attachment GPU lifetime checks unavailable");
 }
 
 // The real HWND/Dawn host must not recurse when scripted idle work requests a
