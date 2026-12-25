@@ -104,6 +104,26 @@ pulp_test_data(pulp-test-cli-create-shellout NO_DEFINE PATHS
     tools/templates/instrument
     tools/templates/standalone
     tools/packages/registry.json
+    # Copied into the stand-in checkout for the in-tree case's doctor gate.
+    tools/scripts/generate_widget_bridge_api.py
+    core/view/src/widget_bridge_api_manifest.tsv
+    packages/pulp-react/src/bridge-globals.generated.d.ts
+    packages/pulp-react/src/bridge-mock-functions.generated.ts
+    packages/pulp-react/src/bridge-mock-safe-functions.generated.ts
+    docs/reference/js-bridge.md
+    # The --ui vellum case compiles the generated project against these headers,
+    # and its configure writes the notices and probes two platform sources.
+    core/audio/include
+    core/dataplane/include
+    core/format/include
+    core/midi/include
+    core/runtime/include
+    core/state/include
+    NOTICE.md
+    tools/deps/manifest.json
+    tools/deps/notices.py
+    core/render/src/metal_surface_mac.mm
+    integrations/legacy-platform-hosts/ios/src/au_view_controller_ios.mm
     # The package dependency root is found by a packages.lock.json probe.
     ABSENT packages.lock.json)
 

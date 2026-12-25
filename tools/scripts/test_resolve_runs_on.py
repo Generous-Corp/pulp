@@ -54,7 +54,8 @@ def _build_workflow_runner_provider_default() -> str:
 def _build_workflow_requested_provider_fallback() -> str:
     text = BUILD_WORKFLOW.read_text(encoding="utf-8")
     match = re.search(
-        r"REQUESTED_PROVIDER:\s*\$\{\{\s*inputs\.runner_provider\s*\|\|\s*"
+        r"REQUESTED_PROVIDER:\s*\$\{\{\s*inputs\.pr_number\s*==\s*''\s*&&\s*"
+        r"inputs\.runner_provider\s*\|\|\s*"
         r"vars\.PULP_DEFAULT_RUNNER_PROVIDER\s*\|\|\s*'([^']+)'\s*\}\}",
         text,
     )
