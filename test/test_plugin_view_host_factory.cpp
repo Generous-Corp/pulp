@@ -1196,7 +1196,9 @@ TEST_CASE("Windows attached editor requires detach before changing parent",
         CHECK(host->gpu_surface_status().surface == original_surface.surface);
         CHECK(surface_notifications == 1);
     };
-    for (int force_timer_failure = 0; force_timer_failure != 2; ++force_timer_failure) {
+    // The host reads the variable in a development build only.
+    constexpr int kTimerRounds = PULP_DEV_BUILD ? 2 : 1;
+    for (int force_timer_failure = 0; force_timer_failure != kTimerRounds; ++force_timer_failure) {
         INFO("new timer installation forced to fail: " << force_timer_failure);
         REQUIRE(SetEnvironmentVariableW(L"PULP_TEST_FORCE_WIN_FRAME_TIMER_FAILURE",
                                         force_timer_failure ? L"1" : nullptr));
@@ -1212,7 +1214,7 @@ TEST_CASE("Windows attached editor requires detach before changing parent",
         check_preserved_attachment();
     }
 
-    // New timer installation is still refused. Delivery after draining the
+    // A development build still refuses a new timer here. Delivery after draining the
     // queue proves that the existing attachment kept its installed timer.
     bool timer_received = false;
     const auto timer_deadline = GetTickCount64() + 2000;
@@ -1236,10 +1238,12 @@ TEST_CASE("Windows attached editor requires detach before changing parent",
         CHECK(host->gpu_surface() == nullptr);
         CHECK(surface_notifications == 2);
     }
+#if PULP_DEV_BUILD
     // Once detached, a fresh attachment must install a new timer and may fail.
     REQUIRE_FALSE(host->try_attach_to_parent(second_parent.hwnd));
     CHECK_FALSE(host->is_attached());
     CHECK(GetParent(child) == nullptr);
+#endif
     REQUIRE(SetEnvironmentVariableW(L"PULP_TEST_FORCE_WIN_FRAME_TIMER_FAILURE", nullptr));
     REQUIRE(host->try_attach_to_parent(second_parent.hwnd));
     CHECK(GetParent(child) == second_parent.hwnd);
