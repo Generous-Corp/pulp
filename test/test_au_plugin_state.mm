@@ -5870,6 +5870,53 @@ TEST_CASE("AU v2 MIDI processor raising a state change during teardown notifies 
 }
 @end
 
+// Counts the notices the unit itself posts, so none can go unheard during
+// -dealloc, when a KVO observer would have to be gone already.
+static int g_au_v3_document_notices = 0;
+@interface PulpNoticeCountingAudioUnit : PulpAudioUnit
+@end
+@implementation PulpNoticeCountingAudioUnit
+- (void)willChangeValueForKey:(NSString*)key {
+    if ([key isEqualToString:@"fullStateForDocument"])
+        ++g_au_v3_document_notices;
+    [super willChangeValueForKey:key];
+}
+@end
+
+TEST_CASE("AU v3 raising a state change during teardown notifies nobody",
+          "[au][auv3][state-dirty]") {
+    ScopedFactoryRegistration registration(create_effect_processor);
+    @autoreleasepool {
+        AudioComponentDescription desc{};
+        desc.componentType = kAudioUnitType_Effect;
+        desc.componentSubType = 'TstE';
+        desc.componentManufacturer = 'Plup';
+        NSError* error = nil;
+        PulpAudioUnit* unit =
+            [[PulpNoticeCountingAudioUnit alloc] initWithComponentDescription:desc
+                                                                      options:0
+                                                                        error:&error];
+        REQUIRE(unit != nil);
+        auto* processor = g_last_effect_processor;
+
+        // The counter hears a live unit.
+        g_au_v3_document_notices = 0;
+        processor->flag_state_dirty();
+        REQUIRE(run_main_loop_until([] { return g_au_v3_document_notices > 0; }));
+
+        // A change still waiting, then more raised by release() and the
+        // processor's destructor.
+        processor->flag_state_dirty();
+        g_au_v3_document_notices = 0;
+        g_au_flag_dirty_on_teardown = true;
+        [unit deallocateRenderResources];
+        [unit release];
+        run_main_loop_for(std::chrono::milliseconds(350));
+        g_au_flag_dirty_on_teardown = false;
+        CHECK(g_au_v3_document_notices == 0);
+    }
+}
+
 TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][state-dirty]") {
     ScopedFactoryRegistration registration(create_effect_processor);
     g_au_flag_dirty_on_restore = false;
@@ -5918,18 +5965,7 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
 
         [unit removeObserver:document forKeyPath:@"fullStateForDocument"];
         [unit removeObserver:preset forKeyPath:@"currentPreset"];
-        // Teardown: a change still waiting, then more raised by release() and
-        // the processor's destructor. An observer is kept to hear any notice.
-        [unit addObserver:document forKeyPath:@"fullStateForDocument" options:0 context:nullptr];
-        processor->flag_state_dirty();
-        const int before_teardown = document->changes;
-        g_au_flag_dirty_on_teardown = true;
-        [unit deallocateRenderResources];
-        [unit removeObserver:document forKeyPath:@"fullStateForDocument"];
         [unit release];
-        run_main_loop_for(std::chrono::milliseconds(350));
-        g_au_flag_dirty_on_teardown = false;
-        CHECK(document->changes == before_teardown);
         [document release];
         [preset release];
     }
