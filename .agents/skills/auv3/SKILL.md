@@ -1118,6 +1118,12 @@ factory keeps the ViewBridge editor untouched.
   unit before the controller gets the editor detached in order (gestures
   released, never invalidated). The controller retains the unit, so this is
   the off-order path.
+  On the main thread the processor and its parameters outlive the editor, so a
+  control that writes while it is cancelled is safe. A unit released on another
+  thread only has the parameter port cut before the processor goes, and the
+  editor closes later; `pulp::vellum::Editor` then takes its views out of the
+  tree before the host detaches, so a held control gets no drag or cancel. The
+  auv2 skill lists the callbacks that still run.
 - **No view stack needed by the editor.** The framework still links the view
   stack (the ViewBridge path lives in the same controller), but the contract
   view names no view, canvas or render type.
