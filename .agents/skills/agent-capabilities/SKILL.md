@@ -2340,6 +2340,9 @@ selection and runtime grants remain outside this capability.
 `pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
 MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
 delivery scheduling and hardware acceptance belong to the caller.
+`encode` is the only way to make a sequence: the public constructor takes a tag
+type that only the class can name. Keep it that way instead of a private
+constructor, which MSVC 14.52 refuses (C2248) in a `constexpr` call to `encode`.
 
 ## Held-pitch MIDI 1 transposition
 
