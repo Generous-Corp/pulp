@@ -397,6 +397,7 @@ TEST_CASE("control host bootstrap inherited input leaks no unrelated descriptor"
     CloseHandle(unrelated_pipe);
 #endif
     const auto result = child.wait();
+    CHECK_FALSE(result.timed_out);
     CHECK(result.exit_code == 0);
     const auto expected = record.enrollment_id.empty() ? "decoded-preissued" : "decoded-enrollment";
     CHECK(result.stdout_output.find(expected) != std::string::npos);

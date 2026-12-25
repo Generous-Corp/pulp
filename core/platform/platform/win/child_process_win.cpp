@@ -34,7 +34,9 @@ struct WinPipe {
         SECURITY_ATTRIBUTES sa{};
         sa.nLength = sizeof(sa);
         sa.bInheritHandle = TRUE;
-        if (!CreatePipe(&read_end, &write_end, &sa, 0))
+        // A default 4 KiB pipe can fill between polling intervals. On Windows,
+        // timer granularity then makes even a short output burst take seconds.
+        if (!CreatePipe(&read_end, &write_end, &sa, 64u * 1024u))
             return false;
         SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
         return true;

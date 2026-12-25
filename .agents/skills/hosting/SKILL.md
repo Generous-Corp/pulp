@@ -86,6 +86,11 @@ record's `file` field carries that child-side handle value instead of a file
 identity, so there is no path to unlink. And the Windows retained channel refuses
 output capture, because nothing drains a retained child's pipes.
 
+Captured Windows output needs enough pipe capacity to bridge a polling interval.
+The default 4 KiB buffer can turn a short output burst into a timeout because
+Windows may round a one-millisecond sleep up to the system timer interval.
+Keep a burst test for both stdout and stderr when changing that buffer or drain loop.
+
 **The worker owns that section value only once it maps.** `SharedSection::adopt`
 closes the value right after a successful map (the view keeps the section alive)
 and never closes a value that does not map, because a hostile or stale hello can
