@@ -462,6 +462,53 @@ class TestSelectionTests(Fixture):
                          ["pulp-test-state_NOT_BUILT-0123abc"])
 
 
+class ExpectedFailureTargetTests(Fixture):
+    """A target that a test builds to watch it fail stays out of the build."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._targets_backup = dict(TARGETS)
+        for name in ("negative-link-probe", "negative-will-fail", "compile-check"):
+            TARGETS[name] = ("EXECUTABLE", "test", [], ["pulp-state"], f"test/{name}")
+        shutil.rmtree(self.build)
+        write_codemodel(self.build, self.root)
+
+    def tearDown(self) -> None:
+        TARGETS.clear()
+        TARGETS.update(self._targets_backup)
+        super().tearDown()
+
+    def test_only_targets_meant_to_fail_are_left_out(self) -> None:
+        def build_test(name: str, target: str, properties: list) -> dict:
+            return {"name": name, "properties": properties, "command": [
+                "/usr/bin/cmake", "--build", str(self.build), "--target", target, "-j", "1"]}
+
+        ctest_json = {"tests": [
+            build_test("link must fail", "negative-link-probe",
+                       [{"name": "PASS_REGULAR_EXPRESSION", "value": ["marker"]}]),
+            build_test("build must fail", "negative-will-fail",
+                       [{"name": "WILL_FAIL", "value": True}]),
+            build_test("compiles", "compile-check", []),
+            # A marker alone does not make a binary that a test runs a probe.
+            {"name": "state reads", "command": [str(self.build / "test/pulp-test-state")],
+             "properties": [{"name": "PASS_REGULAR_EXPRESSION", "value": ["ok"]}]},
+        ]}
+        shim_dir = self.root / "shim"
+        shim_dir.mkdir()
+        ctest = shim_dir / "ctest"
+        ctest.write_text("#!/bin/sh\ncat <<'JSON'\n" + json.dumps(ctest_json) + "\nJSON\n",
+                         encoding="utf-8")
+        ctest.chmod(0o755)
+        self._write("core/state/include/pulp/state/store.hpp", "#pragma once\n// changed\n")
+        plan = self.plan({"PATH": f"{shim_dir}{os.pathsep}{os.environ['PATH']}"})
+        self.assertEqual(plan["mode"], "targeted", plan)
+        for target in ("negative-link-probe", "negative-will-fail"):
+            self.assertNotIn(target, plan["targets"], plan)
+            self.assertNotIn(target, plan["closure_targets"], plan)
+        for target in ("compile-check", "pulp-state", "pulp-test-state"):
+            self.assertIn(target, plan["targets"], plan)
+
+
 class TestArtifactClosure(Fixture):
     """The pre-CTest guard catches install-script artifacts before execution."""
 
