@@ -1657,7 +1657,7 @@ pub fn fetch_and_extract(plan: &InstallPlan, tmp_dir: &Path) -> Result<Extracted
 /// The `tar` to unpack with. Git Bash puts GNU tar first on `PATH`, and GNU tar
 /// reads `C:\x.tar.gz` as a file on a remote host named C, so Windows uses its
 /// own `System32\tar.exe` when it is there.
-pub(crate) fn tar_program() -> PathBuf {
+fn tar_program() -> PathBuf {
     if cfg!(windows) {
         if let Some(root) = std::env::var_os("SystemRoot") {
             return windows_tar_program(Path::new(&root));

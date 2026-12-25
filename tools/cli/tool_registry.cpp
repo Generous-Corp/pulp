@@ -533,7 +533,8 @@ static bool run_extractor(const fs::path& archive, const fs::path& dest,
     // PR diff coverage is macOS-only; Windows archive extraction is covered by
     // the Windows x64 build/test gate and cannot be exercised in this lane.
     if (format == "zip" || format == "tar.gz" || format == "tar.xz") {
-        auto r = pulp::platform::exec(tar_program(), {"xf", archive.string(), "-C", dest.string()}, 120000);
+        auto r = pulp::platform::exec(tar_program(), {"xf", archive.string(), "-C", dest.string()},
+                                      120000);
         return r.exit_code == 0;
     }
     return false;

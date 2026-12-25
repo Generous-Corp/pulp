@@ -623,7 +623,7 @@ Git for Windows puts GNU tar first on `PATH` in Git Bash. GNU tar reads
 to C: resolve failed", so `pulp create` could not unpack the SDK there. Call
 `pulp::cli::tar_program()` (`tools/cli/tar_program.hpp`) in the C++ CLI and
 `install::tar_program()` in the Rust CLI. Both name `System32\tar.exe` on Windows
-and `tar` elsewhere.
+and `tar` elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
 
 ### `pulp graph` is split across `tools/cli/cmd_graph*.cpp`
 
