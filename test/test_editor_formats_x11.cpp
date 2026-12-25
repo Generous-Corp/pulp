@@ -9,8 +9,9 @@
 // Colour of the page: red is the Gain parameter, green turns on when a script
 // timer fires, blue is constant. A click on the page sets Gain to 1.
 //
-// Needs an X server. Without one the cases fail: the required Linux job runs
-// them under xvfb-run, and a skip there would hide the whole route.
+// Needs an X server. Without one the cases fail, because a skip would hide the
+// whole route. ctest runs them under xvfb-run where that is installed. Only a
+// Linux build with Vellum's UI has this test.
 
 #include <catch2/catch_test_macros.hpp>
 
