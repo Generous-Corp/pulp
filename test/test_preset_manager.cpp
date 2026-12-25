@@ -36,7 +36,7 @@ static void write_text_file(const fs::path& path, std::string_view content) {
         fs::create_directories(path.parent_path(), ec);
     }
 
-    std::ofstream file(path);
+    std::ofstream file(path, std::ios::binary);
     REQUIRE(file.is_open());
     file << content;
 }
