@@ -68,7 +68,7 @@ NEEDS_NOTE = ("covered-elsewhere", "not-shipping", "mis-retired")
 
 # "name|reason", "name|reason:detail", or "name|reason|OPTION" for an entry in
 # force only when that CMake option is on (a GPU-only suite).
-ENTRY_RE = re.compile(r'^\s*"([^"|]+)\|([a-z0-9-]+)(?::[^"|]*)?(?:\|[A-Z0-9_]+)?"\s*$', re.M)
+ENTRY_RE = re.compile(r'^\s*"([^"|]+)\|([a-z0-9-]+)(?::[^"|]*)?(?:\|[A-Z0-9_+]+)?"\s*$', re.M)
 RESPELL_INCLUDE = re.compile(r"([<\"])pulp/(view|canvas|render|state|design)/")
 RESPELL_NAMESPACE = re.compile(r"\bpulp::(view|canvas|render|state|design)\b")
 RESPELL_NAMESPACE_DECL = re.compile(r"\bnamespace\s+pulp::(view|canvas|render|state|design)\b")

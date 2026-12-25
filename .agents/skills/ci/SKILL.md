@@ -90,6 +90,8 @@ on a real PR. Do them in order.
    the run ends with the five slowest. The same data is appended as it happens to
    `build/gates-stages/<run id>.jsonl`, one file per run, so a killed run still
    shows the stage it was in (a `stage_start` with no `stage_end`).
+   System bash 3.2 has no `EPOCHREALTIME`; the stage times then come from `python3`,
+   and fall back to whole seconds without it.
    Two lanes read their commands from the CI jobs themselves, so a step added
    there reaches `gates.sh` with no edit: the required `Enforce version & skill
    sync` job's `python3 <script>` commands that `gates.sh` has no block for
@@ -5296,6 +5298,11 @@ issue) plus the `runner-topology-selftest` ctest. Lane→label intent lives in
 `tools/scripts/runner_topology.json` — edit a routing variable and its lane
 together, or the drift check fails. Full rationale:
 `docs/guides/local-ci.md` → "Routing contract (checked)".
+
+The macOS target selectors in `.shipyard/ci-profiles/normal-local-fast.toml`
+must carry an event-class label (`pulp-build-pr-head`). `build.yml` rewrites the
+repo variable per event but leaves an explicit dispatch selector as given, so
+`pulp-gate-fast` there queues a job that no runner advertises.
 
 Before editing a lane, run `runner_topology_check.py --mode=static` (offline,
 no token). Its `REACHABLE` means *declared* supply from the checked-in

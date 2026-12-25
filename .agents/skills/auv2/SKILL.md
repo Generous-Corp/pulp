@@ -374,6 +374,11 @@ per plug-in, and the factory class is exported. Things to keep straight:
   views must give each open/close round its own `@autoreleasepool`. AppKit
   autoreleases the view on a resize, and without a draining pool (a bare
   `main`) the view never deallocates, so the editor never closes.
+- The returned contract view has an autoresizing mask on both axes, as the
+  `create_view()` route's view has: Logic can resize only the container it put
+  the view in, and tells nobody. The view holds the mask off while its own frame
+  changes (`HoldAutoresizing`). Without that, a container that follows the view
+  moves the view again, and the two resize each other without end.
 - An RmlUi or native Metal surface is a child `NSView` of this container with
   an autoresizing mask on both axes, so it follows the container's frame; it
   watches its own window for occlusion and scale. It has no first-frame
