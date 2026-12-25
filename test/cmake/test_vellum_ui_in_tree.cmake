@@ -1434,6 +1434,19 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     if(NOT _why MATCHES "lib/libfoo.dylib")
         message(FATAL_ERROR "sdk-provenance: a prefix that also holds libfoo was not refused (${_why})")
     endif()
+    # A Windows Vellum SDK keeps Skia's text data beside its executables. Any
+    # other file there is still foreign.
+    file(REMOVE "${_shared}/lib/libfoo.dylib")
+    file(WRITE "${_shared}/bin/icudtl.dat" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(_why)
+        message(FATAL_ERROR "sdk-provenance: a Vellum SDK with bin/icudtl.dat was refused: ${_why}")
+    endif()
+    file(WRITE "${_shared}/bin/foo.dat" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(NOT _why MATCHES "bin/foo.dat")
+        message(FATAL_ERROR "sdk-provenance: a prefix that also holds bin/foo.dat was not refused (${_why})")
+    endif()
     message(STATUS "sdk-provenance: a shared prefix is refused, the staged SDK is not")
 
     # The `|`-separated lists the install and the smoke read: a semicolon in a
