@@ -692,7 +692,9 @@ class BuildFailureDiagnosticsTests(unittest.TestCase):
     """
 
     def _run_failing_build(self, build_body: str,
-                           extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+                           extra_env: dict[str, str] | None = None,
+                           *, build_status: int = 2,
+                           ctest_body: str | None = None) -> subprocess.CompletedProcess:
         """Run run_coverage.sh against a stub cmake whose --build runs build_body."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -704,7 +706,7 @@ class BuildFailureDiagnosticsTests(unittest.TestCase):
                 'if [[ -n "${STUB_CMAKE_ARGS_LOG:-}" ]]; then printf \'%s\\n\' "$@" >> "$STUB_CMAKE_ARGS_LOG"; fi\n'
                 'if [[ "$1" == "--build" ]]; then\n'
                 f"{build_body}\n"
-                "    exit 2\n"
+                f"    exit {build_status}\n"
                 "fi\n"
                 + textwrap.dedent(
                     """
@@ -726,6 +728,10 @@ class BuildFailureDiagnosticsTests(unittest.TestCase):
                 stub = stub_bin / tool
                 stub.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
                 stub.chmod(0o755)
+            if ctest_body is not None:
+                ctest = stub_bin / "ctest"
+                ctest.write_text(f"#!/usr/bin/env bash\n{ctest_body}\n", encoding="utf-8")
+                ctest.chmod(0o755)
 
             repo = tmp_path / "repo"
             (repo / "scripts").mkdir(parents=True)
@@ -752,6 +758,26 @@ class BuildFailureDiagnosticsTests(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
             )
+
+    # A ctest that fails; a replay announces itself, and the first pass writes
+    # the failed-test list only when `record` says so.
+    @staticmethod
+    def _failing_ctest(record: bool) -> str:
+        write = ("mkdir -p Testing/Temporary; "
+                 "echo 1:t > Testing/Temporary/LastTestsFailed.log") if record else ":"
+        return ('if [[ "$*" == *--rerun-failed* ]]; then echo REPLAYED; exit 0; fi\n'
+                f"{write}\nexit 8")
+
+    def test_no_failed_test_list_means_no_replay_of_the_whole_suite(self) -> None:
+        result = self._run_failing_build(
+            "    :", build_status=0, ctest_body=self._failing_ctest(record=False))
+        self.assertNotIn("REPLAYED", result.stdout, result.stdout + result.stderr)
+        self.assertIn("NOT replaying", result.stderr)
+
+    def test_recorded_failures_are_still_replayed(self) -> None:
+        result = self._run_failing_build(
+            "    :", build_status=0, ctest_body=self._failing_ctest(record=True))
+        self.assertIn("REPLAYED", result.stdout, result.stdout + result.stderr)
 
     def test_first_error_is_printed_even_when_buried_before_the_tail(self) -> None:
         result = self._run_failing_build(

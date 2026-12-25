@@ -6,6 +6,8 @@ release zips, the wasm toolchain archives):
 
 * up to 6 attempts, exponential backoff 5s, 10s, 20s, 40s, 60s (capped), each
   scaled by a random 0.75-1.25 jitter, so roughly 2-3 minutes in total;
+* a connection that delivers nothing for 30s (on connect, headers or body)
+  is a timeout, not a hang;
 * retry only on HTTP 408/425/429/500/502/503/504, timeouts, connection
   resets and truncated bodies; a numeric ``Retry-After`` overrides the
   schedule (capped);
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import http.client
 import random
+import socket
 import sys
 import time
 import urllib.error
@@ -37,6 +40,9 @@ RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 TRANSIENT_ERRORS = (
     urllib.error.URLError,
     TimeoutError,
+    # Before Python 3.10 (macOS /usr/bin/python3 is 3.9) a stalled read raises
+    # socket.timeout, which is not a TimeoutError.
+    socket.timeout,
     ConnectionError,
     http.client.IncompleteRead,
 )
@@ -45,6 +51,12 @@ DEFAULT_ATTEMPTS = 6
 BACKOFF_BASE_SECONDS = 5.0
 BACKOFF_CAP_SECONDS = 60.0
 JITTER_RANGE = (0.75, 1.25)
+# Longest silence allowed on the socket, per connect or read; not a limit on the
+# whole transfer. Without it a stalled download never raises and the step runs
+# to its job timeout. Six stalled attempts plus backoff take about 6 minutes, so
+# fetch_skia_for_release.py can still try its second source within the 15-minute
+# bootstrap step.
+STALL_TIMEOUT_SECONDS = 30.0
 
 
 def jitter_factor() -> float:
@@ -86,7 +98,7 @@ def download(url: str, dest: Path, *, attempts: int = DEFAULT_ATTEMPTS,
     last_error: BaseException | None = None
     for attempt in range(1, attempts + 1):
         try:
-            with urllib.request.urlopen(url) as resp, Path(dest).open("wb") as fp:
+            with urllib.request.urlopen(url, timeout=STALL_TIMEOUT_SECONDS) as resp, Path(dest).open("wb") as fp:
                 while True:
                     chunk = resp.read(1024 * 1024)
                     if not chunk:

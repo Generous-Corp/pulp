@@ -16,7 +16,7 @@
 #                 or a top-level `vellum = "..."` key in the project's
 #                 pulp.toml, in that order. pinned is the pulp.lock release this Pulp was
 #                 tested with; latest is the newest published non-prerelease
-#                 release with a darwin-arm64 SDK, looked up at most once a day
+#                 release with an SDK for the target, looked up at most once a day
 #                 per build directory (-DPULP_VELLUM_REFRESH=ON looks again).
 #                 latest and a tag are checked for integrity (the release's
 #                 SHA256SUMS and the digests GitHub records), not for who
@@ -37,10 +37,10 @@
 #      against an immutable release's SHA256SUMS and GitHub's asset digests.
 #      The helper holds a lock on the staging root while it stages.
 #
-# The prebuilt SDK is darwin-arm64 only. Any other target (Linux, Windows, iOS,
-# x86_64 or universal macOS) without a developer-supplied SDK builds without
-# Vellum when only PULP_UI asked for it, and stops with one line when a Vellum
-# option was turned on explicitly.
+# pulp.lock lists the platforms the pinned release publishes an SDK for, and each
+# target uses only its own entry. A target with no entry and no
+# developer-supplied SDK stops configure with one line naming the target and the
+# platforms that are pinned.
 
 include_guard(GLOBAL)
 
@@ -349,15 +349,18 @@ macro(pulp_resolve_vellum)
             set(_PULP_VELLUM_RESOLVED_DIR "" CACHE INTERNAL "")
             _pulp_vellum_enable()
         elseif(PULP_VELLUM_sdk_digest STREQUAL "")
-            if(_pulp_vellum_any)
-                string(REPLACE ";" ", " _pulp_vellum_on_text "${_pulp_vellum_on}")
-                message(FATAL_ERROR
-                    "Pulp: ${_pulp_vellum_on_text} needs a Vellum SDK and none is prebuilt for "
-                    "${PULP_VELLUM_LOCK_PLATFORM}; set Vellum_DIR to one, or add -DPULP_UI=none.")
+            string(REPLACE ";" ", " _pulp_vellum_on_text "${_pulp_vellum_on}")
+            if(_pulp_vellum_on_text STREQUAL "")
+                set(_pulp_vellum_on_text "PULP_UI=vellum")
             endif()
-            message(STATUS
-                "Pulp: no prebuilt Vellum SDK for ${PULP_VELLUM_LOCK_PLATFORM}; building without "
-                "Vellum (PULP_UI=none)")
+            string(REPLACE ";" ", " _pulp_vellum_have "${PULP_VELLUM_LOCK_SDK_PLATFORMS}")
+            if(_pulp_vellum_have STREQUAL "")
+                set(_pulp_vellum_have "no platform")
+            endif()
+            message(FATAL_ERROR
+                "Pulp: ${_pulp_vellum_on_text} needs a Vellum SDK and none is prebuilt for "
+                "${PULP_VELLUM_LOCK_PLATFORM} (Vellum ${PULP_VELLUM_tag} is pinned for: "
+                "${_pulp_vellum_have}); set Vellum_DIR to one, or add -DPULP_UI=none.")
         else()
             _pulp_vellum_selection(_pulp_vellum_selection)
             set(_PULP_VELLUM_SDK_ROOT "$ENV{PULP_VELLUM_SDK_ROOT}")
