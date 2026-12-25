@@ -100,7 +100,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build-fuzz \
+          cmake -S . -B build-fuzz -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_TESTS=ON \
             -DPULP_BUILD_EXAMPLES=OFF \
@@ -154,7 +154,7 @@ jobs:
           CC: clang
           CXX: clang++
         run: |
-          cmake -S . -B build-libfuzzer \
+          cmake -S . -B build-libfuzzer -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DPULP_BUILD_TESTS=ON \
             -DPULP_BUILD_EXAMPLES=OFF \

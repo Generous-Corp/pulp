@@ -61,7 +61,7 @@ jobs:
 
       - name: Configure (PULP_TRACING=ON, GPU off, Release)
         run: |
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_TRACING=ON \
             -DPULP_ENABLE_GPU=OFF \
@@ -142,7 +142,7 @@ jobs:
       - name: Configure and install a traced SDK
         run: |
           set -euo pipefail
-          cmake -S . -B build-sdk \
+          cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_TRACING=ON \
             -DPULP_ENABLE_GPU=OFF \
@@ -267,7 +267,7 @@ jobs:
       - name: Configure (PULP_TRACING=ON, GPU ON, Release)
         run: |
           set -euo pipefail
-          cmake -S . -B build-trace \
+          cmake -S . -B build-trace -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_TRACING=ON \
             -DPULP_ENABLE_GPU=ON \

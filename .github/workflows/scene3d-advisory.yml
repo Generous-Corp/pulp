@@ -87,7 +87,7 @@ jobs:
         # measuring the Scene3D boundary rather than the generator.
         run: |
           set -euo pipefail
-          cmake -S . -B "${BUILD_DIR}" \
+          cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_ENABLE_GPU=ON \
             -DPULP_ENABLE_SCENE3D=ON \
