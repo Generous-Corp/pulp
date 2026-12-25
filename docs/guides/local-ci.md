@@ -45,7 +45,8 @@ This is required for generic HTML source-to-native tests: the browser capture is
 the visual reference for Skia lowering. The local runner image does not need a
 mutable global browser, but the workflow must fail if the pinned archive cannot
 be downloaded, verified, extracted, or executed; a skipped browser comparison
-is not a passing fidelity gate.
+is not a passing fidelity gate. A download that receives nothing for 60 seconds
+is dropped and retried.
 
 The browser-capture Node tests are intentionally split by execution contract:
 dependency-free units, the serial real-Chromium integration file (with its own
