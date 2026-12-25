@@ -5835,6 +5835,9 @@ python3 tools/scripts/fleet_snapshot.py --tartci /path/to/tartci --check   # 1 =
 
 `--check` compares registrations only (provenance metadata is expected to
 move) and names every host, lane, or registration added, removed, or changed.
+It fails (exit 1) only when a registration of the Pulp repository was removed or
+changed. Added supply and other repositories' lanes are a warning: refresh the
+file with the next change, no red check asks for it.
 `runner-topology-check.yml` runs it hourly against a fresh shallow clone of the
 public tartci repo on Python 3.12 (tomllib), and a stale snapshot joins the
 same finding and tracking issue as a live routing violation; a failed clone is

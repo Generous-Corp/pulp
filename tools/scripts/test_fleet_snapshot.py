@@ -33,9 +33,10 @@ print(json.dumps({"schema": "tartci.advertised-labels/v1",
 '''
 
 
-def _reg(host: str, lane: str = "pulp-gate", cls: str | None = "pulp-build-pr-head") -> dict:
+def _reg(host: str, lane: str = "pulp-gate", cls: str | None = "pulp-build-pr-head",
+         repo: str = "Generous-Corp/pulp") -> dict:
     return {"profile": f"{host}-macos-fleet", "host_id": host, "lane": lane,
-            "repo": "Generous-Corp/pulp", "assignment_mode": "event-class-v2",
+            "repo": repo, "assignment_mode": "event-class-v2",
             "class_label": cls, "labels": ["self-hosted", "pulp-build-vm", cls or lane],
             "workflows": ["Build and Test"]}
 
@@ -80,7 +81,8 @@ class FleetSnapshot(unittest.TestCase):
         self.assertEqual(self._run("--write").returncode, 0)
         self._profile("hostnew", [_reg("hostnew")])
         proc = self._run("--check")
-        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("WARNING", proc.stdout)
         self.assertIn("host added upstream: hostnew", proc.stdout)
         self.assertEqual(self._run("--write").returncode, 0)
         hosts = {r["host_id"] for r in json.loads(self.snapshot.read_text())["registrations"]}
@@ -102,6 +104,40 @@ class FleetSnapshot(unittest.TestCase):
         self.assertIn("lane added upstream: hosta:pulp-release/rel", proc.stdout)
         self.assertIn("host removed upstream: hostb", proc.stdout)
 
+    def test_only_supply_that_pulp_loses_fails(self):
+        """Four added Vellum lanes failed the hourly check on 2026-12-25."""
+        vellum = _reg("hosta", "vellum-gate", "vellum-release", repo="Generous-Corp/vellum")
+        changed = {**vellum, "workflows": ["Other"]}
+        moved = {**_reg("hosta"), "repo": "Generous-Corp/vellum"}
+        extra = _reg("hosta", "pulp-release", "rel")
+        pulp = _reg("hosta")
+        for before, after, rc, text in (
+                ([pulp], [pulp, vellum], 0, "lane added upstream: hosta:vellum-gate/vellum-release"),
+                ([pulp], [pulp, extra], 0, "lane added upstream: hosta:pulp-release/rel"),
+                ([pulp, vellum], [pulp], 0, "lane removed upstream: hosta:vellum-gate/vellum-release"),
+                ([pulp, vellum], [pulp, changed], 0, "registration changed: hosta:vellum-gate/vellum-release (workflows)"),
+                ([pulp, extra], [pulp], 1, "lane removed upstream: hosta:pulp-release/rel"),
+                ([pulp, extra], [pulp, vellum], 1, "lane removed upstream: hosta:pulp-release/rel"),
+                ([pulp], [moved], 1, "registration changed: hosta:pulp-gate/pulp-build-pr-head (repo)")):
+            with self.subTest(text=text, rc=rc):
+                self._profile("hosta", before)
+                self.assertEqual(self._run("--write").returncode, 0)
+                self._profile("hosta", after)
+                proc = self._run("--check")
+                self.assertEqual(proc.returncode, rc, proc.stdout + proc.stderr)
+                self.assertIn(text, proc.stdout)
+                self.assertIn("STALE" if rc else "WARNING", proc.stdout)
+                self.assertIn("Regenerate:", proc.stdout)
+
+    def test_a_snapshot_without_pulp_lanes_is_unreadable(self):
+        """Otherwise a renamed repository would turn every removal into a warning."""
+        self._profile("hosta", [_reg("hosta", repo="Other/repo")])
+        self._profile("hostb", [])
+        self.assertEqual(self._run("--write").returncode, 0)
+        proc = self._run("--check")
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("no registration for Generous-Corp/pulp", proc.stderr)
+
     def test_a_changed_registration_is_named(self):
         self.assertEqual(self._run("--write").returncode, 0)
         reg = _reg("hosta")
@@ -120,7 +156,7 @@ class FleetSnapshot(unittest.TestCase):
         data["registrations"].append(_reg("hostpub"))
         published.write_text(json.dumps(data))
         proc = self._run("--check")
-        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(proc.returncode, 0)
         self.assertIn("host added upstream: hostpub", proc.stdout)
         self.assertIn("published fleet/advertised-labels.json", proc.stdout)
 
