@@ -68,6 +68,9 @@ refuse to run `tar` unless the archive's digest equals its manifest entry
 on success. Refusals name the expected and observed digests, or say the
 manifest had no entry / could not be fetched.
 
+- `install.sh` and `install.ps1` check the first download the same way, without
+  a floor: a wrong or missing entry stops, and a release without the file
+  installs only with `PULP_ALLOW_UNVERIFIED=1`.
 - The floor is `checksum_manifest_floor` in
   `tools/scripts/release_product_matrix.json`, the only place it is written:
   C++ gets it through `tools/cmake/PulpReleaseMatrix.cmake` into the generated
@@ -350,6 +353,10 @@ commit that added the note), appending to its `vX.Y.Z.md`. A note sitting in
 `unreleased/` is not shown by `pulp upgrade --notes` until that fold; confirm
 after release that `v<assigned>.md` exists and that `git merge-base --is-ancestor <merge> vX.Y.Z`
 is true against that tag and false against the previous one.
+
+A folded note may be long: `build_migration_index.py` splits its text for
+compilers that limit a C++ string literal, so never shorten a note to make the
+command line tool compile.
 
 ## Common breaking-change patterns
 

@@ -138,6 +138,8 @@ pins. Use nested `skia` and `v8` entries with the same `version`,
 `determinism` and `release_assets` fields as the active entries. Record the
 actual attested Skia tag, builder runs, archive SHA-256 values and bundles.
 Keep the built source commits separate from Chromium's DEPS commits.
+When a rebuild replaces an attested release, update the record with the active
+entry so both name the release that is pinned.
 
 Run the strict audit and its self-tests against the current Vellum lock.
 Promotion requires a matching Vellum release and Pulp's combined
@@ -406,6 +408,13 @@ retain those fields in the PR/landing evidence.
   control ramp on a real adapter. If a later Skia fails that test, the collision
   is back: restore a refusal rather than loosening the comparison. The suite
   SKIPs without a GPU adapter, so prove it on a Mac with Metal, not a VM.
+- **`PulpDependencies.cmake` patches CHOC headers after fetching them**, and a
+  CHOC bump must keep each `pulp_patch_choc_*` call applying or retire it.
+  `pulp_patch_choc_json_bounded_input` keeps `choc::json::parse(string_view)`
+  and `parseValue` inside the view; upstream parses to a null terminator, so
+  retire it only when `pulp-test-group-cap-audio "[choc][json]"` passes without
+  it. A new patch function also joins the ordered list in
+  `tools/scripts/test_vellum_closure.py`.
 - **QuickJS has its own manifest row** even though it rides inside CHOC's `choc_javascript_QuickJS.h`; its version is the embedded `CONFIG_VERSION`. Bumping CHOC must update that row.
 - A V8 bump can break choc's V8 bridge without any Pulp change: the release-path
   cube capture is the canary, and the m153 to m157 move tripped it. V8 15.4
@@ -839,7 +848,9 @@ when it is consumed. Gotchas:
   `_PULP_VELLUM_REQUEST_OPTIONS`). A sub-option such as
   `PULP_ENABLE_PULP_VELLUM_SCRIPTED` defaults ON and is cache-sticky; matching a
   `PULP_ENABLE_PULP_VELLUM*` pattern made `-DPULP_ENABLE_PULP_VELLUM=OFF` still
-  fetch. A new integration option goes in that list.
+  fetch. A new integration option goes in that list, also one for the Android app
+  such as `PULP_ANDROID_VELLUM_UI`. An NDK build must call `find_package(Vellum)`
+  with `NO_CMAKE_FIND_ROOT_PATH`, or CMake searches only the NDK's sysroot.
 - Staging is serialised by a `flock` the helper takes on the staging root, so
   `setup.sh` and configure share it. The selftest's transport is swapped with
   `PULP_VELLUM_TEST_FETCHER` (a Python file defining `Fetcher`); there is no
