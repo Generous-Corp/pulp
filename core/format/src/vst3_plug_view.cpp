@@ -188,6 +188,10 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
         bridge_.close();
         return kResultFalse;
     }
+    if (pixels_.physical() && host_scale_ > 0.0) {
+        editor_host_->set_scale_factor(static_cast<float>(host_scale_));
+        editor_host_->set_size(hints.preferred_width, hints.preferred_height);
+    }
     // Run editor automation, restore/reload, and scripted work per vsync.
     editor_host_->set_idle_callback(make_editor_idle_pump(bridge_));
 
@@ -240,15 +244,7 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
                 bridge_, w, h,
                 [this](uint32_t requested_width,
                        uint32_t requested_height) -> bool {
-                    Steinberg::ViewRect rect;
-                    rect.left = 0;
-                    rect.top = 0;
-                    rect.right =
-                        static_cast<Steinberg::int32>(requested_width);
-                    rect.bottom =
-                        static_cast<Steinberg::int32>(requested_height);
-                    return plugFrame->resizeView(this, &rect) ==
-                           Steinberg::kResultTrue;
+                    return request_host_size(requested_width, requested_height);
                 });
             if (!accepted) return false;
 
@@ -265,6 +261,10 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
     // Content-first: the view's first frame is the mounted document, painted
     // before attached() returns (ViewBridge::prepare_first_frame()).
     bridge_.prepare_first_frame(*editor_host_);
+
+    // A host that named no scale was told a size before the editor had a
+    // window to read one from.
+    ask_for_current_pixels();
 
     runtime::log_info("VST3 editor: attached ({}x{}, mode={}, gpu={})",
                       hints.preferred_width, hints.preferred_height,
@@ -294,6 +294,7 @@ tresult PLUGIN_API PulpPlugView::removed() {
         editor_host_.reset();
     }
     bridge_.close();
+    pixels_.reset();
 
     runtime::log_info("VST3 editor: removed");
     return CPluginView::removed();
@@ -304,8 +305,53 @@ tresult PLUGIN_API PulpPlugView::getSize(ViewRect* size) {
     const auto& hints = bridge_.size_hints();
     size->left = 0;
     size->top = 0;
-    size->right = static_cast<int32>(hints.preferred_width);
-    size->bottom = static_cast<int32>(hints.preferred_height);
+    const auto px = pixels_.report({hints.preferred_width, hints.preferred_height}, scale());
+    size->right = static_cast<int32>(px.width);
+    size->bottom = static_cast<int32>(px.height);
+    return kResultTrue;
+}
+
+double PulpPlugView::scale() const {
+    if (editor_host_)
+        return editor_host_->scale_factor();
+    return host_scale_ > 0.0 ? host_scale_ : 1.0;
+}
+
+bool PulpPlugView::request_host_size(std::uint32_t width, std::uint32_t height) {
+    if (!plugFrame)
+        return false;
+    return pixels_.request({width, height}, scale(), [this](detail::PixelSize px) {
+        ViewRect rect(0, 0, static_cast<int32>(px.width), static_cast<int32>(px.height));
+        return plugFrame->resizeView(this, &rect) == kResultTrue;
+    });
+}
+
+void PulpPlugView::ask_for_current_pixels() {
+    if (!editor_host_ || !pixels_.stale(scale()))
+        return;
+    const auto size = editor_host_->get_size();
+    if (request_host_size(size.width, size.height))
+        return;
+    // Fit the editor into the window the host keeps instead of letting it be
+    // clipped.
+    if (const auto fits = pixels_.fit_window(scale())) {
+        bridge_.resize(fits->width, fits->height);
+        editor_host_->set_size(fits->width, fits->height);
+    }
+}
+
+tresult PLUGIN_API PulpPlugView::setContentScaleFactor(ScaleFactor factor) {
+    if (!pixels_.physical() || !(factor > 0.0f))
+        return kResultFalse;
+    host_scale_ = factor;
+    if (editor_host_) {
+        const auto size = editor_host_->get_size();
+        editor_host_->set_scale_factor(factor);
+        // The same logical size at the new scale is another window size.
+        editor_host_->set_size(size.width, size.height);
+        if (isAttached())
+            ask_for_current_pixels();
+    }
     return kResultTrue;
 }
 
@@ -323,13 +369,24 @@ tresult PLUGIN_API PulpPlugView::canResize() {
 
 tresult PLUGIN_API PulpPlugView::checkSizeConstraint(ViewRect* rect) {
     if (!rect) return kInvalidArgument;
+    if (rect->getWidth() <= 0 || rect->getHeight() <= 0)
+        return kResultFalse;
+    detail::PixelSize px{static_cast<std::uint32_t>(rect->getWidth()),
+                         static_cast<std::uint32_t>(rect->getHeight())};
+    if (!pixels_.fit(px, scale(), [this](auto& w, auto& h) { return constrain_logical(w, h); }))
+        return kResultFalse;
+    rect->right = rect->left + static_cast<int32>(px.width);
+    rect->bottom = rect->top + static_cast<int32>(px.height);
+    return kResultTrue;
+}
+
+bool PulpPlugView::constrain_logical(std::uint32_t& width, std::uint32_t& height) const {
     const auto& hints = bridge_.size_hints();
     if (hints.preferred_width == 0 || hints.preferred_height == 0) {
-        return kResultFalse;
+        return false;
     }
-    int32 w = rect->getWidth();
-    int32 h = rect->getHeight();
-    if (w <= 0 || h <= 0) return kResultFalse;
+    auto w = static_cast<int32>(width);
+    auto h = static_cast<int32>(height);
 
     auto clamp = [](int32 v, uint32_t lo, uint32_t hi) {
         if (lo > 0 && v < static_cast<int32>(lo)) v = static_cast<int32>(lo);
@@ -346,9 +403,9 @@ tresult PLUGIN_API PulpPlugView::checkSizeConstraint(ViewRect* rect) {
     if (free_resize) {
         w = clamp(w, hints.min_width, hints.max_width);
         h = clamp(h, hints.min_height, hints.max_height);
-        rect->right = rect->left + w;
-        rect->bottom = rect->top + h;
-        return kResultTrue;
+        width = static_cast<std::uint32_t>(w);
+        height = static_cast<std::uint32_t>(h);
+        return true;
     }
 
     // Snap to the design aspect ratio — pick the largest box at the
@@ -386,9 +443,9 @@ tresult PLUGIN_API PulpPlugView::checkSizeConstraint(ViewRect* rect) {
     const int32 h_clamped = clamp(h, hints.min_height, hints.max_height);
     if (h_clamped != h) { h = h_clamped; resnap(); }
 
-    rect->right = rect->left + w;
-    rect->bottom = rect->top + h;
-    return kResultTrue;
+    width = static_cast<std::uint32_t>(w);
+    height = static_cast<std::uint32_t>(h);
+    return true;
 }
 
 tresult PLUGIN_API PulpPlugView::onKeyDown(char16 key, int16 keyCode, int16 modifiers) {
@@ -446,8 +503,10 @@ tresult PLUGIN_API PulpPlugView::onSize(ViewRect* newSize) {
 
     auto result = CPluginView::onSize(newSize);
 
-    uint32_t w = static_cast<uint32_t>(newSize->getWidth());
-    uint32_t h = static_cast<uint32_t>(newSize->getHeight());
+    const detail::PixelSize px{static_cast<uint32_t>(newSize->getWidth()),
+                               static_cast<uint32_t>(newSize->getHeight())};
+    const auto [w, h] = pixels_.to_logical(px, scale());
+    pixels_.agree({w, h}, px, scale());
     bridge_.resize(w, h);
     if (editor_host_) {
         editor_host_->set_size(w, h);

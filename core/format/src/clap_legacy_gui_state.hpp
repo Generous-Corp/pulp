@@ -7,6 +7,7 @@
 // extension through two declarations in clap_entry.hpp.
 
 #include <pulp/format/clap_adapter.hpp>
+#include <pulp/format/detail/host_pixels.hpp>
 #include <pulp/format/view_bridge.hpp>
 #include <pulp/view/plugin_view_host.hpp>
 
@@ -26,6 +27,12 @@ struct LegacyClapGui {
     // platform-native window surface that hosts bridge->view().
     std::unique_ptr<ViewBridge> bridge;
     std::unique_ptr<view::PluginViewHost> editor_host;
+    // The host's window is physical pixels on Windows and X11; the bridge and
+    // editor_host are logical.
+    detail::HostPixels pixels;
+    double scale() const {
+        return editor_host ? editor_host->scale_factor() : 1.0;
+    }
     // Forwards editor_host's GPU-surface transitions into bridge's scripted UI
     // session. Reset in gui_destroy() before either of them dies.
     view::PluginViewHost::GpuSurfaceSubscription gpu_surface_binding;

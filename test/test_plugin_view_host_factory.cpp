@@ -531,6 +531,7 @@ TEST_CASE("X11 plugin host follows a resize the host applied to its window",
     opts.use_gpu = false;
     auto host = pulp::view::PluginViewHost::create(root, opts);
     REQUIRE(host != nullptr);
+    host->set_scale_factor(1.0f); // the desktop's Xft.dpi is not under test
     host->attach_to_parent(reinterpret_cast<void*>(static_cast<uintptr_t>(DefaultRootWindow(daw))));
     Window child = static_cast<Window>(reinterpret_cast<uintptr_t>(host->native_handle()));
     REQUIRE(child != 0);
@@ -580,9 +581,8 @@ TEST_CASE("X11 plugin host follows a resize the host applied to its window",
         return (uint32_t(png[at]) << 24) | (uint32_t(png[at + 1]) << 16) |
                (uint32_t(png[at + 2]) << 8) | uint32_t(png[at + 3]);
     };
-    const float scale = host->scale_factor();
-    CHECK(be32(16) == static_cast<uint32_t>(305 * scale));
-    CHECK(be32(20) == static_cast<uint32_t>(220 * scale));
+    CHECK(be32(16) == 305u);
+    CHECK(be32(20) == 220u);
 
     // The editor's own set_size() echoes back as a ConfigureNotify at the size
     // it set; that is not a host resize and notifies nothing.
@@ -596,6 +596,94 @@ TEST_CASE("X11 plugin host follows a resize the host applied to its window",
     CHECK(host->get_size().width == 320);
 
     host.reset();
+    XCloseDisplay(daw);
+}
+
+// The window is physical pixels and the public size logical: a window left at
+// the logical size shows a 900x600 frame through a 600x400 hole at 150%.
+TEST_CASE("X11 plugin host sizes its window in physical pixels",
+          "[view][plugin-view-host][resize][hidpi][linux]") {
+    Display* daw = open_test_display("physical window size check");
+    setenv("PULP_TEST_X11_HOST_CPU_ONLY", "1", 1);
+    pulp::view::View root;
+    pulp::view::register_platform_plugin_view_host();
+    pulp::view::PluginViewHost::Options opts;
+    opts.size = {640, 480};
+    opts.use_gpu = false;
+    auto host = pulp::view::PluginViewHost::create(root, opts);
+    REQUIRE(host != nullptr);
+    const Window child = static_cast<Window>(reinterpret_cast<uintptr_t>(host->native_handle()));
+    REQUIRE(child != 0);
+    int notified = 0;
+    host->set_resize_callback([&](uint32_t, uint32_t) { ++notified; });
+
+    const auto window_is = [&](unsigned want_w, unsigned want_h) {
+        unsigned int w = 0, h = 0, border = 0, depth = 0;
+        for (int i = 0; i < 200; ++i) {
+            host->pump_x_events();
+            Window root_return = 0;
+            int x = 0, y = 0;
+            XGetGeometry(daw, child, &root_return, &x, &y, &w, &h, &border, &depth);
+            if (w == want_w && h == want_h)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(w == want_w);
+        CHECK(h == want_h);
+    };
+    const auto frame_is = [&](uint32_t w, uint32_t h) {
+        const auto png = host->capture_back_buffer_png();
+        REQUIRE(png.size() >= 24);
+        const auto be32 = [&](size_t at) {
+            return (uint32_t(png[at]) << 24) | (uint32_t(png[at + 1]) << 16) |
+                   (uint32_t(png[at + 2]) << 8) | uint32_t(png[at + 3]);
+        };
+        CHECK(be32(16) == w);
+        CHECK(be32(20) == h);
+    };
+
+    for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        CAPTURE(scale);
+        host->set_scale_factor(scale);
+        host->set_size(600, 400);
+        window_is(static_cast<unsigned>(600 * scale), static_cast<unsigned>(400 * scale));
+        frame_is(static_cast<uint32_t>(600 * scale), static_cast<uint32_t>(400 * scale));
+        CHECK(host->get_size().width == 600);
+        CHECK(host->get_size().height == 400);
+        CHECK(notified == 0);
+    }
+    // A new scale alone resizes the window, and attaching keeps it.
+    host->set_scale_factor(1.5f);
+    window_is(900, 600);
+    host->attach_to_parent(reinterpret_cast<void*>(static_cast<uintptr_t>(DefaultRootWindow(daw))));
+    window_is(900, 600);
+    CHECK(notified == 0);
+
+    // The DAW's own size is physical too. 1001 and 1000 px are both 667
+    // logical: the frame follows each, the processor hears of one.
+    XResizeWindow(daw, child, 1001, 751);
+    XSync(daw, False);
+    window_is(1001, 751);
+    for (int i = 0; i < 200 && host->get_size().width != 667; ++i) {
+        host->pump_x_events();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(host->get_size().width == 667);
+    CHECK(host->get_size().height == 501);
+    CHECK(notified == 1);
+    frame_is(1001, 751);
+    XResizeWindow(daw, child, 1000, 751);
+    XSync(daw, False);
+    window_is(1000, 751);
+    for (int i = 0; i < 20; ++i) {
+        host->pump_x_events();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(notified == 1);
+    frame_is(1000, 751);
+
+    host.reset();
+    unsetenv("PULP_TEST_X11_HOST_CPU_ONLY");
     XCloseDisplay(daw);
 }
 

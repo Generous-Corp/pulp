@@ -2574,6 +2574,7 @@ bool gui_get_preferred_api(const clap_plugin_t*, const char** api, bool* is_floa
     return true;
 }
 
+// `width` and `height` are the editor's logical size.
 static bool request_host_resize(clap_adapter::PulpClapPlugin& plugin, uint32_t width,
                                 uint32_t height) {
     const clap_host_gui_t* gui = nullptr;
@@ -2581,7 +2582,31 @@ static bool request_host_resize(clap_adapter::PulpClapPlugin& plugin, uint32_t w
         gui = static_cast<const clap_host_gui_t*>(
             plugin.host->get_extension(plugin.host, CLAP_EXT_GUI));
     }
-    return gui && gui->request_resize && gui->request_resize(plugin.host, width, height);
+    if (!gui || !gui->request_resize)
+        return false;
+    auto& editor = legacy_gui(plugin);
+    return editor.pixels.request({width, height}, editor.scale(), [&](detail::PixelSize px) {
+        return gui->request_resize(plugin.host, px.width, px.height);
+    });
+}
+
+// The scale changed under a size the host already has: the same editor is now
+// another number of pixels, so ask for them.
+static void ask_for_current_pixels(clap_adapter::PulpClapPlugin& plugin) {
+    auto& editor = legacy_gui(plugin);
+    if (!editor.pixels.stale(editor.scale()))
+        return;
+    const auto size = editor.editor_host->get_size();
+    if (request_host_resize(plugin, size.width, size.height))
+        return;
+    // Fit the editor into the window the host keeps instead of letting it be
+    // clipped.
+    const auto fits = editor.pixels.fit_window(editor.scale());
+    if (!fits)
+        return;
+    if (editor.bridge)
+        editor.bridge->resize(fits->width, fits->height);
+    editor.editor_host->set_size(fits->width, fits->height);
 }
 
 void install_editor_resize_handler(clap_adapter::PulpClapPlugin& plugin) {
@@ -2747,10 +2772,22 @@ void gui_destroy(const clap_plugin_t* plugin) {
         legacy_gui(*p).bridge.reset();
     }
     legacy_gui(*p).editor_visible = false;
+    legacy_gui(*p).pixels.reset();
 }
 
-bool gui_set_scale(const clap_plugin_t*, double) {
-    return false; // Cocoa uses logical pixels, no explicit scaling needed
+bool gui_set_scale(const clap_plugin_t* plugin, double scale) {
+    auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    auto& editor = legacy_gui(*p);
+    // Cocoa uses logical pixels: no explicit scaling, as CLAP's gui.h says.
+    if (!editor.pixels.physical() || !editor.editor_host || !(scale > 0.0))
+        return false;
+    const auto size = editor.editor_host->get_size();
+    editor.editor_host->set_scale_factor(static_cast<float>(scale));
+    // The same logical size at the new scale is another window size.
+    editor.editor_host->set_size(size.width, size.height);
+    if (editor.editor_parent_attached)
+        ask_for_current_pixels(*p);
+    return true;
 }
 
 bool gui_get_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height) {
@@ -2766,6 +2803,10 @@ bool gui_get_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height
         *width = w;
         *height = ht;
     }
+    auto& editor = legacy_gui(*p);
+    const auto px = editor.pixels.report({*width, *height}, editor.scale());
+    *width = px.width;
+    *height = px.height;
     return true;
 }
 
@@ -2808,10 +2849,11 @@ bool gui_get_resize_hints(const clap_plugin_t* plugin, clap_gui_resize_hints_t* 
     return true;
 }
 
-bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height) {
-    if (!width || !height || *width == 0 || *height == 0)
+// `width` and `height` are the editor's logical size.
+static bool adjust_logical_size(clap_adapter::PulpClapPlugin* p, uint32_t* width,
+                                uint32_t* height) {
+    if (*width == 0 || *height == 0)
         return false;
-    auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
     if (!legacy_gui(*p).bridge)
         return false;
     const auto& size_hints = legacy_gui(*p).bridge->size_hints();
@@ -2883,12 +2925,30 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
     return true;
 }
 
+bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height) {
+    if (!width || !height)
+        return false;
+    auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    auto& editor = legacy_gui(*p);
+    detail::PixelSize px{*width, *height};
+    const auto adjust = [p](uint32_t& w, uint32_t& h) { return adjust_logical_size(p, &w, &h); };
+    if (!editor.pixels.fit(px, editor.scale(), adjust))
+        return false;
+    *width = px.width;
+    *height = px.height;
+    return true;
+}
+
 bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) {
     auto* p = static_cast<clap_adapter::PulpClapPlugin*>(plugin->plugin_data);
+    auto& pixels = legacy_gui(*p).pixels;
+    const double scale = legacy_gui(*p).scale();
+    const auto size = pixels.to_logical({width, height}, scale);
+    pixels.agree(size, {width, height}, scale);
     if (legacy_gui(*p).bridge)
-        legacy_gui(*p).bridge->resize(width, height);
+        legacy_gui(*p).bridge->resize(size.width, size.height);
     if (legacy_gui(*p).editor_host) {
-        legacy_gui(*p).editor_host->set_size(width, height);
+        legacy_gui(*p).editor_host->set_size(size.width, size.height);
         return true;
     }
     return false;
@@ -2927,6 +2987,9 @@ bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
         // Content-first: the first frame the host composites is the mounted
         // document (ViewBridge::prepare_first_frame()).
         legacy_gui(*p).bridge->prepare_first_frame(*legacy_gui(*p).editor_host);
+        // The window the editor is in now may have another scale than the one
+        // it reported a size at.
+        ask_for_current_pixels(*p);
 #if defined(__linux__)
         // CLAP normally calls show() after set_parent(), but tolerate hosts
         // that make the calls in the opposite order without leaving a visible

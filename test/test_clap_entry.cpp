@@ -3,6 +3,7 @@
 // symbols and factory can be called programmatically.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/processor.hpp>
@@ -11,6 +12,7 @@
 #include <pulp/format/clap_adapter.hpp>
 #if PULP_FORMAT_LEGACY_VIEW
 #include "../core/format/src/clap_legacy_gui_state.hpp"
+#include "support/scoped_host_pixel_units.hpp"
 #endif
 #include "../examples/pulp-gain/pulp_gain.hpp"
 #include <pulp/format/host_quirks.hpp>
@@ -1959,7 +1961,15 @@ public:
         aspect_ratio = ratio;
     }
 
+    void set_scale_factor(float value) override {
+        scale = value;
+    }
+    float scale_factor() const override {
+        return scale;
+    }
+
     Size size_{};
+    float scale = 1.0f;
     float design_width = 0.0f;
     float design_height = 0.0f;
     float aspect_ratio = 0.0f;
@@ -2058,6 +2068,96 @@ TEST_CASE("CLAP editor resize negotiates through the host and rolls back refusal
 
     gui_destroy(&data.plugin);
     REQUIRE_FALSE(data.processor->request_editor_resize(720, 540));
+}
+
+TEST_CASE("CLAP physical sizes reach the create_view() editor as logical ones",
+          "[clap][entry][gui][resize][hidpi]") {
+    using namespace pulp::format::clap_generic;
+    using pulp::format::clap_adapter::legacy_gui;
+    using pulp::format::detail::HostPixelUnits;
+
+    const bool physical = GENERATE(true, false);
+    CAPTURE(physical);
+    pulp::test_support::ScopedHostPixelUnits units(physical ? HostPixelUnits::physical
+                                                            : HostPixelUnits::logical);
+    pulp::format::clap_adapter::PulpClapPlugin data;
+    make_clap_plugin_with_size(data, ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    FakeClapGuiHost host;
+    data.host = &host.host;
+    auto owned = std::make_unique<FakePluginViewHost>();
+    auto* editor_host = owned.get();
+    editor_host->size_ = {400, 300};
+    legacy_gui(data).editor_host = std::move(owned);
+    install_editor_resize_handler(data);
+    uint32_t w = 0, h = 0;
+
+    if (!physical) {
+        // Cocoa: a scale is refused and changes no size.
+        REQUIRE_FALSE(gui_set_scale(&data.plugin, 1.5));
+        editor_host->scale = 1.5f;
+        REQUIRE(gui_get_size(&data.plugin, &w, &h));
+        REQUIRE((w == 400 && h == 300));
+        REQUIRE(gui_set_size(&data.plugin, 640, 480));
+        REQUIRE((editor_host->size_.width == 640 && editor_host->size_.height == 480));
+        gui_destroy(&data.plugin);
+        return;
+    }
+    // 100%: nothing changes.
+    REQUIRE(gui_get_size(&data.plugin, &w, &h));
+    REQUIRE((w == 400 && h == 300));
+    REQUIRE(gui_set_size(&data.plugin, 640, 480));
+    REQUIRE((editor_host->size_.width == 640 && editor_host->size_.height == 480));
+
+    // 150% from the window's own DPI, with no word from the CLAP host.
+    editor_host->scale = 1.5f;
+    REQUIRE(gui_get_size(&data.plugin, &w, &h));
+    REQUIRE((w == 600 && h == 450));
+    w = h = 150; // the 200x150 minimum is 300x225 of the host's pixels
+    REQUIRE(gui_adjust_size(&data.plugin, &w, &h));
+    REQUIRE((w == 300 && h == 225));
+    w = 1000, h = 750;
+    REQUIRE(gui_adjust_size(&data.plugin, &w, &h));
+    REQUIRE((w == 1000 && h == 750));
+    REQUIRE(gui_set_size(&data.plugin, w, h));
+    REQUIRE((editor_host->size_.width == 667 && editor_host->size_.height == 500));
+    REQUIRE(data.processor->request_editor_resize(500, 375));
+    REQUIRE((host.requested_width == 750 && host.requested_height == 563));
+    REQUIRE(legacy_gui(data).bridge->size_hints().preferred_width == 500);
+
+    // The CLAP host's own scale: the window keeps its logical size.
+    REQUIRE(gui_set_size(&data.plugin, 750, 563));
+    REQUIRE((editor_host->size_.width == 500 && editor_host->size_.height == 375));
+    REQUIRE_FALSE(gui_set_scale(&data.plugin, 0.0));
+    REQUIRE(gui_set_scale(&data.plugin, 2.0));
+    REQUIRE(editor_host->scale == 2.0f);
+    REQUIRE((editor_host->size_.width == 500 && editor_host->size_.height == 375));
+    REQUIRE(gui_get_size(&data.plugin, &w, &h));
+    REQUIRE((w == 1000 && h == 750));
+
+    REQUIRE(gui_set_size(&data.plugin, w, h));
+
+    // Under an attached editor a new scale asks the host for the new pixels.
+    legacy_gui(data).editor_parent_attached = true;
+    const int before = host.requests;
+    REQUIRE(gui_set_scale(&data.plugin, 1.5));
+    REQUIRE(host.requests == before + 1);
+    REQUIRE((host.requested_width == 750 && host.requested_height == 563));
+
+    // A host that refuses keeps the window the user dragged, so the editor is
+    // fitted into that one, whatever size gui_get_size reported since.
+    REQUIRE(gui_set_size(&data.plugin, 1200, 900));
+    REQUIRE((editor_host->size_.width == 800 && editor_host->size_.height == 600));
+    REQUIRE(gui_get_size(&data.plugin, &w, &h));
+    REQUIRE((w == 750 && h == 563));
+    host.accept = false;
+    REQUIRE(gui_set_scale(&data.plugin, 2.0));
+    REQUIRE((host.requested_width == 1600 && host.requested_height == 1200));
+    REQUIRE((editor_host->size_.width == 600 && editor_host->size_.height == 450));
+    // The next scale starts from the same window.
+    REQUIRE(gui_get_size(&data.plugin, &w, &h));
+    REQUIRE(gui_set_scale(&data.plugin, 3.0));
+    REQUIRE((editor_host->size_.width == 400 && editor_host->size_.height == 300));
+    gui_destroy(&data.plugin);
 }
 
 TEST_CASE("CLAP responsive editor resize never re-pins the design viewport",

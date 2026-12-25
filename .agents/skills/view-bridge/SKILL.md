@@ -31,6 +31,13 @@ echoes do not change logical size or notify the processor. Validate with native
 sized backing surface alone does not prove the window fits it. The Windows
 `plugin-view-host` HiDPI regression covers this contract without a GPU adapter.
 
+The X11 host follows the same rule: `XResizeWindow` takes the derived physical
+size and a `ConfigureNotify` is divided by the scale. That scale sizes a window,
+so it comes from `Xft.dpi` or `set_scale_factor()`, never from the monitor's
+millimetres. The adapters above both hosts convert what they tell the DAW
+through `detail::HostPixels`; change neither side alone, or the DAW's window and
+the editor's differ by the scale.
+
 ## Standalone contract window
 
 `StandaloneApp::run_contract_editor` (`standalone_contract_editor_mac.mm`) hosts an

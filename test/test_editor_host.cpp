@@ -14,6 +14,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/au_v2_resize_accept.hpp>
 #include <pulp/format/detail/editor_size_constraint.hpp>
+#include <pulp/format/detail/host_pixels.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
@@ -1708,4 +1709,77 @@ TEST_CASE("constrain_to_hints is stable: a second pass over its result changes n
     const auto first_w = w, first_h = h;
     REQUIRE(constrain_to_hints(wide, w, h));
     REQUIRE((w == first_w && h == first_h));
+}
+
+TEST_CASE("editor sizes convert between logical and host pixels", "[editor-host][host-pixels]") {
+    using pulp::format::detail::HostPixels;
+    using pulp::format::detail::HostPixelUnits;
+    using pulp::format::detail::PixelSize;
+    auto& units = pulp::format::detail::host_pixel_units_for_testing();
+    struct Restore {
+        std::optional<HostPixelUnits> before;
+        ~Restore() {
+            pulp::format::detail::host_pixel_units_for_testing() = before;
+        }
+    } restore{units};
+
+#if defined(__APPLE__)
+    // Cocoa hosts talk in points: no scale changes a size.
+    units.reset();
+    HostPixels cocoa;
+    REQUIRE_FALSE(cocoa.physical());
+    REQUIRE(cocoa.to_host({601, 401}, 1.5) == PixelSize{601, 401});
+    REQUIRE(cocoa.to_logical({601, 401}, 2.0) == PixelSize{601, 401});
+    cocoa.report({601, 401}, 1.0);
+    REQUIRE_FALSE(cocoa.stale(2.0));
+#endif
+
+    units = HostPixelUnits::physical;
+    const HostPixels plain;
+    REQUIRE(plain.to_host({600, 400}, 1.0) == PixelSize{600, 400});
+    REQUIRE(plain.to_host({600, 400}, 1.5) == PixelSize{900, 600});
+    REQUIRE(plain.to_host({601, 401}, 1.5) == PixelSize{902, 602});
+    REQUIRE(plain.to_host({0, 1}, 0.25) == PixelSize{0, 1});
+    // An editor that reports no usable scale converts nothing.
+    REQUIRE(plain.to_host({600, 400}, 0.0) == PixelSize{600, 400});
+    // Every logical size survives the trip at a scale of 1 or more.
+    for (double scale : {1.0, 1.25, 1.5, 1.75, 2.0, 3.0})
+        for (std::uint32_t v = 1; v < 2000; ++v)
+            REQUIRE(plain.to_logical(plain.to_host({v, v}, scale), scale) == PixelSize{v, v});
+
+    // The trips rounding loses come back exactly once both sides agreed.
+    HostPixels dragged;
+    REQUIRE(dragged.to_host(dragged.to_logical({1000, 750}, 1.5), 1.5).width == 1001);
+    dragged.agree({667, 500}, {1000, 750}, 1.5);
+    REQUIRE(dragged.to_host({667, 500}, 1.5) == PixelSize{1000, 750});
+    HostPixels small;
+    REQUIRE(small.to_logical(small.to_host({601, 401}, 0.5), 0.5).width == 602);
+    const auto told = small.report({601, 401}, 0.5);
+    REQUIRE(small.to_logical(told, 0.5) == PixelSize{601, 401});
+
+    // The agreement holds only at its own scale.
+    REQUIRE_FALSE(dragged.stale(1.5));
+    REQUIRE(dragged.stale(2.0));
+    REQUIRE(dragged.to_host({667, 500}, 2.0) == PixelSize{1334, 1000});
+
+    // Reporting another size does not move the window the host set.
+    REQUIRE(dragged.report({400, 300}, 1.5) == PixelSize{600, 450});
+    REQUIRE(dragged.to_logical({1000, 750}, 1.5) == PixelSize{667, 500});
+    // A refused request leaves that window, and the editor is fitted into it.
+    PixelSize asked;
+    const auto refuse = [&](PixelSize px) {
+        asked = px;
+        return false;
+    };
+    REQUIRE_FALSE(dragged.request({667, 500}, 2.0, refuse));
+    REQUIRE(asked == PixelSize{1334, 1000});
+    REQUIRE(dragged.stale(2.0));
+    REQUIRE(dragged.fit_window(2.0) == PixelSize{500, 375});
+    REQUIRE_FALSE(dragged.fit_window(2.0));
+    // A size the host sets during a request it then refuses still counts.
+    REQUIRE_FALSE(dragged.request({667, 500}, 2.0, [&](PixelSize) {
+        dragged.agree({600, 450}, {1200, 900}, 2.0);
+        return false;
+    }));
+    REQUIRE(dragged.fit_window(3.0) == PixelSize{400, 300});
 }

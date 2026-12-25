@@ -593,7 +593,7 @@ public:
     // renders crisply on HiDPI displays instead of at 1× (small/blurry).
     //
     // Platform hosts auto-detect the scale from the OS (Windows:
-    // GetDpiForWindow; Linux: Xft.dpi / RANDR) and react to live DPI changes
+    // GetDpiForWindow; Linux: Xft.dpi) and react to live DPI changes
     // (WM_DPICHANGED). set_scale_factor() lets a DAW/host override the detected
     // value (e.g. a per-editor zoom, or when the host owns DPI policy) and
     // makes the scale plumbing testable without a real display. Passing a

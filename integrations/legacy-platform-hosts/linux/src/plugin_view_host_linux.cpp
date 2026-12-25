@@ -21,6 +21,7 @@
 // X connection; we only create/reparent/map/blit on the UI thread. Visual is
 // CopyFromParent so colormap/depth match the parent.
 
+#include <algorithm>
 #include <pulp/view/drag_drop.hpp>
 #include <pulp/view/host_frame_pump.hpp>
 #include <pulp/view/hover_cursor.hpp>
@@ -110,8 +111,9 @@ public:
             DefaultDepth(display_, screen_) >= 24
                 ? static_cast<unsigned long>(options_.background_rgb & 0xFFFFFFu)
                 : BlackPixel(display_, screen_);
+        scale_ = detect_dpi_scale(display_);
         child_ = XCreateSimpleWindow(
-            display_, root_win, 0, 0, size_.width, size_.height, 0,
+            display_, root_win, 0, 0, pixel_w(), pixel_h(), 0,
             BlackPixel(display_, screen_), background_pixel);
         if (!child_) {
             runtime::log_warn("X11PluginViewHost: XCreateSimpleWindow failed");
@@ -127,7 +129,6 @@ public:
         gc_ = XCreateGC(display_, child_, 0, nullptr);
         init_xdnd();
         XFlush(display_);
-        scale_ = detect_dpi_scale(display_, screen_);
 #ifdef PULP_HAS_SKIA
         // This opt-in seam keeps the editor on the CPU raster path, so a test
         // that holds an X server grab can drive set_size() without the GPU
@@ -182,7 +183,7 @@ public:
         Window parent_win = static_cast<Window>(reinterpret_cast<uintptr_t>(parent));
         if (!parent_win) return;
         XReparentWindow(display_, child_, parent_win, 0, 0);
-        XResizeWindow(display_, child_, size_.width, size_.height);
+        XResizeWindow(display_, child_, pixel_w(), pixel_h());
         XMapWindow(display_, child_);
         XFlush(display_);
         attached_.store(true, std::memory_order_release);
@@ -291,16 +292,12 @@ public:
 
     void set_size(uint32_t width, uint32_t height) override {
         size_ = {width, height};
-        if (display_ && child_) {
-            resize_echo_.note_self_resize(NextRequest(display_));
-            XResizeWindow(display_, child_, width, height);
-            XFlush(display_);
-        }
+        physical_w_ = physical_h_ = 0; // a logical size: derive the pixels
+        size_window();
 #ifdef PULP_HAS_SKIA
-        // GPU surface at PHYSICAL pixels (logical × scale); SkiaSurface takes
-        // LOGICAL dims + the scale factor (mirrors MacGpuWindowHost / the Win
-        // host). The X11 child window itself stays at logical size — the DAW
-        // owns its geometry; only the rendered backing is HiDPI.
+        // The window and the GPU surface are PHYSICAL pixels (logical × scale);
+        // SkiaSurface takes LOGICAL dims + the scale factor (mirrors
+        // MacGpuWindowHost / the Win host).
         if (gpu_surface_) gpu_surface_->resize(pixel_w(), pixel_h());
         if (skia_surface_) skia_surface_->resize(width, height, scale_);
 #endif
@@ -324,6 +321,9 @@ public:
         if (scale <= 0.0f) return;  // ignore non-positive; keep current scale
         if (scale == scale_) return;
         scale_ = scale;
+        // Same logical size, another number of pixels.
+        physical_w_ = physical_h_ = 0;
+        size_window();
 #ifdef PULP_HAS_SKIA
         if (gpu_surface_) gpu_surface_->resize(pixel_w(), pixel_h());
         if (skia_surface_) skia_surface_->resize(size_.width, size_.height, scale_);
@@ -800,19 +800,31 @@ public:
     }
 
     // Mirror set_size()'s surface sizing for a size the host already applied
-    // to the window, without the XResizeWindow. Our own set_size() comes back
-    // as a ConfigureNotify at the size it set, which is a no-op here.
-    bool handle_configure(uint32_t width, uint32_t height) {
-        if (width == size_.width && height == size_.height)
+    // to the window, without the XResizeWindow. The event is in PHYSICAL
+    // pixels. Our own set_size() comes back as a ConfigureNotify at the size it
+    // set, which is a no-op here.
+    bool handle_configure(uint32_t physical_w, uint32_t physical_h) {
+        if (physical_w == pixel_w() && physical_h == pixel_h())
             return false;
+        const auto logical = [this](uint32_t px) {
+            return std::max(1u, static_cast<uint32_t>(static_cast<float>(px) / scale_ + 0.5f));
+        };
+        const uint32_t width = logical(physical_w);
+        const uint32_t height = logical(physical_h);
+        // Two window widths can be one logical width (1000 and 1001 px are both
+        // 667 at 1.5x): the surfaces follow the window, but only a logical
+        // change is news to the processor.
+        const bool logical_changed = width != size_.width || height != size_.height;
         size_ = {width, height};
+        physical_w_ = physical_w;
+        physical_h_ = physical_h;
 #ifdef PULP_HAS_SKIA
         if (gpu_surface_)
             gpu_surface_->resize(pixel_w(), pixel_h());
         if (skia_surface_)
             skia_surface_->resize(width, height, scale_);
 #endif
-        if (resize_cb_)
+        if (logical_changed && resize_cb_)
             resize_cb_(width, height);
         return true;
     }
@@ -870,31 +882,57 @@ private:
     float fixed_aspect_ratio_ = 0.0f;
     bool design_top_align_ = false;
     float scale_ = 1.0f;  // HiDPI: logical→physical-pixel factor
+    // The window's exact size while the DAW chose it; 0 derives it from size_.
+    uint32_t physical_w_ = 0;
+    uint32_t physical_h_ = 0;
     // FU-2: clip the repaint to the damaged rect against a retained scene.
     bool partial_repaint_enabled_ = false;
 
-    // Physical pixel dimensions = logical × scale (min 1).
+    // The size/scale/viewport this frame paints against. Shared shape with the
+    // Windows host so both feed the same renderer.
+    FrameGeometry frame_geometry() const {
+        FrameGeometry g;
+        g.width = static_cast<float>(size_.width);
+        g.height = static_cast<float>(size_.height);
+        if (physical_w_ != 0 && physical_h_ != 0) {
+            // Paint the logical size the window really has (666.67 at 1.5x for
+            // 1000 px), so the frame covers every physical pixel.
+            g.physical_width = physical_w_;
+            g.physical_height = physical_h_;
+            g.width = static_cast<float>(physical_w_) / scale_;
+            g.height = static_cast<float>(physical_h_) / scale_;
+        }
+        g.scale = scale_;
+        g.design_width = design_viewport_w_;
+        g.design_height = design_viewport_h_;
+        g.design_top_align = design_top_align_;
+        g.background_rgb = options_.background_rgb;
+        return g;
+    }
+
+    // Physical pixel dimensions, from the geometry every frame is painted at,
+    // so the window, the surfaces and the raster frame cannot disagree.
     uint32_t pixel_w() const {
-        const float p = size_.width * scale_;
-        return static_cast<uint32_t>(p < 1.0f ? 1.0f : p);
+        return frame_geometry().pixel_width();
     }
     uint32_t pixel_h() const {
-        const float p = size_.height * scale_;
-        return static_cast<uint32_t>(p < 1.0f ? 1.0f : p);
+        return frame_geometry().pixel_height();
     }
 
-    // Derive a DPI scale from X11. There is no single canonical source on
-    // X11, so we try, in order:
-    //   1. Xft.dpi from the X resource database (what GTK/Qt/desktops honor) —
-    //      scale = Xft.dpi / 96.
-    //   2. RANDR-free physical-DPI from the screen mm/px geometry — scale =
-    //      (px * 25.4 / mm) / 96, clamped to a sane range.
-    //   3. Fallback 1.0.
-    // A host can always override the result via set_scale_factor().
-    static float detect_dpi_scale(Display* display, int screen) {
-        if (!display) return 1.0f;
+    // Give the window the pixels the frame has.
+    void size_window() {
+        if (!display_ || !child_)
+            return;
+        resize_echo_.note_self_resize(NextRequest(display_));
+        XResizeWindow(display_, child_, pixel_w(), pixel_h());
+        XFlush(display_);
+    }
 
-        // (1) Xft.dpi — the authoritative cross-toolkit override.
+    // The desktop's scale: Xft.dpi / 96 from the X resource database, which is
+    // what GTK, Qt and the desktops honor, else 1. The monitor's millimetres
+    // are not used: no toolkit sizes windows by them, and this scale sizes the
+    // editor's window. A host can always override it via set_scale_factor().
+    static float detect_dpi_scale(Display* display) {
         if (char* rms = XResourceManagerString(display)) {
             XrmDatabase db = XrmGetStringDatabase(rms);
             if (db) {
@@ -909,20 +947,11 @@ private:
                 if (dpi > 0.0f) return sane_scale(dpi / 96.0f);
             }
         }
-
-        // (2) Physical geometry: pixels / millimetres → DPI.
-        const int px_h = DisplayHeight(display, screen);
-        const int mm_h = DisplayHeightMM(display, screen);
-        if (px_h > 0 && mm_h > 0) {
-            const float dpi = static_cast<float>(px_h) * 25.4f /
-                              static_cast<float>(mm_h);
-            if (dpi > 0.0f) return sane_scale(dpi / 96.0f);
-        }
         return 1.0f;
     }
 
-    // Clamp auto-detected scale to a reasonable HiDPI band so a bogus EDID
-    // (common on X11) can't produce a 0.2× or 10× surface. Host overrides via
+    // Clamp the detected scale to a reasonable HiDPI band so a bogus Xft.dpi
+    // can't produce a 0.2× or 10× surface. Host overrides via
     // set_scale_factor() are NOT clamped.
     static float sane_scale(float s) {
         if (s < 0.5f) return 1.0f;   // implausibly small → assume unset
@@ -1408,20 +1437,6 @@ private:
 
         damage_.mark_full();  // a new surface has no previous frame to preserve
         publish_gpu_surface(gpu_surface_.get(), GpuSurfaceState::ready);
-    }
-
-    // The size/scale/viewport this frame paints against. Shared shape with the
-    // Windows host so both feed the same renderer.
-    FrameGeometry frame_geometry() const {
-        FrameGeometry g;
-        g.width = static_cast<float>(size_.width);
-        g.height = static_cast<float>(size_.height);
-        g.scale = scale_;
-        g.design_width = design_viewport_w_;
-        g.design_height = design_viewport_h_;
-        g.design_top_align = design_top_align_;
-        g.background_rgb = options_.background_rgb;
-        return g;
     }
 
     void paint_scene(canvas::Canvas& canvas, const Rect* clip = nullptr) {

@@ -578,8 +578,15 @@ straight:
   `detail::constrain_to_hints()` is the pure arithmetic.
 - CLAP has no key callback, so keys reach a contract editor only through its
   own native view.
-- The legacy `gui_set_scale` (the ViewBridge path) returns false and ignores the
-  host's scale; the contract GUI forwards it to the editor
+- CLAP sizes are physical pixels on Win32 and X11 and logical points on Cocoa.
+  The ViewBridge path converts every size it exchanges with the host through
+  `detail::HostPixels` (`format/detail/host_pixels.hpp`), at the scale the
+  editor window reports, or the one `gui_set_scale` named. Bridge and view host
+  stay logical. On Cocoa `gui_set_scale` returns false and nothing converts.
+  Test the physical path on any platform with
+  `test/support/scoped_host_pixel_units.hpp`, at 150% and with a size that does
+  not divide evenly (1000 px).
+- The contract GUI forwards `gui_set_scale` to the editor
   (`ContractEditorSession::set_scale`).
 - WebCLAP (`PULP_WCLAP`) leaves the contract GUI out; `PulpWclap.cmake`'s source
   list carries no contract code. It must still compile `host_parameter_edit.cpp`:

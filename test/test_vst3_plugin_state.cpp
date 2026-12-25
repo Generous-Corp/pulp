@@ -35,6 +35,7 @@
 #include <string_view>
 #include <array>
 #include "../examples/pulp-gain/pulp_gain.hpp"
+#include "support/scoped_host_pixel_units.hpp"
 #include "support/step_gain_fixture.hpp"
 #include <atomic>
 #include <chrono>
@@ -800,6 +801,15 @@ struct PulpPlugViewTestAccess {
     }
     static pulp::view::View* root(PulpPlugView& view) {
         return view.bridge_.view();
+    }
+    // Stand in for attached(), which only reaches a registered host off Apple.
+    static void set_editor_host(PulpPlugView& view,
+                                std::unique_ptr<pulp::view::PluginViewHost> host) {
+        view.editor_host_ = std::move(host);
+        view.ask_for_current_pixels();
+    }
+    static void ask_for_current_pixels(PulpPlugView& view) {
+        view.ask_for_current_pixels();
     }
 };
 } // namespace pulp::format::vst3
@@ -7083,6 +7093,161 @@ TEST_CASE("VST3 native attachment refusal tears down the editor and permits retr
     CHECK(processor.closed == 1);
 }
 #endif
+
+namespace {
+
+class ScaledEditorHost final : public pulp::view::PluginViewHost {
+  public:
+    ScaledEditorHost(Size size, float scale) : size_(size), scale_(scale) {}
+    pulp::view::NativeViewHandle native_handle() override {
+        return nullptr;
+    }
+    void attach_to_parent(pulp::view::NativeViewHandle) override {}
+    void detach() override {}
+    void repaint() override {}
+    void set_size(uint32_t width, uint32_t height) override {
+        size_ = {width, height};
+    }
+    Size get_size() const override {
+        return size_;
+    }
+    void set_scale_factor(float scale) override {
+        scale_ = scale;
+    }
+    float scale_factor() const override {
+        return scale_;
+    }
+    bool is(uint32_t width, uint32_t height) const {
+        return size_.width == width && size_.height == height;
+    }
+
+  private:
+    Size size_;
+    float scale_;
+};
+
+// A host frame that records what it is asked for and resizes the view to it.
+class ResizeFrame final : public Steinberg::IPlugFrame {
+  public:
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView* view,
+                                             Steinberg::ViewRect* rect) override {
+        asked.emplace_back(rect->getWidth(), rect->getHeight());
+        if (!accept)
+            return Steinberg::kResultFalse;
+        view->onSize(rect);
+        return Steinberg::kResultTrue;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** obj) override {
+        *obj = nullptr;
+        return Steinberg::kNoInterface;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override {
+        return 1;
+    }
+    Steinberg::uint32 PLUGIN_API release() override {
+        return 1;
+    }
+    bool accept = true;
+    std::vector<std::pair<int, int>> asked;
+};
+
+} // namespace
+
+TEST_CASE("VST3 physical sizes reach the create_view() editor as logical ones",
+          "[vst3][gui][resize][hidpi]") {
+    using pulp::format::detail::HostPixelUnits;
+    using pulp::format::vst3::PulpPlugViewTestAccess;
+    using pulp::test_support::ScopedHostPixelUnits;
+    using Asked = std::vector<std::pair<int, int>>;
+    Vst3ResizeProcessor proc(ViewSize{400, 300, 200, 150, 800, 600, 4.0 / 3.0});
+    pulp::state::StateStore store;
+    ResizeFrame frame;
+    Steinberg::ViewRect rect;
+    const auto is = [&rect](int w, int h) { return rect.getWidth() == w && rect.getHeight() == h; };
+
+    SECTION("Cocoa sizes are logical at any scale") {
+        ScopedHostPixelUnits logical(HostPixelUnits::logical);
+        pulp::format::vst3::PulpPlugView view(proc, store);
+        CHECK(view.setContentScaleFactor(1.5f) == Steinberg::kResultFalse);
+        REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+        CHECK(is(400, 300));
+        auto owned =
+            std::make_unique<ScaledEditorHost>(pulp::view::PluginViewHost::Size{400, 300}, 2.0f);
+        auto& host = *owned;
+        view.setFrame(&frame);
+        PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));
+        CHECK(frame.asked.empty());
+        rect = make_rect(640, 480);
+        REQUIRE(view.onSize(&rect) == Steinberg::kResultTrue);
+        CHECK(host.is(640, 480));
+        view.setFrame(nullptr);
+    }
+    SECTION("100% changes nothing") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        pulp::format::vst3::PulpPlugView view(proc, store);
+        REQUIRE(view.setContentScaleFactor(1.0f) == Steinberg::kResultTrue);
+        REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+        CHECK(is(400, 300));
+        rect = make_rect(640, 480);
+        REQUIRE(view.checkSizeConstraint(&rect) == Steinberg::kResultTrue);
+        CHECK(is(640, 480));
+    }
+    SECTION("150% named by the host before the editor has a window") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        pulp::format::vst3::PulpPlugView view(proc, store);
+        Steinberg::FUnknownPtr<Steinberg::IPlugViewContentScaleSupport> support(
+            static_cast<Steinberg::IPlugView*>(&view));
+        REQUIRE(support);
+        CHECK(support->setContentScaleFactor(0.0f) == Steinberg::kResultFalse);
+        REQUIRE(support->setContentScaleFactor(1.5f) == Steinberg::kResultTrue);
+        REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+        CHECK(is(600, 450));
+        rect = make_rect(1000, 750);
+        REQUIRE(view.checkSizeConstraint(&rect) == Steinberg::kResultTrue);
+        CHECK(is(1000, 750));
+        rect = make_rect(150, 150); // the 200x150 minimum is 300x225 pixels
+        REQUIRE(view.checkSizeConstraint(&rect) == Steinberg::kResultTrue);
+        CHECK(is(300, 225));
+    }
+    SECTION("150% known only once the editor has a window") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        pulp::format::vst3::PulpPlugView view(proc, store);
+        view.setFrame(&frame);
+        REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+        CHECK(is(400, 300));
+        auto owned =
+            std::make_unique<ScaledEditorHost>(pulp::view::PluginViewHost::Size{400, 300}, 1.5f);
+        auto& host = *owned;
+        SECTION("the host resizes") {
+            PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));
+            CHECK(frame.asked == Asked{{600, 450}});
+            CHECK(host.is(400, 300));
+            rect = make_rect(1000, 750);
+            REQUIRE(view.onSize(&rect) == Steinberg::kResultTrue);
+            CHECK(host.is(667, 500));
+        }
+        SECTION("the host refuses, so the editor fits the window it has") {
+            frame.accept = false;
+            PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));
+            CHECK(frame.asked == Asked{{600, 450}});
+            CHECK(host.is(267, 200));
+        }
+        SECTION("the host refuses a new scale after the user dragged the window") {
+            PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));
+            rect = make_rect(1200, 900);
+            REQUIRE(view.onSize(&rect) == Steinberg::kResultTrue);
+            CHECK(host.is(800, 600));
+            REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+            CHECK(is(600, 450));
+            frame.accept = false;
+            host.set_scale_factor(2.0f);
+            PulpPlugViewTestAccess::ask_for_current_pixels(view);
+            CHECK(frame.asked.back() == std::pair{1600, 1200});
+            CHECK(host.is(600, 450));
+        }
+        view.setFrame(nullptr);
+    }
+}
 
 TEST_CASE("VST3 canResize is false when the plugin is not resizable (min==0)",
           "[vst3][gui][resize][issue-pam-g1]") {
