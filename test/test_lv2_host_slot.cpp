@@ -855,3 +855,24 @@ TEST_CASE("LV2 slot can be destroyed with worker jobs queued and running",
     // Queued jobs are discarded rather than worked, so teardown is quick.
     REQUIRE(std::chrono::steady_clock::now() - begin < std::chrono::seconds(2));
 }
+
+TEST_CASE("LV2 slot sends time:barBeat from the host bar start when it has one",
+          "[host][lv2][slot][lilv][transport][bar-start]") {
+    auto slot = load();
+    REQUIRE(slot->prepare(kRate, kFrames));
+    Block block;
+    // 6/8 at quarter 7.5 (eighth 15). A context without a validity mask counts
+    // bars of the meter from beat 0: eighth 15 is 3 into the bar at 12.
+    auto ctx = transport(7.5, true, 48000);
+    block.run(*slot, ctx);
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(3.0f, 1e-4f));
+
+    // The host's bar line at quarter 5 (eighth 10) after a meter change.
+    using F = fmt::TransportField;
+    for (auto field : {F::Playing, F::BeatPosition, F::TimeSignature, F::BarStart})
+        ctx.transport_validity.set(field);
+    ctx.bar_start_beats = 5.0;
+    ctx.transport_jump = true;
+    block.run(*slot, ctx);
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(5.0f, 1e-4f));
+}

@@ -1005,7 +1005,12 @@ class AuV3Slot final : public detail::RequestDrivenSlot {
         s.numerator = std::max(1, t->time_sig_numerator);
         s.denominator = std::max(1, t->time_sig_denominator);
         const double bar_quarters = s.numerator * 4.0 / static_cast<double>(s.denominator);
-        s.bar_start_beats = std::floor(s.beats / bar_quarters) * bar_quarters;
+        // The host's own bar line beats one rebuilt from the current meter.
+        s.bar_start_beats =
+            detail::transport_has(*t, format::TransportField::BarStart) &&
+                    std::isfinite(t->bar_start_beats)
+                ? t->bar_start_beats
+                : std::floor(s.beats / bar_quarters) * bar_quarters;
         s.loop_start = t->loop_start_beats;
         s.loop_end = t->loop_end_beats;
     }

@@ -102,9 +102,8 @@ Steinberg::IPlugView* make_plug_view(Processor& processor,
 //
 // Each flag below is here because build_process_context() reads the
 // matching kXxxValid bit. Continuous time samples feed the neutral
-// `ProcessContext::timing` steady clock. Fields the decoder ignores (bar
-// position -- derived from beats + time signature instead --
-// samples-to-next-clock, chord) are deliberately NOT requested, because
+// `ProcessContext::timing` steady clock. Fields the decoder ignores
+// (samples-to-next-clock, chord) are deliberately NOT requested, because
 // the point of the mask is to let the host skip work nobody consumes.
 // The host latches this once between initialize() and setActive().
 inline constexpr Steinberg::uint32 kProcessContextRequirements =
@@ -112,6 +111,7 @@ inline constexpr Steinberg::uint32 kProcessContextRequirements =
     Steinberg::Vst::IProcessContextRequirements::kNeedTimeSignature |
     Steinberg::Vst::IProcessContextRequirements::kNeedTransportState |
     Steinberg::Vst::IProcessContextRequirements::kNeedProjectTimeMusic |
+    Steinberg::Vst::IProcessContextRequirements::kNeedBarPositionMusic |
     Steinberg::Vst::IProcessContextRequirements::kNeedCycleMusic |
     Steinberg::Vst::IProcessContextRequirements::kNeedSystemTime |
     Steinberg::Vst::IProcessContextRequirements::kNeedFrameRate |

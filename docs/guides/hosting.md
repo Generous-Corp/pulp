@@ -467,7 +467,10 @@ range, system time, SMPTE rate, play/record/cycle flags). Only fields the host
 marked valid in `ProcessContext::transport_validity` set their format flag, so
 a plugin never mistakes a default for a real tempo. Without a host transport a
 CLAP plugin gets a null transport and a VST3 plug-in gets a free-running sample
-clock with no musical fields.
+clock with no musical fields. The bar start sent to CLAP, VST3, LV2
+(`time:barBeat`) and AU v3 plug-ins is `bar_start_beats` when the context marks
+`TransportField::BarStart`. Without it the slot counts bars of the current
+meter from beat 0, and a hosted plug-in cannot tell the two apart.
 
 ### Buses and sidechain
 

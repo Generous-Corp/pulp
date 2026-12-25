@@ -245,7 +245,9 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
     UInt32 delta_samples = 0;
     Float32 ts_num = 0.0f;
     UInt32 ts_denom = 0;
-    Float64 current_measure_downbeat = 0.0;
+    // NaN, not zero: a host that reports success without writing the downbeat
+    // must not look like a bar starting at the origin.
+    Float64 current_measure_downbeat = std::numeric_limits<Float64>::quiet_NaN();
     if (unit.CallHostMusicalTimeLocation(&delta_samples, &ts_num, &ts_denom,
                                          &current_measure_downbeat) == noErr) {
         if (ts_num > 0.0f && ts_denom > 0) {
@@ -253,6 +255,7 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             ctx.time_sig_denominator = static_cast<int>(ts_denom);
             ctx.transport_validity.set(TransportField::TimeSignature);
         }
+        detail::set_host_bar_start(ctx, current_measure_downbeat);
     }
 
     Boolean is_playing = false;
@@ -287,6 +290,7 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             else
                 ctx.transport_validity.set(TransportField::SamplePosition, false);
         }
+        bool beat_advanced = false;
         if (ctx.has_transport(TransportField::BeatPosition) &&
             ctx.has_transport(TransportField::Tempo) && ctx.sample_rate > 0.0) {
             // A finite beat and tempo can still overflow the advance to
@@ -295,10 +299,26 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             const double advanced = ctx.position_beats + static_cast<double>(slice_offset) *
                                                              ctx.tempo_bpm /
                                                              (60.0 * ctx.sample_rate);
-            if (std::isfinite(advanced))
+            if (std::isfinite(advanced)) {
                 ctx.position_beats = advanced;
-            else
+                beat_advanced = true;
+            } else {
                 ctx.transport_validity.set(TransportField::BeatPosition, false);
+            }
+        }
+        // The host's downbeat describes the render's first frame. Keep it only
+        // when the slice is provably still inside that bar and has not wrapped
+        // the cycle.
+        if (ctx.has_transport(TransportField::BarStart)) {
+            const bool same_bar =
+                beat_advanced && ctx.has_transport(TransportField::TimeSignature) &&
+                ctx.position_beats - ctx.bar_start_beats <
+                    4.0 * ctx.time_sig_numerator / ctx.time_sig_denominator - 1.0e-9 &&
+                !(ctx.is_looping && ctx.position_beats >= ctx.loop_end_beats);
+            if (!same_bar) {
+                ctx.bar_start_beats = 0.0;
+                ctx.transport_validity.set(TransportField::BarStart, false);
+            }
         }
     }
 

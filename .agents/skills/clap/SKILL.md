@@ -1605,3 +1605,10 @@ In a Vellum-UI tree the GPU device layer's hook registers Dawn's native bootstra
 bundle; a refusal is logged, never fatal. A test that drives the adapter through
 `PulpClapPlugin` directly must set `descriptor_snapshot.bundle_id` itself, as
 `create_plugin()` would.
+
+## Bar start
+
+`clap_event_transport::bar_start` has no flag of its own, and a host without a
+meter leaves it zero. It becomes `bar_start_beats` only with both the beats
+timeline and a time signature, and only when `song_pos_beats` lies inside that
+bar.

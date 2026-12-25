@@ -753,8 +753,10 @@ struct ScopedFactoryRegistration {
 struct AUv2TransportCallbackState {
     double beat = 0.0;
     double tempo = 120.0;
+    Float32 time_sig_numerator = 4.0f;
     UInt32 time_sig_denominator = 4;
     double measure_downbeat = 0.0;
+    bool writes_downbeat = true;
     Boolean is_playing = true;
     Float64 sample_position = 0.0;
     Boolean is_cycling = false;
@@ -778,11 +780,12 @@ OSStatus auv2_test_musical_time(void* user_data,
                                 Float64* out_measure_downbeat) {
     auto* state = static_cast<AUv2TransportCallbackState*>(user_data);
     if (out_delta_samples) *out_delta_samples = 0;
-    if (out_time_sig_numerator) *out_time_sig_numerator = 4.0f;
+    if (out_time_sig_numerator) *out_time_sig_numerator = state->time_sig_numerator;
     if (out_time_sig_denominator) {
         *out_time_sig_denominator = state->time_sig_denominator;
     }
-    if (out_measure_downbeat) *out_measure_downbeat = state->measure_downbeat;
+    if (out_measure_downbeat && state->writes_downbeat)
+        *out_measure_downbeat = state->measure_downbeat;
     return noErr;
 }
 
@@ -1627,6 +1630,153 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, kSliceOffset);
     REQUIRE(ctx.has_transport(TransportField::Tempo));
     REQUIRE(ctx.position_beats == 2.0 + 32.0 * 120.0 / (60.0 * 48000.0));
+}
+
+TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
+          "[au][auv2][transport][bar-start]") {
+    ScopedFactoryRegistration registration(create_effect_processor);
+    pulp::format::au::PulpAUEffect effect(nullptr);
+
+    AUv2TransportCallbackState transport;
+    HostCallbackInfo callbacks{};
+    callbacks.hostUserData = &transport;
+    callbacks.beatAndTempoProc = auv2_test_beat_and_tempo;
+    callbacks.musicalTimeLocationProc = auv2_test_musical_time;
+    callbacks.transportStateProc = auv2_test_transport_state;
+    REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0,
+                                       &callbacks, sizeof(callbacks)) == noErr);
+    using pulp::format::TransportField;
+    const auto render = [&](UInt32 slice_offset) {
+        pulp::format::detail::PlayheadSnapshot previous;
+        auto ctx = pulp::format::au::make_render_process_context(48000.0, 64);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
+                                                                  slice_offset);
+        return ctx;
+    };
+
+    // 3/4 after one 4/4 bar.
+    transport.time_sig_numerator = 3.0f;
+    transport.beat = 5.0;
+    transport.measure_downbeat = 4.0;
+    const auto supplied = render(0);
+    REQUIRE(supplied.has_transport(TransportField::BarStart));
+    REQUIRE(supplied.bar_start_beats == 4.0);
+    REQUIRE(supplied.bar == 1);
+
+    transport.writes_downbeat = false;
+    REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
+    transport.writes_downbeat = true;
+
+    for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity()}) {
+        transport.measure_downbeat = bad;
+        const auto refused = render(0);
+        REQUIRE_FALSE(refused.has_transport(TransportField::BarStart));
+        REQUIRE(refused.bar_start_beats == 0.0);
+    }
+    transport.measure_downbeat = 4.0;
+
+    // A previous bar's downbeat, or an unfilled zero, is not this bar's.
+    for (const double stale : {1.0, 0.0, 2.0, 8.0}) {
+        CAPTURE(stale);
+        transport.measure_downbeat = stale;
+        REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
+    }
+    // Pre-roll: negative position and downbeat are ordinary values.
+    transport.beat = -1.0;
+    transport.measure_downbeat = -3.0;
+    const auto pre_roll = render(0);
+    REQUIRE(pre_roll.has_transport(TransportField::BarStart));
+    REQUIRE(pre_roll.bar_start_beats == -3.0);
+    transport.beat = 5.0;
+    transport.measure_downbeat = 4.0;
+
+    // A slice keeps the downbeat only while it stays in that bar. 32 frames at
+    // 120 BPM and 48 kHz advance 1/750 of a beat.
+    REQUIRE(render(32).has_transport(TransportField::BarStart));
+    transport.beat = 6.999;
+    REQUIRE(render(0).has_transport(TransportField::BarStart));
+    const auto crossed = render(32);
+    REQUIRE(crossed.position_beats > 7.0);
+    REQUIRE_FALSE(crossed.has_transport(TransportField::BarStart));
+    REQUIRE(crossed.bar_start_beats == 0.0);
+}
+
+TEST_CASE("AU v3 publishes the bar start the musical context reports",
+          "[au][auv3][transport][bar-start]") {
+    @autoreleasepool {
+        AudioComponentDescription desc{};
+        desc.componentType = kAudioUnitType_Effect;
+        desc.componentSubType = 'TBrS';
+        desc.componentManufacturer = 'Plup';
+
+        ScopedFactoryRegistration registration(create_effect_processor);
+        NSError* error = nil;
+        PulpAudioUnit* unit = [[PulpAudioUnit alloc] initWithComponentDescription:desc
+                                                                          options:0
+                                                                            error:&error];
+        REQUIRE(unit != nil);
+        auto* processor = g_last_effect_processor;
+        REQUIRE(processor != nullptr);
+        REQUIRE([unit allocateRenderResourcesAndReturnError:&error]);
+
+        constexpr UInt32 kFrames = 8;
+        float left[kFrames] = {};
+        float right[kFrames] = {};
+        struct StereoBufferList {
+            AudioBufferList list;
+            AudioBuffer extra[1];
+        } output{};
+        output.list.mNumberBuffers = 2;
+        output.list.mBuffers[0] = {1, kFrames * sizeof(float), left};
+        output.list.mBuffers[1] = {1, kFrames * sizeof(float), right};
+
+        __block double downbeat = 4.0;
+        __block double position = 5.0;
+        __block bool writes_downbeat = true;
+        unit.musicalContextBlock = ^BOOL(double* tempo, double* numerator, NSInteger* denominator,
+                                         double* beat, NSInteger* to_next, double* out_downbeat) {
+            if (tempo) *tempo = 120.0;
+            if (numerator) *numerator = 3.0;
+            if (denominator) *denominator = 4;
+            if (beat) *beat = position;
+            if (to_next) *to_next = 0;
+            if (out_downbeat && writes_downbeat) *out_downbeat = downbeat;
+            return YES;
+        };
+
+        AudioUnitRenderActionFlags flags = 0;
+        AudioTimeStamp timestamp{};
+        AUInternalRenderBlock block = [unit internalRenderBlock];
+        const auto render = [&] {
+            REQUIRE(block(&flags, &timestamp, kFrames, 0, &output.list, nullptr, nil) == noErr);
+            return processor->last_context;
+        };
+
+        using pulp::format::TransportField;
+        const auto supplied = render();
+        REQUIRE(supplied.has_transport(TransportField::BarStart));
+        REQUIRE(supplied.bar_start_beats == 4.0);
+
+        writes_downbeat = false;
+        REQUIRE_FALSE(render().has_transport(TransportField::BarStart));
+        writes_downbeat = true;
+        downbeat = std::numeric_limits<double>::quiet_NaN();
+        REQUIRE_FALSE(render().has_transport(TransportField::BarStart));
+        for (const double stale : {1.0, 0.0, 2.0, 8.0}) {
+            CAPTURE(stale);
+            downbeat = stale;
+            REQUIRE_FALSE(render().has_transport(TransportField::BarStart));
+        }
+        position = -1.0;
+        downbeat = -3.0;
+        const auto pre_roll = render();
+        REQUIRE(pre_roll.has_transport(TransportField::BarStart));
+        REQUIRE(pre_roll.bar_start_beats == -3.0);
+
+        [unit deallocateRenderResources];
+        [unit release];
+    }
 }
 
 TEST_CASE("AU v3 fullState round-trips plugin-owned payload",

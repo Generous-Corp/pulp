@@ -189,6 +189,16 @@ boundary::HostTransport decode_clap_transport(const clap_event_transport_t* tr,
         transport.time_sig_denominator = static_cast<int>(tr->tsig_denom);
     }
 
+    // CLAP has no flag for `bar_start`, and a host without a meter leaves it
+    // zero, so it needs both timelines. The shared mapper also refuses a value
+    // the playhead does not lie in.
+    if ((flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) &&
+        (flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE)) {
+        transport.validity.set(TransportField::BarStart);
+        transport.bar_start_beats =
+            static_cast<double>(tr->bar_start) / CLAP_BEATTIME_FACTOR;
+    }
+
     // Cycle / loop range. CLAP gates this on CLAP_TRANSPORT_IS_LOOP_ACTIVE;
     // loop_start_beats / loop_end_beats are CLAP fixed-point `clap_beattime` so
     // they convert through the same factor as song_pos_beats. Mark the range

@@ -722,13 +722,16 @@ passes, because nothing in the build can see it.
 `kProcessContextRequirements` (declared in `vst3_adapter.hpp`), covering exactly
 the bits the decoder reads: `kNeedTempo`, `kNeedTimeSignature`,
 `kNeedTransportState`, `kNeedProjectTimeMusic`, `kNeedCycleMusic`,
-`kNeedSystemTime`, `kNeedFrameRate`, `kNeedContinousTimeSamples`. It is assigned in the constructor rather
+`kNeedSystemTime`, `kNeedFrameRate`, `kNeedContinousTimeSamples`,
+`kNeedBarPositionMusic`. It is assigned in the constructor rather
 than `initialize()` because the host latches the answer once before
 `setActive()` and, per the SDK, it "cannot be changed afterwards".
 
+`barPositionMusic` feeds `bar_start_beats` (a position in quarter notes);
+`ProcessContext::bar` is still derived from beats and meter.
+
 Fields the decoder ignores stay unrequested on purpose (`kNeedChord`,
-`kNeedSamplesToNextClock`, and `kNeedBarPositionMusic`, since the bar is
-derived), because the point of the mask is to let the host skip work nobody
+`kNeedSamplesToNextClock`), because the point of the mask is to let the host skip work nobody
 consumes.
 
 `continousTimeSamples` is not a `TransportField`: it feeds

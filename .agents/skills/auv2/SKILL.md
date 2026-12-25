@@ -1841,3 +1841,11 @@ right after `set_runtime_context()`, before any other call into the processor.
 There is no bundle id before construction. That is safe because GPU-audio
 devices are created in `prepare()`, never in a constructor. In a Vellum-UI tree
 the GPU device layer's hook registers Dawn's native bootstrap with that bundle.
+
+## The host downbeat describes the render's first frame
+
+`outCurrentMeasureDownBeat` becomes `bar_start_beats`. The out-param starts as
+NaN, so a host that returns `noErr` without writing it is not read as a bar at
+beat 0. A scheduled-parameter slice advances `position_beats`, so
+`apply_host_callbacks_to_process_context` drops `TransportField::BarStart` once
+a slice may have left that bar; it never computes the next bar line.

@@ -1990,7 +1990,10 @@ struct ScopedAuV3HostWriting {
             NSInteger time_sig_denominator = 0;
             double current_beat_position = 0.0;
             NSInteger sample_offset_to_next_beat = 0;
-            double current_measure_downbeat_position = 0.0;
+            // NaN, not zero: a host that returns YES without writing the
+            // downbeat must not look like a bar starting at the origin.
+            double current_measure_downbeat_position =
+                std::numeric_limits<double>::quiet_NaN();
             const BOOL ok = musicalContextBlock(
                 &tempo_bpm,
                 &time_sig_numerator,
@@ -2012,6 +2015,8 @@ struct ScopedAuV3HostWriting {
                 ctx.position_beats = current_beat_position;
                 ctx.transport_validity.set(
                     pulp::format::TransportField::BeatPosition);
+                pulp::format::detail::set_host_bar_start(
+                    ctx, current_measure_downbeat_position);
             }
         }
         bool timing_has_transport = false;

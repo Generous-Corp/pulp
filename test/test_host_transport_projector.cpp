@@ -721,3 +721,76 @@ TEST_CASE("host playback epoch exhaustion fails without wrapping identity") {
             sequence::HostTransportProjectionError::PlaybackEpochExhausted);
     REQUIRE(epoch == std::numeric_limits<std::uint64_t>::max());
 }
+
+TEST_CASE("host bar start survives projection back into a ProcessContext",
+          "[sequence][host-transport][bar-start]") {
+    const auto map = tempo_map();
+    sequence::HostTransportProjector projector;
+    REQUIRE(projector.prepare(*map, 64) == sequence::HostTransportProjectionError::None);
+
+    format::ProcessContext context;
+    context.sample_rate = 48'000.0;
+    context.num_samples = 64;
+    context.tempo_bpm = 120.0;
+    context.time_sig_numerator = 3;
+    context.time_sig_denominator = 4;
+    context.position_beats = 5.0;
+    context.is_playing = true;
+    context.transport_validity.set(format::TransportField::BeatPosition);
+    context.transport_validity.set(format::TransportField::Tempo);
+    context.transport_validity.set(format::TransportField::SamplePosition);
+
+    const auto project = [&] {
+        TransportSnapshot projected;
+        REQUIRE(projector.project(context, projected) ==
+                sequence::HostTransportProjectionError::None);
+        return format::project_process_context(projected, projected.ranges[0]);
+    };
+
+    REQUIRE_FALSE(project().has_transport(format::TransportField::BarStart));
+
+    context.bar_start_beats = 4.0;
+    context.transport_validity.set(format::TransportField::BarStart);
+    context.position_samples += 64;
+    const auto nested = project();
+    REQUIRE(nested.has_transport(format::TransportField::BarStart));
+    REQUIRE(nested.bar_start_beats == 4.0);
+}
+
+TEST_CASE("host bar start follows a loop wrap only into the reported bar",
+          "[sequence][host-transport][bar-start]") {
+    const auto map = tempo_map();
+    constexpr double sample_rate = 48'000.0;
+    constexpr double beats_per_sample = 120.0 / (60.0 * sample_rate);
+    const auto wrapped = [&](double loop_start_beats) {
+        sequence::HostTransportProjector projector;
+        REQUIRE(projector.prepare(*map, 64) == sequence::HostTransportProjectionError::None);
+        format::ProcessContext context;
+        context.sample_rate = sample_rate;
+        context.num_samples = 64;
+        context.tempo_bpm = 120.0;
+        context.time_sig_numerator = 3;
+        context.time_sig_denominator = 4;
+        context.is_playing = true;
+        context.is_looping = true;
+        context.loop_start_beats = loop_start_beats;
+        context.loop_end_beats = 6.0;
+        context.position_beats = 6.0 - 32.0 * beats_per_sample;
+        context.position_samples = 1'000;
+        context.bar_start_beats = 4.0;
+        for (auto field : {format::TransportField::BeatPosition, format::TransportField::Tempo,
+                           format::TransportField::SamplePosition,
+                           format::TransportField::Looping, format::TransportField::LoopRange,
+                           format::TransportField::BarStart})
+            context.transport_validity.set(field);
+        TransportSnapshot projected;
+        REQUIRE(projector.project(context, projected) ==
+                sequence::HostTransportProjectionError::None);
+        REQUIRE(projected.range_count == 2);
+        REQUIRE(projected.ranges[0].has_host_bar_start);
+        return projected.ranges[1].has_host_bar_start;
+    };
+
+    CHECK(wrapped(4.5));
+    CHECK_FALSE(wrapped(1.0));
+}

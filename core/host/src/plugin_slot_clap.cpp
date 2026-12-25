@@ -1456,6 +1456,9 @@ void clap_transport_from_context(const format::ProcessContext& context,
         out.bar_number = (int32_t)bar;
         out.bar_start = to_beattime((double)bar * bar_beats);
     }
+    // The host's own bar line beats one rebuilt from the current meter.
+    if (beats && has(F::BarStart) && std::isfinite(context.bar_start_beats))
+        out.bar_start = to_beattime(context.bar_start_beats);
     out.flags = flags;
 }
 
