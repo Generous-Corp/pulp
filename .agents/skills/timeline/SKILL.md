@@ -1300,6 +1300,9 @@ compiled owner. It also pins deterministic values and hash, unresolved and
 bounded quota diagnostics, and weakest production aggregation. Update and run
 that installed consumer whenever schema identity, registered content, context
 dirty semantics, or playback hook declarations change.
+The test that runs it (`test/cmake/test_timeline_sdk_consumer.cmake`) deletes the
+staged SDK after passing, so inspect the installed prefix from a failed run or
+before that last step.
 The current compiler contract is notes-only, reset-state-only, and capped at
 4096 fragment notes per clip. A nested `SequenceRef` that trims registered
 content compiles: the hook generates over the authored clip and the compiler
