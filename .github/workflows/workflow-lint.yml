@@ -213,6 +213,8 @@ jobs:
           python3 tools/scripts/test_stale_run_reaper.py
           python3 tools/scripts/test_nightly_full_build_workflow.py
           python3 tools/ci/test_nightly_ctest_report.py
+          python3 tools/ci/test_nightly_shard.py
+          python3 tools/ci/test_own_ui_reload_suites.py
           python3 tools/scripts/test_postsubmit_workflow.py
           python3 tools/scripts/test_gpu_provenance_ci_wiring.py
           python3 tools/ci/test_offgate_report.py

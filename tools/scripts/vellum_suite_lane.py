@@ -80,6 +80,15 @@ RENDER_SURFACE_HEADERS = {
     "pulp/render/gpu_surface.hpp", "pulp/render/skia_surface.hpp", "pulp/render/gpu_compute.hpp",
     "pulp/render/headless_surface.hpp", "pulp/render/render_loop.hpp", "pulp/render/gpu_pass.hpp",
 }
+
+# Cases that need something newer than the pinned Vellum sit in
+# `#ifndef <guard>`. generate looks for the declaration in the SDK's own header:
+# without it, the guard is defined and the suite's cases are named in the log.
+# They come back by themselves with the first pin that has it.
+NEWER_API = {
+    "PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE":
+        ("vellum/view/view_lifecycle.hpp", re.compile(r"^class EditorCallScope\b", re.M)),
+}
 SKIA_INCLUDE = re.compile(r"^(?:include/(?:core|gpu|effects|utils|ports)/|modules/sk)")
 SKIA_CALL = re.compile(r"\bSk[A-Z]\w*(?:::|\s*[({<])")
 
@@ -189,6 +198,20 @@ def blockers(texts: list[str]) -> list[str]:
     return found
 
 
+def missing_api(texts: list[str], sdk_include: Path | None) -> list[str]:
+    """The NEWER_API guards `texts` uses whose declaration the SDK does not have."""
+    missing = []
+    for guard, (header, declaration) in NEWER_API.items():
+        if not any(re.search(rf"^#ifndef {guard}$", text, re.M) for text in texts):
+            continue
+        path = sdk_include / header if sdk_include else None
+        if path is None or not path.is_file():
+            raise LaneError(f"{guard}: cannot tell what the pinned Vellum has, no {header} in {sdk_include}")
+        if not declaration.search(path.read_text(encoding="utf-8")):
+            missing.append(guard)
+    return missing
+
+
 def _local_includes(text: str, roots: list[Path]) -> list[Path]:
     """Test-local headers a file includes, found under one of `roots`."""
     out = []
@@ -204,7 +227,7 @@ def _local_includes(text: str, roots: list[Path]) -> list[Path]:
 
 
 def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_source: Path,
-             source_dir: Path | None = None) -> list[str]:
+             source_dir: Path | None = None, sdk_include: Path | None = None) -> list[str]:
     """Write the lane project into `out`; return the suites it builds."""
     data = json.loads(registrations.read_text(encoding="utf-8"))
     if data.get("schema") != REGISTRATIONS_SCHEMA:
@@ -273,6 +296,10 @@ def generate(registrations: Path, manifest: dict[str, dict], out: Path, catch2_s
         if found:
             problems.append(f"{name}: marked lane, but the scan finds {', '.join(found)}")
         defs = [d for d in suite["compile_definitions"] if "$<" not in d]
+        for guard in missing_api(texts, sdk_include):
+            defs.append(guard)
+            print(f"vellum-suite-lane: NOT RUN: the cases of {name} under {guard}; "
+                  "the pinned Vellum is older than they need")
         # Every Pulp test target sees the source root (test/CMakeLists.txt).
         if not any(d.startswith("PULP_SOURCE_DIR=") for d in defs):
             defs.append(f'PULP_SOURCE_DIR="{source_root.as_posix()}"')
@@ -383,11 +410,20 @@ endif()
 """
 
 
-def catch2_source_from_cache(build: Path) -> Path:
+def _cached_path(build: Path, *names: str) -> Path:
     for line in (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith(("Catch2_SOURCE_DIR:", "catch2_SOURCE_DIR:")):
+        if line.startswith(tuple(f"{name}:" for name in names)):
             return Path(line.split("=", 1)[1])
-    raise LaneError(f"{build}/CMakeCache.txt names no Catch2 source directory")
+    raise LaneError(f"{build}/CMakeCache.txt names no {names[0]}")
+
+
+def catch2_source_from_cache(build: Path) -> Path:
+    return _cached_path(build, "Catch2_SOURCE_DIR", "catch2_SOURCE_DIR")
+
+
+def sdk_include_from_cache(build: Path) -> Path:
+    # <sdk>/lib/cmake/Vellum holds the package, <sdk>/mirror/include its headers.
+    return _cached_path(build, "Vellum_DIR").parents[2] / "mirror/include"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -417,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         build = args.registration_build
         lane = generate(build / "pulp-vellum-in-tree-retired-suites.json", load_manifest(args.manifest),
-                        args.out, catch2_source_from_cache(build))
+                        args.out, catch2_source_from_cache(build), sdk_include=sdk_include_from_cache(build))
         print(f"vellum-suite-lane: generated {len(lane)} lane suites in {args.out}")
         return 0
     except (LaneError, OSError, json.JSONDecodeError, KeyError) as error:
