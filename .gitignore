@@ -27,8 +27,11 @@
 # blocks it at pre-push too.
 /pulp.toml
 
-# The nightly's shard selection, written into the checkout before its tests run;
+# Files the nightly writes into the checkout before or while its tests run;
 # untracked, they make the tree dirty for tests that require it clean.
+/build-nightly.log
+/ctest-nightly.log
+/ctest-junit-shard-*.xml
 /ctest-index.txt
 /ctest-inventory.json
 

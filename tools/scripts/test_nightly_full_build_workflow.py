@@ -36,11 +36,13 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
-    def test_the_shard_selection_files_leave_the_checkout_clean(self) -> None:
+    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
         import subprocess
 
-        for name in ("ctest-index.txt", "ctest-inventory.json"):
-            self.assertIn(name, self.steps["test"]["run"])
+        scripts = "\n".join(step.get("run", "") for step in self.steps.values())
+        for name in ("build-nightly.log", "ctest-nightly.log", "ctest-index.txt", "ctest-inventory.json",
+                     "ctest-junit-shard-1.xml"):
+            self.assertIn(name.replace("shard-1", "shard-${CTEST_SHARD}"), scripts)
             ignored = subprocess.run(["git", "check-ignore", "--no-index", "-q", name], cwd=ROOT)
             self.assertEqual(ignored.returncode, 0, f"{name} is not ignored")
 
