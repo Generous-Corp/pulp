@@ -669,12 +669,14 @@ jobs:
           # try-link auto-disables if the verified bundle cannot link it.
           # Exact provider proof mirrors build.yml's arm64 gate: compile the
           # GPU-audio hardware-evidence targets; the Test step excludes them.
+          # The proof needs Pulp's own Skia/Dawn, so the Vellum UI mode is OFF.
           proof_args=()
           if [ "${RUNNER_ARCH}" = "ARM64" ]; then
             proof_args=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON)
           fi
           "$PULP_UNTRUSTED_RUNNER" cmake \
             -S "$PULP_UNTRUSTED_SOURCE" -B "$PULP_BUILD_DIR" \
+            -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF \
             -DPULP_LOTTIE=ON -DPULP_USE_CCACHE=OFF \
             ${proof_args[@]+"${proof_args[@]}"}

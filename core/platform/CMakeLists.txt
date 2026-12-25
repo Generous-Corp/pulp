@@ -76,6 +76,7 @@ elseif(WIN32)
     target_sources(pulp-platform PRIVATE
         platform/win/clipboard_win.cpp
         platform/win/file_dialog_win.cpp
+        platform/win/open_url_win.cpp
         platform/win/child_process_win.cpp
         platform/win/environment_win.cpp
     )

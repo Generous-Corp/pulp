@@ -33,6 +33,9 @@ import pathlib
 import re
 import sys
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import include_boundary  # noqa: E402
 

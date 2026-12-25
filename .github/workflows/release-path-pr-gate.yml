@@ -321,7 +321,7 @@ jobs:
           # statement of the shipped option set release-cli.yml configures
           # with, whose build and package steps this gate reproduces; the
           # site-specific inspector, GPU and SCENE3D flags stay beside it.
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
             -DSKIA_DIR="$PWD/external/skia-build" \
@@ -376,7 +376,7 @@ jobs:
           # the cached PULP_PROFILE=release would refuse, so the profile is
           # switched to dev explicitly. The release artifacts were packaged
           # from this dir before this step; nothing below ships from it.
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DSKIA_DIR="$PWD/external/skia-build" \
             -DPULP_PROFILE=dev \
             -DPULP_BUILD_TESTS=OFF \
@@ -410,7 +410,7 @@ jobs:
         if: matrix.platform == 'darwin-arm64'
         run: |
           set -euo pipefail
-          cmake -S . -B build-v8-tests \
+          cmake -S . -B build-v8-tests -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DSKIA_DIR="$PWD/external/skia-build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_TESTS=ON \

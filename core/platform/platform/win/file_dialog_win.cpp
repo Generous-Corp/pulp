@@ -14,12 +14,16 @@
 // resolved with __uuidof / IID_PPV_ARGS so we don't depend on the named GUID
 // constants in uuid.lib; only ole32 is linked.
 
+#include "../../src/dialog_internal.hpp"
+#include "../../src/dialog_worker.hpp"
+
 #include <pulp/platform/file_dialog.hpp>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <commctrl.h>   // TDM_CLICK_BUTTON
 #include <shobjidl.h>   // IFileDialog, IFileOpenDialog, IShellItem(Array)
 
 #include <pulp/platform/win/text_convert.hpp>
@@ -27,6 +31,7 @@
 #include <optional>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pulp::platform {
@@ -69,84 +74,131 @@ std::optional<std::string> item_path(IShellItem* item) {
     return p;
 }
 
-// Single-result open/save/folder dialog. `extra` adds option flags
-// (e.g. FOS_PICKFOLDERS). `save` selects the Save coclass.
-std::optional<std::string> run_single(bool save,
-                                      const std::string& title,
-                                      FILEOPENDIALOGOPTIONS extra,
-                                      const std::string& default_name,
-                                      HRESULT* status = nullptr) {
-    ComInit com;
-    if (!com.usable()) {
-        if (status) *status = com.hr;
-        return std::nullopt;
-    }
+// What one dialog shows and, for an asynchronous one, how it is closed early.
+struct DialogSpec {
+    bool save = false;
+    std::string title;
+    FILEOPENDIALOGOPTIONS options = 0; // added to the common ones
+    std::string default_name;
+    HWND owner = nullptr;
+    const detail::DialogCancelFlag* cancelled = nullptr;
+};
 
-    IFileDialog* dlg = nullptr;
-    HRESULT hr = save
-        ? CoCreateInstance(__uuidof(FileSaveDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))
-        : CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
-    if (FAILED(hr) || !dlg) {
-        if (status) *status = hr;
-        return std::nullopt;
-    }
+// The dialog this thread shows, for the timer that closes it. IFileDialog
+// belongs to its thread, so another thread can only leave a flag for it.
+thread_local const DialogSpec* t_spec = nullptr;
+thread_local IFileDialog* t_dialog = nullptr;
 
-    std::optional<std::string> result;
-    FILEOPENDIALOGOPTIONS opts = 0;
-    dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | extra | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
-    if (!title.empty()) dlg->SetTitle(utf8_to_utf16(title).c_str());
-    if (!default_name.empty()) dlg->SetFileName(utf8_to_utf16(default_name).c_str());
-
-    hr = dlg->Show(nullptr);
-    if (SUCCEEDED(hr)) {  // S_OK = picked; cancel → non-S_OK
-        IShellItem* item = nullptr;
-        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
-            result = item_path(item);
-            item->Release();
-        }
+void CALLBACK close_if_cancelled(HWND, UINT, UINT_PTR, DWORD) {
+    if (!t_dialog || !t_spec->cancelled->load(std::memory_order_relaxed))
+        return;
+    HWND own = nullptr;
+    IOleWindow* window = nullptr;
+    if (SUCCEEDED(t_dialog->QueryInterface(IID_PPV_ARGS(&window))) && window) {
+        window->GetWindow(&own);
+        window->Release();
     }
-    if (status) *status = hr;
-    dlg->Release();
-    return result;
+    if (!own || !IsWindowVisible(own))
+        return; // not up yet; the next tick tries again
+    // A prompt on top, such as "replace the existing file?", has a loop of its
+    // own and disables the dialog. Answer No to it first.
+    if (!IsWindowEnabled(own)) {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            [](HWND top, LPARAM dialog) -> BOOL {
+                wchar_t name[16] = {};
+                GetClassNameW(top, name, 16);
+                if (top != reinterpret_cast<HWND>(dialog) && IsWindowVisible(top) &&
+                    std::wstring_view(name) == L"#32770") {
+                    PostMessageW(top, TDM_CLICK_BUTTON, IDNO, 0); // a task dialog
+                    PostMessageW(top, WM_COMMAND, IDNO, 0);       // a message box
+                    PostMessageW(top, WM_CLOSE, 0, 0);            // one that can be cancelled
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(own));
+        return;
+    }
+    // Press Cancel. IFileDialog::Close returns S_OK here but leaves an open
+    // dialog, or one that showed a prompt, on the screen.
+    PostMessageW(own, WM_COMMAND, IDCANCEL, 0);
 }
 
-// Multi-select folder picker.
-std::vector<std::string> run_multi_folders(const std::string& title) {
+// Shows one dialog and returns the chosen paths, empty when it was cancelled.
+std::vector<std::string> run_dialog(const DialogSpec& spec) {
     ComInit com;
     if (!com.usable())
         return {};
-    IFileOpenDialog* dlg = nullptr;
-    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&dlg))) ||
-        !dlg) {
+    IFileDialog* dlg = nullptr;
+    const HRESULT made =
+        CoCreateInstance(spec.save ? __uuidof(FileSaveDialog) : __uuidof(FileOpenDialog), nullptr,
+                         CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
+    if (FAILED(made) || !dlg)
         return {};
-    }
-    std::vector<std::string> out;
+
     FILEOPENDIALOGOPTIONS opts = 0;
     dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM |
-                    FOS_NOCHANGEDIR);
-    if (!title.empty())
-        dlg->SetTitle(utf8_to_utf16(title).c_str());
-    if (SUCCEEDED(dlg->Show(nullptr))) {
-        IShellItemArray* arr = nullptr;
-        if (SUCCEEDED(dlg->GetResults(&arr)) && arr) {
+    dlg->SetOptions(opts | spec.options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+    if (!spec.title.empty())
+        dlg->SetTitle(utf8_to_utf16(spec.title).c_str());
+    if (!spec.default_name.empty())
+        dlg->SetFileName(utf8_to_utf16(spec.default_name).c_str());
+
+    UINT_PTR timer = 0;
+    if (spec.cancelled) {
+        t_spec = &spec;
+        t_dialog = dlg;
+        timer = SetTimer(nullptr, 0, 50, close_if_cancelled);
+    }
+    const HRESULT shown = dlg->Show(spec.owner);
+    if (timer != 0)
+        KillTimer(nullptr, timer);
+    t_dialog = nullptr;
+    t_spec = nullptr;
+
+    std::vector<std::string> out;
+    const auto take = [&out](IShellItem* item) {
+        if (auto path = item_path(item))
+            out.push_back(std::move(*path));
+        if (item)
+            item->Release();
+    };
+    IFileOpenDialog* open = nullptr;
+    if (FAILED(shown)) {
+        // Cancelled, or it could not be shown: nothing was chosen.
+    } else if (spec.save) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)))
+            take(item);
+    } else if (SUCCEEDED(dlg->QueryInterface(IID_PPV_ARGS(&open))) && open) {
+        IShellItemArray* items = nullptr;
+        if (SUCCEEDED(open->GetResults(&items)) && items) {
             DWORD count = 0;
-            arr->GetCount(&count);
+            items->GetCount(&count);
             for (DWORD i = 0; i < count; ++i) {
                 IShellItem* item = nullptr;
-                if (SUCCEEDED(arr->GetItemAt(i, &item)) && item) {
-                    if (auto p = item_path(item))
-                        out.push_back(*p);
-                    item->Release();
-                }
+                if (SUCCEEDED(items->GetItemAt(i, &item)))
+                    take(item);
             }
-            arr->Release();
+            items->Release();
         }
+        open->Release();
     }
     dlg->Release();
     return out;
+}
+
+std::optional<std::string> first(std::vector<std::string> paths) {
+    if (paths.empty())
+        return std::nullopt;
+    return std::move(paths.front());
+}
+
+// The top-level window an editor's view belongs to, which the dialog disables
+// while it is up.
+HWND owner_of(NativeViewHandle view) {
+    const HWND window = static_cast<HWND>(view);
+    return IsWindow(window) ? GetAncestor(window, GA_ROOT) : nullptr;
 }
 
 }  // namespace
@@ -154,59 +206,21 @@ std::vector<std::string> run_multi_folders(const std::string& title) {
 FileDialog::Backend make_win_file_dialog_backend() {
     FileDialog::Backend backend;
 
-    backend.open_file = [](const std::string& title,
-                           const std::vector<FileFilter>&,
-                           const std::string&) -> std::optional<std::string> {
-        return run_single(/*save=*/false, title, 0, "");
+    backend.open_file = [](const std::string& title, const std::vector<FileFilter>&,
+                           const std::string&) { return first(run_dialog({.title = title})); };
+    backend.open_files = [](const std::string& title, const std::vector<FileFilter>&,
+                            const std::string&) {
+        return run_dialog({.title = title, .options = FOS_ALLOWMULTISELECT});
     };
-
-    backend.open_files = [](const std::string& title,
-                            const std::vector<FileFilter>&,
-                            const std::string&) -> std::vector<std::string> {
-        ComInit com;
-        if (!com.usable()) return {};
-        IFileOpenDialog* dlg = nullptr;
-        if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER,
-                                    IID_PPV_ARGS(&dlg))) || !dlg) {
-            return {};
-        }
-        std::vector<std::string> out;
-        FILEOPENDIALOGOPTIONS opts = 0;
-        dlg->GetOptions(&opts);
-        dlg->SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
-        if (!title.empty()) dlg->SetTitle(utf8_to_utf16(title).c_str());
-        if (SUCCEEDED(dlg->Show(nullptr))) {
-            IShellItemArray* arr = nullptr;
-            if (SUCCEEDED(dlg->GetResults(&arr)) && arr) {
-                DWORD count = 0;
-                arr->GetCount(&count);
-                for (DWORD i = 0; i < count; ++i) {
-                    IShellItem* item = nullptr;
-                    if (SUCCEEDED(arr->GetItemAt(i, &item)) && item) {
-                        if (auto p = item_path(item)) out.push_back(*p);
-                        item->Release();
-                    }
-                }
-                arr->Release();
-            }
-        }
-        dlg->Release();
-        return out;
+    backend.save_file = [](const std::string& title, const std::vector<FileFilter>&,
+                           const std::string&, const std::string& default_name) {
+        return first(run_dialog({.save = true, .title = title, .default_name = default_name}));
     };
-
-    backend.save_file = [](const std::string& title,
-                           const std::vector<FileFilter>&,
-                           const std::string&,
-                           const std::string& default_name) -> std::optional<std::string> {
-        return run_single(/*save=*/true, title, 0, default_name);
+    backend.choose_folder = [](const std::string& title, const std::string&) {
+        return first(run_dialog({.title = title, .options = FOS_PICKFOLDERS}));
     };
-    backend.choose_folder = [](const std::string& title,
-                               const std::string&) -> std::optional<std::string> {
-        return run_single(/*save=*/false, title, FOS_PICKFOLDERS, "");
-    };
-    backend.choose_folders = [](const std::string& title,
-                                const std::string&) -> std::vector<std::string> {
-        return run_multi_folders(title);
+    backend.choose_folders = [](const std::string& title, const std::string&) {
+        return run_dialog({.title = title, .options = FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT});
     };
     return backend;
 }
@@ -224,6 +238,45 @@ FileDialog::SaveCopyBackend make_win_file_dialog_save_copy_backend() {
         }
         return std::nullopt;
     };
+}
+
+std::function<void()>
+detail::present_native_open(NativeViewHandle parent, const FileDialog::OpenRequest& request,
+                            std::function<void(std::vector<std::string>)> respond) {
+    if (!request.choose_files && !request.choose_directories)
+        return {};
+    DialogSpec spec{.title = request.title, .owner = owner_of(parent)};
+    if (request.multiple)
+        spec.options |= FOS_ALLOWMULTISELECT;
+    if (!request.choose_files)
+        spec.options |= FOS_PICKFOLDERS;
+    return DialogWorker::closer([spec = std::move(spec), respond = std::move(respond)](
+                                    const DialogCancelFlag& cancelled) mutable {
+        spec.cancelled = &cancelled;
+        respond(run_dialog(spec));
+    });
+}
+
+std::function<void()>
+detail::present_native_save(NativeViewHandle parent, const FileDialog::SaveRequest& request,
+                            std::optional<std::string> copy_source,
+                            std::function<void(std::optional<std::string>, std::string)> respond) {
+    DialogSpec spec{.save = true,
+                    .title = request.title,
+                    .default_name = request.default_name,
+                    .owner = owner_of(parent)};
+    return DialogWorker::closer(
+        [spec = std::move(spec), source = std::move(copy_source),
+         respond = std::move(respond)](const DialogCancelFlag& cancelled) mutable {
+            spec.cancelled = &cancelled;
+            auto chosen = first(run_dialog(spec));
+            if (!chosen || !source) {
+                respond(std::move(chosen), {});
+                return;
+            }
+            auto [path, error] = copy_to_chosen(*source, std::move(*chosen));
+            respond(std::move(path), std::move(error));
+        });
 }
 
 }  // namespace pulp::platform

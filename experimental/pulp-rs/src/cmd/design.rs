@@ -29,6 +29,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::build_parallelism;
+use crate::cmd::orchestrate::{cache_flag_on, cmake_cache_value};
 use crate::error::{CliError, Result};
 use crate::proc::{Invocation, Spawner};
 use crate::project;
@@ -66,6 +67,21 @@ pub struct DesignBinding {
     pub build_reason: &'static str,
     /// Short human reason for `script`.
     pub script_reason: &'static str,
+}
+
+/// `CMake` option that serves Pulp's UI from Vellum. The design tool is built on
+/// Pulp's own UI, so its build names this option OFF.
+const VELLUM_UI_OPTION: &str = "PULP_UI_FROM_VELLUM_IN_TREE";
+
+/// Build directory `pulp design` makes for itself when `build/` cannot hold the
+/// tool.
+const OWN_BUILD_DIR: &str = "build-design";
+
+/// Whether `build_dir` was configured with its UI from Vellum. `None` when it
+/// has not been configured.
+fn serves_vellum_ui(build_dir: &Path) -> Option<bool> {
+    let cache = std::fs::read_to_string(build_dir.join("CMakeCache.txt")).ok()?;
+    Some(cmake_cache_value(&cache, VELLUM_UI_OPTION).is_some_and(cache_flag_on))
 }
 
 /// Parse the design-command tail into [`DesignArgs`].
@@ -139,8 +155,12 @@ pub fn resolve_binding(cwd: &Path, args: &DesignArgs) -> Result<DesignBinding> {
     let (build_dir, build_reason) =
         if let (Some(bd), true) = (args.build_dir.clone(), args.build_dir_explicit) {
             (bd, "explicit --build-dir")
-        } else {
+        } else if serves_vellum_ui(&root.join("build")) == Some(false) {
             (root.join("build"), "default build dir under selected root")
+        } else {
+            // Either there is no `build/` yet, and creating it here would fix
+            // its UI for every later `pulp build`, or its UI is Vellum's.
+            (root.join(OWN_BUILD_DIR), "design tool's own build dir")
         };
 
     // 3) Determine script.
@@ -217,13 +237,22 @@ pub fn run<S: Spawner>(
     )
     .map_err(io)?;
 
+    if serves_vellum_ui(&binding.build_dir) == Some(true) {
+        return Err(CliError::Other(format!(
+            "Error: {} takes its UI from Vellum, which cannot build the design tool. Omit \
+             --build-dir to use {OWN_BUILD_DIR}/, or iterate on a Vellum UI with: vellum dev",
+            binding.build_dir.display()
+        )));
+    }
+
     // Configure + build the design tool target.
     if !binding.build_dir.join("CMakeCache.txt").is_file() {
         let cfg = Invocation::new("cmake")
             .arg("-B")
             .arg(binding.build_dir.to_string_lossy().into_owned())
             .arg("-S")
-            .arg(binding.root.to_string_lossy().into_owned());
+            .arg(binding.root.to_string_lossy().into_owned())
+            .arg(format!("-D{VELLUM_UI_OPTION}=OFF"));
         let rc = spawner.run(&cfg)?;
         if rc != 0 {
             return Ok(rc);
@@ -271,7 +300,11 @@ pub fn run<S: Spawner>(
         // The watch loop needs `notify` + debounced rebuild. Delegate
         // to pulp-cpp when available; otherwise fall back to a warning
         // plus one-shot launch.
-        let cpp_argv = crate::fallthrough::current_argv_tail();
+        let mut cpp_argv = crate::fallthrough::current_argv_tail();
+        if !args.build_dir_explicit {
+            cpp_argv.push("--build-dir".to_owned());
+            cpp_argv.push(binding.build_dir.to_string_lossy().into_owned());
+        }
         match crate::fallthrough::delegate(&cpp_argv)? {
             crate::fallthrough::Outcome::Delegated(rc) => return Ok(rc),
             crate::fallthrough::Outcome::Disabled | crate::fallthrough::Outcome::NotFound => {
@@ -378,7 +411,7 @@ mod tests {
         let args = DesignArgs::default();
         let b = resolve_binding(td.path(), &args).unwrap();
         assert_eq!(b.root, td.path());
-        assert_eq!(b.build_dir, td.path().join("build"));
+        assert_eq!(b.build_dir, td.path().join("build-design"));
         assert!(b.script.ends_with("design-tool-core.js"));
         assert_eq!(b.root_reason, "current checkout");
     }
@@ -404,6 +437,46 @@ mod tests {
         assert!(err.to_string().contains("Auto-binding only works"));
     }
 
+    fn plant_cache(build_dir: &Path, vellum_ui: &str) {
+        fs::create_dir_all(build_dir).unwrap();
+        fs::write(
+            build_dir.join("CMakeCache.txt"),
+            format!("{VELLUM_UI_OPTION}:BOOL={vellum_ui}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn build_dir_is_shared_only_while_it_has_pulps_own_ui() {
+        let td = tempfile::tempdir().unwrap();
+        plant_checkout(td.path());
+        for (vellum_ui, expected) in [("OFF", "build"), ("ON", "build-design")] {
+            plant_cache(&td.path().join("build"), vellum_ui);
+            let b = resolve_binding(td.path(), &DesignArgs::default()).unwrap();
+            assert_eq!(b.build_dir, td.path().join(expected), "{vellum_ui}");
+        }
+    }
+
+    #[test]
+    fn run_refuses_an_explicit_vellum_ui_build_dir() {
+        let td = tempfile::tempdir().unwrap();
+        plant_checkout(td.path());
+        let script = td.path().join("ui.js");
+        fs::write(&script, "// stub\n").unwrap();
+        let build_dir = td.path().join("out");
+        plant_cache(&build_dir, "ON");
+        let rec = crate::proc::testing::RecordingSpawner::ok();
+        let args = DesignArgs {
+            build_dir: Some(build_dir),
+            build_dir_explicit: true,
+            script: Some(script),
+            ..DesignArgs::default()
+        };
+        let err = run(td.path(), &args, &rec, &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("takes its UI from Vellum"), "{err}");
+        assert!(rec.calls.borrow().is_empty(), "nothing may be built");
+    }
+
     // ── run() integration paths ─────────────────────────────────────────
 
     #[test]
@@ -427,8 +500,8 @@ mod tests {
 
     #[test]
     fn run_dispatches_cmake_configure_then_build_when_no_cache() {
-        // Plant a checkout with the design-tool script in place but no
-        // CMakeCache.txt under build/. run() should issue exactly two
+        // Plant a checkout with the design-tool script in place but nothing
+        // configured. run() should issue exactly two
         // spawner calls: `cmake -B <build> -S <root>` then `cmake
         // --build <build> --target pulp-design-tool`. After that the
         // binary lookup fails (no produced bin), giving us a clean
@@ -461,6 +534,11 @@ mod tests {
         assert_eq!(calls[0].program, "cmake");
         assert!(calls[0].args.iter().any(|a| a == "-B"));
         assert!(calls[0].args.iter().any(|a| a == "-S"));
+        // Named, so the platform's default UI cannot change what is built.
+        assert!(calls[0]
+            .args
+            .iter()
+            .any(|a| a == "-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"));
         assert_eq!(calls[1].program, "cmake");
         assert!(calls[1].args.iter().any(|a| a == "--build"));
         assert!(calls[1]

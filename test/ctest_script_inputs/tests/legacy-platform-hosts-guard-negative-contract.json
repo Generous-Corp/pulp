@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_legacy_platform_hosts_guard.py",
   "inputs": [
+   "CMakeLists.txt",
    "core/audio/platform/linux/alsa_device.hpp",
    "core/format/CMakeLists.txt",
    "core/view/CMakeLists.txt",

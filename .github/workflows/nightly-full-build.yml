@@ -149,7 +149,7 @@ jobs:
           # closure test would configure the whole tree again inside ctest.
           mkdir -p "${BUILD_DIR}/.cmake/api/v1/query"
           : > "${BUILD_DIR}/.cmake/api/v1/query/codemodel-v2"
-          cmake -S . -B "${BUILD_DIR}" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build everything (keep-going)
         id: build

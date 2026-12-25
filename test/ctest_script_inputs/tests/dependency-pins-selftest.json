@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/ci/test_dependency_pins.py",
   "inputs": [
+   "CMakeLists.txt",
    "tools/ci/dependency_pins.py",
    "tools/ci/test_dependency_pins.py",
    "tools/cmake/PulpDependencies.cmake",
