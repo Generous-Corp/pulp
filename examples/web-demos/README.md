@@ -20,11 +20,11 @@ Nothing in this repo bootstraps either toolchain — install them yourself.
 
 ```bash
 git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
-cd ~/emsdk && ./emsdk install 6.0.2 && ./emsdk activate 6.0.2
+cd ~/emsdk && ./emsdk install 7.0.0 && ./emsdk activate 7.0.0
 source ~/emsdk/emsdk_env.sh    # every shell — `emcmake` / `emcc` are not on PATH otherwise
 ```
 
-CI pins **6.0.2**. The pin is deliberate: emsdk floats, and `latest` has already
+CI pins **7.0.0**. The pin is deliberate: emsdk floats, and `latest` has already
 changed both the WebGPU API and how `SINGLE_FILE` embeds the wasm. Build with a
 version at or above the pin.
 

@@ -6061,6 +6061,15 @@ auto-release deliberately does not hold. Read it as:
   parallelism and build-directory lock contract as the other emitters, and the
   wrapper's MSYS path handles the runner without attempting POSIX-only lock
   probes.
+- The step `Test exceptions behind the Skia and Dawn archives` proves that a
+  Windows program linked against the SDK can still catch standard exceptions.
+  The prebuilt archives carry their own copies of those classes, and the wrong
+  copy loses the message. The step downloads the newest published SDK, copies
+  this checkout's `FindSkia.cmake`, `PulpLinkObjects.cmake` and
+  `windows_std_exceptions.cpp` over it, and builds and runs a small program. A
+  module that `FindSkia.cmake` newly includes has to join that list. It does not build an SDK from the checkout,
+  so a mistake in the install rules or the target export passes here. The
+  nightly Windows build is the first run that tests the whole change.
 - **Promoting it to required** needs a `merge_group` trigger plus the ruleset
   entry. The scope job always reports and an irrelevant change skips the compile
   job (a skipped job satisfies a required check), so nothing else changes.
@@ -7178,7 +7187,7 @@ touched nothing:
 - **emsdk is PINNED, never `latest`.** emsdk floats, and has already shipped
   breaking WebGPU API changes and a change to how `SINGLE_FILE` embeds the wasm.
   Each landed here as a mystery red X on an unrelated PR. The lane pins the
-  version it is verified against (6.0.2 today); 4.0.10 is the floor for the
+  version it is verified against (7.0.0 today); 4.0.10 is the floor for the
   emdawnwebgpu port, so a bump stays at or above it. Bump it deliberately, in
   its own PR, and update `determinism.web_toolchain` in `tools/deps/manifest.json`
   in the same change.
@@ -7348,6 +7357,14 @@ header symbol's body by macro or relies on an `assert`. Do not route it to a
 self-hosted runner: a warm build dir reproduces the stale-object false
 red/green the lane exists to rule out (row #8). The Shipyard host lane stays
 Debug until that lane is green on `main`; see `docs/guides/local-ci.md`.
+
+Three things differ from the gate there, and each has made the lane red:
+it runs on `macos-15`, whose SDK preprocesses headers to more lines (header
+line budgets are skipped below SDK 26); it must install the visual-analysis
+Python set itself; and it excludes the `gate-inventory` label, which only means
+something on the gate's Release configure. A test that stubs `governed-build.sh`
+must clear the job cap and lease variables, because the lane runs ctest under
+that wrapper.
 
 ### `shipyard pr` can leave YOUR build dir at Debug — and a later "successful" build can be stale
 
@@ -10699,7 +10716,7 @@ If `local_ci.py` doesn't exist, the user likely has an older checkout. Tell them
 
 `ci/visual-harness.Dockerfile` and `.github/workflows/visual-harness.yml`
 provide the deterministic visual-harness smoke environment. The Docker image
-downloads the pinned Skia `chrome/m158` Linux release asset (from the
+downloads the pinned Skia `chrome/m161` Linux release asset (from the
 `danielraffel/skia-builder` fork — adds iOS/visionOS/mac-x86_64 slices the
 upstream `olilarkin/skia-builder` omits), verifies its SHA-256, installs the
 bundled Pulp fonts into fontconfig, and installs `skia-python==144.0.post2`
