@@ -678,7 +678,11 @@ class RepositoryTests(unittest.TestCase):
             argv = item["argv"]
             if argv[:2] == ["-m", "unittest"]:
                 cwd = pathlib.Path(lane.expand(item["cwd"], lane.REPO_ROOT))
-                script = cwd / f"{argv[2]}.py"
+                # `mod.Class` runs one class. The lane reads only the first
+                # module, so an entry must not name a second one.
+                modules = {arg.split(".")[0] for arg in argv[2:]}
+                self.assertEqual(len(modules), 1, item["name"])
+                script = cwd / f"{modules.pop()}.py"
             else:
                 script = pathlib.Path(lane.expand(argv[0], lane.REPO_ROOT))
             self.assertTrue(script.is_file(), item["name"])
