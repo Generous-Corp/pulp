@@ -3882,6 +3882,9 @@ Plumbing:
 
 Gotchas:
 
+- **Download on Windows through `powershell_download()`**
+  (`tools/cli/powershell_download.hpp`). A plain `Invoke-WebRequest` draws a
+  progress bar that made the SDK take about eight minutes instead of seconds.
 - **Move an unpacked SDK, do not copy it.** `move_directory_contents()`
   (`tools/cli/move_directory.hpp`) renames it into `~/.pulp/sdk/<version>`, which
   is on the same volume. A copy writes thousands of files a second time, and on

@@ -10,6 +10,7 @@
 #include "cli_common.hpp"
 #include "fetchcontent_cache.hpp"
 #include "move_directory.hpp"
+#include "powershell_download.hpp"
 #include "private_temp_dir.hpp"
 #include "release_checksum.hpp"
 #include "upgrade_url.hpp"
@@ -103,7 +104,7 @@ fs::path sdk_cache_path(const std::string& version) {
 // including an HTTP error status.
 static std::string download_command(const std::string& url, const std::string& dest) {
 #ifdef _WIN32
-    return "powershell -Command \"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + dest + "'\"";
+    return "powershell -NoProfile -Command \"" + pulp::cli::powershell_download(url, dest) + "\"";
 #else
     return "curl -fsSL -o " + shell_quote(dest) + " " + shell_quote(url);
 #endif
