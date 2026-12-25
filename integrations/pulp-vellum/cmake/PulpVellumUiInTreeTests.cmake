@@ -280,6 +280,7 @@ set(PULP_VELLUM_IN_TREE_RETIRED_TESTS
     "pulp-test-dnd|pulp-ui"
     "pulp-test-document-window|pulp-ui"
     "pulp-test-editor-bridge|respell:source:test/test_editor_bridge.cpp"
+    "pulp-test-editor-close-inside-call|view-seam"
     "pulp-test-editor-url|respell:source:test/test_editor_url.cpp|PULP_ENABLE_GPU"
     "pulp-test-face-identity-full|pulp-ui|APPLE+PULP_ENABLE_GPU"
     "pulp-test-face-identity-lite|pulp-ui|APPLE+PULP_ENABLE_GPU"
