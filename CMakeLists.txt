@@ -454,7 +454,7 @@ if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
 endif()
 
 if(WIN32)
-    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_compile_definitions(NOMINMAX= WIN32_LEAN_AND_MEAN)
 endif()
 
 # ── Build acceleration (optional) ──────────────────────────────────────────

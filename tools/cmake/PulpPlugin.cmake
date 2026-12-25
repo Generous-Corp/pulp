@@ -651,6 +651,7 @@ function(pulp_add_plugin target)
         target_link_libraries(${target}_Core INTERFACE ${_pulp_core_format_target})
         target_include_directories(${target}_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(${target}_Core INTERFACE
+            $<$<PLATFORM_ID:Windows>:NOMINMAX=>
             PULP_PLUGIN_NAME="${PLUGIN_PLUGIN_NAME}"
             PULP_PLUGIN_VENDOR="${PLUGIN_MANUFACTURER}"
             PULP_PLUGIN_MANUFACTURER="${PLUGIN_MANUFACTURER}"
@@ -667,6 +668,7 @@ function(pulp_add_plugin target)
     set(PULP_${target}_CORE_OBJECTS "${_PULP_CORE_OBJECTS}" CACHE INTERNAL "")
     if(PLUGIN_SOURCES)
         target_compile_definitions(${target}_Core PUBLIC
+            $<$<PLATFORM_ID:Windows>:NOMINMAX=>
             PULP_PLUGIN_NAME="${PLUGIN_PLUGIN_NAME}"
             PULP_PLUGIN_VENDOR="${PLUGIN_MANUFACTURER}"
             PULP_PLUGIN_MANUFACTURER="${PLUGIN_MANUFACTURER}"
@@ -1006,6 +1008,7 @@ function(pulp_add_plugin_bundle target)
         set_target_properties(${target}_Core PROPERTIES POSITION_INDEPENDENT_CODE ON)
         target_link_libraries(${target}_Core PUBLIC ${_pulp_bundle_format_target})
         target_include_directories(${target}_Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(${target}_Core PUBLIC $<$<PLATFORM_ID:Windows>:NOMINMAX=>)
         target_compile_definitions(${target}_Core PRIVATE
             PULP_PLUGIN_NAME="${BUNDLE_BUNDLE_NAME}"
             PULP_BUNDLE_ID="${BUNDLE_BUNDLE_ID}"
@@ -1014,6 +1017,7 @@ function(pulp_add_plugin_bundle target)
         add_library(${target}_Core INTERFACE)
         target_link_libraries(${target}_Core INTERFACE ${_pulp_bundle_format_target})
         target_include_directories(${target}_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(${target}_Core INTERFACE $<$<PLATFORM_ID:Windows>:NOMINMAX=>)
     endif()
     set(PULP_${target}_CORE_OBJECTS "" CACHE INTERNAL "")
     # Bundle formats use the same editor host as ordinary non-native plugins.
