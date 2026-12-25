@@ -72,23 +72,29 @@ def names_ui_mode(command: str, script: str) -> bool:
 
     An array filled inside a block the script leaves before `command` does not
     count: `if [ "$mode" = ON ]; then args+=(...ON); fi` names nothing when the
-    mode is OFF. Indentation marks the blocks.
+    mode is OFF. Indentation marks the blocks. A later `args=(...)` without the
+    mode, in any block, drops it again.
     """
     if UI_MODE_OPTION in command:
         return True
     lines = script_lines(script)
     before = "\n".join(lines[: [line.strip() for line in lines].index(command)])
     for name in re.findall(r"\$\{(\w+)\[@\]", command):
-        for filled in re.finditer(
-            rf"^([ \t]*){name}\+?=\((.*?)\)[ \t]*$", before, re.M | re.S
-        ):
+        fills = list(re.finditer(
+            rf"^([ \t]*){name}(\+?)=\((.*?)\)[ \t]*$", before, re.M | re.S
+        ))
+        for position, filled in enumerate(fills):
             indent = len(filled.group(1))
             left_block = any(
                 len(line) - len(line.lstrip()) < indent
                 for line in before[filled.end():].splitlines()
                 if line.strip() and not line.lstrip().startswith("#")
             )
-            if UI_MODE_OPTION in filled.group(2) and not left_block:
+            dropped = any(
+                not later.group(2) and UI_MODE_OPTION not in later.group(3)
+                for later in fills[position + 1:]
+            )
+            if UI_MODE_OPTION in filled.group(3) and not left_block and not dropped:
                 return True
     return False
 
@@ -135,6 +141,10 @@ class WorkflowUiModeTests(unittest.TestCase):
             'if [ "$x" = 1 ]; then\n  args=(-DPULP_UI_FROM_VELLUM_IN_TREE=ON)\n'
             '  cmake -S . -B b "${args[@]}"\nfi'
         )
+        replaced = (
+            'args=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)\nif [ "$old" = 1 ]; then\n'
+            '  args=(-G Ninja)\nfi\ncmake -S . -B b "${args[@]}"'
+        )
         later = (
             'args=(-G Ninja)\ncmake -S . -B b "${args[@]}"\n'
             'args+=(-DPULP_UI_FROM_VELLUM_IN_TREE=ON)'
@@ -151,6 +161,9 @@ class WorkflowUiModeTests(unittest.TestCase):
             only_off: [False],
             same_block: [True],
             later: [False],
+            replaced: [False],
+            replaced.replace("args=(-G", "args+=(-G"): [True],
+            replaced.replace("-G Ninja", "-DPULP_UI_FROM_VELLUM_IN_TREE=ON"): [True],
             "# cmake -S . -B build": [],
             "cmake -S consumer -B build": [],
             f"{named}\ncmake -S . -B second": [True, False],

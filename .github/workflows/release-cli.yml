@@ -1440,14 +1440,15 @@ jobs:
             printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
           fi
           if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
-            # The pre-cutover recipe, unchanged: the extracted pinned archive
-            # is the prefix for the Vellum bridge integrations.
+            # The pre-cutover recipe: the extracted pinned archive is the prefix
+            # for the Vellum bridge integrations. It builds Pulp's own UI.
             VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
             rm -rf "$VELLUM_ROOT"
             mkdir -p "$VELLUM_ROOT"
             tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
             VELLUM_FLAGS=(
               "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
+              -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
