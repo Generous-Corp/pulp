@@ -20,9 +20,10 @@ name: Nightly full build
 # serial ctest time after a ~90-minute build. The hosted runner has 3 cores,
 # and the heaviest tests configure and build whole trees, so even at -j3 one
 # runner needs more than two hours of ctest: the heavy tests slow each other
-# down 2-4x. The suite is therefore split into ctest shards (`-I k,,N`), one
-# per runner, each building the full tree and running every Nth test. A
-# final `report` job combines the shards and owns the tracking issue. Each
+# down 2-4x. The suite is therefore split into ctest shards, one per runner,
+# each building the full tree and running the tests whose names hash to it
+# (tools/ci/nightly_shard.py). A final `report` job checks that the shards
+# cover every test once, combines them and owns the tracking issue. Each
 # shard carries step timeouts that sum to less than the reaper's cutoff, so
 # an overrun ends in a named step timeout and a tracking issue naming the
 # tests still running, not in an anonymous reaper cancel
@@ -190,14 +191,18 @@ jobs:
           # TIMEOUT of its own; the slow configure and packaging tests set
           # theirs, so one hung test cannot hold the whole run. No label is
           # excluded: this is the one run of the `validation`, `slow`,
-          # `performance`, `bench` and `quality-lab` groups. `-I k,,N` runs
-          # every Nth test from k, so the shards together run the whole suite
-          # once; ctest still adds a selected test's fixture setup tests.
+          # `performance`, `bench` and `quality-lab` groups. Each shard runs the
+          # tests whose names hash to it: test numbers differ between runners, so
+          # a split by number misses tests. The report job compares the lists.
+          # ctest still adds a selected test's fixture setup tests.
           # JUnit per shard for tools that attribute failures to tests.
+          ctest --test-dir "${BUILD_DIR}" -N | python3 tools/ci/nightly_shard.py select \
+              --shard "${CTEST_SHARD}" --of "${CTEST_SHARDS}" \
+              --index "${GITHUB_WORKSPACE}/ctest-index.txt" --inventory ctest-inventory.json
           set +e
           ctest --test-dir "${BUILD_DIR}" --output-on-failure -j"${jobs}" --timeout 120 \
               --output-junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" \
-              -I "${CTEST_SHARD},,${CTEST_SHARDS}" 2>&1 | tee ctest-nightly.log
+              -I "${GITHUB_WORKSPACE}/ctest-index.txt" 2>&1 | tee ctest-nightly.log
           # One assignment reads both: any later command resets PIPESTATUS.
           pipe_rc=("${PIPESTATUS[@]}")
           ctest_rc=${pipe_rc[0]}
@@ -214,6 +219,7 @@ jobs:
             ctest_status=incomplete
           else
             ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" || ctest_status=incomplete
+            python3 tools/ci/nightly_shard.py ran --inventory ctest-inventory.json --log ctest-nightly.log || ctest_status=incomplete
           fi
           echo "status=${ctest_status}" >> "$GITHUB_OUTPUT"
           # ctest is INFORMATIONAL on the nightly. This job runs on
@@ -260,6 +266,7 @@ jobs:
             build-nightly.log
             ctest-nightly.log
             ctest-summary.md
+            ctest-inventory.json
             shard-status.txt
           retention-days: 14
           if-no-files-found: ignore
@@ -351,7 +358,17 @@ jobs:
             echo >> ctest-summary.md
           done
           python3 tools/ci/nightly_ctest_report.py decide "${args[@]}" | tee decision.txt >> "$GITHUB_OUTPUT"
+          # Shards that pass but leave tests out are not a pass. The later
+          # `result` and `reason` replace the ones above; a run that already
+          # failed keeps its own reason.
+          if ! split="$(python3 tools/ci/nightly_shard.py covered --of "${CTEST_SHARDS}" \
+              shards/nightly-full-build-logs-shard-*/ctest-inventory.json)"; then
+            if grep -qx 'result=success' decision.txt; then
+              printf 'result=failure\nreason=ctest split: %s\n' "${split}" | tee -a decision.txt >> "$GITHUB_OUTPUT"
+            fi
+          fi
           cat decision.txt
+          echo "${split}" | tee -a ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the summary for the tracker
