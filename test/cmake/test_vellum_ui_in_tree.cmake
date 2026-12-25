@@ -783,6 +783,22 @@ if(SCENARIO STREQUAL "guards")
     _expect("${_text}" "gpu-device owner=static" "the GPU owner mark on the alias's real target")
     _expect("${_text}" "view provider=vellum" "the Vellum UI provider mark on pulp::view")
 
+    set(_wrong_root "${FIXTURE_DIR}/wrong-root")
+    file(REMOVE_RECURSE "${_wrong_root}")
+    file(WRITE "${_wrong_root}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.25)\n"
+        "project(pulp_vellum_ui_in_tree_wrong_root LANGUAGES NONE)\n"
+        "set(PULP_ROOT_DIR \"/not/pulp\")\n"
+        "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
+        "include(\"${_module}\")\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_wrong_root}" -B "${_wrong_root}/build"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _text ERROR_VARIABLE _err)
+    string(APPEND _text "${_err}")
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "guards: accepted an include from outside PULP_ROOT_DIR:\n${_text}")
+    endif()
+    _expect("${_text}" "must be included from PULP_ROOT_DIR" "the module's include-root assertion")
+
     _fixture(view-core "${_vellum}${_in_tree}add_library(pulp-view-core INTERFACE)\n${_define}" _rc _text)
     if(_rc EQUAL 0)
         message(FATAL_ERROR "guards: configured with pulp-view-core defined:\n${_text}")
