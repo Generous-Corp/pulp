@@ -197,14 +197,18 @@ Rules for code that takes part:
 - **What is destroyed late must not use the processor, the `StateStore` or the
   host's window.** The host may have destroyed all three. Use them last in the
   close itself, as `ScriptedUiSession::release_root()` does.
-- **End the native host with `PluginViewHost::close()`**, then close the bridge.
+- **End the native host with `PluginViewHost::close()`**, then the bridge with
+  the static `ViewBridge::close(std::move(bridge))`. Do this last: ending an open
+  gesture calls the host, which may close again or destroy the instance there.
 - **A close inside a frame ends the frame.** `FrameClock::end_pass()` stops the
   tick, so no later subscriber or animation runs on the closed editor.
 - A view that reads the plug-in in its destructor must observe
   `EditorOwnerObserver::on_owner_released()`.
 
 Not covered: a host that unloads the plug-in's binary before its own call into
-the editor has returned.
+the editor has returned. The tests are in
+`test/test_editor_close_inside_call.cpp`. They are only conclusive under
+AddressSanitizer or Guard Malloc.
 
 ## Why this matters for imported UIs
 

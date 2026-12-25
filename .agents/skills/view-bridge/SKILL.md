@@ -822,6 +822,25 @@ recreates its editor gets a fresh session from its next `create_view()`.
 Gate: `[lifetime]` in `test/test_view_bridge.cpp`; under ASan its failure
 without the fix is the use-after-free itself.
 
+### A host may close the editor from inside one of the editor's own calls
+
+It does so in the callback of a parameter the script just set, for example.
+Every call from a native host into the editor therefore opens a
+`view::EditorCallScope`, and every step after a call that can reach the host
+checks that the editor is still there (`ViewBridge`'s alive flag, a
+`HostFrameTick`'s `closed`, `ScriptEngine::closed()`).
+`ViewBridge::close()` cuts the editor off at once and hands the session and the
+views to the scope, which frees them when the outermost call has returned. They
+must not touch the Processor or the StateStore by then, so
+`ScriptedUiSession::release_root()` is where the store is used last.
+An adapter ends its bridge with the static `ViewBridge::close(std::move(bridge))`
+as its last step: ending an open gesture calls the host, which may close again or
+destroy the instance there. A close inside a frame ends that frame
+(`FrameClock::end_pass()`), so no later subscriber or animation runs. The rules
+are in `docs/reference/view-lifecycle.md`; the test is
+`pulp-test-editor-close-inside-call`, which needs AddressSanitizer or Guard
+Malloc to be conclusive.
+
 ## Lifecycle protocol — adapter author side
 
 - **A hidden editor's GPU memory: `PluginViewHost::release_gpu_caches()`.**

@@ -175,7 +175,17 @@ public:
     /// `notify_attached()` previously fired, so open/close dispatch
     /// stays balanced even when host attachment failed after `open()`.
     /// No-op if not open.
+    ///
+    /// The host may call back into close() from it, and may destroy the instance
+    /// there: what is left is then closed before the owner goes, and this call
+    /// returns. The bridge itself must live until close() returns.
     void close();
+
+    /// Close an editor and end its bridge: at once, or when the editor's own
+    /// call that this runs in has returned (`EditorCallScope`). Move the bridge
+    /// out of its owner into this call, and use nothing of the owner afterwards
+    /// without checking that it is still there.
+    static void close(std::unique_ptr<ViewBridge> bridge);
 
     /// Close the editor because its owner is about to be destroyed while a
     /// released view tree (`release_view()`) may keep being painted. Runs
@@ -422,6 +432,11 @@ private:
     bool attached_ = false;  ///< true between notify_attached() and close()
     bool owner_release_notified_ = false; ///< see notify_owner_released()
     bool released_ = false;  ///< true after release_view() transfers ownership
+
+    /// The delivery half of notify_owner_released(), without its check that the
+    /// owner has retired: close() uses it when it keeps the tree for a moment
+    /// longer than the owner.
+    bool tell_tree_owner_released() noexcept;
 
     /// close(), optionally retiring the owner and notifying observers after
     /// on_view_closed and before the tree is forgotten.
