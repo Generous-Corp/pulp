@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-resize-flush",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T13:03:08Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/platform/mac/window_host_mac_metal_view.mm"
+  ],
+  "vellum_inherits": false,
+  "rationale": "The presented handler of the standalone macOS window view no longer flushes Core Animation on the main thread. Vellum does not take this change from Pulp because it has the same guard in its own copy, made in the commit named in vellum_ref.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum@6757a47217d3bcd9b15503a9de9dcef73b6bbaae"
+}
