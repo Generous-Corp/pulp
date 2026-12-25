@@ -922,7 +922,11 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         # manifest an earlier configure left behind.
         set_tests_properties(pulp.vellum-closure-boundary PROPERTIES
             FIXTURES_SETUP pulp-vellum-closure-manifest
-            LABELS "pr")
+            LABELS "pr"
+            # It walks the whole build's sources. It took up to 96 s beside the
+            # nightly's other tests, then ran past the 120 s default in both
+            # shards, which also left its two dependents unrun.
+            TIMEOUT 300)
         if(NOT _pulp_closure_retired)
             add_test(NAME pulp.vellum-closure-gate
                 COMMAND "${Python3_EXECUTABLE}"

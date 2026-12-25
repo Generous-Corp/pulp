@@ -3060,6 +3060,7 @@ class ClosureCtestWiringTests(unittest.TestCase):
             return match.group(1)
 
         self.assertIn("FIXTURES_SETUP pulp-vellum-closure-manifest", props("pulp.vellum-closure-boundary"))
+        self.assertIn("TIMEOUT 300", props("pulp.vellum-closure-boundary"))
         for test in ("pulp.vellum-closure-gate", "pulp.vellum-view-core-pulp-kept"):
             self.assertIn("FIXTURES_REQUIRED pulp-vellum-closure-manifest", props(test), test)
             self.assertNotIn("DEPENDS", props(test), test)

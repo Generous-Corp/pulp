@@ -27,6 +27,11 @@
 # blocks it at pre-push too.
 /pulp.toml
 
+# The nightly's shard selection, written into the checkout before its tests run;
+# untracked, they make the tree dirty for tests that require it clean.
+/ctest-index.txt
+/ctest-inventory.json
+
 # Coverage profile leakage from interrupted ctest runs.
 /default.profraw
 **/*.profraw

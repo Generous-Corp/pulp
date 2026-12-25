@@ -36,6 +36,14 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
+    def test_the_shard_selection_files_leave_the_checkout_clean(self) -> None:
+        import subprocess
+
+        for name in ("ctest-index.txt", "ctest-inventory.json"):
+            self.assertIn(name, self.steps["test"]["run"])
+            ignored = subprocess.run(["git", "check-ignore", "--no-index", "-q", name], cwd=ROOT)
+            self.assertEqual(ignored.returncode, 0, f"{name} is not ignored")
+
     def test_picture_tests_get_their_python_packages_before_ctest(self) -> None:
         names = list(self.steps)
         step = self.steps["Install visual-analysis Python dependencies"]
