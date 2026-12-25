@@ -5,7 +5,9 @@
 # on, so a header's weight is visible in the test log and a budget measured on
 # another toolchain is recognisable. COMPILER, FLAGS (a list), HEADER, FORBID and
 # MAX_LINES are passed with -D; WORK is a scratch directory. SYSROOT (optional)
-# names the Apple SDK. RELAX_LINE_BUDGET (optional, -D) skips
+# names the Apple SDK. MAX_LINES_LIBSTDCXX (optional, -D) replaces MAX_LINES when
+# the TU preprocesses against libstdc++, whose headers expand to more lines than
+# libc++'s for the same includes. RELAX_LINE_BUDGET (optional, -D) skips
 # only the MAX_LINES comparison: the forbidden-header check always runs.
 foreach(_var COMPILER HEADER MAX_LINES WORK)
     if(NOT DEFINED ${_var} OR "${${_var}}" STREQUAL "")
@@ -48,6 +50,11 @@ if(DEFINED FORBID AND NOT "${FORBID}" STREQUAL "")
             message(FATAL_ERROR "${HEADER} pulls in a header it must not: ${_line}")
         endif()
     endforeach()
+endif()
+if(DEFINED MAX_LINES_LIBSTDCXX AND NOT "${MAX_LINES_LIBSTDCXX}" STREQUAL ""
+        AND _err MATCHES "bits/c\\+\\+config\\.h")
+    set(MAX_LINES "${MAX_LINES_LIBSTDCXX}")
+    message(STATUS "${HEADER}: libstdc++ line budget of ${MAX_LINES}")
 endif()
 if(RELAX_LINE_BUDGET)
     message(STATUS "${HEADER}: line budget of ${MAX_LINES} skipped: ${RELAX_REASON}")

@@ -29,6 +29,9 @@ import pathlib
 import re
 import sys
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 # Macro -> the source file that must still guard it (the instrument check).
 GUARDED_MACROS: dict[str, str] = {
     "PULP_AU_V2_TEST_HOOKS": "core/format/src/au_v2_cocoa_view.mm",

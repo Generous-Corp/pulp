@@ -912,6 +912,13 @@ TEST_CASE("cli common cached SDK and build helpers return without shelling out",
 
     REQUIRE(cmake_home_directory(build) == repo);
     REQUIRE(ensure_repo_build_configured(repo, build) == 0);
+
+    // A fresh configure names Pulp's own UI, whatever the platform's default.
+    const auto fresh = tmp.path / "fresh";
+    REQUIRE(ensure_repo_build_configured(repo, fresh) == 0);
+    const auto cache = pulp::cli::read_cmake_cache(fresh);
+    REQUIRE(cache);
+    REQUIRE(pulp::cli::cmake_cache_value(*cache, "PULP_UI_FROM_VELLUM_IN_TREE") == "OFF");
 }
 
 TEST_CASE("cli common AAX helpers classify SDKs, bundles, and validator output",

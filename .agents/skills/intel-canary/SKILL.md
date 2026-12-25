@@ -157,6 +157,10 @@ lint alone does not establish Intel configuration or native execution.
   allowlisted. Every other target builds without Vellum rather than fetching
   the arm64 SDK. Repeating the literal at each use would need an allowlist
   entry per line and hide a new one.
+- **The Intel lanes pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.**
+  `intel-portability.yml` and `nightly-intel.yml` test Pulp's own UI on
+  x86_64. When darwin-x64 gets its UI from Vellum, change the flag in both
+  files; the CMake default does not reach them.
 - **Class 3 skips comment lines** (`^\s*#`, `^\s*//`) but Python **docstrings**
   are not `#` comments — the `fetch_*` docstrings that list `darwin-arm64,
   darwin-x64, …` are allowlisted explicitly.

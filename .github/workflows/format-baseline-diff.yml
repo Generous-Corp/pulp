@@ -148,7 +148,7 @@ jobs:
         # (FORMATS VST3 AU CLAP per examples/pulp-effect/CMakeLists.txt)
         # so the gate exercises every validator.
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPULP_ENABLE_GPU=OFF
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release -DPULP_ENABLE_GPU=OFF
           # pulp_add_plugin() emits per-format targets:
           # PulpEffect_AU, PulpEffect_VST3, PulpEffect_CLAP. If a
           # target is missing because its SDK couldn't be fetched
