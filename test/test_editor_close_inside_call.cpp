@@ -565,7 +565,7 @@ TEST_CASE("the views of a closed editor hear when their plug-in ends later in th
     CAPTURE(static_cast<int>(end));
     Daw daw;
     daw.open();
-    daw.bridge->attach_secondary_view(std::make_unique<CountedView>());
+    daw.bridge->attach_secondary_view(std::make_unique<CountedView>(), format::ViewRole::Inspector);
     g_told = g_destroyed_told = 0;
     {
         const view::EditorCallScope call;
