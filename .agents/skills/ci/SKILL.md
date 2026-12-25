@@ -6386,7 +6386,10 @@ bisectable.
   "does Linux CI have a software adapter yet?" stays a measured question rather
   than an assumption. The real gate runs on macOS with `PULP_REQUIRE_WEBGPU=1`,
   which turns "no adapter" from a skip into a failure. If you see the GPU-audio
-  proof "passing" on Linux, it did not run.
+  proof "passing" on Linux, it did not run. The macOS job does not run on pull
+  requests either: `resolve_advisory_macos_runner.py` accepts a self-hosted
+  selector only on `workflow_dispatch`. Dispatch it for a change to
+  `gpu_compute.cpp`, or run `validate-gpu.mjs` and `page-gpu.mjs` on a Mac.
   Two traps when editing that job: `pulp_add_wclap(Foo)` declares the CMake target
   as **`Foo-wclap`** (the bare name is a hard "No rule to make target"), and the
   emsdk `llvm-nm` must be on `PATH` or `verify_wasm_skia_slice.py` — which exits 77
@@ -7233,6 +7236,12 @@ Path-filter hygiene: this workflow is `paths:`-filtered, so a new web-facing
 directory (a demo, a `packages/pulp-web-player/**` change, a new `PulpWeb*.cmake`
 module) is **not covered until you add its glob**. A web demo that silently stops
 being built is the failure mode.
+
+The filter lists `PulpWebUiVellum.cmake`, which builds the editor on a Vellum SDK
+(`-DPULP_WEB_UI_FROM_VELLUM=ON`), but the two `web-plugins` jobs still build the
+editor on Pulp's own views. A green run after a change to that file does not prove
+it. Its configure is covered by the `pulp-web-ui-vellum` ctest, and a full build
+needs a Vellum SDK with `web/view/` and Emscripten 7.0.0.
 
 
 ### Required checks read `MISSING`: the workflow never dispatched

@@ -58,6 +58,22 @@ if(NOT PULP_ROOT_DIR)
     set(PULP_ROOT_DIR "${_PULP_WEBUI_ROOT}")
 endif()
 
+# The C ABI the browser UI module exports. KEEP IN SYNC WITH:
+#   1. examples/web-demos/super-convolver-ui/ui_entry.cpp (the definitions)
+#   2. this list (the Emscripten export table)
+#   3. examples/web-demos/super-convolver-ui/pulp-ui.js (mountPulpUi) and
+#      examples/web-demos/super-convolver-ui/browser-test/validate.mjs, whose
+#      EXPECTED_EXPORTS check fails the fixture when these three drift apart.
+# UI -> host is NOT here: it leaves through EM_JS calls into Module.onParamChange
+# / onGestureBegin / onGestureEnd.
+set(_PULP_WEBUI_EXPORTED_FUNCTIONS
+    "['_malloc','_free','_pulp_ui_add_param','_pulp_ui_init','_pulp_ui_resize','_pulp_ui_set_param','_pulp_ui_get_param','_pulp_ui_repaint','_pulp_ui_gpu_available','_pulp_ui_widget_rect','_pulp_ui_capture_png','_pulp_ui_shutdown']")
+
+if(PULP_WEB_UI_FROM_VELLUM)
+    include("${_PULP_WEBUI_ROOT}/integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake")
+    return()
+endif()
+
 # ── Skia (Ganesh/WebGL2 slice) ────────────────────────────────────────────────
 list(APPEND CMAKE_MODULE_PATH "${_PULP_WEBUI_ROOT}/tools/cmake")
 option(PULP_WEBUI_SKIA_SIMD "Use the published wasm-gpu-simd Skia slice" OFF)
@@ -378,17 +394,6 @@ if(_PULP_WEBUI_MISSING)
         "  The Ganesh surface, the requestAnimationFrame RenderLoop, and the "
         "browser WindowHost are what make a wasm UI module possible.")
 endif()
-
-# The C ABI the browser UI module exports. KEEP IN SYNC WITH:
-#   1. examples/web-demos/super-convolver-ui/ui_entry.cpp (the definitions)
-#   2. this list (the Emscripten export table)
-#   3. examples/web-demos/super-convolver-ui/pulp-ui.js (mountPulpUi) and
-#      examples/web-demos/super-convolver-ui/browser-test/validate.mjs, whose
-#      EXPECTED_EXPORTS check fails the fixture when these three drift apart.
-# UI -> host is NOT here: it leaves through EM_JS calls into Module.onParamChange
-# / onGestureBegin / onGestureEnd.
-set(_PULP_WEBUI_EXPORTED_FUNCTIONS
-    "['_malloc','_free','_pulp_ui_add_param','_pulp_ui_init','_pulp_ui_resize','_pulp_ui_set_param','_pulp_ui_get_param','_pulp_ui_repaint','_pulp_ui_gpu_available','_pulp_ui_widget_rect','_pulp_ui_capture_png','_pulp_ui_shutdown']")
 
 # pulp_add_web_ui(<Name> ENTRY <entry.cpp> [INCLUDES <dir>...] [ASSETS <file>...])
 #
