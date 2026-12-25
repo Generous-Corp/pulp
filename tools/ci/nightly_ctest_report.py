@@ -13,7 +13,8 @@ tracking issue carries:
 * ``result`` — ``success`` or ``failure``. A failed build, a ctest step that
   produced no verdict (killed by a step timeout or a cancel), or a failing test
   that ``nightly_known_failures.json`` does not excuse is a failure. A listed
-  test is excused until its entry's ``until`` date, inclusive.
+  test is excused until its entry's ``until`` date, inclusive; an entry lasts
+  14 days at most. A run in which no test passed or failed is not a pass.
 * ``summary`` — how many tests finished, which ones failed or timed out, and,
   for an incomplete run, which tests were still running when it stopped.
 
@@ -28,6 +29,7 @@ Usage:
     nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
     nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
     nightly_ctest_report.py known ctest-junit.xml --list nightly_known_failures.json   # fail|unlisted
+    nightly_ctest_report.py removals --list L --state S --shards 2 ctest-junit-*.xml   # entries to delete
 """
 from __future__ import annotations
 
@@ -44,6 +46,9 @@ FAIL = "fail"
 INCOMPLETE = "incomplete"
 # A finished ctest run with a failing test that no live entry excuses.
 UNLISTED = "unlisted"
+# Longest a known-failure entry may run, and the clean nightlies that retire one.
+MAX_ENTRY_DAYS = 14
+RETIRE_AFTER = 3
 
 ISSUE_RE = re.compile(r"^https://github\.com/Generous-Corp/pulp/issues/\d+$")
 
@@ -79,7 +84,7 @@ def decide(build: str, test: str) -> tuple[str, str]:
     if test == UNLISTED:
         return "failure", "a failing test is not on the known-failures list, or its entry expired"
     if test == FAIL:
-        return "success", "only known failing tests failed"
+        return "success", "tests failed, none that turns the run red"
     return "success", "build and ctest passed"
 
 
@@ -104,7 +109,7 @@ def decide_shards(builds: list[str], tests: list[str]) -> tuple[str, str]:
     if failures:
         return "failure", "; ".join(failures)
     if informational:
-        return "success", "only known failing tests failed"
+        return "success", "tests failed, none that turns the run red"
     return "success", "build and ctest passed"
 
 
@@ -119,7 +124,10 @@ def load_known_failures(path: str) -> dict[str, dict]:
             raise ValueError(f"missing or repeated test name: {name!r}")
         if not ISSUE_RE.match(str(entry.get("issue", ""))):
             raise ValueError(f"{name}: issue must be a Generous-Corp/pulp issue URL")
-        dt.date.fromisoformat(str(entry.get("until", "")))
+        added = dt.date.fromisoformat(str(entry.get("added", "")))
+        until = dt.date.fromisoformat(str(entry.get("until", "")))
+        if not 0 <= (until - added).days <= MAX_ENTRY_DAYS:
+            raise ValueError(f"{name}: until must be within {MAX_ENTRY_DAYS} days of added")
         known[name] = entry
     return known
 
@@ -145,7 +153,45 @@ def judge_failures(junit_path: str, list_path: str, today: dt.date) -> tuple[str
             lines.append(f"not on the known-failures list: {name}")
         elif dt.date.fromisoformat(entry["until"]) < today:
             lines.append(f"known-failure entry expired {entry['until']}: {name} ({entry['issue']})")
+        elif (dt.date.fromisoformat(entry["until"]) - today).days > MAX_ENTRY_DAYS:
+            lines.append(f"known-failure entry runs more than {MAX_ENTRY_DAYS} days ahead: {name}")
     return (UNLISTED if lines else FAIL), lines
+
+
+def retire_entries(junit_paths: list[str], known: dict[str, dict], previous: dict[str, int],
+                   shards: int) -> tuple[dict[str, int], list[tuple[str, str]]]:
+    """Return ``(streaks, removals)`` after one nightly.
+
+    A streak counts consecutive nightlies in which a listed test passed. An entry
+    is due for removal after ``RETIRE_AFTER`` of them, or when no shard knows the
+    name; absence is only believed when every shard's JUnit file was read.
+    """
+    statuses: dict[str, set[str]] = {}
+    read = 0
+    for path in junit_paths:
+        try:
+            cases = list(ElementTree.parse(path).getroot().iter("testcase"))
+        except (OSError, ElementTree.ParseError):
+            continue
+        read += bool(cases)
+        for case in cases:
+            statuses.setdefault(case.get("name", ""), set()).add(case.get("status", ""))
+    complete = read == shards
+    streaks: dict[str, int] = {}
+    removals = []
+    for name, entry in known.items():
+        seen = statuses.get(name)
+        if seen is None:
+            if complete:
+                removals.append((name, "no such test in this nightly"))
+            else:
+                streaks[name] = int(previous.get(name, 0))
+            continue
+        # A name shared by several tests has passed only when all of them ran and passed.
+        streaks[name] = int(previous.get(name, 0)) + 1 if seen == {"run"} else 0
+        if streaks[name] >= RETIRE_AFTER:
+            removals.append((name, f"passed {streaks[name]} nightlies in a row"))
+    return streaks, removals
 
 
 TOTALS_RE = re.compile(r"^\s*\d+% tests passed, (\d+) tests? failed out of (\d+)\s*$", re.MULTILINE)
@@ -218,6 +264,9 @@ def classify_ctest(text: str, exit_code: int) -> str:
     failing = outcomes.count(OUTCOME_FAIL)
     skipped = outcomes.count(OUTCOME_SKIP)
     if not failing <= failed_total <= failing + skipped:
+        return INCOMPLETE
+    if not failing and OUTCOME_PASS not in outcomes:
+        # Every test skipped: nothing was tested.
         return INCOMPLETE
     if exit_code == 0 and failing == 0:
         return PASS
@@ -315,6 +364,11 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("known")
     k.add_argument("junit")
     k.add_argument("--list", required=True)
+    m = sub.add_parser("removals")
+    m.add_argument("junit", nargs="*")
+    m.add_argument("--list", required=True)
+    m.add_argument("--state", required=True, help="streaks JSON, read if present and rewritten")
+    m.add_argument("--shards", type=int, required=True)
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
@@ -332,6 +386,19 @@ def main(argv: list[str] | None = None) -> int:
         for line in lines:
             print(line, file=sys.stderr)
         print(status)
+        return 0
+    if args.cmd == "removals":
+        known = load_known_failures(args.list)
+        try:
+            with open(args.state, encoding="utf-8") as handle:
+                previous = {str(k): int(v) for k, v in json.load(handle).items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            previous = {}
+        streaks, removals = retire_entries(args.junit, known, previous, args.shards)
+        with open(args.state, "w", encoding="utf-8") as handle:
+            json.dump(streaks, handle, indent=2, sort_keys=True)
+        for name, why in removals:
+            print(f"{known[name]['issue']}\t{name}\t{why}")
         return 0
     try:
         with open(args.log, encoding="utf-8", errors="replace") as handle:

@@ -157,6 +157,10 @@ jobs:
         # that as an unfinished suite rather than a pass.
         timeout-minutes: 90
         shell: bash
+        env:
+          # A caller that turns the tracking issue off (postsubmit) is not the
+          # nightly; the known-failures gate is the nightly's alone.
+          KNOWN_GATE: ${{ format('{0}', inputs.report_issue) != 'false' }}
         run: |
           set -o pipefail
           # Parallelism is the governed share, never the whole machine: the
@@ -196,7 +200,7 @@ jobs:
             ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" || ctest_status=incomplete
           fi
           : > ctest-unlisted.txt
-          if [ "${ctest_status}" = fail ]; then
+          if [ "${ctest_status}" = fail ] && [ "${KNOWN_GATE:-true}" != false ]; then
             ctest_status="$(python3 tools/ci/nightly_ctest_report.py known "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" --list tools/ci/nightly_known_failures.json 2> ctest-unlisted.txt)" || ctest_status=unlisted
             cat ctest-unlisted.txt
           fi
@@ -341,12 +345,58 @@ jobs:
           cat decision.txt
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Download ctest JUnit
+        if: always()
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nightly-ctest-junit-shard-*
+          path: junit
+          merge-multiple: true
+
+      - name: Restore the known-failure pass streaks
+        if: always()
+        uses: actions/cache/restore@v6
+        with:
+          path: known-streaks.json
+          key: nightly-known-streaks-${{ github.run_id }}
+          restore-keys: nightly-known-streaks-
+
+      - name: List known-failure entries due for removal
+        id: removals
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          python3 tools/ci/nightly_ctest_report.py removals --list tools/ci/nightly_known_failures.json \
+              --state known-streaks.json --shards "${CTEST_SHARDS}" junit/*.xml > known-removals.tsv
+          if [ -s known-removals.tsv ]; then
+            {
+              echo
+              echo "#### Known-failure entries to remove"
+              echo
+              cut -f2,3 known-removals.tsv | sed 's/\t/: /; s/^/- /'
+            } >> ctest-summary.md
+            cut -f2,3 known-removals.tsv | sed 's/\t/: /; s/^/- /' >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Known failures to remove::$(wc -l < known-removals.tsv | tr -d ' ') entries in tools/ci/nightly_known_failures.json are due for removal"
+          fi
+
+      # Only scheduled runs on main advance a streak; a dispatch reads it.
+      - name: Save the pass streaks
+        if: always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: known-streaks.json
+          key: nightly-known-streaks-${{ github.run_id }}
+
       - name: Keep the summary for the tracker
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: nightly-report
-          path: ctest-summary.md
+          path: |
+            ctest-summary.md
+            known-removals.tsv
           retention-days: 3
           if-no-files-found: ignore
 
@@ -389,6 +439,27 @@ jobs:
           name: nightly-report
           path: .
         continue-on-error: true
+
+      - name: Ask for retired known-failure entries to be removed
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [ -s known-removals.tsv ] || exit 0
+          while IFS=$'\t' read -r issue name why; do
+              marker="<!-- nightly-known-removal: ${name} -->"
+              number="${issue##*/}"
+              # One comment per entry, however many nightlies report it.
+              seen=$(gh issue view "$number" --repo "${{ github.repository }}" --json comments \
+                  --jq '.comments[].body' | grep -cF -- "$marker" || true)
+              [ "$seen" = 0 ] || continue
+              gh issue comment "$number" --repo "${{ github.repository }}" --body "${marker}
+          Remove \`${name}\` from \`tools/ci/nightly_known_failures.json\`: ${why} (${RUN_URL})."
+          done < known-removals.tsv
 
       - name: Maintain tracking issue
         # A caller can turn this off. Schedule and dispatch runs have no

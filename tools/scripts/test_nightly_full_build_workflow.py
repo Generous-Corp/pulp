@@ -12,6 +12,8 @@ the freshness alarm exists and reads the nightly.
 """
 from __future__ import annotations
 
+import datetime
+import json
 import pathlib
 import re
 import unittest
@@ -122,8 +124,10 @@ class NightlyBudgetTests(unittest.TestCase):
             (pathlib.Path(tmp) / "ctest-junit-shard-1.xml").write_text(
                 '<testsuite><testcase name="b" status="fail"/></testsuite>', encoding="utf-8")
             known = pathlib.Path(tmp) / "known.json"
-            known.write_text('{"entries": [{"test": "%s", "until": "2999-01-01", '
-                             '"issue": "https://github.com/Generous-Corp/pulp/issues/1"}]}' % listed, encoding="utf-8")
+            today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            known.write_text(json.dumps({"entries": [{
+                "test": listed, "added": today, "until": today,
+                "issue": "https://github.com/Generous-Corp/pulp/issues/1"}]}), encoding="utf-8")
             block = block.replace("--list tools/ci/nightly_known_failures.json", f"--list {known}")
             script = "\n".join([
                 "set -eo pipefail", f"ln -s {ROOT}/tools tools",
@@ -176,6 +180,19 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertIn("matrix.shard", upload["with"]["name"])
         self.assertIn("shard-status.txt", upload["with"]["path"])
+
+
+class KnownFailureGateScopeTests(unittest.TestCase):
+    def test_the_gate_cannot_run_on_a_pull_request(self):
+        nightly = load("nightly-full-build.yml")
+        triggers = nightly.get("on", nightly.get(True))
+        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch", "workflow_call"})
+
+    def test_a_caller_that_is_not_the_nightly_keeps_its_verdict(self):
+        step = load("nightly-full-build.yml")["jobs"]["full-build"]["steps"]
+        test = next(s for s in step if s.get("id") == "test")
+        self.assertIn("inputs.report_issue", test["env"]["KNOWN_GATE"])
+        self.assertIn('[ "${KNOWN_GATE:-true}" != false ]', test["run"])
 
 
 class NightlyCallableTests(unittest.TestCase):

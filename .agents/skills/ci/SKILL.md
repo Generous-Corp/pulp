@@ -10310,7 +10310,11 @@ What it does:
   `macos-15` runner lacks the M1's GPU, installed fonts and registered AU
   components; a test that fails only for that reason needs an entry too. An
   expired entry excuses nothing, so fix the test or renew the date in a PR
-  that says why. Remove an entry when its fix lands.
+  that says why. An entry runs 14 days at most (`added` to `until`). The
+  report lists entries due for removal (passed three scheduled nightlies in a
+  row, or no such test) and comments once on the entry's issue. Remove them,
+  and remove an entry when its fix lands. A shard in which every test skipped
+  is incomplete. `postsubmit.yml` calls this workflow without the gate.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and

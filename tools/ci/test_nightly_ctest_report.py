@@ -136,7 +136,7 @@ class DecideTests(unittest.TestCase):
     def test_known_failing_tests_alone_are_success(self):
         result, reason = report.decide("pass", "fail")
         self.assertEqual(result, "success")
-        self.assertIn("known", reason)
+        self.assertIn("none that turns the run red", reason)
 
     def test_an_unlisted_failing_test_is_a_failure(self):
         result, reason = report.decide("pass", "unlisted")
@@ -175,7 +175,7 @@ class DecideShardsTests(unittest.TestCase):
     def test_known_failing_tests_in_a_finished_shard_are_success(self):
         result, reason = report.decide_shards(["pass", "pass"], ["fail", "pass"])
         self.assertEqual(result, "success")
-        self.assertIn("known", reason)
+        self.assertIn("none that turns the run red", reason)
 
     def test_missing_or_unpaired_shard_records_are_a_failure(self):
         self.assertEqual(report.decide_shards([], [])[0], "failure")
@@ -263,8 +263,8 @@ class KnownFailureTests(unittest.TestCase):
             known.write_text(json.dumps({"entries": entries}), encoding="utf-8")
             return report.judge_failures(str(junit), str(known), self.TODAY)
 
-    def entry(self, test="beta", until="2026-03-10", issue=ISSUE):
-        return {"test": test, "issue": issue, "until": until}
+    def entry(self, test="beta", until="2026-03-10", issue=ISSUE, added="2026-03-01"):
+        return {"test": test, "issue": issue, "added": added, "until": until}
 
     def test_a_listed_failure_is_known_through_its_last_day(self):
         self.assertEqual(self.judge([("alpha", "run"), ("beta", "fail")], [self.entry()]), ("fail", []))
@@ -279,6 +279,11 @@ class KnownFailureTests(unittest.TestCase):
         self.assertEqual(status, "unlisted")
         self.assertIn("expired 2026-03-09: beta", lines[0])
 
+    def test_an_entry_longer_than_14_days_excuses_nothing(self):
+        for bad in (self.entry(added="2026-03-01", until="2026-03-16"),
+                    self.entry(added="2026-03-20", until="2026-04-01")):
+            self.assertEqual(self.judge([("beta", "fail")], [bad])[0], "unlisted", bad)
+
     def test_an_entry_without_an_issue_or_date_excuses_nothing(self):
         for bad in (self.entry(issue=""), self.entry(until=""), self.entry(until="soon")):
             self.assertEqual(self.judge([("beta", "fail")], [bad])[0], "unlisted", bad)
@@ -290,6 +295,56 @@ class KnownFailureTests(unittest.TestCase):
     def test_the_committed_list_is_well_formed(self):
         # Shape only: an expiry must turn the nightly red, not a pull request.
         report.load_known_failures(str(pathlib.Path(report.__file__).with_name("nightly_known_failures.json")))
+
+
+class NothingRanIsRedTests(unittest.TestCase):
+    """A nightly that did not test anything must never read as a pass."""
+
+    def red(self, builds, tests):
+        self.assertEqual(report.decide_shards(builds, tests)[0], "failure", (builds, tests))
+
+    def test_a_lost_runner_leaves_no_record_and_is_red(self):
+        self.red(["pass", ""], ["pass", ""])
+        self.red(["", ""], ["", ""])
+
+    def test_a_build_failure_is_red(self):
+        self.red(["fail", "pass"], ["", "pass"])
+
+    def test_an_empty_report_is_red(self):
+        self.assertEqual(report.classify_ctest("", 0), "incomplete")
+        self.red(["pass"], [report.classify_ctest("", 0)])
+
+    def test_a_run_in_which_every_test_skipped_is_red(self):
+        log = ("1/2 Test   #1: a ......***Skipped   0.01 sec\n2/2 Test   #2: b ......***Skipped   0.01 sec\n"
+               "100% tests passed, 0 tests failed out of 2\n")
+        self.assertEqual(report.classify_ctest(log, 0), "incomplete")
+
+
+class RetireTests(unittest.TestCase):
+    ENTRIES = {name: {} for name in ("passes", "fails", "gone")}
+
+    def retire(self, shard_cases, previous, shards):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for index, cases in enumerate(shard_cases):
+                path = pathlib.Path(tmp) / f"{index}.xml"
+                path.write_text("<testsuite>%s</testsuite>" % "".join(
+                    f'<testcase name="{n}" status="{s}"/>' for n, s in cases), encoding="utf-8")
+                paths.append(str(path))
+            return report.retire_entries(paths, self.ENTRIES, previous, shards)
+
+    def test_a_third_pass_in_a_row_and_a_missing_name_are_reported(self):
+        streaks, removals = self.retire([[("passes", "run")], [("fails", "fail")]], {"passes": 2, "fails": 2}, 2)
+        self.assertEqual((streaks["passes"], streaks["fails"]), (3, 0))
+        self.assertEqual([name for name, _ in removals], ["passes", "gone"])
+
+    def test_a_missing_shard_neither_retires_nor_resets(self):
+        streaks, removals = self.retire([[("fails", "fail")]], {"passes": 2, "gone": 1}, 2)
+        self.assertEqual((streaks["passes"], streaks["gone"], removals), (2, 1, []))
+
+    def test_a_skip_is_not_a_pass(self):
+        streaks, _ = self.retire([[("passes", "notrun"), ("fails", "run"), ("fails", "fail")]], {"passes": 2}, 1)
+        self.assertEqual((streaks["passes"], streaks["fails"]), (0, 0))
 
 
 if __name__ == "__main__":
