@@ -2988,10 +2988,14 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
     // output buses beyond the declared/pre-sized set are zero-filled (above)
     // but not routed — the same safe fallback as before.
     static constexpr std::size_t kMaxOutputBuses = BusBufferSet::kMaxBuses;
+    // A processor with no declared output (a MIDI effect) keeps an active main
+    // output with no channels, or the default ProcessBuffers process() returns
+    // without running it.
+    const bool main_output_active = data.numOutputs > 0 || audioOutputs.empty();
     auto& output_buses = rt_output_buses_;
     output_buses[0] = {
-        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                 proc_out, false, data.numOutputs > 0},
+        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main, proc_out, false,
+                 main_output_active},
         .buffer = output_view,
     };
     std::size_t routed_output_buses = 1;
@@ -3086,7 +3090,7 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
         };
         output64_buses[0] = {
             .info = {"Main Out", 0, BusDirection::Output, BusRole::Main, proc_out, false,
-                     data.numOutputs > 0},
+                     main_output_active},
             .buffer = output64_view,
         };
     }
