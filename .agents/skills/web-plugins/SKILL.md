@@ -660,7 +660,8 @@ Pulp's CLAP adapter answers any other count or width with a silent block and
 port in and out plays every effect and leaves every instrument silent, and the
 PulpGain proofs stay green. Prove a host with an instrument:
 `packages/pulp-web-player/test/wclap-processor-sound.mjs` for the worklet and
-`cloudflare/validate-instruments.mjs` for the assembled pages.
+`cloudflare/validate-pages.mjs` for the assembled pages. Pulp's only in-repo
+instrument module is the unpublished `TestTone` fixture.
 
 ## Landmine: CLAP has no parameter `unit` — only `value_to_text`
 
