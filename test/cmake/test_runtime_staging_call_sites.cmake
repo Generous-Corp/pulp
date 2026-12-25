@@ -36,6 +36,15 @@ foreach(_needle
     endif()
 endforeach()
 
+file(READ "${PULP_SOURCE_DIR}/integrations/pulp-vellum/CMakeLists.txt" _vellum_integration)
+string(FIND "${_vellum_integration}"
+    "pulp_register_macho_linked_runtime_dependency_target(Vellum::SkiaDawnProvider)"
+    _vellum_provider_registration)
+if(_vellum_provider_registration EQUAL -1)
+    list(APPEND _failures
+        "integrations/pulp-vellum/CMakeLists.txt: Vellum's Mach-O provider is not registered for runtime staging")
+endif()
+
 # The retired Vellum D15 provider leaves no linked-runtime staging behind: no
 # Vellum::Gpu runtime is registered, installed or recreated for consumers.
 foreach(_pulp_d15_file core/gpu_audio/CMakeLists.txt tools/cmake/PulpInstallRules.cmake
@@ -97,6 +106,27 @@ foreach(_site IN LISTS _expected_sites)
     if(_found_assert EQUAL -1)
         list(APPEND _failures
             "${_rel_path}: no ${_assert_needle}")
+    endif()
+endforeach()
+
+# Every macOS bundle is also checked for libraries it loads but does not carry.
+# The iOS extension is left out: its flat layout is not what the check reads.
+foreach(_site
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_VST3)"
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_CLAP)"
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_LV2 BINARY_ONLY)"
+        "PulpPluginFormats.cmake|_pulp_check_format_bundle(\${target}_AAX)"
+        "PulpPluginFormats.cmake|pulp_validate_bundle_relocatable(\${target}_AU)"
+        "PulpAppTargets.cmake|_pulp_check_format_bundle(\${target}_Standalone)"
+        "PulpAuv3.cmake|_pulp_check_format_bundle(\${fw_target} BINARY_ONLY)"
+        "PulpAuv3.cmake|_pulp_check_format_bundle(\${host_target})")
+    string(REPLACE "|" ";" _parts "${_site}")
+    list(GET _parts 0 _file)
+    list(GET _parts 1 _needle)
+    file(READ "${PULP_SOURCE_DIR}/tools/cmake/${_file}" _content)
+    string(FIND "${_content}" "${_needle}" _found)
+    if(_found EQUAL -1)
+        list(APPEND _failures "${_file}: no ${_needle}")
     endif()
 endforeach()
 

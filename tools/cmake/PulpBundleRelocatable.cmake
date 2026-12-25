@@ -39,13 +39,52 @@ function(pulp_make_bundle_relocatable target)
 endfunction()
 
 function(pulp_validate_bundle_relocatable target)
+    _pulp_add_relocatable_check(${target} "$<TARGET_FILE_DIR:${target}>/../.." --strict)
+endfunction()
+
+# The check Pulp's own format helpers run on every macOS bundle they build. It
+# always fails the build when the binary needs a library that is not in the
+# bundle, because such a plug-in or app cannot start. A library named by an
+# absolute path outside the bundle (a Homebrew dylib, say) still loads on this
+# machine, so that is a warning unless PULP_STRICT_PORTABLE is ON.
+#
+# BINARY_ONLY checks the binary against its own directory. Use it for formats
+# whose binary does not sit in Contents/MacOS (LV2, the AUv3 framework).
+#
+# The step is added at the end of the calling directory, so it runs after any
+# POST_BUILD copy a project adds after pulp_add_plugin().
+function(_pulp_check_format_bundle target)
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER CALL _pulp_add_format_bundle_check [[${target}]] ${ARGN})")
+endfunction()
+
+function(_pulp_add_format_bundle_check target)
+    cmake_parse_arguments(_check "BINARY_ONLY" "" "" ${ARGN})
+    # A dev-shared module loads its Pulp code from the build tree by design, and
+    # the ship commands refuse it.
+    get_target_property(_dev_shared ${target} PULP_DEV_SHARED_UI)
+    if(IOS OR _dev_shared)
+        return()
+    endif()
+    set(_subject "$<TARGET_FILE_DIR:${target}>/../..")
+    if(_check_BINARY_ONLY)
+        set(_subject "$<TARGET_FILE:${target}>")
+    endif()
+    set(_strictness --strict)
+    if(NOT PULP_STRICT_PORTABLE)
+        list(APPEND _strictness --warn-absolute-paths)
+    endif()
+    _pulp_add_relocatable_check(${target} "${_subject}" ${_strictness})
+endfunction()
+
+function(_pulp_add_relocatable_check target subject)
     if(APPLE AND TARGET ${target})
         find_package(Python3 COMPONENTS Interpreter QUIET)
         set(_py "${Python3_EXECUTABLE}")
         if(NOT _py)
             set(_py python3)
         endif()
-        set(_relocatable_args --strict --label "${target}")
+        set(_relocatable_args ${ARGN} --label "${target}")
         # Sanitizer CI artifacts intentionally depend on the matching compiler
         # runtime in the Xcode toolchain. Keep that exception explicit here so
         # a sanitized release bundle cannot silently pass the shipping guard.
@@ -55,7 +94,7 @@ function(pulp_validate_bundle_relocatable target)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${_py}"
                 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/scripts/check_bundle_relocatable.py"
-                "$<TARGET_FILE_DIR:${target}>/../.."
+                "${subject}"
                 ${_relocatable_args}
             COMMENT "Verifying ${target} bundle is self-contained (relocatable)"
             VERBATIM)

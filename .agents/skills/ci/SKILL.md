@@ -6674,7 +6674,12 @@ bisectable.
   *newly* claiming a whole `<root>/<sub>/**` subsystem another skill already
   claims needs `_doc.scope`, because otherwise every edit under it demands
   several SKILL.md updates, which trains reflexive `Skill-Update: skip`
-  trailers). The first three are whole-tree, since the usual cause is the tree
+  trailers). A `file.md#anchor` pattern claims one section of a shared page
+  (`docs/reference/cli.md#kit`): skill-sync then reads which sections the diff
+  changed, and `empty` rejects an anchor the page does not have, so renaming a
+  mapped heading fails the lint until the map follows. A section or page that
+  cannot be read counts as changed whole. Each new section pattern asks for less
+  than the page did, so it needs its own review. The first three are whole-tree, since the usual cause is the tree
   moving out from under a pattern nobody edited. Runs in `gates.sh`, the pre-push
   hook, and the `Versioning & Skill-Sync` workflow. Its schema is enforced by
   `json_schema_lite.py`, a stdlib validator whose defining property is that an
@@ -10313,6 +10318,10 @@ What it does:
   with `cmake --build … -- -k 0` (Ninja keep-going — `cmake` itself has
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
+- Selects Python 3.13 before the configure. The locked scikit-image has no
+  wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
+  would fail. When a lock update adds that wheel, raise the version here and in
+  `test_nightly_full_build_workflow.py` together.
 - **The run is gated on the BUILD step only.** ctest still runs but is
   *informational*: the nightly runs on GitHub-hosted `macos-15`, which
   lacks the M1's GPU, installed fonts, and registered AU components, so
