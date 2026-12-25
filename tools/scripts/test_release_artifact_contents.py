@@ -58,6 +58,7 @@ def canonical_control_registry_digest() -> str:
     return match.group(1)
 
 INSTALL_RULES = SCRIPT.parents[1] / "cmake" / "PulpInstallRules.cmake"
+SKIA_CACHE = SCRIPT.parents[1] / "cmake" / "PulpSkiaCache.cmake"
 IMPORT_DESIGN_RUNTIME_MANIFEST = (
     SCRIPT.parents[1] / "import-design" / "browser_capture" / "runtime_manifest.txt"
 )
@@ -65,12 +66,20 @@ IMPORT_DESIGN_RUNTIME_MANIFEST = (
 
 class SkiaSdkInstallBoundary(unittest.TestCase):
     def test_source_receipt_archive_is_not_installed(self) -> None:
-        text = INSTALL_RULES.read_text(encoding="utf-8")
-        self.assertEqual(
-            text.count('PATTERN ".skia-source-archive.zip" EXCLUDE'),
-            2,
-            "both resolved and checkout Skia install paths must exclude the "
-            "large validation-only source archive",
+        # The checkout tree is installed by PulpInstallRules.cmake, the resolved
+        # one by pulp_install_skia_tree() in PulpSkiaCache.cmake.
+        for rules in (INSTALL_RULES, SKIA_CACHE):
+            with self.subTest(rules=rules.name):
+                self.assertEqual(
+                    rules.read_text(encoding="utf-8").count(
+                        'PATTERN ".skia-source-archive.zip" EXCLUDE'
+                    ),
+                    1,
+                    "both resolved and checkout Skia install paths must exclude the "
+                    "large validation-only source archive",
+                )
+        self.assertIn(
+            'pulp_install_skia_tree("${SKIA_DIR}")', INSTALL_RULES.read_text(encoding="utf-8")
         )
 
 
