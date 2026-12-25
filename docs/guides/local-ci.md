@@ -7320,6 +7320,12 @@ Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
 nightly Intel workflow unless this one is deliberately retired.
 
+After the Windows Release build succeeds, the workflow runs
+`cmake-pulp-windows-std-exceptions` separately from the main CTest suite.
+The probe builds against the installed SDK and checks that C++ exceptions
+propagate through consumers linked with the Skia and Dawn archives. The
+step fails if the probe is missing or fails.
+
 ### `debug-o0.yml` — the clean -O0 full-suite lane
 
 Decisions contract row #9 requires one unoptimised full-suite lane: an ODR
@@ -7327,8 +7333,9 @@ violation between two TUs that compile different bodies for one header symbol
 is invisible at -O3 (each TU inlines its own copy) and red at -O0 (the linker
 keeps one body for both), and NDEBUG-gated assertions only fire unoptimised.
 `.github/workflows/debug-o0.yml` is that lane. It configures Debug with tests
-ON and examples/GPU OFF, runs the same CTest selection as the Shipyard macOS
-lane, and runs clean on a GitHub-hosted `macos-15` runner (row #8 keeps
+ON and examples/GPU OFF, runs the CTest selection of the Shipyard macOS lane
+minus the `gate-inventory` label (those tests compare against the gate's Release
+configure), and runs clean on a GitHub-hosted `macos-15` runner (row #8 keeps
 ODR-prone lanes out of warm self-hosted build directories).
 
 - Nightly on `main`. A scheduled failure opens, or comments on, one tracking

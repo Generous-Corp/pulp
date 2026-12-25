@@ -458,6 +458,7 @@ TEST_CASE("closing the AU v3 instance closes a contract editor its view still ho
         contract_log().context->params().begin(kGain);
         REQUIRE(instance->store.open_gesture_count() == 1);
 
+        contract_config().write_on_close = kGain;
         // The audio unit's registry goes before its processor. The host still
         // holds the view, so the editor detaches in order, never invalidated.
         instance->sessions.reset();
@@ -465,6 +466,8 @@ TEST_CASE("closing the AU v3 instance closes a contract editor its view still ho
         REQUIRE_FALSE(contract_log().saw("invalidate"));
         REQUIRE(contract_log().live == 0);
         REQUIRE(instance->store.open_gesture_count() == 0);
+        REQUIRE(contract_log().closed_after_owner == 0);
+        REQUIRE(contract_log().value_written_on_close == 0.0f);
         instance.reset();
 
         // The view outlives its instance: resizing, ticking, closing and
