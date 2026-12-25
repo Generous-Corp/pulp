@@ -30,6 +30,11 @@
 #include <clocale>
 #else
 #include <locale.h>
+#if defined(__APPLE__)
+// newlocale, uselocale and locale_t: <locale.h> does not declare them on every
+// Apple SDK (the macOS 15.0 SDK does not), <xlocale.h> does.
+#include <xlocale.h>
+#endif
 #endif
 
 namespace pulp::format::detail {
