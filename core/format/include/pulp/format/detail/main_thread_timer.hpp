@@ -68,6 +68,10 @@ bool post_to_main_thread(std::function<void()>& fn);
 ///
 /// The poll uses the dispatcher's post chain, not MainThreadTimer: an AU may be
 /// destroyed off the main thread, where stopping a timer would wait on it.
+///
+/// stop() cannot withdraw the delayed block already posted, so its code must
+/// outlive the last instance. On Apple it does: dyld never unloads a binary with
+/// thread-local variables, which every Pulp plug-in has (test_clap_unload.cpp).
 class StateDirtyWatch {
     struct State {
         std::recursive_mutex live; ///< held while `tick` runs

@@ -558,6 +558,22 @@ if(PULP_HAS_CLAP)
         pulp::format-clap-core clap Catch2::Catch2WithMain)
     catch_discover_tests(pulp-test-clap-contract-editor)
 
+    # A real .clap module that a test loads, uses and closes at once.
+    if(APPLE)
+        add_library(pulp-test-clap-unload-module MODULE fixtures/clap_unload_module.cpp)
+        target_link_libraries(pulp-test-clap-unload-module PRIVATE pulp::format-clap-core clap)
+        add_library(pulp-test-unload-control-module MODULE fixtures/unload_control_module.cpp)
+        add_executable(pulp-test-clap-unload test_clap_unload.cpp)
+        target_link_libraries(pulp-test-clap-unload PRIVATE
+            clap Catch2::Catch2WithMain "-framework CoreFoundation")
+        target_compile_definitions(pulp-test-clap-unload PRIVATE
+            PULP_CLAP_UNLOAD_MODULE="$<TARGET_FILE:pulp-test-clap-unload-module>"
+            PULP_UNLOAD_CONTROL_MODULE="$<TARGET_FILE:pulp-test-unload-control-module>")
+        add_dependencies(pulp-test-clap-unload
+            pulp-test-clap-unload-module pulp-test-unload-control-module)
+        catch_discover_tests(pulp-test-clap-unload)
+    endif()
+
     # The same source built with the opt-in editor-automation extension, which
     # the plain executable above proves absent.
     add_executable(pulp-test-clap-contract-editor-automation test_clap_contract_editor.cpp)
