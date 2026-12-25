@@ -7,15 +7,15 @@
   "paths": [
     "core/view/include/pulp/view/widget_bridge.hpp",
     "core/view/src/widget_bridge.cpp",
-    "core/view/src/widget_bridge/bridge_dispatch.cpp"
+    "core/view/src/widget_bridge/event_api.cpp"
   ],
   "vellum_inherits": false,
-  "rationale": "The bridge now stays alive until dispatch_native_message() or poll_async_results() returns, also when a script callback closes the editor, and dispatch_native_message() moves to the file with the other dispatch code. Vellum is past its framework transfer and changes its own copy; its work on closing an editor from inside a callback is tracked in the Vellum issue and gets both calls as well.",
+  "rationale": "The bridge now stays alive until dispatch_native_message() or poll_async_results() returns, also when a script callback closes the editor, and dispatch_native_message() moves to the file with the other bridge events. Vellum is past its framework transfer and changes its own copy; its work on closing an editor from inside a callback is tracked in the Vellum issue and gets both calls as well.",
   "vellum_needs_basis": "vellum_ref",
   "vellum_ref": "Generous-Corp/vellum#1594",
   "covers_commits": [
     "0c24069435ddaf2d5c3bc9c18e7bd43d8c3d3ffc",
-    "6492b602961ac39ebe430ed667d717830fdde5ef",
+    "a25580f1651c39b8ee81b1ef913ab0d8cd6f61fb",
     "b36071ac5bf065738feec1fec9460132a4c5689c",
     "d0c530d61fa708d87d0c93d7ca46010fc13582f1"
   ]
