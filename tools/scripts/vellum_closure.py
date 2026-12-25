@@ -48,6 +48,18 @@ SKIA_ASSET_STAMP = ".skia-asset-sha256"
 # lists as a dependency of every real target.
 GENERATOR_UTILITY_TARGETS = frozenset({"ZERO_CHECK", "ALL_BUILD", "INSTALL", "PACKAGE", "RUN_TESTS"})
 
+# Targets a closure leaves out because Vellum has its own copy of their sources,
+# with exactly the sources left out. A target with any other source stays in the
+# closure's links, where the gate and export refuse it.
+#
+# windows_std_exceptions.cpp keeps the exception classes of the Skia and Dawn
+# archives out of a Windows image. Each repository links those archives itself,
+# so each has the file: Vellum's is gpu-runtime/src/windows_std_exceptions.cpp.
+# Both copies go when https://github.com/Generous-Corp/vellum/issues/1568 is done.
+SOURCES_VELLUM_ALREADY_HAS = {
+    "pulp-windows-std-exceptions": ("tools/cmake/windows_std_exceptions.cpp",),
+}
+
 # The static archive FindSkia.cmake links (libskia.a, or skia.lib on Windows).
 SKIA_ARCHIVE_NAMES = frozenset({"libskia.a", "skia.lib"})
 SYSTEM_RE = re.compile(r"^@system/(?P<package>[^/]+)/(?P<version>[^/]+)(?:/|$)")
@@ -2469,6 +2481,9 @@ def target_manifest(source: Path, build: Path, names: list[str], synthetic: dict
             # A Visual Studio or Xcode generator adds its own utility targets to
             # every target's dependencies; they are not part of the closure.
             if dep_name in GENERATOR_UTILITY_TARGETS:
+                continue
+            if dep_data and dep_name in SOURCES_VELLUM_ALREADY_HAS and SOURCES_VELLUM_ALREADY_HAS[dep_name] == tuple(
+                    normalized_path(codemodel_path(item["path"], source)) for item in dep_data.get("sources", [])):
                 continue
             if dep_name:
                 links.add(dep_name)

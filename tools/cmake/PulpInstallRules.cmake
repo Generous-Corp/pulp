@@ -1192,6 +1192,9 @@ install(FILES
     # Included by FindSkia.cmake relative to its own directory.
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpSkiaDawnProvider.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpSkiaIcuData.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpLinkObjects.cmake"
+    # Compiled by FindSkia.cmake in every Windows consumer.
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/windows_std_exceptions.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpInfoPlist.aax.in"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpInfoPlist.au.in"
     # Every plist template a format helper can reach must ship. PulpPluginFormats
