@@ -28,9 +28,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT = Path(__file__).parent / "resolve_runs_on.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BUILD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build.yml"
+# Each path is one literal: the script-input scanner records only those.
+SCRIPT = REPO_ROOT / "tools/scripts/resolve_runs_on.py"
+BUILD_WORKFLOW = REPO_ROOT / ".github/workflows/build.yml"
 
 _SPEC = importlib.util.spec_from_file_location("resolve_runs_on_under_test", SCRIPT)
 resolver = importlib.util.module_from_spec(_SPEC)
