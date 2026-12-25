@@ -700,7 +700,8 @@ boundary when the dependency row changes.
 
 The `vellum-gpu-runtime` row is derived from `pulp.lock`: its version and commit
 must match the lock's Vellum tag and sha, and `audit.py --strict` fails when they
-differ. Edit the lock and the row together.
+differ. `tools/deps/pulp_lock_update.py` writes the lock, both Vellum rows and the
+`NOTICE.md` commit together; do not edit them by hand.
 
 ## Commit IDs are 40 or 64 hex
 
