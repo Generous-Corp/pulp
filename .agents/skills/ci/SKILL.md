@@ -10321,6 +10321,10 @@ What it does:
   with `cmake --build … -- -k 0` (Ninja keep-going — `cmake` itself has
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
+- Selects Python 3.13 before the configure. The locked scikit-image has no
+  wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
+  would fail. When a lock update adds that wheel, raise the version here and in
+  `test_nightly_full_build_workflow.py` together.
 - **The run is gated on the BUILD step only.** ctest still runs but is
   *informational*: the nightly runs on GitHub-hosted `macos-15`, which
   lacks the M1's GPU, installed fonts, and registered AU components, so
@@ -11655,6 +11659,16 @@ macos-15 + ubuntu-24.04: builds Pulp, `cmake --install`s it to a temp
 prefix, then configures a minimal downstream `find_package(Pulp)` +
 `pulp_add_plugin(...)` project against that prefix. Failures here
 match what a real downstream (e.g. Spectr) would hit.
+
+On Linux it also runs `tools/ci/documented_packages_smoke.sh`, which builds an
+editor plug-in in a clean `ubuntu:24.04` container with exactly the packages the
+`apt-get install` line of `docs/guides/platforms/linux.md` names. If that fails
+because a library is missing, either stop the SDK from needing it (load it at
+run time, as Pulp does with libjack) or add it to the guide and to
+`kDevPackages` in `tools/cli/cli_doctor_helpers.cpp`. Adding it to the runner's
+own package set hides the fault from users. The target check beside it rejects
+a system library named by full path: `${X11_LIBRARIES}` and most `Find*` results
+are paths, and a static library passes its link line on to every consumer.
 
 Defense-in-depth guard: greps the installed CMake config files for
 `${CMAKE_SOURCE_DIR}/tools/cmake/...` or `${CMAKE_SOURCE_DIR}/core/...` —

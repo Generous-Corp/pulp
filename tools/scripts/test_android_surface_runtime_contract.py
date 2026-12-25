@@ -30,6 +30,10 @@ KOTLIN = (
 ).read_text(encoding="utf-8")
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 ANDROID_OPTIONS = (ROOT / "tools" / "cmake" / "PulpAndroidOptions.cmake").read_text(encoding="utf-8")
+VELLUM_ANDROID = (ROOT / "integrations" / "pulp-vellum-android" / "CMakeLists.txt").read_text(
+    encoding="utf-8"
+)
+VELLUM_RESOLVE = (ROOT / "tools" / "cmake" / "PulpVellumResolve.cmake").read_text(encoding="utf-8")
 UI_OFF_JNI = (ROOT / "core" / "platform" / "src" / "android" / "ui_off_jni.cpp").read_text(
     encoding="utf-8"
 )
@@ -136,6 +140,21 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
             "nativeOnDrop",
         ):
             self.assertIn(f"Java_com_pulp_render_PulpSurfaceView_{name}", UI_OFF_JNI)
+
+    def test_vellum_ui_is_opt_in_and_excludes_the_legacy_host(self) -> None:
+        self.assertIn("option(PULP_ANDROID_VELLUM_UI", ANDROID_OPTIONS)
+        self.assertIn("PULP_ANDROID_VELLUM_UI AND PULP_ANDROID_UI", ANDROID_OPTIONS)
+        # Asking for the UI asks for the SDK, through the one resolver.
+        self.assertIn("    PULP_ANDROID_VELLUM_UI\n", VELLUM_RESOLVE)
+        self.assertIn(
+            "    if(PULP_ANDROID_VELLUM_UI)\n"
+            "        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)\n"
+            "    endif()\n",
+            CMAKE,
+        )
+        self.assertIn("find_package(Vellum CONFIG REQUIRED", VELLUM_ANDROID)
+        self.assertIn("target_link_libraries(pulp-vellum-android INTERFACE", VELLUM_ANDROID)
+        self.assertNotIn("pulp::", VELLUM_ANDROID)
 
     def test_ui_off_defines_every_declared_native(self) -> None:
         # The APK export check runs only on push and nightly; this is the
