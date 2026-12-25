@@ -8,6 +8,9 @@ plugins {
     id("jacoco")
 }
 
+// ./gradlew assembleDebug -Ppulp.android.vellumUi=true links the Vellum SDK.
+val vellumUi = providers.gradleProperty("pulp.android.vellumUi").orNull == "true"
+
 android {
     namespace = "com.pulp.app"
     compileSdk = 35
@@ -35,6 +38,7 @@ android {
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DPULP_ENABLE_GPU=OFF",
                     "-DPULP_ANDROID_UI=OFF",
+                    "-DPULP_ANDROID_VELLUM_UI=${if (vellumUi) "ON" else "OFF"}",
                     "-DSKIA_DIR=${rootProject.projectDir}/../external/skia-build",
                     "-DPULP_BUILD_TESTS=OFF",
                     "-DPULP_BUILD_EXAMPLES=OFF",
