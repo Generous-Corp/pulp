@@ -14707,6 +14707,12 @@ in the mode whatever the option's default is. `pulp.lock` is on the lane's
 SDK the lane resolves. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
 
+The editor-host job has 120 minutes. A run that hits the limit ends as
+`cancelled`, and the steps that run last (installed SDK smoke, MCP UI tools, Yoga
+fixtures, negative control) then have no result, so check the step list, not only
+the job's test totals. No other budget depends on this number; the stale-run
+reaper cancels a run only after 240 minutes.
+
 The lane is also the one CI place that compares Pulp's trace categories with
 the SDK's (`pulp-vellum-trace-categories`, label `pulp-vellum`): a tracing
 build against a tracing Vellum SDK compiles Pulp's trace macros against the

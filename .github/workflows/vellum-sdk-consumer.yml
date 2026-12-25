@@ -162,7 +162,8 @@ jobs:
     # The resolver rejects pulp-build* and pulp-preamble* labels, so this
     # advisory lane never takes a runner the required macos gate needs.
     runs-on: ${{ fromJSON(needs.resolve-advisory-macos.outputs.selector_json) }}
-    timeout-minutes: 90
+    # A green run takes 75 to 80 minutes; a slow runner needs about 100.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1
 
