@@ -305,7 +305,7 @@ fn locate_binaries_rejects_non_file_optional_sibling() {
     fs::write(td.path().join(pulp_basename()), b"pulp").unwrap();
     fs::create_dir(td.path().join(cpp_basename())).unwrap();
     let error = locate_binaries_in_archive(td.path()).unwrap_err();
-    assert!(error.to_string().contains("non-file pulp-cpp entry"));
+    assert!(error.to_string().contains(&format!("non-file {} entry", cpp_basename())));
 }
 
 #[test]
