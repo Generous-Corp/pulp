@@ -1805,8 +1805,8 @@ class BuildCovLockTests(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, "root may signal every process")
     def test_a_live_owner_that_refuses_signals_is_not_reclaimed(self) -> None:
         # Process 1 is alive and belongs to root, so `kill -0 1` is refused.
-        with self.assertRaises(PermissionError):
-            os.kill(1, 0)
+        refused = subprocess.run(["kill", "-0", "1"], capture_output=True, check=False)
+        self.assertNotEqual(refused.returncode, 0)
         self.lock.mkdir(parents=True)
         (self.lock / "pid").write_text("1", encoding="utf-8")
         with self.assertRaises(subprocess.TimeoutExpired):
