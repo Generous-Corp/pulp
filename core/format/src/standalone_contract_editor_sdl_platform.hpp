@@ -3,11 +3,13 @@
 // The contract-editor standalone's SDL display and native window handles.
 // Private to core/format.
 
-#include <pulp/format/editor_host.hpp>
-
 #include <SDL3/SDL.h>
 
 #include <string>
+
+namespace pulp::format {
+struct NativeParent;
+}
 
 namespace pulp::format::detail {
 

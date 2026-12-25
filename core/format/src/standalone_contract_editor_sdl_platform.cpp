@@ -1,5 +1,6 @@
 #include "standalone_contract_editor_sdl_platform.hpp"
 
+#include <pulp/format/editor_host.hpp>
 #include <pulp/runtime/log.hpp>
 
 #include <cstdint>
