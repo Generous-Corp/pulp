@@ -2627,7 +2627,13 @@ Users can drag a row out of `PluginManagerPanel` and drop it onto a
 graph editor surface to add a plugin node. The panel itself stays
 surface-agnostic — it emits `on_row_drag_start` / `on_row_drag_end`
 callbacks with the row payload, and hosts wire the drop into whichever
-graph the cursor landed on.
+graph the cursor landed on. The Vellum panel (`pulp::vellum_graph`) also emits
+`on_row_drag_cancel` when a started drag is cancelled, for example because its
+window closed: tear down the drop preview there and add nothing.
+
+Any Vellum view whose `on_mouse_up` commits something (a drop, a connection, a
+selection) must override `on_mouse_cancel`. The base class forwards a cancel to
+`on_mouse_up`, so without the override a cancel commits.
 
 Panel contract:
 
