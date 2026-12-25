@@ -327,6 +327,12 @@ A library the export carries only because another target links it, such as
 `pulp-wgsl` (pulp-render links it), installs its archive but no headers:
 register the stem, and there is no public header to classify.
 
+In the same file, never pass `install(DIRECTORY)` a path that may come from an
+environment variable or a Python script without turning `\` into `/` first, as
+`pulp_install_skia_tree()` does. CMake writes the path into
+`cmake_install.cmake` unescaped, so on Windows `C:\Users` stops
+`cmake --install` with a syntax error, and no SDK is installed.
+
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime
 operations, grants, policy, risk decisions, instances, activation, sessions,

@@ -275,4 +275,14 @@ void GraphEditorView::on_mouse_up(::vellum::view::Point pos) {
     request_repaint();
 }
 
+// Without this the base class turns a cancel into on_mouse_up, which would
+// connect the cable when the pointer is over a port.
+void GraphEditorView::on_mouse_cancel(::vellum::view::Point) {
+    if (!dragging_)
+        return;
+    dragging_ = false;
+    drag_src_port_ = -1;
+    request_repaint();
+}
+
 } // namespace pulp::vellum_graph
