@@ -452,6 +452,27 @@ def _cpp_escape(s: str) -> str:
     return "".join(out)
 
 
+# MSVC before 14.51 rejects a string literal of more than 16380 bytes (C2026).
+# The limit counts each literal before adjacent ones are joined. Same size as
+# the pieces tools/cmake/PulpCppStringChunks.cmake writes.
+LITERAL_CHUNK_BYTES = 4096
+
+
+def _cpp_literal(s: str, indent: str) -> str:
+    """`s` as C++ string literals, one per line, that the compiler joins."""
+    chunks: list[list[str]] = [[]]
+    size = 0
+    for c in s:
+        escaped = _cpp_escape(c)
+        width = len(escaped.encode("utf-8"))
+        if size + width > LITERAL_CHUNK_BYTES:
+            chunks.append([])
+            size = 0
+        chunks[-1].append(escaped)
+        size += width
+    return f"\n{indent}".join(f'"{"".join(chunk)}"' for chunk in chunks)
+
+
 HEADER = """// migration_index.cpp — GENERATED at CMake configure time.
 //
 // Source: tools/scripts/build_migration_index.py
@@ -510,8 +531,8 @@ def emit_cpp(entries: list[Entry]) -> str:
         buf.append(f'        "{_cpp_escape(e.version)}",\n')
         buf.append(f'        {"true" if e.breaking else "false"},\n')
         buf.append(f'        "{_cpp_escape(e.applies_if)}",\n')
-        buf.append(f'        "{_cpp_escape(e.summary)}",\n')
-        buf.append(f'        "{_cpp_escape(e.body)}",\n')
+        buf.append(f'        {_cpp_literal(e.summary, " " * 8)},\n')
+        buf.append(f'        {_cpp_literal(e.body, " " * 8)},\n')
         buf.append("    },\n")
     buf.append("};\n\n")
     buf.append(FOOTER)
