@@ -112,9 +112,8 @@ public:
                 ? static_cast<unsigned long>(options_.background_rgb & 0xFFFFFFu)
                 : BlackPixel(display_, screen_);
         scale_ = detect_dpi_scale(display_);
-        child_ = XCreateSimpleWindow(
-            display_, root_win, 0, 0, pixel_w(), pixel_h(), 0,
-            BlackPixel(display_, screen_), background_pixel);
+        child_ = XCreateSimpleWindow(display_, root_win, 0, 0, pixel_w(), pixel_h(), 0,
+                                     BlackPixel(display_, screen_), background_pixel);
         if (!child_) {
             runtime::log_warn("X11PluginViewHost: XCreateSimpleWindow failed");
             return;

@@ -243,6 +243,14 @@ TEST_CASE("program editor scrolls so every slot can be reached",
     wheel.scroll_delta_y = -100000.0f;
     editor.on_mouse_event(wheel);
     REQUIRE(editor.scroll_offset() == 0.0f);
+
+    // A trackpad delta is pixels; a wheel delta is lines of 40 pixels.
+    wheel.scroll_delta_y = 2.0f;
+    editor.on_mouse_event(wheel);
+    REQUIRE(editor.scroll_offset() == 2.0f);
+    wheel.scroll_precise = false;
+    editor.on_mouse_event(wheel);
+    REQUIRE(editor.scroll_offset() == 82.0f);
 }
 
 TEST_CASE("program editor raster draws the header and the selected slot only",

@@ -241,9 +241,7 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
         [this](uint32_t w, uint32_t h) -> bool {
             if (!plugFrame) return false;
             const bool accepted = detail::negotiate_preferred_size(
-                bridge_, w, h,
-                [this](uint32_t requested_width,
-                       uint32_t requested_height) -> bool {
+                bridge_, w, h, [this](uint32_t requested_width, uint32_t requested_height) -> bool {
                     return request_host_size(requested_width, requested_height);
                 });
             if (!accepted) return false;

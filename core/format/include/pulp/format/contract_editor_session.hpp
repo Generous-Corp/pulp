@@ -277,6 +277,9 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     std::uint32_t snap_width_ = 0;
     std::uint32_t snap_height_ = 0;
     std::atomic<bool> owner_gone_{false};
+    // Expires with the session, so tick() sees a host that closed the editor
+    // from inside it.
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
 } // namespace pulp::format
