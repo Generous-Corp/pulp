@@ -125,7 +125,7 @@ class CommandTests(unittest.TestCase):
 
             def ctest(*args: str) -> str:
                 return subprocess.run(["ctest", "--test-dir", str(root / "b"), *args],
-                                      check=True, capture_output=True, text=True).stdout
+                                      check=True, capture_output=True, encoding="utf-8").stdout
 
             index, inventory = root / "index.txt", root / "inventory.json"
             seen = []
