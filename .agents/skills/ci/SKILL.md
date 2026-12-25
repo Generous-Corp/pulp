@@ -437,8 +437,11 @@ the wrapper supplies bounded parallelism and the shared build-directory lock.
 ### Visual Studio builds need `CL=-MP` to compile a project's files in parallel
 
 The job count of `cmake --build` only runs Visual Studio projects side by side;
-each project still compiles one file at a time. Setting `CL: -MP` in the build
+each project still compiles one file at a time. Setting `CL` to `-MP` in the build
 step's `env:` compiles the files in parallel too, without touching a CMake file.
+Each project then uses all cores, so the compilers multiply with the job count and
+exceed the share the governor grants. Use it on hosted machines only, as
+`software-gpu-proof.yml` does with `runner.environment == 'github-hosted'`.
 Write `-MP`, not `/MP`: Git Bash rewrites a value that starts with a slash as a
 path before the compiler reads it. Ninja builds already run per file and gain
 nothing. Keep it out of the workflows whose build output ships.
