@@ -434,6 +434,15 @@ build steps through the governor. Keep each runner's existing build directory,
 Release configuration, log tee, and platform-specific test flow unchanged;
 the wrapper supplies bounded parallelism and the shared build-directory lock.
 
+### Visual Studio builds need `CL=-MP` to compile a project's files in parallel
+
+The job count of `cmake --build` only runs Visual Studio projects side by side;
+each project still compiles one file at a time. Setting `CL: -MP` in the build
+step's `env:` compiles the files in parallel too, without touching a CMake file.
+Write `-MP`, not `/MP`: Git Bash rewrites a value that starts with a slash as a
+path before the compiler reads it. Ninja builds already run per file and gain
+nothing. Keep it out of the workflows whose build output ships.
+
 ## Focused builds are a dev-loop default, never a landing signal
 
 ### Build commands emitted by diagnostics and remediations
