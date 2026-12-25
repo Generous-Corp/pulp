@@ -748,7 +748,11 @@ if(NOT WIN32 AND TARGET pulp-format-core)
         HEADER pulp/format/reload/reloadable_editor_shell.hpp USAGE pulp-format-core
         DEFINITIONS PULP_FORMAT_LEGACY_VIEW=0
         FORBID "reload/(reloadable_shell_core|processor_hotswap_slot|reload_controller|reload_library|reload_transaction)\\.hpp"
-        MAX_LINES 85000 LABELS "format;reload;header-weight")
+        # About 5,000 lines over each measurement: 80,282 with libc++, 102,790
+        # with GCC 15's libstdc++. Pulp's and choc's share is the same 7,400
+        # lines in both; the difference is the standard library.
+        MAX_LINES 85000 MAX_LINES_LIBSTDCXX 108000
+        LABELS "format;reload;header-weight")
 endif()
 
 # A target that defines one PULP_FORMAT_LEGACY_VIEW value while linking a

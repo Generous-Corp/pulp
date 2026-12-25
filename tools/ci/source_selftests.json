@@ -364,11 +364,8 @@
     {
       "name": "clean-worktree-builds-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_worktree_builds"
+        "{repo}/tools/scripts/test_clean_worktree_builds.py"
       ],
-      "cwd": "{repo}/tools/scripts",
       "timeout": 600.0
     },
     {
@@ -1414,6 +1411,12 @@
         "{repo}/test/../tools/import-validation/test_check_palette_health.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "parallel-unittest-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_parallel_unittest.py"
+      ]
     },
     {
       "name": "patched-os-name-path-lint-selftest",

@@ -35,7 +35,8 @@ on a real PR. Do them in order.
 1. **Run `tools/scripts/gates.sh origin/main` before every push.** It runs the
    offline gates CI runs, including both halves of the required `Vellum freeze`
    check, over the merge-base range. After a failed quick check it skips the
-   stages that take minutes and lists them NOT CHECKED; `--keep-going` runs
+   stages that take minutes and lists them NOT CHECKED; after failed generated
+   test manifests it skips the suites that follow. `--keep-going` runs
    them. **On a host that carries the required gate
    VMs it refuses its heavy half.** `tools/scripts/gate_host_policy.sh` reads
    `tartci host-profile`, not the hostname: when `TARTCI_SERVES_GATE=1` and
@@ -433,6 +434,18 @@ The cross-platform software-GPU workflow also routes its Linux and Windows
 build steps through the governor. Keep each runner's existing build directory,
 Release configuration, log tee, and platform-specific test flow unchanged;
 the wrapper supplies bounded parallelism and the shared build-directory lock.
+
+### Visual Studio builds need `CL=-MP` to compile a project's files in parallel
+
+The job count of `cmake --build` only runs Visual Studio projects side by side;
+each project still compiles one file at a time. Setting `CL` to `-MP` in the build
+step's `env:` compiles the files in parallel too, without touching a CMake file.
+Each project then uses all cores, so the compilers multiply with the job count and
+exceed the share the governor grants. Use it on hosted machines only, as
+`software-gpu-proof.yml` does with `runner.environment == 'github-hosted'`.
+Write `-MP`, not `/MP`: Git Bash rewrites a value that starts with a slash as a
+path before the compiler reads it. Ninja builds already run per file and gain
+nothing. Keep it out of the workflows whose build output ships.
 
 ## Focused builds are a dev-loop default, never a landing signal
 
@@ -1541,6 +1554,27 @@ selftests on the standard library so they can run in CI without this venv.
 Bootstrap also tries the original `PYTHON` command or path as its venv base:
 an override can meet the version floor while still needing the declared modules.
 Do not replace that override with the picker's fallback before bootstrap runs.
+
+## Off-gate reports are grouped by lane and ref
+
+`offgate-report.yml` keys its concurrency group on both. A group keeps one
+pending run, so grouped by lane alone a pull request's report, which writes
+nothing, could cancel main's.
+
+## A green coverage job can hold failing Python tests
+
+The Python pass in `coverage.yml` is `continue-on-error`, so read its log for
+`=== FAIL:` rather than the job's colour. A test that only means something on
+macOS goes in `MACOS_ONLY_TESTS` in `run_python_coverage.py`, with the reason.
+This pass runs on Linux only, so register such a file with CTest under
+`if(APPLE)` or it runs nowhere.
+A new module under `core/` needs a tier in `ci/coverage-targets.yaml`.
+
+## Images from a failed `--fail-below` import
+
+The test's temporary directory is deleted with the job, so the case copies it to
+`build/test/fail-below-artifacts/` on failure and `build.yml` uploads that with
+`ctest-logs-<key>`.
 
 ## Every test file must run somewhere
 
@@ -5607,7 +5641,7 @@ tools/scripts/host_vitals.sh --json     # machine-readable
   is clean and equals the commit's own tree, reached from the previously pushed
   head by first parents. The hook prints `DIFF COVERAGE BUILD SKIPPED:
   merge-only push`. A hand-edited merge, a conflict resolution, any other
-  commit, or any detection error runs the full build; CI still runs coverage.
+  commit, or any detection error runs the full build.
   On a tartci gate host (m3, `TARTCI_ROLE` not `light`) the hook refuses the
   build and reports `diff coverage: NOT CHECKED`; that refusal is never what
   blocks the push (with `PULP_SKIP_DIFF_COVER=1` or
@@ -10660,7 +10694,13 @@ a runner on PRs. No coverage runner is allocated on a docs PR.
 advisory`, and is not in protected main's required-check set. It may report red
 without blocking queue admission, but it must still fail honestly when its
 inputs or threshold fail.
-It has `needs: [classify, coverage]` + `if: always() && github.event_name
+It does not run at present: the workflow starts for a pull request only on
+`auto_merge_enabled`, and the job leaves that event out. On that event the
+coverage reports do go to Codecov, whose advisory `codecov/patch` check then
+measures the diff. The fleet's landing path does not enable auto-merge, so for
+those pull requests the pre-push build is the only measurement, and a push from
+a gate host has none.
+When it runs, it has `needs: [classify, coverage]` + `if: always() && github.event_name
 == 'pull_request'`, and its first step ("Evaluate coverage gate
 preconditions", id `gate_preconditions`) implements **exactly three
 terminal cases**:
@@ -13409,7 +13449,7 @@ the emitted annotation at line start (`##[error]Hosted macOS coverage has less t
 ## Coverage-on-main can go red from a time-budget kill (not a code failure) (2026-07-15)
 
 The `Coverage` workflow (`coverage.yml`) is **advisory** — never a merge gate (the
-authoritative gate is the separate `Diff coverage required` check). It runs the instrumented
+`Diff coverage advisory` job in it does not run at present). It runs the instrumented
 build + full ctest suite under an internal watchdog that SIGTERMs the suite before the job cap
 and **drops any partial Cobertura report**. Historically only the `os-windows` leg was
 neutralized (job-level `continue-on-error: matrix.os=='windows'`), on the assumption that
@@ -14723,6 +14763,12 @@ in the mode whatever the option's default is. `pulp.lock` is on the lane's
 `paths:` because its commit pins the gpu-runtime source Pulp builds beside the
 SDK the lane resolves. A consumer that cannot run in the mode goes on the driver's own list
 with a reason, never silently skipped.
+
+The editor-host job has 120 minutes. A run that hits the limit ends as
+`cancelled`, and the steps that run last (installed SDK smoke, MCP UI tools, Yoga
+fixtures, negative control) then have no result, so check the step list, not only
+the job's test totals. No other budget depends on this number; the stale-run
+reaper cancels a run only after 240 minutes.
 
 The lane is also the one CI place that compares Pulp's trace categories with
 the SDK's (`pulp-vellum-trace-categories`, label `pulp-vellum`): a tracing

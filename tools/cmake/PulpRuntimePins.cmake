@@ -49,6 +49,44 @@ function(_pulp_runtime_pins_skia version_md out_release out_commit out_builder_r
     set(${out_builder_ref} "${_builder_ref}" PARENT_SCOPE)
 endfunction()
 
+# The VERSION.md that describes the linked Skia. A generation of the shared
+# cache holds only the release archive, so it has none; when its archive digest
+# is one the checkout's Skia pin publishes, the checkout's VERSION.md describes
+# it. Any other SKIA_DIR keeps its own, missing or not.
+function(_pulp_runtime_pins_skia_version_md root skia_dir out)
+    set(_checkout "${root}/external/skia-build/VERSION.md")
+    if(NOT skia_dir)
+        set(${out} "${_checkout}" PARENT_SCOPE)
+        return()
+    endif()
+    set(${out} "${skia_dir}/VERSION.md" PARENT_SCOPE)
+    if(EXISTS "${skia_dir}/VERSION.md" OR NOT EXISTS "${skia_dir}/.skia-asset-sha256")
+        return()
+    endif()
+    file(READ "${skia_dir}/.skia-asset-sha256" _sha)
+    string(STRIP "${_sha}" _sha)
+    file(READ "${root}/tools/deps/manifest.json" _manifest)
+    string(JSON _count LENGTH "${_manifest}" dependencies)
+    math(EXPR _last "${_count} - 1")
+    foreach(_i RANGE ${_last})
+        string(JSON _name GET "${_manifest}" dependencies ${_i} name)
+        if(NOT _name STREQUAL "Skia")
+            continue()
+        endif()
+        string(JSON _assets GET "${_manifest}" dependencies ${_i} determinism release_assets)
+        string(JSON _asset_count LENGTH "${_assets}")
+        math(EXPR _asset_last "${_asset_count} - 1")
+        foreach(_a RANGE ${_asset_last})
+            string(JSON _key MEMBER "${_assets}" ${_a})
+            string(JSON _pinned ERROR_VARIABLE _error GET "${_assets}" "${_key}" sha256)
+            if(_pinned STREQUAL _sha)
+                set(${out} "${_checkout}" PARENT_SCOPE)
+                return()
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
 # Explicit Windows provider packages may intentionally omit VERSION.md. Their
 # toolchain receipt carries the independently hash-bound producer identity so a
 # consumer does not borrow the identity of its own checkout.
@@ -147,10 +185,7 @@ function(pulp_configure_runtime_pins)
     # An explicit provider owns its identity even when its metadata is missing.
     # Let the parser report unknown values rather than borrowing the checkout's
     # bundled prebuilt identity for a different set of linked archives.
-    set(_version_md "${_root}/external/skia-build/VERSION.md")
-    if(SKIA_DIR)
-        set(_version_md "${SKIA_DIR}/VERSION.md")
-    endif()
+    _pulp_runtime_pins_skia_version_md("${_root}" "${SKIA_DIR}" _version_md)
     _pulp_runtime_pins_skia("${_version_md}"
         _skia_release _skia_commit _skia_builder_ref)
     set(_provider_metadata "")
