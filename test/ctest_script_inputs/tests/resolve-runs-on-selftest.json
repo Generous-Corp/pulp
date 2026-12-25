@@ -3,6 +3,8 @@
  "record": {
   "entry": "tools/scripts/test_resolve_runs_on.py",
   "inputs": [
+   ".github/workflows/build.yml",
+   "tools/scripts/resolve_runs_on.py",
    "tools/scripts/test_resolve_runs_on.py"
   ],
   "kind": "python"
