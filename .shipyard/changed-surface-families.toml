@@ -1058,53 +1058,6 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-gpu_fault_hooks_release_gate"
-paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
-tests = [
-  "a2t-repin-selftest",
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-fault-hooks-release-gate",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
 name = "script-readers-inspect_control_include_check"
 paths = ["tools/scripts/inspect_control_include_check.py"]
 tests = [
@@ -6367,101 +6320,6 @@ tests = [
   "gpu-audio-provider-identity-selftest",
   "gpu-dpr-runner-selftest",
   "gpu-dpr-web-adapter-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
-name = "script-readers-test_gpu_fault_hooks_release_gate"
-paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
-tests = [
-  "a2t-repin-selftest",
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-fault-hooks-release-gate-macos-selftest",
-  "gpu-fault-hooks-release-gate-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
-name = "script-readers-test_gpu_fault_hooks_release_gate_macos"
-paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
-tests = [
-  "a2t-repin-selftest",
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-fault-hooks-release-gate-macos-selftest",
   "gpu-first-visible-acceptance-selftest",
   "gpu-first-visible-campaign-selftest",
   "gpu-first-visible-external-adapter-selftest",
@@ -12809,7 +12667,6 @@ paths = [
   "tools/scripts/gpu_audio_header_vocabulary_guard.py",
   "tools/scripts/gpu_audio_p4_lead_campaign.py",
   "tools/scripts/gpu_dpr_test_support.py",
-  "tools/scripts/gpu_fault_hooks_release_gate.py",
   "tools/scripts/host_quirks_staleness.py",
   "tools/scripts/inspect_control_include_check.py",
   "tools/scripts/install_shipyard_token_check.py",
@@ -13035,8 +12892,6 @@ paths = [
   "tools/scripts/test_gpu_dpr_runner.py",
   "tools/scripts/test_gpu_dpr_v2_evidence.py",
   "tools/scripts/test_gpu_dpr_web_adapter.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate_macos.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py",
   "tools/scripts/test_gpu_first_visible_a3_campaign.py",
@@ -13501,7 +13356,6 @@ paths = [
   "tools/scripts/gpu_audio_header_vocabulary_guard.py",
   "tools/scripts/gpu_audio_p4_lead_campaign.py",
   "tools/scripts/gpu_dpr_test_support.py",
-  "tools/scripts/gpu_fault_hooks_release_gate.py",
   "tools/scripts/host_quirks_staleness.py",
   "tools/scripts/inspect_control_include_check.py",
   "tools/scripts/install_shipyard_token_check.py",
@@ -13727,8 +13581,6 @@ paths = [
   "tools/scripts/test_gpu_dpr_runner.py",
   "tools/scripts/test_gpu_dpr_v2_evidence.py",
   "tools/scripts/test_gpu_dpr_web_adapter.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate_macos.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py",
   "tools/scripts/test_gpu_first_visible_a3_campaign.py",
