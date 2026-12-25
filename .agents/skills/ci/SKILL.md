@@ -5585,7 +5585,7 @@ tools/scripts/host_vitals.sh --json     # machine-readable
   is clean and equals the commit's own tree, reached from the previously pushed
   head by first parents. The hook prints `DIFF COVERAGE BUILD SKIPPED:
   merge-only push`. A hand-edited merge, a conflict resolution, any other
-  commit, or any detection error runs the full build; CI still runs coverage.
+  commit, or any detection error runs the full build.
   On a tartci gate host (m3, `TARTCI_ROLE` not `light`) the hook refuses the
   build and reports `diff coverage: NOT CHECKED`; that refusal is never what
   blocks the push (with `PULP_SKIP_DIFF_COVER=1` or
@@ -10611,7 +10611,13 @@ a runner on PRs. No coverage runner is allocated on a docs PR.
 advisory`, and is not in protected main's required-check set. It may report red
 without blocking queue admission, but it must still fail honestly when its
 inputs or threshold fail.
-It has `needs: [classify, coverage]` + `if: always() && github.event_name
+It does not run at present: the workflow starts for a pull request only on
+`auto_merge_enabled`, and the job leaves that event out. On that event the
+coverage reports do go to Codecov, whose advisory `codecov/patch` check then
+measures the diff. The fleet's landing path does not enable auto-merge, so for
+those pull requests the pre-push build is the only measurement, and a push from
+a gate host has none.
+When it runs, it has `needs: [classify, coverage]` + `if: always() && github.event_name
 == 'pull_request'`, and its first step ("Evaluate coverage gate
 preconditions", id `gate_preconditions`) implements **exactly three
 terminal cases**:
@@ -13360,7 +13366,7 @@ the emitted annotation at line start (`##[error]Hosted macOS coverage has less t
 ## Coverage-on-main can go red from a time-budget kill (not a code failure) (2026-07-15)
 
 The `Coverage` workflow (`coverage.yml`) is **advisory** — never a merge gate (the
-authoritative gate is the separate `Diff coverage required` check). It runs the instrumented
+`Diff coverage advisory` job in it does not run at present). It runs the instrumented
 build + full ctest suite under an internal watchdog that SIGTERMs the suite before the job cap
 and **drops any partial Cobertura report**. Historically only the `os-windows` leg was
 neutralized (job-level `continue-on-error: matrix.os=='windows'`), on the assumption that
