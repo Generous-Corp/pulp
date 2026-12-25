@@ -121,3 +121,7 @@ if(EXISTS "${PULP_BUILD_DIR}/tools/cli/pulp-cpp" AND EXISTS "${PULP_BUILD_DIR}/t
 else()
     message(STATUS "Graph patch API/CLI/MCP parity unavailable: build pulp-cli and pulp-mcp to run it")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

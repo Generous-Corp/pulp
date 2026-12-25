@@ -1,0 +1,49 @@
+{
+  "id": "timeline-sdk-consumer-prefix-cleanup",
+  "title": "The Timeline installed-SDK consumer test deletes its staged SDK after it passes",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "2460bd8e-e39c-41a9-ad41-93b10808ea5b",
+  "owned_paths": [
+    "test/cmake/test_timeline_sdk_consumer.cmake",
+    ".agents/skills/timeline/SKILL.md",
+    "docs/status/sequencer-exposure/rows/timeline-sdk-consumer-prefix-cleanup.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/cmake/test_timeline_sdk_consumer.cmake",
+      "needles": [
+        "file(REMOVE_RECURSE \"${_prefix}\")",
+        "a failed run stops above and keeps it"
+      ]
+    },
+    {
+      "path": ".agents/skills/timeline/SKILL.md",
+      "needles": [
+        "staged SDK after passing, so inspect the installed prefix from a failed run"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Test cleanup only; the installed SDK and what the consumer test checks are unchanged."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI behaviour changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation or timeline authority changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live product control or capability is added."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Test cleanup only; no agent capability is advertised."
+    }
+  }
+}
