@@ -401,8 +401,14 @@ void safe_dispatch_eval(const std::shared_ptr<BridgeCallbackState>& alive,
                         const char* context) {
     PULP_TRACE_SCOPE_NAMED("js", "dom_event_dispatch");
     if (!alive || engine == nullptr) return;
-    std::lock_guard<std::recursive_mutex> lock(alive->dispatch_mutex());
-    if (!alive->load(std::memory_order_acquire) || !alive->engine_alive()) return;
+    // The handler may close the editor. That frees the views, and with them the
+    // closure `alive` belongs to, so hold a copy; and the engine, so keep it
+    // until the script has returned even if the caller opened no scope.
+    const auto state = alive;
+    EditorCallScope call;
+    std::lock_guard<std::recursive_mutex> lock(state->dispatch_mutex());
+    if (!state->load(std::memory_order_acquire) || !state->engine_alive())
+        return;
     try {
         if (!static_cast<bool>(*engine)) return;
         {
