@@ -5,6 +5,8 @@
   "inputs": [
    "integrations/pulp-vellum/cmake/PulpVellumUiInTreeTests.cmake",
    "test/harness",
+   "test/test_view_lifecycle_contract.cpp",
+   "test/test_widget_bridge_dispatch_global_key.cpp",
    "test/vellum-suite-lane/manifest.json",
    "tools/scripts/test_vellum_suite_lane.py",
    "tools/scripts/vellum_suite_lane.py"

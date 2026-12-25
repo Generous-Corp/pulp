@@ -79,6 +79,29 @@ TEST_CASE("LassoComponent mouse helpers drive paint lifecycle", "[pulp-vellum-co
     REQUIRE(after.commands().empty());
 }
 
+TEST_CASE("LassoComponent does not complete a cancelled selection",
+          "[pulp-vellum-components][lasso][cancel]") {
+    LassoComponent lasso;
+    int completed = 0;
+    int cancelled = 0;
+    lasso.on_selection_complete = [&](const SelectionRect&) { ++completed; };
+    lasso.on_selection_cancelled = [&] { ++cancelled; };
+
+    lasso.on_mouse_down({5.0f, 6.0f});
+    lasso.on_mouse_drag({25.0f, 16.0f});
+    lasso.on_mouse_cancel({25.0f, 16.0f});
+    CHECK(completed == 0);
+    CHECK(cancelled == 1);
+    CHECK_FALSE(lasso.is_active());
+    CHECK_FALSE(lasso.visible());
+
+    // A second cancel, or a late mouse-up, reports nothing.
+    lasso.on_mouse_cancel({25.0f, 16.0f});
+    lasso.on_mouse_up({25.0f, 16.0f});
+    CHECK(completed == 0);
+    CHECK(cancelled == 1);
+}
+
 TEST_CASE("LassoComponent paints its translucent fill over the content beneath",
           "[pulp-vellum-components][lasso]") {
     ::vellum::view::View root;

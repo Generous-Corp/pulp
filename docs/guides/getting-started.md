@@ -55,6 +55,10 @@ add yourself.
     powershell -ExecutionPolicy Bypass -File .\install.ps1
     ```
 
+    The installer checks the download against the checksums of its release. A
+    release that is too old to have them installs only with
+    `PULP_ALLOW_UNVERIFIED=1`.
+
     Release assets can also be checked with `gh release verify` and
     `gh release verify-asset`.
 
