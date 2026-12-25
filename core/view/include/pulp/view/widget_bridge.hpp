@@ -293,6 +293,10 @@ public:
     // could not be prepared. Retires the complete attached root rather than
     // leave any View callback borrowing a realm that is about to be destroyed.
     void force_retire_root_for_owner_teardown() noexcept;
+    // The editor is closing, perhaps from inside this bridge's own script. After
+    // this call the bridge uses its parameter store no more, not even when it is
+    // destroyed.
+    void cut_off_from_owner() noexcept;
     // Constant-work fail-close used when the realm-replacement deadline has
     // already expired. The retained realm is hidden and removed from every
     // host pump/fan-out path, then reclaimed with the owning session.

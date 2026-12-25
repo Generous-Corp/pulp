@@ -1090,6 +1090,15 @@ might receive `var(--name)` from JSX — see the `fontFamily` /
 `textShadowColor` / `shadowColor` / `background` cases for the
 canonical wiring.
 
+### An engine can be closed while its script is running
+
+`ScriptEngine::close()` is for an editor that its host closes from inside a
+script's native call. The engine cannot be destroyed then, because the backend's
+frames are on the stack. After `close()` every registered native function and
+every evaluate, invoke and pump does nothing; the owner hands the engine to
+`EditorCallScope::release()`, which destroys it when the outermost call into the
+editor has returned. A new way to register or run code needs the same check.
+
 ### Native global name ownership lives in the `JsEngine` base, not per-backend
 
 `JsEngine::register_function`, `register_host_object`, and

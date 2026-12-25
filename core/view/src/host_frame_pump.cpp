@@ -4,6 +4,28 @@
 
 namespace pulp::view {
 
+namespace {
+
+// False when `closed` said, after one view's step, that the editor is gone.
+template <typename Closed> bool advance_tree(View* view, float dt, const Closed& closed) {
+    if (!view)
+        return true;
+    // Per-widget non-CSS animation state (virtual; base is a no-op).
+    view->advance_animations(dt);
+    if (closed())
+        return false;
+    // CSS animations (animation-play-state: paused is handled inside).
+    view->tick_animations(dt);
+    if (closed())
+        return false;
+    for (std::size_t i = 0; i < view->child_count(); ++i)
+        if (!advance_tree(view->child_at(i), dt, closed))
+            return false;
+    return true;
+}
+
+} // namespace
+
 float HostFramePump::measure(double now_seconds) {
     // A vsync the host declined to dispatch (see should_dispatch_host_frame) is a
     // vsync we never measured, so `last_` is stale by however long the tree was
@@ -77,7 +99,10 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
     // Activity probes run every host tick, BEFORE the repaint decision, and never
     // imply a repaint themselves — a probe that flips a liveness flag right now
     // is reflected in this tick's decision.
-    clock.pump_activity(tick.dt);
+    if (!clock.pump_activity(tick.dt)) {
+        tick.closed = true;
+        return tick;
+    }
 
     // Two answers, because they drive two different things. `animating` (the
     // tree paints new pixels every frame on its own) decides whether the frame
@@ -92,21 +117,22 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
     return tick;
 }
 
-void advance_host_frame(View* root, FrameClock& clock, float dt) {
-    clock.tick(dt);
-    if (!root) return;
+bool advance_host_frame(View* root, FrameClock& clock, float dt) {
+    const auto alive = clock.liveness_token();
+    const auto pass = clock.ended_passes();
+    const auto closed = [&] { return alive.expired() || clock.ended_passes() != pass; };
+    if (!clock.tick(dt))
+        return false;
+    if (!root)
+        return true;
     root->advance_gesture_recognizers();
-    advance_widget_animations(root, dt);
+    if (closed())
+        return false;
+    return advance_tree(root, dt, closed);
 }
 
 void advance_widget_animations(View* view, float dt) {
-    if (!view) return;
-    // Per-widget non-CSS animation state (virtual; base is a no-op).
-    view->advance_animations(dt);
-    // CSS animation timeline (honors animation-play-state: paused internally).
-    view->tick_animations(dt);
-    for (std::size_t i = 0; i < view->child_count(); ++i)
-        advance_widget_animations(view->child_at(i), dt);
+    static_cast<void>(advance_tree(view, dt, [] { return false; }));
 }
 
 } // namespace pulp::view

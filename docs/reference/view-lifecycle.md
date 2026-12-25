@@ -175,6 +175,37 @@ non-owning caches. **Publish an identity only after the native transaction
 commits**, so a rejected attach cannot leave a registry naming a view that is
 about to be destroyed.
 
+## Closing an editor from inside one of its own calls
+
+A host may close an editor while the editor is still running: in the callback
+of a parameter that the editor's script just set, in a resize, in a frame. The
+script engine, the views and the native host are then all on the stack.
+
+`EditorCallScope` (`<pulp/view/view_lifecycle.hpp>`) covers this. A native host
+opens one for every call it makes into the editor: an input event, a key, a
+frame, an idle tick, a resize, a load. A close takes effect at once: the script's
+native calls do nothing from then on, open gestures are ended, and the editor
+leaves its native parent. What the close hands to `EditorCallScope::release()`
+is destroyed when the outermost scope on that thread ends, or at once when none
+is open. Nothing waits and nothing is posted.
+
+Rules for code that takes part:
+
+- **After any call that can reach the host, check that the editor is still
+  there** before using a member. Copy a callback before calling it, because the
+  callback may replace or clear it.
+- **What is destroyed late must not use the processor, the `StateStore` or the
+  host's window.** The host may have destroyed all three. Use them last in the
+  close itself, as `ScriptedUiSession::release_root()` does.
+- **End the native host with `PluginViewHost::close()`**, then close the bridge.
+- **A close inside a frame ends the frame.** `FrameClock::end_pass()` stops the
+  tick, so no later subscriber or animation runs on the closed editor.
+- A view that reads the plug-in in its destructor must observe
+  `EditorOwnerObserver::on_owner_released()`.
+
+Not covered: a host that unloads the plug-in's binary before its own call into
+the editor has returned.
+
 ## Why this matters for imported UIs
 
 Every design-import lane — Figma, Claude Design HTML, JSX/React, Stitch, v0,
