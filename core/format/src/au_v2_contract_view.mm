@@ -402,6 +402,13 @@ class HoldAutoresizing {
         // AU v2 has no resize request: the host follows the view's frame.
         return [view requestEditorSize:requested];
     };
+    // Same route as a processor's own flag: the adapter tells the host.
+    hooks.host_action = [processor = ctx.processor](const format::HostActionRequest& request) {
+        if (request.action != format::HostAction::mark_state_dirty)
+            return false;
+        processor->flag_state_dirty();
+        return true;
+    };
     auto session = format::ContractEditorSession::create(*ctx.processor, *ctx.store, *factory,
                                                          std::move(hooks));
     if (!session) {
