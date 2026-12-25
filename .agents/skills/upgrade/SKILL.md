@@ -68,6 +68,9 @@ refuse to run `tar` unless the archive's digest equals its manifest entry
 on success. Refusals name the expected and observed digests, or say the
 manifest had no entry / could not be fetched.
 
+- `install.sh` and `install.ps1` check the first download the same way, without
+  a floor: a wrong or missing entry stops, and a release without the file
+  installs only with `PULP_ALLOW_UNVERIFIED=1`.
 - The floor is `checksum_manifest_floor` in
   `tools/scripts/release_product_matrix.json`, the only place it is written:
   C++ gets it through `tools/cmake/PulpReleaseMatrix.cmake` into the generated
