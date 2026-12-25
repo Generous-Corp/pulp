@@ -288,6 +288,9 @@ private:
     std::thread::id editor_thread_;
     HostWriteEchoGuard echo_guard_;
     state::ListenerToken listener_;
+    // Expires with the bridge: a host may destroy the instance from inside one
+    // of the callbacks.
+    std::shared_ptr<const void> lifetime_ = std::make_shared<const char>('\0');
 };
 
 }  // namespace pulp::format

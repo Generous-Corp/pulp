@@ -73,8 +73,8 @@ jobs:
     # The reaper counts from the run's start, and the report job runs after
     # the slowest shard, so shard + report + queue slack stays under its
     # 240-minute cutoff; a caller's tier budget allows 229 for the longest
-    # needs chain. Step budgets: setup <= 13 (about 7 measured), build 108
-    # (about 90 measured), ctest 90, recording and uploads 5.
+    # needs chain. Step budgets: setup <= 13 (about 7 measured), build 103
+    # (about 90 measured), Python packages 5, ctest 90, recording and uploads 5.
     timeout-minutes: 216
     permissions:
       contents: read
@@ -98,6 +98,15 @@ jobs:
       - name: Hydrate bounded GPU provenance commits
         shell: bash
         run: python3 tools/scripts/hydrate_gpu_provenance_commits.py
+
+      - name: Select Python
+        # The locked scikit-image has no wheel for Python 3.15, which Homebrew
+        # may install as the newest python3. This action also exports
+        # Python3_ROOT_DIR, which makes CMake pick the same interpreter, the one
+        # ctest runs the picture tests with.
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
 
       - name: Install ccache
         run: |
@@ -137,7 +146,7 @@ jobs:
 
       - name: Build everything (keep-going)
         id: build
-        timeout-minutes: 108
+        timeout-minutes: 103
         shell: bash
         run: |
           set -o pipefail
@@ -149,6 +158,17 @@ jobs:
           else
             echo "status=fail" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Install visual-analysis Python dependencies
+        # Without numpy, Pillow and scikit-image the picture tests skip
+        # themselves, and only the full suite runs the ones that need the
+        # examples. Same script as build.yml and sanitizers.yml.
+        # A failed install must not cost the night its test run: the
+        # visual-python-deps-present test then fails and names what is missing.
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: bash tools/ci/install_visual_python_deps.sh "${BUILD_DIR}"
 
       - name: Run test suite (informational — does not gate the run)
         id: test

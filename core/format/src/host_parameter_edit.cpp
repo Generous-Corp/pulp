@@ -135,13 +135,16 @@ void HostParameterEditBridge::on_value(state::ParamID id, float plain) {
     // (automation write modes, undo grouping). A write inside a gesture is
     // that gesture's value and is bracketed by the gesture itself.
     const bool bare = !store_.gesture_open(id);
+    const std::weak_ptr<const void> alive = lifetime_;
     if (bare && callbacks_.begin)
         callbacks_.begin(id);
+    if (alive.expired())
+        return;
     // The value this write stored, not a re-read: another listener on this
     // write may already have run a host automation write, and the store would
     // then hold the host's value rather than the user's.
     report(id, plain);
-    if (bare && callbacks_.end)
+    if (bare && !alive.expired() && callbacks_.end)
         callbacks_.end(id);
 }
 
@@ -166,9 +169,11 @@ void HostParameterEditBridge::on_end(state::ParamID id) {
     // on end records where the control actually landed. Emitting both from one
     // place is what stops the two halves from drifting: the adapter used to
     // have a near-copy of this sequence in its end-gesture callback.
+    const std::weak_ptr<const void> alive = lifetime_;
     if (callbacks_.value)
         report(id, store_.get_value(id));
-    if (callbacks_.end) callbacks_.end(id);
+    if (!alive.expired() && callbacks_.end)
+        callbacks_.end(id);
 }
 
 }  // namespace pulp::format
