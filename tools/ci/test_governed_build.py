@@ -925,7 +925,8 @@ class HeldLeaseTests(unittest.TestCase):
     """--held-lease-jobs asks tartci for the lease that an ancestor of this process holds."""
 
     def ask(self, failures: int, lease: str = "mine") -> tuple[subprocess.CompletedProcess, int]:
-        start = subprocess.check_output(["ps", "-p", str(os.getpid()), "-o", "lstart="], text=True).strip()
+        start = subprocess.check_output(["ps", "-p", str(os.getpid()), "-o", "lstart="],
+                                        text=True, encoding="utf-8").strip()
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             row = {"id": lease, "lease_size_cores": 5, "pid": os.getpid(), "process_start_time": start}
