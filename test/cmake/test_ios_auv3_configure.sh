@@ -20,6 +20,15 @@ if ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
     exit 77
 fi
 
+# True when the plist's dump contains the fixed string. The dump is read in full
+# first: piped straight into `grep -q`, plutil takes SIGPIPE when grep stops at
+# an early match, and pipefail turns a present key into a failure.
+plist_has() {
+    local dump
+    dump="$(/usr/bin/plutil -p "$1")" || return 1
+    grep -qF -- "$2" <<<"${dump}"
+}
+
 build_dir="$(mktemp -d -t pulp-ios-auv3-XXXXXX)"
 # A build stopped by its timeout can still be writing here. A failed removal
 # must not replace the script's own status, which is what turns a SKIP (77)
@@ -92,9 +101,9 @@ status=$?
 set -e
 
 if [[ ${status} -eq 124 || ${status} -eq 142 ]]; then
-    echo "SKIP: iOS Simulator configure exceeded 1200s; likely Xcode generator hang"
+    echo "FAIL: iOS Simulator configure exceeded 1200s; likely Xcode generator hang"
     tail -n 80 "${log}" >&2
-    exit 77
+    exit 1
 fi
 
 if [[ ${status} -ne 0 ]]; then
@@ -196,9 +205,9 @@ if [[ "${PULP_IOS_AUV3_SMOKE_BUILD:-1}" == "1" ]]; then
     set -e
 
     if [[ ${build_status} -eq 124 || ${build_status} -eq 142 ]]; then
-        echo "SKIP: PulpSineSynth_AUv3 build exceeded timeout"
+        echo "FAIL: PulpSineSynth_AUv3 build exceeded timeout"
         tail -n 80 "${build_log}" >&2
-        exit 77
+        exit 1
     fi
     if [[ ${build_status} -ne 0 ]]; then
         echo "FAIL: PulpSineSynth_AUv3 build failed (status ${build_status})"
@@ -221,12 +230,12 @@ if [[ "${PULP_IOS_AUV3_SMOKE_BUILD:-1}" == "1" ]]; then
         /usr/bin/plutil -p "${appex_path}/Info.plist" >&2
         exit 1
     fi
-    if ! /usr/bin/plutil -p "${appex_path}/Info.plist" | grep -q 'com.apple.AudioUnit-UI'; then
+    if ! plist_has "${appex_path}/Info.plist" 'com.apple.AudioUnit-UI'; then
         echo "FAIL: Info.plist NSExtension does not declare com.apple.AudioUnit-UI"
         /usr/bin/plutil -p "${appex_path}/Info.plist" >&2
         exit 1
     fi
-    if ! /usr/bin/plutil -p "${appex_path}/Info.plist" | grep -q 'PulpAUViewController'; then
+    if ! plist_has "${appex_path}/Info.plist" 'PulpAUViewController'; then
         echo "FAIL: Info.plist does not name PulpAUViewController as principal class"
         /usr/bin/plutil -p "${appex_path}/Info.plist" >&2
         exit 1
@@ -259,9 +268,9 @@ if [[ "${PULP_IOS_AUV3_SMOKE_BUILD:-1}" == "1" ]]; then
     set -e
 
     if [[ ${hostapp_status} -eq 124 || ${hostapp_status} -eq 142 ]]; then
-        echo "SKIP: PulpSineSynth_HostApp build exceeded timeout"
+        echo "FAIL: PulpSineSynth_HostApp build exceeded timeout"
         tail -n 80 "${hostapp_log}" >&2
-        exit 77
+        exit 1
     fi
     if [[ ${hostapp_status} -ne 0 ]]; then
         echo "FAIL: PulpSineSynth_HostApp build failed (status ${hostapp_status})"
@@ -282,7 +291,7 @@ if [[ "${PULP_IOS_AUV3_SMOKE_BUILD:-1}" == "1" ]]; then
     # AudioComponentDescription so AVAudioUnitComponentManager filters
     # resolve. Probe the manufacturer / subtype codes that the
     # PulpSineSynth example wires.
-    if ! /usr/bin/plutil -p "${hostapp_path}/Info.plist" | grep -q '"subtype" => "PsSn"'; then
+    if ! plist_has "${hostapp_path}/Info.plist" '"subtype" => "PsSn"'; then
         echo "FAIL: HostApp Info.plist missing AudioComponents.subtype 'PsSn'"
         /usr/bin/plutil -p "${hostapp_path}/Info.plist" >&2
         exit 1
