@@ -807,13 +807,11 @@ def inventory(root: Path, *, census=False) -> dict:
         for path in sorted(paths)
         if path not in {"tools/scripts/pulp_ui_deletion_inventory.py",
                         "tools/scripts/pulp_ui_render_boundary.py",
-                        "tools/scripts/test_pulp_ui_deletion_inventory.py"}
-        # The ownership list and its checker name these trees file by file.
-        and path not in {
-            "tools/scripts/core_ui_ownership.json",
-            "tools/scripts/core_ui_ownership.py",
-            "tools/scripts/test_core_ui_ownership.py",
-        }
+                        "tools/scripts/test_pulp_ui_deletion_inventory.py",
+                        # The ownership list and its checker name these trees file by file.
+                        "tools/scripts/core_ui_ownership.json",
+                        "tools/scripts/core_ui_ownership.py",
+                        "tools/scripts/test_core_ui_ownership.py"}
         and (census or not path.startswith("docs/") or path == "docs/status/cli-commands.yaml")
         and not path.startswith(".github/vellum-export-receipt/")
         and (cmake_file(path) or PurePosixPath(path).suffix in (CENSUS_SUFFIXES if census else TEXT_SUFFIXES)

@@ -351,10 +351,7 @@
       "id": "mac-and-windows-host",
       "owner": "deleted_with",
       "reason": "Used only by the macOS and Windows legacy plug-in hosts.",
-      "platforms": [
-        "macos",
-        "windows"
-      ],
+      "platforms": ["macos", "windows"],
       "paths": [
         "core/view/src/pending_resize.hpp"
       ]
@@ -363,9 +360,7 @@
       "id": "build-wiring-and-stubs",
       "owner": "deleted_with",
       "reason": "Build wiring, placeholders, fallbacks and reference copies for the in-tree UI targets. They go when the last platform leaves them.",
-      "platforms": [
-        "all"
-      ],
+      "platforms": ["all"],
       "paths": [
         "core/canvas/shaders/msdf_text.sksl",
         "core/canvas/shaders/sdf_text.sksl",
