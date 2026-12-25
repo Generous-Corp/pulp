@@ -1886,7 +1886,12 @@ request (1–300000 ms, default 3000); each stage receives only the time remaini
 Use a value longer than the operation's own schema-level timeout for offline work.
 `artifact` reauthorizes every chunk against original
 receipt/grant lineage. Human output and `--json` describe the same result;
-usage errors exit 2 and broker/policy/operation failures exit 1.
+usage errors exit 2 and broker/policy/operation failures exit 1. A failed operation prints
+why. An operation the instance does not declare is refused as `capability-unavailable`
+before a grant is requested, whatever `--profile` or `--grant` says. With an SDK whose UI
+comes from Vellum, a refusal of one of the
+[operations that UI does not serve yet](capability-control.md#operations-a-vellum-ui-does-not-serve-yet)
+also names the tracking issue and what to use instead.
 
 ### trace
 
@@ -3110,24 +3115,27 @@ that exists:
 
 1. `$PULP_VELLUM_CLI`. When it is set but names a missing file, nothing else is
    tried.
-2. `vellum` on `PATH`.
-3. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
+2. The Vellum an installed Pulp SDK carries for `pulp.lock`'s pinned version,
    `<prefix>/share/pulp/vellum-sdk/<version>/vellum_cli.py`. `<prefix>` is
    found from the real path of the running CLI, and the script runs under
    `python3` with `VELLUM_SDK_ROOT` set to that directory. Only the pinned
    version's directory is used, and only when neither that directory nor the
    script is a symlink to somewhere else.
-4. For a CLI running from a build tree configured with Vellum's UI, the Vellum
+3. For a CLI running from a build tree configured with Vellum's UI, the Vellum
    SDK that build links.
+4. `vellum` on `PATH`, only when `vellum --version` reports the pinned version.
 
-When none exists, the command exits 2 and prints the commands that install
-the pinned Vellum:
+When none exists, or the one on `PATH` is another version, the command exits 2,
+names the version it found and the one it needs, and prints the commands that
+install the pinned Vellum:
 
 ```bash
 bootstrap_dir="$(mktemp -d)"
 gh release download v<version> --repo Generous-Corp/vellum --pattern install.sh --dir "$bootstrap_dir"
 sh "$bootstrap_dir/install.sh" --version <version>
 ```
+
+To use another version on purpose, set `PULP_VELLUM_CLI` to its path.
 
 ### upgrade
 

@@ -103,6 +103,14 @@ def _gate_rows(snapshot: st.Snapshot):
             if r.variable == GATE and r.source == "expect"]
 
 
+def _without_release_tiers() -> st.Snapshot:
+    """The real fleet as if no slot minted for a release workflow."""
+    snap = copy.deepcopy(st.load_snapshot(SNAPSHOT))
+    snap.registrations = [r for r in snap.registrations
+                          if not str(r.class_label).startswith("pulp-release")]
+    return snap
+
+
 def _snapshot(*regs: dict) -> st.Snapshot:
     return st.Snapshot([st.Registration(
         profile="p", host_id=r.get("host", "h"), lane=r.get("lane", "l"),
@@ -135,27 +143,52 @@ class RealConfig(unittest.TestCase):
         # and the projection test above proves nothing.
         contract = gate.load_contract(CONTRACT)
         lane = next(l for l in contract.lanes if l.variable == GATE)
-        verdict, detail = st.reach(lane.expect, "Build and Test", REPO,
+        omitted = _raw()["event_class_v2"]["omit_labels"]
+        raw_selector = [*lane.expect, *omitted]
+        verdict, detail = st.reach(raw_selector, "Build and Test", REPO,
                                    st.load_snapshot(SNAPSHOT))
         self.assertEqual(verdict, st.UNSERVED)
         self.assertIn("pulp-gate-fast", detail)
+        merge_group = next(r for r in _for(_rows(), GATE) if r.event == "merge_group")
+        self.assertNotEqual(merge_group.labels, raw_selector)
+        self.assertNotIn(_class_label("pull_request"), merge_group.labels)
 
-    def test_release_lane_rides_gate_runners_opportunistically(self):
-        # Releases deliberately request the gate's dispatched base labels. No
-        # registration mints for a release workflow on them, so the honest
-        # verdict is OPPORTUNISTIC: served by whichever gate runner is idle.
+    def test_selector_carrying_a_class_may_hold_no_omit_or_second_class(self):
+        # build.yml leaves such a selector as written for that class's event.
+        omitted = _raw()["event_class_v2"]["omit_labels"][0]
+        for extra in (omitted, _class_label("merge_group")):
+            raw = _raw()
+            lane = self._lane(raw, GATE)
+            self.assertIn(_class_label("pull_request"), lane["expect"])
+            lane["expect"] = [*lane["expect"], extra]
+            rows = _for(_rows(raw), GATE)
+            self.assertTrue(rows, extra)
+            self.assertFalse(
+                [r for r in rows if r.verdict == st.REACHABLE], extra)
+            self.assertIn("event-class label together", rows[0].detail, extra)
+
+    def test_release_lane_is_minted_for_releases_and_rides_for_the_rest(self):
+        # Releases deliberately request the gate's dispatched base labels. A
+        # workflow with a release tier on them is REACHABLE; one with none is
+        # OPPORTUNISTIC: served by whichever gate runner is idle.
         raw = _raw()
         spec = raw["event_class_v2"]
+        dropped = {*spec["omit_labels"], *(row["label"] for row in spec["classes"])}
         gate_base = [label for label in self._lane(raw, GATE)["expect"]
-                     if label not in spec["omit_labels"]]
+                     if label not in dropped]
         self.assertEqual(self._lane(raw, RELEASE)["expect"], gate_base)
         rows = _for(_rows(), RELEASE)
         self.assertTrue(rows)
         snapshot = st.load_snapshot(SNAPSHOT)
         riders = set(self._lane(raw, RELEASE)["opportunistic_service"]["minted_for"])
+        verdicts = {row.workflow: row.verdict for row in rows}
+        self.assertEqual(verdicts["Release CLI"], st.REACHABLE)
+        self.assertEqual(verdicts["Sign and Release"], st.REACHABLE)
+        self.assertEqual(verdicts["Nightly iOS compile gate"], st.OPPORTUNISTIC)
         for row in rows:
-            self.assertEqual(row.verdict, st.OPPORTUNISTIC, row.detail)
-            self.assertFalse(row.blocking)
+            self.assertFalse(row.blocking, row.detail)
+            if row.verdict != st.OPPORTUNISTIC:
+                continue
             self.assertNotIn(row.workflow, riders)
             carriers = sorted({reg.host_id for reg in snapshot.registrations
                                if reg.repo == REPO and riders & set(reg.workflows)
@@ -230,7 +263,8 @@ class FleetScaling(unittest.TestCase):
         for row in _gate_rows(snap):
             self.assertEqual(row.verdict, st.REACHABLE, row.event)
             self.assertIn(new_host, row.served_by, row.event)
-            self.assertEqual(row.served_by, sorted([*self.gate_hosts, new_host]))
+            hosts = _class_hosts(self.snapshot, _class_label(row.event))
+            self.assertEqual(row.served_by, sorted([*hosts, new_host]))
 
     def test_removing_one_host_leaves_the_gate_reachable_by_the_rest(self):
         gone = self.gate_hosts[0]
@@ -270,10 +304,11 @@ class BreakGlassRollback(unittest.TestCase):
         raw = _raw()
         self._release(raw)["break_glass_rollback"] = [
             "self-hosted", "macOS", "ARM64", "pulp-build", "pulp-build-vm"]
-        rows = _for(_rows(raw), RELEASE, source=st.ROLLBACK_SOURCE)
+        snap = _without_release_tiers()
+        rows = _for(_rows(raw, snap), RELEASE, source=st.ROLLBACK_SOURCE)
         self.assertTrue(rows)
         self.assertTrue(all(r.verdict == st.UNSERVED and r.blocking for r in rows))
-        self.assertEqual(st.exit_code(_rows(raw), []), 1)
+        self.assertEqual(st.exit_code(_rows(raw, snap), []), 1)
 
     def test_a_served_fallback_needs_no_rollback(self):
         raw = _raw()
@@ -300,24 +335,25 @@ class Opportunistic(unittest.TestCase):
     def test_without_the_declaration_the_release_lane_is_unserved_and_blocks(self):
         raw = _raw()
         self._release(raw).pop("opportunistic_service")
-        rows = _for(_rows(raw), RELEASE)
+        snap = _without_release_tiers()
+        rows = _for(_rows(raw, snap), RELEASE)
         self.assertTrue(rows)
         for row in rows:
             self.assertEqual(row.verdict, st.UNSERVED)
             self.assertIn("is not one they mint for", row.detail)
             self.assertTrue(row.blocking)
-        self.assertEqual(st.exit_code(_rows(raw), []), 1)
+        self.assertEqual(st.exit_code(_rows(raw, snap), []), 1)
 
     def test_a_declaration_naming_no_carrier_workflow_stays_unserved(self):
         raw = _raw()
         self._release(raw)["opportunistic_service"]["minted_for"] = ["No Such Workflow"]
-        rows = _for(_rows(raw), RELEASE)
+        rows = _for(_rows(raw, _without_release_tiers()), RELEASE)
         self.assertTrue(rows)
         self.assertTrue(all(r.verdict == st.UNSERVED and r.blocking for r in rows))
 
     def test_losing_every_gate_registration_fails_the_release_lane(self):
         classes = {row["label"] for row in _raw()["event_class_v2"]["classes"]}
-        snap = copy.deepcopy(st.load_snapshot(SNAPSHOT))
+        snap = _without_release_tiers()
         snap.registrations = [r for r in snap.registrations if r.class_label not in classes]
         rows = _for(_rows(snapshot=snap), RELEASE)
         self.assertTrue(rows)
@@ -405,13 +441,16 @@ class Reachability(unittest.TestCase):
 
 
 JOBS_FIXTURE = HERE / "fixtures" / "observed_supply_jobs.json"
+# The fleet as declared when the jobs above were captured. A historical capture
+# can only be reconciled against the supply of its own time.
+OBSERVED_SNAPSHOT = HERE / "fixtures" / "observed_supply_snapshot.json"
 
 
 class ObservedSupply(unittest.TestCase):
     """Declared registrations vs a real captured jobs-API response."""
 
     def setUp(self):
-        self.snapshot = st.load_snapshot(SNAPSHOT)
+        self.snapshot = st.load_snapshot(OBSERVED_SNAPSHOT)
         self.in_repo = [r for r in self.snapshot.registrations if r.repo == REPO]
         self.records = gate.parse_service_records(
             json.loads(JOBS_FIXTURE.read_text(encoding="utf-8"))["jobs"])
