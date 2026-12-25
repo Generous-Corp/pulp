@@ -347,7 +347,8 @@ void run_call(Daw& daw, From from) {
                     daw.edited();
             },
             state::ListenerThread::Main);
-        daw.instance->store.set_value(kMode, 0.5f);
+        // Queued, so that the editor's own frame delivers it.
+        daw.instance->store.set_value_rt(kMode, 0.5f);
         window.frame();
         return;
     }
