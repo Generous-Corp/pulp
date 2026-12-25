@@ -216,6 +216,14 @@ the cause of the change (`pointer`, `keyboard` or `programmatic`), and an
 element is `:focus-visible` only when focus came from the keyboard or from code.
 `element.focus()` and `element.blur()` dispatch the same events.
 
+## A listener that closes its editor
+
+A listener may close the editor it runs in, for example by setting a parameter
+that makes the host close the window. It runs to its end, but native calls after
+the close do nothing and return `undefined`. A `window` key event and the
+synthetic `document` `mousedown` go only to editors that are still open when
+their turn comes.
+
 ## Pulp-specific author hints
 
 Two `data-*` attributes are read by the web-compat runtime itself rather than
