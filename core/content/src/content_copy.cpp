@@ -1006,7 +1006,8 @@ bool ContentStage::create(const fs::path& plugin_root, std::string& error) {
     // Windows: no owner-only ACL is applied (tracked by the PARKED/windows
     // follow-up); the stage is created exclusively under a fresh name.
     std::error_code ec;
-    fs::create_directory(parent, ec);
+    if (fs::create_directory(parent, ec))
+        created_.push_back(parent);
     if (ec) {
         error = "Failed to create " + parent.string() + ": " + ec.message();
         return false;
