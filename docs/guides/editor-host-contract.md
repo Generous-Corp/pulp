@@ -22,6 +22,7 @@ choose at run time.
 | `EditorFactory` | Builds an `Editor` for `(Processor&, EditorContext&, EditorRole)`, and can `prewarm()` its caches on a background thread before the first open. A processor returns it from `Processor::editor_factory()`; null (the default) means no factory. |
 | `Editor` | One editor in one native window: `attach` / `detach`, `size` / `set_size` / `size_hints` / `adjust_size`, `idle`, `visibility_changed`, `focus_changed`, `offer_key`, `parameter_highlight`, `automation`, and `invalidate`. |
 | `EditorContext` | What the host gives the editor: `params()`, `visuals()`, `request_resize()`, `host_action()`, `host_kind()`, and `query_extension()` for capabilities added later. |
+| `AudioMidiSettings` | Host extension (`audio_midi_settings.hpp`) that only a standalone's Audio/MIDI settings form gets: the rows to show, the selection, `apply`, and whether audio runs. Found with `audio_midi_settings_of()`. |
 | `ParamPort` | Parameter info, `get`, `begin` / `set` / `end`, normalized helpers and listeners. |
 | `StateStoreParamPort` | The default `ParamPort`, over the processor's `StateStore`. |
 | `VisualPort` | Read access to the lock-free values and meters the audio thread publishes. |

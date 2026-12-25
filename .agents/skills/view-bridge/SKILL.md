@@ -58,6 +58,15 @@ settings sections show once its editor comes from a factory: the
 `settings_sections()` tabs exist only in the create_view() window. Tests open it
 with `StandaloneApp::set_test_hooks({.open_plugin_settings_frame = N})`; the contract window's test controls live in `detail/standalone_test_hooks.hpp`, never in the public `StandaloneConfig`.
 
+The host's own Audio/MIDI settings have a native window on macOS only. For the
+other platforms a UI package installs a form, an `EditorFactory` for
+`EditorRole::editor`, from its panel registrar
+(`install_audio_midi_settings_form()` in `audio_midi_settings.hpp`). The form
+finds `AudioMidiSettings` through its context and nowhere else gets one. A
+failed `apply()` puts the last working settings back and `rows()` then shows
+those, so the form redraws after every `apply()`; when even that restore failed,
+`audio_running()` is false and the form has to say so.
+
 The window's app menu is a model (`StandaloneContractMenuItem`, each item with
 a role) that AppKit and tests both read. `set_test_hooks({.on_app_menu = ...})`
 sees the items in a headless run, which installs no menu, and

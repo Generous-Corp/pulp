@@ -678,6 +678,7 @@ set(_pulp_standalone_core_sources
     core/format/src/standalone.cpp
     core/format/src/standalone_control_host.cpp
     core/format/src/null_audio_device.cpp
+    core/format/src/standalone_audio_midi_settings.cpp
     core/format/src/standalone_settings_model.cpp
     core/format/src/standalone_updater.cpp
     core/format/src/test_signal.cpp)
