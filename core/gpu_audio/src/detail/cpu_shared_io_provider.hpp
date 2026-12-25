@@ -111,7 +111,9 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
     // CPU fallback for the provider-owned A2 causal program. This uses the
     // scalar oracle with persistent per-stream history and the same contiguous
-    // block ordering as the Dawn program.
+    // block ordering as the Dawn program. Its causal state resets on prepare
+    // and release. Runtime reset and next-position seeding remain a Dawn-only
+    // seam in this milestone.
     std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     // Diagnostic: the CPU kernel a WaveNet program from this provider runs
     // (block SIMD where the engine covers the topology, else the reference);
