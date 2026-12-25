@@ -64,6 +64,11 @@ docs:
     kind: guide
     summary: Install the CLI, create an effect plugin, run and validate it
 
+  - slug: unified-controls
+    path: guides/unified-controls.md
+    kind: guide
+    summary: Keep reusable SDK controls in Pulp, expose them through shared seams, and keep product work in consumers
+
   - slug: first-parameter
     path: guides/first-parameter.md
     kind: guide

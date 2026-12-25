@@ -86,6 +86,13 @@ add_test(NAME dsp-capability-registry-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_dsp_capability_registry.py")
 
+# The SDK public-surface policy keeps product-specific code out of shared
+# headers and requires reusable control contracts to name their unified seams.
+add_test(NAME sdk-public-surface-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_sdk_public_surface_check.py")
+set_tests_properties(sdk-public-surface-selftest PROPERTIES TIMEOUT 120)
+
 # The catalog generator regression is source-only and must be visible to the
 # source-selftest lane as well as the manifest runner.
 add_test(NAME make-catalog-component-selftest

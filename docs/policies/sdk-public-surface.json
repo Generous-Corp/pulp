@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "public_header_roots": ["core/*/include/pulp"],
+  "inventory": "docs/status/consumption-profiles.json",
+  "product_terms": [
+    "physical studio",
+    "swam",
+    "pms",
+    "gesture chord jam"
+  ],
+  "compatibility_terms": {
+    "forge": [
+      "core/host/include/pulp/host/forge_*.hpp",
+      "core/host/include/pulp/host/catalog_descriptor.hpp",
+      "core/host/include/pulp/host/audio_route_catalog.hpp",
+      "core/gpu_audio/include/pulp/gpu_audio/gpu_convolution_reverb.hpp"
+    ]
+  },
+  "inventory_exceptions": [
+    "core/timeline_view/include/pulp/timeline_view/arranger_view.hpp",
+    "core/timeline_view/include/pulp/timeline_view/piano_roll_view.hpp",
+    "core/scene/include/pulp/scene/*.hpp"
+  ],
+  "control_markers": [
+    "control",
+    "gesture",
+    "host_param",
+    "note_event",
+    "performance",
+    "waveguide"
+  ],
+  "unified_control_manifest": "docs/status/sdk-unified-controls.json"
+}

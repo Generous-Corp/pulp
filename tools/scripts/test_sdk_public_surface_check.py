@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Regression tests for the SDK public-surface policy."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import sdk_public_surface_check as policy
+
+
+class SdkPublicSurfaceCheckTests(unittest.TestCase):
+    def make_repo(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="pulp-sdk-surface-"))
+        (root / "docs/policies").mkdir(parents=True)
+        (root / "docs/status").mkdir(parents=True)
+        (root / "docs/guides").mkdir(parents=True)
+        (root / "core/audio/include/pulp/audio").mkdir(parents=True)
+        (root / "docs/guides/unified-controls.md").write_text("# controls\n")
+        (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps({
+            "schema_version": 1,
+            "inventory": "docs/status/consumption-profiles.json",
+            "product_terms": ["private product"],
+            "compatibility_terms": {"legacy": ["core/host/include/pulp/host/legacy.hpp"]},
+            "inventory_exceptions": [],
+            "control_markers": ["control"],
+            "unified_control_manifest": "docs/status/sdk-unified-controls.json",
+        }))
+        (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps({
+            "schema_version": 1,
+            "controls": [{
+                "id": "control-v1",
+                "headers": ["pulp/audio/neutral.hpp"],
+                "unified_controls": ["HostParamSurface"],
+                "consumers": ["consumer"],
+                "docs": "guides/unified-controls.md",
+            }],
+        }))
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps({
+            "public_headers_by_root": {
+                "core/audio/include": ["pulp/audio/neutral.hpp"]
+            }
+        }))
+        (root / "core/audio/include/pulp/audio/neutral.hpp").write_text("// neutral\n")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.name", "SDK test"], cwd=root, check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
+        return root
+
+    def test_clean_source_passes(self) -> None:
+        root = self.make_repo()
+        self.assertEqual(policy.check(root, None, None), [])
+
+    def test_new_product_term_fails(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/new.hpp"
+        header.write_text("// private product\n")
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "bad public header"], cwd=root, check=True)
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("product term" in error for error in errors))
+
+    def test_control_header_requires_manifest_row(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/missing_control.hpp"
+        header.write_text("// control contract\n")
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "bad control header"], cwd=root, check=True)
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("unified-controls row" in error for error in errors))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

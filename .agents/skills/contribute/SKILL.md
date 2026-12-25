@@ -36,6 +36,20 @@ That last row is the common case and the easy one to get wrong. If you found it
 from the plugin side but the defect lives in the shared layer, it belongs in
 Pulp, and it should be split out from your product work.
 
+### Keep the SDK reusable
+
+Pulp's installed SDK is a community-shared resource. Keep product names,
+profiles, artwork, imported designs, presets, and product-only test fixtures in
+the consumer. Search the existing public headers and run `pulp authority` before
+adding a primitive so an existing contract is extended instead of duplicated.
+
+When a public header carries reusable control or physical-model behavior, add a
+canonical row to `docs/status/sdk-unified-controls.json`. The row must identify
+the existing `HostParamSurface`, Vellum `GestureTracker`, and instrument-event
+queue seams that consumers use, plus the help document and intended consumers.
+The `sdk-public-surface` gate checks this contract, the installed-header
+inventory, product-specific vocabulary, and exact duplicate public headers.
+
 **Split by concern, not by session.** If one branch contains two unrelated core
 fixes plus a feature, prepare them as separate patches in dependency order and
 say which are independent. Independent bug fixes land fast; anything that

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "controls": [
+    {
+      "id": "performance-gesture-v1",
+      "headers": [
+        "pulp/audio/performance_gesture.hpp",
+        "pulp/audio/performance_gesture_adapter.hpp"
+      ],
+      "unified_controls": [
+        "HostParamSurface",
+        "Vellum GestureTracker",
+        "instrument-event queue"
+      ],
+      "consumers": ["Physical Studio", "Forge", "offline renderers"],
+      "docs": "guides/unified-controls.md"
+    }
+  ]
+}

@@ -1946,6 +1946,13 @@
       ]
     },
     {
+      "name": "sdk-public-surface-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_sdk_public_surface_check.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "sequencer-control-skill-coverage-selftest",
       "argv": [
         "{repo}/tools/scripts/test_sequencer_control_skill_check.py"
