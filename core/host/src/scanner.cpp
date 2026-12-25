@@ -131,11 +131,18 @@ std::vector<std::string> PluginScanner::default_paths(PluginFormat format) {
             break;
     }
 #elif defined(_WIN32)
+    // A per-user install needs no administrator rights and goes to the user's
+    // own Programs/Common folder.
+    const auto local_app_data = runtime::get_env("LOCALAPPDATA");
     switch (format) {
         case PluginFormat::VST3:
+            if (local_app_data)
+                paths.push_back(*local_app_data + "\\Programs\\Common\\VST3");
             paths.push_back("C:\\Program Files\\Common Files\\VST3");
             break;
         case PluginFormat::CLAP:
+            if (local_app_data)
+                paths.push_back(*local_app_data + "\\Programs\\Common\\CLAP");
             paths.push_back("C:\\Program Files\\Common Files\\CLAP");
             break;
         default: break;

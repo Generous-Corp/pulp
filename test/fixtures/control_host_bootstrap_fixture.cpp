@@ -52,9 +52,16 @@ int main(int argc, char** argv) {
     std::cout << std::string(2u * 1024u * 1024u, 'x') << std::flush;
 
 #ifdef _WIN32
-    const auto unrelated = reinterpret_cast<HANDLE>(std::strtoull(argv[2], nullptr, 10));
-    DWORD flags = 0;
-    const bool leaked = GetHandleInformation(unrelated, &flags) != 0;
+    // The parent closes its pipe once this process runs, so a pipe that stays is
+    // held by a handle that leaked into this process. A handle value would not
+    // show that: this process may use the same value for a handle of its own.
+    const auto pipe = std::string("\\\\.\\pipe\\") + argv[2];
+    bool leaked = true;
+    for (int attempt = 0; leaked && attempt < 200; ++attempt) {
+        leaked = WaitNamedPipeA(pipe.c_str(), 1) || GetLastError() != ERROR_FILE_NOT_FOUND;
+        if (leaked)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     HANDLE duplicate = INVALID_HANDLE_VALUE;
     if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_INPUT_HANDLE), GetCurrentProcess(),
                          &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS))
@@ -76,7 +83,9 @@ int main(int argc, char** argv) {
     pulp::inspect::ControlHostBootstrapDiagnostics first_diagnostics;
     auto first = pulp::inspect::read_control_host_bootstrap(
         inherited, std::chrono::seconds(2), std::chrono::system_clock::now(), &first_diagnostics);
-    if (!first || leaked)
+    if (leaked)
+        return 71;
+    if (!first)
         return 65;
 
     pulp::inspect::ControlHostBootstrapDiagnostics second_diagnostics;
