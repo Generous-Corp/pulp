@@ -190,6 +190,8 @@ if(PULP_HAS_SKIA AND NOT APPLE AND NOT ANDROID AND NOT _pulp_retired)
     endif()
     if(_pulp_has_platform_pvh)
         add_executable(pulp-test-plugin-view-host-factory test_plugin_view_host_factory.cpp)
+        target_compile_definitions(pulp-test-plugin-view-host-factory PRIVATE
+            PULP_DEV_BUILD=$<BOOL:${PULP_DEV_BUILD}>)
         target_link_libraries(pulp-test-plugin-view-host-factory PRIVATE pulp::view Catch2::Catch2WithMain)
         # The fixture creates a real GPU device on every platform, including
         # Windows where there is no Xvfb wrapper to provide serialization.
