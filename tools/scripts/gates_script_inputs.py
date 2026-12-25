@@ -356,7 +356,8 @@ def reads_no_changed_file(root: Path, build: Path, key: str, reasons: list[str])
     A profile whose features are all on in this build reads no file this one does
     not (measured: 365 of 366), so when none of them changed, configuring a tree
     per profile measures nothing.
-    A CMake file, a header or a census input is always a reason to measure.
+    A CMake file, a header or a census input is always a reason to measure, and so
+    is a list that is missing or incomplete.
     """
     import census_profiles  # noqa: PLC0415 (only the census gate needs it)
     try:
@@ -367,7 +368,8 @@ def reads_no_changed_file(root: Path, build: Path, key: str, reasons: list[str])
         read = set(census_profiles.configure_input_paths(build, root))
     except (OSError, ValueError, KeyError, StopIteration):
         return False
-    return bool(read) and not any(
+    # Every configure reads the top CMakeLists.txt: a list without it is missing or cut short.
+    return "CMakeLists.txt" in read and not any(
         p in read or p in CENSUS_INPUT_FILES or p.endswith(CENSUS_CMAKE_SUFFIXES + HEADER_SUFFIXES) for p in reasons)
 
 

@@ -552,13 +552,14 @@ class CensusProfilesTests(unittest.TestCase):
         (build / "build.ninja").write_text(f"build build.ninja: RERUN_CMAKE | {listed} || x\n", encoding="utf-8")
         self.assertEqual(cp.configure_input_paths(build, self.root), ["tools/a.json", "tools/b.h.in"])
 
-    def gate(self, reasons: list[str], profile: str = KEY_ALL, rc: int = 0, listed: str = "tools/a.json",
+    def gate(self, reasons: list[str], profile: str = KEY_ALL, rc: int = 0, listed: str = "CMakeLists.txt tools/a.json",
              extra: dict | None = None) -> tuple[list[str], str]:
         """The scripts `check_census` starts for these reasons, and what it prints."""
         build = self.root / "build-x"
         build.mkdir(exist_ok=True)
         (build / "build.ninja").write_text(
-            f"build build.ninja: RERUN_CMAKE | {self.root}/{listed} || x\n" if listed else "", encoding="utf-8")
+            f"build build.ninja: RERUN_CMAKE | {' '.join(f'{self.root}/{p}' for p in listed.split())} || x\n"
+            if listed else "", encoding="utf-8")
         (self.root / cp.census.CENSUS_RELPATH).write_text(census(extra), encoding="utf-8")
         seen: list[str] = []
 
@@ -589,6 +590,7 @@ class CensusProfilesTests(unittest.TestCase):
                            "a profile that is not recorded": {"profile": f"{HOST}-other"},
                            "a skipped local check": {"rc": 77},
                            "no list of files": {"listed": ""},
+                           "a list that is cut short": {"listed": "tools/a.json"},
                            "a profile with a feature this build lacks":
                                {"extra": {f"{HOST}-js+skia": {"features": features("OFF", gpu="ON")}}}}.items():
             with self.subTest(name):
