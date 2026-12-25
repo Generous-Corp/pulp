@@ -319,6 +319,10 @@ stopped compiling and no Pulp check noticed.
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
   artifact, which also names the Pulp commit. Any lookup or digest failure
   fails the step; nothing falls back.
+  Its negative control renames the mirrored header and requires the consumer
+  compile to report that exact header as missing. It accepts both Clang's
+  `file not found` wording and GCC's `No such file or directory` wording, while
+  rejecting a diagnostic for a different header.
   Extraction refuses a member or hard link that leaves the destination (a hard
   link is resolved from the archive root), and tarfile's `data` filter repeats
   the checks. The lane refuses to extract when
@@ -915,6 +919,15 @@ lane quietly stops exercising the code. `pulp-test-control-runtime-closure-sanit
 asserts whichever direction is true for the build it is compiled into, so each
 lane checks its own.
 
+## Git: tests start no background maintenance
+
+`git commit` can start `git maintenance run --auto`, which repacks in the
+background and can write into `.git` while a test deletes its temporary
+repository. ctest (`tools/cmake/PulpTestGitMaintenance.cmake`) and the script
+test runner (`tools/ci/source_selftests.py`) switch it off for every test. A
+test that builds git's environment from nothing must pass `maintenance.auto=false`
+and `gc.auto=0` itself, as `test_script_inputs_store.py` does.
+
 ## Windows: tests render offscreen by default
 
 A test must not put a window on the developer's screen. ctest exports
@@ -986,7 +999,9 @@ in no ctest output at all and no label names it. `PULP_ENABLE_SCENE3D` defaults
 OFF, and for a long time nothing in `.github/workflows/` or
 `.shipyard/config.toml` set it, so the whole Renderer3D and scene3d surface ran
 nowhere while the required gate stayed green. `.github/workflows/scene3d-advisory.yml`
-is the lane that now covers it.
+is the lane that now covers it. It downloads the prebuilt Skia and Dawn archive
+that `tools/deps/manifest.json` pins (chrome/m161), so a toolchain bump changes
+what this lane tests without any workflow edit.
 
 So when you add a test behind an opt-in flag, or add a flag that gates existing
 tests, name the lane that sets it. The one-line check:

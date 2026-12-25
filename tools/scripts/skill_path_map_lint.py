@@ -29,7 +29,8 @@ Rules
 
 ``empty``
     Every pattern matches at least one tracked file, unless the entry
-    carries a ``_doc.empty-ok`` annotation. The annotation is restricted
+    carries a ``_doc.empty-ok`` annotation. A ``file.md#section`` pattern
+    needs that file to have a heading with that anchor. The annotation is restricted
     to ``external/`` paths (developer-supplied SDKs) and to entries with
     no patterns at all (process skills that own no source path), so it
     cannot be used to wave through in-tree rot.
@@ -64,7 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import json_schema_lite  # noqa: E402  — path inserted above
 from gate_common import glob_match as _glob_match  # noqa: E402
-from gate_common import resolve_git_comparison  # noqa: E402
+from gate_common import markdown_section_lines, resolve_git_comparison  # noqa: E402
 
 MAP_RELPATH = "tools/scripts/skill_path_map.json"
 SCHEMA_RELPATH = "tools/scripts/skill_path_map.schema.json"
@@ -197,14 +198,33 @@ def check_submodule(skill_map: dict, submodules: list[str]) -> list[str]:
     return errors
 
 
+def section_error(repo: Path, skill: str, pattern: str, files: list[str]) -> str | None:
+    """Why a ``file.md#section`` pattern can never match, or None."""
+    path, _, section = pattern.partition("#")
+    if path not in files:
+        return f"empty: {skill}: {pattern!r} names a section of a file that is not tracked."
+    if not path.endswith(".md"):
+        return f"empty: {skill}: {pattern!r} names a section, which only a .md file has."
+    if section not in markdown_section_lines((repo / path).read_text(encoding="utf-8")):
+        return (
+            f"empty: {skill}: {path} has no heading with the anchor #{section}, so no "
+            f"diff can ever trigger this skill through it. Name the heading's current anchor."
+        )
+    return None
+
+
 def check_empty(
-    skill_map: dict, files: list[str], submodules: list[str] = ()
+    skill_map: dict, files: list[str], submodules: list[str] = (), repo: Path = Path(".")
 ) -> list[str]:
     errors: list[str] = []
     for skill, entry in sorted(skill_map.get("skills", {}).items()):
         patterns = entry_paths(entry)
         annotated = entry_doc(entry, "empty-ok")
         for pattern in patterns:
+            if "#" in pattern:
+                if error := section_error(repo, skill, pattern, files):
+                    errors.append(error)
+                continue
             if any(_glob_match(f, pattern) for f in files):
                 continue
             # The submodule rule already reports these, with the reason
@@ -289,7 +309,7 @@ def run(
     if "submodule" in rules:
         errors += check_submodule(head_map, submodules)
     if "empty" in rules:
-        errors += check_empty(head_map, files, submodules)
+        errors += check_empty(head_map, files, submodules, repo)
     if "co-claim" in rules:
         errors += check_co_claim(base_map, head_map)
     return errors

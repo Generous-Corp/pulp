@@ -705,7 +705,8 @@ function(_vellum_in_tree_control_plugin build_dir)
         "        \"${_src}/probe.cmake\")\n"
         "endif()\n")
 
-    # Refused: UI capture is served by the full composition only.
+    # Refused: UI capture is served by the full composition only. The message
+    # names the mode, the issue and the way back.
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}" -B "${build_dir}"
             "-DCMAKE_PROJECT_Pulp_INCLUDE=${_include}"
             "-DPULP_IN_TREE_CONTROL_PROBE_CAPABILITIES=dev.pulp.instance/read@1,dev.pulp.ui/capture@1"
@@ -714,7 +715,7 @@ function(_vellum_in_tree_control_plugin build_dir)
     if(_rc EQUAL 0)
         message(FATAL_ERROR "real: a plug-in declaring UI capture configured against the contract Standalone composition:\n${_text}")
     endif()
-    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' is not yet implemented by the canonical Standalone adapter"
+    _expect("${_text}" "pulp_add_plugin\\(InTreeControlProbe\\): 'dev\\.pulp\\.ui/capture@1' needs Pulp's own UI\\..*PULP_UI_FROM_VELLUM_IN_TREE=ON.*pulp/issues/13175\\..*-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"
         "UI capture refused against the contract Standalone composition")
 
     # Accepted: the set a control-proof plug-in declares (Forge's Instrument
@@ -825,6 +826,30 @@ if(SCENARIO STREQUAL "guards")
         message(FATAL_ERROR "guards: GPU on refused with nothing unported:\n${_text}")
     endif()
     _reject("${_text}" "needs PULP_ENABLE_GPU=OFF" "the GPU-on refusal with nothing unported")
+    # The same two trees as a subdirectory of another project, which has none of
+    # the mode's variables: the scan must still pass one and refuse the other.
+    foreach(_case IN ITEMS gpu-on-ported gpu-on-unported)
+        set(_parent "${FIXTURE_DIR}/${_case}-parent")
+        file(REMOVE_RECURSE "${_parent}")
+        file(WRITE "${_parent}/CMakeLists.txt"
+            "cmake_minimum_required(VERSION 3.25)\n"
+            "project(parent LANGUAGES ${_fixture_languages})\n"
+            "add_library(parent_only INTERFACE)\n"
+            "target_link_libraries(parent_only INTERFACE m)\n"
+            "add_subdirectory(\"${FIXTURE_DIR}/${_case}\" pulp)\n")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_parent}" -B "${_parent}/build"
+                -DPULP_ENABLE_GPU=ON  # a cache option in Pulp, so the parent sees it
+            RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+        if(_case STREQUAL "gpu-on-ported" AND NOT _rc EQUAL 0)
+            message(FATAL_ERROR "guards: add_subdirectory(Pulp) did not configure:\n${_out}${_err}")
+        elseif(_case STREQUAL "gpu-on-unported")
+            if(_rc EQUAL 0)
+                message(FATAL_ERROR "guards: add_subdirectory(Pulp) configured with an unported consumer")
+            endif()
+            _expect("${_out}${_err}" "raw_probe -> pulp-canvas" "the refusal in a subdirectory")
+            _reject("${_out}${_err}" "parent_only" "a target of the parent project in the refusal")
+        endif()
+    endforeach()
     _fixture(gpu-off-unported "set(PULP_ENABLE_GPU OFF)\n${_vellum}${_in_tree}${_raw_probe} pulp-canvas)\n${_define}" _rc _text)
     if(NOT _rc EQUAL 0)
         message(FATAL_ERROR "guards: GPU off refused an unported consumer:\n${_text}")
@@ -1169,6 +1194,33 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     if(NOT _recorded_manifest STREQUAL _manifest_digest)
         message(FATAL_ERROR "sdk-provenance: the record names manifest ${_recorded_manifest}, not the anchored ${_manifest_digest}")
     endif()
+    # The same steps as an install runs them: from a script that sets no
+    # policies, as a generated cmake_install.cmake does. This file sets them, so
+    # the calls above cannot see a step that needs one on CMake 3.
+    set(_plain "${_root}/installs/plain/0.9.1")
+    file(REMOVE_RECURSE "${_plain}")
+    file(COPY "${_staged}/" DESTINATION "${_plain}/sdk")
+    set(_steps "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstall")
+    file(WRITE "${_root}/plain-install.cmake"
+        "set(PULP_VELLUM_SDK_ROOT \"${_staged}\")\n"
+        "set(PULP_VELLUM_SDK_VERSION 0.9.1)\n"
+        "set(PULP_VELLUM_SDK_DEST \"${_plain}\")\n"
+        "set(PULP_VELLUM_LOCK_PLATFORM darwin-arm64)\n"
+        "set(PULP_VELLUM_LOCK_FILE \"${_root}/pulp.lock\")\n"
+        "include(\"${_steps}Check.cmake\")\n"
+        "include(\"${_steps}Archive.cmake\")\n"
+        "include(\"${_steps}Record.cmake\")\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_root}/plain-install.cmake"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: the install steps failed without policies set:\n${_out}${_err}")
+    endif()
+    file(READ "${_plain}/pulp-vellum-provenance.json" _json)
+    string(JSON _got GET "${_json}" source)
+    if(NOT _got STREQUAL "pinned-release")
+        message(FATAL_ERROR "sdk-provenance: the install steps recorded ${_got}:\n${_json}")
+    endif()
+    message(STATUS "sdk-provenance: the install steps run without policies set")
     _provenance_expect("a lock without the manifest anchor" "${_staged}" "${_copy}" "${_root}/unanchored.lock" local OFF "no vellum.sdk_manifest_digest")
     # The forgery the anchor closes: a staging whose file and manifest line were
     # changed together, so the copy matches the manifest beside it exactly.
@@ -1790,6 +1842,34 @@ elseif(SCENARIO STREQUAL "retired-tests")
     endif()
     _expect("${_text}" "fixture: needs-feature retired=TRUE" "an entry for an option that is on retiring its test")
     _expect("${_text}" "2 tests retired from this mode \\(2 retired, 0 pending, 0 default-only, 0 containers\\)\n" "the count with the option on")
+
+    # Several options joined with "+" (a GPU suite that exists only on macOS):
+    # in force only with all of them on.
+    set(_both_list "set(PULP_VELLUM_IN_TREE_RETIRED_TESTS \"needs-both|pulp-ui|FIXTURE_FEATURE+FIXTURE_PLATFORM\" \"always|pulp-ui\")\npulp_test_retired_in_vellum_mode(always _r)\n")
+    foreach(_case "ON;OFF" "OFF;ON" "OFF;OFF")
+        list(GET _case 0 _feature)
+        list(GET _case 1 _platform)
+        _retired_fixture(both-${_feature}-${_platform} ON "set(FIXTURE_FEATURE ${_feature})\nset(FIXTURE_PLATFORM ${_platform})\n${_both_list}" _rc _text)
+        if(NOT _rc EQUAL 0)
+            message(FATAL_ERROR "retired-tests: an entry with an option off (${_case}) was held stale:\n${_text}")
+        endif()
+        _reject("${_text}" "retired test needs-both" "a report for an entry with an option off")
+    endforeach()
+    _retired_fixture(both-on ON "set(FIXTURE_FEATURE ON)\nset(FIXTURE_PLATFORM ON)\n${_both_list}pulp_test_retired_in_vellum_mode(needs-both _r)\nmessage(STATUS \"fixture: needs-both retired=\${_r}\")\n" _rc _text)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: an entry whose options are all on did not configure:\n${_text}")
+    endif()
+    _expect("${_text}" "fixture: needs-both retired=TRUE" "an entry whose options are all on retiring its test")
+    _retired_fixture(both-on-stale ON "set(FIXTURE_FEATURE ON)\nset(FIXTURE_PLATFORM ON)\n${_both_list}" _rc _text)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: a stale entry whose options are all on was accepted:\n${_text}")
+    endif()
+    _expect("${_text}" "needs-both is listed but never asked about" "the stale entry whose options are all on")
+    _retired_fixture(both-registered ON "set(FIXTURE_FEATURE ON)\nset(FIXTURE_PLATFORM OFF)\n${_both_list}add_test(NAME needs-both COMMAND \${CMAKE_COMMAND} -E true)\n" _rc _text)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "retired-tests: a test registered against its entry's options was accepted:\n${_text}")
+    endif()
+    _expect("${_text}" "needs-both is listed for FIXTURE_FEATURE\\+FIXTURE_PLATFORM builds only, but is registered" "the registration that contradicts its entry")
 
     # Each refusal, with the mode on.
     set(_refusals

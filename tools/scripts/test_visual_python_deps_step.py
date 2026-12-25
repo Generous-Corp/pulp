@@ -47,6 +47,7 @@ CTEST_JOBS = {
     ".github/workflows/sanitizers.yml": ["build-asan", "build-tsan", "build-ubsan", "build-rtsan"],
     # The two Linux legs of the nightly; both name their tree in $PULP_BUILD_DIR.
     ".github/workflows/cross-platform-check.yml": ["$PULP_BUILD_DIR", "$PULP_BUILD_DIR"],
+    ".github/workflows/nightly-full-build.yml": ["${BUILD_DIR}"],
 }
 REQUIREMENTS = REPO / "tools/motion/visual/requirements.txt"
 LOCK = REPO / "tools/motion/visual/requirements.lock"

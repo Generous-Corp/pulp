@@ -1,0 +1,390 @@
+{
+  "schema_version": 1,
+  "comment": "Owners for core/view, core/canvas and core/render, checked by tools/scripts/core_ui_ownership.py. A file in the pinned Vellum export receipt moves to Vellum unless a group with \"exported\": true names it. Every other file needs exactly one row here. Owner is where the capability lives after cutover: a stays_in_pulp file with a successor is replaced by that file, so this copy can go with the shared tree. The vellum_paths counterparts were matched by file name or path only; their content has not been compared, so a counterpart listed here is not by itself evidence that the Pulp file can be deleted.",
+  "groups": [
+    {
+      "id": "gpu-device-exported",
+      "owner": "stays_in_pulp",
+      "reason": "Source of pulp-gpu-device and pulp-gpu-device-api, which GPU audio links without the 2D renderer. Vellum holds an exported copy; Pulp keeps this one.",
+      "exported": true,
+      "paths": [
+        "core/render/include/pulp/render/bench/perf_counters.hpp",
+        "core/render/include/pulp/render/gpu_diagnostics.hpp",
+        "core/render/include/pulp/render/gpu_render_time.hpp",
+        "core/render/include/pulp/render/gpu_startup_report.hpp",
+        "core/render/include/pulp/render/gpu_surface.hpp",
+        "core/render/src/gpu_runtime_hooks.cpp",
+        "core/render/src/render_observer.cpp",
+        "core/render/src/render_observer_private.hpp"
+      ]
+    },
+    {
+      "id": "gpu-device",
+      "owner": "stays_in_pulp",
+      "reason": "Compiled or installed by pulp-gpu-device, pulp-gpu-device-api, pulp-gpu-compute or the GPU audio WASM build (core/render/CMakeLists.txt, tools/cmake/PulpGpuWasm.cmake).",
+      "paths": [
+        "core/render/CMakeLists.txt",
+        "core/render/include/pulp/render/gpu_compute.hpp",
+        "core/render/include/pulp/render/gpu_proc_installer.hpp",
+        "core/render/src/gpu_compute.cpp",
+        "core/render/src/gpu_compute_pool.hpp",
+        "core/render/src/gpu_diagnostics.cpp",
+        "core/render/src/gpu_proc_installer.cpp",
+        "core/render/src/gpu_proc_installer_native.cpp",
+        "core/render/src/gpu_proc_installer_registry.hpp",
+        "core/render/src/gpu_provider_dawn_bootstrap.cpp",
+        "core/render/src/gpu_startup_report.cpp",
+        "core/render/src/gpu_surface_dawn.cpp",
+        "core/render/src/metal_surface_ios.mm",
+        "core/render/src/metal_surface_mac.mm",
+        "core/render/src/pulp_render_objc_names.h",
+        "core/render/src/wavenet_layer_wgsl.hpp"
+      ]
+    },
+    {
+      "id": "wgsl-tooling",
+      "owner": "stays_in_pulp",
+      "reason": "Compiled by tools/wgsl into the Pulp-kept pulp-wgsl library.",
+      "paths": [
+        "core/render/include/pulp/render/wgsl_diagnostics.hpp",
+        "core/render/src/wgsl_compile.cpp",
+        "core/render/src/wgsl_compile.hpp",
+        "core/render/src/wgsl_diagnostics.cpp"
+      ]
+    },
+    {
+      "id": "renderer3d",
+      "owner": "stays_in_pulp",
+      "reason": "Renderer3D stays a Pulp integration over Vellum. The successor replaces the core/render copy.",
+      "successors": {
+        "core/render/include/pulp/render/renderer3d.hpp": "integrations/pulp-vellum-renderer3d/include/pulp/vellum_renderer3d/renderer3d.hpp",
+        "core/render/shaders/renderer3d_scene.wgsl": "integrations/pulp-vellum-renderer3d/shaders/renderer3d_scene.wgsl",
+        "core/render/src/renderer3d.cpp": "integrations/pulp-vellum-renderer3d/src/renderer3d.cpp",
+        "core/render/src/renderer3d_internal.hpp": "integrations/pulp-vellum-renderer3d/src/renderer3d_internal.hpp",
+        "core/render/src/renderer3d_probe.cpp": "integrations/pulp-vellum-renderer3d/tools/renderer3d_probe.cpp"
+      },
+      "paths": [
+        "core/render/RENDERER3D_MODULE_MAP.md",
+        "core/render/include/pulp/render/renderer3d.hpp",
+        "core/render/shaders/renderer3d_scene.wgsl",
+        "core/render/src/renderer3d.cpp",
+        "core/render/src/renderer3d_internal.hpp",
+        "core/render/src/renderer3d_probe.cpp"
+      ]
+    },
+    {
+      "id": "audio-ui-relocated",
+      "owner": "stays_in_pulp",
+      "reason": "Pulp audio UI that already has a copy in a Pulp integration. The successor replaces this file.",
+      "successors": {
+        "core/view/audio/include/pulp/view/audio_inspector_panel.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/audio_inspector_panel.hpp",
+        "core/view/audio/include/pulp/view/audio_widgets.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/audio_widgets.hpp",
+        "core/view/audio/include/pulp/view/eq_curve_view.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/eq_curve_view.hpp",
+        "core/view/audio/include/pulp/view/hosted_editor_attachment.hpp": "integrations/pulp-vellum-graph/include/pulp/vellum_graph/hosted_editor_attachment.hpp",
+        "core/view/audio/include/pulp/view/musical_typing.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/musical_typing.hpp",
+        "core/view/audio/include/pulp/view/musical_typing_keyboard.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/musical_typing_keyboard.hpp",
+        "core/view/audio/include/pulp/view/plugin_manager_panel.hpp": "integrations/pulp-vellum-graph/include/pulp/vellum_graph/plugin_manager_panel.hpp",
+        "core/view/audio/include/pulp/view/step_grid_view.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/step_grid_view.hpp",
+        "core/view/audio/include/pulp/view/waveform_gpu_primitives.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/waveform_gpu_primitives.hpp",
+        "core/view/audio/include/pulp/view/waveform_gpu_render_controller.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/waveform_gpu_render_controller.hpp",
+        "core/view/audio/include/pulp/view/waveform_headless_render_backend.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/waveform_headless_render_backend.hpp",
+        "core/view/audio/include/pulp/view/waveform_recorder_view.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/waveform_recorder_view.hpp",
+        "core/view/audio/include/pulp/view/widgets/graph_editor_view.hpp": "integrations/pulp-vellum-graph/include/pulp/vellum_graph/graph_editor_view.hpp",
+        "core/view/audio/src/audio_inspector_panel.cpp": "integrations/pulp-vellum-audio/src/audio_inspector_panel.cpp",
+        "core/view/audio/src/eq_curve_view.cpp": "integrations/pulp-vellum-audio/src/eq_curve_view.cpp",
+        "core/view/audio/src/graph_editor_view.cpp": "integrations/pulp-vellum-graph/src/graph_editor_view.cpp",
+        "core/view/audio/src/graph_scale.cpp": "integrations/pulp-vellum-audio/src/graph_scale.cpp",
+        "core/view/audio/src/musical_typing_keyboard.cpp": "integrations/pulp-vellum-audio/src/musical_typing_keyboard.cpp",
+        "core/view/audio/src/musical_typing_keyboard_svg.cpp": "integrations/pulp-vellum-audio/src/musical_typing_keyboard_svg.cpp",
+        "core/view/audio/src/register_audio_widgets.cpp": "integrations/pulp-vellum-audio/src/register_audio_widgets.cpp",
+        "core/view/audio/src/step_grid_view.cpp": "integrations/pulp-vellum-audio/src/step_grid_view.cpp",
+        "core/view/audio/src/waveform_gpu_primitives.cpp": "integrations/pulp-vellum-audio/src/waveform_gpu_primitives.cpp",
+        "core/view/audio/src/waveform_gpu_render_controller.cpp": "integrations/pulp-vellum-audio/src/waveform_gpu_render_controller.cpp",
+        "core/view/audio/src/waveform_headless_render_backend.cpp": "integrations/pulp-vellum-audio/src/waveform_headless_render_backend.cpp",
+        "core/view/audio/src/waveform_recorder_view.cpp": "integrations/pulp-vellum-audio/src/waveform_recorder_view.cpp",
+        "core/view/audio/src/waveform_recorder_view_svg.cpp": "integrations/pulp-vellum-audio/src/waveform_recorder_view_svg.cpp",
+        "core/view/audio/src/widget_gallery.cpp": "integrations/pulp-vellum-audio/src/widget_gallery.cpp",
+        "core/view/include/pulp/view/graph_scale.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/graph_scale.hpp",
+        "core/view/include/pulp/view/waveform_editor.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/waveform_editor.hpp",
+        "core/view/include/pulp/view/waveform_editor_primitives.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/waveform_editor_primitives.hpp",
+        "core/view/include/pulp/view/widget_gallery.hpp": "integrations/pulp-vellum-audio/include/pulp/vellum_audio/widget_gallery.hpp",
+        "core/view/src/waveform_editor_primitives.cpp": "integrations/pulp-vellum-audio/src/waveform_editor_primitives.cpp"
+      },
+      "paths": [
+        "core/view/audio/include/pulp/view/audio_inspector_panel.hpp",
+        "core/view/audio/include/pulp/view/audio_widgets.hpp",
+        "core/view/audio/include/pulp/view/eq_curve_view.hpp",
+        "core/view/audio/include/pulp/view/hosted_editor_attachment.hpp",
+        "core/view/audio/include/pulp/view/musical_typing.hpp",
+        "core/view/audio/include/pulp/view/musical_typing_keyboard.hpp",
+        "core/view/audio/include/pulp/view/plugin_manager_panel.hpp",
+        "core/view/audio/include/pulp/view/step_grid_view.hpp",
+        "core/view/audio/include/pulp/view/waveform_gpu_primitives.hpp",
+        "core/view/audio/include/pulp/view/waveform_gpu_render_controller.hpp",
+        "core/view/audio/include/pulp/view/waveform_headless_render_backend.hpp",
+        "core/view/audio/include/pulp/view/waveform_recorder_view.hpp",
+        "core/view/audio/include/pulp/view/widgets/graph_editor_view.hpp",
+        "core/view/audio/src/audio_inspector_panel.cpp",
+        "core/view/audio/src/eq_curve_view.cpp",
+        "core/view/audio/src/graph_editor_view.cpp",
+        "core/view/audio/src/graph_scale.cpp",
+        "core/view/audio/src/musical_typing_keyboard.cpp",
+        "core/view/audio/src/musical_typing_keyboard_svg.cpp",
+        "core/view/audio/src/register_audio_widgets.cpp",
+        "core/view/audio/src/step_grid_view.cpp",
+        "core/view/audio/src/waveform_gpu_primitives.cpp",
+        "core/view/audio/src/waveform_gpu_render_controller.cpp",
+        "core/view/audio/src/waveform_headless_render_backend.cpp",
+        "core/view/audio/src/waveform_recorder_view.cpp",
+        "core/view/audio/src/waveform_recorder_view_svg.cpp",
+        "core/view/audio/src/widget_gallery.cpp",
+        "core/view/include/pulp/view/graph_scale.hpp",
+        "core/view/include/pulp/view/waveform_editor.hpp",
+        "core/view/include/pulp/view/waveform_editor_primitives.hpp",
+        "core/view/include/pulp/view/widget_gallery.hpp",
+        "core/view/src/waveform_editor_primitives.cpp"
+      ]
+    },
+    {
+      "id": "components-relocated",
+      "owner": "stays_in_pulp",
+      "reason": "Pulp component that already has a copy in integrations/pulp-vellum-components. The successor replaces this file.",
+      "successors": {
+        "core/view/include/pulp/view/ab_compare.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/ab_compare.hpp",
+        "core/view/include/pulp/view/inspector.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/view_inspector.hpp",
+        "core/view/include/pulp/view/inspector_window.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/inspector_window.hpp",
+        "core/view/include/pulp/view/lasso.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/lasso.hpp",
+        "core/view/include/pulp/view/midi_learn_menu.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/midi_learn_menu.hpp",
+        "core/view/include/pulp/view/midi_learn_target.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/midi_learn_target.hpp",
+        "core/view/include/pulp/view/model_manager_view.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/model_manager_view.hpp",
+        "core/view/include/pulp/view/panic_button.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/panic_button.hpp",
+        "core/view/include/pulp/view/preferences_panel.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/preferences_panel.hpp",
+        "core/view/include/pulp/view/preset_browser.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/preset_browser.hpp",
+        "core/view/include/pulp/view/preset_program_editor.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/preset_program_editor.hpp",
+        "core/view/include/pulp/view/property_panel.hpp": "integrations/pulp-vellum-components/include/pulp/vellum_components/property_panel.hpp",
+        "core/view/src/inspector.cpp": "integrations/pulp-vellum-components/src/view_inspector.cpp",
+        "core/view/src/inspector_window.cpp": "integrations/pulp-vellum-components/src/inspector_window.cpp",
+        "core/view/src/midi_learn_menu.cpp": "integrations/pulp-vellum-components/src/midi_learn_menu.cpp"
+      },
+      "paths": [
+        "core/view/include/pulp/view/ab_compare.hpp",
+        "core/view/include/pulp/view/inspector.hpp",
+        "core/view/include/pulp/view/inspector_window.hpp",
+        "core/view/include/pulp/view/lasso.hpp",
+        "core/view/include/pulp/view/midi_learn_menu.hpp",
+        "core/view/include/pulp/view/midi_learn_target.hpp",
+        "core/view/include/pulp/view/model_manager_view.hpp",
+        "core/view/include/pulp/view/panic_button.hpp",
+        "core/view/include/pulp/view/preferences_panel.hpp",
+        "core/view/include/pulp/view/preset_browser.hpp",
+        "core/view/include/pulp/view/preset_program_editor.hpp",
+        "core/view/include/pulp/view/property_panel.hpp",
+        "core/view/src/inspector.cpp",
+        "core/view/src/inspector_window.cpp",
+        "core/view/src/midi_learn_menu.cpp"
+      ]
+    },
+    {
+      "id": "audio-ui-unrelocated",
+      "owner": "stays_in_pulp",
+      "reason": "Pulp audio UI that was never exported and has no successor yet. Relocate it before the shared view is deleted.",
+      "needs_relocation": true,
+      "paths": [
+        "core/view/audio/include/pulp/view/audio_bridge.hpp",
+        "core/view/audio/include/pulp/view/audio_inspector_window.hpp",
+        "core/view/audio/include/pulp/view/midi_binding.hpp",
+        "core/view/audio/include/pulp/view/midi_keyboard.hpp",
+        "core/view/audio/include/pulp/view/register_audio_widgets.hpp",
+        "core/view/audio/include/pulp/view/sample_asset_drop_target.hpp",
+        "core/view/audio/include/pulp/view/visualization_bridge.hpp",
+        "core/view/audio/include/pulp/view/visualizers.hpp",
+        "core/view/audio/include/pulp/view/waveform_overview_view.hpp",
+        "core/view/audio/src/audio_inspector_window.cpp",
+        "core/view/audio/src/midi_keyboard.cpp",
+        "core/view/audio/src/register_audio_import_binders.cpp",
+        "core/view/audio/src/sample_asset_drop_target.cpp",
+        "core/view/audio/src/sampler_starter.cpp",
+        "core/view/audio/src/widgets/visualizers.cpp",
+        "core/view/include/pulp/design/sampler_starter.hpp"
+      ]
+    },
+    {
+      "id": "editor-seam-unrelocated",
+      "owner": "stays_in_pulp",
+      "reason": "Editor bridge, host parameter, plug-in frame and inspector bridge code Pulp keeps (vellum_d3_units.json pulp_kept). Relocate it before the shared view is deleted.",
+      "needs_relocation": true,
+      "paths": [
+        "core/view/include/pulp/view/editor_bridge_attach.hpp",
+        "core/view/include/pulp/view/editor_bridge_scaffold.hpp",
+        "core/view/include/pulp/view/host_param_surface.hpp",
+        "core/view/include/pulp/view/plugin_frame_renderer.hpp",
+        "core/view/include/pulp/view/script_inspector_bridge.hpp",
+        "core/view/src/editor_bridge_native_runtime.cpp",
+        "core/view/src/editor_bridge_scaffold.cpp",
+        "core/view/src/editor_bridge_webview.cpp",
+        "core/view/src/plugin_frame_renderer.cpp",
+        "core/view/src/script_inspector_bridge.cpp"
+      ]
+    },
+    {
+      "id": "view-extras-unrelocated",
+      "owner": "stays_in_pulp",
+      "reason": "View-layer code that was never exported, has no Vellum counterpart found by name and has no successor yet. Relocate or retire it before the shared view is deleted.",
+      "needs_relocation": true,
+      "paths": [
+        "core/view/include/pulp/view/animator_set.hpp",
+        "core/view/include/pulp/view/component_dragger.hpp",
+        "core/view/include/pulp/view/frame_cost_probe.hpp",
+        "core/view/include/pulp/view/motion_cost_render.hpp",
+        "core/view/include/pulp/view/param_attachment.hpp",
+        "core/view/include/pulp/view/recognition_audio_pack.hpp",
+        "core/view/include/pulp/view/rmlui_host_bridge.hpp",
+        "core/view/include/pulp/view/rmlui_importer_adapter.hpp",
+        "core/view/include/pulp/view/tooltip_window.hpp",
+        "core/view/include/pulp/view/view_all.hpp",
+        "core/view/include/pulp/view/viewport_reconcile.hpp",
+        "core/view/src/design_comment_text.hpp",
+        "core/view/src/recognition_audio_pack.cpp",
+        "core/view/src/reload_exports.cpp"
+      ]
+    },
+    {
+      "id": "vellum-has-counterpart",
+      "owner": "moves_to_vellum",
+      "reason": "Not in the export receipt. Vellum main has a file at vellum_paths, matched by name only. Content parity is not verified, so do not delete on this evidence alone.",
+      "vellum_paths": {
+        "core/canvas/src/skia_chromium_raw_ptr_compat.cpp": "framework/core/canvas/src/skia_chromium_raw_ptr_compat.cpp",
+        "core/render/include/pulp/render/gpu_capabilities.hpp": "framework/core/render/include/vellum/render/gpu_capabilities.hpp",
+        "core/render/include/pulp/render/gpu_pass.hpp": "framework/core/render/include/vellum/render/gpu_pass.hpp",
+        "core/render/include/pulp/render/render_pass.hpp": "framework/core/render/include/vellum/render/render_pass.hpp",
+        "core/render/src/gpu_capabilities.cpp": "framework/core/render/src/gpu_capabilities.cpp",
+        "core/render/src/gpu_pass.cpp": "framework/core/render/src/gpu_pass.cpp",
+        "core/render/src/gpu_pass_internal.hpp": "framework/core/render/src/gpu_pass_internal.hpp",
+        "core/render/src/gpu_readback.cpp": "framework/core/render/src/gpu_readback.cpp",
+        "core/render/src/gpu_readback.hpp": "framework/core/render/src/gpu_readback.hpp",
+        "core/render/src/gpu_readback_layout.hpp": "framework/core/render/src/gpu_readback_layout.hpp",
+        "core/render/src/render_loop_android.cpp": "framework/core/render/src/render_loop_android.cpp",
+        "core/view/include/pulp/view/font_container.hpp": "framework/core/view/include/vellum/view/font_container.hpp",
+        "core/view/include/pulp/view/reload_autocaps.hpp": "framework/core/runtime/include/vellum/runtime/reload_autocaps.hpp",
+        "core/view/include/pulp/view/web_view.hpp": "framework/core/view/include/vellum/view/web_view.hpp",
+        "core/view/js/web-compat-runtime-apis.js": "framework/core/view/js/web-compat-runtime-apis.js",
+        "core/view/js/web-compat-selector.js": "framework/core/view/js/web-compat-selector.js",
+        "core/view/js/web-compat-three-shim.js": "framework/core/view/js/web-compat-three-shim.js",
+        "core/view/js/web-compat.js": "framework/core/view/js/web-compat.js",
+        "core/view/platform/mac/web_view_snapshot_mac.mm": "framework/core/view/platform/mac/web_view_snapshot_mac.mm",
+        "core/view/src/screenshot_skia.cpp": "framework/core/view/src/screenshot_skia.cpp",
+        "core/view/src/web_view.cpp": "framework/core/view/src/web_view.cpp",
+        "core/view/src/web_view_backend.cpp": "framework/core/view/src/web_view_backend.cpp",
+        "core/view/src/widget_bridge_api_manifest.tsv": "packages/pulp-react/test/fixtures/widget_bridge_api_manifest.tsv"
+      },
+      "paths": [
+        "core/canvas/src/skia_chromium_raw_ptr_compat.cpp",
+        "core/render/include/pulp/render/gpu_capabilities.hpp",
+        "core/render/include/pulp/render/gpu_pass.hpp",
+        "core/render/include/pulp/render/render_pass.hpp",
+        "core/render/src/gpu_capabilities.cpp",
+        "core/render/src/gpu_pass.cpp",
+        "core/render/src/gpu_pass_internal.hpp",
+        "core/render/src/gpu_readback.cpp",
+        "core/render/src/gpu_readback.hpp",
+        "core/render/src/gpu_readback_layout.hpp",
+        "core/render/src/render_loop_android.cpp",
+        "core/view/include/pulp/view/font_container.hpp",
+        "core/view/include/pulp/view/reload_autocaps.hpp",
+        "core/view/include/pulp/view/web_view.hpp",
+        "core/view/js/web-compat-runtime-apis.js",
+        "core/view/js/web-compat-selector.js",
+        "core/view/js/web-compat-three-shim.js",
+        "core/view/js/web-compat.js",
+        "core/view/platform/mac/web_view_snapshot_mac.mm",
+        "core/view/src/screenshot_skia.cpp",
+        "core/view/src/web_view.cpp",
+        "core/view/src/web_view_backend.cpp",
+        "core/view/src/widget_bridge_api_manifest.tsv"
+      ]
+    },
+    {
+      "id": "ios-port-pending",
+      "owner": "moves_to_vellum",
+      "reason": "Not on Vellum main yet. The iOS port on Vellum branch fix/mobile-m161-port carries framework/core/render/src/render_loop_apple.mm and framework/core/view/src/threejs_resources_apple.mm; delete here only once that is on main.",
+      "vellum_gap": true,
+      "paths": [
+        "core/render/src/render_loop_apple.mm",
+        "core/view/src/threejs_resources_apple.mm"
+      ]
+    },
+    {
+      "id": "web-port-pending",
+      "owner": "moves_to_vellum",
+      "reason": "Not on Vellum main yet. The web host is being ported: render_loop_emscripten.cpp becomes web/host/src/render_loop_web.cpp on Vellum branch lane/web-2-view-library, and skia_surface_ganesh.cpp is next there.",
+      "vellum_gap": true,
+      "paths": [
+        "core/render/src/render_loop_emscripten.cpp",
+        "core/render/src/skia_surface_ganesh.cpp"
+      ]
+    },
+    {
+      "id": "vellum-gap",
+      "owner": "moves_to_vellum",
+      "reason": "UI code with no file on Vellum main; port or drop it before deleting it here. noto_color_emoji.cpp: Vellum's canvas CMakeLists.txt and its Android records name this file, but Vellum main has only the stub; Vellum #1130 covers the Linux font input. js_jsc_engine.mm: Vellum runs QuickJS on Apple platforms, so only the engine choice is lost. web_view_backend_provider.cpp: Vellum has a WebView on macOS only. atlas_inventory.hpp: set_atlas_inventory() has no production caller, so nothing users see is lost.",
+      "vellum_gap": true,
+      "paths": [
+        "core/canvas/src/noto_color_emoji.cpp",
+        "core/render/include/pulp/render/atlas_inventory.hpp",
+        "core/view/src/js_jsc_engine.mm",
+        "core/view/src/web_view_backend_provider.cpp"
+      ]
+    },
+    {
+      "id": "macos-editor-host",
+      "owner": "stays_in_pulp",
+      "reason": "Legacy macOS plug-in editor host. Vellum has its own host (vellum_d3_units.json ownership_note).",
+      "paths": [
+        "core/view/platform/mac/plugin_view_host_mac.mm",
+        "core/view/platform/mac/plugin_view_host_mac_drag.mm",
+        "core/view/platform/mac/plugin_view_host_mac_script_keys.hpp",
+        "core/view/platform/mac/plugin_view_host_mac_text_input.mm",
+        "core/view/platform/mac/plugin_view_host_mac_view.h"
+      ]
+    },
+    {
+      "id": "mac-and-windows-host",
+      "owner": "deleted_with",
+      "reason": "Used only by the macOS and Windows legacy plug-in hosts.",
+      "platforms": ["macos", "windows"],
+      "paths": [
+        "core/view/src/pending_resize.hpp"
+      ]
+    },
+    {
+      "id": "build-wiring-and-stubs",
+      "owner": "deleted_with",
+      "reason": "Build wiring, placeholders, fallbacks and reference copies for the in-tree UI targets. They go when the last platform leaves them.",
+      "platforms": ["all"],
+      "paths": [
+        "core/canvas/shaders/msdf_text.sksl",
+        "core/canvas/shaders/sdf_text.sksl",
+        "core/canvas/shaders/sdf_text_effects.sksl",
+        "core/view/CMakeLists.txt",
+        "core/view/audio/CMakeLists.txt",
+        "core/view/audio/src/register_audio_widgets_shim.cpp",
+        "core/view/cmake/PulpDesignUnits.cmake",
+        "core/view/cmake/PulpViewJsEngines.cmake",
+        "core/view/cmake/PulpViewPlatform.cmake",
+        "core/view/cmake/PulpViewSources.cmake",
+        "core/view/js/embed_js.cmake",
+        "core/view/src/placeholder.cpp",
+        "core/view/src/text_accessibility.cpp",
+        "core/view/src/widget_bridge/runtime_import_api_stub.cpp"
+      ]
+    },
+    {
+      "id": "plugin-view-host-stub",
+      "owner": "stays_in_pulp",
+      "reason": "D3 keeps the Pulp host stub until deletion.",
+      "paths": [
+        "core/view/src/plugin_view_host_stub.cpp"
+      ]
+    }
+  ]
+}

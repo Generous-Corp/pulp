@@ -144,3 +144,7 @@ endforeach()
 assert_committed_file("core/midi/include/pulp/midi/mpe_synth_voice.hpp"
     "${_prefix}/include/pulp/midi/mpe_synth_voice.hpp")
 report("G6 installed-SDK positive/mutation/restored proof complete")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

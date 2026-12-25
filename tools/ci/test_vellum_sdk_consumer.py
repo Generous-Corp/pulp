@@ -779,10 +779,6 @@ class JudgeTests(unittest.TestCase):
     def test_confirmed_when_break_fails_on_the_renamed_header(self):
         self.assertEqual(vsc.judge(0, 1, self.MISSING, self.HEADER)[0], vsc.CONFIRMED)
 
-    def test_confirmed_on_gcc_wording_too(self):
-        gcc = "mirror_spelling.hpp:23:10: fatal error: pulp/canvas/canvas.hpp: No such file or directory"
-        self.assertEqual(vsc.judge(0, 1, gcc, self.HEADER)[0], vsc.CONFIRMED)
-
     def test_not_confirmed_when_the_break_still_compiles(self):
         self.assertEqual(vsc.judge(0, 0, "", self.HEADER)[0], vsc.NOT_CONFIRMED)
 
@@ -791,6 +787,14 @@ class JudgeTests(unittest.TestCase):
 
     def test_inconclusive_when_the_break_fails_for_another_reason(self):
         other = "knob_panel.cpp:5:3: error: use of undeclared identifier 'oops'"
+        self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
+
+    def test_gcc_wording_is_the_same_break(self):
+        gcc = "consumer.cpp:1:10: fatal error: vellum/canvas/canvas.hpp: No such file or directory"
+        self.assertEqual(vsc.judge(0, 1, gcc, self.HEADER)[0], vsc.CONFIRMED)
+
+    def test_another_header_missing_under_gcc_is_not_this_break(self):
+        other = "fatal error: vellum/view/view.hpp: No such file or directory"
         self.assertEqual(vsc.judge(0, 1, other, self.HEADER)[0], vsc.INCONCLUSIVE)
 
     def test_another_missing_header_is_not_this_break(self):

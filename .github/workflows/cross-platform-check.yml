@@ -610,6 +610,13 @@ jobs:
           echo ctest exit code: %CTEST_RC%
           exit /b %CTEST_RC%
 
+      - name: Test exceptions against the installed Windows SDK
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: >-
+          ctest --test-dir "%PULP_BUILD_DIR%" --output-on-failure -C Release
+          --no-tests=error -R "^cmake-pulp-windows-std-exceptions$"
+
       - name: Software-GPU render proof + break-confirm (advisory)
         shell: bash
         run: |

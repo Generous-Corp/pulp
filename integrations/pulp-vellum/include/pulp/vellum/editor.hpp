@@ -296,14 +296,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
     }
 
-    // X11 is not offered: an X11 parent carries its window in window_id with a
-    // null handle, and PluginViewHost attaches only to a pointer parent, so a
-    // claimed X11 parent could never attach. Add it once the host takes an id.
     bool supports_parent(format::NativeParentKind kind) const override {
         return kind == format::NativeParentKind::none ||
                kind == format::NativeParentKind::cocoa_view ||
                kind == format::NativeParentKind::uikit_view ||
-               kind == format::NativeParentKind::win32_window;
+               kind == format::NativeParentKind::win32_window ||
+               kind == format::NativeParentKind::x11_window;
     }
 
     bool attach(const format::NativeParent& parent) override {
@@ -311,13 +309,19 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
         if (parent.kind == format::NativeParentKind::none)
             return true;
-        if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
-            attached_ || closing_)
+        // Vellum's X11 host takes the parent's window id as the handle value.
+        // An X11 parent carries that id in window_id and leaves handle null.
+        void* const handle =
+            parent.kind == format::NativeParentKind::x11_window
+                ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(parent.window_id))
+                : parent.handle;
+        if (host_ == nullptr || handle == nullptr || !supports_parent(parent.kind) || attached_ ||
+            closing_)
             return false;
         // The start of an editor open, for a trace that compares editor stacks;
         // Vellum's host marks the other end with `editor_first_present`.
         PULP_TRACE_INSTANT("render", "editor_attach_begin");
-        if (!host_->try_attach_to_parent(parent.handle))
+        if (!host_->try_attach_to_parent(handle))
             return false;
         if (!env_.lifetime_) {
             env_.lifetime_ = std::make_shared<EditorEnv::Attachment>();
@@ -361,6 +365,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (!attached_)
             return;
         close_attachment();
+        cut_off_views();
         if (host_ != nullptr)
             host_->detach();
     }
@@ -369,6 +374,7 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (std::exchange(invalidated_, true))
             return;
         close_attachment();
+        cut_off_views();
         if (host_ != nullptr && root_->plugin_view_host() == host_.get())
             root_->set_plugin_view_host(nullptr);
         host_.reset();
@@ -422,6 +428,13 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         }
         if (published)
             host_->request_frame();
+    }
+
+    // CLAP hides an editor with a call and leaves its view shown, so the host
+    // cannot see it. The next frame allocates again what it needs.
+    void visibility_changed(bool visible) override {
+        if (!visible && host_ != nullptr)
+            host_->release_gpu_caches();
     }
 
     // Space reaches a focused text field instead of the host's transport;
@@ -500,6 +513,28 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if constexpr (requires(ViewType& view) { view.editor_closing(); })
             root_->editor_closing();
         closing_ = false;
+    }
+
+    // Detaching or destroying the host still sends input to the views: held
+    // drag motion, and a cancel for a control that is pressed. A plug-in whose
+    // instance was disposed of off the main thread closes its editor after the
+    // processor is gone, and those views may reach it. Out of the tree they get
+    // neither. They stay alive until the root is destroyed, because the root
+    // may hold pointers to them.
+    //
+    // Still delivered, and able to reach a processor a view uses directly:
+    //  - input to the root itself; see EditorEnv::owner_reachable()
+    //  - from remove_child(): on_cancelled of a gesture in progress, the end of
+    //    a drag that started in a removed view, and on_detached()
+    void cut_off_views() {
+        if (root_ == nullptr || env_.owner_reachable())
+            return;
+        while (root_->child_count() > 0) {
+            auto view = root_->remove_child(root_->child_at(root_->child_count() - 1));
+            if (view == nullptr)
+                break;
+            cut_off_views_.push_back(std::move(view));
+        }
     }
 
     // A scripted root offers its session through an optional
@@ -667,6 +702,8 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     std::unique_ptr<VisualPortFeed> visual_feed_;
     std::vector<std::uint32_t> visual_publish_counts_;
     EditorEnv env_;
+    // Views cut_off_views() took out of the root; destroyed after it.
+    std::vector<std::unique_ptr<::vellum::view::View>> cut_off_views_;
     std::unique_ptr<ViewType> root_;
     std::unique_ptr<::vellum::view::PluginViewHost> host_;
     Automation automation_{*this};
