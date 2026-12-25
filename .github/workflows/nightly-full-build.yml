@@ -247,7 +247,8 @@ jobs:
           {
             echo "#### Shard ${CTEST_SHARD} of ${CTEST_SHARDS}"
             echo
-            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete}
+            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete} \
+                --junit "ctest-junit-shard-${CTEST_SHARD}.xml"
           } > ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 

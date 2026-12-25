@@ -71,6 +71,9 @@ if(APPLE AND NOT PULP_IOS)
         # before Xcode finishes generating. The shell script's internal
         # timeouts are tighter (600s configure + 1500s build).
         TIMEOUT 2700
+        # A from-scratch Xcode build (no ccache there): without this ctest
+        # runs other tests on its cores and it misses its own build limit.
+        PROCESSORS 4
         # Tagged `slow` for fast-CI exclusion: a fresh-cache
         # configure spends ~3 minutes downloading + unpacking iOS-leg
         # FetchContent sources before the actual smoke fires. Full-CI

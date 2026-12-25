@@ -10373,6 +10373,10 @@ outgrew the reaper's 240-minute cutoff):
   `--build`/`--test` pair per shard).
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
+- The summary names every skipped test with a reason read from the shard's JUnit
+  file (`summarize --junit`). A test that cannot measure something on the hosted
+  runner should print `SKIP: ...` or `NOT MEASURED: ...` last, so the report can
+  say why.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
