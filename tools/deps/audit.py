@@ -68,6 +68,7 @@ from pathlib import Path
 
 import cmake_commands
 import pinned_fetch
+import v8_notices
 from pulp_lock import load as load_pulp_lock, validate as validate_pulp_lock
 
 
@@ -3136,6 +3137,12 @@ def main() -> int:
             for problem in lock_problems:
                 print(f"  - {problem}")
             vellum_problems = [*vellum_problems, *lock_problems]
+        v8_problems = [problem for dep in manifest if dep["name"] == "V8"
+                       for problem in v8_notices.problems(dep, NOTICE_MD.read_text(encoding="utf-8"))]
+        if v8_problems:
+            print("\nV8 notice problems:")
+            for problem in v8_problems:
+                print(f"  - {problem}")
         if network_problems:
             print(f"\n{NETWORK_FAILURE} (not a licence, attribution or pin problem; "
                   "the audit is incomplete, so it fails: run it again later):")
@@ -3148,6 +3155,7 @@ def main() -> int:
     if args.strict and (
         missing_deps or missing_notice or missing_licensing or uncovered or stale_known
         or license_problems or truncated_notices or offline_problems or vellum_problems
+        or v8_problems
         or network_problems
     ):
         return 1

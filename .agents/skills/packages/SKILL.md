@@ -14,8 +14,9 @@ Help users discover, evaluate, and add third-party audio libraries to their Pulp
 Package and license audits read `dependencies` in `tools/deps/manifest.json`.
 Render toolchain candidates live under `render_toolchain_candidates` until
 their provider and lock proofs are ready. The record names the same attested
-releases as the active entries once a candidate is pinned. Use the active dependency entries
-for package attribution.
+releases as the active entries once a candidate is pinned. Use the active
+dependency entries for package attribution. `tools/deps/v8_notices.py --write`
+writes the list of code bundled in V8, so do not edit that part of `NOTICE.md`.
 
 ## When to Use
 

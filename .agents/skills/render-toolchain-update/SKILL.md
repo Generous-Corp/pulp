@@ -274,7 +274,11 @@ retain those fields in the PR/landing evidence.
    `pair.built_dawn`, and `pair.validated_skia_release`.
 6. Update the V8 entry, all asset URLs/hashes, `DEPENDENCIES.md`, V8 provider comments,
    `tools/cmake/FindV8.cmake`, `tools/cmake/PulpV8Windows.cmake`, test fixtures, and
-   `tools/deps/min_os.json` only from measured release facts.
+   `tools/deps/min_os.json` only from measured release facts. Then run
+   `python3 tools/deps/v8_notices.py --write`, which lists the third-party code in
+   the new V8 library in `NOTICE.md` from the release's legal manifests. The strict
+   audit fails until it has run. Read the terms of any component it stops on and
+   add them to the tool; do not drop the component.
 7. Update the Skia/Dawn mirrors: `external/skia-build/VERSION.md`, visual-harness pins,
    build-script defaults, docs/support matrix, and manifest fixtures.
 8. Run the manifest mirror/audit tests and both fetch-script suites. Fetch a real native
