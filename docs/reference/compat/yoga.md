@@ -94,3 +94,6 @@ requesting its repaint. A repaint-scheduling exception is observable and is
 contained during destructor cleanup; it no longer requires `end_root_quarantine`
 to pretend it is `noexcept`. Yoga layout values and direction semantics are
 unchanged.
+
+Once a handler has closed its editor, layout calls in the rest of that handler
+do nothing, and layout queries return `undefined`.

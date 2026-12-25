@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-editor-call-scope",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T00:52:53Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/src/store.cpp",
+    "core/view/include/pulp/view/host_frame_pump.hpp",
+    "core/view/include/pulp/view/plugin_view_host.hpp",
+    "core/view/include/pulp/view/script_engine.hpp",
+    "core/view/include/pulp/view/scripted_ui.hpp",
+    "core/view/include/pulp/view/view_lifecycle.hpp",
+    "core/view/include/pulp/view/widget_bridge.hpp",
+    "core/view/src/host_frame_pump.cpp",
+    "core/view/src/script_engine.cpp",
+    "core/view/src/scripted_ui.cpp",
+    "core/view/src/view_lifecycle.cpp",
+    "core/view/src/widget_bridge.cpp",
+    "core/view/src/widget_bridge/bridge_dispatch.cpp",
+    "core/view/src/widget_bridge/bridge_dispatch.hpp",
+    "core/view/src/widget_bridge/event_api.cpp",
+    "core/view/src/widget_bridge/realm_lifecycle.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Closing an editor from inside one of its own callbacks: EditorCallScope marks a call from the host into the editor, and what a close hands over is destroyed when the outermost such call returns. The script engine, the script session, the key dispatch, the frame helpers and the parameter gestures stop once the editor is closed. Vellum is past its framework transfer and changes its own copy of these files; the same fix is tracked in the Vellum issue.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1594",
+  "covers_commits": [
+    "36375eb0a0e22a90a018cbe39fe01de38db23ee0",
+    "5c6a07a5fff11a078078194ded546335085e3751",
+    "6c2f36dd9c620989c8182872c997cd3788e678a3",
+    "74d8eb264bf85e5c70b5bdb1a436bc3f13b70977",
+    "b0dac4f5b133633f6b7898616f812652f43534c3"
+  ]
+}

@@ -30,6 +30,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace pulp::vellum_graph {
@@ -570,6 +571,18 @@ class PluginManagerPanel : public ::vellum::view::View {
         drag_started_ = false;
         drag_row_.reset();
     }
+    // Without this the base class turns a cancel into on_mouse_up, and the
+    // host would add the plugin where the pointer happened to be.
+    void on_mouse_cancel(::vellum::view::Point) override {
+        const auto row = std::exchange(drag_row_, std::nullopt);
+        const bool started = std::exchange(drag_started_, false);
+        drag_origin_set_ = false;
+        // Only a scanned row's drag was announced, so only that one is cancelled.
+        if (started && row.has_value() && row->first == PluginManagerBucket::scanned &&
+            on_row_drag_cancel) {
+            on_row_drag_cancel(row->first, row->second);
+        }
+    }
     bool wants_mouse_input() const override {
         return true;
     }
@@ -614,6 +627,11 @@ class PluginManagerPanel : public ::vellum::view::View {
     /// drop-target preview tear it down here.
     std::function<void(PluginManagerBucket, const PluginManagerRow&, ::vellum::view::Point)>
         on_row_drag_end;
+
+    /// Fired instead of `on_row_drag_end` when a scanned row's started drag is
+    /// cancelled, for example because the window closed. Nothing was dropped:
+    /// tear down the preview and add nothing.
+    std::function<void(PluginManagerBucket, const PluginManagerRow&)> on_row_drag_cancel;
 
     bool on_key_event(const ::vellum::view::KeyEvent& event) override {
         if (!event.is_down)

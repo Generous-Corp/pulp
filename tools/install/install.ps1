@@ -6,11 +6,19 @@
 # Or with options:
 #   $env:PULP_VERSION = "0.1.0"; irm https://www.generouscorp.com/pulp/install.ps1 | iex
 #
+# PULP_ALLOW_UNVERIFIED=1 installs a release too old to have a SHA256SUMS file.
+#
 # Scope:
 #   Installs Pulp CLI artifacts only. It does not install Shipyard or the
 #   GitHub CLI (`gh`); those are optional source-checkout contributor tools.
 
 $ErrorActionPreference = "Stop"
+
+# PowerShell 7 also runs on macOS and Linux, where it would hand pulp.exe to the
+# desktop to open.
+if ($env:OS -ne "Windows_NT") {
+    throw "install.ps1 is for Windows. On macOS and Linux run: curl -fsSL https://www.generouscorp.com/pulp/install.sh | sh"
+}
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -60,6 +68,21 @@ if (-not $DownloadUrl) {
     exit 1
 }
 
+# Stops unless $Archive has the checksum that the file $Sums lists for $Name.
+function Confirm-PulpArchive($Archive, $Name, $Sums) {
+    $Expected = $null
+    foreach ($Line in Get-Content -LiteralPath $Sums) {
+        $Fields = $Line.Trim() -split '\s+', 2
+        if ($Fields.Count -eq 2 -and $Fields[1].TrimStart('*') -ceq $Name) { $Expected = $Fields[0]; break }
+    }
+    if (-not $Expected) { throw "SHA256SUMS does not list $Name; nothing was installed." }
+    $Actual = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash
+    if ($Actual -ne $Expected) {
+        throw "The checksum of $Name is wrong; nothing was installed. Expected $Expected, got $Actual."
+    }
+    Write-Host "Checksum verified."
+}
+
 # ── Install ──────────────────────────────────────────────────────────────────
 
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "pulp-install-$(Get-Random)"
@@ -69,6 +92,23 @@ try {
     $ZipPath = Join-Path $TmpDir "pulp.zip"
     Write-Host "Downloading $DownloadUrl..."
     Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing
+    $SumsPath = Join-Path $TmpDir "SHA256SUMS"
+    $HasSums = $true
+    try {
+        Invoke-WebRequest -Uri ($DownloadUrl -replace '[^/]+$', 'SHA256SUMS') -OutFile $SumsPath -UseBasicParsing
+    } catch {
+        if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) {
+            throw "Could not download SHA256SUMS; nothing was installed. $_"
+        }
+        $HasSums = $false
+    }
+    if ($HasSums) {
+        Confirm-PulpArchive $ZipPath ($DownloadUrl -split '/')[-1] $SumsPath
+    } elseif ($env:PULP_ALLOW_UNVERIFIED -eq "1") {
+        Write-Host "Warning: this release has no SHA256SUMS file; installing it without a check." -ForegroundColor Yellow
+    } else {
+        throw "This release has no SHA256SUMS file, so its download cannot be checked. Install a newer release, or set PULP_ALLOW_UNVERIFIED=1 to install it anyway."
+    }
 
     # Create install directory
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
