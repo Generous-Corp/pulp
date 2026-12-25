@@ -825,6 +825,26 @@ recreates its editor gets a fresh session from its next `create_view()`.
 Gate: `[lifetime]` in `test/test_view_bridge.cpp`; under ASan its failure
 without the fix is the use-after-free itself.
 
+### A host may close the editor from inside one of the editor's own calls
+
+It does so in the callback of a parameter the script just set, for example.
+Every call from a native host into the editor therefore opens a
+`view::EditorCallScope`, and every step after a call that can reach the host
+checks that the editor is still there (`ViewBridge`'s alive flag, a
+`HostFrameTick`'s `closed`, `ScriptEngine::closed()`).
+`ViewBridge::close()` cuts the editor off at once and hands the session and the
+views to the scope, which frees them when the outermost call has returned. An
+adapter ends its bridge with the static `ViewBridge::close(std::move(bridge))`
+as its last step: ending an open gesture calls the host, which may close again
+or destroy the instance there. A close inside a frame ends that frame
+(`set_frame_clock(nullptr)` on the root), so no later animation runs. A released
+view keeps its clock, because its new window drives it. If the plug-in ends
+after the close but before the call returns, the kept views hear
+`on_owner_released()` then, and never while the plug-in stays alive. The rules
+are in `docs/reference/view-lifecycle.md`; the test is
+`pulp-test-editor-close-inside-call`, which needs AddressSanitizer or Guard
+Malloc to be conclusive.
+
 ## Lifecycle protocol — adapter author side
 
 - **A hidden editor's GPU memory: `PluginViewHost::release_gpu_caches()`.**
@@ -3140,7 +3160,10 @@ changes so every accepted note-on can still receive its note-off.
 `ViewBridge::Options::hosted_editor()`. Never assemble the struct by hand.**
 That factory sets `enable_hot_reload` from `dev_editor_hot_reload_enabled()` — a
 header-inline helper in `view_bridge.hpp` that returns true only when the host's
-environment sets `PULP_DEV_HOT_RELOAD=1` (or `t`/`T`/`y`/`Y`) — and sets the role
+environment sets `PULP_DEV_HOT_RELOAD=1` (or `t`/`T`/`y`/`Y`) and the plug-in is
+a dev build (the generated asset source calls `register_dev_hot_reload_env()`
+under `PULP_DEV_BUILD`; never spell the name in a Pulp library, because
+`pulp ship` refuses a binary that carries it). The factory also sets the role
 to `Editor`. Default is OFF: a shipping plugin must never watch and reload
 scripted UI / `theme.json` from disk inside a host. To use the in-DAW
 edit→see-it loop, export `PULP_DEV_HOT_RELOAD=1` in the DAW's environment before

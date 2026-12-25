@@ -203,3 +203,5 @@ and clean-output validation in the UI/importer lane; do not route generated UI
 source through content-pack extraction.
 
 `pulp create` documentation shares `docs/reference/cli.md` with the content commands. Editing the create section there does not change the content-pack contract.
+
+The `pulp design` section there names a UI for its configure. `content_commands.cpp` runs no configure, so content commands behave the same with either UI and need no such choice.

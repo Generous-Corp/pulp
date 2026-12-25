@@ -66,9 +66,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+import bundled_license_texts
 import cmake_commands
+import license_texts
 import pinned_fetch
 from pulp_lock import load as load_pulp_lock, validate as validate_pulp_lock
+
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -171,8 +176,10 @@ def parse_notice_entries() -> dict[str, str]:
 def find_notice_truncations() -> list[tuple[str, list[str]]]:
     """Find NOTICE.md entries reproducing an incomplete permission notice.
 
-    Only entries whose license family is recognized are checked; BSD, Apache,
-    zlib and public-domain entries carry no matching phrase and are left alone.
+    Only entries whose license family is recognized are checked; Apache and
+    public-domain entries carry no matching phrase and are left alone. Each license
+    in an entry is also checked by itself (license_texts.truncations), so a whole
+    one further down does not hide a truncated one.
     """
     problems: list[tuple[str, list[str]]] = []
     for name, raw_body in parse_notice_entries().items():
@@ -185,9 +192,12 @@ def find_notice_truncations() -> list[tuple[str, list[str]]]:
                 missing.append("inclusion condition")
             if disclaimer not in body:
                 missing.append("warranty disclaimer")
-            if missing:
-                problems.append((name, missing))
             break
+        else:
+            missing = []
+        missing = missing or license_texts.truncations(raw_body)
+        if missing:
+            problems.append((name, missing))
     return problems
 
 
@@ -3019,7 +3029,9 @@ def main() -> int:
     offline_unverified: list[str] = []
     offline_verified: list[str] = []
     if args.verify_licenses:
-        truncated_notices = find_notice_truncations()
+        truncated_notices = find_notice_truncations() + [
+            ("bundled license texts", [problem]) for problem in bundled_license_texts.problems(
+                json.loads(MANIFEST.read_text(encoding="utf-8")), NOTICE_MD.parent)]
         for dep in manifest:
             status, problems = verify_dep_license(dep)
             if status == "unverified":
@@ -3081,7 +3093,7 @@ def main() -> int:
                     for problem in problems:
                         print(f"  - {name}: {problem}")
             if truncated_notices:
-                print("\nNOTICE.md reproduces an incomplete MIT permission notice:")
+                print("\nNOTICE.md or a license text file reproduces an incomplete license:")
                 for name, missing in truncated_notices:
                     print(f"  - {name}: missing {', '.join(missing)}")
             if unverified:

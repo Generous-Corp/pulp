@@ -106,7 +106,7 @@ jobs:
           set -euo pipefail
           # Host is native Intel here, so an unset CMAKE_OSX_ARCHITECTURES
           # builds native x86_64 — no cross-compile, no Rosetta.
-          cmake -S . -B "${BUILD_DIR}" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       # BOUND THE BUILD IN THE STEP, not with the job timeout.
       #
@@ -254,7 +254,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B "${BUILD_DIR}" -G Ninja \
+          cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 

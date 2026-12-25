@@ -33,6 +33,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "tools/scripts/unregistered_tests_baseline.json"
 SCRIPT_INPUTS = "test/ctest_script_inputs"

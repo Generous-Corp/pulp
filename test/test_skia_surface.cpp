@@ -1663,8 +1663,15 @@ TEST_CASE("maybe_capture_skp_from_env captures one .skp when PULP_SKP_CAPTURE_DI
     REQUIRE_FALSE(none.ok);
     REQUIRE_FALSE(none.reason.empty());
 
-    // Armed → captures one nonempty, loadable .skp into the directory.
     pulp::test::set_env_var("PULP_SKP_CAPTURE_DIR", dir.string().c_str());
+#if !PULP_DEV_BUILD
+    // A release library ignores the variable: no capture, and no file.
+    auto ignored = pulp::render::maybe_capture_skp_from_env(32, 32, paint);
+    REQUIRE_FALSE(ignored.ok);
+    REQUIRE(ignored.reason.find("development build") != std::string::npos);
+    REQUIRE(fs::is_empty(dir));
+#else
+    // Armed → captures one nonempty, loadable .skp into the directory.
     auto first = pulp::render::maybe_capture_skp_from_env(32, 32, paint);
     REQUIRE(first.ok);
     REQUIRE(fs::exists(first.path));
@@ -1682,6 +1689,7 @@ TEST_CASE("maybe_capture_skp_from_env captures one .skp when PULP_SKP_CAPTURE_DI
     for (const auto& entry : fs::directory_iterator(dir))
         if (entry.path().extension() == ".skp") ++skp_count;
     REQUIRE(skp_count == 1);
+#endif
 
     pulp::test::unset_env_var("PULP_SKP_CAPTURE_DIR");
     fs::remove_all(dir, ec);

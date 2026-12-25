@@ -30,6 +30,10 @@ because native and POSIX paths cannot be reconciled safely). The main Windows
 matrix follows the same rule, so custom runner selectors cannot bypass the
 worker governor.
 
+Each workflow that configures Pulp also names which UI it builds, with
+`-DPULP_UI_FROM_VELLUM_IN_TREE`. The GCC compile, drift and cross-platform gates
+pass `OFF`; the build gate passes the mode its runner's release SDK ships. See [Which UI a lane builds](test-lanes.md#which-ui-a-lane-builds).
+
 > Setting up a dedicated machine as a persistent CI runner? See
 > [self-hosted-runner.md](self-hosted-runner.md) for the walkthrough
 > + first-run gotchas (git-lfs hook conflict, Xcode license,
@@ -45,7 +49,8 @@ This is required for generic HTML source-to-native tests: the browser capture is
 the visual reference for Skia lowering. The local runner image does not need a
 mutable global browser, but the workflow must fail if the pinned archive cannot
 be downloaded, verified, extracted, or executed; a skipped browser comparison
-is not a passing fidelity gate.
+is not a passing fidelity gate. A download that receives nothing for 60 seconds
+is dropped and retried.
 
 The browser-capture Node tests are intentionally split by execution contract:
 dependency-free units, the serial real-Chromium integration file (with its own
@@ -1203,12 +1208,15 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   at -j3 the tests that configure and build whole trees slow each other 2-4x,
   so one runner ran out of ctest time with about 1,700 tests unrun. The
   `full-build` job is a matrix of ctest shards: each builds the full tree and
-  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
-  whole suite once. A final `report` job reads each shard's recorded status,
+  runs the tests whose names hash to it (`tools/ci/nightly_shard.py`). Test
+  numbers cannot be used for this, because Catch2 lists cases in random order
+  and each build numbers them differently. Each shard uploads the list of all
+  its tests and of the ones it picked; the run fails when a test is picked
+  twice, or when any build has a test that no shard picked. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
   `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
-  the Python packages and 90 for
+  the Python packages, 3 for the reload suites and 87 for
   ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
   is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
   for queueing stays under the cutoff), so a shard that runs out its budget still
@@ -1224,6 +1232,12 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   because expressions treat null and false as equal). The concurrency group carries
   `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
   shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
+- **Two suites of Pulp's own UI must pass there.** No required job runs
+  `pulp-test-hot-reload` and `pulp-test-scripted-ui` in full: the macOS job
+  builds with Vellum's UI, and the Linux job leaves out slow cases. The first
+  shard runs both with `tools/ci/own_ui_reload_suites.py`, and the run fails
+  when a case fails, is skipped or is missing. Remove the step when the last
+  platform has moved to Vellum's UI.
 - **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
   killed by its timeout or a cancel writes no status, and the report job reads
   that, or a shard with no record, as an incomplete suite
@@ -2442,7 +2456,8 @@ repeating the covered suites on the next host.
 When a quick check fails, `gates.sh` skips the stages that take minutes
 (generated test manifests, source suites, the sync job's commands and the shell
 cache tests) and lists them NOT CHECKED, because the run has failed already. The
-quick checks after them still run. `--keep-going` runs everything, to see every
+quick checks after them still run. When the generated test manifests fail, the
+long stages after that one are skipped the same way. `--keep-going` runs everything, to see every
 failure in one run.
 
 Knobs, each of which prints NOT CHECKED when it skips something:
@@ -3398,6 +3413,9 @@ fails is never in their shared set), a leg that ran no test step is not
 evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
+
+The same artifact carries `test/fail-below-artifacts/` when the browser-HTML
+`--fail-below` case fails: the captured reference, the render and the diff.
 
 **Contexts are read from their own check suite.** A required context produced
 by a workflow other than `build.yml` is read from that merge-group run's check
@@ -5835,6 +5853,9 @@ python3 tools/scripts/fleet_snapshot.py --tartci /path/to/tartci --check   # 1 =
 
 `--check` compares registrations only (provenance metadata is expected to
 move) and names every host, lane, or registration added, removed, or changed.
+It fails (exit 1) only when a registration of the Pulp repository was removed or
+changed. Added supply and other repositories' lanes are a warning: refresh the
+file with the next change, no red check asks for it.
 `runner-topology-check.yml` runs it hourly against a fresh shallow clone of the
 public tartci repo on Python 3.12 (tomllib), and a stale snapshot joins the
 same finding and tracking issue as a live routing violation; a failed clone is

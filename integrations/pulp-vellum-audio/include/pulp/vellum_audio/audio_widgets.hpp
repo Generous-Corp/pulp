@@ -3,10 +3,10 @@
 #include <pulp/signal/spectrum_bin_mapping.hpp>
 #include <pulp/vellum_audio/audio_display_types.hpp>
 #include <pulp/vellum_audio/audio_widget_registration.hpp>
+#include <vellum/value/value_feed.hpp>
 #include <vellum/view/accessibility.hpp>
 #include <vellum/view/data_display.hpp>
 #include <vellum/view/view.hpp>
-#include <vellum/value/value_feed.hpp>
 
 #include <array>
 #include <cstddef>
@@ -51,7 +51,12 @@ class LevelMeter final : public ::vellum::view::View,
         return 1.0;
     }
 
+    /// Shows the levels as given, with no smoothing and no held peak.
     void set_levels(float primary, float secondary) override;
+    /// Takes the levels @p seconds after the previous ones, with the smoothing
+    /// and held peak of a fed meter. For an owner that calls it on every tick;
+    /// a single call would leave the bar part way and the peak mark up.
+    void advance_levels(float primary, float secondary, float seconds);
     void set_level_orientation(Orientation orientation) override {
         orientation_ = orientation;
     }
@@ -213,8 +218,12 @@ class AnalyzerScope final : public ::vellum::view::View, public ::vellum::view::
     pulp::signal::SpectrumBinMapping mapping_;
     std::array<float, kMaxScopeSamples> bins_{};
     std::array<float, kMaxScopeSamples> columns_{};
-    std::size_t column_count_ = 0;   // columns drawn from the latest frame
-    std::size_t mapped_columns_ = 0; // configured by configure_mapping; survives staleness
+    // Bins from set_bins() carry no floor of their own; this is the lower end of
+    // the range Pulp's SpectrumView draws them on.
+    static constexpr float kSuppliedBinsFloorDb = -80.0f;
+    float floor_db_ = kSuppliedBinsFloorDb; // level drawn at the bottom edge
+    std::size_t column_count_ = 0;          // columns drawn from the latest frame
+    std::size_t mapped_columns_ = 0;        // configured by configure_mapping; survives staleness
     AudioFrameInfo info_;
     std::uint32_t last_publish_ = 0;
     std::uint32_t quiet_ticks_ = 0;

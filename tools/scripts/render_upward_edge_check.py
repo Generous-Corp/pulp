@@ -30,6 +30,9 @@ import re
 import sys
 from pathlib import Path
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 RENDER_DIR = "core/render"
 
 # Sources that belong to the Android app shell, not to the

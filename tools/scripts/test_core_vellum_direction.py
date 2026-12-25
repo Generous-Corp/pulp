@@ -15,6 +15,9 @@ import sys
 import tempfile
 import unittest
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 SPEC = importlib.util.spec_from_file_location("core_vellum_direction",

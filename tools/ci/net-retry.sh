@@ -28,6 +28,11 @@ delay="${PULP_NET_RETRY_DELAY_SECS:-20}"
 case "$attempts" in ''|*[!0-9]*|0) echo "net-retry: PULP_NET_RETRY_ATTEMPTS must be a positive integer" >&2; exit 2 ;; esac
 case "$delay" in ''|*[!0-9]*) echo "net-retry: PULP_NET_RETRY_DELAY_SECS must be a non-negative integer" >&2; exit 2 ;; esac
 
+# A connection that has gone silent would otherwise hold the first attempt until
+# the job ends, so no retry ever starts. pip has its own 15 s limit.
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}"
+export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
+
 attempt=1
 while :; do
   "$@"

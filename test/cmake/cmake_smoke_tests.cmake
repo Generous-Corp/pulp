@@ -383,6 +383,12 @@ add_test(NAME cmake-fetchcontent-base-dir
 set_tests_properties(cmake-fetchcontent-base-dir PROPERTIES
     LABELS "cmake;fetchcontent;windows;issue-4039"
     TIMEOUT 30)
+add_test(NAME cmake-install-skia-tree-native-path
+    COMMAND ${CMAKE_COMMAND} -P
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_install_skia_tree_native_path.cmake)
+set_tests_properties(cmake-install-skia-tree-native-path PROPERTIES
+    LABELS "cmake;install;windows"
+    TIMEOUT 60)
 # wgpu-native runtime archives are used only when their SHA-256 matches the
 # manifest pin: a wrong digest, a tampered shared cache, or a download under
 # FETCHCONTENT_FULLY_DISCONNECTED is refused. file:// fixtures, no network.
@@ -621,6 +627,9 @@ add_test(NAME cmake-pulp-install-layout
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
         -DPULP_EXPECT_GPU_CLI=$<BOOL:$<TARGET_EXISTS:pulp-cli>>
         -DPULP_EXPECT_RUST_CLI=$<BOOL:$<TARGET_EXISTS:pulp-rust-cli>>
+        -DPULP_HAS_VELLUM=$<BOOL:$<TARGET_EXISTS:pulp-vellum>>
+        -DPULP_HAS_VELLUM_AUDIO=$<BOOL:$<TARGET_EXISTS:pulp-vellum-audio>>
+        -DPULP_HAS_VELLUM_COMPONENTS=$<BOOL:$<TARGET_EXISTS:pulp-vellum-components>>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_install_layout.cmake)
 set_tests_properties(cmake-pulp-install-layout PROPERTIES
     # `slow`: runs `cmake --install` from this build into a
@@ -1264,6 +1273,10 @@ if(UNIX)
     # It cannot mask a hang: every subprocess the script spawns is a bounded
     # shell, awk, or sed invocation, with no network, sleep, or polling.
     set_tests_properties(pulp-installer-mcp-contract PROPERTIES TIMEOUT 120)
+    add_test(NAME pulp-installer-checksums
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_installer_checksums.sh)
+    set_tests_properties(pulp-installer-checksums PROPERTIES
+        LABELS "tooling;installer" TIMEOUT 120)
     add_test(NAME install-control-broker-activation
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_install_control_broker_activation.sh)
     set_tests_properties(install-control-broker-activation PROPERTIES
