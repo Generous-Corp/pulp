@@ -49,7 +49,8 @@ This is required for generic HTML source-to-native tests: the browser capture is
 the visual reference for Skia lowering. The local runner image does not need a
 mutable global browser, but the workflow must fail if the pinned archive cannot
 be downloaded, verified, extracted, or executed; a skipped browser comparison
-is not a passing fidelity gate.
+is not a passing fidelity gate. A download that receives nothing for 60 seconds
+is dropped and retried.
 
 The browser-capture Node tests are intentionally split by execution contract:
 dependency-free units, the serial real-Chromium integration file (with its own
@@ -5852,6 +5853,9 @@ python3 tools/scripts/fleet_snapshot.py --tartci /path/to/tartci --check   # 1 =
 
 `--check` compares registrations only (provenance metadata is expected to
 move) and names every host, lane, or registration added, removed, or changed.
+It fails (exit 1) only when a registration of the Pulp repository was removed or
+changed. Added supply and other repositories' lanes are a warning: refresh the
+file with the next change, no red check asks for it.
 `runner-topology-check.yml` runs it hourly against a fresh shallow clone of the
 public tartci repo on Python 3.12 (tomllib), and a stale snapshot joins the
 same finding and tracking issue as a live routing violation; a failed clone is

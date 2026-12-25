@@ -87,9 +87,12 @@ Vellum editors answer:
 
 | Request | Reply |
 |---|---|
-| `""` or `{"what":"tree"}` | `{"schema":"pulp.editor-automation.tree/1","nodes":[...]}`. Each node: `kind` (knob, fader, toggle, checkbox, label, view), `id`, `x`, `y`, `width`, `height`, `visible`, `enabled`, `hittable`, and a widget's `value`, `label` or `text`. |
+| `""` or `{"what":"tree"}` | `{"schema":"pulp.editor-automation.tree/1","generation":n,"nodes":[...]}`. Each node: `depth`, `kind` (knob, fader, toggle, checkbox, label, view), `id`, `x`, `y`, `width`, `height`, `visible`, `enabled`, `hittable`, and a widget's `value`, `label` or `text`. |
+| `{"what":"tree","id":"..."}` | the same, for the one view with that id and the views under it |
 | `{"type":"click","at":[x,y]}` | `{"schema":"pulp.editor-automation.input/1","hit":{"id":...,"kind":...}}` |
 | `{"type":"drag","from":[x,y],"to":[x,y],"steps":n}` | as for a click; `steps` is an integer from 1 to 1000, default 10 |
+| `{"type":"pointer","phase":"down","at":[x,y],"button":"left"}` | as for a click, plus `held`: whether a press is still open. `button` is left (the default), right or middle. |
+| `{"type":"pointer","phase":"move","at":[x,y]}`, the same with `up`, and `{"type":"pointer","phase":"cancel"}` | as for `down` |
 
 Coordinates are logical points in the editor root's space, the same space
 input takes. A node's box goes through every ancestor's offset, scale,
@@ -102,7 +105,23 @@ is `BAD_REQUEST`, so a newer request is never half-applied by an older plug-in;
 a coordinate must be a finite number within 100000. An input whose start point
 reaches nothing (outside the editor, a hidden or disabled control) is `MISSED`
 and applies nothing. A press on the editor's own background is a hit on the
-root view, which the reply names. The synthetic pointer is mouse 0, so a
+root view, which the reply names.
+
+A `pointer` press stays open between requests, so a host can hold a control
+and look at it before letting go. `up` over the pressed view clicks it;
+`cancel` never does. A `pointer` request may name the view it means with `id`:
+`down` is `MISSED` unless the pointer reaches exactly that view, and an id that
+several views share never matches. While a press is open, `click`, `drag` and
+another `down` are `REFUSED`, as are the other phases when none is. Closing the
+editor cancels an open press, so a parameter gesture always ends.
+
+`generation` changes when a view is added, removed, moved or resized, so a host
+can tell that a tree it read earlier is out of date. A value, text or
+scroll change alone need not move it, and an animation that moves a view changes
+it on every frame. It only says that something changed: no input is refused
+because of it. Input is judged by what the pointer reaches when it is applied.
+
+The synthetic pointer is mouse 0, so a
 person dragging at the same moment has that gesture ended. The tree is a
 snapshot; a host that injects later sees the result in the input reply's
 `hit`. An editor that implements only `EditorAutomation`, not `EditorAutomationRequests`, applies the input but cannot name what it reached, so its reply carries `"hit": null`. `inject_input` is synchronous: the plug-in may call the host back (a
