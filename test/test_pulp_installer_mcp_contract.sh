@@ -79,13 +79,23 @@ EOF
     cat > "$mock_bin/curl" <<'EOF'
 #!/bin/sh
 output=
+url=
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "-o" ]; then
         shift
         output="$1"
     fi
+    url="$1"
     shift
 done
+case "$url" in
+    */SHA256SUMS)
+        # The archive is empty; this is the checksum of no bytes.
+        echo "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  pulp-linux-x64.tar.gz" > "$output"
+        printf 200
+        exit 0
+        ;;
+esac
 if [ -n "$output" ]; then
     : > "$output"
 fi
