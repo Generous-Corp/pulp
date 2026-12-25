@@ -942,7 +942,9 @@ found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
 open ([#612](https://github.com/free-audio/clap-wrapper/pull/612): PresentPreset
 during a gesture stops Logic writing its automation). `RestoreState` runs inside
 `detail::StateDirtyWatch::RestoreScope`. The save prompt itself has not been
-verified in a real DAW.
+verified in a real DAW. REAPER 7.86 subscribes to neither property (it listens
+to 3, 12, 20 and 25) and marks a project only for parameter signals: a value
+event, a gesture or `AUParameterListenerNotify`, even with nothing changed.
 
 ### `pending_midi_` mutex is a slow-path correctness tool, not a fast path
 

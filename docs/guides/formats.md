@@ -31,6 +31,10 @@ save is the host's decision. Both AU adapters wait while a parameter gesture is
 open, because a preset notification during a gesture can stop a host recording
 its automation.
 
+REAPER does not act on the Audio Unit notices: it subscribes to neither
+property, so an AU project is not marked unsaved there (measured in REAPER
+7.86). Its VST3 and CLAP versions are marked.
+
 A flag raised while the host is loading state is dropped, so opening a project
 does not mark it modified. A load that fails keeps an earlier unreported change.
 The adapters cannot recognise a flag raised later by work that a load started,
