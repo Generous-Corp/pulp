@@ -90,6 +90,8 @@ on a real PR. Do them in order.
    the run ends with the five slowest. The same data is appended as it happens to
    `build/gates-stages/<run id>.jsonl`, one file per run, so a killed run still
    shows the stage it was in (a `stage_start` with no `stage_end`).
+   System bash 3.2 has no `EPOCHREALTIME`; the stage times then come from `python3`,
+   and fall back to whole seconds without it.
    Two lanes read their commands from the CI jobs themselves, so a step added
    there reaches `gates.sh` with no edit: the required `Enforce version & skill
    sync` job's `python3 <script>` commands that `gates.sh` has no block for
@@ -7343,6 +7345,14 @@ header symbol's body by macro or relies on an `assert`. Do not route it to a
 self-hosted runner: a warm build dir reproduces the stale-object false
 red/green the lane exists to rule out (row #8). The Shipyard host lane stays
 Debug until that lane is green on `main`; see `docs/guides/local-ci.md`.
+
+Three things differ from the gate there, and each has made the lane red:
+it runs on `macos-15`, whose SDK preprocesses headers to more lines (header
+line budgets are skipped below SDK 26); it must install the visual-analysis
+Python set itself; and it excludes the `gate-inventory` label, which only means
+something on the gate's Release configure. A test that stubs `governed-build.sh`
+must clear the job cap and lease variables, because the lane runs ctest under
+that wrapper.
 
 ### `shipyard pr` can leave YOUR build dir at Debug — and a later "successful" build can be stale
 
