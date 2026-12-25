@@ -789,8 +789,12 @@ class WinPluginViewHost : public PluginViewHost, private win_input::InputRouterH
         // changing the production timer API or exhausting the process timer
         // quota. It is inert unless a test sets the variable.
 #if PULP_DEV_BUILD
-        const char* env = std::getenv("PULP_TEST_FORCE_WIN_FRAME_TIMER_FAILURE");
-        const bool force_failure = env && std::strcmp(env, "1") == 0;
+        // Not getenv: the C runtime does not see a variable that the test sets
+        // with SetEnvironmentVariable.
+        char value[2]{};
+        const bool force_failure =
+            GetEnvironmentVariableA("PULP_TEST_FORCE_WIN_FRAME_TIMER_FAILURE", value, 2) == 1 &&
+            value[0] == '1';
 #else
         constexpr bool force_failure = false;
 #endif

@@ -1171,7 +1171,7 @@ TEST_CASE("Windows attached editor requires detach before changing parent",
         REQUIRE(original_surface.state == PluginViewHost::GpuSurfaceState::ready);
         REQUIRE(original_surface.surface != nullptr);
     } else {
-        SKIP("Dawn GPU unavailable: repeated-attachment GPU lifetime checks unavailable");
+        WARN("Dawn GPU unavailable: only the window and timer checks run");
     }
     int surface_notifications = 0;
     auto subscription = host->observe_gpu_surface(
