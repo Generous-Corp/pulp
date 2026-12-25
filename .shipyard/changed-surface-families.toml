@@ -12569,6 +12569,7 @@ paths = [".agents/skills/*/SKILL.md"]
 tests = [
   "a2t-headroom-annotation-selftest",
   "a2t-repin-selftest",
+  "affected-targets-selftest",
   "affected-tests-shadow-selftest",
   "agent-hook-paths",
   "base-poison-detector-selftest",
