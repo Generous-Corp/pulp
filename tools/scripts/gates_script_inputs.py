@@ -70,6 +70,8 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -347,17 +349,60 @@ def run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
+CMAKE_COMMAND = re.compile(r"^[ \t]*([A-Za-z_]\w*)[ \t]*\(", re.M)
+
+
+def cmake_commands(text: str) -> Iterator[tuple[str, str]]:
+    """(name, arguments) of every CMake command; quotes and comments are respected."""
+    at = 0
+    while found := CMAKE_COMMAND.search(text, at):
+        at, depth, args = found.end(), 1, []
+        while at < len(text) and depth:
+            start = at
+            if text[at] == '"':
+                at += 1
+                while at < len(text) and text[at] != '"':
+                    at += 2 if text[at] == "\\" else 1
+            elif text[at] == "#":
+                while at < len(text) and text[at] != "\n":
+                    at += 1
+                continue
+            depth += {"(": 1, ")": -1}.get(text[at:at + 1], 0)
+            at += 1
+            args.append(text[start:at])
+        yield found[1].lower(), "".join(args)
+
+
+def named_by_cmake(root: Path, paths: list[str]) -> list[str]:
+    """The paths that a CMake command names, other than one that registers or describes a test.
+
+    A configure reads files that Ninja's list leaves out: a file(READ) without
+    CMAKE_CONFIGURE_DEPENDS, a script run by execute_process (29 files, 2026-12-25).
+    Their paths are often built from variables, so the file name decides, with its
+    directory when several tracked files share the name.
+    """
+    proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True,
+                          encoding="utf-8", check=True)
+    tracked = [p for p in proc.stdout.split("\0") if p]
+    names = Counter(p.rsplit("/", 1)[-1] for p in tracked)
+    text = "\n".join(args for p in tracked if p.endswith(CENSUS_CMAKE_SUFFIXES) and (root / p).is_file()
+                     for name, args in cmake_commands((root / p).read_text(encoding="utf-8", errors="replace"))
+                     if "test" not in name)
+    return [p for p in paths if "/".join(p.rsplit("/", 2)[-1 if names[p.rsplit("/", 1)[-1]] < 2 else -2:]) in text]
+
+
 def reads_no_changed_file(root: Path, build: Path, key: str, reasons: list[str]) -> bool:
     """Whether this configured build shows that no other profile can have moved.
 
     Without a record of what each profile's configure reads (a fresh checkout, so
     every gate host clone) every changed file is a reason. This build was
-    configured from this very tree and Ninja lists the files that configure read.
-    A profile whose features are all on in this build reads no file this one does
-    not (measured: 365 of 366), so when none of them changed, configuring a tree
-    per profile measures nothing.
+    configured from this very tree, Ninja lists the inputs CMake records for
+    regeneration, and named_by_cmake finds the reads CMake does not record. A
+    profile whose features are all on in this build reads no other file, so when
+    none of these changed, configuring a tree per profile measures nothing.
     A CMake file, a header or a census input is always a reason to measure, and so
-    is a list that is missing or incomplete.
+    is a list without the top CMakeLists.txt. Not seen: a file whose name no CMake
+    file has, because a script or a data file names it.
     """
     import census_profiles  # noqa: PLC0415 (only the census gate needs it)
     try:
@@ -366,7 +411,8 @@ def reads_no_changed_file(root: Path, build: Path, key: str, reasons: list[str])
         if any(value != "OFF" and here.get(name) != value for s in specs for name, value in s.features.items()):
             return False
         read = set(census_profiles.configure_input_paths(build, root))
-    except (OSError, ValueError, KeyError, StopIteration):
+        read.update(named_by_cmake(root, reasons))
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError):
         return False
     # Every configure reads the top CMakeLists.txt: a list without it is missing or cut short.
     return "CMakeLists.txt" in read and not any(
@@ -390,7 +436,7 @@ def check_census(root: Path, build: Path, shown: str, reasons: list[str] | None 
         verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out) if rc == 0 else None
         if verified and reasons and reads_no_changed_file(root, build, verified.group(1), reasons):
             say("  consumption-census: no other profile needs a configure: this build has all their features "
-                "and its configure read none of the changed files")
+                "and no changed file is one that CMake reads or names")
             return 0
         return check_other_profiles(root, verified.group(1) if verified else None)
     if rc == 1:

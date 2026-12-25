@@ -584,6 +584,32 @@ class CensusProfilesTests(unittest.TestCase):
             with self.subTest(path):
                 self.assertEqual(self.gate(["README.md", path])[0], both)
 
+    def test_a_file_cmake_names_measures_them_all_although_ninja_does_not_list_it(self) -> None:
+        for name, text in {"core/read.cmake": 'file(READ "${DIR}/pins.json" p) # reads it\n',
+                           "core/run.cmake": 'execute_process(\n  COMMAND py # notes.md (\n  "${DIR}/x)/run.py" -v)\n',
+                           "core/two.cmake": 'set(F "a/same.txt")\n',
+                           "test/t.cmake": 'add_test(NAME a COMMAND py only_a_test.py)\n# notes.md\n'}.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        for name in ("a/same.txt", "b/same.txt", "tools/only_a_test.py", "docs/notes.md", "tools/pins.json", "tools/run.py"):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text("", encoding="utf-8")
+        sh(self.root, "git", "add", "-A")
+        for path in ("tools/pins.json", "tools/run.py", "a/same.txt"):
+            with self.subTest(path):
+                self.assertEqual(self.gate([path])[0], ["consumption_census.py", "census_profiles.py"])
+        for path in ("b/same.txt", "tools/only_a_test.py", "docs/notes.md"):
+            with self.subTest(path):
+                self.assertEqual(self.gate([path])[0], ["consumption_census.py"])
+
+    def test_control_the_reads_ninja_leaves_out_of_this_checkout_are_named(self) -> None:
+        # Traced on 2026-12-25; each read lacks CMAKE_CONFIGURE_DEPENDS.
+        reads = ["pulp.lock", "tools/deps/shared-source-contract.txt", "tools/cmake/threejs-runtime-manifest.json",
+                 "tools/scripts/release_product_matrix.json", "tools/ci/checkout_location_guard.py",
+                 "tools/import-design/browser_capture/runtime_manifest.txt", "tools/scripts/fetch_skia_for_release.py",
+                 "tools/toolchain/check_env.py", "tools/cmake/scripts/icu_data_subset.py"]
+        self.assertEqual(gsi.named_by_cmake(HERE.parents[1], [*reads, "docs/guides/test-lanes.md"]), reads)
+
     def test_control_a_build_that_proves_nothing_measures_them_all(self) -> None:
         both = ["consumption_census.py", "census_profiles.py"]
         for name, args in {"a build with fewer features": {"profile": KEY_NONE},
