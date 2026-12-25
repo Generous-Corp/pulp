@@ -360,10 +360,18 @@ TEST_CASE("control host bootstrap inherited input leaks no unrelated descriptor"
     SECURITY_ATTRIBUTES attributes{};
     attributes.nLength = sizeof(attributes);
     attributes.bInheritHandle = TRUE;
-    HANDLE read_handle = INVALID_HANDLE_VALUE;
-    HANDLE write_handle = INVALID_HANDLE_VALUE;
-    REQUIRE(CreatePipe(&read_handle, &write_handle, &attributes, 0));
-    const auto unrelated = std::to_string(reinterpret_cast<std::uintptr_t>(read_handle));
+    const auto name = "pulp-unrelated-" + std::to_string(GetCurrentProcessId()) + "-" +
+                      std::to_string(GetTickCount64());
+    const HANDLE unrelated_pipe =
+        CreateNamedPipeA(("\\\\.\\pipe\\" + name).c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1,
+                         4096, 4096, 0, &attributes);
+    REQUIRE(unrelated_pipe != INVALID_HANDLE_VALUE);
+    // The child looks the pipe up by name through this handle; show that works.
+    alignas(FILE_NAME_INFO) char name_storage[1024]{};
+    REQUIRE(GetFileInformationByHandleEx(unrelated_pipe, FileNameInfo, name_storage,
+                                         sizeof name_storage));
+    const auto unrelated =
+        std::to_string(reinterpret_cast<std::uintptr_t>(unrelated_pipe)) + ":" + name;
 #else
     int sentinel[2] = {-1, -1};
     REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sentinel) == 0);
@@ -390,8 +398,7 @@ TEST_CASE("control host bootstrap inherited input leaks no unrelated descriptor"
     CHECK(absent_from_output(record.enrollment_id));
 
 #ifdef _WIN32
-    CloseHandle(read_handle);
-    CloseHandle(write_handle);
+    CloseHandle(unrelated_pipe);
 #else
     ::close(sentinel[0]);
     ::close(sentinel[1]);

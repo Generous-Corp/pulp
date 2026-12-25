@@ -52,9 +52,22 @@ int main(int argc, char** argv) {
     std::cout << std::string(2u * 1024u * 1024u, 'x') << std::flush;
 
 #ifdef _WIN32
-    const auto unrelated = reinterpret_cast<HANDLE>(std::strtoull(argv[2], nullptr, 10));
-    DWORD flags = 0;
-    const bool leaked = GetHandleInformation(unrelated, &flags) != 0;
+    // "<handle>:<pipe name>". A handle of this process may have the same value,
+    // so only the named pipe itself counts as leaked.
+    char* separator = nullptr;
+    const auto unrelated = reinterpret_cast<HANDLE>(std::strtoull(argv[2], &separator, 10));
+    if (separator == nullptr || *separator != ':')
+        return 64;
+    const std::string_view expected_name(separator + 1);
+    alignas(FILE_NAME_INFO) char name_storage[1024]{};
+    bool leaked = false;
+    if (GetFileInformationByHandleEx(unrelated, FileNameInfo, name_storage, sizeof name_storage)) {
+        const auto* info = reinterpret_cast<const FILE_NAME_INFO*>(name_storage);
+        std::string name;
+        for (DWORD index = 0; index < info->FileNameLength / sizeof(wchar_t); ++index)
+            name.push_back(static_cast<char>(info->FileName[index]));
+        leaked = name.find(expected_name) != std::string::npos;
+    }
     HANDLE duplicate = INVALID_HANDLE_VALUE;
     if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_INPUT_HANDLE), GetCurrentProcess(),
                          &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS))
@@ -76,7 +89,9 @@ int main(int argc, char** argv) {
     pulp::inspect::ControlHostBootstrapDiagnostics first_diagnostics;
     auto first = pulp::inspect::read_control_host_bootstrap(
         inherited, std::chrono::seconds(2), std::chrono::system_clock::now(), &first_diagnostics);
-    if (!first || leaked)
+    if (leaked)
+        return 71;
+    if (!first)
         return 65;
 
     pulp::inspect::ControlHostBootstrapDiagnostics second_diagnostics;
