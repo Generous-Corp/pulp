@@ -3,6 +3,10 @@
 check, and each deliberately broken fixture fails exactly its own check.
 
 usage: test_clap_conformance.py <checker> name=<module.clap> ...
+
+A virtual Mac has no instruction counter. There the CPU half of scan-cost is
+reported as not measured and, when every other check holds, the run exits 77
+(ctest: Skipped). A physical Mac with no count is a failure.
 """
 import json
 import subprocess
@@ -18,6 +22,17 @@ EXPECT_FAIL = {
     "state": "state-round-trip",
     "crash_teardown": "automation-echo",
 }
+
+
+# ctest SKIP_RETURN_CODE: everything asserted held, but the CPU cost did not get
+# measured.
+NOT_MEASURED_EXIT = 77
+
+
+def virtual_machine():
+    proc = subprocess.run(["sysctl", "-n", "kern.hv_vmm_present"], capture_output=True,
+                          text=True, encoding="utf-8", timeout=10)
+    return proc.stdout.strip() == "1"
 
 
 def run(checker, module):
@@ -79,6 +94,7 @@ def main():
     checker = sys.argv[1]
     modules = dict(a.split("=", 1) for a in sys.argv[2:])
     errors = []
+    not_measured = False
     for name in list(modules):
         if name in HANG:
             check_hang(checker, name, modules.pop(name), errors)
@@ -97,6 +113,13 @@ def main():
                 if c["status"] == "FAIL" or "instructions n/a" not in c["detail"]:
                     errors.append(f"{name}: expected 'instructions n/a' off macOS, got {c}")
                 continue
+            if (name == "heavy_cpu" and cname == "scan-cost" and c["status"] != "FAIL"
+                    and "instructions n/a" in c["detail"]):
+                if virtual_machine():
+                    not_measured = True
+                else:
+                    errors.append(f"{name}: no instruction count on a physical Mac ({c['detail']})")
+                continue
             if expected and c["status"] != "FAIL":
                 errors.append(f"{name}: {cname} should FAIL, got {c['status']} ({c['detail']})")
             if not expected and c["status"] == "FAIL":
@@ -105,10 +128,18 @@ def main():
                 errors.append(f"{name}: crash not reported against its check: {c['detail']}")
             if not expected and c["status"] == "SKIP" and name in ("pulp", "good"):
                 errors.append(f"{name}: {cname} was skipped ({c['detail']})")
-        print(name, {k: v["status"] for k, v in checks.items()})
+        shown = {k: v["status"] for k, v in checks.items()}
+        cost = checks.get("scan-cost")
+        if cost and cost["status"] != "FAIL" and "instructions n/a" in cost["detail"]:
+            shown["scan-cost"] = "CPU NOT MEASURED"
+        print(name, shown)
     if errors:
         print("\n".join(errors))
         raise SystemExit(1)
+    if not_measured:
+        print("NOT MEASURED: the scan-cost instruction budget. This virtual machine has no "
+              "instruction counter; every other check ran and held.")
+        raise SystemExit(NOT_MEASURED_EXIT)
 
 
 main()
