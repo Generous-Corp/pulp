@@ -52,21 +52,15 @@ int main(int argc, char** argv) {
     std::cout << std::string(2u * 1024u * 1024u, 'x') << std::flush;
 
 #ifdef _WIN32
-    // "<handle>:<pipe name>". A handle of this process may have the same value,
-    // so only the named pipe itself counts as leaked.
-    char* separator = nullptr;
-    const auto unrelated = reinterpret_cast<HANDLE>(std::strtoull(argv[2], &separator, 10));
-    if (separator == nullptr || *separator != ':')
-        return 64;
-    const std::string_view expected_name(separator + 1);
-    alignas(FILE_NAME_INFO) char name_storage[1024]{};
-    bool leaked = false;
-    if (GetFileInformationByHandleEx(unrelated, FileNameInfo, name_storage, sizeof name_storage)) {
-        const auto* info = reinterpret_cast<const FILE_NAME_INFO*>(name_storage);
-        std::string name;
-        for (DWORD index = 0; index < info->FileNameLength / sizeof(wchar_t); ++index)
-            name.push_back(static_cast<char>(info->FileName[index]));
-        leaked = name.find(expected_name) != std::string::npos;
+    // The parent closes its pipe once this process runs, so a pipe that stays is
+    // held by a handle that leaked into this process. A handle value would not
+    // show that: this process may use the same value for a handle of its own.
+    const auto pipe = std::string("\\\\.\\pipe\\") + argv[2];
+    bool leaked = true;
+    for (int attempt = 0; leaked && attempt < 200; ++attempt) {
+        leaked = WaitNamedPipeA(pipe.c_str(), 1) || GetLastError() != ERROR_FILE_NOT_FOUND;
+        if (leaked)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     HANDLE duplicate = INVALID_HANDLE_VALUE;
     if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_INPUT_HANDLE), GetCurrentProcess(),

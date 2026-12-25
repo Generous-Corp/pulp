@@ -39,8 +39,15 @@ ControlPeerEvidence synthetic_broker() {
             .publisher_id = "publisher-1"};
 }
 
+// The codec takes absolute paths only, and Windows needs a drive for that.
+#ifdef _WIN32
+constexpr const char* kEndpoint = "C:/Temp/pulp-control-bootstrap.sock";
+#else
+constexpr const char* kEndpoint = "/tmp/pulp-control-bootstrap.sock";
+#endif
+
 ControlHostBootstrapRecord make_record(
-    std::filesystem::path endpoint = "/tmp/pulp-control-bootstrap.sock",
+    std::filesystem::path endpoint = kEndpoint,
     std::chrono::system_clock::time_point expiry = std::chrono::system_clock::now() + 1min) {
     ControlHostBootstrapRecord record;
     record.endpoint_path = std::move(endpoint);
@@ -366,12 +373,12 @@ TEST_CASE("control host bootstrap inherited input leaks no unrelated descriptor"
         CreateNamedPipeA(("\\\\.\\pipe\\" + name).c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1,
                          4096, 4096, 0, &attributes);
     REQUIRE(unrelated_pipe != INVALID_HANDLE_VALUE);
-    // The child looks the pipe up by name through this handle; show that works.
-    alignas(FILE_NAME_INFO) char name_storage[1024]{};
-    REQUIRE(GetFileInformationByHandleEx(unrelated_pipe, FileNameInfo, name_storage,
-                                         sizeof name_storage));
-    const auto unrelated =
-        std::to_string(reinterpret_cast<std::uintptr_t>(unrelated_pipe)) + ":" + name;
+    // The child asks for the pipe by name after this process has closed it. Show
+    // that the question finds a pipe that is open somewhere.
+    const bool found = WaitNamedPipeA(("\\\\.\\pipe\\" + name).c_str(), 1) ||
+                       GetLastError() != ERROR_FILE_NOT_FOUND;
+    REQUIRE(found);
+    const auto unrelated = name;
 #else
     int sentinel[2] = {-1, -1};
     REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sentinel) == 0);
@@ -386,6 +393,9 @@ TEST_CASE("control host bootstrap inherited input leaks no unrelated descriptor"
     REQUIRE(child.start_with_standard_input(PULP_CONTROL_HOST_BOOTSTRAP_FIXTURE,
                                             {"--unrelated-handle", unrelated}, encoded.bytes(),
                                             options));
+#ifdef _WIN32
+    CloseHandle(unrelated_pipe);
+#endif
     const auto result = child.wait();
     CHECK(result.exit_code == 0);
     const auto expected = record.enrollment_id.empty() ? "decoded-preissued" : "decoded-enrollment";
@@ -397,9 +407,7 @@ TEST_CASE("control host bootstrap inherited input leaks no unrelated descriptor"
     CHECK(absent_from_output(record.registration_id.value));
     CHECK(absent_from_output(record.enrollment_id));
 
-#ifdef _WIN32
-    CloseHandle(unrelated_pipe);
-#else
+#ifndef _WIN32
     ::close(sentinel[0]);
     ::close(sentinel[1]);
 #endif
