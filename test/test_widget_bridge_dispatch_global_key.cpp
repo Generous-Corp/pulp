@@ -339,6 +339,8 @@ TEST_CASE("hostKind() reports where the editor lives, unknown until declared",
     CHECK(engine.evaluate("hostKind()").toString() == "standalone");
 }
 
+// See NEWER_API in tools/scripts/vellum_suite_lane.py.
+#ifndef PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
 namespace {
 
 // An editor whose script calls `on_event` for each key press and each document
@@ -429,3 +431,4 @@ TEST_CASE("an event is not sent to an editor that another one has destroyed",
     CHECK(calls == 2);
     CHECK(left->engine.evaluate("after").getWithDefault<int>(-1) == 2);
 }
+#endif  // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE

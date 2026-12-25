@@ -611,6 +611,8 @@ TEST_CASE("reordering children re-solves the row in the new order", "[view][layo
     CHECK(first->bounds().x == 90.0f);
 }
 
+// See NEWER_API in tools/scripts/vellum_suite_lane.py.
+#ifndef PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
 TEST_CASE("what is released inside nested calls goes when the outermost one ends",
           "[view][lifecycle]") {
     std::string order;
@@ -638,3 +640,4 @@ TEST_CASE("what is released inside nested calls goes when the outermost one ends
     CHECK(order == "abc");
     CHECK_FALSE(EditorCallScope::active());
 }
+#endif  // PULP_LANE_VELLUM_LACKS_EDITOR_CALL_SCOPE
