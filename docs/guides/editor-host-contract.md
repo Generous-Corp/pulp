@@ -359,6 +359,11 @@ port.end(kGain);
 
 ## Sizing
 
+Every size an editor sees is in logical pixels. A VST3 or CLAP host sizes a
+Win32 or X11 window in physical pixels, and the adapter converts at the scale in
+`Editor::size()`. An editor on those platforms must therefore report the scale
+it draws at: its window's own, until `set_size()` brings the host's.
+
 `Editor::size_hints()` is how an editor tells every format what the host may do
 with its window. The session applies it the same way in VST3 (`canResize`,
 `checkSizeConstraint`), CLAP (`can_resize`, `get_resize_hints`, `adjust_size`)
@@ -430,6 +435,9 @@ reference without touching it and makes no further host calls.
 `uikit_view` (`UIView*`), `win32_window` (`HWND`), `x11_window` (an X11
 `Window` id in `window_id`), or `none` for an offscreen editor. A host asks
 `supports_parent()` before choosing a windowing API.
+
+A Vellum editor takes every kind. For an X11 parent it reads only `window_id`
+and refuses id 0; `handle` stays null.
 
 ## Performance
 

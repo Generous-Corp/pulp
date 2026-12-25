@@ -37,6 +37,7 @@
 // pulp-format-core with the audio adapter.
 
 #include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/detail/host_pixels.hpp>
 #include <pulp/format/editor_host.hpp>
 
 #include <pluginterfaces/gui/iplugviewcontentscalesupport.h>
@@ -121,6 +122,8 @@ class ContractPlugView final : public Steinberg::CPluginView,
   private:
     explicit ContractPlugView(PulpVst3Processor& owner);
     Steinberg::tresult offer(const EditorKeyEvent& event);
+    /// Ask the host for the editor's pixels when its scale changed under them.
+    void ask_for_current_pixels();
 
     PulpVst3Processor* owner_;
 #if defined(__linux__)
@@ -130,6 +133,8 @@ class ContractPlugView final : public Steinberg::CPluginView,
     std::unique_ptr<platform::HostRunLoop> run_loop_;
     std::unique_ptr<struct HostRunLoopLeaseBox> run_loop_lease_;
 #endif
+    // A ViewRect is physical pixels on Windows and X11.
+    detail::HostPixels pixels_;
     std::unique_ptr<ContractEditorSession> session_;
 };
 

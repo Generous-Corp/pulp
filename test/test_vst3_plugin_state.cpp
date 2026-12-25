@@ -7226,6 +7226,17 @@ TEST_CASE("VST3 physical sizes reach the create_view() editor as logical ones",
             REQUIRE(view.onSize(&rect) == Steinberg::kResultTrue);
             CHECK(host.is(667, 500));
         }
+        SECTION("the host reopens the same view") {
+            PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));
+            view.removed();
+            REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+            CHECK(is(400, 300));
+            frame.asked.clear();
+            PulpPlugViewTestAccess::set_editor_host(
+                view, std::make_unique<ScaledEditorHost>(
+                          pulp::view::PluginViewHost::Size{400, 300}, 1.5f));
+            CHECK(frame.asked == Asked{{600, 450}});
+        }
         SECTION("the host refuses, so the editor fits the window it has") {
             frame.accept = false;
             PulpPlugViewTestAccess::set_editor_host(view, std::move(owned));

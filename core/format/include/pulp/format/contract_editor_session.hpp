@@ -106,6 +106,8 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// Ask the host to resize its window to `size`. True when it accepted.
         /// Null: the host cannot resize.
         std::function<bool(const EditorSize&)> request_resize;
+        /// The host refused a size the session asked back, so its window stays.
+        std::function<void()> correction_refused;
         /// Take a host action. Null declines every action.
         std::function<bool(const HostActionRequest&)> host_action;
         /// The keys this host offers have already been through the native
@@ -213,6 +215,10 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     /// editor refuses a size.
     bool set_host_size(std::uint32_t& width, std::uint32_t& height, bool& snapped);
 
+    /// Ask the host, once its own sizes settle, for the size the editor has:
+    /// for an adapter whose host holds a pixel size of another scale. A host
+    /// size that fits cancels it, like a snapped size.
+    void request_current_size();
     /// How long host sizes must stop before a snapped size is asked back.
     static constexpr int kSnapSettleMs = 120;
 

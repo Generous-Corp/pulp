@@ -7,12 +7,14 @@
 #include <pulp/vellum/editor.hpp>
 #include <pulp/vellum/interaction_adapter.hpp>
 #include <pulp/vellum/view_editor.hpp>
+#include "support/scoped_host_pixel_units.hpp"
 #include "tpl_effect_view.hpp"
 #include "tpl_instrument_view.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <choc/text/choc_JSON.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <pulp/dataplane/value_channel_set.hpp>
 #include <pulp/dataplane/value_source.hpp>
@@ -193,6 +195,14 @@ class StubHost final : public ::vellum::view::PluginViewHost {
     }
     void set_size(uint32_t width, uint32_t height) override {
         size_ = {width, height};
+        sized_at_scale = scale;
+    }
+    void set_scale_factor(float value) override {
+        ++set_scale_calls;
+        scale = value;
+    }
+    float scale_factor() const override {
+        return scale;
     }
     Size get_size() const override {
         return size_;
@@ -217,6 +227,9 @@ class StubHost final : public ::vellum::view::PluginViewHost {
         return true;
     }
 
+    float scale = 1.0f;
+    float sized_at_scale = 0.0f;
+    int set_scale_calls = 0;
     int resume_presentation_calls = 0;
     int design_viewport_calls = 0;
     int fixed_aspect_calls = 0;
@@ -484,11 +497,6 @@ TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-ve
     CHECK(editor->size().width == 400);
     CHECK(editor->size().height == 300);
     REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::none}));
-    // An X11 parent carries window_id, not handle; the editor must not claim a
-    // parent kind its attach path cannot use.
-    CHECK_FALSE(editor->supports_parent(pulp::format::NativeParentKind::x11_window));
-    CHECK_FALSE(
-        editor->attach({.kind = pulp::format::NativeParentKind::x11_window, .window_id = 42}));
     REQUIRE(editor->size_hints().preferred_width == editor->size().width);
     REQUIRE(editor->size_hints().preferred_height == editor->size().height);
     REQUIRE(editor->set_size({640, 480, 2.0}));
@@ -499,6 +507,109 @@ TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-ve
 
     editor->invalidate();
     editor.reset();
+}
+
+TEST_CASE("Vellum editor attaches to an X11 parent by its window id", "[pulp-vellum][editor]") {
+    using pulp::format::NativeParentKind;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
+            auto stub = std::make_unique<StubHost>(options.size);
+            host = stub.get();
+            return stub;
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    REQUIRE(host != nullptr);
+    REQUIRE(editor->supports_parent(NativeParentKind::x11_window));
+
+    // StubHost attaches only to its own address, so that address stands in for
+    // the window id. Id 0 is no window, whatever the unused handle holds.
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::x11_window}));
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::x11_window, .handle = host}));
+    CHECK_FALSE(host->is_attached());
+    // The other kinds still need a handle; an id does not replace it.
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(host));
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::win32_window, .window_id = id}));
+    CHECK_FALSE(host->is_attached());
+
+    CHECK(editor->attach({.kind = NativeParentKind::x11_window, .window_id = id}));
+    CHECK(host->is_attached());
+    editor->detach();
+    CHECK_FALSE(host->is_attached());
+}
+
+struct LogicalX11Host {};
+struct PhysicalX11Host {
+    static constexpr bool physical_x11_window = true;
+};
+
+TEST_CASE("Vellum's X11 window takes a scale only once it is physical",
+          "[pulp-vellum][editor][scale]") {
+    using pulp::vellum::detail::window_takes_scale;
+    STATIC_CHECK_FALSE(window_takes_scale<LogicalX11Host>(true));
+    STATIC_CHECK(window_takes_scale<LogicalX11Host>(false));
+    STATIC_CHECK(window_takes_scale<PhysicalX11Host>(true));
+}
+
+TEST_CASE("Vellum editor draws at its window's scale until the host names one",
+          "[pulp-vellum][editor][scale]") {
+    using pulp::format::detail::HostPixelUnits;
+    const bool physical = GENERATE(true, false);
+    CAPTURE(physical);
+    pulp::test_support::ScopedHostPixelUnits units(physical ? HostPixelUnits::physical
+                                                            : HostPixelUnits::logical);
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
+            auto stub = std::make_unique<StubHost>(options.size);
+            stub->scale = 1.5f;
+            host = stub.get();
+            return stub;
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    REQUIRE(host != nullptr);
+
+    if (!physical) {
+        // macOS: the size keeps the scale it was given and the host none.
+        CHECK(editor->size().scale == 1.0);
+        REQUIRE(editor->set_size({640, 480, 2.0}));
+        CHECK(editor->size().scale == 2.0);
+        CHECK(host->set_scale_calls == 0);
+        CHECK(host->get_size().width == 640);
+        return;
+    }
+    if (!pulp::vellum::detail::window_takes_scale<::vellum::view::PluginViewHost>()) {
+        // X11 before Vellum's window is physical: drawn at 1, whatever is named.
+        CHECK(editor->size().scale == 1.0);
+        REQUIRE(editor->set_size({640, 480, 2.0}));
+        CHECK(editor->size().scale == 1.0);
+        CHECK(host->set_scale_calls == 0);
+        return;
+    }
+    CHECK(editor->size().scale == 1.5);
+    // A plain resize does not pin the window's scale.
+    REQUIRE(editor->set_size({640, 480, editor->size().scale}));
+    CHECK(host->set_scale_calls == 0);
+    host->scale = 1.25f;
+    CHECK(editor->size().scale == 1.25);
+    // The host's own word does, before the window is sized.
+    REQUIRE(editor->set_size({640, 480, 2.0}));
+    CHECK(host->set_scale_calls == 1);
+    CHECK(host->sized_at_scale == 2.0f);
+    CHECK(editor->size().scale == 2.0);
+    CHECK(host->get_size().width == 640);
 }
 
 TEST_CASE("Vellum view observes a bridged parameter after the UI pump", "[pulp-vellum][editor]") {
@@ -3745,6 +3856,7 @@ TEST_CASE("Vellum editor automation reports a scaled or scrolled control where a
 // counters live in the Vellum view library.
 #include <vellum/view/scripted_ui_prewarm.hpp>
 #include "support/portable_env.hpp"
+#include "support/scoped_host_pixel_units.hpp"
 namespace {
 
 // Larger than the bytecode cache's size floor, and unique to this test.

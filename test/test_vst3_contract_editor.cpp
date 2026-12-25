@@ -8,6 +8,7 @@
 // and a recording IComponentHandler shows the gesture stream the host saw.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 
@@ -20,6 +21,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/format/vst3_adapter.hpp>
 #include "support/manual_snap_timer.hpp"
+#include "support/scoped_host_pixel_units.hpp"
 #include <pulp/format/vst3_contract_view.hpp>
 #include <pulp/platform/main_thread.hpp>
 #include <pulp/state/store.hpp>
@@ -86,6 +88,9 @@ struct EditorConfig {
     bool identity_adjust = false;
     bool factory_builds_editor = true;
     bool factory_supports_editor = true;
+    /// The scale of the editor's own window: before and after it is attached.
+    double window_scale = 1.0;
+    double attached_scale = 0.0;
 };
 EditorConfig g_config;
 
@@ -107,6 +112,8 @@ class RecordingEditor final : public Editor {
         g_log.calls.push_back(parent.kind == NativeParentKind::cocoa_view ? "attach:cocoa_view"
                                                                           : "attach:other");
         g_log.parent_handle = parent.handle;
+        if (g_config.attached_scale > 0.0)
+            size_.scale = g_config.attached_scale;
         return g_config.attach_succeeds;
     }
     void focus_changed(bool focused) override {
@@ -172,7 +179,7 @@ class RecordingEditor final : public Editor {
     }
 
   private:
-    EditorSize size_{400, 300, 1.0};
+    EditorSize size_{400, 300, g_config.window_scale};
 };
 
 class RecordingFactory final : public EditorFactory {
@@ -954,6 +961,9 @@ TEST_CASE("a VST3 contract editor never ticks after terminate",
 
 TEST_CASE("the host's content scale reaches the contract editor's size",
           "[vst3][editor-host][vst3-contract][scale]") {
+    using pulp::format::detail::HostPixelUnits;
+    const auto units = GENERATE(HostPixelUnits::logical, HostPixelUnits::physical);
+    pulp::test_support::ScopedHostPixelUnits host_units(units);
     EditorEnvironment env;
     g_log = {};
     g_config = {};
@@ -970,10 +980,12 @@ TEST_CASE("the host's content scale reaches the contract editor's size",
     REQUIRE(g_log.last_scale == 2.0);
     REQUIRE(g_log.saw("set_size:400x300"));
 
-    // A later host resize keeps the scale.
+    // A later host resize keeps the scale. In physical pixels at 200% the
+    // editor gets half the host's numbers.
     REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
             Steinberg::kResultTrue);
-    Steinberg::ViewRect resized(0, 0, 640, 480);
+    const int pixels = units == HostPixelUnits::physical ? 2 : 1;
+    Steinberg::ViewRect resized(0, 0, 640 * pixels, 480 * pixels);
     REQUIRE(view->onSize(&resized) == Steinberg::kResultTrue);
     REQUIRE(g_log.saw("set_size:640x480"));
     REQUIRE(g_log.last_scale == 2.0);
@@ -1428,4 +1440,149 @@ TEST_CASE("a VST3 host without an IRunLoop leaves the editor's posts refused",
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
 
-#endif
+#endif // __linux__
+
+TEST_CASE("a VST3 host's physical sizes reach the editor as logical ones",
+          "[vst3][editor-host][vst3-contract][scale]") {
+    using pulp::format::detail::HostPixelUnits;
+    using pulp::test_support::ScopedHostPixelUnits;
+    EditorEnvironment env;
+    g_log = {};
+    g_config = {};
+    ScopedManualSnapTimer settle;
+    HostApp host_app;
+    HostFrame frame;
+    PulpVst3Processor processor(create_contract_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+    Steinberg::ViewRect rect;
+    const auto is = [&rect](int w, int h) { return rect.getWidth() == w && rect.getHeight() == h; };
+    const auto close = [&](ContractPlugView* view) {
+        view->removed();
+        view->setFrame(nullptr);
+        view->release();
+        REQUIRE(processor.terminate() == Steinberg::kResultOk);
+    };
+
+    SECTION("at 100% nothing changes") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->setContentScaleFactor(1.0f) == Steinberg::kResultTrue);
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(400, 300));
+        Steinberg::ViewRect resized(0, 0, 640, 480);
+        REQUIRE(view->onSize(&resized) == Steinberg::kResultTrue);
+        REQUIRE(g_log.saw("set_size:640x480"));
+        close(view);
+    }
+    SECTION("at 150% named by the host") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->setFrame(&frame) == Steinberg::kResultTrue);
+        REQUIRE(view->setContentScaleFactor(1.5f) == Steinberg::kResultTrue);
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(600, 450));
+        REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
+                Steinberg::kResultTrue);
+        REQUIRE_FALSE(settle.armed());
+
+        rect = {0, 0, 3000, 3000};
+        REQUIRE(view->checkSizeConstraint(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(1200, 900));
+        rect = {0, 0, 1000, 750};
+        REQUIRE(view->checkSizeConstraint(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(1000, 750));
+        REQUIRE(view->onSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(g_log.saw("set_size:667x500"));
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(1000, 750));
+
+        REQUIRE(g_log.context->request_resize({500, 375, 1.0}));
+        REQUIRE(frame.requests == std::vector<std::string>{"750x563"});
+        REQUIRE(g_log.saw("set_size:500x375"));
+
+        frame.requests.clear();
+        REQUIRE(view->setContentScaleFactor(2.0f) == Steinberg::kResultTrue);
+        REQUIRE(frame.requests.empty());
+        settle.fire();
+        REQUIRE(frame.requests == std::vector<std::string>{"1000x750"});
+
+        rect = {0, 0, 1200, 900};
+        REQUIRE(view->onSize(&rect) == Steinberg::kResultTrue);
+        frame.accept = false;
+        REQUIRE(view->setContentScaleFactor(3.0f) == Steinberg::kResultTrue);
+        g_log.calls.clear();
+        settle.fire();
+        REQUIRE(frame.requests.back() == "1800x1350");
+        REQUIRE(g_log.saw("set_size:400x300"));
+        REQUIRE_FALSE(settle.armed());
+
+        // It is the window's size that counts, not the size the editor took in it.
+        rect = {0, 0, 1200, 1200};
+        REQUIRE(view->onSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(view->setContentScaleFactor(2.0f) == Steinberg::kResultTrue);
+        g_log.calls.clear();
+        settle.fire();
+        REQUIRE(g_log.saw("set_size:600x450"));
+        close(view);
+    }
+    SECTION("at 150% known only from the editor's own window") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        g_config.window_scale = 1.5;
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(600, 450));
+        close(view);
+    }
+    SECTION("a scale the window has only once attached is asked for") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        g_config.attached_scale = 1.5;
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->setFrame(&frame) == Steinberg::kResultTrue);
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(400, 300));
+        REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
+                Steinberg::kResultTrue);
+        REQUIRE(frame.requests.empty());
+        REQUIRE(settle.armed());
+        settle.fire();
+        REQUIRE(frame.requests == std::vector<std::string>{"600x450"});
+
+        // A closed view has no window left to correct at a new scale.
+        view->removed();
+        REQUIRE(view->setContentScaleFactor(2.0f) == Steinberg::kResultTrue);
+        REQUIRE_FALSE(settle.armed());
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(800, 600));
+        close(view);
+    }
+    SECTION("a fixed-size editor's own request survives rounding") {
+        ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        const float scale = GENERATE(0.5f, 1.5f);
+        CAPTURE(scale);
+        g_config.default_hints = true;
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->setFrame(&frame) == Steinberg::kResultTrue);
+        REQUIRE(view->setContentScaleFactor(scale) == Steinberg::kResultTrue);
+        REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
+                Steinberg::kResultTrue);
+        frame.negotiate = true;
+        REQUIRE(g_log.context->request_resize({601, 401, 1.0}));
+        REQUIRE(g_log.saw("set_size:601x401"));
+        close(view);
+    }
+    SECTION("a Cocoa host's sizes stay logical at any scale") {
+        ScopedHostPixelUnits logical(HostPixelUnits::logical);
+        auto* view = open_contract_view(processor);
+        REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
+                Steinberg::kResultTrue);
+        REQUIRE(view->setContentScaleFactor(1.5f) == Steinberg::kResultTrue);
+        REQUIRE_FALSE(settle.armed());
+        REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+        REQUIRE(is(400, 300));
+        Steinberg::ViewRect resized(0, 0, 640, 480);
+        REQUIRE(view->onSize(&resized) == Steinberg::kResultTrue);
+        REQUIRE(g_log.saw("set_size:640x480"));
+        close(view);
+    }
+    g_config = {};
+}

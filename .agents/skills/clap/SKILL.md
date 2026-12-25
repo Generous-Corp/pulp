@@ -579,15 +579,17 @@ straight:
 - CLAP has no key callback, so keys reach a contract editor only through its
   own native view.
 - CLAP sizes are physical pixels on Win32 and X11 and logical points on Cocoa.
-  The ViewBridge path converts every size it exchanges with the host through
+  Both paths convert every size they exchange with the host through
   `detail::HostPixels` (`format/detail/host_pixels.hpp`), at the scale the
-  editor window reports, or the one `gui_set_scale` named. Bridge and view host
-  stay logical. On Cocoa `gui_set_scale` returns false and nothing converts.
+  editor window reports, or the one `gui_set_scale` named. Editors, the bridge
+  and the view host stay logical. On Cocoa nothing converts, and the ViewBridge
+  `gui_set_scale` returns false.
   Test the physical path on any platform with
   `test/support/scoped_host_pixel_units.hpp`, at 150% and with a size that does
   not divide evenly (1000 px).
 - The contract GUI forwards `gui_set_scale` to the editor
-  (`ContractEditorSession::set_scale`).
+  (`ContractEditorSession::set_scale`) and converts at `Editor::size().scale`,
+  so an editor must report the scale it draws at.
 - WebCLAP (`PULP_WCLAP`) leaves the contract GUI out; `PulpWclap.cmake`'s source
   list carries no contract code. It must still compile `host_parameter_edit.cpp`:
   the adapter uses its `HostWriteEchoGuard` implementation, and the WebCLAP

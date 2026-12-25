@@ -840,10 +840,12 @@ that check runs before `has_editor()`. Things to keep straight:
 - `setContentScaleFactor()` (`IPlugViewContentScaleSupport`, declared through
   the view's `DEFINE_INTERFACES`) hands the scale to `Editor::set_size()`. Later
   `onSize()` calls take the scale from `Editor::size()`, so an editor must report
-  the scale it accepted. macOS hosts normally never call it.
+  the scale it accepted. macOS hosts normally never call it. On Win32 and X11
+  every `ViewRect` is converted at that scale (`detail::HostPixels`), and a
+  scale that changes under an attached view asks for the new pixels with
+  `resizeView`, from the main loop once the host's sizes settle.
 - The `create_view()` view (`PulpPlugView`) answers the same interface on Win32
-  and X11, where a `ViewRect` is physical pixels, and converts through
-  `detail::HostPixels` (`format/detail/host_pixels.hpp`). It has no window
+  and X11 and converts the same way (`format/detail/host_pixels.hpp`). It has no window
   before `attached()`, so a host that names no scale is first told the size at
   100%; once attached the view asks for the right pixels with `resizeView`, and
   fits the editor into the window it has if the host refuses.

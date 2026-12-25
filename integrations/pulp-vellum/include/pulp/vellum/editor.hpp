@@ -23,6 +23,7 @@
 /// draws only 2D content (paths, text, images, SVG); a root that hosts GPU
 /// content (a WebGPU or 3D view) keeps the GPU host.
 
+#include <pulp/format/detail/host_pixels.hpp>
 #include <pulp/format/editor_automation_requests.hpp>
 #include <pulp/format/editor_host.hpp>
 #include <pulp/format/editor_package.hpp>
@@ -158,6 +159,24 @@ template <typename Options> bool request_caller_presents_first_frame(Options& op
     } else {
         return false;
     }
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+inline constexpr bool kX11Window = true;
+#else
+inline constexpr bool kX11Window = false;
+#endif
+
+/// Whether the installed Vellum draws and sizes its editor window at the scale
+/// it is given. Its X11 host kept a logical window until it declared
+/// `physical_x11_window`; before that a scale would only enlarge the drawing
+/// inside the window, so the editor stays at 1 there.
+template <typename Host>
+constexpr bool window_takes_scale(bool x11 = kX11Window) {
+    if constexpr (requires { requires Host::physical_x11_window; })
+        return true;
+    else
+        return !x11;
 }
 } // namespace detail
 
@@ -296,14 +315,12 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
     }
 
-    // X11 is not offered: an X11 parent carries its window in window_id with a
-    // null handle, and PluginViewHost attaches only to a pointer parent, so a
-    // claimed X11 parent could never attach. Add it once the host takes an id.
     bool supports_parent(format::NativeParentKind kind) const override {
         return kind == format::NativeParentKind::none ||
                kind == format::NativeParentKind::cocoa_view ||
                kind == format::NativeParentKind::uikit_view ||
-               kind == format::NativeParentKind::win32_window;
+               kind == format::NativeParentKind::win32_window ||
+               kind == format::NativeParentKind::x11_window;
     }
 
     bool attach(const format::NativeParent& parent) override {
@@ -311,13 +328,19 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             return false;
         if (parent.kind == format::NativeParentKind::none)
             return true;
-        if (host_ == nullptr || parent.handle == nullptr || !supports_parent(parent.kind) ||
+        // Vellum's X11 host takes the parent's window id as the handle value.
+        // An X11 parent carries that id in window_id and leaves handle null.
+        void* const handle =
+            parent.kind == format::NativeParentKind::x11_window
+                ? reinterpret_cast<void*>(static_cast<std::uintptr_t>(parent.window_id))
+                : parent.handle;
+        if (host_ == nullptr || handle == nullptr || !supports_parent(parent.kind) ||
             attached_ || closing_)
             return false;
         // The start of an editor open, for a trace that compares editor stacks;
         // Vellum's host marks the other end with `editor_first_present`.
         PULP_TRACE_INSTANT("render", "editor_attach_begin");
-        if (!host_->try_attach_to_parent(parent.handle))
+        if (!host_->try_attach_to_parent(handle))
             return false;
         if (!env_.lifetime_) {
             env_.lifetime_ = std::make_shared<EditorEnv::Attachment>();
@@ -374,8 +397,15 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         host_.reset();
     }
 
+    /// On Windows and X11 the scale is the one the host draws at now: the
+    /// window's own until the plug-in host names one. macOS keeps the scale it
+    /// was given, because AppKit scales the layer itself. An X11 window that
+    /// takes no scale is drawn at 1.
     format::EditorSize size() const override {
-        return size_;
+        auto size = size_;
+        if (host_ != nullptr && window_is_physical())
+            size.scale = takes_scale() ? host_->scale_factor() : 1.0;
+        return size;
     }
 
     bool set_size(const format::EditorSize& size) override {
@@ -385,8 +415,15 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
         if (view_size_)
             format::detail::clamp_to_hints(*view_size_, size_.width, size_.height);
         layout_root();
-        if (host_ != nullptr)
+        if (host_ != nullptr) {
+            // Scale first, so the window is sized once at the new scale. Naming
+            // the scale the host already has would stop it from following its
+            // own window's.
+            const auto scale = static_cast<float>(size_.scale);
+            if (window_is_physical() && takes_scale() && scale != host_->scale_factor())
+                host_->set_scale_factor(scale);
             host_->set_size(size_.width, size_.height);
+        }
         return true;
     }
 
@@ -671,6 +708,13 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
     std::unique_ptr<::vellum::view::PluginViewHost> host_;
     Automation automation_{*this};
     std::optional<format::ViewSize> view_size_;
+    static constexpr bool takes_scale() {
+        return detail::window_takes_scale<::vellum::view::PluginViewHost>();
+    }
+    static bool window_is_physical() {
+        return format::detail::host_pixel_units() == format::detail::HostPixelUnits::physical;
+    }
+
     format::EditorSize size_{400, 300, 1.0};
     std::string bootstrap_error_;
     std::chrono::steady_clock::time_point attached_at_{};

@@ -12,6 +12,7 @@
 #include <chrono>
 
 #include "support/recording_contract_editor.hpp"
+#include "support/scoped_host_pixel_units.hpp"
 
 #include <pulp/format/clap_adapter.hpp>
 #include <pulp/format/clap_editor_automation.hpp>
@@ -1193,6 +1194,105 @@ TEST_CASE("the editor-automation extension is absent unless the build opts in",
     REQUIRE(p.gui != nullptr); // the GUI is offered, only the seam is not
     REQUIRE(p.plugin->get_extension(p.plugin, "pulp.editor-automation/1") == nullptr);
     REQUIRE(p.plugin->get_extension(p.plugin, "pulp.editor-automation/2") == nullptr);
+}
+
+TEST_CASE("a CLAP host's physical sizes reach the editor as logical ones",
+          "[clap][editor-host][clap-contract][scale]") {
+    using pulp::format::detail::HostPixelUnits;
+    EditorEnvironment env;
+    reset_contract_recording();
+    g_processor_has_factory = true;
+    ScopedManualSnapTimer settle;
+    FakeHost host;
+    OpenPlugin p(host);
+    const auto window = fake_window();
+    std::uint32_t w = 0, h = 0;
+
+    SECTION("at 100% nothing changes") {
+        pulp::test_support::ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        REQUIRE(p.gui->create(p.plugin, platform_api(), false));
+        REQUIRE(p.gui->set_scale(p.plugin, 1.0));
+        REQUIRE(p.gui->get_size(p.plugin, &w, &h));
+        REQUIRE((w == 400 && h == 300));
+        REQUIRE(p.gui->set_size(p.plugin, 640, 480));
+        REQUIRE(contract_log().saw("set_size:640x480"));
+        p.gui->destroy(p.plugin);
+    }
+    SECTION("at 150%") {
+        pulp::test_support::ScopedHostPixelUnits physical(HostPixelUnits::physical);
+        REQUIRE(p.gui->create(p.plugin, platform_api(), false));
+        REQUIRE(p.gui->set_scale(p.plugin, 1.5));
+        REQUIRE(p.gui->get_size(p.plugin, &w, &h));
+        REQUIRE((w == 600 && h == 450));
+        REQUIRE(p.gui->set_parent(p.plugin, &window));
+        REQUIRE_FALSE(settle.armed());
+
+        // The editor's 800x600 maximum is 1200x900 of the host's pixels.
+        w = h = 3000;
+        REQUIRE(p.gui->adjust_size(p.plugin, &w, &h));
+        REQUIRE((w == 1200 && h == 900));
+        // A size the editor takes keeps the host's own pixels, there and back.
+        w = 1000, h = 750;
+        REQUIRE(p.gui->adjust_size(p.plugin, &w, &h));
+        REQUIRE((w == 1000 && h == 750));
+        REQUIRE(p.gui->set_size(p.plugin, w, h));
+        REQUIRE(contract_log().saw("set_size:667x500"));
+        REQUIRE(p.gui->get_size(p.plugin, &w, &h));
+        REQUIRE((w == 1000 && h == 750));
+
+        // The editor asks in logical pixels; a refusal leaves the size alone.
+        auto& context = *contract_log().context;
+        host.accept_resize = false;
+        REQUIRE_FALSE(context.request_resize({500, 375, 1.0}));
+        REQUIRE(p.gui->get_size(p.plugin, &w, &h));
+        REQUIRE((w == 1000 && h == 750));
+        host.accept_resize = true;
+        REQUIRE(context.request_resize({500, 375, 1.0}));
+        REQUIRE(host.resize_requests.back() == "750x563");
+        REQUIRE(p.gui->set_size(p.plugin, 750, 563));
+        REQUIRE(contract_log().saw("set_size:500x375"));
+
+        // A new scale under an open window asks for the new pixels, later and
+        // not from inside the host's call.
+        host.resize_requests.clear();
+        REQUIRE(p.gui->set_scale(p.plugin, 2.0));
+        REQUIRE(host.resize_requests.empty());
+        REQUIRE(settle.armed());
+        settle.fire();
+        REQUIRE(host.resize_requests == std::vector<std::string>{"1000x750"});
+
+        // A host that refuses keeps the window it set last, so the editor is
+        // fitted into that one and asks no more.
+        REQUIRE(p.gui->set_size(p.plugin, 1200, 900));
+        host.accept_resize = false;
+        REQUIRE(p.gui->set_scale(p.plugin, 3.0));
+        contract_log().calls.clear();
+        settle.fire();
+        REQUIRE(host.resize_requests.back() == "1800x1350");
+        REQUIRE(contract_log().saw("set_size:400x300"));
+        REQUIRE_FALSE(settle.armed());
+
+        // It is the window's size that counts, not the size the editor took in it.
+        REQUIRE(p.gui->set_size(p.plugin, 1200, 1200));
+        REQUIRE(contract_log().saw("set_size:400x300"));
+        REQUIRE(p.gui->set_scale(p.plugin, 2.0));
+        contract_log().calls.clear();
+        settle.fire();
+        REQUIRE(contract_log().saw("set_size:600x450"));
+        p.gui->destroy(p.plugin);
+    }
+    SECTION("a Cocoa host's sizes stay logical at any scale") {
+        pulp::test_support::ScopedHostPixelUnits logical(HostPixelUnits::logical);
+        REQUIRE(p.gui->create(p.plugin, platform_api(), false));
+        REQUIRE(p.gui->set_parent(p.plugin, &window));
+        REQUIRE(p.gui->set_scale(p.plugin, 1.5));
+        REQUIRE_FALSE(settle.armed());
+        REQUIRE(p.gui->get_size(p.plugin, &w, &h));
+        REQUIRE((w == 400 && h == 300));
+        REQUIRE(p.gui->set_size(p.plugin, 640, 480));
+        REQUIRE(contract_log().saw("set_size:640x480"));
+        p.gui->destroy(p.plugin);
+    }
 }
 
 #endif

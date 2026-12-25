@@ -35,8 +35,20 @@ ContractPlugView* ContractPlugView::create(PulpVst3Processor& owner, Processor& 
     hooks.request_resize = [view](const EditorSize& size) {
         if (view->plugFrame == nullptr)
             return false;
-        ViewRect rect(0, 0, static_cast<int32>(size.width), static_cast<int32>(size.height));
-        return view->plugFrame->resizeView(view, &rect) == kResultTrue;
+        const double scale = view->session_ ? view->session_->size().scale : size.scale;
+        return view->pixels_.request(
+            {size.width, size.height}, scale, [view](detail::PixelSize px) {
+                ViewRect rect(0, 0, static_cast<int32>(px.width), static_cast<int32>(px.height));
+                return view->plugFrame->resizeView(view, &rect) == kResultTrue;
+            });
+    };
+    // Fit the editor into the window the host keeps instead of letting it be
+    // clipped.
+    hooks.correction_refused = [view] {
+        auto fits = view->pixels_.fit_window(view->session_->size().scale);
+        bool snapped = false;
+        if (fits)
+            view->session_->set_host_size(fits->width, fits->height, snapped);
     };
     hooks.host_action = std::move(host_action);
     view->session_ = ContractEditorSession::create(processor, store, factory, std::move(hooks));
@@ -46,7 +58,8 @@ ContractPlugView* ContractPlugView::create(PulpVst3Processor& owner, Processor& 
         return nullptr;
     }
     const auto size = view->session_->size();
-    view->rect = ViewRect(0, 0, static_cast<int32>(size.width), static_cast<int32>(size.height));
+    const auto px = view->pixels_.to_host({size.width, size.height}, size.scale);
+    view->rect = ViewRect(0, 0, static_cast<int32>(px.width), static_cast<int32>(px.height));
     return view;
 }
 
@@ -105,6 +118,9 @@ tresult PLUGIN_API ContractPlugView::attached(void* parent, FIDString type) {
         native.handle = parent;
     if (!session_->attach(native))
         return kResultFalse;
+    // The window the editor is in now may have another scale than the one it
+    // reported a size at.
+    ask_for_current_pixels();
     return CPluginView::attached(parent, type);
 }
 
@@ -130,6 +146,7 @@ tresult PLUGIN_API ContractPlugView::setFrame(IPlugFrame* frame) {
 tresult PLUGIN_API ContractPlugView::removed() {
     if (session_)
         session_->detach();
+    pixels_.reset();
     return CPluginView::removed();
 }
 
@@ -233,7 +250,8 @@ tresult PLUGIN_API ContractPlugView::getSize(ViewRect* size) {
     if (editor() == nullptr)
         return kResultFalse;
     const auto s = session_->size();
-    *size = ViewRect(0, 0, static_cast<int32>(s.width), static_cast<int32>(s.height));
+    const auto px = pixels_.report({s.width, s.height}, s.scale);
+    *size = ViewRect(0, 0, static_cast<int32>(px.width), static_cast<int32>(px.height));
     return kResultTrue;
 }
 
@@ -247,20 +265,33 @@ tresult PLUGIN_API ContractPlugView::onSize(ViewRect* newSize) {
     // limits and aspect; once the host's sizes settle the session asks the
     // host for that size back (resizeView), so the window does not keep a
     // margin the editor never paints.
-    auto width = static_cast<std::uint32_t>(newSize->getWidth());
-    auto height = static_cast<std::uint32_t>(newSize->getHeight());
+    detail::PixelSize px{static_cast<std::uint32_t>(newSize->getWidth()),
+                         static_cast<std::uint32_t>(newSize->getHeight())};
+    const double scale = session_->size().scale;
+    const auto proposed = pixels_.to_logical(px, scale);
+    auto taken = proposed;
     bool snapped = false;
-    if (!session_->set_host_size(width, height, snapped))
+    // The host's window, even when the editor takes less of it. Recorded first,
+    // because the editor may ask for another one while it takes this size.
+    pixels_.agree(proposed, px, scale);
+    if (!session_->set_host_size(taken.width, taken.height, snapped))
         return kResultFalse;
-    ViewRect applied(0, 0, static_cast<int32>(width), static_cast<int32>(height));
+    px = pixels_.to_host(taken, scale);
+    ViewRect applied(0, 0, static_cast<int32>(px.width), static_cast<int32>(px.height));
     const auto result = CPluginView::onSize(&applied);
     return result;
 }
 
 tresult PLUGIN_API ContractPlugView::setContentScaleFactor(ScaleFactor factor) {
-    if (!session_)
+    if (!session_ || !session_->set_scale(static_cast<double>(factor)))
         return kResultFalse;
-    return session_->set_scale(static_cast<double>(factor)) ? kResultTrue : kResultFalse;
+    ask_for_current_pixels();
+    return kResultTrue;
+}
+
+void ContractPlugView::ask_for_current_pixels() {
+    if (pixels_.stale(session_->size().scale))
+        session_->request_current_size();
 }
 
 tresult PLUGIN_API ContractPlugView::onFocus(TBool state) {
@@ -279,12 +310,13 @@ tresult PLUGIN_API ContractPlugView::checkSizeConstraint(ViewRect* rect) {
         return kInvalidArgument;
     if (!session_ || rect->getWidth() <= 0 || rect->getHeight() <= 0)
         return kResultFalse;
-    auto width = static_cast<std::uint32_t>(rect->getWidth());
-    auto height = static_cast<std::uint32_t>(rect->getHeight());
-    if (!session_->constrain(width, height))
+    detail::PixelSize px{static_cast<std::uint32_t>(rect->getWidth()),
+                         static_cast<std::uint32_t>(rect->getHeight())};
+    if (!pixels_.fit(px, session_->size().scale,
+                     [this](auto& w, auto& h) { return session_->constrain(w, h); }))
         return kResultFalse;
-    rect->right = rect->left + static_cast<int32>(width);
-    rect->bottom = rect->top + static_cast<int32>(height);
+    rect->right = rect->left + static_cast<int32>(px.width);
+    rect->bottom = rect->top + static_cast<int32>(px.height);
     return kResultTrue;
 }
 

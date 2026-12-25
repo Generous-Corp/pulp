@@ -206,6 +206,10 @@ class ContractEditorSession::Context final : public EditorContext {
         // editor-origin request and must not grant a future resize exemption.
         return !owner_gone_.load() && hooks_.request_resize && hooks_.request_resize(size);
     }
+    void correction_refused() {
+        if (!owner_gone_.load() && hooks_.correction_refused)
+            hooks_.correction_refused();
+    }
     bool host_action(const HostActionRequest& request) override {
         if (owner_gone_.load())
             return false;
@@ -595,8 +599,15 @@ void ContractEditorSession::schedule_snap_request(std::uint32_t width, std::uint
         EditorSize size = editor_->size();
         size.width = snap_width_;
         size.height = snap_height_;
-        context_->request_correction(size);
+        if (!context_->request_correction(size))
+            context_->correction_refused();
     });
+}
+
+void ContractEditorSession::request_current_size() {
+    const auto current = size();
+    if (attached_ && current.width > 0 && current.height > 0)
+        schedule_snap_request(current.width, current.height);
 }
 
 void ContractEditorSession::cancel_snap_request() {

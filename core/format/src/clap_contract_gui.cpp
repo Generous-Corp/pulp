@@ -3,6 +3,7 @@
 #include <pulp/format/clap_adapter.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/editor_environment.hpp>
+#include <pulp/format/detail/host_pixels.hpp>
 #include "clap_host_run_loop.hpp"
 #include "host_run_loop_lease.hpp"
 #include <pulp/runtime/log.hpp>
@@ -32,6 +33,8 @@ struct ContractGui {
     std::unique_ptr<ClapHostRunLoop> run_loop;
     std::unique_ptr<detail::HostRunLoopLease> run_loop_lease;
 #endif
+    // The host's window is physical pixels on Windows and X11.
+    detail::HostPixels pixels;
     std::unique_ptr<ContractEditorSession> session;
 
     ~ContractGui() {
@@ -124,11 +127,24 @@ bool gui_create(const clap_plugin_t* plugin, const char* api, bool is_floating) 
 #endif
 
     ContractEditorSession::HostHooks hooks;
-    hooks.request_resize = [self](const EditorSize& size) {
+    // The session, which holds this hook, never outlives the ContractGui.
+    hooks.request_resize = [self, gui = gui.get()](const EditorSize& size) {
         const auto* host_gui =
             static_cast<const clap_host_gui_t*>(host_extension(*self, CLAP_EXT_GUI));
-        return host_gui != nullptr && host_gui->request_resize != nullptr &&
-               host_gui->request_resize(self->host, size.width, size.height);
+        if (host_gui == nullptr || host_gui->request_resize == nullptr)
+            return false;
+        const double scale = gui->session ? gui->session->size().scale : size.scale;
+        return gui->pixels.request({size.width, size.height}, scale, [&](detail::PixelSize px) {
+            return host_gui->request_resize(self->host, px.width, px.height);
+        });
+    };
+    // Fit the editor into the window the host keeps instead of letting it be
+    // clipped.
+    hooks.correction_refused = [gui = gui.get()] {
+        auto fits = gui->pixels.fit_window(gui->session->size().scale);
+        bool snapped = false;
+        if (fits)
+            gui->session->set_host_size(fits->width, fits->height, snapped);
     };
     hooks.host_action = [self](const HostActionRequest& request) {
         if (request.action != HostAction::mark_state_dirty)
@@ -169,9 +185,19 @@ ContractEditorSession* session_of(const clap_plugin_t* plugin) {
     return gui_of(*self)->session.get();
 }
 
+// The scale changed under a size the host already has: the same editor is now
+// another number of pixels, so ask for them.
+void ask_for_current_pixels(ContractGui& gui) {
+    if (gui.pixels.stale(gui.session->size().scale))
+        gui.session->request_current_size();
+}
+
 bool gui_set_scale(const clap_plugin_t* plugin, double scale) {
     auto* session = session_of(plugin);
-    return session != nullptr && session->set_scale(scale);
+    if (session == nullptr || !session->set_scale(scale))
+        return false;
+    ask_for_current_pixels(*gui_of(*self_of(plugin)));
+    return true;
 }
 
 bool gui_get_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height) {
@@ -179,8 +205,9 @@ bool gui_get_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* height
     if (session == nullptr || width == nullptr || height == nullptr)
         return false;
     const auto size = session->size();
-    *width = size.width;
-    *height = size.height;
+    const auto px = gui_of(*self_of(plugin))->pixels.report({size.width, size.height}, size.scale);
+    *width = px.width;
+    *height = px.height;
     return size.width > 0 && size.height > 0;
 }
 
@@ -221,7 +248,14 @@ bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32_t* hei
     auto* session = session_of(plugin);
     if (session == nullptr || width == nullptr || height == nullptr)
         return false;
-    return session->constrain(*width, *height);
+    const auto& pixels = gui_of(*self_of(plugin))->pixels;
+    detail::PixelSize px{*width, *height};
+    if (!pixels.fit(px, session->size().scale,
+                    [&](auto& w, auto& h) { return session->constrain(w, h); }))
+        return false;
+    *width = px.width;
+    *height = px.height;
+    return true;
 }
 
 bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) {
@@ -232,7 +266,14 @@ bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) 
     // size inside its limits and aspect; once the host's sizes settle the
     // session asks the host for that size back (request_resize).
     bool snapped = false;
-    return session->set_host_size(width, height, snapped);
+    auto& pixels = gui_of(*self_of(plugin))->pixels;
+    const double scale = session->size().scale;
+    const auto proposed = pixels.to_logical({width, height}, scale);
+    // The host's window, even when the editor takes less of it. Recorded first,
+    // because the editor may ask for another one while it takes this size.
+    pixels.agree(proposed, {width, height}, scale);
+    auto taken = proposed;
+    return session->set_host_size(taken.width, taken.height, snapped);
 }
 
 bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
@@ -254,6 +295,9 @@ bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
     if (!session->attach(parent))
         return false;
     auto& gui = *gui_of(*self);
+    // The window the editor is in now may have another scale than the one it
+    // reported a size at.
+    ask_for_current_pixels(gui);
     if (gui.host_timer != nullptr) {
         clap_id id = CLAP_INVALID_ID;
         if (gui.host_timer->register_timer(self->host, ContractEditorSession::kIdleIntervalMs,
