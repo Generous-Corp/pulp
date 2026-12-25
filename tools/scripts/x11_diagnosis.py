@@ -23,7 +23,7 @@ def select_tests(tests: list[dict]) -> list[str]:
     for test in tests:
         command = [Path(arg).name for arg in test.get("command", [])]
         name = test["name"]
-        if GLX_BINARY not in command and not (name == POPUP and POPUP_BINARY in command):
+        if GLX_BINARY not in command and POPUP_BINARY not in command:
             continue
         if command[0] != "xvfb-run":
             raise ValueError(f"{name} is missing its Xvfb wrapper")
