@@ -4,12 +4,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/format/detail/null_audio_device.hpp>
+#include <pulp/format/detail/standalone_audio_midi_settings.hpp>
 #include <pulp/format/detail/standalone_settings_window.hpp>
 #include <pulp/format/standalone.hpp>
 #include <pulp/format/standalone_settings_model.hpp>
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace pulp;
@@ -548,6 +550,7 @@ namespace {
 // Wraps the null device so open() can be made to fail on demand.
 struct OpenGate {
     bool fail = false;
+    int refused_buffer = 0; // never a real size
 };
 
 class GatedDevice final : public audio::AudioDevice {
@@ -555,7 +558,7 @@ class GatedDevice final : public audio::AudioDevice {
     GatedDevice(std::unique_ptr<audio::AudioDevice> inner, OpenGate& gate)
         : inner_(std::move(inner)), gate_(gate) {}
     bool open(const audio::DeviceConfig& c) override {
-        return !gate_.fail && inner_->open(c);
+        return !gate_.fail && c.buffer_size != gate_.refused_buffer && inner_->open(c);
     }
     void close() override {
         inner_->close();
@@ -657,6 +660,118 @@ TEST_CASE("after a failed Apply that could not restore, the next valid Apply res
     REQUIRE(app.is_running());
     REQUIRE(app.config().buffer_size == 512);
     app.stop();
+}
+
+TEST_CASE("a settings form selects, applies and sees a failed Apply undone",
+          "[standalone][settings-model][apply][settings-form]") {
+    using format::AudioMidiSetting;
+    OpenGate gate;
+    format::StandaloneApp app(&make_midi_processor);
+    format::StandaloneMidiTestAccess::install(
+        app, [] { return std::make_unique<FakeMidi>(); },
+        [&gate] { return std::make_unique<GatedSystem>(gate); });
+    app.set_config(apply_test_config());
+    REQUIRE(app.start());
+
+    format::detail::StandaloneAudioMidiSettings settings(app);
+    settings.refresh();
+    const auto row = [&](AudioMidiSetting setting) {
+        for (auto& r : settings.rows())
+            if (r.setting == setting)
+                return r;
+        return format::AudioMidiSettingRow{};
+    };
+    const auto choose_buffer = [&](std::string_view frames) {
+        const auto items = row(AudioMidiSetting::buffer_size).items;
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (items[i].starts_with(frames))
+                settings.select(AudioMidiSetting::buffer_size, static_cast<int>(i));
+    };
+    const auto buffer = [&] {
+        const auto r = row(AudioMidiSetting::buffer_size);
+        return r.selected < 0 ? std::string() : r.items[static_cast<std::size_t>(r.selected)];
+    };
+    REQUIRE(buffer().starts_with("256"));
+    for (const auto& r : settings.rows())
+        CHECK_FALSE(r.label.empty());
+
+    // A selection is only the form's until it is applied.
+    const auto latency = settings.latency_text();
+    choose_buffer("512");
+    CHECK(buffer().starts_with("512"));
+    CHECK(settings.latency_text() != latency);
+    CHECK(app.config().buffer_size == 256);
+    settings.refresh();
+    CHECK(buffer().starts_with("256"));
+
+    choose_buffer("512");
+    REQUIRE(settings.apply());
+    CHECK(app.config().buffer_size == 512);
+    CHECK(buffer().starts_with("512"));
+
+    gate.refused_buffer = 1024;
+    choose_buffer("1024");
+    REQUIRE(buffer().starts_with("1024"));
+    REQUIRE_FALSE(settings.apply());
+    CHECK(settings.audio_running());
+    CHECK(app.is_running());
+    CHECK(app.config().buffer_size == 512);
+    CHECK(buffer().starts_with("512"));
+
+    // Going back fails too: the same answer from apply(), but audio is off.
+    gate.fail = true;
+    choose_buffer("256");
+    REQUIRE_FALSE(settings.apply());
+    CHECK_FALSE(settings.audio_running());
+    CHECK(buffer().starts_with("512"));
+    gate.fail = false;
+    REQUIRE(settings.apply());
+    CHECK(settings.audio_running());
+    CHECK(buffer().starts_with("512"));
+    app.stop();
+}
+
+TEST_CASE("a settings form has no input row for an app without audio input",
+          "[standalone][settings-model][settings-form]") {
+    using format::AudioMidiSetting;
+    format::StandaloneApp app(&make_midi_processor);
+    format::detail::StandaloneAudioMidiSettings settings(app);
+    const auto offered = [&](bool input) {
+        auto config = apply_test_config();
+        config.supports_audio_input = input;
+        app.set_config(config);
+        settings.refresh();
+        std::vector<AudioMidiSetting> kinds;
+        for (const auto& r : settings.rows())
+            kinds.push_back(r.setting);
+        return kinds;
+    };
+    CHECK(offered(true) == std::vector{AudioMidiSetting::output_device,
+                                       AudioMidiSetting::input_device,
+                                       AudioMidiSetting::sample_rate, AudioMidiSetting::buffer_size,
+                                       AudioMidiSetting::midi_input});
+    CHECK(offered(false) ==
+          std::vector{AudioMidiSetting::output_device, AudioMidiSetting::sample_rate,
+                      AudioMidiSetting::buffer_size, AudioMidiSetting::midi_input});
+}
+
+TEST_CASE("one settings form can be installed", "[standalone][settings-form]") {
+    struct Form final : public format::EditorFactory {
+        bool supports(format::EditorRole role) const override {
+            return role == format::EditorRole::editor;
+        }
+        std::unique_ptr<format::Editor> create(format::Processor&, format::EditorContext&,
+                                               format::EditorRole) override {
+            return {};
+        }
+    } first, second;
+    format::detail::reset_audio_midi_settings_form_for_testing();
+    CHECK(format::detail::audio_midi_settings_form() == nullptr);
+    CHECK(format::install_audio_midi_settings_form(first));
+    CHECK(format::install_audio_midi_settings_form(first));
+    CHECK_FALSE(format::install_audio_midi_settings_form(second));
+    CHECK(format::detail::audio_midi_settings_form() == &first);
+    format::detail::reset_audio_midi_settings_form_for_testing();
 }
 
 TEST_CASE("stop() and destruction close only this app's settings window",

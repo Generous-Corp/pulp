@@ -328,6 +328,19 @@ downloading the assets yourself; a release that publishes no digest of its own
 means the download you hash is the only evidence, so download twice into
 separate empty directories and compare.
 
+### A system library a finished plug-in may not find
+
+The "Pulp Boundary" column in the system-library table of `DEPENDENCIES.md` says
+whether Pulp links the library or opens it at run time. This decides whether a
+plug-in loads on a machine without the library, so keep it true to the CMake.
+
+- A linked library, such as ALSA, must be installed on every user's machine. If
+  it is missing, the plug-in or app does not start.
+- For an optional library, use its headers at build time and `dlopen` it by
+  soname at run time, as `core/audio/platform/linux/jack_api.cpp` does for
+  JACK. Do not also pass it to `target_link_libraries`, even `PRIVATE`: a
+  static Pulp library hands private link dependencies on to SDK users.
+
 ### Writing a NOTICE entry
 
 Copy the license **verbatim from the dependency's own tree or pinned upstream
@@ -661,6 +674,12 @@ claimed by `pulp-runtime`, not by a target name that never exists.
 `unattributed_targets` list in the build-directory report
 (`<build>/pulp-notices/<format target>/ThirdPartyNotices.report.json`, never in the
 bundle) shows closure targets no entry claims.
+
+Copy a license text whole, from the pinned revision. The strict audit fails on a
+BSD, zlib or MIT text that stops early, also when a whole one follows in the same
+section. Skia, Dawn and SDL3 contain more libraries than NOTICE.md lists; their
+`notice_texts` files (`tools/deps/NOTICE-<name>.txt`) are written by
+`python3 tools/deps/bundled_license_texts.py --write`, never by hand.
 
 ## Prebuilt platform slices
 

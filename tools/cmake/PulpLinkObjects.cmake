@@ -11,6 +11,9 @@ function(pulp_link_objects_behind imported object_target)
     if(NOT TARGET ${carrier})
         add_library(${carrier} INTERFACE)
         target_link_libraries(${carrier} INTERFACE "$<TARGET_OBJECTS:${object_target}>")
+        # Visual Studio does not build the objects first on account of the link
+        # line alone: a program built by itself then stops with LNK1181.
+        add_dependencies(${carrier} ${object_target})
     endif()
     set_property(TARGET ${imported} APPEND PROPERTY
         INTERFACE_LINK_LIBRARIES "$<TARGET_NAME_IF_EXISTS:${carrier}>")

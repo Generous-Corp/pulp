@@ -183,10 +183,24 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    # pulp_add_web_ui() on a Vellum SDK, configured against a stand-in package.
+    add_test(NAME pulp-web-ui-vellum
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_web_ui_vellum.py")
+    set_tests_properties(pulp-web-ui-vellum PROPERTIES TIMEOUT 120)
+
     add_test(NAME pulp-ui-deletion-inventory-selftest
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
     set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+
+    # Every file under core/view, core/canvas and core/render has one owner for
+    # the Vellum cutover. The self-test checks this checkout and plants each
+    # violation (no owner, listed twice, stale row).
+    add_test(NAME core-ui-ownership-selftest
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_ui_ownership.py")
+    set_tests_properties(core-ui-ownership-selftest PROPERTIES TIMEOUT 120)
 
     # Test-only compile macros (PULP_AU_V2_TEST_HOOKS guards an AU v2 accessor
     # that hands out a PluginViewHost*) may be defined only under test/;
@@ -1689,10 +1703,9 @@ if(Python3_Interpreter_FOUND)
         PROCESSORS 8)
     add_test(NAME gpu-first-visible-role-producers-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_first_visible_a3_role_producers.py")
-    # Five positive roles plus thirty-nine planted negatives, each a sealed
-    # build driving its own subprocess tree, run one after another: user+sys
-    # time tracks wall time, so the work occupies about one core. Two slots
-    # declare that cost with room for the child tree, without holding every
+    # Fifty-one producer runs, each a sealed build driving its own subprocess
+    # tree, three at a time. One run mostly waits on its children, so the three
+    # together use about 1.6 cores. Two slots declare that, without holding every
     # slot: a full-width reservation cannot start until the rest of the suite
     # drains, which made this test run alone at the end of the gate. COST
     # starts it early. A clean run took 256s at background priority on a busy
@@ -1933,8 +1946,12 @@ if(Python3_Interpreter_FOUND)
     # otherwise inherit. 3x the worst run observed on 2026-09-13, rounded up.
     # On m1 (quiet host, load 6-23) the same test measured 121.6-123.0s alone,
     # so 250s keeps a 2x margin there.
+    # Those are times for one process; the file now splits itself in four
+    # (parallel_unittest.py) and takes about a third of them.
     set_tests_properties(version-at-land-selftest PROPERTIES
         TIMEOUT 250)
+    add_test(NAME parallel-unittest-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_parallel_unittest.py")
 
     # The release bot's bump: build.yml's classify step reports whether the
     # exact-generated-bump fast path was taken (run in Bash with a fake
@@ -2108,8 +2125,8 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
-            COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_SOURCE_DIR}/tools/scripts/test_clean_worktree_builds.py")
         set_tests_properties(clean-worktree-builds-selftest PROPERTIES TIMEOUT 600)
         # Stages live processes and worktrees on the host it runs on.
         set_property(TEST clean-worktree-builds-selftest APPEND PROPERTY LABELS environment-bound)

@@ -9,7 +9,7 @@
 // (BlendMode::lighter → SkBlendMode::kPlus), so overlaps glow to white on their
 // own. Restrained cool-white / champagne palette with rare cool/warm accents.
 
-#include <pulp/canvas/canvas.hpp>
+#include "ui_spelling.hpp"
 
 #include <cmath>
 #include <cstdint>

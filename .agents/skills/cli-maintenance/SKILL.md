@@ -86,6 +86,12 @@ the Rust crate would ship a check nobody reaches. Verify the split rather than
 assuming it: run the built `./build/pulp doctor` and confirm the C++ check names
 appear in its output.
 
+The Linux development packages an SDK user needs are one table there,
+`kDevPackages`. Each row is checked by preprocessing its headers with the
+compiler, not with `pkg-config`, which a machine with only the documented
+packages does not have. Keep the table and the install lines of
+`docs/guides/platforms/linux.md` the same; the install consumer smoke runs both.
+
 The WidgetBridge doctor row keeps its own list of the generator's input files
 (`input_rels`). When the generator reads a capability table from a new header,
 mirror the path there too, or the row reports a stale surface as current.
@@ -829,6 +835,16 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check and names `vellum screenshot --bundle B --output editor.png`.
+
+A configure the CLI runs either names the UI or follows the platform's default
+on purpose. `pulp build`, `pulp dev`, `pulp loop`, an in-tree `pulp create`,
+`setup.sh` and `tools/scripts/setup.sh` follow it: they build the developer's
+tree. `pulp ship` carries the UI over from the build directory's cache. These
+name `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF` because what they build needs Pulp's own
+UI: the checkout SDK (`ensure_checkout_sdk`), the `forge-dev` and `trace` SDK
+profiles, and `pulp design`, which uses `build/` only when that already has
+Pulp's own UI and otherwise makes `build-design/`. A new configure of a Pulp
+checkout needs the same choice.
 
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
@@ -3789,10 +3805,13 @@ Key layout:
   because no released CLI can be upgraded to it yet.
 - **`tools/scripts/build_migration_index.py`** — standalone Python
   codegen. Parses the TOML frontmatter, escapes the Markdown body for
-  a C++ string literal, sorts entries by parsed semver, and writes
+  C++ string literals, sorts entries by parsed semver, and writes
   `tools/cli/generated/migration_index.cpp`. Runs from
   `tools/cli/CMakeLists.txt` via `add_custom_command`; also invokable
-  directly for iteration.
+  directly for iteration. A long text becomes several adjacent literals:
+  MSVC before 14.51 (all of Visual Studio 2022) rejects one of more than
+  16380 bytes, and the hosted release runner has a newer compiler, so CI
+  would not notice.
 - **`tools/cli/migration_index.hpp`** — schema (`MigrationEntry`),
   `EvalContext`, `evaluate_applies_if`, `entries_for_hop`,
   `applicable_entries`, `render_notes_text`, `render_notes_json`.
@@ -3907,7 +3926,9 @@ Gotchas:
 - **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
   Vellum UI mode options (the set CMakeLists.txt requires together) plus
   `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
-  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  own `forge-vellum-v1` root. The other profiles pass
+  `PULP_UI_FROM_VELLUM_IN_TREE=OFF` explicitly, because their validator refuses
+  the mode and the source default can differ per platform. Two traps: `PulpVellumResolve.cmake` prefers a
   Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
   release, so the configure runs under `env -u` for those (and `PULP_UI`,
   `PULP_VELLUM`); and the C++ validator only reads markers, so the install also

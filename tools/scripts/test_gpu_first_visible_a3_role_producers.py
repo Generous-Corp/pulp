@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
 import os
 import plistlib
 import py_compile
+import queue
 import signal
 import shutil
 import subprocess
@@ -17,7 +19,7 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1251,6 +1253,57 @@ def run_role(
     return completed, receipt
 
 
+# Producer runs at the same time. One run uses about 0.6 of a core, so three fit
+# the PROCESSORS 2 that this test declares in test/cmake/quality_tests.cmake.
+WORKERS = 3
+EXPECTED_RUNS = 51
+
+Case = Callable[[Path], None]
+
+
+def make_workspace(root: Path) -> Path:
+    """Everything a producer run reads or changes, except the shared evidence.
+
+    A run may plant files in the source roots or rewrite a product, so two runs
+    must never share a workspace.
+    """
+    write_driver(root / "role-driver.py")
+    write_build_driver(root / "source-build-driver.py")
+    write_host_template(root / "host-template")
+    write_smoke(root / "reaper-smoke")
+    write_analyzer(root / "trace-analyzer")
+    make_pulp_root(
+        root / "pulp-root", root / "reaper-smoke", root / "role-driver.py",
+        root / "source-build-driver.py", root / "host-template",
+        root / "trace-analyzer",
+    )
+    make_git_root(root / "forge-root")
+    return root
+
+
+def run_cases(cases: list[Case], workspaces: list[Path]) -> None:
+    """Run every case, each alone in a workspace; the first failure is raised."""
+    free: queue.Queue[Path] = queue.Queue()
+    for workspace in workspaces:
+        free.put(workspace)
+
+    def run_one(case: Case) -> None:
+        workspace = free.get()
+        try:
+            case(workspace)
+        finally:
+            free.put(workspace)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(workspaces)) as pool:
+        futures = [pool.submit(run_one, case) for case in cases]
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                future.result()
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
+
+
 def main() -> int:
     assert_entrypoints_ignore_role_support_bytecode()
     assert_cleanup_probe_matches_fixture()
@@ -1260,37 +1313,27 @@ def main() -> int:
         evidence.mkdir()
         source_receipt = fixture.make_fixture(evidence)
         write_json(evidence / "fixture-receipt.json", source_receipt)
-        write_driver(root / "role-driver.py")
-        write_build_driver(root / "source-build-driver.py")
-        write_host_template(root / "host-template")
-        write_smoke(root / "reaper-smoke")
-        write_analyzer(root / "trace-analyzer")
-        make_pulp_root(
-            root / "pulp-root", root / "reaper-smoke", root / "role-driver.py",
-            root / "source-build-driver.py", root / "host-template",
-            root / "trace-analyzer",
-        )
-        make_git_root(root / "forge-root")
+        make_workspace(root)
         assert_signal_cleanup(root)
         assert_success_cleanup(root)
         assert_host_exits_with_owner(root)
         assert_stop_fake_host_tolerates_a_zombie(root)
         assert_host_leak_detector(root)
 
-        for role in PRODUCERS:
+        def positive_or_blocked(root: Path, role: str) -> None:
             completed, receipt = run_role(root, evidence, role)
             if role == "forge-modular-auv2-logic":
                 assert completed.returncode == 2
                 assert receipt["outcome"] == "inconclusive"
                 assert receipt["dependencies"] == ["host:logic-pro"]
-                continue
+                return
             if role == "constrained-adapter":
                 assert completed.returncode == 2
                 assert receipt["outcome"] == "inconclusive"
                 assert receipt["dependencies"] == ["product-policy:required-coverage"]
-                continue
+                return
             if assert_non_darwin_source_build_inconclusive(completed, receipt):
-                continue
+                return
             assert completed.returncode == 0, (role, completed.stdout, completed.stderr, receipt)
             assert receipt["outcome"] == "pass"
             assert all(receipt["artifacts"].values())
@@ -1419,38 +1462,56 @@ def main() -> int:
                 "Info.plist does not bind",
             ),
         ]
-        for role, mutation, smoke, needle in negatives:
+        def planted_negative(
+            root: Path, role: str, mutation: str, smoke: str, needle: str,
+        ) -> None:
             completed, receipt = run_role(root, evidence, role, mutation=mutation, smoke=smoke)
             if assert_non_darwin_source_build_inconclusive(completed, receipt):
-                continue
+                return
             assert completed.returncode == 1, (role, mutation, completed.stderr, receipt)
             assert receipt["outcome"] == "fail"
             assert needle in receipt["reason"], (mutation, receipt["reason"])
 
-        completed, receipt = run_role(
-            root, evidence, "pulp-standalone", mutation="missing-driver", omit_driver=True,
-        )
-        assert completed.returncode == 2
-        assert receipt["outcome"] == "inconclusive"
-        assert receipt["dependencies"] == ["role-driver:pulp-standalone"]
-
-        completed, receipt = run_role(root, evidence, "pulp-standalone", mutation="driver-nonpass")
-        if not assert_non_darwin_source_build_inconclusive(completed, receipt):
+        def missing_driver(root: Path) -> None:
+            completed, receipt = run_role(
+                root, evidence, "pulp-standalone", mutation="missing-driver", omit_driver=True,
+            )
             assert completed.returncode == 2
             assert receipt["outcome"] == "inconclusive"
-            assert receipt["dependencies"] == ["ui-driver:unavailable"]
+            assert receipt["dependencies"] == ["role-driver:pulp-standalone"]
 
-        completed, receipt = run_role(root, evidence, "forge-modular-vst3-reaper", smoke="skip")
-        if not assert_non_darwin_source_build_inconclusive(completed, receipt):
-            assert completed.returncode == 3
-            assert receipt["outcome"] == "skip"
-            assert receipt["dependencies"] == ["reaper:editor-open-smoke"]
+        def driver_nonpass(root: Path) -> None:
+            completed, receipt = run_role(root, evidence, "pulp-standalone", mutation="driver-nonpass")
+            if not assert_non_darwin_source_build_inconclusive(completed, receipt):
+                assert completed.returncode == 2
+                assert receipt["outcome"] == "inconclusive"
+                assert receipt["dependencies"] == ["ui-driver:unavailable"]
+
+        def smoke_skip(root: Path) -> None:
+            completed, receipt = run_role(root, evidence, "forge-modular-vst3-reaper", smoke="skip")
+            if not assert_non_darwin_source_build_inconclusive(completed, receipt):
+                assert completed.returncode == 3
+                assert receipt["outcome"] == "skip"
+                assert receipt["dependencies"] == ["reaper:editor-open-smoke"]
+
+        cases: list[Case] = [
+            lambda root, role=role: positive_or_blocked(root, role) for role in PRODUCERS
+        ]
+        cases += [lambda root, row=row: planted_negative(root, *row) for row in negatives]
+        cases += [missing_driver, driver_nonpass, smoke_skip]
+        assert len(cases) == EXPECTED_RUNS, len(cases)
+        workspaces = [root]
+        for index in range(1, WORKERS):
+            workspace = root / f"workspace-{index}"
+            workspace.mkdir()
+            workspaces.append(make_workspace(workspace))
+        run_cases(cases, workspaces)
 
         assert_terminate_child_survives_recycled_pid_eperm()
 
         print(
             "gpu-first-visible-a3-role-producers: "
-            "positive=5 blocked=2 planted_negatives=39 cleanup_controls=2 termination_eperm=3"
+            f"positive=5 blocked=2 planted_negatives={len(negatives)} cleanup_controls=2 termination_eperm=3"
         )
     return 0
 

@@ -85,7 +85,7 @@ jobs:
         # block that ships the CMake config files. That's why we build the
         # full default target set rather than just pulp-view.
         run: |
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release
           tools/ci/governed-build.sh cmake --build build --config Release
@@ -223,4 +223,19 @@ jobs:
             exit 1
           fi
           echo "OK: no Pulp-internal CMAKE_SOURCE_DIR references in installed CMake config."
+          # A full path to a system library is the build machine's, and other
+          # distributions keep the library elsewhere. libjack is loaded at run
+          # time, so no target may ask a consumer to link it.
+          if grep -nE '(^|[;"> :])/(usr|lib|lib64|opt)/[^;">]*\.(so|a)|LINK_ONLY:jack>' \
+              "$PREFIX"/lib/cmake/Pulp/PulpTargets*.cmake; then
+            echo "::error::Installed targets link a library by its path on this machine, or link libjack. Link by name or load at run time."
+            exit 1
+          fi
+          test -s "$PREFIX/lib/cmake/Pulp/PulpTargets.cmake"
+          echo "OK: installed targets name no system library path."
+        shell: bash
+
+      - name: Build a plug-in with only the documented packages
+        if: runner.os == 'Linux'
+        run: tools/ci/documented_packages_smoke.sh "${RUNNER_TEMP}/pulp-install"
         shell: bash

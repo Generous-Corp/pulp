@@ -663,7 +663,7 @@ no-op and exits 0 so cross-platform scripts do not need OS conditionals.
 
 Checks are platform-gated — only relevant checks run on each OS:
 - **macOS**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, AudioUnitSDK, optional AAX SDK/validator, build state
-- **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, build state
+- **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, X11 and fontconfig dev headers, build state
 - **Windows**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, optional AAX SDK/validator, build state
 
 Mode-specific checks:
@@ -1456,8 +1456,10 @@ pulp design --build-dir /tmp/pulp-design-parity-build
 ```
 
 `pulp design` now configures/builds `pulp-design-tool` on demand before launch. When run inside
-a Pulp checkout it loads `examples/design-tool/design-tool-core.js` from that checkout and builds
-into that checkout's `build/` directory. The design-tool UI is split across `design-tool-*.js`
+a Pulp checkout it loads `examples/design-tool/design-tool-core.js` from that checkout. It builds in
+that checkout's `build/` when that is already configured with Pulp's own UI, and otherwise in
+`build-design/`, configured with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`, because the tool cannot be
+built on Vellum's UI. The design-tool UI is split across `design-tool-*.js`
 concern modules; the entry module is the path you pass, and the host loads its sibling modules in
 order from the same directory.
 

@@ -24,6 +24,7 @@
    "tools/scripts/gate_common.py",
    "tools/scripts/gate_test_support.py",
    "tools/scripts/gpu_handoff_provenance.py",
+   "tools/scripts/parallel_unittest.py",
    "tools/scripts/pulp_tooling_disposition.py",
    "tools/scripts/release_bot_signing.json",
    "tools/scripts/skill_path_map.json",

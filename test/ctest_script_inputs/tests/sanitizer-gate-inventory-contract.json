@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/ci/test_sanitizer_gate_inventory.py",
   "inputs": [
+   "CMakeLists.txt",
    "tools/ci/test_sanitizer_gate_inventory.py"
   ],
   "kind": "python"

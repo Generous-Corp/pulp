@@ -311,11 +311,8 @@
     {
       "name": "clean-worktree-builds-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_worktree_builds"
+        "{repo}/tools/scripts/test_clean_worktree_builds.py"
       ],
-      "cwd": "{repo}/tools/scripts",
       "timeout": 600.0
     },
     {
@@ -423,6 +420,13 @@
       ]
     },
     {
+      "name": "core-ui-ownership-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_core_ui_ownership.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "create-templates-verify",
       "argv": [
         "{repo}/tools/scripts/test_verify_create_templates.py"
@@ -520,6 +524,13 @@
       "name": "deps-cmake-commands-selftest",
       "argv": [
         "{repo}/tools/deps/test_cmake_commands.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "deps-license-texts-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_license_texts.py"
       ],
       "timeout": 120.0
     },
@@ -1354,6 +1365,12 @@
         "{repo}/test/../tools/import-validation/test_check_palette_health.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "parallel-unittest-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_parallel_unittest.py"
+      ]
     },
     {
       "name": "patched-os-name-path-lint-selftest",

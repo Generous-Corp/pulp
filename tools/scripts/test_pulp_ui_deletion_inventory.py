@@ -21,6 +21,9 @@ from pulp_ui_deletion_inventory import (
     render_summary,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 LEGACY_ROWS = {
     "core/canvas", "core/render", "core/view", "core/view/js",
@@ -69,6 +72,17 @@ def summary_of(root):
 
 
 class DeletionInventoryTest(unittest.TestCase):
+    def test_unrelated_core_ui_ownership_named_consumer_is_retained(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory, {
+                "core/view/include/pulp/view/panel.hpp": "#pragma once\n",
+                "tools/fixture/core_ui_ownership.py": "from pathlib import Path\n"
+                    "Path('core/view/include/pulp/view/panel.hpp')\n",
+            })
+            document = inventory(root)
+            self.assertTrue(any(row["path"] == "tools/fixture/core_ui_ownership.py"
+                                for rows in document["subsystems"].values() for row in rows))
+
     def test_cli_inventory_and_summary_agree(self):
         script = ROOT / "tools/scripts/pulp_ui_deletion_inventory.py"
         # Each CLI run scans the whole tree (about 27 s), so the two run side by side: the
@@ -630,6 +644,7 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
                 files = {
                     LEDGER: "",
                     ".github/vellum-export-receipt/pin.json": json.dumps({
+                        "schema_version": 1,
                         "receipt_path": ".github/vellum-export-receipt/receipt.json",
                         "frozen_paths": frozen or [],
                     }),
@@ -659,6 +674,15 @@ pulp_add_test_suite(pulp-test-painted LIBRARIES ${ui_libs})
         report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp"}])
         self.assertFalse(report["ready"])
         self.assertEqual(report["unpinned_export_sources"], ["core/canvas/src/canvas.cpp"])
+
+        report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp"},
+                                      {"pulp_path": "core/canvas/src/canvas.cpp"}])
+        self.assertFalse(report["ready"])
+        self.assertIn("duplicate pulp_path", report["unpinned_export_sources"][0])
+
+        report = check(receipt_files=[{"pulp_path": "core/canvas/src/canvas.cpp", "pulp_path": "core/canvas/src/other.cpp"}])
+        self.assertFalse(report["ready"])
+        self.assertIn("not pinned", report["problems"][0])
 
 
 if __name__ == "__main__":

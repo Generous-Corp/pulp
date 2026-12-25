@@ -22,7 +22,9 @@
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace pulp::native;
 
@@ -113,18 +115,39 @@ TEST_CASE("the rate cap holds within ten percent", "[native-surface][frame-pump]
 
 TEST_CASE("the rate cap changes at run time and is clamped", "[native-surface][frame-pump]") {
     Counter counter;
-    FramePump pump(counter.callback(), {60.0, true, FrameThread::render});
+    // When each frame arrived, so that a short count says whether the first
+    // frame was late or frames went missing afterwards.
+    std::mutex arrivals_mutex;
+    std::vector<std::chrono::steady_clock::time_point> arrivals;
+    FramePump pump(
+        [&, count = counter.callback()](const FrameTick& tick) {
+            {
+                std::lock_guard lock(arrivals_mutex);
+                arrivals.push_back(std::chrono::steady_clock::now());
+            }
+            count(tick);
+        },
+        {60.0, true, FrameThread::render});
     pump.set_rate_cap(0.0);
     REQUIRE(pump.rate_cap() == 1.0);
     pump.set_rate_cap(1000.0);
     REQUIRE(pump.rate_cap() == 300.0);
     pump.set_rate_cap(10.0);
     REQUIRE(pump.rate_cap() == 10.0);
+    const auto starting = std::chrono::steady_clock::now();
     REQUIRE_STARTED(pump);
+    const auto started = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     const int at_ten = counter.frames.load();
     pump.stop();
+    const auto ms = [](auto span) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(span).count();
+    };
+    std::string at;
+    for (const auto arrival : arrivals)
+        at += " " + std::to_string(ms(arrival - started));
     INFO("frames in 1.1 s at 10 Hz: " << at_ten);
+    INFO("start() took " << ms(started - starting) << " ms; frames at ms after it:" << at);
     REQUIRE(at_ten >= 9);
     REQUIRE(at_ten <= 13);
 }
