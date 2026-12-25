@@ -569,8 +569,8 @@ TEST_CASE("Character engine bank steady processing keeps realtime reserve",
         for (std::size_t block = 0; block < kBlocksPerTrial; ++block)
             process_block();
         const auto end = std::clock();
-        return static_cast<double>(end - begin) * 1.0e6 /
-               static_cast<double>(CLOCKS_PER_SEC) / static_cast<double>(kBlocksPerTrial);
+        return static_cast<double>(end - begin) * 1.0e6 / static_cast<double>(CLOCKS_PER_SEC) /
+               static_cast<double>(kBlocksPerTrial);
     };
 
     for (int block = 0; block < 32; ++block) {
@@ -583,23 +583,23 @@ TEST_CASE("Character engine bank steady processing keeps realtime reserve",
     double baseline_us = std::numeric_limits<double>::max();
     double bank_us = std::numeric_limits<double>::max();
     for (std::size_t trial = 0; trial < kTrials; ++trial) {
-        baseline_us = std::min(baseline_us, trial_us([&] {
-            baseline.process(baseline_left.data(), baseline_right.data(), kBlockSize);
-        }));
+        baseline_us =
+            std::min(baseline_us, trial_us([&] {
+                         baseline.process(baseline_left.data(), baseline_right.data(), kBlockSize);
+                     }));
         bank_us = std::min(bank_us, trial_us([&] {
-            bank.process(bank_left.data(), bank_right.data(), kBlockSize,
-                         alternate_left.data(), alternate_right.data());
-        }));
+                               bank.process(bank_left.data(), bank_right.data(), kBlockSize,
+                                            alternate_left.data(), alternate_right.data());
+                           }));
     }
     const double relative_cost = bank_us / std::max(baseline_us, 0.001);
     const double callback_fraction = bank_us / kCallbackUs;
 
     // Printed on a pass too, so that nightly logs show how much room the limit has.
-    WARN("active-only baseline " << baseline_us << " us/block; two-engine bank "
-                                  << bank_us << " us/block; delta "
-                                  << (bank_us - baseline_us) << " us; multiplier "
-                                  << relative_cost << "x; callback fraction "
-                                  << callback_fraction);
+    WARN("active-only baseline " << baseline_us << " us/block; two-engine bank " << bank_us
+                                 << " us/block; delta " << (bank_us - baseline_us)
+                                 << " us; multiplier " << relative_cost << "x; callback fraction "
+                                 << callback_fraction);
     REQUIRE(relative_cost < kMaxRelativeCost);
 #ifdef NDEBUG
     REQUIRE(callback_fraction < kMaxCallbackFraction);
