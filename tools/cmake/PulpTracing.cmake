@@ -63,6 +63,7 @@ FetchContent_Declare(perfetto
     URL "https://github.com/google/perfetto/releases/download/${PULP_PERFETTO_VERSION}/perfetto-cpp-sdk-src.zip"
     URL_HASH "SHA256=${PULP_PERFETTO_SHA256}"
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    INACTIVITY_TIMEOUT 60
 )
 # The archive is just perfetto.h + perfetto.cc (no CMakeLists), so MakeAvailable
 # only populates — it does not add_subdirectory.

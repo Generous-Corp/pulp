@@ -832,6 +832,8 @@ wrong for a cross/Intel build on Apple Silicon).
   the per-slice adhoc linker signatures don't merge, and an unsigned arm64
   dylib is **killed at load**. `LC_ID_DYLIB` is already `@rpath/…` and the dylib
   has no `LC_RPATH`, so the `@loader_path` relocatable contract above still holds.
+  A download that receives nothing for 60 seconds fails the configure with
+  "failed to download"; it is not retried, so configure again.
   The two slice digests are not in that file: it reads them from the
   `wgpu-native` row of `tools/deps/manifest.json` (`artifacts`), the same pins
   the single-slice path verifies through `PulpWgpuNative.cmake`. A missing or
