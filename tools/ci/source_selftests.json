@@ -531,6 +531,13 @@
       "timeout": 120.0
     },
     {
+      "name": "deps-license-texts-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_license_texts.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "deps-notices-selftest",
       "argv": [
         "{repo}/tools/deps/test_notices.py"

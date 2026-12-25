@@ -720,7 +720,13 @@ fields in the same change, or every GPU editor bundle silently stops naming
 the renderer. The `plugin-third-party-notices` ctest is the check: its
 FULL_EDITOR control must name Skia and Dawn. Libraries the new archives bundle
 (HarfBuzz, libpng and the rest) are credited inside the Skia `NOTICE.md`
-section, which is the text that ships.
+section, which ships together with `tools/deps/NOTICE-Skia.txt` and
+`NOTICE-Dawn.txt`. Those hold the license files the Skia release records for each
+platform. After a pin move, put the SHA-256 of each platform's
+`*.legal-manifest.sha256-<digest>.json` release asset into the Skia entry's
+`legal_manifests` and run `python3 tools/deps/bundled_license_texts.py --write`.
+The strict audit fails until the files match the new pins. If a new library's
+license file only points to another file, name that file in the script's `FILES`.
 
 ## One Skia identity across every platform
 

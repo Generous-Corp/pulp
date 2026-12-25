@@ -624,7 +624,8 @@ class LicenseVerificationTests(unittest.TestCase):
             "without restriction, ...\n\n"
             "The above copyright notice and this permission notice "
             "shall be included in all copies.\n\n"
-            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.\n'
+            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, ... '
+            "OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n"
         )
         self.assertEqual(audit.find_notice_truncations(), [])
 
@@ -691,7 +692,7 @@ class LicenseVerificationTests(unittest.TestCase):
             "either (a)\nthis copyright and permission notice appear with all "
             "copies of the Data\nFiles or Software, or (b) ...\n\n"
             'THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT '
-            "WARRANTY OF ANY KIND.\n\n"
+            "WARRANTY OF ANY KIND, ... THE USE OR PERFORMANCE OF THE DATA FILES OR SOFTWARE.\n\n"
             # ICU's NOTICE also carries the ICU 1.8.1-57.1 license, an X-style
             # grant whose condition reads "appear in all copies", which MIT's
             # inclusion phrase does not match.
@@ -699,7 +700,8 @@ class LicenseVerificationTests(unittest.TestCase):
             "granted, free of charge, ... to deal in the Software without "
             "restriction, ... provided that the above copyright notice(s) and "
             "this permission notice appear in all copies of the Software ...\n\n"
-            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.\n'
+            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, ... '
+            "OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n"
         )
         self.assertEqual(audit.find_notice_truncations(), [])
 
@@ -730,11 +732,11 @@ class LicenseVerificationTests(unittest.TestCase):
         )
 
     def test_non_mit_notice_entries_are_left_alone(self) -> None:
-        """BSD/Apache/zlib/public-domain entries have no MIT grant line and
-        must not be judged against MIT's structure."""
+        """Apache and public-domain entries have no MIT grant line and must not be
+        judged against MIT's structure. BSD and zlib have their own checks in
+        test_license_texts.py."""
         self._write_notice(
-            "## a bsd dep\n\nRedistribution and use in source and binary forms"
-            ", with or without modification, are permitted provided that ...\n"
+            "## an apache dep\n\nLicensed under the Apache License, Version 2.0.\n"
         )
         self.assertEqual(audit.find_notice_truncations(), [])
 
