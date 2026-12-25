@@ -269,7 +269,7 @@ struct BoundedZipArchive::Impl {
     using Paths = std::pmr::unordered_set<String>;
 
     explicit Impl(std::uint64_t limit)
-        : ledger(limit), resource(ledger), entries(&resource),
+        : ledger(limit), resource(ledger), entries(std::in_place, &resource),
           media_paths(std::in_place, &resource) {
         if (!ledger.acquire(kZipControlAndApiReserveBytes))
             throw std::bad_alloc();
@@ -280,8 +280,10 @@ struct BoundedZipArchive::Impl {
     }
     ZipBudgetStats finish() noexcept {
         if (!closed) {
+            // Destroy the containers: MSVC's map and set keep a node of their
+            // own while they exist, and that node is charged to the ledger too.
             media_paths.reset();
-            entries.clear();
+            entries.reset();
             if (external != 0)
                 ledger.release(external);
             external = 0;
@@ -293,7 +295,7 @@ struct BoundedZipArchive::Impl {
 
     BudgetLedger ledger;
     LedgerResource resource;
-    Entries entries;
+    std::optional<Entries> entries;
     std::optional<Paths> media_paths;
     std::uint64_t external = 0;
     bool closed = false;
@@ -306,8 +308,8 @@ BoundedZipArchive::~BoundedZipArchive() = default;
 
 std::optional<std::span<const std::uint8_t>>
 BoundedZipArchive::find(std::string_view name) const noexcept {
-    const auto found = impl_->entries.find(name);
-    if (found == impl_->entries.end())
+    const auto found = impl_->entries->find(name);
+    if (found == impl_->entries->end())
         return std::nullopt;
     return std::span<const std::uint8_t>(found->second.data(), found->second.size());
 }
@@ -321,8 +323,8 @@ bool BoundedZipArchive::retain_media_path(std::string_view name) noexcept {
 }
 bool BoundedZipArchive::publish_retained_media(project_package::AtomicPublisher& publisher) const {
     for (const auto& path : *impl_->media_paths) {
-        const auto entry = impl_->entries.find(path);
-        if (entry == impl_->entries.end())
+        const auto entry = impl_->entries->find(path);
+        if (entry == impl_->entries->end())
             return false;
         auto staged = publisher.write(path, std::span<const std::uint8_t>(entry->second));
         if (!staged || !staged.value())
@@ -433,7 +435,7 @@ read_bounded_zip_archive(const fs::path& input, std::uint64_t limit, std::size_t
                                                   : "DAWproject ZIP contains an unreadable entry";
                 break;
             }
-            if (!impl->entries.emplace(std::move(name), std::move(bytes)).second) {
+            if (!impl->entries->emplace(std::move(name), std::move(bytes)).second) {
                 ok = false;
                 message = "DAWproject ZIP contains a duplicate entry";
                 break;
