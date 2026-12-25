@@ -13,6 +13,7 @@
 #include "release_checksum.hpp"
 #include "upgrade_url.hpp"
 #include "release_floors_gen.h"
+#include "tar_program.hpp"
 #include "tartci_lease.hpp"
 #include "version_diag.hpp"
 #include "update_check.hpp"
@@ -348,7 +349,8 @@ fs::path ensure_sdk(const std::string& version) {
     // Extract
     std::string extract_cmd;
 #ifdef _WIN32
-    extract_cmd = "tar -xzf \"" + tmp_dir + "\\" + tarball + "\" -C \"" + tmp_dir + "\"";
+    extract_cmd = pulp::cli::tar_program() + " -xzf \"" + tmp_dir + "\\" + tarball + "\" -C \"" +
+                  tmp_dir + "\"";
 #else
     extract_cmd = "tar -xzf " + tmp_dir + "/" + tarball + " -C " + tmp_dir;
 #endif

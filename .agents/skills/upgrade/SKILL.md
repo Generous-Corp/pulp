@@ -169,6 +169,11 @@ New projects created via `pulp create` default to floating mode
 automatically. `pulp create --pin` writes the exact version instead
 for users who want reproducibility from day one.
 
+On Windows the CLIs unpack with `System32\tar.exe` through `tar_program()`, because
+the first `tar` on Git Bash's `PATH` is GNU tar, which reads `C:\...` as a remote
+host. A CLI from before that change cannot upgrade itself from Git Bash; run
+`pulp upgrade` from PowerShell once.
+
 ## Discovery workflow (`pulp` on PATH is assumed)
 
 The skill shells out to `pulp` — no hardcoded paths, no env-var
