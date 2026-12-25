@@ -470,6 +470,17 @@ if(APPLE)
     set_tests_properties(cmake-macho-linked-runtime-staging PROPERTIES
         LABELS "cmake;sdk;runtime;bundle;macos"
         TIMEOUT 120)
+
+    # A plug-in or app built with PULP_JS_ENGINE=v8 carries libv8.dylib, and a
+    # build that loses it fails. Uses a stub library, so no V8 download.
+    add_test(NAME cmake-v8-bundle-runtime
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_v8_bundle_runtime.cmake)
+    set_tests_properties(cmake-v8-bundle-runtime PROPERTIES
+        LABELS "cmake;js-engine;runtime;bundle;macos"
+        TIMEOUT 120)
 endif()
 
 # SOURCE LINT: every macOS plug-in bundle helper writes Contents/PkgInfo, so a
@@ -865,6 +876,15 @@ if(PULP_ENABLE_INSPECTOR)
         LABELS "cmake;control;installer;security"
         TIMEOUT 30)
 
+    add_test(NAME cmake-control-host-install-prefix
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_control_host_install_prefix.cmake)
+    set_tests_properties(cmake-control-host-install-prefix PROPERTIES
+        LABELS "cmake;control;installer"
+        TIMEOUT 120)
+
     # pulp_add_plugin keys a Standalone's control capabilities on this property,
     # so an installed SDK must export it with the build tree's value.
     if(TARGET pulp-inspect-standalone-runtime)
@@ -970,6 +990,31 @@ add_test(NAME cmake-pulp-install-skia-compat-source
 set_tests_properties(cmake-pulp-install-skia-compat-source PROPERTIES
     LABELS "cmake;sdk;skia;linux;slow"
     TIMEOUT 120)
+# The shape FindSkia.cmake uses to link Windows objects behind skia::skia must
+# survive a check_cxx_source_compiles against it. Runs on every platform.
+add_test(NAME cmake-pulp-link-objects-behind-imported
+    COMMAND ${CMAKE_COMMAND}
+        -DWORK_DIR=${CMAKE_BINARY_DIR}/link-objects-behind-imported
+        -DGENERATOR=${CMAKE_GENERATOR}
+        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_link_objects_behind_imported.cmake)
+set_tests_properties(cmake-pulp-link-objects-behind-imported PROPERTIES
+    LABELS "cmake;sdk"
+    TIMEOUT 120)
+if(MSVC AND PULP_HAS_SKIA)
+    # Exceptions thrown by a consumer's library behind the Skia and Dawn archives.
+    # The consumer is a Visual Studio project whichever generator builds Pulp.
+    add_test(NAME cmake-pulp-windows-std-exceptions
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -DWORK_DIR=${CMAKE_BINARY_DIR}/windows-std-exceptions
+            -DPLATFORM=${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}
+            -DCONFIG=$<CONFIG>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_windows_std_exceptions.cmake)
+    set_tests_properties(cmake-pulp-windows-std-exceptions PROPERTIES
+        LABELS "cmake;sdk;skia;windows;slow"
+        TIMEOUT 900)
+endif()
 # Skia wasm slice invariants that FindSkia.cmake's EMSCRIPTEN arm depends on:
 # Ganesh/WebGL2 entry points present, zero wgpu/Dawn symbols, and libskottie.a
 # still unlinkable (undefined skjson::*) so the skottie/sksg exclusion stays
@@ -1467,6 +1512,11 @@ if(UNIX)
     if(PULP_SANITIZER STREQUAL "address")
         target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
             PULP_TEST_EXPECT_ASAN=1)
+    endif()
+    if(NOT MSVC)
+        target_compile_definitions(pulp-test-address-sanitizer-build-guard PRIVATE
+            "$<$<CONFIG:Debug>:PULP_TEST_EXPECT_UNOPTIMISED=1>"
+            "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:PULP_TEST_EXPECT_UNOPTIMISED=0>")
     endif()
     catch_discover_tests(pulp-test-address-sanitizer-build-guard)
     add_test(NAME pulp-header-weight-sanitizer-gating

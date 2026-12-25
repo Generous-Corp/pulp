@@ -4054,5 +4054,57 @@ class GeneratorUtilityTargetTests(unittest.TestCase):
         self.assertEqual(manifest["targets"][0]["link_targets"], ["pulp-runtime"])
 
 
+class SourcesVellumAlreadyHasTests(unittest.TestCase):
+    """Only one file is left out of a closure: the one Vellum has its own copy of."""
+
+    TARGET = "pulp-windows-std-exceptions"
+    SOURCE = "tools/cmake/windows_std_exceptions.cpp"
+
+    def violations(self, name, sources):
+        from vellum_closure import (
+            export_unmirrored_links, target_manifest, unit_layer_violations, unit_manifest_layout,
+            unmirrored_link_violations,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            (build / "vellum-unit-headers.txt").write_text("", encoding="utf-8")
+            targets = {
+                "canvas": {"name": "pulp-canvas", "type": "STATIC_LIBRARY", "sources": [], "sourceGroups": [],
+                           "compileGroups": [], "dependencies": [{"id": "linked"}]},
+                "linked": {"name": name, "type": "OBJECT_LIBRARY", "sources": [{"path": path} for path in sources],
+                           "sourceGroups": [{"sourceIndexes": list(range(len(sources)))}],
+                           "compileGroups": [], "dependencies": []},
+            }
+            with unittest.mock.patch("vellum_closure.codemodel", return_value=({"name": "Release"}, targets)):
+                manifest = target_manifest(REPO_ROOT, build, ["pulp-canvas"])
+        self.assertNotIn(self.SOURCE, manifest["files"])
+        layout = unit_manifest_layout(REPO_ROOT / "tools/scripts/vellum_d3_units.json")
+        mirrored, _found = unit_layer_violations(manifest, layout)
+        return unmirrored_link_violations(manifest, mirrored, None, set()), export_unmirrored_links([manifest])
+
+    def test_the_file_is_left_out_and_nothing_else(self):
+        from vellum_closure import SOURCES_VELLUM_ALREADY_HAS
+        # Another entry needs the same reason: Vellum maintains its own copy.
+        self.assertEqual(SOURCES_VELLUM_ALREADY_HAS, {self.TARGET: (self.SOURCE,)})
+        self.assertEqual(self.violations(self.TARGET, [self.SOURCE]), ([], []))
+        for name, sources in (
+                (self.TARGET, [self.SOURCE, "core/canvas/src/bundled_fonts.cpp"]),
+                (self.TARGET, ["core/canvas/src/bundled_fonts.cpp"]),
+                (self.TARGET, []),
+                ("pulp-other", [self.SOURCE])):
+            with self.subTest(name=name, sources=sources):
+                self.assertEqual(self.violations(name, sources),
+                                 ([f"unmirrored Pulp target pulp-canvas -> {name}"], [name]))
+
+    def test_the_file_is_the_same_as_vellums(self):
+        # Vellum pins the same digest for gpu-runtime/src/windows_std_exceptions.cpp.
+        data = (REPO_ROOT / self.SOURCE).read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(), "f2dd709d4f6a86b98120daf7a4f3a42cad108d3d92653012cfd961abd4b96ca5",
+            "Vellum has the same file at gpu-runtime/src/windows_std_exceptions.cpp. Make the same change there and "
+            "update the digest in both repositories. Both files go when "
+            "https://github.com/Generous-Corp/vellum/issues/1568 is done.")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -583,6 +583,7 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpCatchAddTests.cmake": "Catch2 test discovery",
     "tools/cmake/PulpCheckForgeCatalog.cmake": "packaging guard comparing the installed Forge catalog",
     "tools/cmake/PulpCheckoutLocation.cmake": "refuses checkouts under a temporary directory",
+    "tools/cmake/PulpTestGitMaintenance.cmake": "switches off background git maintenance in tests",
     "tools/cmake/PulpTestsAllBuilt.cmake": "registers a test-tree check that every registered test has an executable",
     "tools/cmake/PulpGpuNeutralSources.cmake": "checks renderer sources for provider-neutral GPU spellings",
     "tools/cmake/PulpCollectTargets.cmake": "lists configured targets for build tooling",
@@ -687,6 +688,12 @@ class SdkShippedCmakeModulesTests(unittest.TestCase):
                 self.assertTrue((REPO_ROOT / module).is_file(), "listed module does not exist")
                 self.assertIn(module, self.triggers, "classified as compiled SDK code but not a trigger path")
                 self.assertNotIn(module, shipped, "installed, so the shipped-module check already covers it")
+
+    def test_git_maintenance_test_module_is_non_sdk(self) -> None:
+        module = "tools/cmake/PulpTestGitMaintenance.cmake"
+        self.assertIn(module, NON_SDK_MODULES)
+        claims = classify_modules({module}, installed_pulp_modules(self.rules))
+        self.assertEqual(claims[module], ["non-SDK"])
 
     def test_every_build_module_is_classified_exactly_once(self) -> None:
         modules = build_modules()

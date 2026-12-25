@@ -277,7 +277,6 @@ def _projections(lane: Any, contract: Any) -> tuple[list[tuple[str, list[str], s
     if projection is None:
         return None, error or "event_class_v2 projection unavailable"
     selector = projection["dynamic_selector"]
-    removed = selector["legacy_label_removed_before_dispatch"]
     workflows = {row["event"]: row["workflow"] for row in spec["classes"]}
     events = dict(selector["event_labels"])
     for alias, target in DISPATCH_EVENT_ALIASES.items():
@@ -285,8 +284,7 @@ def _projections(lane: Any, contract: Any) -> tuple[list[tuple[str, list[str], s
         workflows.setdefault(alias, workflows[target])
     out = []
     for event in sorted(events):
-        labels = [label for label in selector["base_labels"] if label != removed]
-        labels.append(events[event])
+        labels = [*projection["pulp_lane"]["base_labels"], events[event]]
         out.append((event, labels, workflows[event]))
     return out, None
 
