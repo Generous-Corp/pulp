@@ -1,6 +1,6 @@
-#include <pulp/vellum_audio/audio_widgets.hpp>
 #include <pulp/dataplane/audio_bridge.hpp>
 #include <pulp/vellum_audio/audio_display_provider.hpp>
+#include <pulp/vellum_audio/audio_widgets.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -45,7 +45,19 @@ void LevelMeter::set_feed(::vellum::value::ValueFeed* feed, std::size_t channel)
 void LevelMeter::set_levels(float primary, float secondary) {
     rms_ = std::clamp(primary, 0.0f, 1.0f);
     peak_ = std::clamp(secondary, 0.0f, 1.0f);
-    (void)ballistics_->update(peak_, rms_, 1.0f / 60.0f);
+    // Shown as given, as Pulp's Meter does: nothing ticks a meter without a
+    // feed, so a smoothed level or a held peak would never settle.
+    *ballistics_ = {};
+    ballistics_->display_rms = rms_;
+    ballistics_->display_peak = peak_;
+    stale_ = false;
+    request_repaint();
+}
+
+void LevelMeter::advance_levels(float primary, float secondary, float seconds) {
+    rms_ = std::clamp(primary, 0.0f, 1.0f);
+    peak_ = std::clamp(secondary, 0.0f, 1.0f);
+    (void)ballistics_->update(peak_, rms_, seconds);
     stale_ = false;
     request_repaint();
 }
@@ -390,6 +402,7 @@ bool AnalyzerScope::map_bins_(const float* values, std::size_t count) noexcept {
 void AnalyzerScope::set_bins(const float* values, std::size_t count) {
     if (!map_bins_(values, count))
         return;
+    floor_db_ = kSuppliedBinsFloorDb;
     stale_ = false;
     request_repaint();
 }
@@ -419,34 +432,46 @@ void AnalyzerScope::sample() noexcept {
         return;
     }
     info_ = next_info;
+    floor_db_ = next_info.floor_db;
     stale_ = false;
     last_publish_ = published;
     quiet_ticks_ = 0;
     request_repaint();
 }
 
+// Draws as Pulp's SpectrumView does in its default style: the theme's surface,
+// the curve over a translucent fill, and grid lines at -20, -40 and -60 dB.
 void AnalyzerScope::paint(::vellum::canvas::Canvas& canvas) {
+    using ::vellum::canvas::Color;
     const auto b = local_bounds();
-    canvas.set_fill_color({0.04f, 0.05f, 0.07f, 1.0f});
-    canvas.fill_rect(0, 0, b.width, b.height);
+    canvas.set_fill_color(resolve_color("bg.surface", Color::rgba8(25, 25, 35)));
+    canvas.fill_rounded_rect(0, 0, b.width, b.height, 2.0f);
     if (stale_ || column_count_ == 0)
         return;
-    const float floor = info_.floor_db;
-    const float span = std::max(1.0f, -floor);
-    canvas.set_stroke_color({0.3f, 0.85f, 1.0f, 1.0f});
-    canvas.set_line_width(1.0f);
-    float previous_x = 0.0f;
-    float previous_y = b.height;
-    for (std::size_t i = 0; i < column_count_; ++i) {
-        const float x = column_count_ == 1 ? 0.0f
-                                           : b.width * static_cast<float>(i) /
-                                                 static_cast<float>(column_count_ - 1);
-        const float normalized = std::clamp((columns_[i] - floor) / span, 0.0f, 1.0f);
-        const float y = b.height * (1.0f - normalized);
-        if (i != 0)
-            canvas.stroke_line(previous_x, previous_y, x, y);
-        previous_x = x;
-        previous_y = y;
+    const float span = std::max(1.0f, -floor_db_);
+    const auto y_at = [&](float db) {
+        return b.height * (1.0f - std::clamp((db - floor_db_) / span, 0.0f, 1.0f));
+    };
+    const auto line = resolve_color("waveform.line", Color::rgba8(100, 180, 250));
+    const float step =
+        column_count_ > 1 ? b.width / static_cast<float>(column_count_ - 1) : b.width;
+    canvas.set_fill_color(
+        resolve_color("waveform.fill", Color::rgba(line.r, line.g, line.b, 60.0f / 255.0f)));
+    for (std::size_t i = 0; i + 1 < column_count_; ++i) {
+        // A strip's top is the middle of the curve above it.
+        const float y = (y_at(columns_[i]) + y_at(columns_[i + 1])) * 0.5f;
+        canvas.fill_rect(static_cast<float>(i) * step, y, step + 1.0f, b.height - y);
+    }
+    canvas.set_stroke_color(line);
+    canvas.set_line_width(1.5f);
+    for (std::size_t i = 0; i + 1 < column_count_; ++i)
+        canvas.stroke_line(static_cast<float>(i) * step, y_at(columns_[i]),
+                           static_cast<float>(i + 1) * step, y_at(columns_[i + 1]));
+    canvas.set_stroke_color(resolve_color("waveform.grid", Color::rgba8(50, 50, 65)));
+    canvas.set_line_width(0.5f);
+    for (float db : {-20.0f, -40.0f, -60.0f}) {
+        const float y = y_at(db);
+        canvas.stroke_line(0, y, b.width, y);
     }
 }
 
