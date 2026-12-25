@@ -10363,6 +10363,10 @@ outgrew the reaper's 240-minute cutoff):
   `covered` command fails the run when a test is in two shards or in none.
   Before citing a nightly as proof for one test, look that test up in the
   shards' JUnit.
+- The first shard also runs `pulp-test-hot-reload` and `pulp-test-scripted-ui` in
+  full (`tools/ci/own_ui_reload_suites.py`), because no required job does. A
+  failed, skipped or missing case fails the night. When you add cases to either
+  suite, raise its count there. The step goes with the last of Pulp's own UI.
 - Each shard's `timeout-minutes` plus the report job's, plus 10 minutes of
   queueing, stays below `stale-run-reaper.yml`'s cutoff (the reaper counts from
   the run's start), so a slow run ends in a named step timeout and a filed
