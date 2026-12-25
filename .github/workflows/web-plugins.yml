@@ -90,7 +90,7 @@ jobs:
       - name: Set up Emscripten
         uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
-          version: 6.0.2
+          version: 7.0.0
 
       - name: Build + run the corpus under WASM (incl. negative control)
         run: tools/ci/wasm-fixture-lane.sh "$GITHUB_WORKSPACE/build-wasm-fixture" "$(nproc)"
@@ -114,13 +114,13 @@ jobs:
       # PINNED, deliberately. emsdk is a floating toolchain: `latest` has already
       # shipped two breaking WebGPU API changes and a change to how SINGLE_FILE
       # embeds the wasm, either of which lands here as a mystery failure on a PR
-      # that touched nothing. 6.0.2 is the version the WAM/WebCLAP lanes are
+      # that touched nothing. 7.0.0 is the version the WAM/WebCLAP lanes are
       # verified against; 4.0.10 is the floor for the emdawnwebgpu port, so any
       # future bump stays at or above it.
       - name: Set up Emscripten
         uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
-          version: 6.0.2
+          version: 7.0.0
 
       - name: Set up wasi-sdk
         run: |
@@ -583,7 +583,7 @@ jobs:
       - name: Set up Emscripten
         uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
-          version: 6.0.2
+          version: 7.0.0
 
       - name: Set up wasi-sdk
         run: |

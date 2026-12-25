@@ -6058,6 +6058,15 @@ auto-release deliberately does not hold. Read it as:
   parallelism and build-directory lock contract as the other emitters, and the
   wrapper's MSYS path handles the runner without attempting POSIX-only lock
   probes.
+- The step `Test exceptions behind the Skia and Dawn archives` proves that a
+  Windows program linked against the SDK can still catch standard exceptions.
+  The prebuilt archives carry their own copies of those classes, and the wrong
+  copy loses the message. The step downloads the newest published SDK, copies
+  this checkout's `FindSkia.cmake`, `PulpLinkObjects.cmake` and
+  `windows_std_exceptions.cpp` over it, and builds and runs a small program. A
+  module that `FindSkia.cmake` newly includes has to join that list. It does not build an SDK from the checkout,
+  so a mistake in the install rules or the target export passes here. The
+  nightly Windows build is the first run that tests the whole change.
 - **Promoting it to required** needs a `merge_group` trigger plus the ruleset
   entry. The scope job always reports and an irrelevant change skips the compile
   job (a skipped job satisfies a required check), so nothing else changes.
@@ -7178,7 +7187,7 @@ touched nothing:
 - **emsdk is PINNED, never `latest`.** emsdk floats, and has already shipped
   breaking WebGPU API changes and a change to how `SINGLE_FILE` embeds the wasm.
   Each landed here as a mystery red X on an unrelated PR. The lane pins the
-  version it is verified against (6.0.2 today); 4.0.10 is the floor for the
+  version it is verified against (7.0.0 today); 4.0.10 is the floor for the
   emdawnwebgpu port, so a bump stays at or above it. Bump it deliberately, in
   its own PR, and update `determinism.web_toolchain` in `tools/deps/manifest.json`
   in the same change.
@@ -10713,7 +10722,7 @@ If `local_ci.py` doesn't exist, the user likely has an older checkout. Tell them
 
 `ci/visual-harness.Dockerfile` and `.github/workflows/visual-harness.yml`
 provide the deterministic visual-harness smoke environment. The Docker image
-downloads the pinned Skia `chrome/m158` Linux release asset (from the
+downloads the pinned Skia `chrome/m161` Linux release asset (from the
 `danielraffel/skia-builder` fork — adds iOS/visionOS/mac-x86_64 slices the
 upstream `olilarkin/skia-builder` omits), verifies its SHA-256, installs the
 bundled Pulp fonts into fontconfig, and installs `skia-python==144.0.post2`

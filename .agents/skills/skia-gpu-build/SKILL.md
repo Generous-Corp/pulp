@@ -118,7 +118,7 @@ headers with another's libraries.
 
 ## Building from source (only when no cached libs anywhere)
 
-`tools/build-skia.sh` builds the currently pinned chrome/m158 Skia+Dawn from source — slow
+`tools/build-skia.sh` builds the currently pinned chrome/m161 Skia+Dawn from source, which is slow
 (tens of minutes). It passes the manifest's exact `skia_commit` to skia-builder
 (`-revision`, so the builder ref must support it) and refuses to copy output
 unless the built Skia and synced Dawn HEADs equal `skia_commit` / `built_dawn`;
@@ -131,7 +131,7 @@ directory and renamed into place, so another revision's slice never survives
 beside the new one and a failed copy keeps the previous generation.
 `PULP_SKIA_DRY_RUN=1` prints the resolved pins and builder command without
 cloning anything. Prefer the release zip from
-`danielraffel/skia-builder` (chrome/m158, see `external/skia-build/VERSION.md`)
+`danielraffel/skia-builder` (chrome/m161, see `external/skia-build/VERSION.md`)
 or the immutable fetcher-owned cache generation above.
 
 For m153, prove the provider exposes both new integration surfaces before a
@@ -418,6 +418,26 @@ shipping artifact.
   install-layout regression `cmake-pulp-install-skia-compat-source` passes and
   inspect the release asset with `nm -uC libskia.a | rg
   'RawPtrBackupRefImpl|PartitionAddressSpace::setup_'`.
+- Link an object library behind `skia::skia` (or any IMPORTED target) only with
+  `pulp_link_objects_behind` from `tools/cmake/PulpLinkObjects.cmake`. A bare
+  `$<TARGET_OBJECTS:...>` on the imported target stops the configure at the first
+  `check_cxx_source_compiles` that requires it, because the scratch project has no
+  such object target. `cmake-pulp-link-objects-behind-imported` holds this on
+  every platform.
+- **Windows: exceptions thrown behind the Skia/Dawn archives.** The archives are
+  built with `_HAS_EXCEPTIONS=0`, where MSVC's standard exception classes have
+  another layout under the same names, and the linker keeps the first copy it
+  reads. `FindSkia.cmake` therefore links `tools/cmake/windows_std_exceptions.cpp`
+  as an object file, which comes before every library. Without it, a library
+  linked after `dawn_combined.lib` loses the text of a `std::runtime_error` or
+  crashes when it catches a `std::bad_variant_access`. The ctest
+  `cmake-pulp-windows-std-exceptions` covers it and says when it can go. It runs
+  nightly in `cross-platform-check.yml`; `windows-cli-compile.yml` runs the same
+  test on pull requests that reach the Windows CLI, `tools/cmake/` included. The
+  source is the same file as Vellum's `gpu-runtime/src/windows_std_exceptions.cpp`:
+  change both together (a digest in `test_vellum_closure.py` fails otherwise), and
+  remove both when https://github.com/Generous-Corp/vellum/issues/1568 is done.
+  The Vellum export leaves this one file out.
 - **The `external/skia-build/build` symlink loop → Shipyard tree-drift.** This
   path is materialized per-machine (a symlink into the shared
   `~/.cache/pulp/skia-build` cache) and is **untracked + `.gitignore`d as of PR

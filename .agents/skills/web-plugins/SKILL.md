@@ -330,7 +330,7 @@ It is a declaration today: nothing enforces it yet, so reading it is safe and
 
 The canonical graph uses typed exception refusal and RTTI-based callback identity.
 Build it with `-DPULP_SAMPLE_REGION_WEB=ON` in a **separate build directory**.
-The WAM helper uses Emscripten 6.0.2 with standard native Wasm EH; WebCLAP uses
+The WAM helper uses Emscripten 7.0.0 with standard native Wasm EH; WebCLAP uses
 WASI SDK **33.0**, `wasm32-wasip1-threads`, `-fwasm-exceptions -frtti`, the standard
 EH dialect, and `-lunwind`. The entire C++ object closure uses matching flags.
 LTO is refused for this profile. Do not suppress catches or change refusal into
