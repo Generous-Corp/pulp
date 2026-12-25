@@ -10409,6 +10409,10 @@ outgrew the reaper's 240-minute cutoff):
   nothing at all, fails the run; individually failing tests stay
   informational (`tools/ci/nightly_ctest_report.py decide`, one
   `--build`/`--test` pair per shard).
+- The configure step creates the CMake file-api query first, so tests that read
+  the reply do not configure the tree again inside ctest. A failed gallery
+  comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference
+  from those only after looking at them.
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
 

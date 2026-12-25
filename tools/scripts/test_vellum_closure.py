@@ -33,6 +33,9 @@ from vellum_closure import (
     unit_public_headers,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 
 # Edges from the two view umbrellas that the allowlist may admit, by exact
@@ -3060,7 +3063,6 @@ class ClosureCtestWiringTests(unittest.TestCase):
             return match.group(1)
 
         self.assertIn("FIXTURES_SETUP pulp-vellum-closure-manifest", props("pulp.vellum-closure-boundary"))
-        self.assertIn("TIMEOUT 300", props("pulp.vellum-closure-boundary"))
         for test in ("pulp.vellum-closure-gate", "pulp.vellum-view-core-pulp-kept"):
             self.assertIn("FIXTURES_REQUIRED pulp-vellum-closure-manifest", props(test), test)
             self.assertNotIn("DEPENDS", props(test), test)

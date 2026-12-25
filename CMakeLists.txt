@@ -922,11 +922,7 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         # manifest an earlier configure left behind.
         set_tests_properties(pulp.vellum-closure-boundary PROPERTIES
             FIXTURES_SETUP pulp-vellum-closure-manifest
-            LABELS "pr"
-            # In a fresh build it configures the tree again before reading it.
-            # Its nightly passes took 58 to 108 s, and it has been cut off at
-            # the 120 s default, which also leaves its two dependents unrun.
-            TIMEOUT 300)
+            LABELS "pr")
         if(NOT _pulp_closure_retired)
             add_test(NAME pulp.vellum-closure-gate
                 COMMAND "${Python3_EXECUTABLE}"
