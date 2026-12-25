@@ -46,6 +46,12 @@ if(PULP_BUILD_TESTS)
     catch_discover_tests(pulp-test-isolated-clap-protocol)
 endif()
 
+# Asked on every platform: the retired-test list expects an answer about each
+# entry, and this test's own condition is no single option.
+set(_pulp_g9_retired FALSE)
+if(PULP_BUILD_TESTS)
+    pulp_test_retired_in_vellum_mode(cmake-g9-isolated-clap-sdk-consumer _pulp_g9_retired)
+endif()
 if(PULP_BUILD_TESTS AND APPLE AND PULP_HAS_CLAP AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
     add_executable(pulp-test-clap-worker-mismatched clap_worker_main.cpp)
     target_include_directories(pulp-test-clap-worker-mismatched PRIVATE "${PULP_ROOT_DIR}/core/host/src")
@@ -101,8 +107,7 @@ if(PULP_BUILD_TESTS AND APPLE AND PULP_HAS_CLAP AND CMAKE_SYSTEM_PROCESSOR MATCH
         ${PULP_SANITIZER_COMPILE_FLAGS} ${PULP_COVERAGE_COMPILE_FLAGS})
     string(JOIN " " _pulp_g9_instrumentation_link_flags
         ${PULP_SANITIZER_LINK_FLAGS} ${PULP_COVERAGE_LINK_FLAGS})
-    pulp_test_retired_in_vellum_mode(cmake-g9-isolated-clap-sdk-consumer _pulp_retired)
-    if(NOT _pulp_retired)
+    if(NOT _pulp_g9_retired)
         add_test(NAME cmake-g9-isolated-clap-sdk-consumer
             COMMAND "${CMAKE_COMMAND}"
                 "-DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}"
