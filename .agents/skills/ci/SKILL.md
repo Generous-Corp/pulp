@@ -1855,6 +1855,14 @@ covers only `simd_buffer.hpp`. `tools/scripts/test_android_premerge_probe.py`
 the dependency closure that reaches it is dropped, or if the job stops running
 on `pull_request`.
 
+## `windows-latest` has no `unzip`
+
+A bash step that also runs on Windows must read archives with Python
+(`python3 -m zipfile`). `android.yml` once reported `libpulp.so` as missing from
+the APK for two days because the listing tool was not there. The step now stops
+on a list it cannot read, and
+`tools/scripts/test_android_apk_contents_check.py` runs it without `unzip`.
+
 ## A green "Android Build" on a PR does not mean the APK compiles
 
 `android-build` declares `needs: resolve-runners`, and `resolve-runners` is
