@@ -70,6 +70,9 @@ import cmake_commands
 import pinned_fetch
 from pulp_lock import load as load_pulp_lock, validate as validate_pulp_lock
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tools" / "deps" / "manifest.json"

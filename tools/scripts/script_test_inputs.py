@@ -558,6 +558,30 @@ class Walker:
             cand = self.root / rel
             if cand.exists():
                 found.append(cand)
+        if entry.suffix == ".py":
+            found += self._declared_paths(text)
+        return found
+
+    def _declared_paths(self, text: str) -> list[Path]:
+        """Files named by a module-level DECLARED_SCRIPT_INPUTS tuple. A
+        declaration may name any file, including one at the repository root,
+        which no prefixed literal can: a bare "CMakeLists.txt" elsewhere is
+        usually a fixture's own file, so it is never guessed."""
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return []
+        found: list[Path] = []
+        for node in tree.body:
+            if not (isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "DECLARED_SCRIPT_INPUTS" for t in node.targets)):
+                continue
+            try:
+                values = ast.literal_eval(node.value)
+            except ValueError:
+                continue
+            if isinstance(values, (tuple, list)):
+                found += [self.root / v for v in values if isinstance(v, str) and (self.root / v).is_file()]
         return found
 
 

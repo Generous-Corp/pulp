@@ -85,6 +85,17 @@ artifact identities exactly match a successful PR receipt, the protected-base
 verifier derives a new merge-group-bound decision and the native repetition is
 omitted. Any missing or changed binding retains the ordinary full gate.
 
+### Which UI a lane builds
+
+Every workflow that configures Pulp passes `PULP_UI_FROM_VELLUM_IN_TREE`
+itself, so a change of the platform default cannot change what a lane tests.
+Most lanes pass `OFF` and test Pulp's own UI. The required build gate asks
+`release_build_matrix.py --runner-ui-mode` and passes `ON` where the platform's
+release SDK takes its UI from Vellum. The Vellum suite and product-smoke lanes
+pass `ON`; the Vellum SDK consumer lane builds both ways.
+`tools/scripts/test_workflow_build_dirs.py` fails when a configure names no
+mode.
+
 ## The label taxonomy (how routing works)
 
 Routing is driven entirely by CTest `LABELS`, set in each test's

@@ -76,7 +76,8 @@ sudo apt-get install iwyu         # Ubuntu/Debian
 brew install include-what-you-use  # macOS (advisory — may false-negative on libc++)
 
 # Configure + analyze
-cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DPULP_UI_FROM_VELLUM_IN_TREE=OFF  # as the CI lane: analyze Pulp's own UI
 iwyu_tool.py -p build core/signal/src/fft.cpp \
     -- -Xiwyu --mapping_file=.iwyu-mappings.imp \
     | python3 tools/scripts/iwyu_annotate.py

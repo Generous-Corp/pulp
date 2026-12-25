@@ -8655,6 +8655,53 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_pulp_web_ui_vellum"
+paths = ["tools/scripts/test_pulp_web_ui_vellum.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "pulp-web-ui-vellum",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_python_test_entrypoint_lint"
 paths = ["tools/scripts/test_python_test_entrypoint_lint.py"]
 tests = [
@@ -13125,6 +13172,7 @@ paths = [
   "tools/scripts/test_pulp_test_group.py",
   "tools/scripts/test_pulp_tooling_disposition.py",
   "tools/scripts/test_pulp_uninstall.py",
+  "tools/scripts/test_pulp_web_ui_vellum.py",
   "tools/scripts/test_python_floor_syntax_check.py",
   "tools/scripts/test_python_test_entrypoint_lint.py",
   "tools/scripts/test_queue_admission_guard.py",
@@ -13818,6 +13866,7 @@ paths = [
   "tools/scripts/test_pulp_test_group.py",
   "tools/scripts/test_pulp_tooling_disposition.py",
   "tools/scripts/test_pulp_uninstall.py",
+  "tools/scripts/test_pulp_web_ui_vellum.py",
   "tools/scripts/test_python_floor_syntax_check.py",
   "tools/scripts/test_python_test_entrypoint_lint.py",
   "tools/scripts/test_queue_admission_guard.py",

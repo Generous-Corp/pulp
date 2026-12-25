@@ -27,6 +27,10 @@ and WebCLAP steps run from nested working directories, so those two calls must
 use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 `tools/ci/` path resolves inside the demo tree and fails before compilation.
 
+The workflow's two root configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
+No Vellum SDK targets Emscripten or WASI, so a web build has only Pulp's own UI
+or none (`PULP_WEB_UI` below).
+
 ## Browser editor build option
 
 Standalone web builds default to `PULP_WEB_UI=OFF`. WAM and WebCLAP build
@@ -176,6 +180,14 @@ pass falsely when nothing ever dispatched. Two assertions carry real weight, and
 **Never assert on `timestamp-query`.** Chrome quantizes it: a 512-point FFT block
 measures **0 ns**. A zero there is not evidence the GPU idled, and asserting either
 way manufactures false evidence. Report it; never gate on it.
+
+**A timed compute pass must name both timestamp slots in the browser.** The
+emdawnwebgpu binding passes `wgpu::kQuerySetIndexUndefined` to the browser as
+4294967295, the browser rejects the pass, and the whole command buffer is dropped:
+every sample reads back as zero and no call fails. Use `kUnusedBeginSlot` and
+`kUnusedEndSlot` in `gpu_compute.cpp`. When bring-up fails, `js/self-test.mjs` puts
+WebGPU's own message in the reason: `gpu-validation:` means a command was rejected,
+`selftest-mismatch:` means it ran and the samples are wrong.
 
 **Proving the ENGINE is not proving the PAGE.** The engine fixture is allowed to
 cheat — `validate-gpu.mjs` measures the impulse response on the CPU engine in one
@@ -1277,6 +1289,11 @@ it.** Where to look:
   `EMSCRIPTEN_KEEPALIVE` seam), `super_convolver_web_host.hpp` (a browser shim
   implementing the editor's host interface), `pulp-ui.js` (`mountPulpUi`), `CMakeLists.txt`.
 - `tools/cmake/PulpWebUi.cmake` — builds the editor + Pulp's view/canvas/Skia stack to wasm.
+- `integrations/pulp-vellum/cmake/PulpWebUiVellum.cmake`: the same `pulp_add_web_ui()` with
+  `-DPULP_WEB_UI_FROM_VELLUM=ON`: views, canvas and browser host come from a Vellum SDK's
+  `web/view/` package, and only the parameter store is compiled from Pulp. An editor includes
+  its view layer through a spelling header (`examples/super-convolver/ui_spelling.hpp`), so
+  name `vw::` and `cv::` in editor code, never `pulp::view::` or `pulp::canvas::`.
 - The GPU page in `examples/web-demos/wclap-build/cloudflare/assemble-gallery.mjs`
   (`customUi` + the CSS that widens `#panel.pulp` and pins the canvas height).
 - Docs: `docs/guides/web-plugins.md` ("Native Editors on the Web"), and the size/tier

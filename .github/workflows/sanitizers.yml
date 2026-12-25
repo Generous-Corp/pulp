@@ -233,7 +233,7 @@ jobs:
 
       - name: Configure with ASan
         run: |
-          cmake -S . -B build-asan \
+          cmake -S . -B build-asan -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DPULP_SANITIZER=address \
             -DPULP_BUILD_TESTS=ON \
@@ -265,7 +265,7 @@ jobs:
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1"
         run: |
-          cmake -S . -B build-asan-artifact \
+          cmake -S . -B build-asan-artifact -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DPULP_SANITIZER=address \
             -DPULP_BUILD_TESTS=ON \
@@ -368,7 +368,7 @@ jobs:
 
       - name: Configure with TSan
         run: |
-          cmake -S . -B build-tsan \
+          cmake -S . -B build-tsan -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DPULP_SANITIZER=thread \
             -DPULP_BUILD_TESTS=ON \
@@ -473,7 +473,7 @@ jobs:
           # full matrix includes offline spectral/stability certifications
           # whose Debug/O0 runtime is many times their production runtime and
           # can exceed even their generous CTest hang guards.
-          cmake -S . -B build-ubsan \
+          cmake -S . -B build-ubsan -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DPULP_SANITIZER=undefined \
             -DPULP_BUILD_TESTS=ON \
@@ -593,7 +593,7 @@ jobs:
         run: |
           # Clang 20 RTSan's instrumentation changes the AST PIE mode;
           # disable only the shared test PCH so every test still compiles.
-          cmake -S . -B build-rtsan \
+          cmake -S . -B build-rtsan -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-20 \
             -DCMAKE_CXX_COMPILER=clang++-20 \

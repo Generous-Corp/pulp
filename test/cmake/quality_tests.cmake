@@ -183,6 +183,12 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(legacy-platform-hosts-guard legacy-platform-hosts-guard-negative-contract
         PROPERTIES LABELS "pr" TIMEOUT 120)
 
+    # pulp_add_web_ui() on a Vellum SDK, configured against a stand-in package.
+    add_test(NAME pulp-web-ui-vellum
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_web_ui_vellum.py")
+    set_tests_properties(pulp-web-ui-vellum PROPERTIES TIMEOUT 120)
+
     add_test(NAME pulp-ui-deletion-inventory-selftest
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")

@@ -316,7 +316,7 @@ jobs:
           # The two plugin roots default to SIBLINGS of the pulp checkout, which is not
           # where actions/checkout can put them (a `path:` cannot escape the workspace),
           # so point the cache vars at the _ext checkouts above.
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/tools/cmake/wasi-toolchain.cmake" \
             -DPULP_EXAMPLE_PLUGINS_DIR="$GITHUB_WORKSPACE/_ext/pulp-example-plugins" \
             -DPULP_CLASSIC_EFFECTS_DIR="$GITHUB_WORKSPACE/_ext/pulp-classic-effects" \
