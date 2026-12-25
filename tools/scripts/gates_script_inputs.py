@@ -314,7 +314,7 @@ def run_checks(root: Path, build: Path, base: str, reasons: list[str], manifest_
         drift |= check_selftest_manifest(root, build, shown)
         drift |= check_families(root, build, shown, base, families_paths, static_rc)
     if census:
-        drift |= check_census(root, build, shown)
+        drift |= check_census(root, build, shown, census)
     return drift
 
 
@@ -347,7 +347,31 @@ def run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
-def check_census(root: Path, build: Path, shown: str) -> int:
+def reads_no_changed_file(root: Path, build: Path, key: str, reasons: list[str]) -> bool:
+    """Whether this configured build shows that no other profile can have moved.
+
+    Without a record of what each profile's configure reads (a fresh checkout, so
+    every gate host clone) every changed file is a reason. This build was
+    configured from this very tree and Ninja lists the files that configure read.
+    A profile whose features are all on in this build reads no file this one does
+    not (measured: 365 of 366), so when none of them changed, configuring a tree
+    per profile measures nothing.
+    A CMake file, a header or a census input is always a reason to measure.
+    """
+    import census_profiles  # noqa: PLC0415 (only the census gate needs it)
+    try:
+        specs, _ = census_profiles.committed_specs(root)
+        here = next(s.features for s in specs if s.key == key)
+        if any(value != "OFF" and here.get(name) != value for s in specs for name, value in s.features.items()):
+            return False
+        read = set(census_profiles.configure_input_paths(build, root))
+    except (OSError, ValueError, KeyError, StopIteration):
+        return False
+    return bool(read) and not any(
+        p in read or p in CENSUS_INPUT_FILES or p.endswith(CENSUS_CMAKE_SUFFIXES + HEADER_SUFFIXES) for p in reasons)
+
+
+def check_census(root: Path, build: Path, shown: str, reasons: list[str] | None = None) -> int:
     """`consumption-census-drift`: the census lists the headers the tree has."""
     script = root / CENSUS_SCRIPT
     if not script.is_file():
@@ -362,6 +386,10 @@ def check_census(root: Path, build: Path, shown: str) -> int:
         # Only a passing check measured its profile; a skipped one measured nothing,
         # whatever its output says, so it may not excuse that profile from the siblings.
         verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out) if rc == 0 else None
+        if verified and reasons and reads_no_changed_file(root, build, verified.group(1), reasons):
+            say("  consumption-census: no other profile needs a configure: this build has all their features "
+                "and its configure read none of the changed files")
+            return 0
         return check_other_profiles(root, verified.group(1) if verified else None)
     if rc == 1:
         say("  consumption-census: DRIFT. Regenerate the census from this configured tree and commit it "
