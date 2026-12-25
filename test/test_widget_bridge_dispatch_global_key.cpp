@@ -28,12 +28,19 @@
 //     callback and a window.addEventListener('keydown',...) listener.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <pulp/view/widget_bridge.hpp>
 #include <pulp/view/view.hpp>
+#include <pulp/view/view_lifecycle.hpp>
 #include <pulp/view/script_engine.hpp>
 #include <pulp/view/script_event_dispatch.hpp>
 #include <pulp/view/input_events.hpp>
 #include <pulp/state/store.hpp>
+
+#include <functional>
+#include <memory>
+#include <utility>
+#include <vector>
 
 TEST_CASE("WidgetBridge::dispatch_global_key fans out to every live bridge",
           "[view][widget-bridge][keyboard][wireup][2128]") {
@@ -330,4 +337,95 @@ TEST_CASE("hostKind() reports where the editor lives, unknown until declared",
     // Read live, not cached at load: a later declaration is what scripts see.
     bridge.set_host_kind("standalone");
     CHECK(engine.evaluate("hostKind()").toString() == "standalone");
+}
+
+namespace {
+
+// An editor whose script calls `on_event` for each key press and each document
+// `mousedown`, and counts in `after` how often the script went on from there.
+struct ClosableEditor {
+    ClosableEditor(int& destroyed_count, std::function<void()> on_event)
+        : destroyed(destroyed_count) {
+        engine.register_function("onEvent",
+                                 [on_event = std::move(on_event)](choc::javascript::ArgumentList) {
+                                     on_event();
+                                     return choc::value::Value();
+                                 });
+        bridge.load_script(R"JS(
+            var after = 0;
+            function handle() { onEvent(); after++; }
+            window.addEventListener('keydown', handle);
+            document.addEventListener('mousedown', handle);
+        )JS");
+    }
+    ~ClosableEditor() {
+        ++destroyed;
+    }
+
+    int& destroyed;
+    pulp::state::StateStore store;
+    pulp::view::View root;
+    pulp::view::ScriptEngine engine;
+    pulp::view::WidgetBridge bridge{engine, root, store};
+};
+
+void send_to_every_editor(bool key) {
+    using pulp::view::WidgetBridge;
+    if (key)
+        WidgetBridge::dispatch_global_key('x', 0, /*is_down=*/true);
+    else
+        WidgetBridge::dispatch_document_event("mousedown", "{clientX:-1,clientY:-1,target:null}");
+}
+
+} // namespace
+
+TEST_CASE("an event that closes every editor reaches only the first",
+          "[view][widget-bridge][keyboard][lifetime]") {
+    using namespace pulp::view;
+
+    const bool key = GENERATE(true, false);
+    int calls = 0, destroyed = 0, destroyed_in_call = -1;
+    std::vector<std::unique_ptr<ClosableEditor>> editors;
+    const auto close_all = [&] {
+        ++calls;
+        for (auto& editor : editors) {
+            editor->bridge.cut_off_from_owner();
+            EditorCallScope::release(std::move(editor));
+        }
+        editors.clear();
+        destroyed_in_call = destroyed;
+    };
+    for (int i = 0; i < 2; ++i)
+        editors.push_back(std::make_unique<ClosableEditor>(destroyed, close_all));
+
+    send_to_every_editor(key);
+    CHECK(calls == 1);
+    // The script that closed them was still running, so they had to stay.
+    CHECK(destroyed_in_call == 0);
+    CHECK(destroyed == 2);
+}
+
+TEST_CASE("an event is not sent to an editor that another one has destroyed",
+          "[view][widget-bridge][keyboard][lifetime]") {
+    const bool key = GENERATE(true, false);
+    int calls = 0, destroyed = 0;
+    std::unique_ptr<ClosableEditor> first, second;
+    first = std::make_unique<ClosableEditor>(destroyed, [&] {
+        ++calls;
+        second.reset();
+    });
+    second = std::make_unique<ClosableEditor>(destroyed, [&] {
+        ++calls;
+        first.reset();
+    });
+
+    send_to_every_editor(key);
+    CHECK(calls == 1);
+    CHECK(destroyed == 1);
+    // The one that is left finished its handler and still hears events.
+    auto& left = first ? first : second;
+    REQUIRE(left);
+    send_to_every_editor(key);
+    CHECK(calls == 2);
+    CHECK(left->engine.evaluate("after").getWithDefault<int>(-1) == 2);
 }

@@ -1203,8 +1203,11 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   at -j3 the tests that configure and build whole trees slow each other 2-4x,
   so one runner ran out of ctest time with about 1,700 tests unrun. The
   `full-build` job is a matrix of ctest shards: each builds the full tree and
-  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
-  whole suite once. A final `report` job reads each shard's recorded status,
+  runs the tests whose names hash to it (`tools/ci/nightly_shard.py`). Test
+  numbers cannot be used for this, because Catch2 lists cases in random order
+  and each build numbers them differently. Each shard uploads the list of all
+  its tests and of the ones it picked; the run fails when a test is picked
+  twice, or when any build has a test that no shard picked. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
   `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
@@ -2132,7 +2135,7 @@ runs every build in one of two classes, chosen by `PULP_BUILD_CLASS`:
 | Class | Who | Lease request | QoS | On denial |
 |---|---|---|---|---|
 | `interactive` (default) | `pulp build`, manual builds, release/packaging builds | the host's interactive share; any partial grant down to `interactive_min_cores`, waiting up to `interactive_wait_secs` for it | normal, always | leaseless `-j2` at normal QoS (never the background floor) |
-| `background` | every Shipyard-local stage in `.shipyard/config.toml` | the profile size, partial grants accepted | the host role's QoS (background on laptops) | the agent-floor lease, then leaseless `-j2` |
+| `background` | every Shipyard-local stage in `.shipyard/config.toml` | the profile size, partial grants accepted | the host role's QoS (background on laptops) | the agent-floor lease, then leaseless `-j2` at the host's floor QoS (`utility` where it says so) |
 
 Against a tartci that predates classes (no `TARTCI_GOVERNOR_SCHEMA` in `tartci
 host-profile`), both classes use the class-less lease contract, and an

@@ -5,6 +5,7 @@
 #include <pulp/view/view.hpp>
 
 #include <utility>
+#include <vector>
 
 namespace pulp::view {
 
@@ -16,7 +17,44 @@ View* tree_root_of(View& view) noexcept {
     return root;
 }
 
+// Plain data on purpose: a thread-local with a destructor keeps macOS from ever
+// unloading the plug-in's binary.
+thread_local int t_editor_calls = 0;
+thread_local std::vector<std::shared_ptr<void>>* t_kept = nullptr;
+
 } // namespace
+
+EditorCallScope::EditorCallScope() noexcept {
+    ++t_editor_calls;
+}
+
+EditorCallScope::~EditorCallScope() {
+    // Still inside the scope while these are destroyed: a destructor that
+    // releases something else adds it to the end of the same pass.
+    while (t_editor_calls == 1 && t_kept != nullptr) {
+        const std::unique_ptr<std::vector<std::shared_ptr<void>>> batch(
+            std::exchange(t_kept, nullptr));
+        for (auto& owned : *batch)
+            owned.reset();
+    }
+    --t_editor_calls;
+}
+
+bool EditorCallScope::active() noexcept {
+    return t_editor_calls > 0;
+}
+
+void EditorCallScope::release(std::shared_ptr<void> owned) noexcept {
+    if (!owned || !active())
+        return;
+    // Running out of memory here destroys the object at once.
+    try {
+        if (t_kept == nullptr)
+            t_kept = new std::vector<std::shared_ptr<void>>;
+        t_kept->push_back(std::move(owned));
+    } catch (...) {
+    }
+}
 
 DispatchLease::DispatchLease(View& view, Drain drain) noexcept
     : view_(&view), root_(tree_root_of(view)), drain_(drain) {

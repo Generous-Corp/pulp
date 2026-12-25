@@ -3140,7 +3140,10 @@ changes so every accepted note-on can still receive its note-off.
 `ViewBridge::Options::hosted_editor()`. Never assemble the struct by hand.**
 That factory sets `enable_hot_reload` from `dev_editor_hot_reload_enabled()` — a
 header-inline helper in `view_bridge.hpp` that returns true only when the host's
-environment sets `PULP_DEV_HOT_RELOAD=1` (or `t`/`T`/`y`/`Y`) — and sets the role
+environment sets `PULP_DEV_HOT_RELOAD=1` (or `t`/`T`/`y`/`Y`) and the plug-in is
+a dev build (the generated asset source calls `register_dev_hot_reload_env()`
+under `PULP_DEV_BUILD`; never spell the name in a Pulp library, because
+`pulp ship` refuses a binary that carries it). The factory also sets the role
 to `Editor`. Default is OFF: a shipping plugin must never watch and reload
 scripted UI / `theme.json` from disk inside a host. To use the in-DAW
 edit→see-it loop, export `PULP_DEV_HOT_RELOAD=1` in the DAW's environment before
