@@ -541,6 +541,17 @@ def steady_run(tmp, name, change_at_ms, drift_ms=0.0, dropout=None, gain_from_ms
     return r
 
 
+class NullEnergies(unittest.TestCase):
+    def test_it_sums_every_stride_th_frame_counted_across_the_intervals(self):
+        a = tuple(float(v) for v in range(40))
+        b = tuple(float(v * v % 7) for v in range(40))
+        intervals, lag, stride = [(1, 5), (6, 7), (9, 16)], 2, 3
+        frames = [k for lo, hi in intervals for k in range(lo, hi)][::stride]
+        pairs = [(a[k * 2 + c], b[(k + lag) * 2 + c]) for k in frames for c in range(2)]
+        self.assertEqual(editor_ab.null_energies(a, b, 2, intervals, lag, stride),
+                         (sum(x * x for x, _ in pairs), sum((x - y) ** 2 for x, y in pairs)))
+
+
 class SteadyAudio(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

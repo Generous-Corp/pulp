@@ -760,6 +760,11 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertNotIn("${{ github.event_name", text)
         self.assertNotIn("github.event_name ==", text)
 
+    def test_only_reports_on_the_same_ref_share_a_concurrency_group(self):
+        text = (WORKFLOWS / "offgate-report.yml").read_text(encoding="utf-8")
+        self.assertIn("      group: offgate-report-${{ inputs.lane }}-${{ github.ref }}\n", text)
+        self.assertIn("      cancel-in-progress: false\n", text)
+
     def test_every_caller_runs_always_with_exact_permissions(self):
         callers = 0
         for path in sorted(WORKFLOWS.glob("*.yml")):

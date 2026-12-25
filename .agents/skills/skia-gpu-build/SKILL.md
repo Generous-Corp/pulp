@@ -1013,6 +1013,10 @@ starts fake host processes in their own sessions, so a ctest TIMEOUT, which
 kills only the test, cannot reach them: 53 sat orphaned on m5s for days. Hosts
 that a test spawns must exit when their owner pid dies (`PULP_A3_TEST_OWNER_PID`)
 and be reaped and asserted gone by the test itself after every run.
+Its 51 producer runs go three at a time, each alone in its own workspace, because
+a run may plant files in the source roots or rewrite a product. A new case takes
+the workspace it is given, never writes to the shared evidence directory, and
+raises `EXPECTED_RUNS`.
 
 A3 v2 terminal proof also requires digest-bound blank-frame and external audio-thread controls plus the derived four-state trace-producer overhead receipt. Keep the checked-in receipt blocked until all controls, seven campaigns, pinned trace replays, and fresh protected-main publication verification pass.
 
