@@ -700,9 +700,19 @@ else()
     list(APPEND _pulp_standalone_core_sources
         core/format/src/standalone_key_driver_stub.cpp
         core/format/src/standalone_settings_window_stub.cpp
-        core/format/src/standalone_contract_editor_stub.cpp
         core/format/src/standalone_persistence_stub.cpp
         core/format/src/standalone_updater_stub.cpp)
+    # Windows and desktop Linux host the contract editor in an SDL window.
+    if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT IOS)
+        list(APPEND _pulp_standalone_core_sources
+            core/format/src/standalone_contract_editor_sdl.cpp
+            core/format/src/standalone_contract_editor_sdl_events.cpp
+            core/format/src/standalone_contract_editor_sdl_platform.cpp
+            core/format/src/standalone_contract_editor_sdl_window.cpp)
+    else()
+        list(APPEND _pulp_standalone_core_sources
+            core/format/src/standalone_contract_editor_stub.cpp)
+    endif()
 endif()
 set(_pulp_standalone_sources ${_pulp_standalone_core_sources} ${_pulp_standalone_view_sources})
 add_library(pulp-standalone STATIC ${_pulp_standalone_sources})
@@ -728,6 +738,10 @@ target_include_directories(pulp-standalone-contract PUBLIC
     $<INSTALL_INTERFACE:include>)
 target_link_libraries(pulp-standalone-contract PUBLIC pulp::format-core)
 target_compile_definitions(pulp-standalone-contract PRIVATE PULP_ENABLE_INSPECTOR=0)
+if("core/format/src/standalone_contract_editor_sdl.cpp" IN_LIST _pulp_standalone_core_sources)
+    target_link_libraries(pulp-standalone-contract PUBLIC
+        $<BUILD_INTERFACE:SDL3::SDL3-static> $<INSTALL_INTERFACE:Pulp::sdl3-static>)
+endif()
 if(APPLE AND NOT IOS)
     # The updater reads the app's own code signature (standalone_updater_mac.mm).
     target_link_libraries(pulp-standalone-contract PUBLIC "-framework AppKit" "-framework Security")

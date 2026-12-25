@@ -958,3 +958,10 @@ TEST_CASE("an SDL standalone editor that is not built or not attached fails the 
     CHECK(unattached.frames == 0);
     CHECK(contract_log().live == 0);
 }
+
+#if !defined(__APPLE__)
+TEST_CASE("the standalone opens contract editors on this platform",
+          "[standalone][standalone-sdl-window]") {
+    CHECK(format::detail::standalone_contract_editor_supported());
+}
+#endif

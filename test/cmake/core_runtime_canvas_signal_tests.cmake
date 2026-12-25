@@ -1397,15 +1397,19 @@ pulp_add_test_suite(pulp-test-standalone-contract-editor-rules
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
 # The SDL half of the contract-editor standalone, on SDL's dummy video driver.
-# Compiled into the test, so a Mac build, whose standalone uses AppKit, checks
-# the same code.
+# Windows and Linux link it from the standalone library; macOS, whose standalone
+# uses AppKit, compiles it here so a Mac build checks the same code.
 if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
-    set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
+    set(_pulp_sdl_standalone_sources "")
+    if(APPLE)
+        foreach(_part events platform window)
+            list(APPEND _pulp_sdl_standalone_sources
+                ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl_${_part}.cpp)
+        endforeach()
+    endif()
     pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
         SOURCES test_standalone_contract_editor_sdl_events.cpp
-            test_standalone_contract_editor_sdl_window.cpp
-            ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
-            ${_pulp_sdl_standalone}_window.cpp
+            test_standalone_contract_editor_sdl_window.cpp ${_pulp_sdl_standalone_sources}
         LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
 endif()

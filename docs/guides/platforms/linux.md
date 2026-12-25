@@ -47,6 +47,14 @@ sudo dnf install gcc-c++ cmake git alsa-lib-devel
 sudo pacman -S base-devel cmake git alsa-lib
 ```
 
+### Display
+
+A standalone app whose editor comes from a UI package opens an X11 window. On a
+Wayland desktop it needs XWayland, which most distributions install by default;
+without it the app logs an error that names XWayland and opens no window.
+Native Wayland support is tracked in
+[issue 14115](https://github.com/Generous-Corp/pulp/issues/14115).
+
 ## External SDKs
 
 ```bash
