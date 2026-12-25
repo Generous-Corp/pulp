@@ -39,6 +39,25 @@ class VersionGuardTests(unittest.TestCase):
                     rpc._require_supported_coverage()
 
 
+class MacosOnlyTests(unittest.TestCase):
+    def test_left_out_off_macos_and_named(self) -> None:
+        macos_only = rpc.REPO_ROOT / next(iter(rpc.MACOS_ONLY_TESTS))
+        portable = rpc.REPO_ROOT / "tools/scripts/test_run_python_coverage.py"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kept = rpc._runnable_here([macos_only, portable], "linux")
+        self.assertEqual(kept, [portable])
+        self.assertIn(macos_only.name, out.getvalue())
+
+    def test_run_on_macos(self) -> None:
+        tests = [rpc.REPO_ROOT / name for name in rpc.MACOS_ONLY_TESTS]
+        self.assertEqual(rpc._runnable_here(tests, "darwin"), tests)
+
+    def test_every_entry_names_a_file(self) -> None:
+        for name in rpc.MACOS_ONLY_TESTS:
+            self.assertTrue((rpc.REPO_ROOT / name).is_file(), name)
+
+
 class CoveragercTests(unittest.TestCase):
     def test_write_coveragerc_tracks_selected_surfaces(self) -> None:
         with tempfile.TemporaryDirectory() as td:

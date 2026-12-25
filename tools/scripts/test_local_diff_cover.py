@@ -1463,7 +1463,8 @@ class GateHostSkipTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             (hooks / "lib").mkdir(parents=True)
             shutil.copy2(PRE_PUSH, hooks / PRE_PUSH.name)
-            for lib in HOOK_LIB.iterdir():
+            # Files only: a run that imported a helper leaves __pycache__ here.
+            for lib in (p for p in HOOK_LIB.iterdir() if p.is_file()):
                 shutil.copy2(lib, hooks / "lib" / lib.name)
             shutil.copy2(GATE_HOST_POLICY, scripts / GATE_HOST_POLICY.name)
             ci = root / "tools" / "ci"

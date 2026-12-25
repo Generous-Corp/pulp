@@ -81,6 +81,9 @@ class BundleManifestTest(unittest.TestCase):
             self.assertNotEqual(before, payload.bundle_digest(bundle, []))
 
 
+# Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
+# Apple tools by absolute path; there is nothing to run elsewhere.
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS installer tools")
 class NotarizationHeartbeatTest(unittest.TestCase):
     """The liveness heartbeat around the notarization wait.
 
@@ -318,6 +321,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             self.assertNotIn("OK \u2192", result.stdout)
 
 
+# Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
+# Apple tools by absolute path; there is nothing to run elsewhere.
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS installer tools")
 class CombinedInstallerTest(unittest.TestCase):
     def test_bundle_staging_excludes_appledouble_metadata(self) -> None:
         """All pkgbuild roots must omit resource forks and Finder sidecars.

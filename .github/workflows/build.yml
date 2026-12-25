@@ -4532,6 +4532,7 @@ jobs:
             ${{ env.PULP_BUILD_DIR }}/ctest-pr-fast.junit.xml
             ${{ env.PULP_BUILD_DIR }}/ctest-pr-guard.junit.xml
             ${{ env.PULP_BUILD_DIR }}/ctest.nonruns.json
+            ${{ env.PULP_BUILD_DIR }}/test/fail-below-artifacts/
           if-no-files-found: ignore
           retention-days: 7
 

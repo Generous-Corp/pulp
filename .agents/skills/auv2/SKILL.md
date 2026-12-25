@@ -1545,6 +1545,9 @@ Two host-conformance surfaces beyond the display-string path above:
   subclass `PulpAUEffect` and override `PropertyChanged` to capture the
   property IDs, then drive a real `ProcessBufferLists` render. Test:
   `test/test_au_v2_effect.cpp`.
+- A test that needs the publisher's 33 ms follow-up poll has to make its second
+  rename inside the first notification. Made after the run-loop pump returns, it
+  can miss that poll on a loaded host and wait for the 1000 ms idle one.
 
 ## Class-info restore runs under the state-restore gate
 
