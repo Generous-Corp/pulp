@@ -584,6 +584,8 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpCheckForgeCatalog.cmake": "packaging guard comparing the installed Forge catalog",
     "tools/cmake/PulpCheckoutLocation.cmake": "refuses checkouts under a temporary directory",
     "tools/cmake/PulpTestGitMaintenance.cmake": "switches off background git maintenance in tests",
+    "tools/cmake/PulpTestOffscreen.cmake": "keeps test windows off the user's screen",
+    "tools/cmake/PulpVellumUiDefault.cmake": "picks the UI of a source build that names none; release legs name theirs",
     "tools/cmake/PulpTestsAllBuilt.cmake": "registers a test-tree check that every registered test has an executable",
     "tools/cmake/PulpGpuNeutralSources.cmake": "checks renderer sources for provider-neutral GPU spellings",
     "tools/cmake/PulpCollectTargets.cmake": "lists configured targets for build tooling",
