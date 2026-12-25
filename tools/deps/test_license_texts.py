@@ -20,6 +20,7 @@ import notices  # noqa: E402
 
 MANIFEST = json.loads((ROOT / "tools/deps/manifest.json").read_text(encoding="utf-8"))
 NOTICE = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+PLATFORMS = json.loads((ROOT / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))["platforms"]
 END = "OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
 
 
@@ -123,7 +124,7 @@ class SdkTests(unittest.TestCase):
         return license_texts.sdk_problems(members, lambda name: files[name].encode(), platform)
 
     def test_every_platform_passes(self) -> None:
-        for platform in ("darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"):
+        for platform in PLATFORMS:
             with self.subTest(platform=platform):
                 self.assertEqual(self.problems(platform), [])
 
