@@ -902,6 +902,28 @@ TEST_CASE("Runtime environment helpers preserve non-empty values verbatim",
     REQUIRE(get_env("PULP_RUNTIME_TEST_VERBATIM_ENV") == std::optional<std::string>{"0"});
 }
 
+TEST_CASE("Runtime environment helpers preserve Windows UTF-16 values",
+          "[runtime][system][windows]") {
+#ifdef _WIN32
+    wchar_t* previous = nullptr;
+    size_t previous_size = 0;
+    REQUIRE(_wdupenv_s(&previous, &previous_size, L"PULP_RUNTIME_TEST_UNICODE_ENV") == 0);
+    REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", L"C:\\Users\\日本語") == 0);
+
+    REQUIRE(get_env("PULP_RUNTIME_TEST_UNICODE_ENV") ==
+            std::optional<std::string>{"C:\\Users\\日本語"});
+
+    if (previous != nullptr) {
+        REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", previous) == 0);
+        std::free(previous);
+    } else {
+        REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", L"") == 0);
+    }
+#else
+    SUCCEED("Windows-only environment encoding check");
+#endif
+}
+
 TEST_CASE("Runtime GMT helper returns UTC tm", "[runtime][system]") {
     auto tm = gmtime_utc(static_cast<std::time_t>(0));
     REQUIRE(tm.tm_year == 70);

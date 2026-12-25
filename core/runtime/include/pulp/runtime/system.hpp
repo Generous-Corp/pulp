@@ -5,25 +5,43 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwchar>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace pulp::runtime {
 
 inline std::optional<std::string> get_env(std::string_view name) {
-    std::string key{name};
 #ifdef _WIN32
-    char* value = nullptr;
+    std::wstring wide_key{name.begin(), name.end()};
+    wchar_t* value = nullptr;
     size_t size = 0;
-    if (_dupenv_s(&value, &size, key.c_str()) != 0 || value == nullptr)
+    if (_wdupenv_s(&value, &size, wide_key.c_str()) != 0 || value == nullptr)
         return std::nullopt;
 
-    std::string result(value);
+    const auto wide_length = static_cast<int>(std::wcslen(value));
+    const auto utf8_length = WideCharToMultiByte(
+        CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length, nullptr, 0, nullptr, nullptr);
+    if (utf8_length <= 0) {
+        std::free(value);
+        return std::nullopt;
+    }
+    std::string result(static_cast<std::size_t>(utf8_length), '\0');
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length,
+                        result.data(), utf8_length, nullptr, nullptr);
     std::free(value);
     if (result.empty()) return std::nullopt;
     return result;
 #else
+    std::string key{name};
     if (const char* value = std::getenv(key.c_str()); value && *value)
         return std::string(value);
     return std::nullopt;

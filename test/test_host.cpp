@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -43,6 +44,28 @@ TEST_CASE("PluginScanner default paths", "[host][scanner]") {
         auto paths = PluginScanner::default_paths(PluginFormat::CLAP);
         REQUIRE_FALSE(paths.empty());
     }
+}
+
+TEST_CASE("PluginScanner keeps non-ACP Windows user paths lossless", "[host][scanner][windows]") {
+#ifdef _WIN32
+    wchar_t* previous = nullptr;
+    size_t previous_size = 0;
+    REQUIRE(_wdupenv_s(&previous, &previous_size, L"LOCALAPPDATA") == 0);
+    REQUIRE(_wputenv_s(L"LOCALAPPDATA", L"C:\\Users\\日本語") == 0);
+
+    const auto paths = PluginScanner::default_paths(PluginFormat::VST3);
+    REQUIRE_FALSE(paths.empty());
+    REQUIRE(paths.front() == "C:\\Users\\日本語\\Programs\\Common\\VST3");
+
+    if (previous != nullptr) {
+        REQUIRE(_wputenv_s(L"LOCALAPPDATA", previous) == 0);
+        std::free(previous);
+    } else {
+        REQUIRE(_wputenv_s(L"LOCALAPPDATA", L"") == 0);
+    }
+#else
+    SUCCEED("Windows-only path encoding check");
+#endif
 }
 
 TEST_CASE("HostParamInfo defaults to control rate and can mark audio-rate params",
