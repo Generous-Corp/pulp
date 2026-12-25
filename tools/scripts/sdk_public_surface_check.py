@@ -53,6 +53,7 @@ def changed_paths(root: Path, base: str | None) -> set[str]:
         ["git", "diff", "--name-only", f"{base}...HEAD"],
         cwd=root,
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )

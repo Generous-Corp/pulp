@@ -88,6 +88,7 @@ add_test(NAME dsp-capability-registry-selftest
 
 # The SDK public-surface policy keeps product-specific code out of shared
 # headers and requires reusable control contracts to name their unified seams.
+# script-inputs: not-gated source-only Python selftest has no generated inputs
 add_test(NAME sdk-public-surface-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_sdk_public_surface_check.py")

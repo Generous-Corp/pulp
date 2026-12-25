@@ -19,7 +19,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         (root / "docs/status").mkdir(parents=True)
         (root / "docs/guides").mkdir(parents=True)
         (root / "core/audio/include/pulp/audio").mkdir(parents=True)
-        (root / "docs/guides/unified-controls.md").write_text("# controls\n")
+        (root / "docs/guides/unified-controls.md").write_text("# controls\n", encoding="utf-8")
         (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps({
             "schema_version": 1,
             "inventory": "docs/status/consumption-profiles.json",
@@ -28,7 +28,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
             "inventory_exceptions": [],
             "control_markers": ["control"],
             "unified_control_manifest": "docs/status/sdk-unified-controls.json",
-        }))
+        }), encoding="utf-8")
         (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps({
             "schema_version": 1,
             "controls": [{
@@ -38,13 +38,13 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
                 "consumers": ["consumer"],
                 "docs": "guides/unified-controls.md",
             }],
-        }))
+        }), encoding="utf-8")
         (root / "docs/status/consumption-profiles.json").write_text(json.dumps({
             "public_headers_by_root": {
                 "core/audio/include": ["pulp/audio/neutral.hpp"]
             }
-        }))
-        (root / "core/audio/include/pulp/audio/neutral.hpp").write_text("// neutral\n")
+        }), encoding="utf-8")
+        (root / "core/audio/include/pulp/audio/neutral.hpp").write_text("// neutral\n", encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.name", "SDK test"], cwd=root, check=True)
@@ -59,7 +59,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
     def test_new_product_term_fails(self) -> None:
         root = self.make_repo()
         header = root / "core/audio/include/pulp/audio/new.hpp"
-        header.write_text("// private product\n")
+        header.write_text("// private product\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=root, check=True)
         subprocess.run(["git", "commit", "-qm", "bad public header"], cwd=root, check=True)
         errors = policy.check(root, "HEAD~1", None)
@@ -68,7 +68,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
     def test_control_header_requires_manifest_row(self) -> None:
         root = self.make_repo()
         header = root / "core/audio/include/pulp/audio/missing_control.hpp"
-        header.write_text("// control contract\n")
+        header.write_text("// control contract\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=root, check=True)
         subprocess.run(["git", "commit", "-qm", "bad control header"], cwd=root, check=True)
         errors = policy.check(root, "HEAD~1", None)
