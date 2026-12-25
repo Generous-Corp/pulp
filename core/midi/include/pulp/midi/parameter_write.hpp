@@ -22,11 +22,6 @@ class MidiParameterWrite {
   public:
     using Message = std::array<std::uint8_t, 3>;
 
-    /// The empty sequence, the same value encode() returns for an invalid
-    /// request. Public because MSVC rejects a private one (C2248) when encode()
-    /// is evaluated in a constant expression.
-    constexpr MidiParameterWrite() noexcept = default;
-
     /// Emits selection MSB, selection LSB, Data Entry MSB, and Data Entry
     /// LSB for a 14-bit value. The sequence leaves the parameter selected.
     /// Address 0x3fff is reserved in both families, matching Pulp's RpnParser.
@@ -80,6 +75,7 @@ class MidiParameterWrite {
     const Message* end() const&& = delete;
 
   private:
+    constexpr MidiParameterWrite() noexcept = default;
     std::array<Message, 4> messages_{};
     std::size_t size_ = 0;
 };

@@ -14,8 +14,6 @@ TEST_CASE("MIDI parameter writes preserve exact integer values and order", "[mid
         .parameter = 0x0103,
         .value = 127,
     });
-    static_assert(!MidiParameterWrite{});
-    static_assert(MidiParameterWrite{}.size() == 0);
     static_assert(static_cast<bool>(coarse));
     static_assert(coarse.size() == 3);
     static_assert(coarse[0] == MidiParameterWrite::Message{0xbf, 101, 2});
