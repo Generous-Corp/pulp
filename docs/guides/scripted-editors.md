@@ -27,25 +27,28 @@ setFontSize("title", 18);
 setFontWeight("title", 700);
 setTextColor("title", "#e0e0e0");
 
-// A knob bound to the Gain parameter.
+// A knob that starts at the Gain parameter's value.
 const knob = createKnob("gain-knob", "root");
 setFlex("gain-knob", "width", 80);
 setFlex("gain-knob", "height", 80);
 setValue("gain-knob", getParam("Gain"));
 setLabel("gain-knob", "Gain");
-on("gain-knob", "change", (v) => {
-    setParam("Gain", v);
-});
 
 // A readout that maps the knob's 0..1 position to -60..+24 dB.
 const readout = createLabel("readout", "0.0 dB", "root");
 setFontSize("readout", 14);
 setTextColor("readout", "#888888");
+
+// Runs whenever the user moves the knob.
 on("gain-knob", "change", (v) => {
+    setParam("Gain", v);
     const db = -60 + v * 84;
     setText("readout", db.toFixed(1) + " dB");
 });
 ```
+
+Do everything an event needs in one handler: a second `on()` call for the same
+widget and event replaces the first.
 
 Point the plugin at it:
 
