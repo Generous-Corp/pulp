@@ -430,7 +430,8 @@ jobs:
 
       - name: List known-failure entries due for removal
         id: removals
-        if: always()
+        if: >-
+          always() && format('{0}', inputs.report_issue) != 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -512,7 +513,8 @@ jobs:
         continue-on-error: true
 
       - name: Ask for retired known-failure entries to be removed
-        if: always()
+        if: >-
+          always() && format('{0}', inputs.report_issue) != 'false'
         continue-on-error: true
         shell: bash
         env:
