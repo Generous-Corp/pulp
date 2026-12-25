@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <vector>
 
+class AAX_IEffectParameters;
+
 // A stand-in for the pieces of a host the AAX runtime's lifecycle tests need:
 // the algorithm's private-data block that `ResetFieldData` constructs, and the
 // instance-init callback the host drives. Nothing here is reachable from a
@@ -37,6 +39,10 @@ state::StateStore* algorithm_store(void* block);
 
 /// The model's editor-facing surface.
 EditorHost* editor_host(IACFUnknown* model);
+/// The model as the host's data-model interface (parameters and chunks).
+AAX_IEffectParameters* effect_parameters(IACFUnknown* model);
+/// Register the parameters, as the host's Initialize does.
+AAX_Result effect_init_for_test(IACFUnknown* model);
 /// The latency the model would republish on its next TimerWakeup, or -1 when
 /// the bound processor has not raised its latency-changed flag.
 int pending_latency_report_for_test(IACFUnknown* model);

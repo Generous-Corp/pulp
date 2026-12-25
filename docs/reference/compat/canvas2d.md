@@ -97,6 +97,9 @@ input is normalized in `__dispatch__` (including the legacy positional
 only keeps the native channel alive. This changes event delivery, not the
 Canvas2D drawing inventory or backend status above.
 
+A handler may close the editor that its canvas belongs to. The rest of the
+handler still runs, but the drawing calls it makes after that record nothing.
+
 ## Batched path emission
 
 `moveTo` and `lineTo` do not cross the bridge one point at a time. The shim
