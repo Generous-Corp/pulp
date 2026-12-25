@@ -203,11 +203,16 @@ def demangle(symbols: list[str], cxxfilt: str | None) -> list[str]:
         return symbols
     if not cxxfilt:
         raise InputError("c++filt (or llvm-cxxfilt) is required to demangle the floor")
-    if pathlib.Path(cxxfilt).stem == "llvm-undname":
+    stem = pathlib.Path(cxxfilt).stem.lower()
+    if stem == "llvm-undname":
         return undname(symbols, cxxfilt)
+    if stem == "undname":
+        return msvc_undname(symbols, cxxfilt)
     proc = run([cxxfilt], input="\n".join(symbols))
     out = proc.stdout.splitlines()
-    if proc.returncode != 0 or len(out) != len(symbols):
+    if proc.returncode != 0 or len(out) != len(symbols) or any(
+            not result or (symbol.startswith("?") and result == symbol)
+            for symbol, result in zip(symbols, out)):
         raise InputError(f"{cxxfilt} did not demangle {len(symbols)} symbols one-to-one")
     return out
 
@@ -224,10 +229,101 @@ def undname(symbols: list[str], tool: str) -> list[str]:
         proc = run([tool], input="".join(f"{name}\n" for name in mangled))
         blocks = [block.splitlines() for block in proc.stdout.split("\n\n") if block.strip()]
         if proc.returncode != 0 or [block[0] for block in blocks] != mangled \
-                or any(len(block) != 2 for block in blocks):
+                or any(len(block) != 2 or not block[1] or block[1] == block[0] for block in blocks):
             raise InputError(f"{tool} did not demangle {len(mangled)} symbols one-to-one: {proc.stderr.strip()}")
         demangled = {block[0]: block[1] for block in blocks}
     return [demangled.get(name, name) for name in symbols]
+
+
+# undname.exe takes names as arguments, and Windows caps a command line at 32767
+# characters.
+UNDNAME_ARGUMENT_BUDGET = 24000
+UNDNAME_PAIR = re.compile(r'^Undecoration of :- "(.*)"\r?\nis :- "(.*)"\r?$', re.MULTILINE)
+
+
+def msvc_undname(symbols: list[str], tool: str) -> list[str]:
+    """Demangle MSVC names with the toolset's undname.exe; other names pass through."""
+    mangled = [name for name in symbols if name.startswith("?")]
+    batches: list[list[str]] = []
+    size = UNDNAME_ARGUMENT_BUDGET
+    for name in mangled:
+        if size + len(name) + 3 > UNDNAME_ARGUMENT_BUDGET:
+            batches.append([])
+            size = 0
+        batches[-1].append(name)
+        size += len(name) + 3
+    demangled: dict[str, str] = {}
+    for batch in batches:
+        proc = run([tool, *batch])
+        pairs = UNDNAME_PAIR.findall(proc.stdout)
+        if proc.returncode != 0 or [name for name, _ in pairs] != batch \
+                or any(not result or result == name for name, result in pairs):
+            raise InputError(f"{tool} did not demangle {len(batch)} symbols one-to-one: {proc.stderr.strip()}")
+        demangled.update(pairs)
+    return [demangled.get(name, name) for name in symbols]
+
+
+def visual_studio_root() -> pathlib.Path | None:
+    """The newest Visual Studio installation vswhere reports, if any."""
+    vswhere = pathlib.Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"),
+                           "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if not vswhere.is_file():
+        return None
+    lines = run([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"]).stdout.splitlines()
+    return pathlib.Path(lines[0].strip()) if lines and lines[0].strip() else None
+
+
+def find_msvc_tools(platform_name: str, search_path: str, vs_root: pathlib.Path | None) -> tuple[str, str]:
+    """(nm, demangler) for a COFF archive, from tools the runner image already has.
+
+    Each LLVM tool is taken from the search path, then from the LLVM that ships
+    with Visual Studio. Without llvm-undname, the demangler is the undname.exe
+    of the default MSVC toolset, the one the build compiles with. Nothing is
+    downloaded or installed.
+    """
+    arch = "arm64" if platform_name.endswith("arm64") else "x64"
+    llvm_dirs: list[pathlib.Path] = []
+    toolset_dirs: list[pathlib.Path] = []
+    if vs_root is not None:
+        llvm = vs_root / "VC" / "Tools" / "Llvm"
+        llvm_dirs = [llvm / ("ARM64" if arch == "arm64" else "x64") / "bin", llvm / "bin"]
+        default = vs_root / "VC" / "Auxiliary" / "Build" / "Microsoft.VCToolsVersion.default.txt"
+        if default.is_file():
+            version = default.read_text(encoding="utf-8-sig").strip()
+            toolset_dirs = [vs_root / "VC" / "Tools" / "MSVC" / version / "bin" / f"Host{arch}" / arch]
+
+    def find(name: str, on_path: bool, directories: list[pathlib.Path]) -> str | None:
+        if on_path and (found := shutil.which(name, path=search_path)):
+            return found
+        for directory in directories:
+            for candidate in (directory / f"{name}.exe", directory / name):
+                if candidate.is_file():
+                    return str(candidate)
+        return None
+
+    nm = find("llvm-nm", True, llvm_dirs)
+    demangler = find("llvm-undname", True, llvm_dirs) or find("undname", False, toolset_dirs)
+    searched = ", ".join(str(path) for path in [*llvm_dirs, *toolset_dirs]) or "no Visual Studio installation"
+    if nm is None:
+        raise InputError(f"llvm-nm is not on PATH or in {searched}")
+    if demangler is None:
+        raise InputError(f"neither llvm-undname nor undname.exe is on PATH or in {searched}")
+    return nm, demangler
+
+
+def msvc_tools(args: argparse.Namespace) -> int:
+    root = args.vs_root or visual_studio_root()
+    nm, demangler = find_msvc_tools(args.platform, os.environ.get("PATH", ""), root)
+    # One name through the chosen demangler, so a tool that cannot run fails here.
+    probe = demangle(["?probe@@YAXXZ"], demangler)
+    if "probe" not in probe[0] or probe[0].startswith("?"):
+        raise InputError(f"{demangler} did not demangle a probe name: {probe[0]}")
+    lines = f"NM_TOOL={nm}\nCXXFILT_TOOL={demangler}\n"
+    print(lines, end="")
+    if args.env_file:
+        with args.env_file.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(lines)
+    return 0
 
 
 def symbol_floor(archive: pathlib.Path, nm: str, cxxfilt: str | None) -> str:
@@ -312,6 +408,11 @@ def git_head(root: pathlib.Path) -> str:
     return proc.stdout.strip()
 
 
+# A second clean build at the first build's path. Accepted for Windows alone:
+# MSVC writes each object's absolute path into it.
+SAME_PATH_REBUILD = "same-path-rebuild"
+
+
 def describe_rebuild(build_dir: pathlib.Path | None, rebuild_dir: pathlib.Path | None,
                      rebuilt: pathlib.Path, archive_sha: str) -> dict:
     """What the second build was, derived from where it ran rather than declared."""
@@ -321,12 +422,33 @@ def describe_rebuild(build_dir: pathlib.Path | None, rebuild_dir: pathlib.Path |
     for directory in (first, second):
         if not (directory / "CMakeCache.txt").is_file():
             raise InputError(f"{directory} is not a configured build directory")
+    first_configured, second_configured = configured_at(first), configured_at(second)
+    if first_configured is None or second_configured is None:
+        raise InputError("both build caches must record one configured path")
+    if first_configured != first:
+        raise InputError(f"first build cache was configured at {first_configured}, not {first}")
+    if second_configured not in (first, second):
+        raise InputError(f"second build cache was configured at {second_configured}, not {first} or {second}")
     if second not in rebuilt.resolve().parents:
         raise InputError(f"{rebuilt} was not produced in {second}")
     sha = sha256_file(rebuilt)
-    return {"kind": "same-build-dir" if first == second else "separate-build-dir",
-            "build_dir": first.name, "rebuild_dir": second.name,
+    kind = "same-build-dir" if first == second else "separate-build-dir"
+    if first != second and configured_at(second) == first:
+        # The second build ran at the first one's path and was moved here. The
+        # path is then part of the recipe: an archive that records its own
+        # object paths cannot repeat anywhere else.
+        kind = SAME_PATH_REBUILD
+    return {"kind": kind, "build_dir": first.name, "rebuild_dir": second.name,
             "sha256": sha, "identical": sha == archive_sha}
+
+
+def configured_at(directory: pathlib.Path) -> pathlib.Path | None:
+    """The path CMake configured this build directory at, from its own cache."""
+    text = (directory / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    matches = re.findall(r"^CMAKE_CACHEFILE_DIR:INTERNAL=(.*?)\r?$", text, re.MULTILINE)
+    if len(matches) != 1 or not matches[0].strip():
+        return None
+    return pathlib.Path(matches[0].strip()).resolve()
 
 
 BUNDLE = "pulp-view-audio-archive.sigstore.json"
@@ -357,7 +479,7 @@ def draft_problems(rows: list[dict], ours: dict[str, str], source_sha: str) -> t
     if len(rows) > 1:
         return [f"{len(rows)} releases already use the tag"], False
     row = rows[0]
-    if not row.get("draft"):
+    if row.get("draft") is not True:
         return ["the release is already published"], False
     problems = []
     if row.get("target_commitish") != source_sha:
@@ -511,11 +633,15 @@ def verify(args: argparse.Namespace) -> int:
     gate_sha = sha256_file(args.gate)
     if gate.get("sha256") != gate_sha:
         errors.append(f"symbol floor gate sha256 {gate_sha} != manifest")
-    if args.require_gate_pass and gate.get("exit_code") != 0:
+    if args.require_gate_pass and (type(gate.get("exit_code")) is not int or gate.get("exit_code") != 0):
         errors.append(f"symbol floor gate exit code is {gate.get('exit_code')!r}, not 0")
     if args.require_identical_rebuild:
         rebuild = manifest.get("rebuild") or {}
-        if rebuild.get("kind") != "separate-build-dir" or rebuild.get("identical") is not True:
+        kinds = ["separate-build-dir"]
+        if args.platform.startswith("windows-"):
+            kinds.append(SAME_PATH_REBUILD)
+        if (rebuild.get("kind") not in kinds or rebuild.get("identical") is not True
+                or rebuild.get("sha256") != actual):
             errors.append(f"no identical rebuild in a separate build directory was recorded: {rebuild or None}")
     for error in errors:
         print(f"view-audio-archive: {error}", file=sys.stderr)
@@ -616,7 +742,8 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--require-gate-pass", action="store_true",
                      help="fail unless the recorded floor gate exited 0")
     ver.add_argument("--require-identical-rebuild", action="store_true",
-                     help="fail unless a separate-build-dir rebuild was recorded byte-identical")
+                     help="fail unless a second clean build was recorded byte-identical: in a separate build "
+                          "directory, or for Windows at the same path")
     ver.add_argument("--platform", choices=tuple(PLATFORMS), default=LEGACY_PLATFORM,
                      help="the platform the archive must be for (default: %(default)s)")
     ver.set_defaults(func=verify)
@@ -629,6 +756,12 @@ def main(argv: list[str] | None = None) -> int:
     rel.add_argument("--platform", choices=tuple(PLATFORMS), default=LEGACY_PLATFORM,
                      help="the platform the archive must be for (default: %(default)s)")
     rel.set_defaults(func=verify_release)
+
+    found = sub.add_parser("msvc-tools", help="find the COFF symbol tools before a Windows build")
+    found.add_argument("--platform", choices=tuple(p for p in PLATFORMS if p.startswith("windows-")), required=True)
+    found.add_argument("--vs-root", type=pathlib.Path, help="default: what vswhere reports")
+    found.add_argument("--env-file", type=pathlib.Path, help="append NM_TOOL and CXXFILT_TOOL to this file")
+    found.set_defaults(func=msvc_tools)
 
     plat = sub.add_parser("platforms", help="print the platforms this commit is published for")
     plat.add_argument("--source-sha", required=True)

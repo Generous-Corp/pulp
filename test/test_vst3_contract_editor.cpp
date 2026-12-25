@@ -67,6 +67,8 @@ struct EditorLog {
     int idles = 0;
     double last_scale = 0.0;
     int live = 0;
+    /// The parameter's value after EditorConfig::write_on_close wrote it.
+    std::optional<float> value_written_on_close;
 
     bool saw(const std::string& call) const {
         for (const auto& c : calls)
@@ -86,12 +88,15 @@ struct EditorConfig {
     bool identity_adjust = false;
     bool factory_builds_editor = true;
     bool factory_supports_editor = true;
+    /// Write 0 to the gain while detaching, as a momentary button does when the
+    /// press it still holds is cancelled.
+    bool write_on_close = false;
 };
 EditorConfig g_config;
 
 class RecordingEditor final : public Editor {
   public:
-    explicit RecordingEditor(EditorContext& context) {
+    explicit RecordingEditor(EditorContext& context) : context_(context) {
         g_log.context = &context;
         ++g_log.live;
     }
@@ -114,6 +119,10 @@ class RecordingEditor final : public Editor {
     }
     void detach() override {
         g_log.calls.push_back("detach");
+        if (g_config.write_on_close) {
+            context_.params().set(kGain, 0.0f);
+            g_log.value_written_on_close = context_.params().get(kGain);
+        }
     }
     void invalidate() override {
         g_log.calls.push_back("invalidate");
@@ -172,6 +181,7 @@ class RecordingEditor final : public Editor {
     }
 
   private:
+    EditorContext& context_;
     EditorSize size_{400, 300, 1.0};
 };
 
@@ -534,7 +544,13 @@ TEST_CASE("VST3 terminate closes a contract editor the host still holds",
     // still open: the gesture is ended, the editor detaches in order (it is
     // not told its window is gone, because it is not) and is destroyed while
     // the processor that owns its factory still exists.
+    g_config.write_on_close = true;
+    host.stream.clear();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
+    // A write made while closing reaches a live store, as a complete edit.
+    REQUIRE(g_log.value_written_on_close == 0.0f);
+    REQUIRE(host.stream.find("V1 ") != std::string::npos);
+    REQUIRE(host.stream.ends_with("E1 "));
     REQUIRE(g_log.saw("detach"));
     REQUIRE_FALSE(g_log.saw("invalidate"));
     REQUIRE(g_log.live == 0);

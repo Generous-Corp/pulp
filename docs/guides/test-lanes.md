@@ -316,6 +316,10 @@ stopped compiling and no Pulp check noticed.
   archive sha256 in the step summary and a `vellum-sdk-consumer-receipt`
   artifact, which also names the Pulp commit. Any lookup or digest failure
   fails the step; nothing falls back.
+  Its negative control renames the mirrored header and requires the consumer
+  compile to report that exact header as missing. It accepts both Clang's
+  `file not found` wording and GCC's `No such file or directory` wording, while
+  rejecting a diagnostic for a different header.
   Extraction refuses a member or hard link that leaves the destination (a hard
   link is resolved from the archive root), and tarfile's `data` filter repeats
   the checks. The lane refuses to extract when
