@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -627,6 +628,16 @@ class InputTests(unittest.TestCase):
             deleted, missing = ct.delete_paths(root, ["a/gone.hpp", "a/none.hpp"])
             self.assertEqual((deleted, missing), (1, ["a/none.hpp"]))
             self.assertTrue((root / "a/stay.hpp").exists())
+
+    def test_trial_names_the_ui_it_configures(self):
+        self.assertEqual(ct.ui_arguments("pulp"), ["-DPULP_UI_FROM_VELLUM_IN_TREE=OFF"])
+        # Each package the root CMakeLists.txt refuses the mode without.
+        root = Path(ct.__file__).resolve().parents[2] / "CMakeLists.txt"
+        text = root.read_text(encoding="utf-8")
+        needed = set(re.findall(r"PULP_UI_FROM_VELLUM_IN_TREE needs (PULP_\w+)=ON", text))
+        needed |= set(re.findall(r'"(PULP_ENABLE_PULP_VELLUM_AUDIO)=ON, the packages', text))
+        self.assertEqual(set(ct.ui_arguments("vellum")),
+                         {f"-D{o}=ON" for o in needed | {"PULP_UI_FROM_VELLUM_IN_TREE"}})
 
     def test_analyze_log_writes_a_report_and_exits_0_on_failures(self):
         with tempfile.TemporaryDirectory() as tmp:

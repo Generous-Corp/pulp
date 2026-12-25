@@ -63,7 +63,7 @@ jobs:
 
       - name: Configure focused benchmark build
         run: |
-          cmake -S . -B build-timeline-hardening -G Ninja \
+          cmake -S . -B build-timeline-hardening -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_TESTS=ON \
             -DPULP_BUILD_EXAMPLES=OFF \

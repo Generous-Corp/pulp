@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_BUILD_TESTS=ON \
             -DPULP_ENABLE_GPU=ON -DPULP_ENABLE_SCENE3D=ON \
             -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build"
@@ -161,13 +161,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_BUILD_TESTS=ON \
             -DPULP_ENABLE_GPU=ON -DPULP_ENABLE_SCENE3D=ON \
             -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build"
 
       - name: Build pulp-cpp proof target
         shell: bash
+        env:
+          # The build's job count only runs Visual Studio projects side by side.
+          # This compiles the files of each project in parallel too. Each project
+          # uses all cores, so the compilers multiply with the job count: hosted
+          # machines only. Git Bash would rewrite the spelling /MP as a path.
+          CL: ${{ runner.environment == 'github-hosted' && '-MP' || '' }}
         run: |
           set -euo pipefail
           tools/ci/governed-build.sh cmake --build "$PULP_BUILD_DIR" \

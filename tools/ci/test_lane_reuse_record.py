@@ -88,8 +88,15 @@ class LaneReuseRecordTests(unittest.TestCase):
         self.assertNotIn("--output-junit", calls[0]["ctest"])
         self.assertFalse((self.out / "job.json").exists())
 
+    def file_clock(self) -> float:
+        """Now, as the filesystem stamps it: the clock report mtimes are on."""
+        probe = self.root / "clock-probe"
+        probe.write_text("", encoding="utf-8")
+        return probe.stat().st_mtime
+
     def test_with_the_directory_the_run_is_recorded_as_a_lane_run(self) -> None:
-        rc = self.run_stage({lrr.RECORD_DIR_ENV: str(self.out), "FAKE_CTEST_RC": "8"})
+        with mock.patch.object(lrr.time, "time", self.file_clock):
+            rc = self.run_stage({lrr.RECORD_DIR_ENV: str(self.out), "FAKE_CTEST_RC": "8"})
         self.assertEqual(rc, 8, "the stage's verdict is ctest's")
         ctest, recorder = self.calls()
         junit = self.out / "suites" / "full" / "ctest.junit.xml"

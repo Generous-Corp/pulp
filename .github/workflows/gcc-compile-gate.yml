@@ -115,7 +115,7 @@ jobs:
           # core library targets instead of hard-coding a list that goes stale.
           mkdir -p build-gcc/.cmake/api/v1/query
           touch build-gcc/.cmake/api/v1/query/codemodel-v2
-          cmake -S . -B build-gcc \
+          cmake -S . -B build-gcc -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc \
             -DCMAKE_CXX_COMPILER=g++ \

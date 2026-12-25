@@ -1,0 +1,43 @@
+{
+  "id": "coremidi-test-waits-for-server",
+  "title": "The CoreMIDI shared-client test waits for the MIDI server before asking for the process client",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "a3520e12-dc05-4e86-96ac-a7b71271bb49",
+  "owned_paths": [
+    "test/test_coremidi_shared_client.cpp",
+    "docs/status/sequencer-exposure/rows/coremidi-test-waits-for-server.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_coremidi_shared_client.cpp",
+      "needles": [
+        "void wait_for_midi_server()",
+        "REQUIRE(after != 0);",
+        "REQUIRE(first == second);"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Test timing only; the CoreMIDI backend is unchanged."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "No timeline CLI behaviour changes."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP operation or timeline authority changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live product control or capability is added."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "Test only; no agent capability is advertised."
+    }
+  }
+}

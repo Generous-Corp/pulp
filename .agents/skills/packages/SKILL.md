@@ -676,6 +676,12 @@ claimed by `pulp-runtime`, not by a target name that never exists.
 (`<build>/pulp-notices/<format target>/ThirdPartyNotices.report.json`, never in the
 bundle) shows closure targets no entry claims.
 
+Copy a license text whole, from the pinned revision. The strict audit fails on a
+BSD, zlib or MIT text that stops early, also when a whole one follows in the same
+section. Skia, Dawn and SDL3 contain more libraries than NOTICE.md lists; their
+`notice_texts` files (`tools/deps/NOTICE-<name>.txt`) are written by
+`python3 tools/deps/bundled_license_texts.py --write`, never by hand.
+
 ## Prebuilt platform slices
 
 When a prebuilt Skia release gains a Windows platform slice, keep the exact

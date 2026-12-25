@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/deps/audit.py",
   "inputs": [
+   "CMakeLists.txt",
    "tools/ci/tart-provision.sh",
    "tools/cmake",
    "tools/cmake/PulpFetchContent.cmake",
@@ -10,14 +11,18 @@
    "tools/cmake/PulpGpuRuntimeRecord.cmake",
    "tools/cmake/PulpVellumLock.cmake",
    "tools/cmake/PulpWgpuNative.cmake",
+   "tools/deps/NOTICE-Dawn.txt",
+   "tools/deps/NOTICE-SDL3.txt",
+   "tools/deps/NOTICE-Skia.txt",
    "tools/deps/audit.py",
+   "tools/deps/bundled_license_texts.py",
    "tools/deps/cmake_commands.py",
    "tools/deps/gpu_runtime_driver.cmake",
+   "tools/deps/license_texts.py",
    "tools/deps/manifest.json",
    "tools/deps/pin_transition.json",
    "tools/deps/pinned_fetch.py",
    "tools/deps/pulp_lock.py",
-   "tools/deps/v8_notices.py",
    "tools/deps/vellum_release.py",
    "tools/packages/test-stubs",
    "tools/scripts/bundle_vellum_sdk.py"

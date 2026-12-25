@@ -30,6 +30,10 @@ because native and POSIX paths cannot be reconciled safely). The main Windows
 matrix follows the same rule, so custom runner selectors cannot bypass the
 worker governor.
 
+Each workflow that configures Pulp also names which UI it builds, with
+`-DPULP_UI_FROM_VELLUM_IN_TREE`. The GCC compile, drift and cross-platform gates
+pass `OFF`; the build gate passes the mode its runner's release SDK ships. See [Which UI a lane builds](test-lanes.md#which-ui-a-lane-builds).
+
 > Setting up a dedicated machine as a persistent CI runner? See
 > [self-hosted-runner.md](self-hosted-runner.md) for the walkthrough
 > + first-run gotchas (git-lfs hook conflict, Xcode license,
@@ -45,7 +49,8 @@ This is required for generic HTML source-to-native tests: the browser capture is
 the visual reference for Skia lowering. The local runner image does not need a
 mutable global browser, but the workflow must fail if the pinned archive cannot
 be downloaded, verified, extracted, or executed; a skipped browser comparison
-is not a passing fidelity gate.
+is not a passing fidelity gate. A download that receives nothing for 60 seconds
+is dropped and retried.
 
 The browser-capture Node tests are intentionally split by execution contract:
 dependency-free units, the serial real-Chromium integration file (with its own
@@ -2451,7 +2456,8 @@ repeating the covered suites on the next host.
 When a quick check fails, `gates.sh` skips the stages that take minutes
 (generated test manifests, source suites, the sync job's commands and the shell
 cache tests) and lists them NOT CHECKED, because the run has failed already. The
-quick checks after them still run. `--keep-going` runs everything, to see every
+quick checks after them still run. When the generated test manifests fail, the
+long stages after that one are skipped the same way. `--keep-going` runs everything, to see every
 failure in one run.
 
 Knobs, each of which prints NOT CHECKED when it skips something:
@@ -3407,6 +3413,9 @@ fails is never in their shared set), a leg that ran no test step is not
 evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
+
+The same artifact carries `test/fail-below-artifacts/` when the browser-HTML
+`--fail-below` case fails: the captured reference, the render and the diff.
 
 **Contexts are read from their own check suite.** A required context produced
 by a workflow other than `build.yml` is read from that merge-group run's check
@@ -4826,6 +4835,12 @@ head issues a receipt" in the CI skill).
 
 ### The tier record the arm guard reads
 
+The publisher is off: its job runs only when the repository variable
+`PULP_MACOS_TIER_RECORD` is `on`. `.shipyard/config.toml` names no tiered
+check, so the guard reads no record. To opt in, set the variable, add the App's
+secrets and `[queue] tiered_required_checks`, and remove the variable gate and
+its test.
+
 Shipyard's queue-arm-guard does not read `shipyard-test-tier` annotations, since
 any step, including the code under test, can print one. It reads a *tier
 record* instead (Shipyard `docs/ghapp-guards.md`, "A tiered required check must
@@ -5844,6 +5859,9 @@ python3 tools/scripts/fleet_snapshot.py --tartci /path/to/tartci --check   # 1 =
 
 `--check` compares registrations only (provenance metadata is expected to
 move) and names every host, lane, or registration added, removed, or changed.
+It fails (exit 1) only when a registration of the Pulp repository was removed or
+changed. Added supply and other repositories' lanes are a warning: refresh the
+file with the next change, no red check asks for it.
 `runner-topology-check.yml` runs it hourly against a fresh shallow clone of the
 public tartci repo on Python 3.12 (tomllib), and a stale snapshot joins the
 same finding and tracking issue as a live routing violation; a failed clone is
