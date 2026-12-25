@@ -65,6 +65,13 @@ TEST_CASE("GpuAudioProgramDescriptor validates a prepared shared program", "[gpu
     CHECK(program.provider_owned_resources);
 }
 
+TEST_CASE("GpuAudioProgramDescriptor accepts the A2 program kind without advertising execution",
+          "[gpu_audio][program][a2]") {
+    auto program = valid_shared_program();
+    program.kind = GpuAudioProgramKind::NeuralA2;
+    CHECK(validate_gpu_audio_program(program).accepted());
+}
+
 TEST_CASE("GpuAudioStatus preserves provider, delivery, and fallback meanings",
           "[gpu_audio][status]") {
     GpuAudioStatus status;
