@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_core_vellum_direction.py",
   "inputs": [
+   "CMakeLists.txt",
    "core",
    "core/audio/CMakeLists.txt",
    "core/gpu_audio/CMakeLists.txt",

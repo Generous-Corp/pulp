@@ -6,6 +6,7 @@
    ".github/vellum-export-receipt",
    ".github/vellum-export-receipt/pin.json",
    ".github/workflows",
+   "CMakeLists.txt",
    "core/authoring_capsule",
    "core/authoring_capsule/CMakeLists.txt",
    "core/canvas",
