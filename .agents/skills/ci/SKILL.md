@@ -90,6 +90,8 @@ on a real PR. Do them in order.
    the run ends with the five slowest. The same data is appended as it happens to
    `build/gates-stages/<run id>.jsonl`, one file per run, so a killed run still
    shows the stage it was in (a `stage_start` with no `stage_end`).
+   System bash 3.2 has no `EPOCHREALTIME`; the stage times then come from `python3`,
+   and fall back to whole seconds without it.
    Two lanes read their commands from the CI jobs themselves, so a step added
    there reaches `gates.sh` with no edit: the required `Enforce version & skill
    sync` job's `python3 <script>` commands that `gates.sh` has no block for
