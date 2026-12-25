@@ -2,12 +2,14 @@
 
 #include "js_trace_scopes.hpp"
 
+#include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
 
 #include <choc/text/choc_JSON.h>
 
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 
 namespace pulp::view {
 
@@ -472,6 +474,48 @@ void dispatch_callback_only(const std::shared_ptr<BridgeCallbackState>& alive,
     js.append(payload_expr.data(), payload_expr.size());
     js += ")";
     safe_dispatch_eval(alive, engine, js, event_name.c_str());
+}
+
+static void invoke_or_throw(ScriptEngine& engine, std::string_view receiver, std::string_view type,
+                            const choc::value::Value& payload, std::string_view id,
+                            std::string_view context) {
+    const std::string label =
+        context.empty() ? std::string{"native message dispatch"} : std::string{context};
+    try {
+        engine.invoke(receiver, std::string{type}, payload, std::string{id});
+    } catch (const choc::javascript::Error& e) {
+        runtime::log_error("PULP_INVOKE_THROW: name={} receiver={} choc_error={}", label, receiver,
+                           e.what());
+        throw std::runtime_error("failed to invoke " + label + ": " + e.what());
+    } catch (const std::exception& e) {
+        runtime::log_error("PULP_INVOKE_THROW: name={} receiver={} std_error={}", label, receiver,
+                           e.what());
+        throw std::runtime_error("failed to invoke " + label + ": " + e.what());
+    } catch (...) {
+        runtime::log_error("PULP_INVOKE_THROW: name={} receiver={} unknown_exception", label,
+                           receiver);
+        throw std::runtime_error("failed to invoke " + label + ": unknown exception");
+    }
+}
+
+void WidgetBridge::dispatch_native_message(std::string_view receiver, std::string_view type,
+                                           const choc::value::Value& payload, std::string_view id,
+                                           std::string_view context) {
+    if (receiver.empty()) {
+        throw std::invalid_argument("native message receiver must not be empty");
+    }
+    // The receiver may close the editor. That releases this bridge and its
+    // engine, so keep them until this call returns.
+    const EditorCallScope call;
+    const auto repaint_generation_before = repaint_request_generation_;
+    const DamageLedger ledger = damage_ledger();
+    invoke_or_throw(engine_, receiver, type, payload, id, context);
+    engine_.pump_message_loop();
+    // Closed: the views may be gone.
+    if (engine_.closed())
+        return;
+    if (repaint_request_generation_ == repaint_generation_before)
+        request_repaint_after(ledger);
 }
 
 } // namespace pulp::view

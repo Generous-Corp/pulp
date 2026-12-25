@@ -1021,4 +1021,4 @@ event/reload lifecycle fixes for CSS-backed widget trees; they do not add or
 reclassify any CSS property in the compatibility matrix.
 
 A handler may also close its editor. Style writes in the rest of that handler
-then have no effect.
+then have no effect. The receiver of a native message is a handler in this sense.
