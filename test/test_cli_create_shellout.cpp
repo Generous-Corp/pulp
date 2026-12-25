@@ -1596,9 +1596,8 @@ TEST_CASE("pulp-cpp create --ui vellum rejects an installed SDK without Pulp::ve
     INFO(result.stderr_output);
     REQUIRE_FALSE(result.timed_out);
     REQUIRE(result.exit_code != 0);
-    CHECK(result.stderr_output.find("Pulp SDK's optional pulp-vellum integration") !=
-          std::string::npos);
-    CHECK(result.stderr_output.find("Pulp::vellum") != std::string::npos);
+    CHECK(result.stderr_output.find("does not include the Vellum UI") != std::string::npos);
+    CHECK(result.stderr_output.find("without --ui") != std::string::npos);
     CHECK_FALSE(fs::exists(out_dir));
 }
 
@@ -1618,6 +1617,6 @@ TEST_CASE("pulp-cpp create --ui vellum rejects an SDK exporting only Pulp::vellu
                              source_root());
     REQUIRE_FALSE(result.timed_out);
     REQUIRE(result.exit_code != 0);
-    CHECK(result.stderr_output.find("Pulp::vellum") != std::string::npos);
+    CHECK(result.stderr_output.find("does not include the Vellum UI") != std::string::npos);
     CHECK_FALSE(fs::exists(out_dir));
 }
