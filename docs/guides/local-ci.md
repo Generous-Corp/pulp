@@ -4559,15 +4559,31 @@ literally; a padded value is not this mode.
 
 Two kinds of pull request into `main` keep the full lane:
 
-- one whose changed files need the installed GPU-audio SDK
+- one whose installed SDK a downstream consumer may try before it lands. Its
+  files must select the installed-SDK proof
   (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
-  `tools/scripts/classify_changes.py`), because only a building pull-request
-  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
-  that downstream consumers validate against;
+  `tools/scripts/classify_changes.py`), and one of them must be in the shorter
+  `UNMERGED_SDK_PATTERNS` in `tools/ci/macos_pr_lane.py`: `core/gpu_audio/**`,
+  or the capability manifest and the scripts that write and prove it. That head
+  publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact;
 - one whose changed-file list cannot be read in full.
 
 A pull request into any other base, such as `develop/**`, has no merge queue
 and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Any other change that selects the proof, such as a test registered in a
+`.cmake` file, takes the contract lane. Its merge group still runs the proof in
+the full suite and publishes the artifact for the merge-group commit. To get the
+artifact from any other branch before it lands, dispatch `build.yml` on that
+branch without `pr_number`:
+
+```bash
+gh workflow run build.yml --ref <branch> -f run_windows=false
+```
+
+A dispatch always builds in full and publishes the SDK of the branch's head
+commit. With `pr_number` it tests the pull request's merge commit and publishes
+no SDK.
 
 Everything else about the `macos` check is unchanged. A skip-safe change still
 bypasses the macOS build on the pull request through the existing skip-safe

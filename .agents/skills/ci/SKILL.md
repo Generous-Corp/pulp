@@ -704,8 +704,12 @@ With the variable set to exactly `merge-queue`, a native pull request into
 `pr-guard`, no build) and is green in minutes; its merge group's `macos` is
 satisfied by a full run, a skip-safe result or a verified exact-tree receipt,
 and a failure there ejects the pull request. A
-pull request into another base, one whose files need the installed GPU-audio
-SDK artifact, or one whose file list cannot be read keeps the full lane.
+pull request into another base, one that changes what a consumer tries from an
+unmerged SDK (`UNMERGED_SDK_PATTERNS` in `tools/ci/macos_pr_lane.py`), or one
+whose file list cannot be read keeps the full lane. A `.cmake` or
+`CMakeLists.txt` edit alone does not: the merge group runs the installed-SDK
+proof for it. For an SDK artifact from any other branch, dispatch `build.yml` on
+it without `pr_number`; a `pr_number` dispatch publishes none.
 Skip-safe, clean-merge and exact-tree receipt paths are unchanged. No
 `macos-ci` label or full-lane dispatch is needed, and the approval workflows
 below stay off because they act only on exactly `true`. A green PR-head
@@ -3394,7 +3398,8 @@ Four things bite when touching this:
 ### Exact GPU-audio SDK artifacts
 
 When `agent-capability-installed-sdk` is required for an ARM64 macOS capability
-change, `build.yml` installs the tested Release build and publishes
+change, a run that builds (a merge group, a dispatch without `pr_number`, or a
+full-lane pull request) installs the tested Release build and publishes
 `pulp-gpu-audio-sdk-<sha>-macos`. The archive and adjacent JSON receipt contain
 the same checkout's `PulpConfig.cmake`, public headers, libraries, source SHA,
 and per-file hashes. Downstream validation must use that exact prefix and the
