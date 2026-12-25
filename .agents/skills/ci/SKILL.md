@@ -1528,6 +1528,12 @@ Bootstrap also tries the original `PYTHON` command or path as its venv base:
 an override can meet the version floor while still needing the declared modules.
 Do not replace that override with the picker's fallback before bootstrap runs.
 
+## Off-gate reports are grouped by lane and ref
+
+`offgate-report.yml` keys its concurrency group on both. A group keeps one
+pending run, so grouped by lane alone a pull request's report, which writes
+nothing, could cancel main's.
+
 ## Every test file must run somewhere
 
 `unregistered-tests-check` fails when a tracked `tools/**/test_*.py` is invoked by
