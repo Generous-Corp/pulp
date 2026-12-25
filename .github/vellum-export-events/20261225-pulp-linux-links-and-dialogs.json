@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-pulp-linux-links-and-dialogs",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T04:30:00Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/platform/include/pulp/platform/file_dialog.hpp",
+    "core/platform/include/pulp/platform/open_url.hpp",
+    "core/platform/src/dialog_internal.hpp",
+    "core/platform/src/dialog_worker.hpp",
+    "core/platform/src/file_dialog_async.cpp",
+    "core/platform/src/platform_dialogs_stub.cpp",
+    "core/platform/src/reveal_in_file_manager.cpp",
+    "core/view/src/file_browser.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Pulp now opens links and shows asynchronous file dialogs on Linux, and starts xdg-open without the host's LD_LIBRARY_PATH. Vellum has the same gaps in its own copy and ports the fix under its own issue rather than through a re-export.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1603",
+  "covers_commits": [
+    "55324adf2caacc825d0d08d10b5bed4220cb897b"
+  ]
+}
