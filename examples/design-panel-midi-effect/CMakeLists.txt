@@ -46,7 +46,13 @@ pulp_add_plugin(PulpDesignArp
 
 # AUv3 fans out into several targets; some are utility targets that cannot
 # carry include dirs, so the type is checked rather than assumed.
-foreach(_fmt IN ITEMS VST3 CLAP Standalone AU AUv3 AUv3Framework AUv3Host)
+# On macOS the AUv3 extension and its host app are stubs around the framework,
+# so only the framework takes the editor code. On iOS the extension holds it.
+set(_editor_formats VST3 CLAP Standalone AU AUv3Framework)
+if(PULP_IOS)
+    list(APPEND _editor_formats AUv3)
+endif()
+foreach(_fmt IN LISTS _editor_formats)
     if(TARGET PulpDesignArp_${_fmt})
         get_target_property(_kind PulpDesignArp_${_fmt} TYPE)
     endif()

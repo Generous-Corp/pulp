@@ -1058,6 +1058,24 @@ how the echo got through. Do not "fix" it to Main.
 
 Coverage: `pulp-test-host-parameter-edit`.
 
+### A host may close the editor, or drop the plug-in, inside `performEdit()`
+
+`beginEdit`, `performEdit` and `endEdit` run host code, and the host may close
+the editor or release its last reference to the plug-in there. After such a call
+returns, do not use `this`, the store or the editor unless something you hold
+proves they are still there:
+
+- The value callback in `PulpVst3Processor::initialize` holds a reference to the
+  plug-in for as long as it runs.
+- `HostParameterEditBridge` checks `lifetime_` between its own callbacks, and
+  `StateStoreParamPort` checks `Link::connected()` between its store calls.
+- Code that calls a `StateStore` and may reach the host keeps
+  `StateStore::lifetime()` and checks it before the next use of the store.
+
+A new callback into the host needs the same. The cases are in
+`test/test_editor_host.cpp` (`[editor-host]`); run them under a memory checker,
+because a plain pass alone is not conclusive.
+
 ### A plug-in that mirrors host automation back is not an edit
 
 Host automation arrives on the audio thread and the plug-in may later

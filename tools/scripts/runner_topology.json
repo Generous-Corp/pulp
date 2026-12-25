@@ -40,11 +40,11 @@
   "_note_sentinels": "Magic values that mean 'this lane is deliberately switched off', not a label to route to. `build.yml` documents `local-only` as the explicit off switch for macOS overflow — emptiness cannot disable it, because GitHub treats unset and empty identically and the workflow's `||` default re-fills it.",
   "routing_controls": {
     "PULP_LOCAL_MAC_RUNNER_LABEL": {
-      "expect": "pulp-gate-fast",
+      "expect": "pulp-build-pr-head",
       "unset_fallback": "pulp-gate-fast"
     }
   },
-  "_note_routing_controls": "Exact-value controls that affect routing without being runs-on selectors. The overflow busy probe must name a label the required macOS gate actually dispatches, or it cannot observe the capacity it is deciding about. The original rationale for pinning it -- that an idle M1 which cannot serve the gate would otherwise suppress overflow -- does not hold: M1 is in the gate pool on equal terms with M3 and M5, and was observed executing the required `macos` job on runners m1-pulp-gate-slot2-02-46804-2 and -3 (2026-09-16). The live gap is a different one: build.yml removes pulp-gate-fast and appends exactly one event-class label, so a dispatched gate job never carries this value and the probe counts zero. Measured 2026-09-15 across four consecutive build.yml runs: 0 of 4 macos jobs carried pulp-gate-fast, 4 of 4 carried pulp-build-pr-head. That is inert while overflow is contracted to the local-only sentinel, so it is recorded here rather than retuned blind; re-tune this control as part of re-enabling overflow.",
+  "_note_routing_controls": "Exact-value controls that affect routing without being runs-on selectors. The overflow busy probe must name a label the required macOS gate actually dispatches, or it cannot observe the capacity it is deciding about. The original rationale for pinning it -- that an idle M1 which cannot serve the gate would otherwise suppress overflow -- does not hold: M1 is in the gate pool on equal terms with M3 and M5, and was observed executing the required `macos` job on runners m1-pulp-gate-slot2-02-46804-2 and -3 (2026-09-16). The live gap is a different one: build.yml removes pulp-gate-fast and appends exactly one event-class label, so a dispatched gate job never carries this value and the probe counts zero. Measured 2026-09-15 across four consecutive build.yml runs: 0 of 4 macos jobs carried pulp-gate-fast, 4 of 4 carried pulp-build-pr-head. That is inert while overflow is contracted to the local-only sentinel, so it is recorded here rather than retuned blind; re-tune this control as part of re-enabling overflow. The control and the gate selector were since set to pulp-build-pr-head on purpose, which a dispatched PR-head job does carry.",
   "event_class_v2": {
     "variable": "PULP_LOCAL_MACOS_RUNS_ON_JSON",
     "repo": "Generous-Corp/pulp",
@@ -77,7 +77,7 @@
       }
     ]
   },
-  "_note_event_class_v2": "The repo variable remains the reviewed pre-dispatch selector. build.yml removes omit_labels and adds exactly one class label. TartCI source profiles declare assignment_mode, the post-transform base labels, and both tier rows, but no fixed priority: provider code derives 110 for merge-group and 100 for PR-head. Optional --fleet-profile/--fleet-receipt/--fleet-source-manifest fixtures let the checker reconcile source, installed receipt, and private desired-fleet evidence without querying a host or copying repo-specific labels into generic Shipyard/TartCI code.",
+  "_note_event_class_v2": "The repo variable remains the reviewed pre-dispatch selector. build.yml removes omit_labels and any class label the selector already carries, then adds exactly one class label. TartCI source profiles declare assignment_mode, the post-transform base labels, and both tier rows, but no fixed priority: provider code derives 110 for merge-group and 100 for PR-head. Optional --fleet-profile/--fleet-receipt/--fleet-source-manifest fixtures let the checker reconcile source, installed receipt, and private desired-fleet evidence without querying a host or copying repo-specific labels into generic Shipyard/TartCI code.",
   "service_evidence": {
     "lookback_hours": 720,
     "runs_per_workflow": 20,
@@ -126,7 +126,7 @@
         "ARM64",
         "pulp-build",
         "pulp-build-vm",
-        "pulp-gate-fast"
+        "pulp-build-pr-head"
       ],
       "provisioning": "ephemeral",
       "severity": "required"
@@ -168,7 +168,7 @@
     },
     {
       "variable": "PULP_RELEASE_MACOS_RUNS_ON_JSON",
-      "purpose": "Release macOS legs: release-cli darwin-arm64/darwin-x64 (resolve_release_runners.py), sign-and-release, and release-path-pr-gate's legacy fallback. Deliberately SET to the base gate label set, so release jobs ride idle `pulp-gate` runners: TartCI event-class-v2 gate slots mint only for `Build and Test` jobs carrying a class label and skip release jobs, but GitHub hands a queued release job to any idle registered gate runner whose labels are a superset. Service is therefore opportunistic (see opportunistic_service) and depends on concurrent gate demand. The dedicated `pulp-build-vm-release` lane (m5 `pulp-release`, which yields to `Build and Test`) is unused pending the release-class redesign. UNSETTING this variable is NOT a rollback: the resolver falls through to PULP_LOCAL_MACOS_RUNS_ON_JSON (unset_fallback), whose `pulp-gate-fast` no registration advertises. The served break-glass rollback is to SET break_glass_rollback, GitHub-hosted macos-15 (slower to schedule, always dispatchable).",
+      "purpose": "Release macOS legs: release-cli darwin-arm64/darwin-x64 (resolve_release_runners.py), sign-and-release, and release-path-pr-gate's legacy fallback. Deliberately SET to the base gate label set, so release jobs run on `pulp-gate` runners. TartCI release tiers on those slots mint for `Release CLI`, `Sign and Release` and `Release-path PR gate`. No registration mints for `Nightly iOS compile gate`, which uses the same labels, so its service is opportunistic (see opportunistic_service): it rides whichever gate runner is idle. UNSETTING this variable is NOT a rollback: the resolver falls through to PULP_LOCAL_MACOS_RUNS_ON_JSON (unset_fallback), whose `pulp-build-pr-head` class no release registration is minted for. The served break-glass rollback is to SET break_glass_rollback, GitHub-hosted macos-15 (slower to schedule, always dispatchable).",
       "expect": [
         "self-hosted",
         "macOS",
@@ -191,11 +191,45 @@
         "ARM64",
         "pulp-build",
         "pulp-build-vm",
-        "pulp-gate-fast"
+        "pulp-build-pr-head"
       ],
       "break_glass_rollback": [
         "macos-15"
       ]
+    },
+    {
+      "variable": "PULP_RELEASE_PR_GATE_MACOS_RUNS_ON_JSON",
+      "purpose": "macOS selector for release-path-pr-gate.yml, ahead of the release and gate selectors. Set to GitHub-hosted macos-15.",
+      "expect": [
+        "macos-15"
+      ],
+      "unset_fallback": [
+        "self-hosted",
+        "macOS",
+        "ARM64",
+        "pulp-build",
+        "pulp-build-vm"
+      ],
+      "provisioning": "github-hosted",
+      "severity": "advisory",
+      "hosts": []
+    },
+    {
+      "variable": "PULP_RELEASE_SMOKE_DARWIN_RUNS_ON_JSON",
+      "purpose": "Both darwin smoke legs in release-cli.yml. Set to the base gate labels, which the release tiers on the gate slots serve, as for the release legs. Unset is GitHub-hosted macos-15.",
+      "expect": [
+        "self-hosted",
+        "macOS",
+        "ARM64",
+        "pulp-build",
+        "pulp-build-vm"
+      ],
+      "unset_fallback": [
+        "macos-15"
+      ],
+      "provisioning": "ephemeral",
+      "severity": "advisory",
+      "hosts": []
     },
     {
       "variable": "PULP_INTEL_RELEASE_MACOS_RUNS_ON_JSON",
@@ -291,21 +325,22 @@
     },
     {
       "variable": "PULP_LOCAL_WINDOWS_X64_RUNS_ON_JSON",
-      "purpose": "Default Windows x64 lane, served by one repository-scoped Proxmox VM on macpro that is rolled back to a golden snapshot before and after every job. Read by tools/scripts/windows_runner_selector.py --route callers; unset uses the lane's four capability labels, and a hosted label switches the lane off. Distinct from the ARM64 QEMU Windows lanes.",
+      "purpose": "Default Windows x64 lane, on GitHub-hosted windows-latest while the macpro Proxmox host is switched off on purpose; a hosted label turns the self-hosted lane off. Read by tools/scripts/windows_runner_selector.py --route callers. UNSETTING the variable routes back to the self-hosted macpro labels in unset_fallback, so it must stay set while macpro is off. Distinct from the ARM64 QEMU Windows lanes.",
       "expect": [
+        "windows-latest"
+      ],
+      "unset_fallback": [
         "self-hosted",
         "Windows",
         "X64",
         "pulp-build-windows-x64",
         "pulp-host-macpro"
       ],
-      "provisioning": "ephemeral",
-      "trusted_workflow_only": true,
+      "require_explicit_value": true,
+      "provisioning": "github-hosted",
       "severity": "advisory",
       "supervisor": "proxmox-windows-systemd",
-      "hosts": [
-        "macpro"
-      ]
+      "hosts": []
     },
     {
       "variable": "PULP_AUTO_LINUX_RUNS_ON_JSON",

@@ -9,7 +9,7 @@ Linux is Pulp's third supported platform. This guide covers dependencies, buildi
 - CMake 3.24+
 - ALSA development libraries
 
-The pinned m158 V8 provider has different portability evidence by architecture:
+The pinned m161 V8 provider has different portability evidence by architecture:
 `linux-x64` is measured at GLIBC 2.34, while `linux-arm64` V8 is measured at
 GLIBC 2.39 / GLIBCXX 3.4.32 and the combined Skia/Dawn/V8 ARM64 floor is still
 unknown. ARM64 packaging must measure the final binary; do not apply the x64
@@ -20,13 +20,16 @@ unknown. ARM64 packaging must measure the final binary; do not apply the x64
 ### Ubuntu / Debian
 
 ```bash
-sudo apt-get install build-essential cmake git libasound2-dev
+sudo apt-get install build-essential cmake git libasound2-dev libx11-dev libfontconfig-dev
 ```
 
+X11 and fontconfig are for plug-ins with an editor. JACK is optional: Pulp loads
+it at run time where it is installed, and a build needs nothing for it.
+`pulp doctor` checks for all of these. They are enough to build against the SDK;
+building Pulp itself needs more (see [Building from source](../build.md)).
+
 A plug-in with an editor is linked against Skia, which calls fontconfig for
-font lookup. Install fontconfig's development package on the build machine
-(`sudo apt-get install libfontconfig-dev`; `fontconfig-devel` on Fedora,
-`fontconfig` on Arch). A plug-in built with `pulp_add_plugin()`, or by linking
+font lookup. A plug-in built with `pulp_add_plugin()`, or by linking
 the installed SDK's `Pulp::view` / `Pulp::canvas`, then records `libfontconfig`
 as a needed library, so it loads in a host that has not loaded fontconfig
 itself. End users need the runtime package (`libfontconfig1`), which every
@@ -38,13 +41,13 @@ list `libfontconfig` and no `undefined symbol` lines.
 ### Fedora / RHEL
 
 ```bash
-sudo dnf install gcc-c++ cmake git alsa-lib-devel
+sudo dnf install gcc-c++ cmake git alsa-lib-devel libX11-devel fontconfig-devel
 ```
 
 ### Arch
 
 ```bash
-sudo pacman -S base-devel cmake git alsa-lib
+sudo pacman -S base-devel cmake git alsa-lib libx11 fontconfig
 ```
 
 ## External SDKs
@@ -199,7 +202,16 @@ formats when their SDK/header dependencies are enabled.
 After `pulp build`, `pulp ship package --version <version>` packages the built
 VST3, CLAP, and LV2 bundles from `build/{VST3,CLAP,LV2}` as a `.deb` in
 `artifacts/` using `dpkg-deb`. If `dpkg-deb` is not available, the command
-falls back to a `.tar.gz` archive of the available plugin format directories.
+falls back to a `.tar.gz` archive of the available plugin format directories
+and prints the reason.
+
+The package name is the product name in lower case, with `-` for spaces and
+other characters Debian does not allow: "Space Echo" becomes `space-echo`. The
+package depends on whatever its binaries link, read with `dpkg-shlibdeps`, so
+install `dpkg-dev` on the build machine; without it the package lists no
+dependencies and the command warns. Those dependencies ask for at least the
+library versions of the build machine, so build on the oldest distribution you
+support.
 
 If no VST3, CLAP, or LV2 bundles are present, the Linux package path fails
 instead of creating an empty artifact summary.

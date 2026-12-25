@@ -273,6 +273,11 @@ modification, are permitted provided that the following conditions are met:
    may be used to endorse or promote products derived from this software
    without specific prior written permission.
 
+Tint's `src/tint/utils/math/hash.h` carries this additional notice:
+
+MurmurHash3 was written by Austin Appleby, and is placed in the public
+domain. The author hereby disclaims copyright to this source code.
+
 ---
 
 ## DRACO
@@ -482,7 +487,7 @@ THE SOFTWARE.
 ## ICU
 
 ICU (International Components for Unicode) 78.2, linked through Skia's prebuilt `libskunicode_icu.a` (Skia
-`chrome/m158`) for text segmentation (line, word, sentence and grapheme
+`chrome/m161`) for text segmentation (line, word, sentence and grapheme
 breaks), bidi, normalization and character properties. The license text below
 is from https://github.com/unicode-org/icu/blob/release-78.2/LICENSE (tag
 `release-78.2`).
@@ -1936,7 +1941,7 @@ modification, are permitted provided that the following conditions are met:
    may be used to endorse or promote products derived from this software
    without specific prior written permission.
 
-Skia's m158 static libraries from `chrome/m158` and `chrome/m158-attested.2`
+Skia's m161 static libraries from `chrome/m161-attested.3`
 package the following third-party code,
 which a plug-in or app that links Skia redistributes. The inventory is the
 builder's content-addressed legal manifest for the macOS universal artifact
@@ -2526,7 +2531,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 V8 is an optional JS engine backend (selected with `PULP_JS_ENGINE=v8`;
 default is QuickJS; JSC is opt-in on Apple). Pulp ships a sealed, embeddable
-prebuilt `libv8` (version 15.8.62.6, matched to the active Skia/Dawn M158
+prebuilt `libv8` (version 16.1.169.2, matched to the active Skia/Dawn M161
 provider generation) produced by the
 [danielraffel/v8-builder](https://github.com/danielraffel/v8-builder)
 fork. The shared library exports only the `v8::`/`cppgc::` API surface,
@@ -2571,7 +2576,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `9b6edb5fb2fef91e6a999d674b03a6bbf9404835`. It adds no third-party code to a Pulp build; its Dawn is
+commit `55940e93598fe529a70da8b17015fce3d34944d4`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License
