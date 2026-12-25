@@ -372,8 +372,7 @@ TEST_CASE("timeline CLI validates edits and renders through the installed comman
 #endif
     const auto changed_project = read_text(changed_path);
     for (const auto& entry : std::filesystem::directory_iterator(temp.path()))
-        REQUIRE_FALSE(
-            entry.path().filename().u8string().starts_with(u8"changed.json.tmp."));
+        REQUIRE_FALSE(entry.path().filename().u8string().starts_with(u8"changed.json.tmp."));
 
     const auto oversized_commands = temp.path() / "oversized-commands.json";
     const auto oversized_error = temp.path() / "oversized-error.txt";
