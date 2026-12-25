@@ -271,6 +271,10 @@ Use the repository helper rather than GNU `timeout`: macOS does not provide the
 latter, and the helper terminates the whole compiler process group before
 returning the same exit-124 contract.
 
+A stopped build tested nothing, so the run is still not a pass: the watchdog's
+last step fails it (a failure, not a cancel) without filing a product tracker or
+closing an open one.
+
 The job then finishes **normally** with a loud, explicit infra-skip, and the run can
 reach a conclusive success/failure. Do **not** reach for job-level `continue-on-error`
 here: GitHub documents it for a job that *fails*, and a timeout is reported as

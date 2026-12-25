@@ -489,6 +489,12 @@ jobs:
             if [ "$a_infra" = "true" ]; then
               note=" (native Intel runner flaked with a runner-infra signature; the stable universal cross-check is green, so the product is healthy)"
             fi
+            if [ "$A_VERDICT" != "success" ]; then
+              # Nothing was built natively, so there is nothing to close an open
+              # tracker on. The last step below turns the run red.
+              echo "Native Intel did not build; leaving any open tracker as it is.${note}"
+              exit 0
+            fi
             if [ -n "${existing:-}" ] && [ "$existing_state" = "OPEN" ]; then
               gh issue comment "$existing" --repo "$repo" \
                 --body "Nightly Intel returned to green on ${RUN_URL} (sha ${RUN_SHA})${note}. Closing."
@@ -593,3 +599,15 @@ jobs:
           fi
           echo "::error::no runner picked up the native Intel job (waited ${WAITED:-?} min, labels ${LABELS})"
           exit 1
+
+      # A build the time limit stopped tested nothing. It is still not filed as a
+      # product failure, but the run it belongs to is not a pass.
+      - name: A run that built nothing on native Intel is red
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "${A_VERDICT}" = "success" ] || {
+            echo "::error::native Intel did not build (verdict=${A_VERDICT:-did-not-complete}, infra=${A_INFRA:-unknown}); nothing was tested"
+            exit 1
+          }
