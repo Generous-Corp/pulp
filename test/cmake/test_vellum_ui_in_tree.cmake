@@ -2358,7 +2358,8 @@ elseif(SCENARIO STREQUAL "real")
     message(STATUS "real: the mode registers ${_mode_count} of the default ${_default_count} tests; every other one is on the retired list")
 
     # The mode with the tests on and the GPU off: the GPU-only registrations
-    # are compiled out, so their entries (those ending in |PULP_ENABLE_GPU) are
+    # are compiled out, so their entries (those whose options, joined with "+",
+    # name PULP_ENABLE_GPU) are
     # not in force and must neither be held stale nor be asked about, while
     # every other entry still is.
     file(REMOVE_RECURSE "${FIXTURE_DIR}/real-on-tests-nogpu")
@@ -2375,7 +2376,7 @@ elseif(SCENARIO STREQUAL "real")
     set(_nogpu_listed "")
     set(_gpu_only 0)
     foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
-        if(_entry MATCHES "\\|PULP_ENABLE_GPU$")
+        if(_entry MATCHES "\\|([A-Z0-9_]+\\+)*PULP_ENABLE_GPU(\\+[A-Z0-9_]+)*$")
             math(EXPR _gpu_only "${_gpu_only} + 1")
             continue()
         endif()

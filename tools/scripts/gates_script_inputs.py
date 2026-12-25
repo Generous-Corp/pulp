@@ -93,6 +93,7 @@ CENSUS_TEST = "consumption-census-drift"
 CENSUS_SCRIPT = Path("tools/scripts/consumption_census.py")
 CENSUS_PROFILES_SCRIPT = Path("tools/scripts/census_profiles.py")
 CENSUS_PROFILES_UNAVAILABLE = 3  # census_profiles.EXIT_NOT_CONFIGURABLE
+CENSUS_PROFILES_BUSY = 4  # census_profiles.EXIT_HOST_BUSY
 CENSUS_FILE = "docs/status/consumption-profiles.json"
 CENSUS_SCHEMA = "docs/status/consumption-profiles.schema.json"
 # What a census measurement reads. census_profiles.inputs_digest hashes the same
@@ -367,6 +368,11 @@ def cmake_commands(text: str) -> Iterator[tuple[str, str]]:
                 while at < len(text) and text[at] != "\n":
                     at += 1
                 continue
+            elif text[at] == "\\":  # an escaped quote or parenthesis opens and closes nothing
+                at += 1
+                args.append(text[start:at + 1])
+                at += 1
+                continue
             depth += {"(": 1, ")": -1}.get(text[at:at + 1], 0)
             at += 1
             args.append(text[start:at])
@@ -489,10 +495,15 @@ def check_other_profiles(root: Path, verified_key: str | None) -> int:
     if rc == CENSUS_PROFILES_UNAVAILABLE:
         say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: this host cannot measure them; the lines above name them)")
         return 0
+    if rc == CENSUS_PROFILES_BUSY:
+        # Not a pass: a stale sibling profile would look the same. Not drift either: nothing has to be regenerated.
+        say("  consumption-census: NOT MEASURED: a profile this build did not measure got no lease (above), because "
+            "the host is busy. The change is not at fault, and the check stays red until it has run.")
+        return 1
     # Status 2 (an internal error), an interpreter failure, a signal (negative) or anything unexpected is
     # a failure of the check, not a reason to skip it.
     say(f"  consumption-census: census_profiles.py ended with status {rc}, which is not a verdict "
-        "(0 current, 1 drift, 3 this host cannot measure). That is a failure of the check itself:")
+        "(0 current, 1 drift, 3 this host cannot measure, 4 host busy). That is a failure of the check itself:")
     return 1
 
 
