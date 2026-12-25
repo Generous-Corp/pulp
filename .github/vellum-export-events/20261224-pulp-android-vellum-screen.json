@@ -12,6 +12,7 @@
   "vellum_needs_basis": "not_applicable",
   "vellum_needs_reason": "The Vellum Android port uses its own surface host. The stubs serve only the Pulp UI-off app.",
   "covers_commits": [
-    "ab6fe638d7f76c6fa26d10033166572167b4d690"
+    "ab6fe638d7f76c6fa26d10033166572167b4d690",
+    "1b067102c03d698e0830af2f229959465d96f0f9"
   ]
 }
