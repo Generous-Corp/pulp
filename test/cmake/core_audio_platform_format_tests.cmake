@@ -707,7 +707,9 @@ if(PULP_HAS_CLAP)
             # the full matrix is a slow lane; the robustness test below is the
             # fast per-PR proof of the checker's own deadline and JSON output.
             set_tests_properties(clap-conformance-checker PROPERTIES
-                LABELS "format;clap;tools;slow" TIMEOUT 120)
+                LABELS "format;clap;tools;slow" TIMEOUT 120
+                # A virtual Mac cannot count instructions; see the script.
+                SKIP_RETURN_CODE 77)
             add_test(NAME clap-conformance-checker-robustness
                 COMMAND ${Python3_EXECUTABLE}
                     "${CMAKE_SOURCE_DIR}/tools/audio/clap-conformance/test_clap_conformance.py"
