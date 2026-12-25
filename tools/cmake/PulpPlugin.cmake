@@ -558,6 +558,16 @@ function(pulp_add_plugin target)
                 dev.pulp.state/read@1)
         endif()
         foreach(_pulp_control_capability IN LISTS PLUGIN_CONTROL_CAPABILITIES)
+            if(_pulp_control_composition STREQUAL "contract" AND
+               _pulp_control_capability MATCHES
+               "^dev\\.pulp\\.(ui/(capture|input|observe)|logs/read|runtime/evaluate|trace/control)@1$")
+                message(FATAL_ERROR
+                    "pulp_add_plugin(${target}): '${_pulp_control_capability}' needs Pulp's own UI. "
+                    "This build takes its UI from Vellum (PULP_UI_FROM_VELLUM_IN_TREE=ON), whose "
+                    "Standalone does not serve it yet: "
+                    "https://github.com/Generous-Corp/pulp/issues/13175. Remove it from "
+                    "CONTROL_CAPABILITIES, or build Pulp with -DPULP_UI_FROM_VELLUM_IN_TREE=OFF.")
+            endif()
             if(NOT _pulp_control_capability IN_LIST _pulp_standalone_control_capabilities)
                 message(FATAL_ERROR
                     "pulp_add_plugin(${target}): '${_pulp_control_capability}' is not yet implemented by the canonical Standalone adapter")
