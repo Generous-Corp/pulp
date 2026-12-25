@@ -73,10 +73,13 @@ def _build_workflow_env_value(name: str) -> str:
 def _run(args: list[str], env_extra: dict[str, str] | None = None,
          expect_error: bool = False) -> tuple[int, str, str]:
     env = os.environ.copy()
-    # Clean any existing runner-resolver envs so parent env doesn't leak.
+    # Clean any existing runner-resolver envs so parent env doesn't leak. The
+    # event names matter too: inside a pull-request job the resolver would take
+    # these calls for a fork's and refuse every selector but a hosted one.
     for key in list(env):
         if key.startswith(("EXPLICIT_", "NAMESPACE_", "LOCAL_",
-                           "REQUESTED_PROVIDER")):
+                           "REQUESTED_PROVIDER", "GITHUB_EVENT_NAME",
+                           "GITHUB_REPOSITORY", "PR_HEAD_REPO")):
             env.pop(key, None)
     if env_extra:
         env.update(env_extra)
@@ -100,6 +103,23 @@ def _assert(condition: bool, msg: str) -> None:
 
 
 # ── build.yml parity cases ──────────────────────────────────────────────
+
+
+def test_run_ignores_the_event_of_the_job_around_it() -> None:
+    before = os.environ.get("GITHUB_EVENT_NAME")
+    os.environ["GITHUB_EVENT_NAME"] = "pull_request"
+    try:
+        _, out, _ = _run(
+            ["--target-name", "Linux (x64)", "--mode", "provider", "--github-hosted-label", "ubuntu-latest",
+             "--explicit-env", "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON"],
+            env_extra={"REQUESTED_PROVIDER": "github-hosted",
+                       "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON": '"own-label"'})
+    finally:
+        if before is None:
+            del os.environ["GITHUB_EVENT_NAME"]
+        else:
+            os.environ["GITHUB_EVENT_NAME"] = before
+    _assert(out.strip() == '"own-label"', f"the job's event changed the answer: {out!r}")
 
 
 def test_provider_github_hosted_default() -> None:
