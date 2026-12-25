@@ -199,6 +199,7 @@ def _files_to_read(repo: Path, stems: list[str]) -> list[str] | None:
             input="\n".join(stems) + "\n",
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         # git grep exits 1 when nothing matches; anything else is an error.
@@ -208,6 +209,7 @@ def _files_to_read(repo: Path, stems: list[str]) -> list[str] | None:
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if proc.returncode != 0:
