@@ -269,6 +269,14 @@ class KnownFailureTests(unittest.TestCase):
     def test_a_listed_failure_is_known_through_its_last_day(self):
         self.assertEqual(self.judge([("alpha", "run"), ("beta", "fail")], [self.entry()]), ("fail", []))
 
+    def test_ctest_failure_element_counts_as_a_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuite><testcase name="beta" status="run"><failure/></testcase></testsuite>', encoding="utf-8")
+            known = pathlib.Path(tmp) / "known.json"
+            known.write_text(json.dumps({"entries": [self.entry()]}), encoding="utf-8")
+            self.assertEqual(report.judge_failures(str(junit), str(known), self.TODAY), ("fail", []))
+
     def test_an_unlisted_failure_is_named(self):
         status, lines = self.judge([("beta", "fail"), ("gamma", "fail")], [self.entry()])
         self.assertEqual(status, "unlisted")

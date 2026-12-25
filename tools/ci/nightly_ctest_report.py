@@ -52,6 +52,16 @@ RETIRE_AFTER = 3
 
 ISSUE_RE = re.compile(r"^https://github\.com/Generous-Corp/pulp/issues/\d+$")
 
+
+def _case_failed(case: ElementTree.Element) -> bool:
+    """Return whether a CTest JUnit testcase recorded a failure.
+
+    CTest normally leaves ``status=run`` and records the outcome in a
+    ``failure`` or ``error`` child element; older fixtures may use
+    ``status=fail`` directly.
+    """
+    return case.get("status") == "fail" or case.find("failure") is not None or case.find("error") is not None
+
 # `ctest -j` prints a Start line when a test launches and a result line when it
 # ends. The progress prefix is `<done>/<total>`.
 START_RE = re.compile(r"^\s*Start\s+(\d+):\s*(.*?)\s*$")
@@ -141,7 +151,7 @@ def judge_failures(junit_path: str, list_path: str, today: dt.date) -> tuple[str
     try:
         known = load_known_failures(list_path)
         cases = ElementTree.parse(junit_path).getroot().iter("testcase")
-        failing = [case.get("name", "") for case in cases if case.get("status") == "fail"]
+        failing = [case.get("name", "") for case in cases if _case_failed(case)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ElementTree.ParseError) as error:
         return UNLISTED, [f"cannot judge the failures: {error}"]
     if not failing:
@@ -177,7 +187,7 @@ def retire_entries(junit_paths: list[str], known: dict[str, dict], previous: dic
             continue
         read += bool(cases)
         for case in cases:
-            statuses.setdefault(case.get("name", ""), set()).add(case.get("status", ""))
+            statuses.setdefault(case.get("name", ""), set()).add("fail" if _case_failed(case) else case.get("status", ""))
     complete = read == shards
     streaks: dict[str, int] = {}
     removals = []
