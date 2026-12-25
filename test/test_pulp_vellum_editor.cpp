@@ -484,11 +484,6 @@ TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-ve
     CHECK(editor->size().width == 400);
     CHECK(editor->size().height == 300);
     REQUIRE(editor->attach({.kind = pulp::format::NativeParentKind::none}));
-    // An X11 parent carries window_id, not handle; the editor must not claim a
-    // parent kind its attach path cannot use.
-    CHECK_FALSE(editor->supports_parent(pulp::format::NativeParentKind::x11_window));
-    CHECK_FALSE(
-        editor->attach({.kind = pulp::format::NativeParentKind::x11_window, .window_id = 42}));
     REQUIRE(editor->size_hints().preferred_width == editor->size().width);
     REQUIRE(editor->size_hints().preferred_height == editor->size().height);
     REQUIRE(editor->set_size({640, 480, 2.0}));
@@ -499,6 +494,41 @@ TEST_CASE("Vellum editor factory supports editor and inspector roles", "[pulp-ve
 
     editor->invalidate();
     editor.reset();
+}
+
+TEST_CASE("Vellum editor attaches to an X11 parent by its window id", "[pulp-vellum][editor]") {
+    using pulp::format::NativeParentKind;
+    FactoryReset reset;
+    StubHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options& options) {
+            auto stub = std::make_unique<StubHost>(options.size);
+            host = stub.get();
+            return stub;
+        });
+    Fixture fixture;
+    Context context(*fixture.port);
+    Processor processor;
+    pulp::vellum::EditorFactory<EmptyView> factory;
+    auto editor = factory.create(processor, context, pulp::format::EditorRole::editor);
+    REQUIRE(editor);
+    REQUIRE(host != nullptr);
+    REQUIRE(editor->supports_parent(NativeParentKind::x11_window));
+
+    // StubHost attaches only to its own address, so that address stands in for
+    // the window id. Id 0 is no window, whatever the unused handle holds.
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::x11_window}));
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::x11_window, .handle = host}));
+    CHECK_FALSE(host->is_attached());
+    // The other kinds still need a handle; an id does not replace it.
+    const auto id = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(host));
+    CHECK_FALSE(editor->attach({.kind = NativeParentKind::win32_window, .window_id = id}));
+    CHECK_FALSE(host->is_attached());
+
+    CHECK(editor->attach({.kind = NativeParentKind::x11_window, .window_id = id}));
+    CHECK(host->is_attached());
+    editor->detach();
+    CHECK_FALSE(host->is_attached());
 }
 
 TEST_CASE("Vellum view observes a bridged parameter after the UI pump", "[pulp-vellum][editor]") {

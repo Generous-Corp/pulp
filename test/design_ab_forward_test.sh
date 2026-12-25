@@ -2,6 +2,7 @@
 set -eu
 
 runner=$1
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/pulp-design-ab-forward.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
@@ -56,7 +57,9 @@ grep -qx "a'b.png" "$work/quoted-argv" || {
     exit 1
 }
 
-bundle="$(dirname "$runner")/../share/pulp/vellum-sdk/0.2.8/sdk/bin"
+version=$(sed -n 's/^ *"tag": *"v\([0-9][^"]*\)".*/\1/p' "$REPO_ROOT/pulp.lock")
+[ -n "$version" ] || { echo "pulp.lock names no Vellum tag" >&2; exit 1; }
+bundle="$(dirname "$runner")/../share/pulp/vellum-sdk/$version/sdk/bin"
 mkdir -p "$bundle"
 cat > "$bundle/vellum-design-ab" <<'STUB'
 #!/bin/sh

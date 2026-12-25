@@ -456,3 +456,7 @@ foreach(_lib IN LISTS _cli_rpath_libs)
     endif()
 endforeach()
 message(STATUS "one-device: installed pulp-cpp resolves its @rpath libraries inside the prefix")
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")

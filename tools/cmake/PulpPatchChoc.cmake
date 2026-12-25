@@ -152,6 +152,12 @@ function(pulp_patch_choc_v8 choc_source_dir)
                         iterator (key.ToLocalChecked());
                 }")
 
+    # V8 16 returns the callback's data as Local<Data>. registerFunction stores an
+    # Int32 there, so the cast is exact; older V8 already returns Local<Value>.
+    _pulp_choc_apply_patch(_pulp_choc_v8 "V8 native-callback data"
+"        auto data = info.Data()->Int32Value (localContext);"
+"        auto data = info.Data().As<v8::Value>()->Int32Value (localContext);")
+
     if(_pulp_choc_v8_crlf OR NOT _pulp_choc_v8 STREQUAL _pulp_choc_v8_original)
         _pulp_choc_write_header("${_pulp_choc_v8_header}" "${_pulp_choc_v8}")
         message(STATUS "Pulp: applied CHOC V8 compatibility patch")

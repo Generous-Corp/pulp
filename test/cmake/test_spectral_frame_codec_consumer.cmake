@@ -80,3 +80,7 @@ if(NOT _test_result EQUAL 0)
         "Spectral codec SDK consumer tests failed (${_test_result})\n"
         "${_test_output}\n${_test_error}")
 endif()
+
+# The staged SDK is the bulk of the fixture and a Debug one is large. Drop it
+# once the proof has passed; a failed run stops above and keeps it.
+file(REMOVE_RECURSE "${_prefix}")
