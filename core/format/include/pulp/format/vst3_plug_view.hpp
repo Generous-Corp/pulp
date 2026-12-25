@@ -27,7 +27,7 @@ namespace pulp::format::vst3 {
 // view tree (custom create_view() or scripted/AutoUi fallback), dispatches
 // lifecycle callbacks on the Processor, and tracks secondary views.
 class PulpPlugView : public Steinberg::CPluginView, public Steinberg::IPlugViewContentScaleSupport {
-public:
+  public:
     PulpPlugView(Processor& processor, state::StateStore& store,
                  runtime::AliveToken::Handle owner_alive = {});
     ~PulpPlugView() override;
