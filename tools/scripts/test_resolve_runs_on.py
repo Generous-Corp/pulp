@@ -112,10 +112,7 @@ def test_run_ignores_the_event_of_the_job_around_it() -> None:
         _, out, _ = _run(
             ["--target-name", "Linux (x64)", "--mode", "provider", "--github-hosted-label", "ubuntu-latest",
              "--explicit-env", "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON"],
-            env_extra={"GITHUB_EVENT_NAME": "pull_request",
-                       "GITHUB_REPOSITORY": "Generous-Corp/pulp",
-                       "PR_HEAD_REPO": "Generous-Corp/pulp",
-                       "REQUESTED_PROVIDER": "github-hosted",
+            env_extra={"REQUESTED_PROVIDER": "github-hosted",
                        "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON": '"own-label"'})
     finally:
         if before is None:
@@ -123,6 +120,20 @@ def test_run_ignores_the_event_of_the_job_around_it() -> None:
         else:
             os.environ["GITHUB_EVENT_NAME"] = before
     _assert(out.strip() == '"own-label"', f"the job's event changed the answer: {out!r}")
+
+
+def test_run_passes_the_scenario_event_to_the_resolver() -> None:
+    """A case that names its own event gets it: a fork's pull request is refused the selector."""
+    for head, expected in (("Generous-Corp/pulp", '"own-label"'), ("someone/pulp", '"ubuntu-latest"')):
+        _, out, _ = _run(
+            ["--target-name", "Linux (x64)", "--mode", "provider", "--github-hosted-label", "ubuntu-latest",
+             "--explicit-env", "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON"],
+            env_extra={"GITHUB_EVENT_NAME": "pull_request",
+                       "GITHUB_REPOSITORY": "Generous-Corp/pulp",
+                       "PR_HEAD_REPO": head,
+                       "REQUESTED_PROVIDER": "github-hosted",
+                       "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON": '"own-label"'})
+        _assert(out.strip() == expected, f"head {head}: {out!r}")
 
 
 def test_provider_github_hosted_default() -> None:
