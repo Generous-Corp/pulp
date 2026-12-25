@@ -17,7 +17,8 @@
    "tools/scripts/consumption_census.py",
    "tools/scripts/gate_python_imports_check.py",
    "tools/scripts/json_schema_lite.py",
-   "tools/scripts/test_generated_version_bump_check.py"
+   "tools/scripts/test_generated_version_bump_check.py",
+   "tools/scripts/vellum_version_gate.py"
   ],
   "kind": "python"
  }

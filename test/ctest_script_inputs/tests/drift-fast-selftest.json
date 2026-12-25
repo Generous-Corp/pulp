@@ -23,7 +23,8 @@
    "tools/scripts/gates.sh",
    "tools/scripts/hydrate_gpu_provenance_commits.py",
    "tools/scripts/json_schema_lite.py",
-   "tools/scripts/test_generated_version_bump_check.py"
+   "tools/scripts/test_generated_version_bump_check.py",
+   "tools/scripts/vellum_version_gate.py"
   ],
   "kind": "python"
  }
