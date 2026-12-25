@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "event_id": "20261225-param-port-closed-in-call",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-25T00:48:24Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/state/include/pulp/state/store.hpp",
+    "core/state/src/store.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "A parameter listener or a host callback may now close the editor, or destroy the plug-in, that called it: StateStore stops calling listeners once that has happened, and no longer calls a listener that an earlier listener of the same write removed. Vellum is past its framework transfer and changes its own copy. Its fix for closing an editor from inside a callback is tracked in the Vellum issue and carries the removed-listener part. Pulp's adapters are what hands out this store to a host, so the rest stays in Pulp.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1594",
+  "covers_commits": [
+    "93758aa0707fa4df9e5458b703310d5672c9c776",
+    "cb83a0913eff82a8afb97795b013a5858545edd9"
+  ]
+}
