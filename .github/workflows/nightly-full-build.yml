@@ -222,7 +222,7 @@ jobs:
             ctest_status=incomplete
           else
             ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify "${junit}" --exit-code "${ctest_rc}")" || ctest_status=incomplete
-            if ! python3 tools/ci/nightly_shard.py ran --inventory ctest-inventory.json --junit "${junit}"; then
+            if ! python3 tools/ci/nightly_shard.py ran --inventory ctest-inventory.json --junit "${junit}" | tee ctest-ran.txt; then
               [ "${ctest_status}" = incomplete ] || ctest_status=unrun
             fi
           fi
@@ -260,6 +260,8 @@ jobs:
             echo
             python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log \
                 --junit "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" ${incomplete}
+            # A picked test with no testcase at all is not in the summary above.
+            if [ "${TEST_STATUS}" = unrun ] && [ -f ctest-ran.txt ]; then cat ctest-ran.txt; fi
           } > ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 

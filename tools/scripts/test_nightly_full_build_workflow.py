@@ -178,6 +178,20 @@ class NightlyBudgetTests(unittest.TestCase):
     def test_status_block_reports_unrun_when_a_picked_test_has_no_result(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8, picked=("a", "b", "c")), "status=unrun")
 
+    def test_the_shard_summary_names_a_picked_test_that_is_not_in_the_results(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "tools").symlink_to(ROOT / "tools")
+            (pathlib.Path(tmp) / "ctest-ran.txt").write_text("1 picked test(s) have no result: gamma\n",
+                                                             encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": tmp, "BUILD_STATUS": "pass",
+                   "TEST_STATUS": "unrun", "CTEST_SHARD": "1", "CTEST_SHARDS": "2", "GITHUB_WORKSPACE": tmp,
+                   "GITHUB_STEP_SUMMARY": str(pathlib.Path(tmp) / "summary")}
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.steps["Record shard result"]["run"]],
+                           env=env, cwd=tmp, check=True, capture_output=True)
+            summary = (pathlib.Path(tmp) / "ctest-summary.md").read_text(encoding="utf-8")
+            self.assertIn("have no result: gamma", summary)
+
     def test_status_block_reports_unrun_when_a_test_was_not_run(self):
         missing = (("a", "run", ""), ("b", "notrun", '<skipped message="Build Dependencies Missing"/>'))
         self.assertEqual(self.run_status_block(missing, 8), "status=unrun")
