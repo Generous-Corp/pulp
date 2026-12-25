@@ -4,7 +4,10 @@ scan and the generated lane project."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -153,6 +156,42 @@ class GenerateTests(unittest.TestCase):
     def test_a_lane_suite_with_no_registration_is_refused(self) -> None:
         with self.assertRaisesRegex(lane.LaneError, "no recorded registration"):
             lane.generate(self.reg, {"pulp-test-x": {"disposition": "lane"}}, self.root / "out", self.root / "c")
+
+    def test_cases_newer_than_the_pinned_vellum_are_left_out_and_named(self) -> None:
+        guard, (header, _) = next(iter(lane.NEWER_API.items()))
+        source = self.root / "src/test/test_a.cpp"
+        source.write_text(f"int old_case;\n#ifndef {guard}\nint new_case;\n#endif\n", encoding="utf-8")
+        build = self.root / "build"
+        build.mkdir()
+        sdk = self.root / "sdk"
+        (build / "CMakeCache.txt").write_text(f"Vellum_DIR:PATH={sdk}/lib/cmake/Vellum\n", encoding="utf-8")
+        include = lane.sdk_include_from_cache(build)
+        manifest = {"pulp-test-a": {"disposition": "lane"}}
+
+        def run() -> tuple[bool, str]:
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                lane.generate(self.reg, manifest, self.root / "out", self.root / "c", sdk_include=include)
+            suites = json.loads((self.root / "out/suites.json").read_text(encoding="utf-8"))
+            return guard in suites[0]["definitions"], log.getvalue()
+
+        # Without the header nothing is known, so nothing is left out quietly.
+        with self.assertRaisesRegex(lane.LaneError, "cannot tell what the pinned Vellum has"):
+            run()
+        (include / header).parent.mkdir(parents=True)
+        (include / header).write_text("/// EditorCallScope is only named here.\n", encoding="utf-8")
+        left_out, log = run()
+        self.assertTrue(left_out)
+        self.assertIn(f"NOT RUN: the cases of pulp-test-a under {guard}", log)
+        (include / header).write_text("class EditorCallScope {\n};\n", encoding="utf-8")
+        self.assertEqual(run(), (False, ""))
+
+    def test_the_guards_in_the_tests_are_the_ones_the_lane_knows(self) -> None:
+        # A misspelt guard would never be defined, so its cases would not build.
+        sources = [(lane.REPO / path).read_text(encoding="utf-8") for path in (
+            "test/test_view_lifecycle_contract.cpp", "test/test_widget_bridge_dispatch_global_key.cpp")]
+        used = {name for text in sources for name in re.findall(r"\bPULP_LANE_VELLUM_LACKS_\w+", text)}
+        self.assertEqual(used, set(lane.NEWER_API))
 
     def test_empty_lane_generates_a_zero_suite_guard(self) -> None:
         out = self.root / "empty-out"

@@ -155,13 +155,21 @@ public:
     //
     // Non-blocking versions for editors, parented to the window that holds
     // `parent` (an NSView* on macOS): a sheet on that window, or a free
-    // standing panel when the view is not in a window yet. Each returns at
-    // once; `done` runs later, exactly once, on the main thread, unless the
-    // MainThreadScope is destroyed first, which closes the panel and drops
-    // `done`. Cancelling gives an empty result. Without a native or async
-    // backend the empty result is delivered asynchronously too, except where
-    // there is no main-thread backend at all (main_thread_supported() is
-    // false): then `done` runs inline, before the call returns.
+    // standing panel when the view is not in a window yet. Linux shows the
+    // desktop portal's dialog and does not use `parent`. No
+    // install_native_backend() call is needed. Each returns at once; `done`
+    // runs later, exactly once, on the main thread. It is dropped if the
+    // MainThreadScope is destroyed first, which also closes the panel, or if
+    // the host has withdrawn its run loop by then. Cancelling gives an empty
+    // result. Without a native or async backend the empty result is delivered
+    // asynchronously too, except where there is no main-thread backend at all
+    // (main_thread_supported() is false): then `done` runs inline, before the
+    // call returns, with what the blocking dialogs give (nothing until a
+    // backend is installed).
+    //
+    // Linux: filters and `default_path` are not applied, and a request for
+    // files and directories chooses files. A desktop without the portal gives
+    // an empty result.
 
     struct OpenRequest {
         std::string title = "Open";
