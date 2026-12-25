@@ -132,6 +132,30 @@ _expect("truncated dawn version is empty" "${_dawn}" "")
 # 7. The checked-in Skia VERSION.md parses to the release tools/deps/manifest.json
 #    pins, and to the branch-tip commit the manifest's Dawn entry names — two
 #    independent records of the same prebuilt.
+# A shared-cache generation of the pinned archive has no VERSION.md of its own.
+file(READ "${PULP_SOURCE_DIR}/tools/deps/manifest.json" _manifest)
+string(JSON _count LENGTH "${_manifest}" dependencies)
+math(EXPR _last "${_count} - 1")
+foreach(_i RANGE ${_last})
+    string(JSON _name GET "${_manifest}" dependencies ${_i} name)
+    if(_name STREQUAL "Skia")
+        string(JSON _pinned_sha GET "${_manifest}"
+            dependencies ${_i} determinism release_assets mac-arm64 sha256)
+    endif()
+endforeach()
+set(_checkout_md "${PULP_SOURCE_DIR}/external/skia-build/VERSION.md")
+file(WRITE "${WORK_DIR}/cache/.skia-asset-sha256" "${_pinned_sha}\n")
+_pulp_runtime_pins_skia_version_md("${PULP_SOURCE_DIR}" "${WORK_DIR}/cache" _md)
+_expect("cached pinned archive reads the checkout VERSION.md" "${_md}" "${_checkout_md}")
+file(WRITE "${WORK_DIR}/other/.skia-asset-sha256"
+    "0000000000000000000000000000000000000000000000000000000000000000\n")
+_pulp_runtime_pins_skia_version_md("${PULP_SOURCE_DIR}" "${WORK_DIR}/other" _md)
+_expect("an unpinned archive keeps its own identity" "${_md}" "${WORK_DIR}/other/VERSION.md")
+_pulp_runtime_pins_skia_version_md("${PULP_SOURCE_DIR}" "${WORK_DIR}/bare" _md)
+_expect("an unstamped provider keeps its own identity" "${_md}" "${WORK_DIR}/bare/VERSION.md")
+_pulp_runtime_pins_skia_version_md("${PULP_SOURCE_DIR}" "" _md)
+_expect("no SKIA_DIR reads the checkout VERSION.md" "${_md}" "${_checkout_md}")
+
 _pulp_runtime_pins_skia("${PULP_SOURCE_DIR}/external/skia-build/VERSION.md"
     _release _commit _builder_ref)
 file(READ "${PULP_SOURCE_DIR}/tools/deps/manifest.json" _manifest)

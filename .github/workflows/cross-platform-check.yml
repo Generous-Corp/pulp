@@ -138,7 +138,7 @@ jobs:
           ./setup.sh --ci --deps-only
           python3 tools/scripts/fetch_skia_for_release.py linux-x64 --dest external/skia-build \
             --cache-lock-timeout 300
-          cmake -S . -B build-x11 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build-x11 -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON -DSKIA_DIR="$PWD/external/skia-build"
           tools/ci/governed-build.sh cmake --build build-x11 --target \
             pulp-test-native-gl-surface-x11 pulp-test-plugin-view-host-factory
@@ -233,7 +233,7 @@ jobs:
           # cancelled build instead of the cross-platform signal it exists to
           # provide. Example compile coverage stays with nightly-full-build
           # (macOS, examples ON) and examples-validation.
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
             -DPULP_ENABLE_SCENE3D=ON -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build"
 
@@ -346,7 +346,7 @@ jobs:
           # cancelled build instead of the cross-platform signal it exists to
           # provide. Example compile coverage stays with nightly-full-build
           # (macOS, examples ON) and examples-validation.
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
 
       - name: Build
         shell: bash
@@ -528,7 +528,7 @@ jobs:
           # cancelled build instead of the cross-platform signal it exists to
           # provide. Example compile coverage stays with nightly-full-build
           # (macOS, examples ON) and examples-validation.
-          cmake -S . -B "$PULP_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
             -DPULP_ENABLE_SCENE3D=ON -DSKIA_DIR="$PULP_WINDOWS_SKIA_DIR"

@@ -91,6 +91,7 @@ TEST_CASE("FileDialog save_copy writes while the selected destination is owned",
     std::ifstream copied(destination, std::ios::binary);
     REQUIRE(std::string(std::istreambuf_iterator<char>(copied), {}) ==
             "exact patch bytes\n");
+    copied.close(); // Windows does not delete an open file
     FileDialog::clear_backend();
     fs::remove_all(root);
 }

@@ -80,6 +80,17 @@ artifact identities exactly match a successful PR receipt, the protected-base
 verifier derives a new merge-group-bound decision and the native repetition is
 omitted. Any missing or changed binding retains the ordinary full gate.
 
+### Which UI a lane builds
+
+Every workflow that configures Pulp passes `PULP_UI_FROM_VELLUM_IN_TREE`
+itself, so a change of the platform default cannot change what a lane tests.
+Most lanes pass `OFF` and test Pulp's own UI. The required build gate asks
+`release_build_matrix.py --runner-ui-mode` and passes `ON` where the platform's
+release SDK takes its UI from Vellum. The Vellum suite and product-smoke lanes
+pass `ON`; the Vellum SDK consumer lane builds both ways.
+`tools/scripts/test_workflow_build_dirs.py` fails when a configure names no
+mode.
+
 ## The label taxonomy (how routing works)
 
 Routing is driven entirely by CTest `LABELS`, set in each test's
@@ -312,6 +323,12 @@ stopped compiling and no Pulp check noticed.
 - **Negative control.** The compile must fail when a mirrored Vellum header is
   renamed. Clang and GCC word the missing header differently and both are
   accepted.
+- **Time limit.** The editor-host job may run for 120 minutes. A green run takes
+  75 to 80, most of it in the parameter bridge step, whose slowest test
+  (`cmake-vellum-ui-in-tree-real`) configures the whole tree several times and
+  builds parts of it. A job that reaches the limit is reported as cancelled, not
+  failed, and the steps after that point have no result: read which step was
+  running before calling the run green or red.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
   `vellum-gpu-macos-arm64-evidence` artifact with `github.token` (Vellum is
   public, but artifact downloads still need a token), checks the archive against

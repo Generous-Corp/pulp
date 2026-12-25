@@ -4,7 +4,8 @@ Pulp versions three surfaces independently:
 
 - **SDK / CLI** — `CMakeLists.txt` `project(... VERSION x.y.z)`.
   Cascades to `PULP_SDK_VERSION` in generated headers and to the
-  CLI binary's `pulp --version`. The source-only combined-installer recipe is
+  CLI binary's `pulp --version`. The MCP server, `pulp-mcp`, ships in the SDK
+  beside the CLI, so its sources in `tools/mcp/` count here too. The source-only combined-installer recipe is
   also mapped to this surface: SDK consumers execute it from a detached Pulp
   checkout at the SDK provenance SHA, so a recipe fix needs a new SDK tag even
   though the script is not installed in the SDK prefix yet. The provenance

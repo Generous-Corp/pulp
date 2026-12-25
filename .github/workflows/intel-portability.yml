@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B "${BUILD_DIR}" -G Ninja \
+          cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DPULP_ENABLE_GPU=OFF \

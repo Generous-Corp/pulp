@@ -530,6 +530,7 @@ TEST_CASE("MCP exec runs a quoted executable that takes a quoted argument", "[mc
 
 TEST_CASE("MCP CLI resolver finds Windows multi-config delegates", "[mcp][shell]") {
     TempDir project;
+    const ScopedEnvVar build_dir("PULP_BUILD_DIR", "build");
     const auto cli = project.path / "build" / "tools" / "cli" / "Release" / "pulp-cpp.exe";
     std::filesystem::create_directories(cli.parent_path());
     std::ofstream(cli) << "fake";
@@ -541,12 +542,35 @@ TEST_CASE("MCP CLI resolver finds Windows multi-config delegates", "[mcp][shell]
 TEST_CASE("MCP inspector CLI resolver selects pulp-cpp over the Rust CLI",
           "[mcp][shell][inspect]") {
     TempDir project;
+    const ScopedEnvVar build_dir("PULP_BUILD_DIR", "build");
     const auto rust_cli = project.path / "build" / "pulp";
     std::filesystem::create_directories(rust_cli.parent_path());
     std::ofstream(rust_cli) << "fake";
     const auto inspect_cli = make_fake_inspector_cli(project.path);
 
     REQUIRE(pulp_mcp::resolve_inspect_cli_binary(project.path) == inspect_cli);
+}
+
+TEST_CASE("MCP CLI resolvers use the build directory PULP_BUILD_DIR names",
+          "[mcp][shell][inspect]") {
+    TempDir project;
+    const auto named = project.path / "build-other" / "tools" / "cli" / "pulp-cpp";
+    for (const auto& cli : {named, project.path / "build" / "tools" / "cli" / "pulp-cpp"}) {
+        std::filesystem::create_directories(cli.parent_path());
+        std::ofstream(cli) << "fake";
+    }
+
+    for (const auto& value :
+         {std::string("build-other"), (project.path / "build-other").string()}) {
+        const ScopedEnvVar build_dir("PULP_BUILD_DIR", value);
+        INFO(value);
+        CHECK(pulp_mcp::resolve_inspect_cli_binary(project.path) == named);
+        CHECK(pulp_mcp::resolve_cli_binary(project.path) == named);
+    }
+    // One that does not exist falls back to build/.
+    const ScopedEnvVar missing("PULP_BUILD_DIR", "build-missing");
+    CHECK(pulp_mcp::resolve_inspect_cli_binary(project.path) ==
+          project.path / "build" / "tools" / "cli" / "pulp-cpp");
 }
 
 TEST_CASE("MCP GPU doctor resolver selects deterministic installed and build peers",
