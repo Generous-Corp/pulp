@@ -241,12 +241,6 @@ passes at `2.08`; order 16 is the smallest lever that crosses it. Useful in both
 directions: it is the break to reach for when confirming the assertion can fail,
 and it is the reason not to assume a passing run had margin to spare.
 
-**Time the chain on the thread's CPU clock.** The budget gate reads
-`CLOCK_THREAD_CPUTIME_ID`, so time given to other threads and processes on the
-same system is not charged to the chain. Time a hypervisor takes from a virtual
-machine still counts. CPU time also does not move the ratio between two kinds of
-work on a different core.
-
 ## Copy-paste prompt
 
 For a ready-to-send prompt that asks another agent to perform this workflow,

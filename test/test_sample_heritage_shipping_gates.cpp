@@ -13,7 +13,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <ctime>
 #include <limits>
 #include <numeric>
 #include <span>
@@ -244,21 +243,6 @@ SampleHeritageProfile performance_profile() {
                          std::move(bus));
 }
 
-// CPU time of the calling thread where the platform has it, so that time given
-// to other threads and processes on the same system is not counted as the
-// chain's cost. Time a hypervisor takes from a virtual machine still counts.
-// Wall time elsewhere, where the budget is not asserted.
-double measurement_clock_seconds() {
-#if defined(__APPLE__) || defined(__linux__)
-    timespec now{};
-    REQUIRE(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) == 0);
-    return static_cast<double>(now.tv_sec) + static_cast<double>(now.tv_nsec) * 1e-9;
-#else
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
-        .count();
-#endif
-}
-
 double measured_sampler_pipeline_seconds(
     const SampleHeritagePreparedProfile* profile) {
     constexpr std::size_t frames = 256;
@@ -367,9 +351,11 @@ double measured_sampler_pipeline_seconds(
     observed = observed + warmup.first;
     std::array<double, batches> elapsed{};
     for (auto& seconds : elapsed) {
-        const auto start = measurement_clock_seconds();
+        const auto start = std::chrono::steady_clock::now();
         const auto measured = run(iterations);
-        seconds = measurement_clock_seconds() - start;
+        seconds = std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
         REQUIRE(measured.second);
         observed = observed + measured.first;
     }
@@ -788,8 +774,7 @@ TEST_CASE("Representative chain stays within the shipping CPU budget",
     std::sort(ratios.begin(), ratios.end());
     const double median_ratio = ratios[ratios.size() / 2];
 #if defined(__APPLE__) && defined(__aarch64__)
-    INFO("2x shipping budget includes a 5% measurement tolerance; median chain/baseline CPU ratio "
-         << median_ratio);
+    INFO("2x shipping budget includes a 5% wall-clock measurement tolerance");
     REQUIRE(median_ratio <= shipping_budget_ratio * measurement_tolerance);
 #else
     WARN("Chain/baseline CPU ratio " << median_ratio
