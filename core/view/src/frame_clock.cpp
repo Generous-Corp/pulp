@@ -3,9 +3,7 @@
 
 namespace pulp::view {
 
-bool FrameClock::tick(float dt) {
-    const auto alive = liveness_token();
-    const auto pass = ended_passes_;
+void FrameClock::tick(float dt) {
     if (dt < 0) dt = 0;
     dt_ = dt;
     time_ += dt;
@@ -21,16 +19,12 @@ bool FrameClock::tick(float dt) {
         const int id = subscribers_[i].id;
         auto callback = subscribers_[i].callback;
         const bool keep = callback(dt);
-        if (alive.expired())
-            return false;
 
         auto it = std::find_if(subscribers_.begin(), subscribers_.end(),
             [id](const Subscriber& s) { return s.id == id; });
         if (it != subscribers_.end() && !keep) {
             it->active = false;
         }
-        if (ended_passes_ != pass)
-            return false;
     }
 
     // Compact dead subscribers
@@ -38,7 +32,6 @@ bool FrameClock::tick(float dt) {
         std::remove_if(subscribers_.begin(), subscribers_.end(),
             [](const Subscriber& s) { return !s.active; }),
         subscribers_.end());
-    return true;
 }
 
 int FrameClock::subscribe(std::function<bool(float dt)> callback) {
@@ -85,9 +78,7 @@ bool FrameClock::has_activity_subscribers() const {
     return false;
 }
 
-bool FrameClock::pump_activity(float dt) {
-    const auto alive = liveness_token();
-    const auto pass = ended_passes_;
+void FrameClock::pump_activity(float dt) {
     if (dt < 0) dt = 0;
 
     // Re-entrancy-safe like tick(): snapshot the count, re-find by id (a callback
@@ -98,8 +89,6 @@ bool FrameClock::pump_activity(float dt) {
         const int id = activity_subscribers_[i].id;
         auto callback = activity_subscribers_[i].callback;
         callback(dt);
-        if (alive.expired() || ended_passes_ != pass)
-            return false;
         // The callback may have marked this id inactive; nothing else to do.
         (void)id;
     }
@@ -108,7 +97,6 @@ bool FrameClock::pump_activity(float dt) {
         std::remove_if(activity_subscribers_.begin(), activity_subscribers_.end(),
             [](const ActivitySubscriber& s) { return !s.active; }),
         activity_subscribers_.end());
-    return true;
 }
 
 void FrameClock::reset() {

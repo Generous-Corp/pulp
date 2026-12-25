@@ -170,8 +170,8 @@ struct HostFrameTick {
     bool animating = false;
     /// True if this frame was a resume (first frame or wake-from-idle).
     bool resumed = false;
-    /// True if an activity probe closed the editor (`FrameClock::pump_activity()`). The
-    /// host that owned both is gone as well: return without touching it.
+    /// True if an activity probe closed the editor: the root left its clock, or
+    /// the clock is gone. The host may be gone as well: return without touching it.
     bool closed = false;
 };
 
@@ -220,9 +220,9 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
 /// so it already measures real time and must keep using ONE epoch with those
 /// events. Feeding it the host's presentation clock would mix epochs.
 ///
-/// False when a subscriber or an animation closed the editor (see
-/// `FrameClock::tick()`). Nothing after it ran. The host may be gone as well, so
-/// return without touching it. The host opens an
+/// False when a subscriber or an animation closed the editor: the root left its
+/// clock, or the clock is gone. No animation after it ran. The host may be gone
+/// as well, so return without touching it. The host opens an
 /// `EditorCallScope` around the whole tick, which keeps the tree until then.
 bool advance_host_frame(View* root, FrameClock& clock, float dt);
 

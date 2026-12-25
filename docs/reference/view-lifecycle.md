@@ -198,8 +198,10 @@ Rules for code that takes part:
   host's window.** The host may have destroyed all three. Use them last in the
   close itself, as `ScriptedUiSession::release_root()` does.
 - **End the native host with `PluginViewHost::close()`**, then close the bridge.
-- **A close inside a frame ends the frame.** `FrameClock::end_pass()` stops the
-  tick, so no later subscriber or animation runs on the closed editor.
+- **A close inside a frame ends the frame.** Take the root off its clock with
+  `set_frame_clock(nullptr)`. `advance_host_frame()` then runs no further
+  animation and returns false. A callback that was subscribed to the `FrameClock`
+  directly can still run in that frame, so it must not use the closed editor.
 - A view that reads the plug-in in its destructor must observe
   `EditorOwnerObserver::on_owner_released()`.
 
