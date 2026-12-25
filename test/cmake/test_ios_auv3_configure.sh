@@ -21,7 +21,10 @@ if ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
 fi
 
 build_dir="$(mktemp -d -t pulp-ios-auv3-XXXXXX)"
-trap 'rm -rf "${build_dir}"' EXIT
+# A build stopped by its timeout can still be writing here. A failed removal
+# must not replace the script's own status, which is what turns a SKIP (77)
+# into a failure under `set -e`.
+trap 'rm -rf "${build_dir}" || echo "WARN: could not remove ${build_dir}" >&2' EXIT
 
 log="${build_dir}/configure.log"
 
@@ -42,7 +45,25 @@ if command -v gtimeout >/dev/null 2>&1; then
 elif command -v timeout >/dev/null 2>&1; then
     timeout_cmd=(timeout 1200s)
 elif command -v perl >/dev/null 2>&1; then
-    timeout_cmd=(perl -e 'alarm shift; exec @ARGV' 1200)
+    # Like timeout(1), stop the command's whole process group and exit 124. A
+    # bare `alarm; exec` signals only the wrapper, and the build it started
+    # keeps running into the removal below and into later tests.
+    timeout_cmd=(perl -e '
+        my $limit = shift;
+        my $pid = fork() // die "fork: $!";
+        if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127; }
+        my $stop = sub {
+            kill "TERM", -$pid;
+            for (1 .. 50) { waitpid($pid, 1); last unless kill 0, -$pid; select(undef, undef, undef, 0.1); }
+            kill "KILL", -$pid;
+            waitpid($pid, 0);
+            exit 124;
+        };
+        local @SIG{qw(ALRM INT TERM HUP)} = ($stop) x 4;
+        alarm $limit;
+        waitpid($pid, 0);
+        exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+    ' 1200)
 else
     timeout_cmd=()
 fi
