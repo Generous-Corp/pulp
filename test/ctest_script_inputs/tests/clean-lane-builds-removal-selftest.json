@@ -1,5 +1,5 @@
 {
- "name": "clean-lane-builds-selftest",
+ "name": "clean-lane-builds-removal-selftest",
  "record": {
   "entry": "tools/scripts/test_clean_lane_builds.py",
   "inputs": [

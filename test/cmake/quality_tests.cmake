@@ -2110,10 +2110,58 @@ if(Python3_Interpreter_FOUND)
             set_tests_properties(host-vitals-selftest PROPERTIES TIMEOUT 120)
         endif()
 
-        add_test(NAME clean-lane-builds-selftest
-            COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_lane_builds
+        # The one-shot suite measured 107.988 s idle. Three independent class
+        # groups preserve all 185 tests while allowing CTest to run setup in parallel.
+        # The split runs measured 26.313 s, 29.961 s, and 25.833 s idle.
+        # 120 s, the gate's own limit, is four times the slowest measured entry.
+        add_test(NAME clean-lane-builds-core-selftest
+            COMMAND ${Python3_EXECUTABLE} -m unittest
+                test_clean_lane_builds.BuildGuards
+                test_clean_lane_builds.ArtifactGuards
+                test_clean_lane_builds.LaneGuards
+                test_clean_lane_builds.LaneRetentionGuards
+                test_clean_lane_builds.RootGuard
+                test_clean_lane_builds.Instruments
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
-        set_tests_properties(clean-lane-builds-selftest PROPERTIES TIMEOUT 120)
+        set_tests_properties(clean-lane-builds-core-selftest PROPERTIES TIMEOUT 120)
+        add_test(NAME clean-lane-builds-removal-selftest
+            COMMAND ${Python3_EXECUTABLE} -m unittest
+                test_clean_lane_builds.Removal
+                test_clean_lane_builds.QuarantineGuards
+                test_clean_lane_builds.OptOutGuards
+                test_clean_lane_builds.NestedRepositoryGuards
+                test_clean_lane_builds.DurabilityGuards
+                test_clean_lane_builds.FreshPrState
+                test_clean_lane_builds.ObjectIdShape
+                test_clean_lane_builds.ArgumentGuards
+                test_clean_lane_builds.BuildProvenance
+                test_clean_lane_builds.ActingGuards
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+        set_tests_properties(clean-lane-builds-removal-selftest PROPERTIES TIMEOUT 120)
+        add_test(NAME clean-lane-builds-integrity-selftest
+            COMMAND ${Python3_EXECUTABLE} -m unittest
+                test_clean_lane_builds.LockAndCacheFiles
+                test_clean_lane_builds.DurabilityDetails
+                test_clean_lane_builds.PlanOutput
+                test_clean_lane_builds.TrustedGit
+                test_clean_lane_builds.LiveDefaultBranch
+                test_clean_lane_builds.LeftoverVetoes
+                test_clean_lane_builds.EnrolmentMarker
+                test_clean_lane_builds.BoundIdentity
+                test_clean_lane_builds.UnfinishedOperations
+                test_clean_lane_builds.Interpreter
+                test_clean_lane_builds.ReportHygiene
+                test_clean_lane_builds.ExecutionBoundary
+                test_clean_lane_builds.AncestryOverrides
+                test_clean_lane_builds.IndexFlags
+                test_clean_lane_builds.NestedLeftovers
+                test_clean_lane_builds.DescriptorLiveness
+                test_clean_lane_builds.ContentBinding
+                test_clean_lane_builds.RootMarkerAndEscaping
+                test_clean_lane_builds.Installer
+                test_clean_lane_builds.InstrumentFailures
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tools/scripts")
+        set_tests_properties(clean-lane-builds-integrity-selftest PROPERTIES TIMEOUT 120)
 
         add_test(NAME clean-worktree-builds-selftest
             COMMAND ${Python3_EXECUTABLE} -m unittest test_clean_worktree_builds

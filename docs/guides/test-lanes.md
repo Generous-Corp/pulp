@@ -197,6 +197,8 @@ Routing is driven entirely by CTest `LABELS`, set in each test's
   the ASan lane excludes them because the instrumented prefixes exhaust a hosted
   runner's disk. `graph-paced-timing-matrix-selftest` counts wall-clock deadline
   misses, so both instrumented lanes exclude it by name; the normal lanes run it.
+  They also exclude five Python-only selftests by name, among them the three
+  `clean-lane-builds-*-selftest` entries: a sanitizer sees none of what they run.
 - **no special label** — a normal unit/integration test. Runs on the **required
   gate**. This is where the vast majority of tests belong.
 
