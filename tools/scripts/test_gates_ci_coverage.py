@@ -114,6 +114,7 @@ class GatesModeTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, target)
         for rel in ("tools/scripts/version_bump_check.py", "tools/scripts/skill_sync_check.py",
+                    "tools/scripts/sdk_public_surface_check.py",
                     "tools/scripts/versioning.json", "tools/scripts/vellum_boundary_lint.py",
                     "tools/scripts/test_shipyard_pr_watchdog.py",
                     "tools/ui-build/lint/clean_output_lint.py", "tools/ci/source_selftests.json",

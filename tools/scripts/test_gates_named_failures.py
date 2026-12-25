@@ -86,6 +86,7 @@ class StageTimingTests(unittest.TestCase):
         for rel in ("tools/scripts/gates.sh", "tools/scripts/gate_host_policy.sh"):
             self.write(rel, (ROOT / rel).read_text(encoding="utf-8"))
         for rel in ("tools/scripts/version_bump_check.py", "tools/scripts/skill_sync_check.py",
+                    "tools/scripts/sdk_public_surface_check.py",
                     "tools/scripts/versioning.json", "tools/scripts/vellum_boundary_lint.py",
                     "tools/scripts/test_shipyard_pr_watchdog.py",
                     "tools/ui-build/lint/clean_output_lint.py"):
