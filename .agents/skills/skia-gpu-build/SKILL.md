@@ -253,6 +253,9 @@ shipping artifact.
   error), which is why `pulp-test-icu-data-breaks` pins the full-data
   boundaries; a new ICU consumer (collation, time zones, number formatting)
   needs the policy in `tools/cmake/scripts/icu_data_subset.py` widened first.
+  The rewrite also sets `MH_SUBSECTIONS_VIA_SYMBOLS` on the data object. The
+  published object lacks it, and ld then keeps all the data in a binary whose
+  ICU code was dead-stripped (`ld -why_live` reports `dont-dead-strip`).
 
 - **Windows ARM64 keeps its `arm64/` slice; never flatten it.** FindSkia.cmake
   selects `build/win-gpu/lib/Release/arm64/` for an arm64-win target and refuses
