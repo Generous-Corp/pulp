@@ -34,7 +34,9 @@ on a real PR. Do them in order.
 
 1. **Run `tools/scripts/gates.sh origin/main` before every push.** It runs the
    offline gates CI runs, including both halves of the required `Vellum freeze`
-   check, over the merge-base range. **On a host that carries the required gate
+   check, over the merge-base range. After a failed quick check it skips the
+   stages that take minutes and lists them NOT CHECKED; `--keep-going` runs
+   them. **On a host that carries the required gate
    VMs it refuses its heavy half.** `tools/scripts/gate_host_policy.sh` reads
    `tartci host-profile`, not the hostname: when `TARTCI_SERVES_GATE=1` and
    `TARTCI_ROLE` is anything but `light` (today m3 `dedicated-builder`, m5 and
@@ -88,6 +90,8 @@ on a real PR. Do them in order.
    the run ends with the five slowest. The same data is appended as it happens to
    `build/gates-stages/<run id>.jsonl`, one file per run, so a killed run still
    shows the stage it was in (a `stage_start` with no `stage_end`).
+   System bash 3.2 has no `EPOCHREALTIME`; the stage times then come from `python3`,
+   and fall back to whole seconds without it.
    Two lanes read their commands from the CI jobs themselves, so a step added
    there reaches `gates.sh` with no edit: the required `Enforce version & skill
    sync` job's `python3 <script>` commands that `gates.sh` has no block for
@@ -5294,6 +5298,11 @@ issue) plus the `runner-topology-selftest` ctest. Lane→label intent lives in
 `tools/scripts/runner_topology.json` — edit a routing variable and its lane
 together, or the drift check fails. Full rationale:
 `docs/guides/local-ci.md` → "Routing contract (checked)".
+
+The macOS target selectors in `.shipyard/ci-profiles/normal-local-fast.toml`
+must carry an event-class label (`pulp-build-pr-head`). `build.yml` rewrites the
+repo variable per event but leaves an explicit dispatch selector as given, so
+`pulp-gate-fast` there queues a job that no runner advertises.
 
 Before editing a lane, run `runner_topology_check.py --mode=static` (offline,
 no token). Its `REACHABLE` means *declared* supply from the checked-in
@@ -11663,7 +11672,7 @@ Locally:
 - Every push the hook sees appends one JSON line to `~/.local/state/pulp/prepush-receipts.jsonl` (`PULP_PREPUSH_RECEIPT_LOG` overrides; dir 0700, file 0600): time, host, worktree, pushed head and refs, merge-base, whether `core.hooksPath` is `.githooks`, whether the head is a merge of the base, each gate run (with its exit) or skipped or demoted with the reason, the bypass knobs (`PULP_SKIP_PREPUSH`, `PULP_DISABLE_PREPUSH_GATES`, ...; `SHIPYARD_AGENT_ID` as present or absent only) and the exit code. When a CI check fails on a push the local gates should have caught, read the receipt for that head first: a missing line means the hook did not run. Writing it never fails a push (`tools/scripts/prepush_receipt.py`).
 - `PULP_SKIP_PREPUSH=1` does not skip skill-sync when `SHIPYARD_AGENT_ID` is set (every fleet lane exports it). The check runs directly, outside the gate supervisor, and blocks on a miss; the fix is the SKILL.md note or the `Skill-Update: skip` trailer it names. A human skip is unchanged. `tools/scripts/test_refresh_push_check.py` (`case_agent_skip_still_runs_skill_sync`) pins all four outcomes.
 - Gotcha: agent sandboxes can forbid spawning `ps`. `.githooks/lib/gate-supervisor.py` then cannot read the hook's caller, so it runs the gate supervised by the hook only and prints a `supervised by the hook only` note; the gate's verdict is still authoritative. If every gate in a push reads as failed with a Python traceback from the supervisor, the hook is broken, not the gates: fix the supervisor rather than skipping the hook.
-- Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed best-effort. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
+- Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed. The replay waits for a slow reader of a nonblocking pipe and gives up only after 5 s without progress; `cat` lost everything after 64 KB there, with the name of the failed test. `prepush_affected_tests.py` ends with one line per test that did not pass and keeps the CTest reports in `<build>/prepush-affected-junit`. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
 - A blocked pre-push ends with `FAILED GATE(S):`, one line per failing gate with the line that says why and its fix line, followed by the "gate failure(s) above" verdict. Every failure site in `.githooks/pre-push` calls `prepush_fail` (never a bare `fail=1`), which names the gate that ran last, or takes a label for a check that is not a captured gate; a gate that exits non-zero without failing the push (a skipped lane) is not named. `tools/scripts/test_prepush_gate_output.py` fails if a bare `fail=1` is added.
 - `tools/scripts/docs_noise_lint.py` (pre-push only, report mode) — scans changed/added lines for transient breadcrumbs across the markdown default scope (docs/reference + skills) **and source comments + test tags** under `core/examples/tools/test/apple/inspect/ship`. Source is diff-scoped only (never `--all`), so the historical backlog never blocks; it is comment-aware (only `//`, `/* */`, `#` comment text + string-literal Catch2 `[tag]`s, never code). Escape a legitimate line with an inline `docs-noise-lint: skip <reason>` comment. Full guidance on *writing* durable comments lives in the `code-comments` skill.
 - `tools/scripts/gates.sh` — on-demand runner for JUST the cheap gates (skill-sync + skill-path-map lint + version-bump + compat-sync + compat-aggregate + node-ABI + hotspot-size + deps-audit + codecov-config). Runs in ~1 second, exits non-zero on any hard failure with a one-liner pointing at the right surgical bypass. On a deps-audit failure (here and in the pre-push hook) the audit's own last 40 lines are printed; a network/TLS pin read is reported as `unreadable (network/TLS)` with the interpreter path, not as drift. If `python3` lacks CA certificates (python.org builds before running Install Certificates), use another interpreter or `pip install certifi`. The codecov-config gate is a *global invariant* (not diff-scoped): it runs the `test_codecov_config.py` / `test_codecov_components.py` contract tests so a new `core/<sub>/` subsystem can't land without a matching `codecov.yml` flag+component (graph/scene drifted onto main exactly this way), no platform subtree gets double-counted, and `codecov.yml`'s `ignore:` stays mirrored to `coverage_config.json`'s `diff_cover_excludes`. Needs PyYAML locally; skips cleanly if absent (the CI `codecov-config-validation` job in `coverage.yml` is the authoritative gate). Use it before `git push` when you've made changes that might touch mapped paths but you don't want to wait for the pre-push hook OR the 20-minute CI roundtrip. Independent of the git hook (no install step needed). Named to align with Shipyard's planned `shipyard gates` subcommand (see `planning/2026-05-19-shipyard-preflight-upstream-proposal.md`); avoids collision with Shipyard's existing `preflight` namespace (SSH backend reachability probes).

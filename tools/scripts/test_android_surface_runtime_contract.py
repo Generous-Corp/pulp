@@ -10,7 +10,10 @@ during surface recreation.
 from __future__ import annotations
 
 import pathlib
+import re
 import unittest
+
+import check_android_jni_exports
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -150,6 +153,31 @@ class SurfaceRuntimeOwnershipContract(unittest.TestCase):
         self.assertIn("find_package(Vellum CONFIG REQUIRED", VELLUM_ANDROID)
         self.assertIn("target_link_libraries(pulp-vellum-android INTERFACE", VELLUM_ANDROID)
         self.assertNotIn("pulp::", VELLUM_ANDROID)
+
+    def test_ui_off_defines_every_declared_native(self) -> None:
+        # The APK export check runs only on push and nightly; this is the
+        # pre-merge half: each native the app declares has a UI-off definition.
+        declared = set()
+        for path in (ROOT / "android" / "app" / "src" / "main").rglob("*"):
+            if path.suffix in (".kt", ".java"):
+                declared.update(check_android_jni_exports.declared_natives(path))
+        defined = set()
+        for source in (
+            "core/platform/src/android/jni_bridge.cpp",
+            "core/platform/src/android/ui_off_jni.cpp",
+            "core/platform/src/android/file_provider.cpp",
+            "core/platform/src/android/lifecycle.cpp",
+            "core/platform/src/android/permissions.cpp",
+            "core/platform/src/android/permissions_backend.cpp",
+            "core/audio/platform/android/audio_jni.cpp",
+            "core/audio/platform/android/tone_generator.cpp",
+            "core/midi/platform/android/android_midi.cpp",
+            "core/midi/platform/android/ble_midi_android.cpp",
+        ):
+            text = (ROOT / source).read_text(encoding="utf-8")
+            defined.update(re.findall(r"\b(Java_com_\w+)\s*\(", text))
+        self.assertTrue(declared)
+        self.assertEqual(sorted(declared - defined), [])
 
 
 if __name__ == "__main__":
