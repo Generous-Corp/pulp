@@ -69,3 +69,20 @@ TEST_CASE("A2 proof carries the private WGSL execution source", "[gpu_audio][a2]
     CHECK(kA2Wgsl.find("leaky_relu") != std::string_view::npos);
     CHECK(kA2Wgsl.find("head_weights") != std::string_view::npos);
 }
+
+TEST_CASE("A2 shader plan reserves one persistent history arena", "[gpu_audio][a2][execution]") {
+    for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
+        std::vector<float> weights;
+        std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+        const auto spec = make_spec(kind, weights, kernels, dilations, offsets);
+        const auto plan = make_a2_shader_plan(spec);
+        REQUIRE(plan.has_value());
+        REQUIRE(plan->params.size() == 7u + 5u * kA2LayerCount);
+        CHECK(plan->params[0] == spec.block_size);
+        CHECK(plan->params[1] == a2_channels(kind));
+        CHECK(plan->params[3] == plan->state_samples -
+                               std::bit_ceil(15u + spec.block_size) * a2_channels(kind));
+        CHECK(plan->state_samples > plan->params[3]);
+        CHECK(plan->params[6] == spec.offsets.scale);
+    }
+}
