@@ -3750,6 +3750,15 @@ Android branch in `core/host/CMakeLists.txt` defines `HAVE_COPY_FILE_RANGE=0`.
 The `android-build` job runs only on main pushes (it is skipped for
 `pull_request` and `merge_group`), so a host-side C break shows up only there.
 
+### NOMINMAX is defined as empty on Windows
+
+`core/host/CMakeLists.txt` passes `NOMINMAX=`, not `NOMINMAX`, to
+`pulp-host-lilv`, like the root build and `pulp_add_plugin()`. A bare `NOMINMAX`
+defines it as `1`, so a source with its own plain `#define NOMINMAX` gets MSVC
+warning C4005 (macro redefinition), an error under `/WX`. Keep the `=` in any
+new Windows target. A header that defines `NOMINMAX` itself, such as
+`dl_shim.hpp`, still needs `#ifndef` around it: SDK users may set their own value.
+
 ## Saved identity documents
 
 `GraphSerializer::to_saved_document` writes saved-identity v7: the graph
