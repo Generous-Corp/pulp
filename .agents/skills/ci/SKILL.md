@@ -34,7 +34,9 @@ on a real PR. Do them in order.
 
 1. **Run `tools/scripts/gates.sh origin/main` before every push.** It runs the
    offline gates CI runs, including both halves of the required `Vellum freeze`
-   check, over the merge-base range. **On a host that carries the required gate
+   check, over the merge-base range. After a failed quick check it skips the
+   stages that take minutes and lists them NOT CHECKED; `--keep-going` runs
+   them. **On a host that carries the required gate
    VMs it refuses its heavy half.** `tools/scripts/gate_host_policy.sh` reads
    `tartci host-profile`, not the hostname: when `TARTCI_SERVES_GATE=1` and
    `TARTCI_ROLE` is anything but `light` (today m3 `dedicated-builder`, m5 and
@@ -88,6 +90,8 @@ on a real PR. Do them in order.
    the run ends with the five slowest. The same data is appended as it happens to
    `build/gates-stages/<run id>.jsonl`, one file per run, so a killed run still
    shows the stage it was in (a `stage_start` with no `stage_end`).
+   System bash 3.2 has no `EPOCHREALTIME`; the stage times then come from `python3`,
+   and fall back to whole seconds without it.
    Two lanes read their commands from the CI jobs themselves, so a step added
    there reaches `gates.sh` with no edit: the required `Enforce version & skill
    sync` job's `python3 <script>` commands that `gates.sh` has no block for
@@ -3411,6 +3415,13 @@ at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
   undefined. The copied-RTTI half reads Itanium names and weak `W`/`V`
   letters, so on COFF it flags nothing.
 
+- **The Windows symbol tools are looked up before the build.** `windows-2022`
+  has no `llvm-undname` on `PATH`. `view_audio_archive_manifest.py msvc-tools`
+  takes `llvm-nm` and `llvm-undname` from `PATH` or Visual Studio's LLVM
+  folder, and demangles with the default MSVC toolset's `undname.exe` when
+  there is no `llvm-undname`. It installs nothing. `undname.exe` takes names as
+  arguments and prints a different format from `llvm-undname`, so the two have
+  separate parsers, and a symbol floor's text depends on which one ran.
 - **One release per platform, listed in `PLATFORMS`.** The table in
   `view_audio_archive_manifest.py` holds the tag prefix, archive name and
   runner, and the build and publish matrices come from it; a new platform is a
@@ -3437,6 +3448,12 @@ at `artifact/pulp-view-audio/<sha>`, and the Linux and Windows platforms at
   `setup.sh` and build in a job whose actions can write the default branch's
   cache scope. A contract test fails on any `actions/cache`, `setup-*` action
   or cache input in that job.
+- **The Windows rebuild reuses the build path.** MSVC writes each object's
+  absolute `.obj` path into its `.debug$S` section, so two build directories
+  never give the same `.lib`, on x64 or ARM64. The first build moves aside, the
+  second runs at the same path, and `describe` records `same-path-rebuild` from
+  the moved directory's own `CMakeCache.txt`. `verify` accepts that kind for
+  Windows platforms only. The build path is therefore part of the recipe.
 - **`ZERO_AR_DATE=1` is load-bearing.** Apple `ar`/`ranlib` stamp member and
   symbol-table times. The workflow's `rebuild` field records a second clean
   configure and build of the same checkout into a separate build directory on
@@ -5282,6 +5299,11 @@ issue) plus the `runner-topology-selftest` ctest. Lane→label intent lives in
 together, or the drift check fails. Full rationale:
 `docs/guides/local-ci.md` → "Routing contract (checked)".
 
+The macOS target selectors in `.shipyard/ci-profiles/normal-local-fast.toml`
+must carry an event-class label (`pulp-build-pr-head`). `build.yml` rewrites the
+repo variable per event but leaves an explicit dispatch selector as given, so
+`pulp-gate-fast` there queues a job that no runner advertises.
+
 Before editing a lane, run `runner_topology_check.py --mode=static` (offline,
 no token). Its `REACHABLE` means *declared* supply from the checked-in
 advertised-labels snapshot, not live service, so a drifted installed profile
@@ -6036,6 +6058,15 @@ auto-release deliberately does not hold. Read it as:
   parallelism and build-directory lock contract as the other emitters, and the
   wrapper's MSYS path handles the runner without attempting POSIX-only lock
   probes.
+- The step `Test exceptions behind the Skia and Dawn archives` proves that a
+  Windows program linked against the SDK can still catch standard exceptions.
+  The prebuilt archives carry their own copies of those classes, and the wrong
+  copy loses the message. The step downloads the newest published SDK, copies
+  this checkout's `FindSkia.cmake`, `PulpLinkObjects.cmake` and
+  `windows_std_exceptions.cpp` over it, and builds and runs a small program. A
+  module that `FindSkia.cmake` newly includes has to join that list. It does not build an SDK from the checkout,
+  so a mistake in the install rules or the target export passes here. The
+  nightly Windows build is the first run that tests the whole change.
 - **Promoting it to required** needs a `merge_group` trigger plus the ruleset
   entry. The scope job always reports and an irrelevant change skips the compile
   job (a skipped job satisfies a required check), so nothing else changes.
@@ -6643,7 +6674,12 @@ bisectable.
   *newly* claiming a whole `<root>/<sub>/**` subsystem another skill already
   claims needs `_doc.scope`, because otherwise every edit under it demands
   several SKILL.md updates, which trains reflexive `Skill-Update: skip`
-  trailers). The first three are whole-tree, since the usual cause is the tree
+  trailers). A `file.md#anchor` pattern claims one section of a shared page
+  (`docs/reference/cli.md#kit`): skill-sync then reads which sections the diff
+  changed, and `empty` rejects an anchor the page does not have, so renaming a
+  mapped heading fails the lint until the map follows. A section or page that
+  cannot be read counts as changed whole. Each new section pattern asks for less
+  than the page did, so it needs its own review. The first three are whole-tree, since the usual cause is the tree
   moving out from under a pattern nobody edited. Runs in `gates.sh`, the pre-push
   hook, and the `Versioning & Skill-Sync` workflow. Its schema is enforced by
   `json_schema_lite.py`, a stdlib validator whose defining property is that an
@@ -7153,7 +7189,7 @@ touched nothing:
 - **emsdk is PINNED, never `latest`.** emsdk floats, and has already shipped
   breaking WebGPU API changes and a change to how `SINGLE_FILE` embeds the wasm.
   Each landed here as a mystery red X on an unrelated PR. The lane pins the
-  version it is verified against (6.0.2 today); 4.0.10 is the floor for the
+  version it is verified against (7.0.0 today); 4.0.10 is the floor for the
   emdawnwebgpu port, so a bump stays at or above it. Bump it deliberately, in
   its own PR, and update `determinism.web_toolchain` in `tools/deps/manifest.json`
   in the same change.
@@ -7323,6 +7359,14 @@ header symbol's body by macro or relies on an `assert`. Do not route it to a
 self-hosted runner: a warm build dir reproduces the stale-object false
 red/green the lane exists to rule out (row #8). The Shipyard host lane stays
 Debug until that lane is green on `main`; see `docs/guides/local-ci.md`.
+
+Three things differ from the gate there, and each has made the lane red:
+it runs on `macos-15`, whose SDK preprocesses headers to more lines (header
+line budgets are skipped below SDK 26); it must install the visual-analysis
+Python set itself; and it excludes the `gate-inventory` label, which only means
+something on the gate's Release configure. A test that stubs `governed-build.sh`
+must clear the job cap and lease variables, because the lane runs ctest under
+that wrapper.
 
 ### `shipyard pr` can leave YOUR build dir at Debug — and a later "successful" build can be stale
 
@@ -10274,6 +10318,10 @@ What it does:
   with `cmake --build … -- -k 0` (Ninja keep-going — `cmake` itself has
   no `--keep-going` flag), so one broken target does not mask the rest.
   The full build log is uploaded as an artifact.
+- Selects Python 3.13 before the configure. The locked scikit-image has no
+  wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
+  would fail. When a lock update adds that wheel, raise the version here and in
+  `test_nightly_full_build_workflow.py` together.
 - **The run is gated on the BUILD step only.** ctest still runs but is
   *informational*: the nightly runs on GitHub-hosted `macos-15`, which
   lacks the M1's GPU, installed fonts, and registered AU components, so
@@ -10674,7 +10722,7 @@ If `local_ci.py` doesn't exist, the user likely has an older checkout. Tell them
 
 `ci/visual-harness.Dockerfile` and `.github/workflows/visual-harness.yml`
 provide the deterministic visual-harness smoke environment. The Docker image
-downloads the pinned Skia `chrome/m158` Linux release asset (from the
+downloads the pinned Skia `chrome/m161` Linux release asset (from the
 `danielraffel/skia-builder` fork — adds iOS/visionOS/mac-x86_64 slices the
 upstream `olilarkin/skia-builder` omits), verifies its SHA-256, installs the
 bundled Pulp fonts into fontconfig, and installs `skia-python==144.0.post2`
@@ -11609,6 +11657,16 @@ prefix, then configures a minimal downstream `find_package(Pulp)` +
 `pulp_add_plugin(...)` project against that prefix. Failures here
 match what a real downstream (e.g. Spectr) would hit.
 
+On Linux it also runs `tools/ci/documented_packages_smoke.sh`, which builds an
+editor plug-in in a clean `ubuntu:24.04` container with exactly the packages the
+`apt-get install` line of `docs/guides/platforms/linux.md` names. If that fails
+because a library is missing, either stop the SDK from needing it (load it at
+run time, as Pulp does with libjack) or add it to the guide and to
+`kDevPackages` in `tools/cli/cli_doctor_helpers.cpp`. Adding it to the runner's
+own package set hides the fault from users. The target check beside it rejects
+a system library named by full path: `${X11_LIBRARIES}` and most `Find*` results
+are paths, and a static library passes its link line on to every consumer.
+
 Defense-in-depth guard: greps the installed CMake config files for
 `${CMAKE_SOURCE_DIR}/tools/cmake/...` or `${CMAKE_SOURCE_DIR}/core/...` —
 those patterns inside files that ship in the SDK tarball resolve to
@@ -11650,7 +11708,7 @@ Locally:
 - Every push the hook sees appends one JSON line to `~/.local/state/pulp/prepush-receipts.jsonl` (`PULP_PREPUSH_RECEIPT_LOG` overrides; dir 0700, file 0600): time, host, worktree, pushed head and refs, merge-base, whether `core.hooksPath` is `.githooks`, whether the head is a merge of the base, each gate run (with its exit) or skipped or demoted with the reason, the bypass knobs (`PULP_SKIP_PREPUSH`, `PULP_DISABLE_PREPUSH_GATES`, ...; `SHIPYARD_AGENT_ID` as present or absent only) and the exit code. When a CI check fails on a push the local gates should have caught, read the receipt for that head first: a missing line means the hook did not run. Writing it never fails a push (`tools/scripts/prepush_receipt.py`).
 - `PULP_SKIP_PREPUSH=1` does not skip skill-sync when `SHIPYARD_AGENT_ID` is set (every fleet lane exports it). The check runs directly, outside the gate supervisor, and blocks on a miss; the fix is the SKILL.md note or the `Skill-Update: skip` trailer it names. A human skip is unchanged. `tools/scripts/test_refresh_push_check.py` (`case_agent_skip_still_runs_skill_sync`) pins all four outcomes.
 - Gotcha: agent sandboxes can forbid spawning `ps`. `.githooks/lib/gate-supervisor.py` then cannot read the hook's caller, so it runs the gate supervised by the hook only and prints a `supervised by the hook only` note; the gate's verdict is still authoritative. If every gate in a push reads as failed with a Python traceback from the supervisor, the hook is broken, not the gates: fix the supervisor rather than skipping the hook.
-- Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed best-effort. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
+- Pre-push gate subprocesses run through `.githooks/lib/gate-output.sh`: their stdout/stderr is captured to a regular temporary file, then replayed. The replay waits for a slow reader of a nonblocking pipe and gives up only after 5 s without progress; `cat` lost everything after 64 KB there, with the name of the failed test. `prepush_affected_tests.py` ends with one line per test that did not pass and keeps the CTest reports in `<build>/prepush-affected-junit`. Keep user-visible fast gates and the slow diff-cover script behind `run_gate_captured`; agent/tool callers can supply nonblocking pipes, and an uncaptured Python `print()` may otherwise raise `BlockingIOError` and turn a healthy gate into a false failure. The wrapper must snapshot and return the real child status before replay, while replay failure never changes that status. `tools/scripts/test_prepush_gate_output.py` pins success, exact nonzero propagation, replay, cleanup, and the slow-lane callsite.
 - A blocked pre-push ends with `FAILED GATE(S):`, one line per failing gate with the line that says why and its fix line, followed by the "gate failure(s) above" verdict. Every failure site in `.githooks/pre-push` calls `prepush_fail` (never a bare `fail=1`), which names the gate that ran last, or takes a label for a check that is not a captured gate; a gate that exits non-zero without failing the push (a skipped lane) is not named. `tools/scripts/test_prepush_gate_output.py` fails if a bare `fail=1` is added.
 - `tools/scripts/docs_noise_lint.py` (pre-push only, report mode) — scans changed/added lines for transient breadcrumbs across the markdown default scope (docs/reference + skills) **and source comments + test tags** under `core/examples/tools/test/apple/inspect/ship`. Source is diff-scoped only (never `--all`), so the historical backlog never blocks; it is comment-aware (only `//`, `/* */`, `#` comment text + string-literal Catch2 `[tag]`s, never code). Escape a legitimate line with an inline `docs-noise-lint: skip <reason>` comment. Full guidance on *writing* durable comments lives in the `code-comments` skill.
 - `tools/scripts/gates.sh` — on-demand runner for JUST the cheap gates (skill-sync + skill-path-map lint + version-bump + compat-sync + compat-aggregate + node-ABI + hotspot-size + deps-audit + codecov-config). Runs in ~1 second, exits non-zero on any hard failure with a one-liner pointing at the right surgical bypass. On a deps-audit failure (here and in the pre-push hook) the audit's own last 40 lines are printed; a network/TLS pin read is reported as `unreadable (network/TLS)` with the interpreter path, not as drift. If `python3` lacks CA certificates (python.org builds before running Install Certificates), use another interpreter or `pip install certifi`. The codecov-config gate is a *global invariant* (not diff-scoped): it runs the `test_codecov_config.py` / `test_codecov_components.py` contract tests so a new `core/<sub>/` subsystem can't land without a matching `codecov.yml` flag+component (graph/scene drifted onto main exactly this way), no platform subtree gets double-counted, and `codecov.yml`'s `ignore:` stays mirrored to `coverage_config.json`'s `diff_cover_excludes`. Needs PyYAML locally; skips cleanly if absent (the CI `codecov-config-validation` job in `coverage.yml` is the authoritative gate). Use it before `git push` when you've made changes that might touch mapped paths but you don't want to wait for the pre-push hook OR the 20-minute CI roundtrip. Independent of the git hook (no install step needed). Named to align with Shipyard's planned `shipyard gates` subcommand (see `planning/2026-05-19-shipyard-preflight-upstream-proposal.md`); avoids collision with Shipyard's existing `preflight` namespace (SSH backend reachability probes).
@@ -14749,6 +14807,6 @@ Register each lane in `tools/ci/offgate-lanes.json` (workflow file, job, severit
 `codeql-advanced.yml` has no `pull_request` trigger: it runs on push to main, on its schedule and on dispatch, so a PR gets no CodeQL annotations. The hosted macOS Swift autobuild cost thousands of minutes a week and found nothing, and CodeQL is not a required check. `release-path-pr-gate.yml` builds only linux-x64 on `pull_request` and `merge_group`; the darwin-arm64 leg builds on its daily schedule and on dispatch. Do not restore either trigger without a catch rate to justify it; `HostedAdvisoryTriggerPolicyTests` pins both.
 
 Local gates on reserved hosts require a live background caller lease. Job counts clamp to
-`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse. Run
+`min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse, floor grants count as background. Run
 `~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
 share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.

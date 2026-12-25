@@ -243,9 +243,7 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
             // The host may close or release this view inside the request.
             const IPtr<PulpPlugView> keep(this);
             const bool accepted = detail::negotiate_preferred_size(
-                bridge_, w, h,
-                [this](uint32_t requested_width,
-                       uint32_t requested_height) -> bool {
+                bridge_, w, h, [this](uint32_t requested_width, uint32_t requested_height) -> bool {
                     return request_host_size(requested_width, requested_height);
                 });
             if (!accepted) return false;

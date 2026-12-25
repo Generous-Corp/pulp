@@ -280,7 +280,7 @@
         "tools/kits/**",
         "fixtures/packages/basic-content-pack/**",
         "tools/cli/content_commands.*",
-        "docs/reference/cli.md",
+        "docs/reference/cli.md#content",
         "docs/status/cli-commands.yaml"
       ]
     },
@@ -449,7 +449,7 @@
         "tools/kits/**",
         "fixtures/packages/**",
         "tools/cli/kit_commands.*",
-        "docs/reference/cli.md",
+        "docs/reference/cli.md#kit",
         "docs/status/cli-commands.yaml"
       ]
     },

@@ -23,6 +23,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/PulpMacosArchiveFloor.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpSkiaDawnProvider.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PulpSkiaIcuData.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpLinkObjects.cmake")
 
 # Start from "Skia supplies no Dawn" so every early return below leaves the
 # recorded provider decision false rather than stale from a previous configure.
@@ -608,6 +609,22 @@ if(EXISTS "${SKIA_LIBRARY}" AND EXISTS "${_skia_include_dir}")
             # carries it (Windows 10+, inside Pulp's floor).
             set_property(TARGET skia::skia APPEND PROPERTY
                 INTERFACE_LINK_LIBRARIES dxguid onecore)
+            # The archives are built without exceptions, where MSVC's standard
+            # exception classes have another layout under the same names. Code
+            # linked after the archives would throw with their copies. This
+            # object holds the regular ones, and the linker reads objects before
+            # any library. The source is the same file as Vellum's
+            # gpu-runtime/src/windows_std_exceptions.cpp. Change both together, and
+            # remove both when Generous-Corp/vellum issue 1568 is done.
+            if(MSVC)
+                if(NOT TARGET pulp-windows-std-exceptions)
+                    add_library(pulp-windows-std-exceptions OBJECT
+                        "${CMAKE_CURRENT_LIST_DIR}/windows_std_exceptions.cpp")
+                    target_compile_features(pulp-windows-std-exceptions PRIVATE cxx_std_20)
+                    target_compile_options(pulp-windows-std-exceptions PRIVATE /EHsc /Ob0)
+                endif()
+                pulp_link_objects_behind(skia::skia pulp-windows-std-exceptions)
+            endif()
         elseif(APPLE)
             # Dawn's Metal archive contains Objective-C++ objects even when
             # final targets only link from C++ sources. Explicitly linking

@@ -521,6 +521,82 @@ TEST_CASE("Linux packaging deb control keeps package metadata literal",
     REQUIRE(contents.stdout_output.find("./usr/lib/lv2/") == std::string::npos);
 }
 
+TEST_CASE("Debian package names come from product names", "[ship][linux-package]") {
+    using pulp::ship::debian_package_name;
+    REQUIRE(debian_package_name("pulp-meter") == "pulp-meter");
+    REQUIRE(debian_package_name("Space Echo") == "space-echo");
+    REQUIRE(debian_package_name("  Space_Echo (Mk II)! ") == "space-echo-mk-ii");
+    REQUIRE(debian_package_name("Verb++ 2.1") == "verb++-2.1");
+    REQUIRE(debian_package_name("T\xc3\xa9l\xc3\xa9") == "t-l");
+    REQUIRE(debian_package_name("X").empty());
+    REQUIRE(debian_package_name("\xe9\x9f\xb3").empty());
+    REQUIRE(debian_package_name("").empty());
+}
+
+TEST_CASE("Linux packaging builds a deb for a product name with a space", "[ship][linux-package]") {
+    if (!command_available("dpkg-deb"))
+        SKIP("dpkg-deb is required to inspect generated deb archives");
+
+    TempDir temp("deb-space");
+    auto build = temp.path / "build";
+    auto bundle = build / "CLAP" / "Space Echo.clap";
+    write_file(bundle, "clap");
+
+    auto output = temp.path / "Space Echo-1.0.0.deb";
+    std::string message = "stale";
+    REQUIRE(pulp::ship::create_deb("Space Echo", "1.0.0", build.string(), output.string(), "Pulp",
+                                   {bundle.string()}, &message));
+    REQUIRE(message.empty());
+    auto control = run_sh("dpkg-deb --field " + quote(output));
+    REQUIRE_THAT(control.stdout_output, ContainsSubstring("Package: space-echo\n"));
+    REQUIRE_THAT(control.stdout_output, ContainsSubstring("Description: Space Echo audio plugin"));
+    // Nothing in it links a library.
+    REQUIRE(control.stdout_output.find("Depends:") == std::string::npos);
+    auto contents = run_sh("dpkg-deb --contents " + quote(output));
+    REQUIRE_THAT(contents.stdout_output, ContainsSubstring("root/root"));
+}
+
+TEST_CASE("Linux packaging deb depends on what its binaries link", "[ship][linux-package]") {
+    if (!command_available("dpkg-deb") || !command_available("dpkg-shlibdeps"))
+        SKIP("dpkg-deb and dpkg-shlibdeps are required");
+
+    TempDir temp("deb-depends");
+    auto build = temp.path / "build";
+    auto bundle = build / "CLAP" / "Linked.clap";
+    fs::create_directories(bundle.parent_path());
+    fs::copy_file("/bin/ls", bundle); // any program that links the C library
+
+    auto output = temp.path / "linked.deb";
+    std::string message;
+    REQUIRE(pulp::ship::create_deb("Linked", "1.0.0", build.string(), output.string(), "Pulp",
+                                   {bundle.string()}, &message));
+    REQUIRE(message.empty());
+    auto depends = run_sh("dpkg-deb --field " + quote(output) + " Depends");
+    REQUIRE_THAT(depends.stdout_output, ContainsSubstring("libc6"));
+    auto contents = run_sh("dpkg-deb --contents " + quote(output));
+    REQUIRE(contents.stdout_output.find("shlibdeps") == std::string::npos);
+}
+
+TEST_CASE("Linux packaging reports why a deb was not built", "[ship][linux-package]") {
+    TempDir temp("deb-reason");
+    auto build = temp.path / "build";
+    auto bundle = build / "CLAP" / "Reason.clap";
+    write_file(bundle, "clap");
+    auto output = temp.path / "reason.deb";
+    std::string message;
+
+    REQUIRE_FALSE(pulp::ship::create_deb("!", "1.0.0", build.string(), output.string(), "Pulp",
+                                         {bundle.string()}, &message));
+    REQUIRE_THAT(message, ContainsSubstring("no Debian package name"));
+    REQUIRE_FALSE(fs::exists(build / "deb-staging"));
+
+    if (!command_available("dpkg-deb"))
+        SKIP("dpkg-deb is required for the rest");
+    REQUIRE_FALSE(pulp::ship::create_deb("Reason", "not a version", build.string(), output.string(),
+                                         "Pulp", {bundle.string()}, &message));
+    REQUIRE_THAT(message, ContainsSubstring("version"));
+}
+
 TEST_CASE("Linux packaging reports the host Debian architecture",
           "[ship][linux-package][issue-3327]") {
     // The .deb `Architecture:` field must reflect the build host, not the

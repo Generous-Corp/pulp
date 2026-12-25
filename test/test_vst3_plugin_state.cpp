@@ -7313,8 +7313,8 @@ TEST_CASE("VST3 physical sizes reach the create_view() editor as logical ones",
             CHECK(is(400, 300));
             frame.asked.clear();
             PulpPlugViewTestAccess::set_editor_host(
-                view, std::make_unique<ScaledEditorHost>(
-                          pulp::view::PluginViewHost::Size{400, 300}, 1.5f));
+                view, std::make_unique<ScaledEditorHost>(pulp::view::PluginViewHost::Size{400, 300},
+                                                         1.5f));
             CHECK(frame.asked == Asked{{600, 450}});
         }
         SECTION("the host refuses, so the editor fits the window it has") {

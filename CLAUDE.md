@@ -2177,13 +2177,13 @@ stuck PR."
 #### Routing and landing digest (generated)
 
 <!-- generated:start id=ci-routing-digest -->
-Required routing lanes on DECLARED supply (`tools/scripts/fleet_advertised_labels.json` @ `2f3bc6214385`), never live service. Workflow-name matching, advisory lanes, and undeclared selector variables: `runner_topology_check.py --mode=static`; live: `--mode=report`.
+Required routing lanes on DECLARED supply (`tools/scripts/fleet_advertised_labels.json` @ `unknown`), never live service. Workflow-name matching, advisory lanes, and undeclared selector variables: `runner_topology_check.py --mode=static`; live: `--mode=report`.
 
-- `PULP_LOCAL_MACOS_RUNS_ON_JSON`: REACHABLE on merge_group, pull_request, workflow_dispatch by m1, m5, studio
+- `PULP_LOCAL_MACOS_RUNS_ON_JSON`: REACHABLE on merge_group, pull_request, workflow_dispatch by m1, m5, m5studio, studio
 - `PULP_ALIAS_RUNS_ON_JSON`: HOSTED
 - `PULP_PREAMBLE_RUNS_ON_JSON`: HOSTED
 - `PULP_OVERFLOW_BUILD_MACOS_RUNS_ON_JSON`: SENTINEL `local-only`; override `macos-overflow-local-only`
-- `PULP_RELEASE_MACOS_RUNS_ON_JSON`: labels advertised by m1, m5, studio; its unset fallback's labels are advertised by no registration
+- `PULP_RELEASE_MACOS_RUNS_ON_JSON`: labels advertised by m1, m5, m5studio, studio
 - `PULP_INTEL_RELEASE_MACOS_RUNS_ON_JSON`: HOSTED
 - `PULP_VELLUM_TRUSTED_RUNS_ON_JSON`: UNKNOWN (supervisor `proxmox-systemd` is outside the snapshot)
 

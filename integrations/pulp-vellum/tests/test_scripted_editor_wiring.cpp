@@ -51,7 +51,15 @@ class Processor final : public pulp::format::Processor {
     pulp::format::ViewSize view_size() const override {
         return sizing;
     }
+    bool supports_editor_reload() const override {
+        return reloadable;
+    }
+    std::uint64_t editor_reload_generation() const override {
+        return generation;
+    }
     pulp::format::ViewSize sizing;
+    bool reloadable = false;
+    std::uint64_t generation = 0;
     std::string bundle_id = "test.vellum.scripted-wiring";
     EditorPrewarm editor_prewarm() const override {
         return {{"first script", "second script"}, {"first document", "second document"}};
@@ -89,6 +97,8 @@ struct RecordingSession {
     static inline std::optional<::vellum::view::ScriptedUiOptions> options;
     static inline std::string host_kind;
     static inline bool load_succeeds = true;
+    static inline bool reload_succeeds = true;
+    static inline int reloads = 0;
     RecordingSession(::vellum::view::View&, ::vellum::value::ParamModel&,
                      ::vellum::view::ScriptedUiOptions opened_with) {
         options = std::move(opened_with);
@@ -104,8 +114,11 @@ struct RecordingSession {
     const char* script_label() const {
         return "recording session";
     }
-    bool reload() {
-        return true;
+    bool reload(std::string* error = nullptr) {
+        ++reloads;
+        if (!reload_succeeds && error)
+            *error = "script refused";
+        return reload_succeeds;
     }
     void poll() {}
     void attach_gpu_surface(::vellum::render::GpuSurface* surface) {
@@ -131,6 +144,9 @@ class RecordingHost final : public ::vellum::view::PluginViewHost {
         attached = false;
     }
     void repaint() override {}
+    void release_gpu_caches() override {
+        ++cache_releases;
+    }
     void set_size(uint32_t, uint32_t) override {}
     Size get_size() const override {
         return {};
@@ -145,6 +161,7 @@ class RecordingHost final : public ::vellum::view::PluginViewHost {
     float design_width = 0;
     float design_height = 0;
     float aspect_ratio = 0;
+    int cache_releases = 0;
     bool attached = false;
 };
 
@@ -231,6 +248,63 @@ TEST_CASE("Scripted root logs its mode when it opens", "[pulp-vellum][scripted-w
     editor.detach();
 }
 
+TEST_CASE("Scripted root tries a refused reload once per change and reports it once",
+          "[pulp-vellum][scripted-wiring][reload]") {
+    FactoryReset reset;
+    pulp::runtime::CaptureLogSink capture;
+    pulp::runtime::ScopedLogSink scoped(capture);
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    processor.reloadable = true;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(host);
+    const pulp::format::NativeParent parent{.kind = pulp::format::NativeParentKind::cocoa_view,
+                                            .handle = host};
+    REQUIRE(editor.attach(parent));
+    const auto tick = [&] {
+        for (int i = 0; i < 3; ++i)
+            editor.idle();
+    };
+    const auto errors = [&] {
+        int count = 0;
+        for (const auto& entry : capture.records())
+            count += entry.message.find("failed to reload: script refused") != std::string::npos;
+        return count;
+    };
+    RecordingSession::reloads = 0;
+    tick();
+    CHECK(RecordingSession::reloads == 0);
+
+    RecordingSession::reload_succeeds = false;
+    processor.generation = 1;
+    tick();
+    CHECK(RecordingSession::reloads == 1);
+    CHECK(errors() == 1);
+
+    // The next change is tried again, and reported again if it is refused.
+    processor.generation = 2;
+    tick();
+    CHECK(RecordingSession::reloads == 2);
+    CHECK(errors() == 2);
+
+    RecordingSession::reload_succeeds = true;
+    processor.generation = 3;
+    tick();
+    CHECK(RecordingSession::reloads == 3);
+    CHECK(errors() == 2);
+    editor.detach();
+}
+
 TEST_CASE("Format-core prewarm reaches the Vellum scheduler with both payload lists",
           "[pulp-vellum][scripted-wiring][prewarm]") {
     // Referencing the public factory pulls the production registration object
@@ -246,6 +320,31 @@ TEST_CASE("Format-core prewarm reaches the Vellum scheduler with both payload li
           std::vector<std::string>{"first document", "second document"});
     CHECK_FALSE(pulp::format::request_editor_prewarm(processor));
     CHECK(prewarm_requests.size() == 1);
+}
+
+TEST_CASE("Hiding an editor returns its unused GPU memory", "[pulp-vellum][scripted-wiring]") {
+    FactoryReset reset;
+    pulp::state::StateStore store;
+    pulp::format::StateStoreParamPort port(store);
+    Context context(port);
+    Processor processor;
+    RecordingHost* host = nullptr;
+    ::vellum::view::PluginViewHost::set_factory(
+        [&](::vellum::view::View&, const ::vellum::view::PluginViewHost::Options&) {
+            auto result = std::make_unique<RecordingHost>();
+            host = result.get();
+            return result;
+        });
+    using Root = pulp::vellum::detail::ScriptedEditorRoot<RecordingSession>;
+    pulp::vellum::Editor<Root> editor(context, processor);
+    REQUIRE(host);
+    pulp::format::Editor& contract = editor; // as CLAP's hide call reaches it
+    contract.visibility_changed(true);
+    CHECK(host->cache_releases == 0);
+    contract.visibility_changed(false);
+    CHECK(host->cache_releases == 1);
+    editor.invalidate(); // no host any more
+    contract.visibility_changed(false);
 }
 
 TEST_CASE("Scripted root preserves processor resize bounds and design viewport",

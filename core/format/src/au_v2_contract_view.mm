@@ -113,6 +113,29 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
 
 } // namespace pulp::format::au
 
+namespace {
+
+// Keeps the view from following its container while its own frame changes. A
+// host whose container follows the view resizes that container inside the
+// change, and following it back would apply the change again, without end.
+class HoldAutoresizing {
+  public:
+    explicit HoldAutoresizing(NSView* view) : view_(view), mask_(view.autoresizingMask) {
+        view_.autoresizingMask = NSViewNotSizable;
+    }
+    ~HoldAutoresizing() {
+        view_.autoresizingMask = mask_;
+    }
+    HoldAutoresizing(const HoldAutoresizing&) = delete;
+    HoldAutoresizing& operator=(const HoldAutoresizing&) = delete;
+
+  private:
+    NSView* view_;
+    NSAutoresizingMaskOptions mask_;
+};
+
+} // namespace
+
 // The container the host embeds. It owns the session; the editor draws into it.
 @interface PULP_AU_CONTRACT_HOST_VIEW_CLASS : NSView {
     std::shared_ptr<pulp::format::ContractEditorSession> _session;
@@ -153,6 +176,12 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
     _applyingEditorSize = false;
 }
 
+// AppKit may tell the host about the change only at the end of setFrame:.
+- (void)setFrame:(NSRect)newFrame {
+    const HoldAutoresizing hold(self);
+    [super setFrame:newFrame];
+}
+
 // A host that resizes the view by hand never asks the editor first (AU v2 has
 // no size negotiation). The editor gets a size inside its limits and aspect at
 // once; the frame itself is moved there by the session's snapped-size request
@@ -160,7 +189,10 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
 // stopped resizing it, so a live drag is never fought. A fixed-size editor
 // takes no host size: the frame returns to its size the same way.
 - (void)setFrameSize:(NSSize)newSize {
-    [super setFrameSize:newSize];
+    {
+        const HoldAutoresizing hold(self);
+        [super setFrameSize:newSize];
+    }
     if (_applyingEditorSize || !_session || newSize.width < 1.0 || newSize.height < 1.0)
         return;
     ++_hostFrameCount;
@@ -223,6 +255,7 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
     }
 
     _editorResizeActive = true;
+    const HoldAutoresizing hold(self);
     _applyingEditorSize = true;
     [super setFrameSize:NSMakeSize(wanted.width, wanted.height)];
     _applyingEditorSize = false;
@@ -349,6 +382,8 @@ EditorKeyEvent contract_key_event(unsigned short key_code, NSString* characters,
 
     PULP_AU_CONTRACT_HOST_VIEW_CLASS* view =
         [[PULP_AU_CONTRACT_HOST_VIEW_CLASS alloc] initWithFrame:NSZeroRect];
+    // A host may resize only the container it put the view in (Logic does).
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     // The DAW shows this container before the editor's first frame, so give it
     // the plug-in's declared editor colour rather than a default.
     if (auto rgb = ctx.processor->editor_background()) {

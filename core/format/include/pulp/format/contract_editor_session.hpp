@@ -280,9 +280,10 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     bool snap_pending_ = false;
     // Counts every start and stop, so a caller sees one made behind its back.
     std::uint64_t snap_changes_ = 0;
-    // Expires with this session, however its owner holds it.
-    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
     std::atomic<bool> owner_gone_{false};
+    // Expires with the session, so tick() and a size request see a host that
+    // closed the editor from inside them.
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
 } // namespace pulp::format

@@ -1,6 +1,8 @@
 #include "cli_common.hpp"
 #include "control_operation_deadline.hpp"
 #include "control_status_explain.hpp"
+#include "control_target_capabilities.hpp"
+#include "control_vellum_guidance.hpp"
 #include "inspector_shipping_report.hpp"
 
 #include <pulp/inspect/capabilities.hpp>
@@ -46,6 +48,7 @@ struct Connection {
 };
 
 using OperationDeadline = pulp::cli::control::OperationDeadline;
+using pulp::cli::control::explain_refusal;
 
 std::filesystem::path broker_executable() {
     const auto self = current_executable_path();
@@ -80,6 +83,13 @@ int fail(std::string_view code, std::string_view explanation, bool json) {
 }
 
 #if PULP_CLI_HAS_CONTROL_HEALTH
+// Set by CMake in an SDK whose UI comes from Vellum (see cmd_design.cpp).
+#ifdef PULP_CLI_DESIGN_FROM_VELLUM
+constexpr bool kUiFromVellum = PULP_CLI_DESIGN_FROM_VELLUM;
+#else
+constexpr bool kUiFromVellum = false;
+#endif
+
 std::optional<std::chrono::milliseconds> remaining_timeout(const OperationDeadline* deadline,
                                                            std::chrono::milliseconds fallback,
                                                            bool json) {
@@ -592,15 +602,17 @@ int cmd_control(const std::vector<std::string>& args) {
             return 1;
         const auto result = connection->transport->manage(
             command, choc::json::toString(object, false), *manage_timeout);
+        const auto explanation =
+            explain_refusal(kUiFromVellum, grant_operation, result.status_id, result.explanation);
         if (json) {
             auto root = choc::value::createObject("");
             root.addMember("data", choc::json::parse(result.data_json));
-            root.addMember("explanation", choc::value::createString(result.explanation));
+            root.addMember("explanation", choc::value::createString(explanation));
             root.addMember("status", choc::value::createString(result.status_id));
             std::cout << choc::json::toString(root, false) << '\n';
         } else
-            std::cout << result.status_id
-                      << (result.explanation.empty() ? "" : ": " + result.explanation) << '\n';
+            std::cout << result.status_id << (explanation.empty() ? "" : ": " + explanation)
+                      << '\n';
         return (result.status_id == "granted" || result.status_id == "revoked") ? 0 : 1;
     }
     if (verb == "artifact") {
@@ -691,6 +703,12 @@ int cmd_control(const std::vector<std::string>& args) {
             ? !validate_control_json_schema(params, descriptor->input_schema_json, &diagnostics)
             : !validate_control_json_schema(params, vendor_input_schema, &diagnostics))
         return fail("invalid-request", diagnostics.explanation, json);
+    if (descriptor && capability_is_grantable(descriptor->capability) &&
+        !pulp::cli::control::target_declares(*item, capability_contract_id(descriptor->capability)))
+        return fail("capability-unavailable",
+                    explain_refusal(kUiFromVellum, operation, "capability-unavailable",
+                                    pulp::cli::control::undeclared_explanation(operation)),
+                    json);
     if (grant_id.empty()) {
         auto grant_params = choc::value::createObject("");
         grant_params.addMember("instance_id", choc::value::createString(instance_id));
@@ -704,7 +722,10 @@ int cmd_control(const std::vector<std::string>& args) {
         const auto issued = connection->transport->manage(
             "grant-request", choc::json::toString(grant_params, false), *grant_timeout);
         if (issued.status_id != "granted")
-            return fail(issued.status_id, issued.explanation, json);
+            return fail(
+                issued.status_id,
+                explain_refusal(kUiFromVellum, operation, issued.status_id, issued.explanation),
+                json);
         try {
             const auto data = choc::json::parse(issued.data_json);
             if (!data.isObject() || !data.hasObjectMember("grant_id") ||
@@ -752,11 +773,17 @@ int cmd_control(const std::vector<std::string>& args) {
     request.request_hash = control_request_hash(request).value_or("");
     const auto result = client.request(request, *final_timeout);
     if (!result.response)
-        return fail(result.error_code, result.explanation, json);
+        return fail(
+            result.error_code,
+            explain_refusal(kUiFromVellum, operation, result.error_code, result.explanation), json);
     const auto& receipt = *result.response;
+    const auto explanation = explain_refusal(
+        kUiFromVellum, operation,
+        receipt.result_code ? control_result_code_id(*receipt.result_code) : std::string_view{},
+        receipt.explanation);
     auto root = choc::value::createObject("");
     root.addMember("detail", choc::json::parse(receipt.detail_json));
-    root.addMember("explanation", choc::value::createString(receipt.explanation));
+    root.addMember("explanation", choc::value::createString(explanation));
     root.addMember("operation_id", choc::value::createString(receipt.operation_id));
     root.addMember("receipt_id", choc::value::createString(receipt.receipt_id));
     root.addMember("schema", choc::value::createString("pulp.control.receipt.v1"));
@@ -766,6 +793,8 @@ int cmd_control(const std::vector<std::string>& args) {
     else
         std::cout << receipt.operation_id << ": " << control_receipt_state_id(receipt.state)
                   << " (receipt " << receipt.receipt_id << ")\n";
+    if (!json && receipt.state != ControlReceiptState::Completed && !explanation.empty())
+        std::cerr << "  " << explanation << '\n';
     return receipt.state == ControlReceiptState::Completed ? 0 : 1;
 #endif
 }

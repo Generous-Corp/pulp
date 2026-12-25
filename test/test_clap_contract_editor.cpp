@@ -522,6 +522,7 @@ TEST_CASE("destroying a CLAP plug-in with its contract editor open invalidates i
     REQUIRE(p.gui->set_parent(p.plugin, &window));
     contract_log().context->params().begin(kGain);
     REQUIRE(host.live_timers.size() == 1);
+    contract_config().write_on_close = kGain;
 
     // The host never called gui destroy(): the editor is invalidated (its
     // window is going away) and destroyed before the processor, and the timer
@@ -531,6 +532,9 @@ TEST_CASE("destroying a CLAP plug-in with its contract editor open invalidates i
     REQUIRE_FALSE(contract_log().saw("detach"));
     REQUIRE(contract_log().live == 0);
     REQUIRE(host.live_timers.empty());
+    // The processor and its parameters were still there while it closed.
+    REQUIRE(contract_log().closed_after_owner == 0);
+    REQUIRE(contract_log().value_written_on_close == 0.0f);
 }
 
 TEST_CASE("a CLAP contract editor refuses what it cannot do",

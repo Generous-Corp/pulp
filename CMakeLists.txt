@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.307.0
+    VERSION 1.309.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -882,6 +882,9 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
         "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
+    # No test's temporary repository starts background git maintenance.
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestGitMaintenance.cmake")
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     # The D3 manifest describes the GPU-backed Vellum extraction graph. Keep
     # its positive graph receipt/gate on GPU-enabled configurations: the
@@ -1591,6 +1594,9 @@ if(ANDROID)
             integrations/legacy-platform-hosts/android/src/surface_runtime_android.cpp
         )
         target_link_libraries(pulp-jni PRIVATE pulp::render)
+    endif()
+    if(PULP_ANDROID_VELLUM_UI)
+        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)
     endif()
     # Ensure all static library symbols are included (needed for JNI registration)
     # Ensure JNI exports from static libs are included in the shared lib.
