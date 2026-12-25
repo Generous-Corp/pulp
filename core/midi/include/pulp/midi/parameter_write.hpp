@@ -19,8 +19,9 @@ struct MidiParameterWriteRequest {
 
 /// An ordered MIDI 1.0 parameter selection and data-entry sequence.
 class MidiParameterWrite {
-    // Only encode() can name this, so only it makes a sequence. MSVC 14.52
-    // refuses a private constructor while it evaluates encode() at compile time.
+    // Only this class can name this, so only encode() makes a sequence. MSVC
+    // 14.52 refuses a private constructor when it evaluates encode() at compile
+    // time.
     struct EncodeOnly {
         constexpr explicit EncodeOnly() noexcept {}
     };
