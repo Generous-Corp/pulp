@@ -1030,6 +1030,8 @@ TEST_CASE("an AU v2 contract editor's resize request checks the host's container
         REQUIRE(view.frame.origin.x == before.origin.x);
         REQUIRE(view.frame.size.width == before.size.width);
         g_container_shifts_origin = false;
+        [shifting setFrameSize:NSMakeSize(500, 375)];
+        REQUIRE(NSEqualSizes(view.frame.size, NSMakeSize(500, 375)));
         [view removeFromSuperview];
         [view release];
         [shifting release];
