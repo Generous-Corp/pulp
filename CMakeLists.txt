@@ -1595,6 +1595,9 @@ if(ANDROID)
         )
         target_link_libraries(pulp-jni PRIVATE pulp::render)
     endif()
+    if(PULP_ANDROID_VELLUM_UI)
+        target_link_libraries(pulp-jni PRIVATE pulp-vellum-android)
+    endif()
     # Ensure all static library symbols are included (needed for JNI registration)
     # Ensure JNI exports from static libs are included in the shared lib.
     # Without --whole-archive, the linker strips "unused" JNI_OnLoad and

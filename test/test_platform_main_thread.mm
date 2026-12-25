@@ -4,21 +4,19 @@
 
 #include <pulp/platform/main_thread.hpp>
 
+#include "support/retry_latch.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #import <AppKit/AppKit.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
-#include <sys/sysctl.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -170,57 +168,6 @@ class LatenessDuringWindow {
     std::atomic<bool> stop_{false};
     std::vector<std::chrono::milliseconds> late_;
     std::thread thread_;
-};
-
-// CTest has no per-test way out of `--repeat until-pass`, and a case that can
-// end "not tested" would let the second try replace a failure with a skip. A
-// try marks itself in a file named for the ctest process running it and clears
-// the mark only when it passes or is not tested; a try that finds the mark
-// fails. Run any other way than by ctest, there is no mark.
-class RetryLatch {
-  public:
-    explicit RetryLatch(const std::string& name) {
-        int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getppid()};
-        kinfo_proc parent{};
-        std::size_t size = sizeof(parent);
-        if (sysctl(mib, 4, &parent, &size, nullptr, 0) != 0 || size == 0 ||
-            std::string(parent.kp_proc.p_comm) != "ctest")
-            return;
-        // The start time keeps a reused process id from matching an old mark.
-        const auto start = parent.kp_proc.p_starttime;
-        path_ = std::filesystem::temp_directory_path() /
-                ("pulp-" + name + "-" + std::to_string(getppid()) + "-" +
-                 std::to_string(start.tv_sec) + "." + std::to_string(start.tv_usec));
-    }
-
-    bool earlier_try_failed() const {
-        return !path_.empty() && std::filesystem::exists(path_);
-    }
-
-    std::string earlier_numbers() const {
-        std::ifstream in(path_);
-        std::string line;
-        std::getline(in, line);
-        return line;
-    }
-
-    // False when the mark should have been written and was not.
-    bool mark(const std::string& numbers) const {
-        if (path_.empty())
-            return true;
-        std::ofstream out(path_, std::ios::trunc);
-        out << numbers << '\n';
-        return out.good();
-    }
-
-    void clear() const {
-        std::error_code ignored;
-        if (!path_.empty())
-            std::filesystem::remove(path_, ignored);
-    }
-
-  private:
-    std::filesystem::path path_;
 };
 
 const CFStringRef kTrackingMode = (__bridge CFStringRef)NSEventTrackingRunLoopMode;
@@ -650,7 +597,7 @@ struct WakeCounter {
 TEST_CASE("staggered repeating timers share main-thread wake-ups",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
-    const RetryLatch latch("staggered-timer-wakes");
+    const pulp::test::RetryLatch latch("staggered-timer-wakes");
     if (latch.earlier_try_failed())
         FAIL("an earlier try of this case failed in this ctest run, and a retry does not "
              "replace it: "
@@ -771,8 +718,16 @@ TEST_CASE("repeating timers and one-shots have zero tolerance",
 TEST_CASE("a repeating timer's first fire is one to two periods away",
           "[platform][main-thread][rearm][coalesce]") {
     ensure_app();
-    if (!host_resolves_timers())
-        SKIP("this host wakes the run loop too late for a 60 ms scheduling bound");
+    const pulp::test::RetryLatch latch("first-fire-window");
+    if (latch.earlier_try_failed())
+        FAIL("an earlier try of this case failed in this ctest run, and a retry does not "
+             "replace it: "
+             << latch.earlier_numbers());
+    REQUIRE(latch.mark("the try did not finish"));
+    if (!host_resolves_timers()) {
+        latch.clear();
+        SKIP("not tested: this host wakes the run loop too late for a 60 ms scheduling bound");
+    }
     MainThreadScope scope;
     std::atomic<int> fires{0};
     MainThreadTimer timer(scope, [&] { ++fires; });
@@ -782,15 +737,33 @@ TEST_CASE("a repeating timer's first fire is one to two periods away",
             break;
         pump_for(2ms);
     }
+    LatenessDuringWindow during;
     const auto start = std::chrono::steady_clock::now();
     timer.fire_every(200ms);
     while (fires == 0 && std::chrono::steady_clock::now() - start < 600ms)
         pump_for(2ms);
     const auto first = std::chrono::steady_clock::now() - start;
+    const auto late = during.median();
     timer.cancel();
+    const std::string numbers =
+        "median timer lateness " + std::to_string(late.count()) +
+        " ms during the window; first fire after " +
+        std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(first).count()) +
+        " ms, " + std::to_string(fires.load()) + " fires";
+    REQUIRE(latch.mark(numbers));
+    INFO(numbers);
+    // A late host delays a fire and cannot bring one forward, so an early one
+    // fails whatever the lateness.
+    if (fires > 0)
+        REQUIRE(first >= 195ms);
+    if (late > 15ms) {
+        latch.clear();
+        SKIP("not tested: the host was over the 15 ms limit: " << numbers);
+    }
     REQUIRE(fires >= 1);
     REQUIRE(first >= 195ms);
     REQUIRE(first <= 400ms + 60ms); // two periods + scheduling slack
+    latch.clear();
 }
 
 TEST_CASE("teardown hooks run once when the scope is destroyed",
