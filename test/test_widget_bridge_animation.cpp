@@ -30,6 +30,9 @@
 #include <pulp/view/widgets.hpp>
 #include <pulp/view/window_host.hpp>
 #include <thread>
+#if __has_include(<sanitizer/asan_interface.h>)
+#include <sanitizer/asan_interface.h>
+#endif
 
 using namespace pulp::view;
 using namespace pulp::state;
@@ -541,9 +544,10 @@ TEST_CASE("WidgetBridge native message dispatch is typed and defers requestAnima
 }
 
 namespace {
-// An editor that its owner closes when the script calls closeEditor(): the
-// views go at once, the bridge and its engine when the call that the script
-// runs in has returned.
+// An editor that its owner closes when the script calls closeEditor(). The
+// bridge, its engine and then the root are destroyed when the call that the
+// script runs in has returned. Until then nothing may look at the root: in an
+// AddressSanitizer build reading it is an error.
 struct ClosableEditor {
     std::unique_ptr<ScriptEngine> engine = std::make_unique<ScriptEngine>();
     std::unique_ptr<View> root = std::make_unique<View>();
@@ -571,9 +575,15 @@ struct ClosableEditor {
         ++closes;
         take_views_out();
         bridge->cut_off_from_owner();
-        root.reset();
+#ifdef ASAN_POISON_MEMORY_REGION // does nothing without the sanitizer
+        ASAN_POISON_MEMORY_REGION(root.get(), sizeof(View));
+        EditorCallScope::release(std::shared_ptr<void>(
+            root.get(), [](void* view) { ASAN_UNPOISON_MEMORY_REGION(view, sizeof(View)); }));
+#endif
+        // The bridge first: its destructor still uses the root.
         EditorCallScope::release(std::move(bridge));
         EditorCallScope::release(std::move(engine));
+        EditorCallScope::release(std::move(root));
     }
     void check_closed() const {
         CHECK(closes == 1);
