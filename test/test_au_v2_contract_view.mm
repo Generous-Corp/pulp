@@ -1143,6 +1143,18 @@ TEST_CASE("an AU v2 contract editor fits its container again after the container
             [container setFrameSize:NSMakeSize(400, 300)];
             CHECK(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
 
+            // A request refused while the container is too small changes
+            // nothing about the size that follows the container.
+            if (!container_follows) {
+                ScopedFollowContainer strict(true);
+                [container setFrameSize:NSMakeSize(120, 90)];
+                settle.fire();
+                REQUIRE_FALSE(contract_log().context->request_resize({640, 480, 1.0}));
+                CHECK(NSEqualSizes(view.frame.size, NSMakeSize(200, 150)));
+                [container setFrameSize:NSMakeSize(400, 300)];
+                CHECK(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+            }
+
             // Nothing left of it, and back.
             [container setFrameSize:NSZeroSize];
             [container setFrameSize:NSMakeSize(480, 360)];
