@@ -916,6 +916,15 @@ lane quietly stops exercising the code. `pulp-test-control-runtime-closure-sanit
 asserts whichever direction is true for the build it is compiled into, so each
 lane checks its own.
 
+## Git: tests start no background maintenance
+
+`git commit` can start `git maintenance run --auto`, which repacks in the
+background and can write into `.git` while a test deletes its temporary
+repository. ctest (`tools/cmake/PulpTestGitMaintenance.cmake`) and the script
+test runner (`tools/ci/source_selftests.py`) switch it off for every test. A
+test that builds git's environment from nothing must pass `maintenance.auto=false`
+and `gc.auto=0` itself, as `test_script_inputs_store.py` does.
+
 ## Windows: tests render offscreen by default
 
 A test must not put a window on the developer's screen. ctest exports
