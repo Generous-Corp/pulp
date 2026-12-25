@@ -264,7 +264,7 @@ a_live_process_is_using() {
 }
 
 capture_process_snapshot() {
-    local target="$1" raw="${1}.raw" lsof_raw="${LSOF_SNAPSHOT}.raw"
+    local target="$1" raw="${1}.raw"
     local lsof_errors="${LSOF_SNAPSHOT}.errors" subshell_pid="${BASHPID:-$$}"
     local lock_pid="${BUILD_LOCK_PID:-0}" shell_pid
     shell_pid="$(sh -c 'echo "$PPID"')"
@@ -283,14 +283,17 @@ capture_process_snapshot() {
     rm -f "${raw}"
     [ -s "${target}" ] || return 1
     command -v lsof >/dev/null 2>&1 || return 1
-    if ! (cd -P "${REPO_ROOT}" && lsof -n -P -Fn) \
-            > "${lsof_raw}" 2> "${lsof_errors}"; then
+    # Keep each open path once: a busy host lists 300,000 lines for 50,000
+    # paths, and every activity check reads this file again. `pipefail` is on,
+    # so a failed lsof still fails the snapshot. Both programs run from
+    # REPO_ROOT: in the pinned worktree they would count as its activity.
+    if ! (cd -P "${REPO_ROOT}" && lsof -n -P -Fn 2> "${lsof_errors}" | \
+            awk -v self="$$" -v child="${subshell_pid}" -v shell="${shell_pid}" -v lock="${lock_pid}" '
+        /^p/ { skip=(substr($0, 2) == self || substr($0, 2) == child || substr($0, 2) == shell || substr($0, 2) == lock) }
+        !skip && /^n/ && !seen[$0]++ { print }
+    ' > "${LSOF_SNAPSHOT}"); then
         return 1
     fi
-    awk -v self="$$" -v child="${subshell_pid}" -v shell="${shell_pid}" -v lock="${lock_pid}" '
-        /^p/ { skip=(substr($0, 2) == self || substr($0, 2) == child || substr($0, 2) == shell || substr($0, 2) == lock) }
-        !skip { print }
-    ' "${lsof_raw}" > "${LSOF_SNAPSHOT}"
     [ -s "${LSOF_SNAPSHOT}" ] && [ ! -s "${lsof_errors}" ]
 }
 

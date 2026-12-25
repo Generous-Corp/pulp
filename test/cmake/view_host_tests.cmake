@@ -1020,7 +1020,7 @@ if(APPLE AND NOT IOS AND PROJECT_IS_TOP_LEVEL)
         set_tests_properties(editor-endurance-unit PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 120)
         add_test(NAME editor-ab-gates
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/editor-open/test_editor_ab.py)
-        # The suite is pure-Python signal maths: ~50 s on main, ~75 s with the steady-lag refinement on a loaded host.
+        # The suite is pure-Python signal maths, CPU-bound: keep the per-sample loops in C (null_energies).
         set_tests_properties(editor-ab-gates PROPERTIES LABELS "view;editor-open;tools" TIMEOUT 120)
     endif()
     # The probe target is defined later (tools/editor-open); test on the same condition it uses.
