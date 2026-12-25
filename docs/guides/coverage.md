@@ -350,6 +350,12 @@ each major phase, with available memory. A hosted runner lost to memory or
 disk exhaustion loses its whole log, and the last notice then shows how far
 the run got.
 
+When tests fail, the script replays the failed ones to show their output. It
+skips the replay when CTest recorded no failed-test list, which happens when the
+disk fills mid-suite: `ctest --rerun-failed` without that list runs the whole
+suite. When free space after the tests is under 5 GiB, the script also lists the
+largest entries in the build tree and `TMPDIR`.
+
 If you see `_deps/catch2-build/src/src/catch2/...: No such file or
 directory` spam on stderr, you're on an older checkout — the canonical
 exclude regex in `scripts/run_coverage.sh` filters these. Update to the

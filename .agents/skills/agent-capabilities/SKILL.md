@@ -1702,6 +1702,12 @@ the bypass trailer by reflex:
   before installation. The target belongs in the build aggregate. The
   capability manifest describes public APIs and needs no entry for these pins.
 
+- **A source file that an installed CMake module compiles** has no entry in the
+  capability manifest, but it must be in the install rule. `FindSkia.cmake`
+  compiles `windows_std_exceptions.cpp` in the consumer's own build, so the file
+  is installed next to the module. Without it, Pulp itself builds and every
+  Windows consumer of the SDK fails.
+
 - **A new archive over headers that were already installed** — splitting a
   target (for example `pulp-gpu-device` and the INTERFACE `pulp-gpu-device-api`
   carved out of `pulp-render`, over the same `core/render/include`) adds no

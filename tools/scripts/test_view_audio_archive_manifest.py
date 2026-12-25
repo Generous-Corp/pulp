@@ -43,6 +43,36 @@ LISTING = (
 )
 
 
+MACHO_ARM64 = b"\xcf\xfa\xed\xfe" + (0x0100000C).to_bytes(4, "little") + bytes(24)
+
+
+def elf(machine: int) -> bytes:
+    return b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x01\x00" + machine.to_bytes(2, "little") + bytes(44)
+
+
+ELF_ARM64, ELF_X64 = elf(183), elf(62)
+
+
+def coff(machine: int) -> bytes:
+    return machine.to_bytes(2, "little") + bytes(30)
+
+
+def bigobj(machine: int, version: int = 2) -> bytes:
+    return b"\0\0\xff\xff" + version.to_bytes(2, "little") + machine.to_bytes(2, "little") + bytes(48)
+
+
+COFF_X64, COFF_ARM64 = coff(0x8664), coff(0xAA64)
+
+
+def ar(*members: tuple[bytes, bytes]) -> bytes:
+    """A static archive of (header name, contents) members."""
+    data = b"!<arch>\n"
+    for name, body in members:
+        data += name.ljust(16) + b"0".ljust(12) + b"0".ljust(6) * 2 + b"644".ljust(8)
+        data += str(len(body)).encode().ljust(10) + b"`\n" + body + b"\n" * (len(body) % 2)
+    return data
+
+
 def write_exe(path: pathlib.Path, body: str) -> pathlib.Path:
     path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -81,7 +111,7 @@ class ManifestFixture(unittest.TestCase):
         self.sha = subprocess.run(git[:3] + ["rev-parse", "HEAD"], check=True,
                                   capture_output=True, text=True, encoding="utf-8").stdout.strip()
         self.archive = self.root / "libpulp-view-audio.a"
-        self.archive.write_bytes(b"!<arch>\nfixture archive bytes\n")
+        self.archive.write_bytes(ar((b"meter.o", MACHO_ARM64)))
         self.floor = self.root / "floor.txt"
         self.gate = self.root / "gate.txt"
         self.manifest = self.root / "manifest.json"
@@ -96,8 +126,9 @@ class ManifestFixture(unittest.TestCase):
         return code, err.getvalue()
 
     def describe(self, *extra: str, sha: str | None = None) -> tuple[int, str]:
+        platform = () if "--platform" in extra else ("--platform", "darwin-arm64")
         return self.call([
-            "describe", "--archive", str(self.archive), "--source-sha", sha or self.sha,
+            "describe", *platform, "--archive", str(self.archive), "--source-sha", sha or self.sha,
             "--source-root", str(self.source), "--floor-out", str(self.floor),
             "--gate-out", str(self.gate), "--output", str(self.manifest),
             "--nm", str(self.nm), "--cxxfilt", str(self.cxxfilt),
@@ -115,7 +146,9 @@ class ManifestFixture(unittest.TestCase):
     def build_dir(self, name: str) -> pathlib.Path:
         directory = self.root / name
         (directory / "core/view").mkdir(parents=True, exist_ok=True)
-        (directory / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+        (directory / "CMakeCache.txt").write_text(
+            f"CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_CACHEFILE_DIR:INTERNAL={directory}\n",
+            encoding="utf-8")
         return directory
 
     def rebuild(self, first: str, second: str, data: bytes) -> tuple[int, str]:
@@ -216,6 +249,44 @@ class ManifestTests(ManifestFixture):
         self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
         self.assertEqual(self.rebuild("build", "build-rebuild", self.archive.read_bytes())[0], 0)
         self.assertEqual(self.verify("--require-identical-rebuild")[0], 0)
+
+    def test_verify_rejects_boolean_false_as_a_passing_gate_exit(self):
+        self.assertEqual(self.describe()[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["symbol_floor_gate"]["exit_code"] = False
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        code, err = self.verify("--require-gate-pass")
+        self.assertEqual(code, 1)
+        self.assertIn("exit code is False, not 0", err)
+
+    def test_verify_rejects_missing_or_mismatched_rebuild_digest(self):
+        self.assertEqual(self.rebuild("build", "build-rebuild", self.archive.read_bytes())[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        del manifest["rebuild"]["sha256"]
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
+        manifest["rebuild"]["sha256"] = "0" * 64
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify("--require-identical-rebuild")[0], 1)
+
+    def test_describe_rejects_missing_or_moved_cache_provenance(self):
+        first = self.build_dir("build")
+        second = self.build_dir("build-rebuild")
+        rebuilt = second / "core/view/libpulp-view-audio.a"
+        rebuilt.write_bytes(self.archive.read_bytes())
+        (first / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+        code, err = self.describe("--build-dir", str(first), "--rebuild-dir", str(second),
+                                  "--rebuild-archive", str(rebuilt))
+        self.assertEqual(code, 2)
+        self.assertIn("both build caches must record", err)
+        (first / "CMakeCache.txt").write_text(
+            f"CMAKE_CACHEFILE_DIR:INTERNAL={first}\n", encoding="utf-8")
+        (second / "CMakeCache.txt").write_text(
+            f"CMAKE_CACHEFILE_DIR:INTERNAL={self.root / 'elsewhere'}\n", encoding="utf-8")
+        code, err = self.describe("--build-dir", str(first), "--rebuild-dir", str(second),
+                                  "--rebuild-archive", str(rebuilt))
+        self.assertEqual(code, 2)
+        self.assertIn("second build cache was configured", err)
 
     def test_describe_refuses_a_rebuild_it_cannot_place(self):
         stray = self.root / "stray.a"
@@ -332,7 +403,7 @@ class ManifestTests(ManifestFixture):
             "import sys\n"
             "print('dm:only-one')\n"))
         code, err = self.call([
-            "describe", "--archive", str(self.archive), "--source-sha", self.sha,
+            "describe", "--platform", "darwin-arm64", "--archive", str(self.archive), "--source-sha", self.sha,
             "--source-root", str(self.source), "--floor-out", str(self.floor),
             "--gate-out", str(self.gate), "--output", str(self.manifest),
             "--nm", str(self.nm), "--cxxfilt", str(short),
@@ -340,6 +411,23 @@ class ManifestTests(ManifestFixture):
         self.assertEqual(code, 2)
         self.assertIn("one-to-one", err)
         self.assertFalse(self.manifest.exists())
+
+    def test_describe_refuses_blank_or_unchanged_demangled_names(self):
+        for output in ("", "?same@@YAXXZ"):
+            with self.subTest(output=output):
+                bad = write_exe(self.root / "bad-cxxfilt", f"print({output!r})\n")
+                with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+                    tool.demangle(["?same@@YAXXZ"], str(bad))
+
+    def test_msvc_demangler_rejects_blank_or_unchanged_names(self):
+        for output in ("", "?same@@YAXXZ"):
+            with self.subTest(output=output):
+                bad = write_exe(self.root / "undname", (
+                    "import sys\n"
+                    "for name in sys.argv[1:]:\n"
+                    f"    print('Undecoration of :- \\\"' + name + '\\\"\\nis :- \\\"{output}\\\"')\n"))
+                with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+                    tool.demangle(["?same@@YAXXZ"], str(bad))
 
     def test_the_gate_gets_an_absolute_nm_path(self):
         # The gate runs from the source checkout, so a relative nm path that
@@ -360,6 +448,183 @@ class ManifestTests(ManifestFixture):
         manifest["schema"] = "something-else"
         self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
         self.assertEqual(self.verify()[0], 2)
+
+
+class PlatformTests(ManifestFixture):
+    """The archive is for the platform its manifest and its consumer name."""
+
+    def write(self, *members: tuple[bytes, bytes]) -> None:
+        self.archive.write_bytes(ar(*members))
+
+    def test_a_rebuild_at_the_same_path_is_recorded_and_counts_on_windows_alone(self):
+        for platform, body in (("windows-x64", COFF_X64), ("linux-x64", ELF_X64)):
+            with self.subTest(platform=platform):
+                self.archive = self.root / tool.PLATFORMS[platform].archive
+                self.write((b"meter.o", body))
+                first = self.build_dir("build")
+                moved = self.build_dir("build-rebuild")
+                (moved / "CMakeCache.txt").write_text(
+                    f"CMAKE_CACHEFILE_DIR:INTERNAL={first}\r\n", encoding="utf-8")
+                rebuilt = moved / "core/view" / tool.PLATFORMS[platform].archive
+                rebuilt.write_bytes(self.archive.read_bytes())
+                self.assertEqual(self.describe("--platform", platform, "--build-dir", str(first),
+                                               "--rebuild-dir", str(moved),
+                                               "--rebuild-archive", str(rebuilt))[0], 0)
+                rebuild = json.loads(self.manifest.read_text(encoding="utf-8"))["rebuild"]
+                self.assertEqual(rebuild["kind"], "same-path-rebuild")
+                code, _ = self.verify("--platform", platform, "--require-identical-rebuild")
+                self.assertEqual(code, 0 if platform.startswith("windows-") else 1)
+
+    def test_the_manifest_records_the_platform_and_archive_digest(self):
+        for platform, body in (("darwin-arm64", MACHO_ARM64), ("linux-arm64", ELF_ARM64), ("linux-x64", ELF_X64),
+                               ("windows-arm64", COFF_ARM64), ("windows-x64", COFF_X64)):
+            with self.subTest(platform=platform):
+                self.archive = self.root / tool.PLATFORMS[platform].archive
+                self.write((b"meter.o", body))
+                code, err = self.describe("--platform", platform)
+                self.assertEqual(code, 0, err)
+                manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+                self.assertEqual(manifest["platform"], platform)
+                self.assertEqual(manifest["archive"]["sha256"], tool.sha256_file(self.archive))
+                self.assertEqual(self.verify("--platform", platform), (0, ""))
+                for other in set(tool.PLATFORMS) - {platform}:
+                    code, err = self.verify("--platform", other)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"manifest platform {platform!r} != expected {other!r}", err)
+                    self.assertIn(f"is not a {other} archive", err)
+
+    def test_describe_refuses_an_archive_for_another_platform(self):
+        self.write((b"a.o", ELF_ARM64), (b"b.o", ELF_X64))
+        code, err = self.describe("--platform", "linux-arm64")
+        self.assertEqual(code, 2)
+        self.assertIn("1 of 2 objects are for another platform, first 1:b.o (linux-x64)", err)
+        self.assertFalse(self.manifest.exists())
+
+    def test_describe_refuses_objects_it_cannot_read(self):
+        for body in (b"BC\xc0\xde bitcode", b"", ELF_ARM64[:18], elf(40)):
+            with self.subTest(body=body[:8]):
+                self.write((b"a.o", ELF_ARM64), (b"b.o", body))
+                code, err = self.describe("--platform", "linux-arm64")
+                self.assertEqual(code, 2)
+                self.assertIn("b.o (unrecognized format)", err)
+
+    def test_coff_machines_include_bigobj_and_exclude_what_holds_no_native_code(self):
+        self.assertEqual(tool.object_platform(bigobj(0x8664)), "windows-x64")
+        self.assertEqual(tool.object_platform(bigobj(0xAA64)), "windows-arm64")
+        # An import record, a link-time-code object, ARM64EC and x86.
+        for body in (bigobj(0x8664, 0), bigobj(0x8664, 1), coff(0xA641), coff(0x14C), coff(0x8664)[:10]):
+            with self.subTest(body=body[:8]):
+                self.assertIsNone(tool.object_platform(body))
+
+    def test_msvc_names_are_demangled_one_to_one(self):
+        fake = write_exe(self.root / "llvm-undname", (
+            "import sys\n"
+            "for name in sys.stdin.read().splitlines():\n"
+            "    print(name + '\\ndm:' + name + '\\n')\n"))
+        self.assertEqual(tool.demangle(["?a@@YAXXZ", "plain_c", "?b@@YAXXZ"], str(fake)),
+                         ["dm:?a@@YAXXZ", "plain_c", "dm:?b@@YAXXZ"])
+        (self.root / "drop").mkdir()
+        dropping = write_exe(self.root / "drop/llvm-undname", "print('?a@@YAXXZ\\ndm\\n')\n")
+        with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+            tool.demangle(["?a@@YAXXZ", "?b@@YAXXZ"], str(dropping))
+
+    def fake_visual_studio(self, *tools):
+        root = self.root / "vs"
+        default = root / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
+        default.parent.mkdir(parents=True)
+        default.write_text("14.44.1\n", encoding="utf-8")
+        for relative in tools:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_bytes(b"")
+        return root
+
+    def test_a_missing_msvc_symbol_tool_is_an_error(self):
+        empty = str(self.root / "empty")
+        with self.assertRaisesRegex(tool.InputError, "llvm-nm is not on PATH"):
+            tool.find_msvc_tools("windows-x64", empty, None)
+        root = self.fake_visual_studio("VC/Tools/Llvm/x64/bin/llvm-nm.exe")
+        with self.assertRaisesRegex(tool.InputError, "neither llvm-undname nor undname.exe"):
+            tool.find_msvc_tools("windows-x64", empty, root)
+
+    def test_msvc_symbol_tools_are_found_in_the_visual_studio_folder_alone(self):
+        for platform, folder, host in (("windows-x64", "x64", "Hostx64/x64"),
+                                       ("windows-arm64", "ARM64", "Hostarm64/arm64")):
+            with self.subTest(platform=platform):
+                nm = f"VC/Tools/Llvm/{folder}/bin/llvm-nm.exe"
+                llvm = f"VC/Tools/Llvm/{folder}/bin/llvm-undname.exe"
+                msvc = f"VC/Tools/MSVC/14.44.1/bin/{host}/undname.exe"
+                self.root = self.root / platform
+                root = self.fake_visual_studio(nm, llvm, msvc)
+                empty = str(self.root / "empty")
+                self.assertEqual(tool.find_msvc_tools(platform, empty, root),
+                                 (str(root / nm), str(root / llvm)))
+                (root / llvm).unlink()
+                self.assertEqual(tool.find_msvc_tools(platform, empty, root),
+                                 (str(root / nm), str(root / msvc)))
+                self.root = self.root.parent
+
+    def test_undname_exe_output_is_read_one_to_one(self):
+        fake = write_exe(self.root / "undname", (
+            "import sys\n"
+            "print('Microsoft (R) C++ Name Undecorator\\n')\n"
+            "for name in sys.argv[1:]:\n"
+            "    print('Undecoration of :- \"' + name + '\"\\nis :- \"dm:' + name + '\"\\n')\n"))
+        names = [f"?f{i}@@YAXXZ" for i in range(3000)]
+        self.assertEqual(tool.demangle([*names, "plain_c"], str(fake)),
+                         [*(f"dm:{name}" for name in names), "plain_c"])
+        (self.root / "drop").mkdir()
+        dropping = write_exe(self.root / "drop/undname", "print('nothing')\n")
+        with self.assertRaisesRegex(tool.InputError, "one-to-one"):
+            tool.demangle(["?a@@YAXXZ"], str(dropping))
+
+    def test_an_archive_without_objects_or_with_a_damaged_member_is_refused(self):
+        whole = ar((b"a.o", ELF_ARM64))
+        for data, message in ((ar((b"/", b"table")), "holds no object"),
+                              (whole[:-4], "truncated"),
+                              (whole + b"junk", "damaged member header"),
+                              (b"!<thin>\n" + whole[8:], "not a static archive")):
+            with self.subTest(message=message):
+                self.archive.write_bytes(data)
+                code, err = self.describe("--platform", "linux-arm64")
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
+
+    def test_symbol_and_name_tables_are_not_objects(self):
+        # GNU ar writes '/' and '//'; BSD ar writes __.SYMDEF and moves a long
+        # name to the front of the contents.
+        self.write((b"/", b"symtab"), (b"//", b"long_name.cpp.o/\n"), (b"/0", ELF_ARM64))
+        self.assertIsNone(tool.platform_problem(self.archive, "linux-arm64"))
+        self.write((b"#1/20", b"__.SYMDEF SORTED\0\0\0\0" + b"ranlib"),
+                   (b"#1/16", b"a_long_name.o\0\0\0" + MACHO_ARM64))
+        self.assertIsNone(tool.platform_problem(self.archive, "darwin-arm64"))
+        self.assertEqual(list(tool.archive_objects(self.archive)), ["0:a_long_name.o"])
+
+    def test_a_manifest_without_a_platform_is_darwin_arm64_only(self):
+        # The releases published before the field existed.
+        self.assertEqual(self.describe()[0], 0)
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        del manifest["platform"]
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.verify(), (0, ""))
+        code, err = self.verify("--platform", "linux-arm64")
+        self.assertEqual(code, 1)
+        self.assertIn("manifest platform 'darwin-arm64' != expected 'linux-arm64'", err)
+
+    def test_each_platform_has_a_tag_of_its_own_that_git_can_hold(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(tool.main(["platforms", "--source-sha", SOURCE]), 0)
+        rows = json.loads(out.getvalue())
+        self.assertEqual([row["platform"] for row in rows], list(tool.PLATFORMS))
+        self.assertEqual(rows[0], {"platform": "darwin-arm64", "tag": f"artifact/pulp-view-audio/{SOURCE}",
+                                   "archive": "libpulp-view-audio.a", "runner": "macos-15"})
+        tags = [row["tag"] for row in rows]
+        self.assertEqual(len(set(tags)), len(tags))
+        for tag in tags:
+            # A ref cannot also be a directory of refs, and v* is reserved.
+            self.assertFalse(any(other.startswith(tag + "/") for other in tags), tag)
+            self.assertTrue(tag.startswith("artifact/") and tag.endswith("/" + SOURCE), tag)
+        self.assertEqual(self.call(["platforms", "--source-sha", "abc"])[0], 2)
 
 
 class VerifyReleaseTests(ManifestFixture):
@@ -388,8 +653,8 @@ class VerifyReleaseTests(ManifestFixture):
         (self.release / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
         (self.release / tool.BUNDLE).write_text("{}\n", encoding="utf-8")
 
-    def check(self, sha=None) -> tuple[int, str]:
-        return self.call(["verify-release", "--dir", str(self.release), "--source-sha", sha or self.sha,
+    def check(self, sha=None, *extra: str) -> tuple[int, str]:
+        return self.call(["verify-release", *extra, "--dir", str(self.release), "--source-sha", sha or self.sha,
                           "--repository", "Generous-Corp/pulp", "--gh", str(self.gh)])
 
     def test_a_complete_release_verifies_every_attested_file_without_a_token(self):
@@ -401,7 +666,7 @@ class VerifyReleaseTests(ManifestFixture):
         self.assertEqual(code, 0, err)
         calls = self.gh_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(calls), 5)
-        self.assertEqual(sorted(call.split()[3].rsplit("/", 1)[-1] for call in calls), sorted(tool.ATTESTED))
+        self.assertEqual(sorted(call.split()[3].rsplit("/", 1)[-1] for call in calls), sorted(tool.attested("darwin-arm64")))
         for call in calls:
             self.assertTrue(call.startswith("no-token attestation verify "), call)
             for flag in ("--bundle", "--source-ref refs/heads/main", f"--source-digest {self.sha}",
@@ -428,6 +693,11 @@ class VerifyReleaseTests(ManifestFixture):
         code, err = self.check()
         self.assertEqual(code, 1)
         self.assertIn("attestation rejected", err)
+
+    def test_another_platform_is_refused(self):
+        code, err = self.check(None, "--platform", "linux-arm64")
+        self.assertEqual(code, 1)
+        self.assertIn("manifest platform 'darwin-arm64' != expected 'linux-arm64'", err)
 
     def test_another_commit_is_refused(self):
         code, err = self.check("f" * 40)
@@ -502,6 +772,11 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertFalse(reusable)
         self.assertIn("draft targets 'main'", problems[0])
 
+    def test_malformed_draft_status_is_not_reusable(self):
+        problems, reusable = self.draft(draft="false")
+        self.assertFalse(reusable)
+        self.assertIn("already published", problems[0])
+
     def test_a_draft_with_an_extra_asset_is_refused(self):
         problems, reusable = self.draft(assets=self.assets + [BUNDLE_ASSET, {"name": "evil.a", "digest": "x"}])
         self.assertFalse(reusable)
@@ -574,7 +849,10 @@ class WorkflowContractTests(unittest.TestCase):
         # No input can name another commit, and no checkout overrides the ref.
         self.assertNotIn("inputs.", self.text)
         self.assertEqual(self.doc["env"]["SOURCE_SHA"], "${{ github.sha }}")
-        self.assertEqual(self.doc["env"]["TAG"], "artifact/pulp-view-audio/${{ github.sha }}")
+        self.assertNotIn("TAG", self.doc["env"])
+        request = self.steps(self.doc["jobs"]["request"])["Check the request"]["run"]
+        self.assertIn('platforms --source-sha "${SOURCE_SHA}"', request)
+        self.assertEqual(self.doc["jobs"]["publish"]["env"]["TAG"], "${{ matrix.tag }}")
         for job in self.doc["jobs"].values():
             for step in job["steps"]:
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
@@ -595,7 +873,13 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_build_is_clean_hosted_governed_and_holds_no_credentials(self):
         job = self.jobs()["build"]
-        self.assertEqual(job["runs-on"], "macos-15")
+        # The runner comes from PLATFORMS, and every one is GitHub-hosted: the
+        # attestation check denies self-hosted runners.
+        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
+        self.assertEqual({name: row.runner for name, row in tool.PLATFORMS.items()},
+                         {"darwin-arm64": "macos-15", "linux-arm64": "ubuntu-24.04-arm",
+                          "linux-x64": "ubuntu-24.04", "windows-arm64": "windows-11-arm",
+                          "windows-x64": "windows-2022"})
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertEqual(job["env"]["ZERO_AR_DATE"], "1")
         self.assertEqual(job["env"]["CCACHE_DISABLE"], "1")
@@ -609,6 +893,38 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("tools/ci/governed-build.sh cmake --build build ", body)
         self.assertNotIn("--parallel", self.text)
 
+    def test_one_failed_platform_does_not_hold_back_the_others(self):
+        jobs = self.jobs()
+        for name in ("build", "publish"):
+            self.assertEqual(jobs[name]["strategy"],
+                             {"fail-fast": False,
+                              "matrix": {"include": "${{ fromJSON(needs.request.outputs.pending) }}"}})
+        # publish runs past a failed build, so the archive must be the failed
+        # platform's own, uploaded only after its checks passed.
+        self.assertEqual(jobs["publish"]["if"], "!cancelled() && needs.request.result == 'success' "
+                                                "&& needs.request.outputs.pending != '[]'")
+        build, publish = self.steps(jobs["build"]), self.steps(jobs["publish"])
+        upload = build["Hand the archive to the publish job"]
+        self.assertEqual(upload["with"]["name"], "pulp-view-audio-${{ matrix.platform }}-${{ github.sha }}")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(publish["Receive the archive"]["with"]["name"], upload["with"]["name"])
+        names = list(build)
+        self.assertEqual(names[-2:], ["Describe the archive", "Hand the archive to the publish job"])
+        for job in ("build", "publish"):
+            for step in jobs[job]["steps"]:
+                self.assertNotIn("continue-on-error", step)
+                self.assertNotIn("always()", str(step.get("if", "")))
+                self.assertNotIn("failure()", str(step.get("if", "")))
+
+    def test_every_archive_check_names_the_platform(self):
+        runs = [step.get("run", "") for job in self.jobs().values() for step in job["steps"]]
+        checks = [call for run in runs
+                  for call in re.findall(r"(?:manifest\.py|\"\$\{tool\}\") (?:describe|verify|verify-release) "
+                                         r"(?:[^\n]*\\\n)*[^\n]*", run)]
+        self.assertEqual(len(checks), 6)  # one is the command the release notes give
+        for call in checks:
+            self.assertRegex(call, r'--platform "?\$\{(?:PLATFORM|platform)\}"?')
+
     def test_rebuild_uses_a_separate_build_directory(self):
         steps = self.steps(self.jobs()["build"])
         rebuild = steps["Rebuild in a separate build directory"]["run"]
@@ -617,7 +933,43 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("rm ", rebuild)
         describe = steps["Describe the archive"]["run"]
         self.assertIn("--rebuild-dir source/build-rebuild", describe)
-        self.assertIn("--rebuild-archive source/build-rebuild/", describe)
+        self.assertIn('--rebuild-archive "source/build-rebuild/', describe)
+
+    def test_the_windows_rebuild_runs_at_the_first_builds_path(self):
+        script = self.steps(self.jobs()["build"])["Rebuild in a separate build directory"]["run"]
+        for platform, configured in (("windows-x64", "build"), ("linux-x64", "build-rebuild")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "build").mkdir()
+                (root / "build/first").write_text("", encoding="utf-8")
+                (root / "configure-args.txt").write_text("-DA=1\n", encoding="utf-8")
+                (root / "bin").mkdir()
+                # "cmake -S . -B <dir>" records where it was configured.
+                write_exe(root / "bin/cmake", (
+                    "import pathlib, sys\n"
+                    "path = pathlib.Path(sys.argv[sys.argv.index('-B') + 1])\n"
+                    "path.mkdir()\n"
+                    "(path / 'configured-at').write_text(path.name)\n"))
+                (root / "tools/ci").mkdir(parents=True)
+                write_exe(root / "tools/ci/governed-build.sh", "")
+                env = dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                           PLATFORM=platform, RUNNER_TEMP=str(root))
+                subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True)
+                self.assertTrue((root / "build/first").is_file())
+                self.assertEqual((root / "build-rebuild/configured-at").read_text(encoding="utf-8"), configured)
+                self.assertFalse((root / "build-first").exists())
+
+    def test_windows_steps_survive_git_bash_and_require_the_msvc_tools(self):
+        steps = self.steps(self.jobs()["build"])
+        configure = steps["Build pulp-view-audio"]["run"]
+        self.assertIn("-DCMAKE_CXX_FLAGS_INIT=-Brepro", configure)
+        # MSYS turns a "=/flag" argument into a Windows path.
+        self.assertNotIn("=/", configure)
+        describe = steps["Describe the archive"]["run"]
+        self.assertIn('--nm "${NM_TOOL:?}" --cxxfilt "${CXXFILT_TOOL:?}"', describe)
+        names = list(steps)
+        self.assertLess(names.index("Find the MSVC symbol tools"), names.index("Build pulp-view-audio"))
+        self.assertIn("msvc-tools", steps["Find the MSVC symbol tools"]["run"])
 
     def test_a_failing_floor_gate_stops_before_publish(self):
         describe = self.steps(self.jobs()["build"])["Describe the archive"]["run"]
@@ -660,9 +1012,11 @@ class WorkflowContractTests(unittest.TestCase):
         steps = self.steps(self.jobs()["publish"])
         attest = steps["Attest the archive and its manifest"]
         self.assertTrue(attest["uses"].startswith("actions/attest@"))
-        subjects = attest["with"]["subject-path"].split()
-        self.assertEqual(sorted(p.split("/", 1)[1] for p in subjects), sorted(tool.ATTESTED))
-        self.assertNotIn("TAG", self.jobs()["publish"]["env"])
+        subjects = attest["with"]["subject-path"].replace("{{ matrix.archive }}", "{{matrix.archive}}").split()
+        for row in tool.PLATFORMS.values():
+            self.assertEqual(sorted(p.split("/", 1)[1].replace("${{matrix.archive}}", row.archive)
+                                    for p in subjects),
+                             sorted((row.archive, *tool.attested("darwin-arm64")[1:])))
         stage = steps["Stage the release as a draft"]["run"]
         self.assertIn("--verify-tag --target \"${SOURCE_SHA}\"", stage)
         self.assertIn("--draft --prerelease --latest=false", stage)
@@ -686,18 +1040,23 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_an_existing_published_release_is_verified_not_trusted(self):
         request = self.steps(self.jobs()["request"])["Check the request"]["run"]
-        published = request.split('[ "${state}" = "false" ]; then', 1)[1].split("else", 1)[0]
-        for needle in ("gh release download", "verify-release", "check-release", "published=true"):
+        published, pending = request.split('[ "${state}" = "false" ]; then', 1)[1].split("\n  else\n", 1)
+        for needle in ("gh release download", "verify-release", "check-release"):
             self.assertIn(needle, published)
-        self.assertLess(published.index("verify-release"), published.index("published=true"))
+        # Only a platform with no published release is queued for a build.
+        self.assertNotIn("pending.jsonl", published)
+        self.assertIn('>>"${RUNNER_TEMP}/pending.jsonl"', pending.split("fi", 1)[0])
 
     def test_the_documented_check_is_token_free_and_covers_every_attested_file(self):
         header = self.text.split("\non:", 1)[0]
         for needle in ("verify-release", "--bundle pulp-view-audio-archive.sigstore.json",
                        "--source-ref refs/heads/main --source-digest <expected commit>",
                        "--deny-self-hosted-runners", "--floor --gate --source-sha --require-gate-pass",
-                       "--require-identical-rebuild", *tool.ATTESTED):
+                       "--require-identical-rebuild", *tool.attested("darwin-arm64"),
+                       "--platform <platform>"):
             self.assertIn(needle, header)
+        for name, row in tool.PLATFORMS.items():
+            self.assertRegex(header, rf"#   {name} +{re.escape(row.tag_prefix)}/<sha>\n")
 
     def test_the_build_job_restores_no_cache(self):
         # The build runs this commit's setup.sh and build with the runner's
@@ -729,8 +1088,44 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_a_published_release_is_never_rebuilt(self):
         self.assertIn("already published", self.text)
-        for job in ("build", "publish"):
-            self.assertEqual(self.jobs()[job]["if"], "needs.request.outputs.published != 'true'")
+        self.assertEqual(self.jobs()["build"]["if"], "needs.request.outputs.pending != '[]'")
+        self.assertEqual(self.jobs()["request"]["outputs"], {"pending": "${{ steps.request.outputs.pending }}"})
+
+    def test_the_request_step_queues_only_unpublished_platforms(self):
+        # The step's own script, against a gh that reports one published tag.
+        published = tool.PLATFORMS["darwin-arm64"].tag_prefix + "/" + SOURCE
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "bin").mkdir()
+            scripts = root / "tooling/tools/scripts"
+            scripts.mkdir(parents=True)
+            # The checks have their own tests; here each call is only logged.
+            write_exe(scripts / "view_audio_archive_manifest.py", (
+                "import pathlib, runpy, sys\n"
+                "if sys.argv[1] == 'platforms':\n"
+                f"    runpy.run_path({str(MODULE_PATH)!r}, run_name='__main__')\n"
+                f"pathlib.Path({str(root / 'calls')!r}).open('a').write(' '.join(sys.argv[1:]) + '\\n')\n"))
+            write_exe(root / "bin/gh", (
+                "import sys\n"
+                "if sys.argv[1:3] == ['release', 'view']:\n"
+                f"    if sys.argv[3] != {published!r}: raise SystemExit(1)\n"
+                "    print('false')\n"
+                "elif sys.argv[1] == 'api': print('{}')\n"))
+            env = {**os.environ, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                   "RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(root / "output"), "REPO": "r",
+                   "SOURCE_SHA": SOURCE, "GITHUB_REF": "refs/heads/main"}
+            script = self.steps(self.jobs()["request"])["Check the request"]["run"]
+            if subprocess.run(["bash", "-c", "type mapfile && type jq"], capture_output=True).returncode:
+                self.skipTest("needs jq and a bash with mapfile")
+            proc = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            key, _, value = (root / "output").read_text(encoding="utf-8").strip().partition("=")
+            self.assertEqual(key, "pending")
+            self.assertEqual([row["platform"] for row in json.loads(value)],
+                             ["linux-arm64", "linux-x64", "windows-arm64", "windows-x64"])
+            calls = (root / "calls").read_text(encoding="utf-8").splitlines()
+            self.assertEqual([call.split()[0] for call in calls], ["verify-release", "check-release"])
+            self.assertIn("--platform darwin-arm64", calls[0])
 
 
 def job_text(value) -> str:

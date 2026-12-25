@@ -462,7 +462,9 @@ retain those fields in the PR/landing evidence.
   therefore lands in Vellum's lock first, then one Pulp change moves the Skia
   entry, the drift-check commit and the gpu-runtime pin together; pointing
   either commit elsewhere is the negative control. The read is fail-closed (no
-  network means `--strict` fails); `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
+  network means `--strict` fails, reported as `could not check, network` rather
+  than as a pin problem); a file read once is kept by commit in
+  `~/.cache/pulp/pinned-files`, and `PULP_VELLUM_CHECKOUT=<vellum clone>` reads
   the same commit from a local clone.
 - macOS builds forward the GPU device layer to gpu-runtime by default
   (`PULP_USE_GPU_RUNTIME=ON`, `tools/cmake/PulpGpuRuntime.cmake`); `OFF` builds
@@ -791,6 +793,15 @@ an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 --strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
 targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
+
+The updater adds a lock entry for every platform the release publishes that
+`vellum_release.PLATFORMS` names, so a new platform needs only its name there and
+a matching key in `PulpVellumLock.cmake`. A platform the lock already lists must
+be in the release. Rerunning with the pinned tag adds platforms an older pin left
+out. A new platform whose verified SDK cannot be staged is logged as `WARNING`
+and gets no entry; read the log before publishing the pin. A target with no entry
+stops configure, including under `PULP_UI=vellum` alone. WebAssembly ships as the
+SDK's web payload and must not get an `sdk.wasm32` entry.
 
 ### One version, one fetcher
 

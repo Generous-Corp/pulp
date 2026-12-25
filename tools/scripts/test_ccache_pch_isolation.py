@@ -67,7 +67,9 @@ SOURCES = {
     "consumer.cpp": "int main() { std::vector<int> v{common_value()}; return v[0] == 42 ? 0 : @EXIT@; }\n",
 }
 
-STALE_PCH = "malformed or corrupted precompiled file"
+# Clang names the same rejection "AST file" (Apple clang 17, Xcode 16.4) or
+# "precompiled file" (newer releases).
+STALE_PCH = r"malformed or corrupted (?:precompiled|AST) file"
 
 
 def clang_cxx() -> str | None:
@@ -79,6 +81,14 @@ def clang_cxx() -> str | None:
 
 
 CXX = clang_cxx()
+
+
+class StalePchMessageTest(unittest.TestCase):
+    def test_both_clang_wordings_are_recognised(self) -> None:
+        for kind in ("AST", "precompiled"):
+            line = f"fatal error: malformed or corrupted {kind} file: 'could not find file'"
+            self.assertRegex(line, STALE_PCH)
+        self.assertNotRegex("fatal error: 'vector' file not found", STALE_PCH)
 
 
 class CcachePchIsolationTest(unittest.TestCase):
@@ -158,7 +168,7 @@ class CcachePchIsolationTest(unittest.TestCase):
     def test_negative_control_without_isolation_serves_the_stale_pch(self) -> None:
         r, _, _ = self.cross_tree(isolate=False)
         self.assertNotEqual(r.returncode, 0, "control: the unisolated fixture should fail")
-        self.assertIn(STALE_PCH, r.stdout + r.stderr)
+        self.assertRegex(r.stdout + r.stderr, STALE_PCH)
 
 
 def main() -> int:

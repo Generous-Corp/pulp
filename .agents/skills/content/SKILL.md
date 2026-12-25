@@ -21,12 +21,13 @@ Content packs are valuable because:
 
 `pulp add <name>` is for curated developer dependency packages.
 
-`pulp kit ...` is for developer artifacts that may transform a project. Its `verify --execute-screenshots` has no renderer where the UI comes from Vellum and reports `capability-unavailable` per screenshot profile (see the `kits` skill).
+`pulp kit ...` is for developer artifacts that may transform a project. Its `verify --execute-screenshots` has no renderer where the UI comes from Vellum and reports `capability-unavailable` per screenshot profile (see the `kits` skill, which also says where a build tree finds the Vellum CLI, and why one on `PATH` counts only at `pulp.lock`'s version).
 
 `pulp content ...` is for end-user data installed into a plugin-specific content directory.
 
 Trust rules:
 
+- content commands use no `pulp control` session, so none of the control operations a Vellum UI lacks (`docs/reference/capability-control.md`) affects them;
 - content commands copy data only; they never run package CMake, JavaScript, scripts, dynamic libraries, or network fetches;
 - `.pulpcontent` archives must include `files.sha256.json`, and every payload file must be listed and hash-matched before preview/install/update;
 - update uses an explicit local path, not registry resolution, and rolls back a replaced version on failure;

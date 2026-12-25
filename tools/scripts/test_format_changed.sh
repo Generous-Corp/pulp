@@ -245,6 +245,26 @@ else
 fi
 rm -rf "$repo"
 
+# The MSVC compatibility source keeps the exact bytes pinned by Vellum.
+repo="$(make_repo)"; fake="$repo/fake"; make_fake "$fake"
+mkdir -p "$repo/tools/cmake"
+mirror="$repo/tools/cmake/windows_std_exceptions.cpp"
+neighbor="$repo/tools/cmake/other.cpp"
+printf 'int mirror;\n' > "$mirror"
+printf 'int other;\n' > "$neighbor"
+run "$repo" "$fake" --check
+expect_rc "neighboring C++ source still fails the format check" 1
+expect_out "neighboring source appears in the diff" "+F:int other;"
+expect_no_out "mirrored source stays out of the format diff" "+F:int mirror;"
+run "$repo" "$fake"
+expect_rc "rewrite beside the mirrored source succeeds" 0
+if cmp -s "$mirror" <(printf 'int mirror;\n') && cmp -s "$neighbor" <(printf 'F:int other;\n'); then
+    ok "rewrite preserves the mirrored bytes and formats the neighboring source"
+else
+    bad "rewrite preserves the mirrored bytes and formats the neighboring source" "unexpected file contents"
+fi
+rm -rf "$repo"
+
 # ── another major: refused under --check, allowed for a local rewrite ───────
 # A binary of the wrong major reflows differently, so under --check its answer
 # would not be about .clang-format as pinned. That is the "measurement that

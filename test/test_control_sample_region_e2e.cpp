@@ -531,8 +531,11 @@ TEST_CASE("sample-region control reaches editable and frozen products through CL
          "--profile", "develop", "--json"});
     CHECK(frozen_edit.exit_code != 0);
     const auto frozen_refusal = choc::json::parse(frozen_edit.stdout_output);
-    CHECK(frozen_refusal["error"].getString() == "admission-denied");
-    CHECK(frozen_refusal["explanation"].getString() == "permission-denied");
+    // The profile holds parts the frozen host has, so the broker would grant it
+    // and then call the missing edit a permission failure.
+    CHECK(frozen_refusal["error"].getString() == "capability-unavailable");
+    CHECK(std::string(frozen_refusal["explanation"].getString())
+              .find("does not declare dev.pulp.graph/sample-region.edit@1") != std::string::npos);
     CHECK_FALSE(frozen_refusal.hasObjectMember("receipt_id"));
     require_preserved(root, cli, frozen_instance, true, frozen_before_graph["detail"],
                       frozen_before_state["detail"], 0, false);
@@ -618,8 +621,10 @@ TEST_CASE("sample-region control reaches editable and frozen products through CL
             CHECK(edit_responses[0]["result"]["isError"].getWithDefault<bool>(false));
             const auto refusal = edit_responses[0]["result"]["structuredContent"];
             CHECK_FALSE(refusal["ok"].getBool());
-            CHECK(refusal["error"]["code"].getString() == "admission-denied");
-            CHECK(refusal["error"]["message"].getString() == "permission-denied");
+            CHECK(refusal["error"]["code"].getString() == "capability-unavailable");
+            CHECK(std::string(refusal["error"]["message"].getString())
+                      .find("does not declare dev.pulp.graph/sample-region.edit@1") !=
+                  std::string::npos);
             CHECK_FALSE(refusal.hasObjectMember("receipt_id"));
             require_preserved(root, cli, frozen_instance, true, final_summary, state_after, 0,
                               false);

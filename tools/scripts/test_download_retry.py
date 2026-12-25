@@ -56,6 +56,81 @@ class _Server:
         self.httpd.server_close()
 
 
+class _StallingServer:
+    """Sends headers and part of a body, then nothing, for the first `stalls` requests."""
+
+    def __init__(self, stalls, body=b"payload"):
+        self.stalls = stalls
+        self.hits = 0
+        self.release = threading.Event()
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                outer.hits += 1
+                stall = outer.hits <= outer.stalls
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if stall:
+                    self.wfile.write(body[:1])
+                    self.wfile.flush()
+                    outer.release.wait(30)
+                    return
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        # Threaded: a stalled request must not block the retry.
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}/asset"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.release.set()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class StalledTransfer(unittest.TestCase):
+    """A silent connection is a retryable failure, never a hang."""
+
+    def _download(self, stalls, attempts):
+        outcome: list = []
+        with tempfile.TemporaryDirectory() as td, _StallingServer(stalls) as srv, \
+                mock.patch.object(download_retry, "STALL_TIMEOUT_SECONDS", 0.5, create=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            dest = pathlib.Path(td) / "out"
+
+            def run():
+                try:
+                    download_retry.download(srv.url, dest, attempts=attempts,
+                                            sleep=lambda _: None)
+                    outcome.append(dest.read_bytes())
+                except BaseException as err:  # noqa: BLE001
+                    outcome.append(err)
+
+            worker = threading.Thread(target=run, daemon=True)
+            worker.start()
+            worker.join(10)
+            self.assertFalse(worker.is_alive(), "download() hung on a silent connection")
+            return srv.hits, outcome[0]
+
+    def test_a_stall_then_a_good_response_succeeds(self):
+        self.assertEqual(self._download(stalls=1, attempts=2), (2, b"payload"))
+
+    def test_stalling_every_attempt_raises_a_retryable_error(self):
+        hits, err = self._download(stalls=2, attempts=2)
+        self.assertIsInstance(err, download_retry.TRANSIENT_ERRORS)
+        self.assertEqual(hits, 2)
+
+
 class DownloadRetryPolicy(unittest.TestCase):
     def _run(self, statuses, **kwargs):
         slept: list[float] = []
