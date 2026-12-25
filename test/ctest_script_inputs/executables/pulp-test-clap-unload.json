@@ -1,0 +1,19 @@
+{
+ "name": "pulp-test-clap-unload",
+ "record": {
+  "data": "none",
+  "inputs": [],
+  "kind": "compiled",
+  "runtime_targets": [
+   "pulp-test-clap-unload-module",
+   "pulp-test-unload-control-module"
+  ],
+  "sources": [],
+  "spawning_sources": [
+   "test/test_clap_unload.cpp"
+  ],
+  "spawns": "declared",
+  "undeclared_sources": []
+ },
+ "scanned": true
+}
