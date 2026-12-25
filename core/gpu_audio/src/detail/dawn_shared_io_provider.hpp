@@ -1,8 +1,8 @@
 #pragma once
 
-#include "shared_io_wavenet_spec.hpp"
 #include "shared_io_a2_spec.hpp"
 #include "shared_io_arena.hpp"
+#include "shared_io_wavenet_spec.hpp"
 
 #include <cstddef>
 #include <cstdint>

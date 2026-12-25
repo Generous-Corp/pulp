@@ -4,9 +4,9 @@
 #include "dawn_shared_io_wavenet_program.hpp"
 #include "wavenet_layer_wgsl.hpp"
 
+#include "a2_wgsl.hpp"
 #include "dawn_submission_tracker.hpp"
 #include "gpu_compute_acquisition.hpp"
-#include "a2_wgsl.hpp"
 #include "provider_dawn_bootstrap.hpp"
 #include "shared_spectral_kernels.hpp"
 #include <cmath>

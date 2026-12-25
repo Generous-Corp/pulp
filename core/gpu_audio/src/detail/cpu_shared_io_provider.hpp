@@ -3,10 +3,10 @@
 // SharedIoConvolutionProgramSpec lives in the Dawn provider header, which
 // declares no Dawn type and so compiles on every platform.
 #include "dawn_shared_io_provider.hpp"
+#include "shared_io_a2_spec.hpp"
 #include "shared_io_arena.hpp"
 #include "shared_io_convolution_session.hpp"
 #include "shared_io_wavenet_spec.hpp"
-#include "shared_io_a2_spec.hpp"
 
 #include <cstddef>
 #include <cstdint>
