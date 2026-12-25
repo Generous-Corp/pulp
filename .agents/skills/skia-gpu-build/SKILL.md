@@ -765,6 +765,17 @@ python3 -c "import ctypes; ctypes.CDLL('.../MyPlugin.clap/Contents/MacOS/MyPlugi
 mv "$CACHE.hidden" "$CACHE"
 ```
 
+The other macOS formats that `pulp_add_plugin` builds (VST3, CLAP, LV2, AAX,
+Standalone, the AUv3 framework and host app) run the same check through
+`_pulp_check_format_bundle()`. A library missing from the bundle always fails; an
+absolute path outside it only warns unless `PULP_STRICT_PORTABLE=ON`, so a local
+build may still use a Homebrew dylib. In these formats, though not in the AU, the
+check runs after the project's own `POST_BUILD` steps, so a library copied there
+counts. `error: libX.dylib is missing from the
+bundle` means nobody registered the library: call
+`pulp_register_macho_linked_runtime_dependency_target(<target>)` before the
+plug-in target exists.
+
 `otool -l <binary> | grep -A2 LC_RPATH` should show `@loader_path`, NOT a
 `/Users/.../Caches/...` path. Caveat for V8/other-dylib plugins: prefer an
 additive `install_name_tool -add_rpath @loader_path` over
