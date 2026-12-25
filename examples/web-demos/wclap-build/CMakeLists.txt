@@ -55,6 +55,11 @@ pulp_add_wclap(PulpGain
     ENTRY    ${CMAKE_CURRENT_SOURCE_DIR}/pulp_gain_wclap.cpp
     INCLUDES ${PULP_ROOT}/examples/pulp-gain)
 
+# A test instrument, never published. Pulp's other in-repo modules are effects,
+# and the gallery instruments are external, so the host proofs need their own.
+pulp_add_wclap(TestTone
+    ENTRY    ${CMAKE_CURRENT_SOURCE_DIR}/plugins/test_tone_wclap.cpp)
+
 # SuperConvolver — the same headless convolution reverb the WAM lane builds
 # (examples/web-demos/wasm-build), through the other ABI. pulp_add_wclap already
 # defines PULP_WASM/PULP_HEADLESS, which compile out the GPU engine, the

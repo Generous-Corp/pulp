@@ -320,6 +320,12 @@ stopped compiling and no Pulp check noticed.
   Vellum-mode installed SDK job checks that header and runs those scripts. So
   does `pulp.lock`, whose commit pins the gpu-runtime source Pulp builds beside
   the SDK the lane resolves.
+- **Time limit.** The editor-host job may run for 120 minutes. A green run takes
+  75 to 80, most of it in the parameter bridge step, whose slowest test
+  (`cmake-vellum-ui-in-tree-real`) configures the whole tree several times and
+  builds parts of it. A job that reaches the limit is reported as cancelled, not
+  failed, and the steps after that point have no result: read which step was
+  running before calling the run green or red.
 - **Inputs.** `tools/ci/vellum_sdk_consumer.py resolve` downloads the
   `vellum-gpu-macos-arm64-evidence` artifact with `github.token` (Vellum is
   public, but artifact downloads still need a token), checks the archive against

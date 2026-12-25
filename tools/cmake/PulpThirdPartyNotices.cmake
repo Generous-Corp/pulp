@@ -67,6 +67,9 @@ function(_pulp_ensure_sdk_notices)
     set(_out "${CMAKE_BINARY_DIR}/share/pulp/notices")
     set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${_root}/tools/deps/manifest.json" "${_root}/NOTICE.md" "${_root}/tools/deps/notices.py")
+    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_root}/tools/deps/NOTICE-Skia.txt" "${_root}/tools/deps/NOTICE-Dawn.txt"
+        "${_root}/tools/deps/NOTICE-SDL3.txt")
     if(NOT Python3_EXECUTABLE)
         find_package(Python3 COMPONENTS Interpreter QUIET)
     endif()

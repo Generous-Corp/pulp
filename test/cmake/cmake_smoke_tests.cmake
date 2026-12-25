@@ -635,6 +635,9 @@ add_test(NAME cmake-pulp-install-layout
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
         -DPULP_EXPECT_GPU_CLI=$<BOOL:$<TARGET_EXISTS:pulp-cli>>
         -DPULP_EXPECT_RUST_CLI=$<BOOL:$<TARGET_EXISTS:pulp-rust-cli>>
+        -DPULP_HAS_VELLUM=$<BOOL:$<TARGET_EXISTS:pulp-vellum>>
+        -DPULP_HAS_VELLUM_AUDIO=$<BOOL:$<TARGET_EXISTS:pulp-vellum-audio>>
+        -DPULP_HAS_VELLUM_COMPONENTS=$<BOOL:$<TARGET_EXISTS:pulp-vellum-components>>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_install_layout.cmake)
 set_tests_properties(cmake-pulp-install-layout PROPERTIES
     # `slow`: runs `cmake --install` from this build into a

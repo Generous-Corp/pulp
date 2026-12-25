@@ -447,6 +447,8 @@ targets or headers omitted at SDK install time. Once a capture exists, query it
 with the trace processor matching that SDK pin. When diagnosis starts with “no
 rows,” first establish whether a `.pftrace` was actually flushed; do not debug
 SQL against a missing producer.
+The Perfetto SDK is downloaded by the first `PULP_TRACING=ON` configure. If
+that ends in a timeout, the server went silent; configure again.
 
 ## Cost that lives BETWEEN slices
 

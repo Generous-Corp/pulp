@@ -134,11 +134,16 @@ struct CapturingAdapter : Base {
     std::vector<std::tuple<AudioUnitPropertyID, AudioUnitScope,
                            AudioUnitElement>> changed;
     std::vector<std::thread::id> callback_threads;
+    // Runs inside the notification, before the publisher schedules its next
+    // poll.
+    std::function<void()> after_change;
 
     void PropertyChanged(AudioUnitPropertyID id, AudioUnitScope scope,
                          AudioUnitElement element) override {
         changed.emplace_back(id, scope, element);
         callback_threads.push_back(std::this_thread::get_id());
+        if (after_change)
+            after_change();
     }
 };
 
@@ -601,12 +606,21 @@ TEST_CASE("AU v2 display-name publisher backs off while idle and resets fast",
 
     pump_main_run_loop_for(0.2);
     CHECK(effect.changed.empty());
-    REQUIRE(pump_main_run_loop_until(
-        [&] { return effect.changed.size() == 1; }, 1.1));
+    // After a change the publisher polls again in 33 ms, and drops back to
+    // its 1000 ms idle poll if that one finds nothing. A second rename made
+    // once the pump returns can miss the 33 ms poll on a loaded host, so make
+    // it from inside the first notification.
+    bool renamed_again = false;
+    effect.after_change = [&] {
+        if (effect.changed.size() == 1)
+            renamed_again =
+                g_display_processor->state().set_parameter_display_name(kFreqId, "Fast Cutoff");
+    };
+    REQUIRE(pump_main_run_loop_until([&] { return effect.changed.size() >= 1; }, 1.1));
     CHECK(std::get<2>(effect.changed[0]) == kFreqId);
 
-    REQUIRE(g_display_processor->state().set_parameter_display_name(
-        kFreqId, "Fast Cutoff"));
+    REQUIRE(renamed_again);
+    // Well under the idle interval, so only the fast poll can meet it.
     REQUIRE(pump_main_run_loop_until(
         [&] { return effect.changed.size() == 2; }, 0.25));
     CHECK(std::get<2>(effect.changed[1]) == kFreqId);

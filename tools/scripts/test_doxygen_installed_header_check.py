@@ -103,7 +103,94 @@ elseif(TARGET pulp-inspect-protocol)
     }))
 
 
+def integration_and_legacy_cases() -> None:
+    integrations = {
+        "pulp-vellum": "vellum",
+        "pulp-vellum-audio": "vellum_audio",
+        "pulp-vellum-components": "vellum_components",
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        fixture(root)
+        rules = root / checker.INSTALL_RULES
+        doxy = root / checker.DOXYFILE
+        for name, namespace in integrations.items():
+            include = checker.OPTIONAL_INTEGRATION_ROOTS[name]
+            write(root / include / f"pulp/{namespace}/bridge.hpp")
+            rules.write_text(rules.read_text(encoding="utf-8") + (
+                f'install(DIRECTORY "${{CMAKE_CURRENT_SOURCE_DIR}}/{include}/pulp/"\n'
+                '  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"\n'
+                '  FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")\n'
+            ), encoding="utf-8")
+            doxy.write_text(doxy.read_text(encoding="utf-8").replace(
+                "INPUT = ", f"INPUT = ../../{include} "
+            ), encoding="utf-8")
+        legacy = root / checker.LEGACY_HOSTS_ROOT
+        write(legacy / "CMakeLists.txt", """foreach(_legacy_platform win)
+    install(DIRECTORY "${_legacy_hosts}/${_legacy_platform}/include/pulp/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pulp"
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h")
+endforeach()
+""")
+        write(legacy / "win/include/pulp/view/host.hpp")
+        require(any("missing from Doxygen" in item and "host.hpp" in item
+                    for item in checker.check(root)),
+                "legacy host header outside Doxygen escaped")
+        doxy.write_text(doxy.read_text(encoding="utf-8").replace(
+            "INPUT = ", f"INPUT = ../../{checker.LEGACY_HOSTS_ROOT}/win/include "
+        ), encoding="utf-8")
+        require(not checker.check(root), "integration and legacy fixture must pass")
+
+        prefix = root / "prefix"
+        for relative in (
+            "pulp/a/a.hpp", "pulp/a/detail/support.hpp", "pulp/a/src/internal.hpp",
+            "pulp/runtime/build_info.hpp", "pulp/inspect/protocol.hpp",
+            "pulp/inspect/full_only.hpp", "pulp/inspect/methods.inc",
+            "pulp_tooling/gpu_health/health_result.hpp",
+            "pulp_tooling/gpu_health/health_read_result.hpp",
+            "pulp/view/host.hpp",
+        ):
+            write(prefix / "include" / relative)
+        every = frozenset(integrations)
+        require(not checker.check(root, prefix, "on", every),
+                "a build without the integrations must not require their headers")
+        require(any("missing authority header" in item and "vellum/bridge.hpp" in item
+                    for item in checker.check(root, prefix, "on")),
+                "a build with the integrations accepted a missing header")
+        for name, namespace in integrations.items():
+            header = prefix / f"include/pulp/{namespace}/bridge.hpp"
+            write(header)
+            require(any("unsupported public header" in item
+                        for item in checker.check(root, prefix, "on", every)),
+                    f"header of the absent {name} escaped")
+            require(not checker.check(root, prefix, "on", every - {name}),
+                    f"{name} present alone was rejected")
+            header.unlink()
+            require(any("missing authority header" in item
+                        for item in checker.check(root, prefix, "on", every - {name})),
+                    f"missing {name} header escaped")
+
+        cli = subprocess.run(
+            [sys.executable, str(Path(checker.__file__)), "--repo-root", str(root),
+             "--installed-prefix", str(prefix)]
+            + [arg for name in integrations for arg in ("--absent-integration", name)],
+            text=True, encoding="utf-8", capture_output=True, check=False,
+        )
+        require(cli.returncode == 0, f"--absent-integration CLI failed: {cli.stderr}")
+
+        (prefix / "include/pulp/view/host.hpp").unlink()
+        require(any("missing authority header" in item and "view/host.hpp" in item
+                    for item in checker.check(root, prefix, "on", every)),
+                "missing legacy host header escaped")
+
+        listing = legacy / "CMakeLists.txt"
+        listing.write_text(listing.read_text(encoding="utf-8").replace('PATTERN "*.h")', 'PATTERN "*.inl")'), encoding="utf-8")
+        require(any("canonical loop" in item for item in checker.check(root)),
+                "unrecognised legacy header install escaped")
+
+
 def main() -> int:
+    integration_and_legacy_cases()
     require(not checker.check(ROOT), "live repository parity must pass")
 
     def mutated(change):
