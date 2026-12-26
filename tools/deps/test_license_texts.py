@@ -125,6 +125,28 @@ class SdkLicenseExpressionTests(unittest.TestCase):
                 with self.subTest(name=name, size=size):
                     self.assertEqual(license_texts.missing_licenses(declared, whole[:size], NOTICE), [declared])
 
+    def test_source_and_archive_with_a_truncated_bsd_notice_fail(self) -> None:
+        source = notices.notice_sections(NOTICE)["V8"]
+        cut = source.replace(
+            "   * Neither the name of Google Inc. nor the names of its\n"
+            "     contributors may be used to endorse or promote products derived\n"
+            "     from this software without specific prior written permission.\n",
+            "",
+        )
+        self.assertEqual(
+            license_texts.missing_licenses("BSD-3-Clause", cut, cut),
+            ["BSD-3-Clause"],
+        )
+
+    def test_source_and_archive_with_a_cut_mit_disclaimer_fail(self) -> None:
+        source = notices.notice_sections(NOTICE)["Yoga"]
+        cut = source[:source.rfind("\nSOFTWARE.")]
+        self.assertTrue(license_texts.truncations(cut))
+        self.assertEqual(
+            license_texts.missing_licenses("MIT", cut, cut),
+            ["MIT"],
+        )
+
     def test_spdx_grouping_precedence_and_malformed_expressions(self) -> None:
         isc = self.texts["licenses/serd.txt"]
         mit = self.texts["licenses/yoga.txt"]
