@@ -125,6 +125,73 @@ function(_pulp_build_info_wgpu_runtime_file out_var)
     set(${out_var} "${_file}" PARENT_SCOPE)
 endfunction()
 
+# Optional archive identities carried by an installed SDK.  The build-info
+# record is also emitted by source-tree builds, so absence of these files must
+# remain a valid state.  Read only records that the SDK itself installed and
+# refuse to derive an identity from a directory name or an unverified file.
+function(_pulp_build_info_sdk_provenance out_sdk_archive out_vellum_version out_vellum_archive)
+    set(_sdk_archive "")
+    set(_vellum_version "")
+    set(_vellum_archive "")
+
+    if(DEFINED PULP_SDK_DIR AND IS_DIRECTORY "${PULP_SDK_DIR}")
+        set(_sdk_record "${PULP_SDK_DIR}/sdk-provenance.json")
+        if(EXISTS "${_sdk_record}")
+            file(READ "${_sdk_record}" _sdk_json)
+            string(JSON _candidate ERROR_VARIABLE _error
+                GET "${_sdk_json}" archive_sha256)
+            string(JSON _type ERROR_VARIABLE _type_error
+                TYPE "${_sdk_json}" archive_sha256)
+            string(LENGTH "${_candidate}" _candidate_length)
+            if(NOT _error AND NOT _type_error AND _type STREQUAL "STRING"
+               AND _candidate_length EQUAL 64
+               AND _candidate MATCHES "^[0-9a-fA-F]+$")
+                string(TOLOWER "${_candidate}" _sdk_archive)
+            endif()
+        endif()
+
+        file(GLOB _vellum_records LIST_DIRECTORIES FALSE
+            "${PULP_SDK_DIR}/share/pulp/vellum-sdk/*/pulp-vellum-provenance.json")
+        list(LENGTH _vellum_records _vellum_record_count)
+        if(_vellum_record_count EQUAL 1)
+            list(GET _vellum_records 0 _vellum_record)
+            file(READ "${_vellum_record}" _vellum_json)
+            string(JSON _candidate ERROR_VARIABLE _error
+                GET "${_vellum_json}" version)
+            string(JSON _type ERROR_VARIABLE _type_error
+                TYPE "${_vellum_json}" version)
+            if(NOT _error AND NOT _type_error AND _type STREQUAL "STRING"
+               AND _candidate MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+                set(_vellum_version "${_candidate}")
+            endif()
+            string(JSON _candidate ERROR_VARIABLE _error
+                GET "${_vellum_json}" archive_sha256)
+            string(JSON _type ERROR_VARIABLE _type_error
+                TYPE "${_vellum_json}" archive_sha256)
+            string(LENGTH "${_candidate}" _candidate_length)
+            if(NOT _error AND NOT _type_error AND _type STREQUAL "STRING"
+               AND _candidate_length EQUAL 64
+               AND _candidate MATCHES "^[0-9a-fA-F]+$")
+                string(TOLOWER "${_candidate}" _vellum_archive)
+            endif()
+        endif()
+    endif()
+
+    # A source build can know the Vellum ABI version even though it has no
+    # installed archive provenance.  Keep the hash fields null in that case.
+    if(_vellum_version STREQUAL "")
+        get_property(_source_vellum_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+        if(DEFINED _source_vellum_version AND
+           _source_vellum_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+            set(_vellum_version "${_source_vellum_version}")
+        endif()
+    endif()
+
+    set(${out_sdk_archive} "${_sdk_archive}" PARENT_SCOPE)
+    set(${out_vellum_version} "${_vellum_version}" PARENT_SCOPE)
+    set(${out_vellum_archive} "${_vellum_archive}" PARENT_SCOPE)
+endfunction()
+
 function(_pulp_build_info_min_os out_platform out_version)
     set(_platform "")
     set(_version "")
@@ -257,9 +324,13 @@ function(_pulp_attach_build_info target format_target format name bundle_id vers
         set(_sdk_kind "source-tree")
         set(_sdk_sha "")
     endif()
+    _pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
     _pulp_build_info_json_string(_j_sdk_version "${_sdk_version}")
     _pulp_build_info_json_string(_j_sdk_kind "${_sdk_kind}")
     _pulp_build_info_json_string(_j_sdk_sha "${_sdk_sha}")
+    _pulp_build_info_json_string(_j_sdk_archive "${_sdk_archive}")
+    _pulp_build_info_json_string(_j_vellum_version "${_vellum_version}")
+    _pulp_build_info_json_string(_j_vellum_archive "${_vellum_archive}")
 
     # Runtime libraries staged beside this bundle's own binary by
     # pulp_stage_runtime_dependencies(). A bundle that only embeds another
@@ -335,7 +406,10 @@ function(_pulp_attach_build_info target format_target format name bundle_id vers
     string(APPEND _content "  \"pulp_sdk\": {\n")
     string(APPEND _content "    \"version\": ${_j_sdk_version},\n")
     string(APPEND _content "    \"provenance_kind\": ${_j_sdk_kind},\n")
-    string(APPEND _content "    \"source_git_sha\": ${_j_sdk_sha}\n")
+    string(APPEND _content "    \"source_git_sha\": ${_j_sdk_sha},\n")
+    string(APPEND _content "    \"archive_sha256\": ${_j_sdk_archive},\n")
+    string(APPEND _content "    \"vellum_version\": ${_j_vellum_version},\n")
+    string(APPEND _content "    \"vellum_archive_sha256\": ${_j_vellum_archive}\n")
     string(APPEND _content "  },\n")
     string(APPEND _content "  \"runtime_pins\": __PULP_EMBED__,\n")
     string(APPEND _content "  \"bundled_runtime_libraries\": ${_j_libs}\n")
