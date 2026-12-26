@@ -224,7 +224,10 @@ if(NOT _pulp_retired)
         RELOAD_LOGIC_UNITY="$<TARGET_FILE:pulp-reload-logic-unity>"
         RELOAD_LOGIC_COMPATIBLE="$<TARGET_FILE:pulp-reload-logic-compat>"
         RELOAD_LOGIC_INCOMPATIBLE="$<TARGET_FILE:pulp-reload-logic-incompat>"
+        PULP_RELOAD_DEV_WATCHER=1
         RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    set_property(TARGET pulp-test-reloadable-shell
+        PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
     if(NOT WIN32)
         target_link_libraries(pulp-test-reloadable-shell PRIVATE ${CMAKE_DL_LIBS})
     endif()
@@ -233,17 +236,52 @@ endif()
 
 # Shipping builds must exclude the development reload watcher symbol.
 if(UNIX)
+    if(PULP_PROFILE STREQUAL "release")
+        set(_reload_profile_expected 0)
+    else()
+        set(_reload_profile_expected 1)
+    endif()
+
+    # Ordinary consumer proof. This target deliberately inherits the profile's
+    # interface definition without an override, so the producer/consumer ABI
+    # contract is exercised separately from the forced dev and ship controls.
+    add_executable(pulp-reload-profile-consumer fixtures/reload_ship_fixture.cpp)
+    target_link_libraries(pulp-reload-profile-consumer PRIVATE
+        pulp::format Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_definitions(pulp-reload-profile-consumer PRIVATE
+        PULP_RELOAD_PROFILE_EXPECTED=${_reload_profile_expected})
+    add_test(NAME pulp-reload-profile-consumer
+        COMMAND $<TARGET_FILE:pulp-reload-profile-consumer>)
+    set_tests_properties(pulp-reload-profile-consumer PROPERTIES
+        LABELS "format;reload;profile")
+
     add_executable(pulp-reload-ship-fixture-dev fixtures/reload_ship_fixture.cpp)
     target_link_libraries(pulp-reload-ship-fixture-dev PRIVATE
         pulp::format Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(pulp-reload-ship-fixture-dev PRIVATE
-        PULP_RELOAD_SHIP_FIXTURE_MARK=1)
+        PULP_RELOAD_DEV_WATCHER=1
+        PULP_RELOAD_SHIP_FIXTURE_MARK=1
+        PULP_RELOAD_PROFILE_EXPECTED=1)
+    set_property(TARGET pulp-reload-ship-fixture-dev
+        PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
 
     add_executable(pulp-reload-ship-fixture-ship fixtures/reload_ship_fixture.cpp)
     target_link_libraries(pulp-reload-ship-fixture-ship PRIVATE
         pulp::format Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(pulp-reload-ship-fixture-ship PRIVATE
-        PULP_RELOAD_DEV_WATCHER=0)
+        PULP_RELOAD_DEV_WATCHER=0
+        PULP_RELOAD_PROFILE_EXPECTED=0)
+    set_property(TARGET pulp-reload-ship-fixture-ship
+        PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
+
+    add_test(NAME pulp-reload-profile-dev
+        COMMAND $<TARGET_FILE:pulp-reload-ship-fixture-dev>)
+    set_tests_properties(pulp-reload-profile-dev PROPERTIES
+        LABELS "format;reload;profile")
+    add_test(NAME pulp-reload-profile-ship
+        COMMAND $<TARGET_FILE:pulp-reload-ship-fixture-ship>)
+    set_tests_properties(pulp-reload-profile-ship PROPERTIES
+        LABELS "format;reload;profile")
 
     add_test(NAME pulp-reload-ship-symbol-absence
         COMMAND ${CMAKE_COMMAND}

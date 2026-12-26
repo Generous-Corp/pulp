@@ -107,7 +107,11 @@ class ReloadableShellCore : public Processor {
     /// the `PULP_RELOAD_LOGIC_PATH` environment variable in a development
     /// watcher build, or remain a passthrough shell in a release build.
     explicit ReloadableShellCore(std::string logic_path = {})
+#if PULP_RELOAD_DEV_WATCHER
         : logic_path_(resolve_logic_path(std::move(logic_path))) {
+#else
+        : logic_path_(std::move(logic_path)) {
+#endif
         load_initial();
     }
 
@@ -370,15 +374,15 @@ class ReloadableShellCore : public Processor {
     }
 
   private:
+#if PULP_RELOAD_DEV_WATCHER
     static std::string resolve_logic_path(std::string explicit_path) {
         if (!explicit_path.empty())
             return explicit_path;
-#if PULP_RELOAD_DEV_WATCHER
         if (const char* env = std::getenv("PULP_RELOAD_LOGIC_PATH"); env && *env)
             return std::string(env);
-#endif
         return {};
     }
+#endif
 
     // Copy the watched logic to a private, uniquely-named sibling and return that
     // path; the initial image is loaded from it so the live mapping never sits on
