@@ -15,6 +15,7 @@ on:
       - 'tools/cmake/PulpAndroid.cmake'
       # The Android UI host and app shell PulpAndroid.cmake and pulp-jni compile.
       - 'integrations/legacy-platform-hosts/android/**'
+      - 'integrations/pulp-vellum-android/**'
       - 'tools/cmake/PulpDependencies.cmake'
       - 'tools/scripts/test_android_aligned_buffer.py'
       - 'tools/scripts/check_android_jni_exports.py'
@@ -88,6 +89,8 @@ jobs:
   android-build:
     needs: resolve-runners
     strategy:
+      # One ABI failing must not cancel the other's result.
+      fail-fast: false
       matrix: ${{ fromJSON(needs.resolve-runners.outputs.matrix) }}
     runs-on: ${{ fromJSON(matrix.runs_on_json) }}
     timeout-minutes: 30

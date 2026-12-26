@@ -167,3 +167,8 @@ ui-figma plugin export-render.png
 examples/web-demos/super-convolver-ui/browser-test/node_modules
 examples/web-demos/super-convolver-ui/browser-test/trace.mjs
 examples/web-demos/super-convolver-ui/browser-test/livepage.mjs
+
+# Logs the nightly full build writes beside the checkout. Untracked, they made
+# the tree dirty for tests that require a clean one.
+/build-nightly.log
+/ctest-nightly.log
