@@ -13,8 +13,6 @@
     "951ab4efe688be3bfdc05bb070632f47cf416710",
     "f0683cf87a0dcca572287a00008282bbf5fe816a"
   ],
-  "vellum_needs_basis": {
-    "kind": "not_applicable",
-    "reason": "This is a Pulp-only importer consumer repair under the frozen framework export. No Vellum re-export is requested."
-  }
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Pulp-only importer consumer repair under the frozen framework export. Vellum owns its own framework copy and no backport is requested."
 }
