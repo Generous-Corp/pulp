@@ -327,7 +327,6 @@ tests = [
   "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
-  "sanitizer-gate-inventory-contract",
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
 ]
@@ -3891,6 +3890,7 @@ tests = [
   "probe-guard-lint-selftest",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
+  "sanitizer-gate-inventory-contract",
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
 ]
