@@ -334,11 +334,12 @@ def decide(files: list[dict], inputs: set[str] | None = None,
         status = entry.get("status") or "modified"
         if status not in {"added", "modified", "removed", "renamed", "copied"}:
             raise PlanError(f"compare returned an unknown file status: {status!r}")
-        if status == "renamed" and not isinstance(entry.get("previous_filename"), str):
+        previous_filename = entry.get("previous_filename")
+        if status == "renamed" and (not isinstance(previous_filename, str) or not previous_filename):
             raise PlanError(f"rename record has no previous_filename: {entry!r}")
         names = [entry.get("filename", "")]
-        if entry.get("previous_filename"):
-            names.append(entry["previous_filename"])
+        if previous_filename:
+            names.append(previous_filename)
         for name in names:
             if not in_scope(name, inputs, status):
                 continue

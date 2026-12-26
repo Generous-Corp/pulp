@@ -64,13 +64,15 @@ def lock_every_platform():
 
 class ActiveSubsetFiltering(unittest.TestCase):
     def test_arm_only_yields_exactly_one_leg(self) -> None:
-        matrix = matrix_with(["darwin-arm64"])
-        build = build_include(matrix)
+        matrix = matrix_with(["darwin-arm64"], ["darwin-arm64"])
+        with lock_every_platform():
+            build = build_include(matrix)
+            smoke = smoke_include(matrix)
         self.assertEqual(
             build, [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"}]
         )
         self.assertEqual(
-            smoke_include(matrix),
+            smoke,
             [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"}],
         )
 
@@ -150,7 +152,8 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
     def test_the_shipped_list_keeps_todays_legs(self) -> None:
         # Byte-for-byte what the hardcoded table produced: only darwin-arm64
         # is ON, and the key sits after the runner configuration.
-        build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
+        with lock_every_platform():
+            build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
         self.assertEqual(
             json.dumps(build),
             json.dumps(
@@ -294,7 +297,8 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
         (root / "tools" / "deps" / "pulp_lock.py").write_bytes(
             (REPO_ROOT / "tools" / "deps" / "pulp_lock.py").read_bytes())
         lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
-        entry = lock["vellum"]["sdk"]["darwin-arm64"]
+        entry = {"url": "https://example.invalid/sdk.tar.gz", "digest": "a" * 64,
+                 "manifest_digest": "b" * 64}
         lock["vellum"]["sdk"] = {platform: entry for platform in FULL_PLATFORMS}
         (root / "pulp.lock").write_text(json.dumps(lock), encoding="utf-8")
         doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))

@@ -19,6 +19,13 @@ from pathlib import Path
 import release_build_matrix
 from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
 
+DECLARED_SCRIPT_INPUTS = (
+    "pulp.lock",
+    "tools/cmake/PulpVellumLock.cmake",
+    "tools/deps/pulp_lock.py",
+    "tools/scripts/release_product_matrix.json",
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "tools/cmake/PulpVellumUiDefault.cmake"
 CMAKE = os.environ.get("PULP_TEST_CMAKE", "cmake")
@@ -112,10 +119,16 @@ class RuleAgreement(DefaultCase):
 
     def test_the_repository_files_agree_and_every_listed_platform_is_locked(self) -> None:
         self.lock, self.matrix = ROOT / "pulp.lock", DEFAULT_MATRIX_PATH
+        self.assert_listed_platforms_are_on()
+
+    def test_an_empty_policy_agrees_without_sdk_pins(self) -> None:
+        self.write(listed=[], locked=[])
+        self.assert_listed_platforms_are_on()
+
+    def assert_listed_platforms_are_on(self) -> None:
         cmake, python = self.answers()
         self.assertEqual(cmake, python)
         listed = set(ProductMatrix.load(self.matrix).ui_from_vellum_platforms)
-        self.assertTrue(listed)
         self.assertEqual({p for p, mode in python.items() if mode == "ON"}, listed,
                          "a listed platform has no Vellum SDK in pulp.lock")
 

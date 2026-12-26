@@ -357,6 +357,12 @@ class ScopeTests(unittest.TestCase):
                  "previous_filename": "tools/cmake/PulpGpuRuntime.cmake"}
         self.assertTrue(rcm.decide([moved], set())[0])
 
+    def test_rename_with_an_empty_old_path_is_incomplete(self):
+        moved = {"filename": "docs/attic/file.txt", "status": "renamed",
+                 "previous_filename": ""}
+        with self.assertRaisesRegex(rcm.PlanError, "no previous_filename"):
+            rcm.decide([moved], set())
+
     def test_event_range(self):
         env = {"EVENT": "pull_request", "PR_BASE": "a", "PR_HEAD": "b", "MQ_BASE": "c",
                "MQ_HEAD": "d"}

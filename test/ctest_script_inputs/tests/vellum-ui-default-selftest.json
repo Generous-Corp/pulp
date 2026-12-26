@@ -4,10 +4,14 @@
   "entry": "tools/scripts/test_vellum_ui_default.py",
   "inputs": [
    "inspect/include/pulp/inspect/control_registry_digest.inc",
+   "pulp.lock",
+   "tools/cmake/PulpVellumLock.cmake",
    "tools/cmake/PulpVellumUiDefault.cmake",
+   "tools/deps/pulp_lock.py",
    "tools/scripts/json_schema_lite.py",
    "tools/scripts/release_artifact_contents.py",
    "tools/scripts/release_build_matrix.py",
+   "tools/scripts/release_product_matrix.json",
    "tools/scripts/sdk_capability_handoff.py",
    "tools/scripts/sdk_provenance.py",
    "tools/scripts/test_vellum_ui_default.py"
