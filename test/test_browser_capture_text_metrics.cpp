@@ -23,6 +23,7 @@
 #include "tools/import-design/browser_capture_tree.hpp"
 
 #include <pulp/canvas/text_shaper.hpp>
+#include <pulp/runtime/crypto.hpp>
 #include <pulp/view/design_ir_io.hpp>
 
 #include <cctype>
@@ -897,6 +898,45 @@ TEST_CASE("a capture with no resolved face says so out loud",
     CHECK(warned);
 }
 
+TEST_CASE("font metrics are bound to the consumed snapshot bytes",
+          "[browser-capture][native-lowering][text-metrics]") {
+    const pulp::test::ScopedTempDir fixture("pulp-stale-metric-binding");
+    const auto path = fixture.path() / "dom-snapshot.json";
+    fs::copy(wrap_snapshot(), path);
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto write_report = [&](const std::string& binding) {
+        std::ofstream out(fixture.path() / "platform-fonts.json", std::ios::binary);
+        out << "{" << binding << R"("runs":[{"layout_index":4,)"
+            << R"("line_metrics":{"ascent":12,"descent":3},)"
+            << R"("resolved":[{"post_script_name":"Inter-Regular","glyph_count":5}]}]})";
+        out.close();
+        REQUIRE(out);
+    };
+    const auto check = [&](const std::string& consumed, bool verified, bool readable) {
+        const auto index = CapturedStyleIndex::load_bytes(consumed, path);
+        REQUIRE(index);
+        CHECK(index->line_metrics_capture_verified() == verified);
+        CHECK(index->line_metrics_for_layout(4).has_value() == readable);
+        CHECK((index->resolved_face_for_layout(4) == "Inter-Regular") == readable);
+    };
+
+    write_report("");
+    check(bytes, false, true);
+    write_report("\"snapshot_sha256\":\"" + pulp::runtime::sha256_hex(bytes) + "\",");
+    check(bytes, true, true);
+    // The file still matches the report, but the caller supplied different bytes.
+    check(bytes + "\n", false, false);
+    for (const auto* invalid :
+         {"null", "0", "false", "[]", "{}", R"("bad")",
+          R"("0000000000000000000000000000000000000000000000000000000000000000")"}) {
+        CAPTURE(invalid);
+        write_report(std::string("\"snapshot_sha256\":") + invalid + ",");
+        check(bytes, false, false);
+    }
+}
+
 TEST_CASE("the line-break basis is the face that shaped the text, not the first listed",
           "[browser-capture][native-lowering][text-metrics]") {
     // Chrome does not order `resolved` by primacy. Across the corpus, every run
@@ -993,6 +1033,17 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     REQUIRE(snapshot);
     std::string bytes((std::istreambuf_iterator<char>(snapshot)), std::istreambuf_iterator<char>());
     bytes.insert(bytes.find('{') + 1, R"("paintDeviceScale":2.0,)");
+    // Bind the copied sidecar to the exact in-memory snapshot used by the
+    // marker check. The real fixture is intentionally left unbound below.
+    {
+        std::ifstream in(copy / "platform-fonts.json", std::ios::binary);
+        REQUIRE(in);
+        std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        report.insert(report.find('{') + 1,
+                      "\"snapshot_sha256\":\"" + pulp::runtime::sha256_hex(bytes) + "\",");
+        std::ofstream out(copy / "platform-fonts.json", std::ios::binary);
+        out << report;
+    }
     const auto check_marker = [&](const fs::path& path, double dpr, bool measured_at_scale) {
         const auto index = CapturedStyleIndex::load_bytes(bytes, path);
         REQUIRE(index);

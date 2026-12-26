@@ -1593,7 +1593,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                     basis.resolved_face =
                         index.resolved_face_for_layout(node.layout_index);
                     basis.line_metrics = index.line_metrics_for_layout(node.layout_index);
-                    if (device_grid && basis.line_metrics)
+                    if (device_grid && basis.line_metrics && index.line_metrics_capture_verified())
                         lowered.attributes["browser_text_metrics_dpr"] =
                             std::to_string(device_scale);
                     // Boxes without the face they were broken against are

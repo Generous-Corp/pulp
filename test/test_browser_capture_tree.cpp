@@ -5103,24 +5103,38 @@ TEST_CASE("a scaled translucent group still nests, at its scaled page box",
     CHECK(*group->children[0].style.left == Catch::Approx(10.0f));
 }
 
-TEST_CASE("a device-grid translucent group uses snapped layer containment",
+TEST_CASE("device-grid opacity groups contain ink on the same edge as the clip",
           "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
-    // The browser paints the group's left edge at 10.5 CSS px at DPR 2. Its
-    // layout snapshot remains fractional at 10.625, while the child begins at
-    // 10.5. Comparing the child against the unsnapped layer incorrectly
-    // rejects the group and drops its opacity in the flat fallback.
-    auto spec =
-        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow, "[10.625,10,100,60]",
-                   "[10.5,20,40,20]", "[150,10,40,40]", "[0,1,1,2,3,4]");
-    spec.extra_top = R"(,"paintDeviceScale":2)";
-    const auto lowered = lower_snapshot(spec, "group-opacity-device-grid", {},
-                                        /*flatten_to_paint_order=*/true,
-                                        /*device_scale=*/2.0);
-
-    CHECK(lowered.counts.isolating_groups_nested == 1);
-    CHECK(lowered.counts.isolating_groups_refused == 0);
-    const auto* group = translucent_node(lowered.root);
-    REQUIRE(group != nullptr);
-    REQUIRE(group->children.size() == 1);
-    CHECK_FALSE(group->children[0].style.opacity.has_value());
+    // The group starts at 10.625 CSS px. At DPR 2 its first painted edge is
+    // 10.5. Preserve the group alpha while leaving solved layout fractional.
+    for (const bool clips : {false, true}) {
+        CAPTURE(clips);
+        auto spec = group_spec("[-1,0,1,2,3,2]", clips ? "[4,6,12,7,10]" : kGroupRow, kFilledRow,
+                               kFilledRow, "[10.625,10,100,60]",
+                               clips ? "[9,20,104,20]" : "[10.5,20,40,20]", "[150,10,40,40]",
+                               "[0,1,1,2,3,4]");
+        spec.strings += R"(,"hidden")";
+        spec.extra_top = R"(,"paintDeviceScale":2)";
+        const auto lowered = lower_snapshot(spec, "group-opacity-device-grid", {}, true, 2.0);
+        CHECK(lowered.counts.isolating_groups_nested == 1);
+        CHECK(lowered.counts.isolating_groups_refused == 0);
+        const auto* group = translucent_node(lowered.root);
+        REQUIRE(group != nullptr);
+        REQUIRE(group->children.size() == 1);
+        CHECK(*group->style.opacity == Catch::Approx(0.5f));
+        CHECK(*group->style.left == Catch::Approx(10.625f));
+        const auto& child = group->children.front();
+        CHECK_FALSE(child.style.opacity.has_value());
+        if (clips) {
+            REQUIRE(child.style.clip_rect);
+            CHECK(child.style.clip_rect->x == Catch::Approx(1.5f));
+            CHECK(child.style.clip_rect->width == Catch::Approx(100.0f));
+            CHECK_FALSE(group->style.overflow.has_value());
+        } else {
+            // A mismatched scale cannot opt into the 2x layer correction.
+            const auto legacy = lower_snapshot(spec, "group-opacity-legacy", {}, true, 1.0);
+            CHECK(legacy.counts.isolating_groups_nested == 0);
+            CHECK(legacy.counts.isolating_groups_refused == 1);
+        }
+    }
 }

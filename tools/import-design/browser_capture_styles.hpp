@@ -187,6 +187,11 @@ class CapturedStyleIndex {
     /// when the capture did not measure them.
     std::optional<pulp::view::LineMetrics> line_metrics_for_layout(int layout_index) const;
 
+    /// Whether the metrics sidecar was bound to these exact snapshot bytes.
+    bool line_metrics_capture_verified() const noexcept {
+        return line_metrics_capture_verified_;
+    }
+
     /// Every laid-out node, in Chrome's paint order, ties broken by document
     /// order. This is the set a native renderer has to draw.
     std::vector<CapturedPaintNode> painted_nodes() const;
@@ -335,6 +340,7 @@ class CapturedStyleIndex {
     std::unordered_map<int, std::string> layout_resolved_face_;
     /// layout index → the measured primary-font line metrics, when present.
     std::unordered_map<int, pulp::view::LineMetrics> layout_line_metrics_;
+    bool line_metrics_capture_verified_ = false;
 };
 
 /// Which half of an element's appearance to fold onto a node.

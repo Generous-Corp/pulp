@@ -39,9 +39,12 @@ test("captured face metrics match browser baselines at device scale",
       <p style="font: 25px/1.2 monospace">Mono text<span></span></p>`);
       await runCapture(script, browser, input, root, output, 640, 320);
       const read = async (name) => JSON.parse(await readFile(path.join(output, name), "utf8"));
-      const snapshot = await read("dom-snapshot.json");
+      const bytes = await readFile(path.join(output, "dom-snapshot.json"));
+      const snapshot = JSON.parse(bytes.toString("utf8"));
       const { nodes, layout } = snapshot.documents[0];
-      const { runs } = await read("platform-fonts.json");
+      const { runs, snapshot_sha256 } = await read("platform-fonts.json");
+      assert.equal(snapshot_sha256, sha256(bytes));
+      assert.equal((await read("capture.json")).documents[0].snapshot_sha256, snapshot_sha256);
       assert.equal(runs.length, 4);
       for (const run of runs) {
         const marker = run.layout_index + 1;

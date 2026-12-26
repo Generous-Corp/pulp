@@ -2285,6 +2285,10 @@ async function runCapture(options) {
         formControlTheme,
         documentCanvas,
       }), "utf8"));
+    // Bind measured font metrics to the exact snapshot whose layout they
+    // describe. Consumers can reject a stale sidecar before using its scale.
+    const snapshotSha256 = sha256(snapshotBytes);
+    platformFontReport.snapshot_sha256 = snapshotSha256;
     const interactionReportBytes = interactionReport
       ? serializeJson(interactionReport)
       : "";
@@ -2434,7 +2438,7 @@ async function runCapture(options) {
           snapshot.documents?.[0]?.layout?.nodeIndex?.length ?? 0,
         paint_order: true,
         snapshot_asset: "dom-snapshot.json",
-        snapshot_sha256: sha256(snapshotBytes),
+        snapshot_sha256: snapshotSha256,
       }],
       assets: [{
         id: "reference:browser",

@@ -4,6 +4,7 @@
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/canvas/text_utf8.hpp>
+#include <pulp/runtime/crypto.hpp>
 
 #include <algorithm>
 #include <array>
@@ -588,8 +589,18 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
         font_bytes << fonts_input.rdbuf();
         try {
             const auto report = choc::json::parse(font_bytes.str());
+            // Bind the report to the bytes parsed above. The path only locates
+            // the sidecar and may already contain a different snapshot.
+            const bool has_binding = report.isObject() && report.hasObjectMember("snapshot_sha256");
+            const auto bound_hash = member(report, "snapshot_sha256");
+            const bool matches =
+                bound_hash.isString() &&
+                bound_hash.getString() == pulp::runtime::sha256_hex(snapshot_bytes);
+            // Unbound legacy reports can supply metrics without a scale guarantee.
+            // A present but invalid binding disqualifies the whole report.
             const auto runs = member(report, "runs");
-            if (runs.isArray()) {
+            if ((!has_binding || matches) && runs.isArray()) {
+                index.line_metrics_capture_verified_ = matches;
                 for (uint32_t i = 0; i < runs.size(); ++i) {
                     const auto run = runs[static_cast<int>(i)];
                     if (!run.isObject()) continue;

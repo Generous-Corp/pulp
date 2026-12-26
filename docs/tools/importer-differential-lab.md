@@ -804,7 +804,8 @@ overflow edges round in page space before cropping, preserving the fractional
 layout used for child placement and hit testing. A missing, invalid or
 mismatched scale preserves the prior CSS-pixel behavior. The browser paint
 integration test checks which pixels Chrome actually colors on both sides
-of each edge.
+of each edge. A plain opacity layer uses those same painted edges for
+containment. A mask, filter, blend or transform keeps its logical layer bounds.
 
 Blink rounds primary font metrics in device pixels. The capture requests
 the computed font size multiplied by the device pixel ratio on an isolated
@@ -812,9 +813,12 @@ the computed font size multiplied by the device pixel ratio on an isolated
 before recording them in `platform-fonts.json`. Layout, font sizes and
 `lineBoxBasis` still use CSS pixels, including fractional values. If the
 canvas cannot represent the font request, the capture leaves the metrics
-absent so the renderer can use its fallback. Text nodes with measured line
-metrics and a matching scale carry the `browser_text_metrics_dpr` attribute.
-Frozen captures without the scale and runs without line metrics omit it.
+absent so the renderer can use its fallback. The font report and capture
+manifest both store the SHA-256 of the serialized snapshot. Only measured
+runs with a matching scale and a report bound to the consumed snapshot bytes
+carry `browser_text_metrics_dpr`. The importer can read older, unbound reports
+without this attribute. It discards the faces and metrics of a report with an
+invalid or stale binding.
 
 A correct font family and matching text rectangles can still conceal a
 shift of one device pixel. The browser integration test in
