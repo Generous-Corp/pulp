@@ -17,6 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "support/unique_temp_dir.hpp"
 #include "tools/import-design/browser_capture_ir.hpp"
 #include "tools/import-design/browser_capture_styles.hpp"
 #include "tools/import-design/browser_capture_tree.hpp"
@@ -105,8 +106,7 @@ TEST_CASE("preserved whitespace modes coalesce geometry without erasing authored
 
 TEST_CASE("mismatched DOMSnapshot layout arrays fail closed",
           "[browser-capture][text-metrics][malformed]") {
-    const auto path = fs::temp_directory_path() /
-        ("pulp-mismatched-layout-" + std::to_string(std::rand()) + ".json");
+    const auto path = pulp::test::unique_temp_path("pulp-mismatched-layout", ".json");
     {
         std::ofstream out(path, std::ios::binary);
         REQUIRE(out);
@@ -953,9 +953,8 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     // than inventing a value. Same capture both times, differing ONLY in the
     // sidecar's `line_metrics`, so the difference is the signal.
     const auto source = fs::path(PULP_BROWSER_CAPTURE_FIXTURE_ROOT) / "browser-capture-text-wrap";
-    const auto copy =
-        fs::temp_directory_path() / ("pulp-line-metrics-" + std::to_string(std::rand()));
-    fs::create_directories(copy);
+    const pulp::test::ScopedTempDir fixture("pulp-line-metrics");
+    const auto& copy = fixture.path;
     for (const auto& entry : fs::directory_iterator(source))
         fs::copy(entry.path(), copy / entry.path().filename(), fs::copy_options::recursive);
     {
@@ -1027,7 +1026,6 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     check_marker(copy / "dom-snapshot.json", 1.0, false);
     check_marker(copy / "dom-snapshot.json", 0.0, false);
     check_marker(wrap_snapshot(), 2.0, false);
-    fs::remove_all(copy);
     REQUIRE(measured.design_ir);
     REQUIRE(plain.design_ir);
 
