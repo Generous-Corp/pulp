@@ -9,7 +9,8 @@ namespace pulp::cli {
 // cannot be renamed, because `to` already has a directory of that name or a
 // virus scanner still holds a file, is copied over what is there. Copying the
 // SDK's thousands of files writes them all a second time, which takes minutes on
-// Windows. Throws std::filesystem::filesystem_error when neither works.
+// Windows. Cleanup of a copied source is best effort: a reader can keep it
+// undeletable on Windows, and the caller's staging cleanup will retry it.
 inline void move_directory_contents(const std::filesystem::path& from,
                                     const std::filesystem::path& to) {
     namespace fs = std::filesystem;
@@ -35,7 +36,8 @@ inline void move_directory_contents(const std::filesystem::path& from,
                     fs::remove_all(target);
                 fs::copy_file(path, target, fs::copy_options::overwrite_existing);
             }
-            fs::remove_all(path);
+            std::error_code cleanup_error;
+            fs::remove_all(path, cleanup_error);
         }
     }
 }

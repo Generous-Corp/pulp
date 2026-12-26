@@ -1086,6 +1086,9 @@ TEST_CASE("release downloads are verified against SHA256SUMS before tar runs",
         REQUIRE(source.find("pulp::cli::tar_extract_arguments(", extract) != std::string::npos);
         REQUIRE(source.find("if (!verdict.ok())", verify) < extract);
         REQUIRE(source.find("PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR", verify) < extract);
+        if (std::string(file) == "cli_sdk.cpp")
+            REQUIRE(source.find("pulp::platform::exec(\n        \"powershell\"") !=
+                    std::string::npos);
     }
 }
 
@@ -1097,9 +1100,14 @@ TEST_CASE("the upgrade version is validated before it reaches a shell command",
     for (const char* file : {"cmd_upgrade.cpp", "cli_sdk.cpp"}) {
         INFO(file);
         const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / file);
+        const auto ensure = source.find("fs::path ensure_sdk(");
         const auto guard = source.find("pulp_release_version_is_well_formed(version)");
         const auto first_command =
-            std::min(source.find("run(\""), source.find("run_with_spinner("));
+            std::string(file) == "cli_sdk.cpp"
+                ? source.find("download_file(", ensure)
+                : std::min(source.find("run(\""), source.find("run_with_spinner("));
+        if (std::string(file) == "cli_sdk.cpp")
+            REQUIRE(ensure != std::string::npos);
         REQUIRE(guard != std::string::npos);
         REQUIRE(first_command != std::string::npos);
         REQUIRE(guard < first_command);

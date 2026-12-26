@@ -12,6 +12,7 @@
    "tools/import-design/jsx-runtime/materialized_binding_contract.mjs"
   ],
   "kind": "compiled",
+  "runtime_targets": [],
   "sources": [
    "test/test_cli_upgrade_install.cpp"
   ],

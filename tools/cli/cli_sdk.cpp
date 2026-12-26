@@ -103,12 +103,25 @@ fs::path sdk_cache_path(const std::string& version) {
 }
 
 // Shell command that downloads `url` to `dest`; non-zero exit on any failure,
-// including an HTTP error status.
+// including an HTTP error status. Windows uses the direct process API below so
+// cmd.exe cannot expand percent signs in a user-controlled path.
+#ifndef _WIN32
 static std::string download_command(const std::string& url, const std::string& dest) {
-#ifdef _WIN32
-    return "powershell -NoProfile -Command \"" + pulp::cli::powershell_download(url, dest) + "\"";
-#else
     return "curl -fsSL -o " + shell_quote(dest) + " " + shell_quote(url);
+}
+#endif
+
+static int download_file(const std::string& url, const std::string& dest,
+                         const std::string& label) {
+#ifdef _WIN32
+    const auto result = pulp::platform::exec(
+        "powershell", {"-NoProfile", "-Command", pulp::cli::powershell_download(url, dest)},
+        300000);
+    if (!result.stderr_output.empty())
+        std::cerr << result.stderr_output;
+    return result.exit_code;
+#else
+    return run_with_spinner(download_command(url, dest), label);
 #endif
 }
 
@@ -314,7 +327,7 @@ fs::path ensure_sdk(const std::string& version) {
 
     // Download
     const fs::path archive_path = fs::path(tmp_dir) / tarball;
-    int rc = run_with_spinner(download_command(url, archive_path.string()), "Downloading SDK");
+    int rc = download_file(url, archive_path.string(), "Downloading SDK");
     if (rc != 0) {
         std::cerr << "Error: failed to download SDK from:\n  " << url << "\n";
         std::cerr << "Check your internet connection or download manually.\n";
@@ -331,7 +344,7 @@ fs::path ensure_sdk(const std::string& version) {
         const std::string sums_url = "https://github.com/" + std::string(PULP_GITHUB_REPO) +
                                      "/releases/download/v" + version + "/" + sums_name;
         std::optional<std::string> sums;
-        if (run(download_command(sums_url, sums_path.string())) == 0)
+        if (download_file(sums_url, sums_path.string(), "Downloading checksum manifest") == 0)
             sums = read_file_contents(sums_path);
         const auto verdict = relcheck::verify_release_archive(
             archive_path, tarball, version, PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR, sums);

@@ -956,6 +956,13 @@ TEST_CASE("an unpacked SDK is moved into its cache folder, not written twice", "
     write(from / "version.txt", "1.2.3");
     write(from / "lib/cmake/Pulp.cmake", "new");
     write(from / "include/a.hpp", "a");
+    const auto identity_anchor = root / "identity-anchor";
+    std::error_code link_error;
+    fs::create_hard_link(from / "include/a.hpp", identity_anchor, link_error);
+    if (link_error == std::errc::operation_not_supported ||
+        link_error == std::errc::cross_device_link)
+        SKIP("the temp filesystem does not support hard links here: " + link_error.message());
+    REQUIRE_FALSE(link_error);
     // Left by an interrupted install: this directory cannot be renamed over.
     write(to / "lib/cmake/Pulp.cmake", "old");
 
@@ -968,7 +975,41 @@ TEST_CASE("an unpacked SDK is moved into its cache folder, not written twice", "
     // Moved, where that is possible.
     CHECK_FALSE(fs::exists(from / "include"));
     CHECK_FALSE(fs::exists(from / "version.txt"));
+    CHECK(fs::equivalent(identity_anchor, to / "include/a.hpp"));
     fs::remove_all(root);
+}
+
+TEST_CASE("SDK copy fallback tolerates a source that cannot be deleted",
+          "[cli][cache][permissions]") {
+#ifndef _WIN32
+    const fs::path root = pulp::test::make_unique_temp_dir("pulp-sdk-copy-cleanup");
+    const auto from = root / "from", to = root / "to";
+    fs::create_directories(from);
+    fs::create_directories(to);
+    std::ofstream(from / "version.txt") << "new";
+    std::ofstream(to / "version.txt") << "old";
+
+    // Deny writes to the source directory. The rename and the cleanup after a
+    // successful copy both fail, matching a Windows reader that denies delete.
+    fs::permissions(from, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
+    REQUIRE_NOTHROW(pulp::cli::move_directory_contents(from, to));
+    if (!fs::exists(from / "version.txt")) {
+        // Privileged runners can ignore directory permissions and take the
+        // rename path; that environment cannot exercise the denied-delete case.
+        fs::permissions(from, fs::perms::owner_all, fs::perm_options::replace);
+        fs::remove_all(root);
+        SKIP("the test runner bypasses directory write permissions");
+    }
+    std::ifstream copied(to / "version.txt");
+    std::string copied_contents;
+    copied >> copied_contents;
+    CHECK(copied_contents == "new");
+    CHECK(fs::exists(from / "version.txt"));
+    fs::permissions(from, fs::perms::owner_all, fs::perm_options::replace);
+    fs::remove_all(root);
+#else
+    SKIP("directory permissions do not provide a portable delete-denial fixture on Windows");
+#endif
 }
 
 TEST_CASE("a PowerShell download has no progress bar and takes names literally",
