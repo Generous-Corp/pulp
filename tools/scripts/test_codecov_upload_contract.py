@@ -172,7 +172,7 @@ class CoverageWorkflowTests(unittest.TestCase):
         self.assertIn('label:"macOS"', self.coverage)
         self.assertIn('select(.status=="completed")', self.watchdog)
         self.assertNotIn('select(.conclusion=="success")', self.watchdog)
-        self.assertIn("github.event.inputs.max_age_hours || '14'", self.watchdog)
+        self.assertIn("github.event.inputs.max_age_hours || '34'", self.watchdog)
         self.assertIn("--paginate --slurp", self.watchdog)
         self.assertNotIn("--slurp \\\n            --jq", self.watchdog)
         self.assertIn("| jq -c '[.[].workflow_runs[]", self.watchdog)
