@@ -7,9 +7,14 @@
   "paths": [
     "core/view/src/view_paint.cpp"
   ],
-  "vellum_inherits": true,
-  "rationale": "The renderer consumes captured device-grid paint metadata for plain opacity layers so imported compositing matches the importer bounds. Vellum should inherit this generic paint-layer correction on its next re-export.",
+  "vellum_inherits": false,
+  "rationale": "Pulp consumes captured device-grid metadata for plain opacity layers while masks, filters, blends, backdrops, and effects retain logical bounds. The repair is Pulp-only under the frozen export and moves no framework authority.",
   "covers_commits": [
-    "951ab4efe688be3bfdc05bb070632f47cf416710"
-  ]
+    "951ab4efe688be3bfdc05bb070632f47cf416710",
+    "f0683cf87a0dcca572287a00008282bbf5fe816a"
+  ],
+  "vellum_needs_basis": {
+    "kind": "not_applicable",
+    "reason": "This is a Pulp-only importer consumer repair under the frozen framework export. No Vellum re-export is requested."
+  }
 }
