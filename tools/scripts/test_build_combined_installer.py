@@ -672,6 +672,16 @@ class CombinedInstallerTest(unittest.TestCase):
                         real_bundle = tmp / f"real-{bundle.name}"
                         bundle.rename(real_bundle)
                         bundle.symlink_to(real_bundle, target_is_directory=True)
+                    elif d15_fixture == "frameworks-provider":
+                        # The current Vellum UI provider uses the same
+                        # filename under Contents/Frameworks. This is valid
+                        # release content and must not trip the retired D15
+                        # Contents/MacOS guard.
+                        frameworks = bundle / "Contents" / "Frameworks"
+                        frameworks.mkdir(parents=True)
+                        (frameworks / "libvellum-gpu.dylib").write_bytes(
+                            b"Vellum provider fixture\n"
+                        )
                     else:
                         raise AssertionError(f"unknown D15 fixture: {d15_fixture}")
                 if dev_shared_fixture and not plugin_bundles:
@@ -907,6 +917,13 @@ class CombinedInstallerTest(unittest.TestCase):
                     expect_success=False,
                 )
                 self.assertIn("development-only Vellum D15", output)
+
+    def test_vellum_ui_provider_in_frameworks_is_allowed(self) -> None:
+        output, _ = self._run_installer(
+            [("VellumProvider", "clap")],
+            d15_fixture="frameworks-provider",
+        )
+        self.assertNotIn("development-only Vellum D15", output)
 
     def test_dev_shared_build_is_rejected_before_signing(self) -> None:
         for fixture in ("module", "runtime"):

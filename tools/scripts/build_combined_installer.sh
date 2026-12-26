@@ -135,7 +135,11 @@ for _distribution_input in \
     ${P_PATH[@]+"${P_PATH[@]}"} \
     ${A_PATH[@]+"${A_PATH[@]}"}; do
   [[ -e "$_distribution_input" ]] || continue
-  _d15_runtime="$(find -L "$_distribution_input" -name libvellum-gpu.dylib -print -quit)"
+  # The current Vellum UI provider legitimately ships this filename under
+  # Contents/Frameworks. D15's retired GPU-audio runtime was staged beside the
+  # executable under Contents/MacOS. Keep the fail-closed guard for that old
+  # code-directory layout while allowing the attested Vellum provider.
+  _d15_runtime="$(find -L "$_distribution_input" -path '*/Contents/MacOS/libvellum-gpu.dylib' -print -quit)"
   if [[ -n "$_d15_runtime" ]]; then
     echo "[installer] ERROR: development-only Vellum D15 GPU-audio runtime found in $_distribution_input; refusing to package, sign, or notarize" >&2
     exit 1
