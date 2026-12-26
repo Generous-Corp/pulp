@@ -2623,11 +2623,14 @@ bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position,
     plan.params_data[2] = next_position;
     impl_->queue.WriteBuffer(plan.params, 0, plan.params_data.data(),
                              plan.params_data.size() * sizeof(std::uint32_t));
+    // Submit before popping the scopes. Dawn validates queue submission
+    // asynchronously, so popping first would miss a reset command error and
+    // falsely leave the causal state resumable.
+    impl_->submit_a2_history(commands);
     if (!impl_->pop_error_scopes()) {
         plan.poisoned = true;
         return false;
     }
-    impl_->submit_a2_history(commands);
     plan.has_submitted_sequence = false;
     plan.last_submitted_sequence = 0;
     return true;

@@ -157,6 +157,13 @@ TEST_CASE("Dawn A2 provider executes parallel blocks with ordered causal history
     const auto reset_position = provider->read_a2_position_for_testing();
     REQUIRE(reset_position);
     CHECK(*reset_position == 1000u);
+    // A second reset follows the same submit-before-scope-pop path after the
+    // first fence has settled, proving reset remains usable across transitions.
+    REQUIRE(provider->reset_a2_history(2000));
+    REQUIRE(provider->drain());
+    const auto second_reset_position = provider->read_a2_position_for_testing();
+    REQUIRE(second_reset_position);
+    CHECK(*second_reset_position == 2000u);
     reference.reset();
     Block reset_block{};
     for (std::size_t frame = 0; frame < reset_block.input.size(); ++frame)
