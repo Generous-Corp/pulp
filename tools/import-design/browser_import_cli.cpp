@@ -43,6 +43,7 @@ std::string source_artifact_label(pulp::view::DesignSource source) {
 
 bool crop_reference_to_authored_frame(const pulp::view::DesignIR& design_ir,
                                       const fs::path& reference, const fs::path& destination,
+                                      int render_width, int render_height, bool& cropped_reference,
                                       std::string& error) {
     const auto get_number = [&](const char* key) -> std::optional<double> {
         const auto found = design_ir.root.attributes.find(key);
@@ -78,6 +79,11 @@ bool crop_reference_to_authored_frame(const pulp::view::DesignIR& design_ir,
         error = "could not decode browser reference for authored-frame crop";
         return false;
     }
+    const int render_scale = browser_validation_device_scale(design_ir);
+    if (uses_full_surface_reference(design_ir, source.width, source.height,
+                                    render_width * render_scale, render_height * render_scale))
+        return true;
+
     const auto to_pixels = [dpr = *dpr](double value) {
         return static_cast<int>(std::lround(value * dpr));
     };
@@ -107,6 +113,13 @@ bool crop_reference_to_authored_frame(const pulp::view::DesignIR& design_ir,
         error = "could not encode cropped browser reference";
         return false;
     }
+    std::error_code directory_error;
+    fs::create_directories(destination.parent_path(), directory_error);
+    if (directory_error) {
+        error =
+            "could not create cropped browser reference directory: " + directory_error.message();
+        return false;
+    }
     std::ofstream output(destination, std::ios::binary | std::ios::trunc);
     if (!output) {
         error = "could not write cropped browser reference";
@@ -118,6 +131,7 @@ bool crop_reference_to_authored_frame(const pulp::view::DesignIR& design_ir,
         error = "could not finish cropped browser reference";
         return false;
     }
+    cropped_reference = true;
     return true;
 }
 
@@ -838,22 +852,15 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
         if (crop_to_authored_frame) {
             const auto cropped_reference =
                 transient_capture / "validation-proof/reference-cropped.png";
-            std::error_code crop_directory_error;
-            fs::create_directories(cropped_reference.parent_path(), crop_directory_error);
-            if (crop_directory_error) {
-                std::cerr << "Error: could not create cropped browser reference directory: "
-                          << crop_directory_error.message() << "\n";
-                return BrowserImportFailure{1};
-            }
             std::string crop_error;
-            if (!crop_reference_to_authored_frame(design_ir, reference_image, cropped_reference,
-                                                  crop_error)) {
+            if (!crop_reference_to_authored_frame(
+                    design_ir, reference_image, cropped_reference, render_width, render_height,
+                    reference_cropped_to_authored_frame, crop_error)) {
                 std::cerr << "Error: " << crop_error << "\n";
                 return BrowserImportFailure{1};
             }
-            if (fs::exists(cropped_reference)) {
+            if (reference_cropped_to_authored_frame) {
                 reference_image = cropped_reference.string();
-                reference_cropped_to_authored_frame = true;
             }
         }
 

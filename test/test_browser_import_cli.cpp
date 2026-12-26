@@ -16,6 +16,7 @@
 #include <pulp/view/screenshot.hpp>
 #include <pulp/view/screenshot_compare.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -144,70 +145,178 @@ TEST_CASE("browser CLI adapter tags non-browser input as not applicable",
     CHECK(std::holds_alternative<id::BrowserImportNotApplicable>(result));
 }
 
-TEST_CASE("browser CLI crops an in-bounds authored frame once in a fresh workspace",
+TEST_CASE("browser CLI registers authored frames against the visual surface",
           "[import-design][browser-capture][cli-adapter][authored-frame]") {
-    TempTree tree;
-    auto request = request_for(tree);
-    request.dry_run = true;
-
-    bool saw_cropped_reference = false;
-    id::internal::BrowserImportCliOperations operations;
-    operations.import_html = [&](const id::BrowserHtmlImportRequest& capture_request,
-                                 std::string_view) {
-        const auto transient = tree.root / "transient-capture";
-        fs::create_directories(transient);
-        id::ImportPngImage pixels;
-        pixels.width = 12;
-        pixels.height = 10;
-        pixels.rgba.resize(static_cast<std::size_t>(pixels.width) * pixels.height * 4, 0x7f);
-        tree.write(transient / "browser.png", id::encode_png_rgba(pixels));
-
-        pulp::view::DesignIR design_ir;
-        design_ir.source = capture_request.source;
-        design_ir.root.name = "Captured";
-        design_ir.root.style.width = 8.0f;
-        design_ir.root.style.height = 6.0f;
-        design_ir.root.attributes["browser_authored_frame_x"] = "2";
-        design_ir.root.attributes["browser_authored_frame_y"] = "1";
-        design_ir.root.attributes["browser_authored_frame_width"] = "4";
-        design_ir.root.attributes["browser_authored_frame_height"] = "3";
-        design_ir.root.attributes["browser_device_scale_factor"] = "2";
-        return id::BrowserHtmlCaptured{"generic-html",
-                                       std::move(design_ir),
-                                       transient,
-                                       {},
-                                       transient / "browser.png",
-                                       {},
-                                       {},
-                                       {}};
+    constexpr int surface_width = 16;
+    constexpr int surface_height = 12;
+    struct Frame {
+        const char* name;
+        int x;
+        int y;
+        int width;
+        int height;
+        int visible_width;
     };
-    operations.validate_capture = [&](const pulp::view::DesignIR& validation_ir,
-                                      const id::BrowserCaptureValidationOptions& options) {
-        CHECK(validation_ir.root.attributes.at("browser_authored_frame_x") == "0");
-        CHECK(validation_ir.root.attributes.at("browser_authored_frame_y") == "0");
-        const auto dimensions = id::read_png_dimensions(options.reference.string());
-        CHECK(dimensions.first == 8);
-        CHECK(dimensions.second == 6);
-        CHECK(options.reference.parent_path().filename() == "validation-proof");
-        saw_cropped_reference = true;
-        id::BrowserCaptureValidationResult result;
-        result.valid = true;
-        result.passes = true;
-        result.scored = true;
-        result.similarity = 1.0f;
-        result.total_pixels = 48;
-        return result;
-    };
-    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&,
-                                    const std::vector<fs::path>&, std::string*) {
-        FAIL("dry-run must not localize output assets");
-        return false;
-    };
+    const Frame frames[] = {{"absent", 0, 0, 0, 0, surface_width},
+                            {"equal", 0, 0, surface_width, surface_height, surface_width},
+                            {"inset", 3, 2, 8, 6, 8},
+                            {"partly outside", 11, 2, 8, 6, 5}};
+    for (const auto& frame : frames) {
+        for (const bool materialized : {false, true}) {
+            for (const int scale : {1, 2}) {
+                DYNAMIC_SECTION(frame.name << ", materialized " << materialized << ", DPR "
+                                           << scale) {
+                    const bool has_frame = frame.width != 0;
+                    const bool full_surface = materialized || !has_frame;
+                    const int width = full_surface ? surface_width : frame.width;
+                    const int height = full_surface ? surface_height : frame.height;
+                    const int visible_width = full_surface ? surface_width : frame.visible_width;
+                    const bool scored = visible_width == width;
+                    const bool pre_cropped = !full_surface && scored && width < surface_width;
 
-    const auto result =
-        id::internal::run_browser_import_cli_with_operations(request, "<html>", operations);
-    REQUIRE(std::holds_alternative<id::BrowserCapturedImport>(result));
-    CHECK(saw_cropped_reference);
+                    TempTree tree;
+                    auto request = request_for(tree);
+                    request.dry_run = true;
+                    const auto transient = tree.root / "transient-capture";
+                    const auto reference_path = transient / "browser.png";
+                    fs::create_directories(transient);
+
+                    pulp::view::DesignIR ir;
+                    ir.root.type = "frame";
+                    ir.root.style.width = static_cast<float>(width);
+                    ir.root.style.height = static_cast<float>(height);
+                    ir.root.attributes["browser_device_scale_factor"] = std::to_string(scale);
+                    if (has_frame) {
+                        ir.root.attributes["browser_authored_frame_x"] = std::to_string(frame.x);
+                        ir.root.attributes["browser_authored_frame_y"] = std::to_string(frame.y);
+                        ir.root.attributes["browser_authored_frame_width"] =
+                            std::to_string(frame.width);
+                        ir.root.attributes["browser_authored_frame_height"] =
+                            std::to_string(frame.height);
+                    }
+
+                    auto root = pulp::view::build_native_view_tree(ir, ir.asset_manifest);
+                    REQUIRE(root);
+                    const auto render =
+                        pulp::view::render_to_png(*root, width, height, static_cast<float>(scale),
+                                                  request.screenshot_backend);
+                    const auto panel = id::decode_png_rgba(render.data(), render.size());
+                    REQUIRE(panel.valid());
+
+                    id::ImportPngImage reference;
+                    reference.width = surface_width * scale;
+                    reference.height = surface_height * scale;
+                    reference.rgba.resize(reference.width * reference.height * 4, 255);
+                    const int left = full_surface ? 0 : frame.x * scale;
+                    const int top = full_surface ? 0 : frame.y * scale;
+                    for (int row = 0; row < panel.height; ++row) {
+                        const auto start = ((top + row) * reference.width + left) * 4;
+                        std::copy_n(panel.rgba.begin() + row * panel.width * 4,
+                                    visible_width * scale * 4, reference.rgba.begin() + start);
+                    }
+                    if (materialized) {
+                        // Give the materialized plate a pixel outside the authored frame.
+                        reference.rgba[0] = 255;
+                        ir.root.attributes["materialized_visual_authority"] =
+                            "browser:chrome+native-canvases";
+                        pulp::view::IRNode plate;
+                        plate.type = "image";
+                        plate.attributes["materialized_role"] = "captured-paint-authority";
+                        plate.attributes["asset_ref"] = "plate";
+                        ir.root.children.push_back(std::move(plate));
+                        ir.asset_manifest.assets.push_back({
+                            .asset_id = "plate",
+                            .local_path = reference_path.string(),
+                            .mime = "image/png",
+                        });
+                        const auto canvas_path = transient / "canvas.png";
+                        auto transparent = reference;
+                        std::fill(transparent.rgba.begin(), transparent.rgba.end(), 0);
+                        tree.write(canvas_path, id::encode_png_rgba(transparent));
+                        ir.root.attributes["materialized_canvas_validation_asset"] = "canvas";
+                        ir.asset_manifest.assets.push_back({
+                            .asset_id = "canvas",
+                            .local_path = canvas_path.string(),
+                            .mime = "image/png",
+                        });
+                    }
+                    tree.write(reference_path, id::encode_png_rgba(reference));
+
+                    id::internal::BrowserImportCliOperations operations;
+                    operations.import_html = [&](const id::BrowserHtmlImportRequest& capture,
+                                                 std::string_view) {
+                        ir.source = capture.source;
+                        return id::BrowserHtmlCaptured{
+                            .shape = "generic-html",
+                            .design_ir = ir,
+                            .capture_directory = transient,
+                            .reference_png = reference_path,
+                        };
+                    };
+                    bool validated = false;
+                    operations.validate_capture = [&](const pulp::view::DesignIR& validation_ir,
+                                                      const id::BrowserCaptureValidationOptions&
+                                                          options) {
+                        validated = true;
+                        const auto input_width = pre_cropped ? width : surface_width;
+                        const auto input_height = pre_cropped ? height : surface_height;
+                        CHECK(id::read_png_dimensions(options.reference.string()) ==
+                              std::make_pair(input_width * scale, input_height * scale));
+                        CHECK((options.reference == reference_path) == !pre_cropped);
+                        if (has_frame) {
+                            CHECK(validation_ir.root.attributes.at("browser_authored_frame_x") ==
+                                  std::to_string(pre_cropped ? 0 : frame.x));
+                            CHECK(validation_ir.root.attributes.at("browser_authored_frame_y") ==
+                                  std::to_string(pre_cropped ? 0 : frame.y));
+                        }
+                        const auto result =
+                            id::validate_browser_capture_design_ir(validation_ir, options);
+                        INFO(result.error);
+                        INFO(result.registration_reason);
+                        REQUIRE(result.valid);
+                        CHECK(id::read_png_dimensions(options.rendered.string()) ==
+                              std::make_pair(width * scale, height * scale));
+                        CHECK(result.scored == scored);
+                        if (scored) {
+                            const auto pixels =
+                                static_cast<std::uint64_t>(visible_width * height * scale * scale);
+                            CHECK(result.total_pixels == pixels);
+                            CHECK(result.diff_pixels == 0);
+                        } else {
+                            const auto size = [scale](int w, int h) {
+                                return std::to_string(w * scale) + "x" + std::to_string(h * scale);
+                            };
+                            CHECK(result.registration_reason ==
+                                  "never scored: the registered reference (" +
+                                      size(visible_width, height) +
+                                      ") is not the size of the render (" + size(width, height) +
+                                      ")");
+                            const auto bytes = tree.read(options.diff);
+                            const auto diff = id::decode_png_rgba(
+                                reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+                            REQUIRE(diff.valid());
+                            REQUIRE(diff.width == width * scale);
+                            REQUIRE(diff.height == height * scale);
+                            const auto last_overlap =
+                                ((diff.height - 1) * diff.width + visible_width * scale - 1) * 4;
+                            CHECK(diff.rgba[0] == panel.rgba[0] / 3);
+                            CHECK(diff.rgba[last_overlap] == panel.rgba[0] / 3);
+                        }
+                        return result;
+                    };
+                    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&,
+                                                    const std::vector<fs::path>&, std::string*) {
+                        FAIL("dry-run must not localize output assets");
+                        return false;
+                    };
+                    const auto result = id::internal::run_browser_import_cli_with_operations(
+                        request, "<html>", operations);
+                    CHECK(std::holds_alternative<id::BrowserCapturedImport>(result));
+                    CHECK(validated);
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("browser CLI reads the materialized document only for the imports that publish it",
