@@ -4615,6 +4615,12 @@ source with no declared audio inputs can use zero inputs automatically.
 Verify that MIDI renders then match explicit `--in-channels 0` and that
 explicit stereo and non-silent sources still fail on a zero-input plug-in.
 
+When `plugin-inspect` disagrees with cached MIDI or sidechain flags, compare
+the loaded instance with a fresh scan of the same descriptor. Test a matching
+ID with absent port extensions as well as fallback to a different ID. The
+matching load preserves supplied channel widths but clears stale routing
+flags before reading the descriptor and the instance's extensions.
+
 These flags are not just buffer sizing. An AU negotiates its stream format when it is initialized,
 so the requested widths have to be handed to the slot via
 `set_preferred_channel_layout(inputs, outputs)` *before* `slot->prepare(...)`. Without that the AU
