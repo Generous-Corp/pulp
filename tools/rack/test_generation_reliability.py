@@ -65,6 +65,43 @@ class GenerationReliabilityTests(unittest.TestCase):
         self.assertEqual(repairs, [])
         self.assertEqual(graph["modules"][0]["plugin"], "Core")
 
+    def test_required_destination_is_not_blocked(self):
+        inv = inventory()
+        graph = {"modules": [module(1, "Core", "VCO", [(2, -12.0)])],
+                 "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, {("Fundamental", "VCO")},
+            allowed_identities={("Fundamental", "VCO")},
+            protected_destinations=set())
+        self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
+        self.assertEqual(len(repairs), 1)
+
+    def test_unmeasured_current_identity_does_not_trigger_swap(self):
+        inv = inventory()
+        inv["Fundamental"]["modules"]["VCO"]["outputs_xy"] = []
+        inv["ForgeModular"]["modules"]["VCO"]["outputs_xy"] = [(0.0, 0.0)]
+        graph = {"modules": [module(1, "Fundamental", "VCO"),
+                              module(2, "Fundamental", "Delay")],
+                 "cables": [{"id": 1, "outputModuleId": 1,
+                              "outputId": 0, "inputModuleId": 2,
+                              "inputId": 0}]}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Fundamental", "ForgeModular"})
+        self.assertEqual(repairs, [])
+        self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
+
+    def test_identity_shortlist_excludes_unlisted_owner(self):
+        inv = inventory()
+        inv["Other"] = {"modules": {
+            "VCO": inv["Fundamental"]["modules"]["VCO"]}}
+        graph = {"modules": [module(1, "Core", "VCO", [(2, -12.0)])],
+                 "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "Other"},
+            allowed_identities={("Fundamental", "VCO")})
+        self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
+        self.assertEqual(len(repairs), 1)
+
     def test_installed_module_with_wrong_schema_moves_to_exact_candidate(self):
         inv = inventory()
         graph = {"modules": [module(1, "ForgeModular", "VCO",

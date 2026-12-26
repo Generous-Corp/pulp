@@ -2033,7 +2033,9 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
 def repair_unique_installed_module_identities(
         patch: dict, inv: dict,
         protected: set[tuple[str, str]] | None = None,
-        allowed_plugins: set[str] | None = None) -> list[str]:
+        allowed_plugins: set[str] | None = None,
+        allowed_identities: set[tuple[str, str]] | None = None,
+        protected_destinations: set[tuple[str, str]] | None = None) -> list[str]:
     """Repair a model's plugin label when the module identity is unique.
 
     The library brief exposes module names and brands separately. Models can
@@ -2043,6 +2045,8 @@ def repair_unique_installed_module_identities(
     lint error so this cannot silently choose between two implementations.
     """
     protected = protected or set()
+    protected_destinations = (protected if protected_destinations is None
+                              else protected_destinations)
     owners: dict[str, list[str]] = {}
     for plugin, package in inv.items():
         for model in (package.get("modules") or {}):
@@ -2071,7 +2075,10 @@ def repair_unique_installed_module_identities(
         replacement = candidates[0]
         if allowed_plugins is not None and replacement not in allowed_plugins:
             continue
-        if (replacement, model) in protected:
+        if (allowed_identities is not None
+                and (replacement, model) not in allowed_identities):
+            continue
+        if (replacement, model) in protected_destinations:
             continue
         module["plugin"] = replacement
         repairs.append(f"{plugin}/{model} → {replacement}/{model}")
@@ -2080,7 +2087,9 @@ def repair_unique_installed_module_identities(
 
 def _module_identity_candidate_errors(patch: dict, inv: dict,
                                       module: dict,
-                                      candidate: str) -> list[str]:
+                                      candidate: str,
+                                      require_measured_endpoints: bool = False
+                                      ) -> list[str]:
     """Return only Cartog errors caused by trying one plugin candidate.
 
     A generic model response can name a module that exists in more than one
@@ -2114,11 +2123,16 @@ def _module_identity_candidate_errors(patch: dict, inv: dict,
     probe_module = probe["modules"][0]
     probe_module["plugin"] = candidate
 
-    # A candidate is only exact when every endpoint touched by this module is
-    # backed by a measured Cartog coordinate.  An empty or absent map cannot
-    # prove that an authored port exists, so it must remain a retry error.
+    # Repair a parameter-id-as-jack-id typo before checking endpoint geometry.
+    # The repaired cable lives in the probe, so candidate scoring and the real
+    # generation path inspect the same endpoint.
+    repair_cartog_parameter_jack_indices(probe, inv)
+
+    # A candidate replacement must have measured coordinates for each endpoint
+    # it would own. An absent map on the currently installed identity is merely
+    # unknown, however, and must not by itself trigger a vendor swap.
     endpoint_errors: list[str] = []
-    for cable in incident_cables:
+    for cable in probe.get("cables") or []:
         for direction, module_key, port_key in (
                 ("output", "outputModuleId", "outputId"),
                 ("input", "inputModuleId", "inputId")):
@@ -2126,19 +2140,20 @@ def _module_identity_candidate_errors(patch: dict, inv: dict,
                 continue
             coords = info.get(f"{direction}s_xy")
             port_id = cable.get(port_key)
-            if (not isinstance(coords, list) or not coords
-                    or not isinstance(port_id, int)
+            if not isinstance(coords, list) or not any(
+                    row is not None for row in coords):
+                if require_measured_endpoints:
+                    endpoint_errors.append(
+                        f"{candidate}/{model} has no measured physical "
+                        f"{direction} jack map")
+                continue
+            if (not isinstance(port_id, int)
                     or port_id < 0 or port_id >= len(coords)
                     or coords[port_id] is None):
                 endpoint_errors.append(
                     f"{candidate}/{model} has no measured physical {direction} "
                     f"jack at index {port_id}")
 
-    # Evaluate the candidate after the same narrow parameter-to-jack repair
-    # that the generation path applies.  This lets Fundamental/Delay's
-    # measured Mix CV mapping disambiguate a generic ForgeModular/Delay
-    # response without admitting any other guessed endpoint.
-    repair_cartog_parameter_jack_indices(probe, inv)
     errors = parameter_value_errors(probe, inv)
     errors.extend(physical_jack_errors(probe, inv))
     return endpoint_errors + errors
@@ -2147,7 +2162,9 @@ def _module_identity_candidate_errors(patch: dict, inv: dict,
 def repair_ambiguous_installed_module_identities(
         patch: dict, inv: dict,
         protected: set[tuple[str, str]] | None = None,
-        allowed_plugins: set[str] | None = None) -> list[str]:
+        allowed_plugins: set[str] | None = None,
+        allowed_identities: set[tuple[str, str]] | None = None,
+        protected_destinations: set[tuple[str, str]] | None = None) -> list[str]:
     """Repair a generic identity only when one installed candidate is exact.
 
     ``repair_unique_installed_module_identities`` handles the common case in
@@ -2159,6 +2176,8 @@ def repair_ambiguous_installed_module_identities(
     errors.  Ties and candidates with any Cartog error remain lint failures.
     """
     protected = protected or set()
+    protected_destinations = (protected if protected_destinations is None
+                              else protected_destinations)
     owners: dict[str, list[str]] = {}
     for plugin, package in inv.items():
         for model in (package.get("modules") or {}):
@@ -2174,7 +2193,8 @@ def repair_ambiguous_installed_module_identities(
         if (plugin, model) in protected:
             continue
         current_errors = _module_identity_candidate_errors(
-            patch, inv, module, plugin) if model in (
+            patch, inv, module, plugin, require_measured_endpoints=False
+            ) if model in (
                 inv.get(plugin, {}).get("modules") or {}) else [
                     f"{plugin}/{model} is not installed"]
         candidates = [candidate for candidate in owners.get(model, [])
@@ -2182,15 +2202,19 @@ def repair_ambiguous_installed_module_identities(
         if allowed_plugins is not None:
             candidates = [candidate for candidate in candidates
                           if candidate in allowed_plugins]
+        if allowed_identities is not None:
+            candidates = [candidate for candidate in candidates
+                          if (candidate, model) in allowed_identities]
         if not candidates or not current_errors:
             continue
         exact = [candidate for candidate in candidates
                  if not _module_identity_candidate_errors(
-                     patch, inv, module, candidate)]
+                     patch, inv, module, candidate,
+                     require_measured_endpoints=True)]
         if len(exact) != 1:
             continue
         replacement = exact[0]
-        if (replacement, model) in protected:
+        if (replacement, model) in protected_destinations:
             continue
         module["plugin"] = replacement
         repairs.append(f"{plugin}/{model} → {replacement}/{model} "
@@ -8381,9 +8405,22 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         if not isinstance(patch, dict):
             ctx = "The patch block must contain a JSON object."
             continue
+        # Validate the model-authored JSON before any repair helper reads
+        # module, cable, or parameter IDs. This preserves the existing
+        # fail-closed diagnostics for scalar arrays, booleans, and unhashable
+        # identities instead of letting a repair raise a Python exception.
+        identity_errors = identity_type_errors(patch)
+        if identity_errors:
+            keep_attempt(patch, "rejected by the identity type contract:\n" +
+                         "\n".join(identity_errors), attempt + 1, "rejected")
+            ctx = "The patch was rejected:\n" + "\n".join(identity_errors)
+            continue
         protected_identities = (
             named_intent["required"] | named_intent["absent"] |
             named_intent["decrease"] | named_intent["nonincreasing"])
+        protected_destinations = (
+            named_intent["absent"] | named_intent["decrease"] |
+            named_intent["nonincreasing"])
         exclusive_plugins = exclusive_maker_plugins(mentions)
         excluded_plugins = excluded_maker_plugins(maker_resolution)
         allowed_identity_plugins = (
@@ -8398,12 +8435,15 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                            if isinstance(plugin, str) and plugin != "Core"}
         if planned_plugins and not exclusive_plugins:
             allowed_identity_plugins &= planned_plugins | {"Core"}
+        allowed_identity_pairs = set(selected) if selected else None
         identity_repairs = repair_unique_installed_module_identities(
-            patch, inv, protected_identities, allowed_identity_plugins)
+            patch, inv, protected_identities, allowed_identity_plugins,
+            allowed_identity_pairs, protected_destinations)
         for repair in identity_repairs:
             print(f"  identity repair: {repair}", flush=True)
         ambiguous_repairs = repair_ambiguous_installed_module_identities(
-            patch, inv, protected_identities, allowed_identity_plugins)
+            patch, inv, protected_identities, allowed_identity_plugins,
+            allowed_identity_pairs, protected_destinations)
         for repair in ambiguous_repairs:
             print(f"  identity repair: {repair}", flush=True)
         identity_repairs += ambiguous_repairs
