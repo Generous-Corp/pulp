@@ -211,6 +211,13 @@ fails when a literal is missing.
 
 ### Captured line metrics travel as one `LineMetrics`
 
+Measure the primary face at the browser's device pixel ratio in
+`platform_fonts.mjs` and divide its measured ascent and descent back into
+CSS pixels. A CSS-size canvas request rounds too early on scaled displays.
+A one-device-pixel shift can leave layout and font identity checks green.
+Compare a zero-height inline baseline marker with the text run's top and
+bottom in a separate test page. Keep the captured document unchanged.
+
 The capture's measured ascent/descent ride the line-box basis as
 `std::optional<LineMetrics>` (`pulp/view/text_line_metrics.hpp`), and every
 producer and consumer gates on `LineMetrics::valid()`: the sidecar parse, the
