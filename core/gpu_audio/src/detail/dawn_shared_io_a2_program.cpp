@@ -33,7 +33,7 @@ DawnSharedIoA2Program::DawnSharedIoA2Program(DawnSharedIoProvider* provider,
       layer_offsets_(spec.offsets.layers.begin(), spec.offsets.layers.end()),
       head_offset_(spec.offsets.head), scale_offset_(spec.offsets.scale) {
     if (const auto bytes = history_size(spec))
-        history_.resize(*bytes);
+        history_bytes_ = *bytes;
 }
 
 std::unique_ptr<DawnSharedIoA2Program> DawnSharedIoA2Program::create(DawnSharedIoProvider& provider,
@@ -42,16 +42,6 @@ std::unique_ptr<DawnSharedIoA2Program> DawnSharedIoA2Program::create(DawnSharedI
         return nullptr;
     try {
         return std::unique_ptr<DawnSharedIoA2Program>(new DawnSharedIoA2Program(&provider, spec));
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-std::unique_ptr<DawnSharedIoA2Program> DawnSharedIoA2Program::create(const A2ProgramSpec& spec) {
-    if (!validate_a2_spec(spec).accepted() || !history_size(spec))
-        return nullptr;
-    try {
-        return std::unique_ptr<DawnSharedIoA2Program>(new DawnSharedIoA2Program(nullptr, spec));
     } catch (...) {
         return nullptr;
     }
@@ -73,6 +63,8 @@ bool DawnSharedIoA2Program::prepare(SharedIoArenaProvider& provider,
         .weights = weights_,
         .offsets = {.layers = layer_offsets_, .head = head_offset_, .scale = scale_offset_}};
     prepared_ = provider_->prepare_a2_program(spec, slots);
+    if (prepared_)
+        preparation_generation_ = provider_->a2_program_generation();
     return prepared_;
 }
 
@@ -80,11 +72,13 @@ bool DawnSharedIoA2Program::submit(SharedIoArenaProvider& provider, const SlotRe
                                    SlotToken token,
                                    std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept {
     return prepared_ && provider_ == &provider &&
-           provider_->submit_a2_program(resources, token, std::move(terminal_inbox));
+           provider_->submit_a2_program(resources, token, std::move(terminal_inbox),
+                                        preparation_generation_);
 }
 
 bool DawnSharedIoA2Program::reset_history(std::uint32_t next_position) noexcept {
-    return prepared_ && provider_ != nullptr && provider_->reset_a2_history(next_position);
+    return prepared_ && provider_ != nullptr &&
+           provider_->reset_a2_history(next_position, preparation_generation_);
 }
 
 bool DawnSharedIoA2Program::reprime_when_quiescent() noexcept {
@@ -92,11 +86,22 @@ bool DawnSharedIoA2Program::reprime_when_quiescent() noexcept {
 }
 
 bool DawnSharedIoA2Program::release() noexcept {
-    if (prepared_ && provider_ != nullptr && !provider_->release_a2_program())
+    if (prepared_ && provider_ != nullptr &&
+        !provider_->release_a2_program(preparation_generation_)) {
+        if (provider_->a2_program_generation() != preparation_generation_) {
+            prepared_ = false;
+            provider_ = nullptr;
+            preparation_generation_ = 0;
+            weights_.clear();
+            kernels_.clear();
+            dilations_.clear();
+            layer_offsets_.clear();
+        }
         return false;
+    }
     prepared_ = false;
     provider_ = nullptr;
-    history_.clear();
+    preparation_generation_ = 0;
     weights_.clear();
     kernels_.clear();
     dilations_.clear();

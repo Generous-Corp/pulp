@@ -230,10 +230,19 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
                             std::span<const SlotBufferHandle> slots) noexcept;
     bool submit_a2_program(const SlotResources&, SlotToken,
                            std::shared_ptr<SharedIoTerminalInbox>) noexcept;
+    bool submit_a2_program(const SlotResources&, SlotToken,
+                           std::shared_ptr<SharedIoTerminalInbox>,
+                           std::uint64_t preparation_generation) noexcept;
     bool release_a2_program() noexcept;
+    // Generation-qualified lifecycle calls are used by a prepared wrapper.
+    // A stale wrapper cannot submit, reset, or release a replacement model.
+    bool release_a2_program(std::uint64_t preparation_generation) noexcept;
     // Quiescent reset of the provider-owned A2 causal state. This operation
     // uses queue ordering and never performs a blocking readback.
     bool reset_a2_history(std::uint32_t next_position = 0) noexcept;
+    bool reset_a2_history(std::uint32_t next_position,
+                          std::uint64_t preparation_generation) noexcept;
+    std::uint64_t a2_program_generation() const noexcept;
     // Includes failures still quarantined until the physical drain.
     bool a2_failed() const noexcept;
     // Test-only dispatcher observation after service, before the physical drain.

@@ -521,6 +521,12 @@ struct DawnSharedIoProvider::Impl {
     // Provider-owned A2 state. The history and parameter position are shared
     // by every slot because queue submission is ordered for one stream.
     struct A2Plan {
+        struct SlotBinding {
+            std::uint32_t index = 0;
+            std::uint64_t generation = 0;
+            Slot* physical_slot = nullptr;
+            wgpu::BindGroup bind_group;
+        };
         std::uint32_t block_size = 0;
         std::uint32_t channels = 0;
         std::uint32_t weight_count = 0;
@@ -529,7 +535,8 @@ struct DawnSharedIoProvider::Impl {
         wgpu::Buffer params;
         wgpu::Buffer history;
         std::vector<std::uint32_t> params_data;
-        std::vector<wgpu::BindGroup> slots;
+        std::vector<SlotBinding> slots;
+        std::uint64_t generation = 0;
         std::uint64_t last_submitted_sequence = 0;
         bool has_submitted_sequence = false;
         bool poisoned = false;
@@ -600,6 +607,7 @@ struct DawnSharedIoProvider::Impl {
     bool wait_any_fault_consumed = false;
     bool drain_fault_consumed = false;
     std::uint64_t device_owner_generation = 0;
+    std::uint64_t next_a2_generation = 1;
 
     explicit Impl(Options value) : options(std::move(value)) {
         completion_policy = options.completion_policy;
@@ -1371,10 +1379,14 @@ DawnSharedIoConvolutionSessionCreateResult create_dawn_shared_io_convolution_ses
 bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t input_bytes,
                                        std::size_t output_bytes,
                                        SlotResources& resources) noexcept {
-    if (!impl_ || !impl_->accepting || input_bytes % sizeof(float) != 0 ||
+    if (!impl_ || !impl_->accepting || input_bytes == 0 || output_bytes == 0 ||
+        input_bytes % sizeof(float) != 0 ||
         output_bytes % sizeof(float) != 0) {
         return false;
     }
+    for (const auto* existing : impl_->slots)
+        if (existing != nullptr && existing->index == slot_index)
+            return false;
     const auto consume_refusal = [&](Fault fault) {
         if (impl_->options.fault != fault || impl_->options.fault_slot != slot_index ||
             impl_->refusal_consumed) {
@@ -2226,7 +2238,6 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
         const auto block_bytes = static_cast<std::uint64_t>(spec.block_size) * sizeof(float);
         if (block_bytes > std::numeric_limits<std::size_t>::max())
             return false;
-        std::uint32_t max_slot_index = 0;
         for (const auto& handle : handles) {
             if (!validate_slot_buffers(handle))
                 return false;
@@ -2242,7 +2253,15 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
             if ((*slot)->input_logical_bytes < block_bytes ||
                 (*slot)->output_logical_bytes < block_bytes)
                 return false;
-            max_slot_index = std::max(max_slot_index, handle.slot);
+            for (const auto& prior : handles) {
+                if (&prior == &handle)
+                    break;
+                if (prior.slot == handle.slot ||
+                    (prior.input_buffer == handle.input_buffer &&
+                     prior.output_buffer == handle.output_buffer &&
+                     prior.generation == handle.generation))
+                    return false;
+            }
         }
         const auto history_bytes =
             static_cast<std::uint64_t>(shader_plan->state_samples) * sizeof(float);
@@ -2253,12 +2272,25 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
             params_bytes > std::numeric_limits<std::size_t>::max() ||
             weights_bytes > std::numeric_limits<std::size_t>::max())
             return false;
+        wgpu::Limits limits{};
+        if (impl_->device.GetLimits(&limits) != wgpu::Status::Success)
+            return false;
+        const auto fits_device_buffer = [&](std::uint64_t bytes) {
+            return bytes <= limits.maxBufferSize && bytes <= limits.maxStorageBufferBindingSize;
+        };
+        if (!fits_device_buffer(history_bytes) || !fits_device_buffer(params_bytes) ||
+            !fits_device_buffer(weights_bytes) || block_bytes > limits.maxBufferSize ||
+            block_bytes > limits.maxStorageBufferBindingSize)
+            return false;
 
         auto plan = std::make_unique<Impl::A2Plan>();
         plan->block_size = spec.block_size;
         plan->channels = a2_channels(spec.kind);
         plan->weight_count = static_cast<std::uint32_t>(spec.weights.size());
         plan->params_data = shader_plan->params;
+        if (impl_->next_a2_generation == std::numeric_limits<std::uint64_t>::max())
+            return false;
+        plan->generation = impl_->next_a2_generation++;
 
         auto make_pipeline = [&](const char* source) {
             wgpu::ShaderSourceWGSL wgsl{};
@@ -2329,7 +2361,7 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
         if (!clear_commands)
             return false;
 
-        plan->slots.resize(static_cast<std::size_t>(max_slot_index) + 1u);
+        plan->slots.reserve(handles.size());
         for (const auto& handle : handles) {
             const auto slot =
                 std::find_if(impl_->slots.begin(), impl_->slots.end(), [&](const auto* candidate) {
@@ -2340,9 +2372,13 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
                 });
             if (slot == impl_->slots.end())
                 return false;
-            plan->slots[handle.slot] = bind((*slot)->input_buffer, (*slot)->output_buffer);
-            if (!plan->slots[handle.slot])
+            auto bind_group = bind((*slot)->input_buffer, (*slot)->output_buffer);
+            if (!bind_group)
                 return false;
+            plan->slots.push_back({.index = handle.slot,
+                                   .generation = handle.generation,
+                                   .physical_slot = *slot,
+                                   .bind_group = std::move(bind_group)});
         }
         impl_->queue.WriteBuffer(plan->weights, 0, spec.weights.data(),
                                  static_cast<std::size_t>(weights_bytes));
@@ -2395,7 +2431,16 @@ bool DawnSharedIoProvider::submit_wavenet_program(
 bool DawnSharedIoProvider::submit_a2_program(
     const SlotResources& resources, SlotToken token,
     std::shared_ptr<SharedIoTerminalInbox> inbox) noexcept {
-    if (a2_failed() || impl_->a2->timed_out_map)
+    return submit_a2_program(resources, token, std::move(inbox), 0);
+}
+
+bool DawnSharedIoProvider::submit_a2_program(
+    const SlotResources& resources, SlotToken token,
+    std::shared_ptr<SharedIoTerminalInbox> inbox,
+    std::uint64_t preparation_generation) noexcept {
+    if (a2_failed() || impl_->a2->timed_out_map ||
+        (preparation_generation != 0 &&
+         impl_->a2->generation != preparation_generation))
         return false;
     auto& plan = *impl_->a2;
     if (plan.has_submitted_sequence &&
@@ -2425,8 +2470,14 @@ bool DawnSharedIoProvider::release_wavenet_program() noexcept {
 }
 
 bool DawnSharedIoProvider::release_a2_program() noexcept {
+    return release_a2_program(0);
+}
+
+bool DawnSharedIoProvider::release_a2_program(std::uint64_t preparation_generation) noexcept {
     if (!impl_ || !impl_->a2)
         return true;
+    if (preparation_generation != 0 && impl_->a2->generation != preparation_generation)
+        return false;
     if (impl_->a2->timed_out_map ||
         impl_->a2_history.load(std::memory_order_relaxed) != Impl::HistoryFence::Idle)
         return false;
@@ -2539,21 +2590,39 @@ DawnSharedIoProvider::read_a2_position_for_testing(std::uint64_t timeout_ns) noe
 }
 
 bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position) noexcept {
+    return reset_a2_history(next_position, 0);
+}
+
+bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position,
+                                            std::uint64_t preparation_generation) noexcept {
     if (a2_failed() || !can_resume_after_drain())
         return false;
     auto& plan = *impl_->a2;
-    auto encoder = impl_->device.CreateCommandEncoder();
-    if (!encoder)
+    if (preparation_generation != 0 && plan.generation != preparation_generation)
         return false;
+    impl_->push_error_scopes();
+    auto encoder = impl_->device.CreateCommandEncoder();
+    if (!encoder) {
+        (void)impl_->pop_error_scopes();
+        plan.poisoned = true;
+        return false;
+    }
     encoder.ClearBuffer(plan.history, 0, plan.history.GetSize());
     auto commands = encoder.Finish();
-    if (!commands)
+    if (!commands) {
+        (void)impl_->pop_error_scopes();
+        plan.poisoned = true;
         return false;
+    }
     // The parameter buffer is read/write in the A2 shader. Queue ordering
     // makes this seed visible before the clear command's next submission.
     plan.params_data[2] = next_position;
     impl_->queue.WriteBuffer(plan.params, 0, plan.params_data.data(),
                              plan.params_data.size() * sizeof(std::uint32_t));
+    if (!impl_->pop_error_scopes()) {
+        plan.poisoned = true;
+        return false;
+    }
     impl_->submit_a2_history(commands);
     plan.has_submitted_sequence = false;
     plan.last_submitted_sequence = 0;
@@ -2613,7 +2682,9 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
                                        std::shared_ptr<SharedIoTerminalInbox> terminal_inbox,
                                        unsigned kind) noexcept {
     auto* slot = static_cast<Impl::Slot*>(resources.opaque);
-    if (!impl_ || !impl_->accepting || !terminal_inbox || !slot || slot->retired ||
+    if (!impl_ || !impl_->accepting || !terminal_inbox || !slot ||
+        std::find(impl_->slots.begin(), impl_->slots.end(), slot) == impl_->slots.end() ||
+        slot->retired ||
         token.slot != slot->index || slot->submission.accepted || resources.input != slot->input ||
         resources.output != slot->output || resources.input_size != slot->input_logical_bytes ||
         resources.output_size != slot->output_logical_bytes ||
@@ -2645,7 +2716,11 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
             return false;
     } else if (use_a2) {
         a2 = impl_->a2.get();
-        if (a2 == nullptr || slot->index >= a2->slots.size() || !a2->slots[slot->index])
+        if (a2 == nullptr ||
+            std::find_if(a2->slots.begin(), a2->slots.end(), [&](const auto& binding) {
+                return binding.physical_slot == slot && binding.index == slot->index &&
+                       binding.generation == slot->handle_generation && binding.bind_group;
+            }) == a2->slots.end())
             return false;
     } else if (!impl_->pipeline || !slot->bind_group) {
         return false;
@@ -2781,7 +2856,19 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         }
         auto pass = encoder.BeginComputePass(&descriptor);
         pass.SetPipeline(a2->pipeline);
-        pass.SetBindGroup(0, a2->slots[slot->index]);
+        const auto binding = std::find_if(a2->slots.begin(), a2->slots.end(),
+                                          [&](const auto& candidate) {
+                                              return candidate.physical_slot == slot &&
+                                                     candidate.index == slot->index &&
+                                                     candidate.generation == slot->handle_generation &&
+                                                     candidate.bind_group;
+                                          });
+        if (binding == a2->slots.end()) {
+            pass.End();
+            (void)impl_->pop_error_scopes();
+            return false;
+        }
+        pass.SetBindGroup(0, binding->bind_group);
         // All frames must share one barrier domain and one position update.
         pass.DispatchWorkgroups(1);
         pass.End();
@@ -3224,6 +3311,10 @@ DawnSharedIoProvider::StorageKind DawnSharedIoProvider::storage_kind() const noe
 
 std::uint64_t DawnSharedIoProvider::device_owner_generation() const noexcept {
     return impl_ ? impl_->device_owner_generation : 0;
+}
+
+std::uint64_t DawnSharedIoProvider::a2_program_generation() const noexcept {
+    return impl_ && impl_->a2 ? impl_->a2->generation : 0;
 }
 
 bool DawnSharedIoProvider::timestamps_enabled() const noexcept {

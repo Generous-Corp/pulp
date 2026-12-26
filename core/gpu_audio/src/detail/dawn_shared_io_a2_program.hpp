@@ -21,7 +21,6 @@ class DawnSharedIoA2Program final : public SharedIoPreparedProgram {
   public:
     static std::unique_ptr<DawnSharedIoA2Program> create(DawnSharedIoProvider& provider,
                                                          const A2ProgramSpec& spec);
-    static std::unique_ptr<DawnSharedIoA2Program> create(const A2ProgramSpec& spec);
 
     ~DawnSharedIoA2Program() override = default;
     DawnSharedIoA2Program(const DawnSharedIoA2Program&) = delete;
@@ -40,7 +39,7 @@ class DawnSharedIoA2Program final : public SharedIoPreparedProgram {
         return prepared_;
     }
     std::size_t history_bytes() const noexcept {
-        return history_.size();
+        return history_bytes_;
     }
     std::size_t weight_count() const noexcept {
         return weights_.size();
@@ -60,7 +59,8 @@ class DawnSharedIoA2Program final : public SharedIoPreparedProgram {
     std::uint32_t head_offset_ = 0;
     std::uint32_t scale_offset_ = 0;
     // Host-side sizing evidence only. Actual history is provider-owned.
-    std::vector<std::byte> history_;
+    std::size_t history_bytes_ = 0;
+    std::uint64_t preparation_generation_ = 0;
     bool prepared_ = false;
 };
 

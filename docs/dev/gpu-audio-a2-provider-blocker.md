@@ -5,8 +5,18 @@ The contract head supplies the deterministic `A2CpuReference`, the private
 the bounded Dawn provider seam without adding a public session or dispatcher.
 `DawnSharedIoA2Program` copies the validated model descriptor at preparation.
 `DawnSharedIoProvider` owns the weights, device position, persistent causal
-history, and one validated bind group per live slot. A2 submissions use the
-existing terminal, staged-readback, device-loss, and physical-drain machinery.
+history, and one validated bind group per live slot. Each binding retains the
+physical provider slot and its handle generation, while each wrapper retains
+the provider preparation generation for its exact model. A2 submissions use
+the existing terminal, staged-readback, device-loss, and physical-drain
+machinery.
+
+The earlier `SharedIoArena` and `SharedIoPreparedProgram` session seam remains
+the integration point. The arena still supplies slot handles and terminal
+tokens, and it drives the existing `submit`, `reprime_when_quiescent`,
+`drain`, and `release` phases. The provider generation check makes a direct
+provider replacement fail closed for an older wrapper without changing those
+session APIs or introducing a public A2 session or dispatcher.
 
 The private WGSL source uses one 64-lane workgroup. Every lane reaches the
 storage barriers, each layer publishes its causal ring before its consumers
