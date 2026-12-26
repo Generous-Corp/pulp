@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -19,7 +21,7 @@ assert SPEC and SPEC.loader
 lint = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(lint)
 
-FLAGGED = '''import pathlib, subprocess
+FLAGGED_WITH_KNOWN_MODES = '''import pathlib, subprocess
 p = pathlib.Path("x")
 a = p.read_text()
 p.write_text("y")
@@ -28,8 +30,8 @@ c = open("f", "w")
 d = p.open()
 e = subprocess.run(["git"], text=True)
 f = subprocess.check_output(["git"], universal_newlines=True)
-g = open("f", mode)
 '''
+FLAGGED = FLAGGED_WITH_KNOWN_MODES + 'g = open("f", mode)\n'
 
 CLEAN = '''import os, pathlib, subprocess
 p = pathlib.Path("x")
@@ -138,6 +140,12 @@ class CommitModeTests(unittest.TestCase):
         subprocess.run(["git", "add", "-A"], cwd=root, check=True)
         subprocess.run(["git", "commit", "-q", "-m", rel], cwd=root, check=True)
 
+    def _allow(self, root: pathlib.Path, count: int) -> None:
+        path = root / lint.BASELINE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema": 1, "files": {"tools/a.py": count}}), encoding="utf-8")
+
     def test_a_clean_working_tree_cannot_hide_a_bad_commit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = self._repo(directory)
@@ -190,25 +198,55 @@ class CommitModeTests(unittest.TestCase):
     def test_a_baseline_lowered_on_the_base_is_not_a_raise_on_the_branch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = self._repo(directory)
-
-            def allow(count: int) -> None:
-                (root / lint.BASELINE).write_text(
-                    json.dumps({"schema": 1, "files": {"tools/a.py": count}}), encoding="utf-8")
-
-            allow(8)
-            self._commit(root, "tools/a.py", FLAGGED)
+            self._allow(root, 7)
+            self._commit(root, "tools/a.py", FLAGGED_WITH_KNOWN_MODES)
             subprocess.run(["git", "checkout", "-q", "-b", "topic"], cwd=root, check=True)
             self._commit(root, "tools/b.py", CLEAN)
             subprocess.run(["git", "checkout", "-q", "main"], cwd=root, check=True)
-            allow(0)
+            self._allow(root, 0)
             self._commit(root, "tools/a.py", CLEAN)
             subprocess.run(["git", "checkout", "-q", "topic"], cwd=root, check=True)
             against_main = ["--root", str(root), "--base", "main", "--head", "HEAD"]
             self.assertEqual(lint.main(against_main), 0)
-            # Control: a raise made on the branch itself is still refused.
-            allow(9)
-            self._commit(root, "tools/c.py", CLEAN)
-            self.assertEqual(lint.main(against_main), 1)
+            self._allow(root, 8)
+            self._commit(root, "tools/a.py", FLAGGED)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(lint.main(against_main), 1)
+            self.assertIn("baseline raised against main: tools/a.py: 7 -> 8", output.getvalue())
+
+    def test_bootstrap_requires_the_requested_base_to_lack_a_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory)
+            (root / lint.BASELINE).unlink()
+            self._commit(root, "tools/a.py", FLAGGED)
+            subprocess.run(["git", "checkout", "-q", "-b", "topic"], cwd=root, check=True)
+            self._allow(root, 8)
+            self._commit(root, "tools/b.py", CLEAN)
+            against_main = ["--root", str(root), "--base", "main", "--head", "topic"]
+            self.assertEqual(lint.main(against_main), 0)
+
+            subprocess.run(["git", "checkout", "-q", "main"], cwd=root, check=True)
+            self._allow(root, 7)
+            self._commit(root, "tools/a.py", FLAGGED_WITH_KNOWN_MODES)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(lint.main(against_main), 1)
+            self.assertIn("baseline raised against main: tools/a.py: 7 -> 8", output.getvalue())
+
+    def test_an_unreadable_base_baseline_is_a_scan_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory)
+            self._allow(root, 8)
+            self._commit(root, "tools/a.py", FLAGGED)
+            against_main = ["--root", str(root), "--base", "main"]
+            self.assertEqual(lint.main(against_main), 0)
+            blob = subprocess.check_output(
+                ["git", "rev-parse", f"main:{lint.BASELINE.as_posix()}"],
+                cwd=root, encoding="ascii").strip()
+            # Keep the tree entry so Git can list the path but cannot read its blob.
+            (root / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+            self.assertEqual(lint.main(against_main), 2)
 
     def test_a_malformed_committed_baseline_is_a_scan_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
