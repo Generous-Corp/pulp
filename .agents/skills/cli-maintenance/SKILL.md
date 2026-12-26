@@ -625,6 +625,15 @@ creates no targets, so link-graph assertions there are vacuous; a link-closure
 proof belongs in an in-tree fixture that calls the real `pulp_add_plugin` (see
 `test/fixtures/no_editor_link_floor`).
 
+### Unpack with the platform tar helper
+
+Git Bash on Windows puts GNU tar first on `PATH`. GNU tar treats
+`C:\x.tar.gz` as a remote path. In C++, pass `pulp::cli::tar_executable()`
+from `tools/cli/tar_program.hpp` to the process API with arguments from
+`pulp::cli::tar_extract_arguments()`. In Rust, use `install::tar_program()`.
+These helpers select `System32\tar.exe` when available on Windows and `tar`
+elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
+
 ### `pulp graph` is split across `tools/cli/cmd_graph*.cpp`
 
 `cmd_graph.cpp` is the dispatcher, the single-document handlers (inspect,
@@ -3904,6 +3913,13 @@ Plumbing:
 
 Gotchas:
 
+- **Download on Windows through `powershell_download()`**
+  (`tools/cli/powershell_download.hpp`). A plain `Invoke-WebRequest` draws a
+  progress bar that made the SDK take about eight minutes instead of seconds.
+- **Move an unpacked SDK, do not copy it.** `move_directory_contents()`
+  (`tools/cli/move_directory.hpp`) renames it into `~/.pulp/sdk/<version>`, which
+  is on the same volume. A copy writes thousands of files a second time, and on
+  Windows that is a large part of a first `pulp create`.
 - **Don't compare the local filename against the URL filename.** They're
   intentionally different — local pins the version (so cache lookup
   misses on stale tarballs), URL doesn't (because that's the GitHub

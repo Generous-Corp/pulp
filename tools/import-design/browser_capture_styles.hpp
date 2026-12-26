@@ -89,6 +89,12 @@ class CapturedStyleIndex {
         return document_canvas_paint_;
     }
 
+    /// Positive launch scale written by device-scale captures. A screenshot's
+    /// DPR alone cannot distinguish these from older emulation-only captures.
+    std::optional<double> paint_device_scale() const noexcept {
+        return paint_device_scale_;
+    }
+
     /// Read a `dom-snapshot.json` sidecar. Returns nullopt when the file is
     /// absent, unreadable, or does not carry per-node computed styles — a
     /// capture without solved styles still lowers, it just gains no appearance.
@@ -180,6 +186,11 @@ class CapturedStyleIndex {
     /// The line metrics Blink used for this run's primary font, or nullopt
     /// when the capture did not measure them.
     std::optional<pulp::view::LineMetrics> line_metrics_for_layout(int layout_index) const;
+
+    /// Whether the metrics sidecar was bound to these exact snapshot bytes.
+    bool line_metrics_capture_verified() const noexcept {
+        return line_metrics_capture_verified_;
+    }
 
     /// Every laid-out node, in Chrome's paint order, ties broken by document
     /// order. This is the set a native renderer has to draw.
@@ -295,6 +306,7 @@ class CapturedStyleIndex {
 
   private:
     std::optional<detail::DocumentCanvasPaint> document_canvas_paint_;
+    std::optional<double> paint_device_scale_;
     bool is_descendant(int node_index, int ancestor_index) const;
     std::string string_at(int index) const;
 
@@ -328,6 +340,7 @@ class CapturedStyleIndex {
     std::unordered_map<int, std::string> layout_resolved_face_;
     /// layout index → the measured primary-font line metrics, when present.
     std::unordered_map<int, pulp::view::LineMetrics> layout_line_metrics_;
+    bool line_metrics_capture_verified_ = false;
 };
 
 /// Which half of an element's appearance to fold onto a node.

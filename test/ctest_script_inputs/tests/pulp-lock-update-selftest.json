@@ -20,6 +20,7 @@
    "tools/deps/bundled_license_texts.py",
    "tools/deps/cmake_commands.py",
    "tools/deps/gpu_runtime_driver.cmake",
+   "tools/deps/license_templates.txt",
    "tools/deps/license_texts.py",
    "tools/deps/manifest.json",
    "tools/deps/pin_transition.json",

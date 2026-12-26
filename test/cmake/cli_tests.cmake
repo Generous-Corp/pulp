@@ -750,7 +750,7 @@ target_include_directories(pulp-test-cli-fetchcontent-cache PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/tools/cli)
 target_link_libraries(pulp-test-cli-fetchcontent-cache PRIVATE
-    Catch2::Catch2WithMain)
+    Catch2::Catch2WithMain pulp::runtime)
 catch_discover_tests(pulp-test-cli-fetchcontent-cache)
 
 # Version-pinned SDK tarball filename helper.
@@ -760,12 +760,13 @@ catch_discover_tests(pulp-test-cli-fetchcontent-cache)
 add_executable(pulp-test-cli-sdk-tarball-filename
     test_cli_sdk_tarball_filename.cpp
     ${CMAKE_SOURCE_DIR}/tools/cli/sdk_cache_paths.cpp
+    ${CMAKE_SOURCE_DIR}/tools/cli/shell_quote.cpp
 )
 target_include_directories(pulp-test-cli-sdk-tarball-filename PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/tools/cli)
 target_link_libraries(pulp-test-cli-sdk-tarball-filename PRIVATE
-    Catch2::Catch2WithMain)
+    pulp::platform Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-cli-sdk-tarball-filename)
 
 # `pulp sdk available` page walk, release filter and page cap against a fake
