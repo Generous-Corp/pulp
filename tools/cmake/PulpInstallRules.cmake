@@ -1528,14 +1528,87 @@ endif()
 #
 # This is a function rather than an immediate install(SCRIPT) call so the top
 # level can register it after late metadata installs such as forge-catalog.json.
-function(pulp_install_sdk_public_surface_check)
+function(_pulp_write_sdk_public_surface_context output)
+    set(_mode "source")
+    set(_dropped "")
+    set(_generated "")
+    if(PULP_SDK_UI_FROM_VELLUM)
+        set(_mode "vellum-in-tree")
+        # These are the install roots removed by the authoritative Vellum UI
+        # mode. Keep the derivation here beside the install rules rather than
+        # teaching the policy checker a second, hand-maintained inventory.
+        foreach(_root
+                "${PULP_ROOT_DIR}/core/canvas/include"
+                "${PULP_ROOT_DIR}/core/view/include"
+                "${PULP_ROOT_DIR}/core/view/audio/include"
+                "${PULP_ROOT_DIR}/integrations/legacy-platform-hosts/win/include"
+                "${PULP_ROOT_DIR}/integrations/legacy-platform-hosts/linux/include"
+                "${PULP_ROOT_DIR}/integrations/legacy-platform-hosts/web/include")
+            if(EXISTS "${_root}")
+                file(GLOB_RECURSE _headers RELATIVE "${_root}" "${_root}/pulp/*.h" "${_root}/pulp/*.hpp" "${_root}/pulp/*.inc")
+                foreach(_header IN LISTS _headers)
+                    list(APPEND _dropped "pulp/${_header}")
+                endforeach()
+            endif()
+        endforeach()
+        foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_SDK_DROPPED_HEADERS)
+            string(REGEX REPLACE "\\|.*" "" _header "${_entry}")
+            list(APPEND _dropped "${_header}")
+        endforeach()
+        list(REMOVE_DUPLICATES _dropped)
+
+        get_property(_bridge GLOBAL PROPERTY PULP_INSPECT_KEPT_BRIDGE_HEADER)
+        if(_bridge AND EXISTS "${_bridge}")
+            file(SHA256 "${_bridge}" _bridge_sha)
+            set(_generated "pulp/view/script_inspector_bridge.hpp|${_bridge_sha}")
+        endif()
+    endif()
+    list(REMOVE_DUPLICATES _generated)
+    file(WRITE "${output}" "{\n  \"mode\": \"${_mode}\",\n  \"dropped_headers\": [")
+    set(_first TRUE)
+    foreach(_header IN LISTS _dropped)
+        if(_first)
+            set(_first FALSE)
+        else()
+            file(APPEND "${output}" ",")
+        endif()
+        file(APPEND "${output}" "\n    \"${_header}\"")
+    endforeach()
+    file(APPEND "${output}" "\n  ],\n  \"generated_headers\": {")
+    set(_first TRUE)
+    foreach(_entry IN LISTS _generated)
+        string(REPLACE "|" ";" _fields "${_entry}")
+        list(GET _fields 0 _name)
+        list(GET _fields 1 _sha)
+        if(_first)
+            set(_first FALSE)
+        else()
+            file(APPEND "${output}" ",")
+        endif()
+        file(APPEND "${output}" "\n    \"${_name}\": \"${_sha}\"")
+    endforeach()
+    file(APPEND "${output}" "\n  }\n}\n")
+    set(PULP_SDK_PUBLIC_SURFACE_CONTEXT_FILE "${output}" PARENT_SCOPE)
+endfunction()
+
+function(_pulp_install_sdk_public_surface_check_now)
     if(EXISTS "${PULP_ROOT_DIR}/tools/scripts/sdk_public_surface_check.py")
         if(NOT Python3_EXECUTABLE)
             find_package(Python3 COMPONENTS Interpreter REQUIRED)
         endif()
+        _pulp_write_sdk_public_surface_context(
+            "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceContext.json")
         configure_file(
             "${PULP_ROOT_DIR}/tools/cmake/PulpSdkPublicSurfaceInstallCheck.cmake.in"
             "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake" @ONLY)
         install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake")
     endif()
+endfunction()
+
+# Vellum mode removes its intentionally unsupported headers through a deferred
+# install(CODE) call. Register this check at the same top-level deferred phase,
+# after that removal was registered, so it validates the final staged prefix.
+function(pulp_install_sdk_public_surface_check)
+    cmake_language(DEFER DIRECTORY "${PULP_ROOT_DIR}"
+        CALL _pulp_install_sdk_public_surface_check_now)
 endfunction()

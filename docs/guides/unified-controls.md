@@ -54,3 +54,7 @@ Use `--sdk-prefix <prefix>` on a staged SDK to verify that every inventoried
 public header is installed and that no example or product tree leaked into the
 prefix. The CMake install flow runs that staged-prefix check automatically, so
 the same boundary is enforced for local SDK installs and release packaging.
+When the SDK is configured with `PULP_UI_FROM_VELLUM_IN_TREE=ON`, the install
+flow derives the intentionally omitted UI and legacy-host headers from the
+authoritative CMake install lists and verifies the generated inspector bridge
+byte-for-byte. It still rejects unrelated staged headers.

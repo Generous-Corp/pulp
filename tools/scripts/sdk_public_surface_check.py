@@ -308,6 +308,32 @@ def _control_rows(
     return found, errors
 
 
+def _load_staged_context(path: Path | None) -> tuple[dict[str, Any], list[str]]:
+    if path is None:
+        return {"mode": "source", "dropped_headers": [], "generated_headers": {}}, []
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return {}, [f"staged SDK context is not valid JSON: {error}"]
+    if not isinstance(document, dict):
+        return {}, ["staged SDK context must contain an object"]
+    mode = document.get("mode")
+    dropped = document.get("dropped_headers", [])
+    generated = document.get("generated_headers", {})
+    errors: list[str] = []
+    if mode not in {"source", "vellum-in-tree"}:
+        errors.append(f"staged SDK context mode is invalid: {mode!r}")
+    if not isinstance(dropped, list) or not all(isinstance(item, str) and _safe_relative(item) for item in dropped):
+        errors.append("staged SDK context dropped_headers must be a list of safe relative paths")
+    if not isinstance(generated, dict) or not all(
+        isinstance(key, str) and _safe_relative(key) and isinstance(value, str)
+        and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+        for key, value in (generated.items() if isinstance(generated, dict) else [])
+    ):
+        errors.append("staged SDK context generated_headers must map safe paths to SHA-256 values")
+    return document, errors
+
+
 def _check_staged_prefix(
     prefix: Path,
     source_headers: set[str],
@@ -317,16 +343,29 @@ def _check_staged_prefix(
     compatibility: dict[str, list[str]],
     staged_path_compatibility: dict[str, list[str]],
     staged_header_allowlist: list[str],
+    staged_context: dict[str, Any],
 ) -> list[str]:
     errors: list[str] = []
     include_root = prefix / "include"
     if not include_root.is_dir():
         return [f"staged SDK is missing include directory: {include_root}"]
-    expected = {_installed_name(path) for path in source_headers if path not in exceptions}
+    dropped = {
+        _normalise_path(path) for path in staged_context.get("dropped_headers", [])
+    }
+    dropped_installed = {
+        path.removeprefix("include/") if path.startswith("include/") else path
+        for path in dropped
+    }
+    expected = {
+        _installed_name(path) for path in source_headers
+        if path not in exceptions and _installed_name(path) not in dropped_installed
+    }
     allowed_exception_headers = {
         _installed_name(path) for path in source_headers if path in exceptions
     }
     for header in sorted(inventory):
+        if header in dropped_installed:
+            continue
         installed = include_root / header
         if not installed.is_file():
             errors.append(f"installed SDK is missing public header: include/{header}")
@@ -339,10 +378,12 @@ def _check_staged_prefix(
     }
     for header in sorted(expected - actual):
         errors.append(f"installed SDK is missing source public header: include/{header}")
-    for extra in sorted(actual - expected):
+    for extra in sorted((actual - expected) - dropped_installed):
         if extra in allowed_exception_headers or _matches(extra, staged_header_allowlist):
             continue
         errors.append(f"installed SDK contains a non-inventoried public header: include/{extra}")
+    for dropped_header in sorted(dropped_installed & actual):
+        errors.append(f"installed Vellum-mode SDK contains intentionally dropped header: include/{dropped_header}")
     for path in prefix.rglob("*"):
         if not path.is_file():
             continue
@@ -357,10 +398,16 @@ def _check_staged_prefix(
             if term in compatibility and _matches(source_path, compatibility[term]):
                 continue
             errors.append(f"staged SDK contains product-specific path term {term!r}: {rel}")
+    for installed_name, expected_digest in staged_context.get("generated_headers", {}).items():
+        generated = include_root / installed_name
+        if not generated.is_file():
+            errors.append(f"installed SDK is missing generated public header: include/{installed_name}")
+        elif hashlib.sha256(generated.read_bytes()).hexdigest() != expected_digest:
+            errors.append(f"installed generated public header differs from configure output: include/{installed_name}")
     return errors
 
 
-def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
+def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_path: Path | None = None) -> list[str]:
     revision = Revision(root)
     policy, errors = _load_json(revision, POLICY.as_posix())
     if policy is None:
@@ -428,15 +475,31 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
             errors.append(f"changed public header duplicates an existing public header: {duplicate} and {path}")
     if sdk_prefix is not None:
         prefix = sdk_prefix.resolve()
+        staged_context, context_errors = _load_staged_context(staged_context_path)
+        errors.extend(context_errors)
+        context_dropped = {
+            _normalise_path(path).removeprefix("include/")
+            for path in staged_context.get("dropped_headers", [])
+        }
+        source_installed = {_installed_name(path) for path in source_headers}
+        for dropped_header in sorted(context_dropped - source_installed):
+            errors.append(f"staged SDK context names a non-source header: include/{dropped_header}")
+        if staged_context.get("mode") == "source" and (context_dropped or staged_context.get("generated_headers")):
+            errors.append("source-mode SDK context cannot omit or synthesize public headers")
         errors.extend(_check_staged_prefix(
             prefix, source_set, inventory, exceptions, product_terms, compatibility,
-            staged_path_compatibility, policy["staged_header_allowlist"],
+            staged_path_compatibility, policy["staged_header_allowlist"], staged_context,
         ))
         include_root = prefix / "include"
         for source_path in sorted(source_headers):
-            if source_path in exceptions:
+            installed_name = _installed_name(source_path)
+            dropped = {
+                _normalise_path(path).removeprefix("include/")
+                for path in staged_context.get("dropped_headers", [])
+            }
+            if source_path in exceptions or installed_name in dropped:
                 continue
-            installed = include_root / _installed_name(source_path)
+            installed = include_root / installed_name
             if installed.is_file() and hashlib.sha256(installed.read_bytes()).hexdigest() != digests[source_path]:
                 errors.append(f"installed SDK header differs from source revision: include/{_installed_name(source_path)}")
     return sorted(set(errors))
@@ -447,9 +510,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--sdk-prefix", type=Path)
+    parser.add_argument("--staged-context", type=Path,
+                        help="configure-time JSON describing release-only dropped/generated headers")
     args = parser.parse_args(argv)
     try:
-        errors = check(args.root.resolve(), args.base, args.sdk_prefix)
+        errors = check(args.root.resolve(), args.base, args.sdk_prefix, args.staged_context)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"sdk-public-surface: FAIL: {error}", file=sys.stderr)
         return 2

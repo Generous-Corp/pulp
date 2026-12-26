@@ -14,6 +14,7 @@ execute_process(
         "@PULP_ROOT_DIR@/tools/scripts/sdk_public_surface_check.py"
         --root "@PULP_ROOT_DIR@"
         --base HEAD
+        --staged-context "@CMAKE_CURRENT_BINARY_DIR@/PulpSdkPublicSurfaceContext.json"
         --sdk-prefix "${_pulp_sdk_prefix}"
     RESULT_VARIABLE _pulp_sdk_surface_result
     OUTPUT_VARIABLE _pulp_sdk_surface_stdout

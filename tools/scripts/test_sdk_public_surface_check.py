@@ -210,6 +210,53 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = policy.check(root, None, prefix)
         self.assertTrue(any("missing public header" in error for error in errors))
 
+    def test_staged_context_can_drop_authoritative_header(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        (prefix / "include").mkdir()
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": "vellum-in-tree",
+            "dropped_headers": ["pulp/audio/neutral.hpp"],
+            "generated_headers": {},
+        }), encoding="utf-8")
+        self.assertEqual(policy.check(root, None, prefix, context), [])
+
+    def test_staged_context_rejects_dropped_header_that_was_installed(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": "vellum-in-tree",
+            "dropped_headers": ["pulp/audio/neutral.hpp"],
+            "generated_headers": {},
+        }), encoding="utf-8")
+        errors = policy.check(root, None, prefix, context)
+        self.assertTrue(any("intentionally dropped header" in error for error in errors))
+
+    def test_staged_context_checks_generated_header_digest(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        generated = prefix / "include/pulp/vellum/generated.hpp"
+        generated.parent.mkdir(parents=True)
+        generated.write_text("generated\n", encoding="utf-8")
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": "vellum-in-tree",
+            "dropped_headers": [],
+            "generated_headers": {
+                "pulp/vellum/generated.hpp": "0" * 64,
+            },
+        }), encoding="utf-8")
+        errors = policy.check(root, None, prefix, context)
+        self.assertTrue(any("differs from configure output" in error for error in errors))
+
     def test_staged_prefix_allows_declared_framework_header(self) -> None:
         root = self.make_repo()
         prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
