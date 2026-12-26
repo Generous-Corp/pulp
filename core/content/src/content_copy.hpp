@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -15,11 +16,11 @@
 // The copy covers `pulp.package.json` and the declared exports only. Among
 // those paths a symlink is refused, and so is a regular file with more than
 // one hard link: another name for it can sit outside the pack, and no path
-// check can tell the two apart. On POSIX every source is opened relative to
-// the pack root without following links, its type and link count are checked
-// on the opened descriptor, and the bytes are read from that same descriptor,
-// so a source swapped after the scan cannot admit unchecked bytes. On Windows
-// the checks are by path and are best-effort against a concurrent writer.
+// check can tell the two apart. Every source is opened relative to the pack
+// root without following links (openat on POSIX, a handle-relative open on
+// Windows), its type and link count are checked on the opened descriptor or
+// handle, and the bytes are read from that same one, so a source swapped after
+// the scan cannot admit unchecked bytes.
 
 namespace pulp::state {
 
@@ -82,9 +83,7 @@ using DeclaredExports = std::function<bool(const std::filesystem::path& staged_m
 /// that one descriptor: the pathname is never consulted again, so a path
 /// replaced after open() (a directory swapped for an archive, or a pack root
 /// swapped for another) changes nothing an install reads. A missing path is
-/// `missing`, anything else `other`; validation refuses both. On Windows the
-/// reads are by the resolved path and are best-effort against a concurrent
-/// writer.
+/// `missing`, anything else `other`; validation refuses both.
 class ContentSource {
   public:
     enum class Kind { missing, directory, archive, other };
@@ -124,9 +123,12 @@ class ContentSource {
 
   private:
     std::filesystem::path input_;
-    std::filesystem::path path_;
     Kind kind_ = Kind::missing;
+#ifndef _WIN32
     int fd_ = -1;
+#else
+    std::intptr_t fd_ = -1; // a HANDLE
+#endif
 };
 
 /// Copies `pulp.package.json` and every declared export path (a file, or a
