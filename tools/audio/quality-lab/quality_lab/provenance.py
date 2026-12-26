@@ -12,6 +12,7 @@ import os
 import subprocess
 from typing import Any
 
+from . import __version__
 from .schema import SCHEMA_VERSION
 
 
@@ -37,7 +38,7 @@ def build(recipe: dict[str, Any], determinism: dict[str, Any]) -> dict[str, Any]
         "tier": "same-recipe",  # not bit-for-bit (§7.1)
         "engine": engine_commit(),
         "recipe": recipe,
-        "versions": {"report_schema": SCHEMA_VERSION, "quality_lab": "0.0.1-p0a"},
+        "versions": {"report_schema": SCHEMA_VERSION, "quality_lab": __version__},
         "determinism": determinism,
     }
 
