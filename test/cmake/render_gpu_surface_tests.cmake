@@ -1128,13 +1128,27 @@
             # The ordinary A2 probe remains an honest diagnostic and may skip
             # when no adapter is present. A physical qualification receipt uses
             # this separate owner-run entry point, which converts that skip to
-            # a failure so an unexecuted probe cannot count as proof.
+            # a failure so an unexecuted probe cannot count as proof. The
+            # identity prerequisite is invoked by the wrapper itself instead
+            # of FIXTURES_REQUIRED, because CTest would otherwise omit this
+            # required lane when the identity fixture is skipped.
             add_test(NAME pulp-gpu-dawn-shared-io-a2-required
                 COMMAND "${Python3_EXECUTABLE}"
-                    "${PROJECT_SOURCE_DIR}/tools/scripts/require_no_skip.py"
-                    -- "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>")
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/require_gpu_a2.py"
+                    --identity "${Python3_EXECUTABLE}"
+                        "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py"
+                        verify
+                        --manifest "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                        --platform darwin-arm64
+                        --skia-dir "${SKIA_DIR}"
+                        --dawn-header "${_pulp_gpu_audio_dawn_header}"
+                        --dawn-library "${PULP_SKIA_DAWN_ARCHIVE}"
+                        --configured-receipt "${_pulp_gpu_audio_configure_receipt}"
+                        --prelink-receipt "${_pulp_gpu_audio_a2_prelink_receipt}"
+                        --executable "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>"
+                        --receipt "${_pulp_gpu_audio_a2_bound_receipt}"
+                    --probe "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>")
             set_tests_properties(pulp-gpu-dawn-shared-io-a2-required PROPERTIES
-                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_a2_identity
                 LABELS "gpu-proof;gpu-proof-required"
                 RESOURCE_LOCK pulp_gpu
                 TIMEOUT 60)
