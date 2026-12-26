@@ -16,20 +16,16 @@ namespace {
 // directory, so the leaf name alone is not provenance evidence.
 bool is_vellum_d15_runtime_path(const std::filesystem::path& path) {
     const auto normalized = path.lexically_normal();
-    auto it = normalized.end();
-    if (it == normalized.begin())
+    if (normalized.filename() != "libvellum-gpu.dylib")
         return false;
-    --it;
-    if (*it != "libvellum-gpu.dylib" || it == normalized.begin())
-        return false;
-    --it;
-    const auto parent = *it;
-    if (it == normalized.begin())
-        return false;
-    --it;
-    const auto grandparent = *it;
-    return (parent == "lib" && grandparent == "pulp-sdk") ||
-           (parent == "MacOS" && grandparent == "Contents");
+    const auto parent = normalized.parent_path();
+    if (parent.filename() == "MacOS" && parent.parent_path().filename() == "Contents")
+        return true;
+    for (auto ancestor = parent; !ancestor.empty(); ancestor = ancestor.parent_path()) {
+        if (ancestor.filename() == "lib" && ancestor.parent_path().filename() == "pulp-sdk")
+            return true;
+    }
+    return false;
 }
 
 } // namespace
