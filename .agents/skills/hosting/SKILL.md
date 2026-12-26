@@ -356,6 +356,15 @@ its ABI shape rather than as the only implemented backend. Patterns to mirror:
 - Pick factory descriptor by `info.unique_id` when set, else first
   available. Then fill the returned `PluginInfo` with any missing
   name / vendor / version / id fields from the descriptor.
+- Use the same descriptor classification for a scan, a path load and an
+  exact load. Inspect audio and note ports after initialization. Some
+  instruments accept external audio. Only a declared absence of audio input
+  ports establishes zero inputs. Preserve supplied channel counts when
+  a matching instance lacks the audio ports extension. Clear cached MIDI
+  and sidechain flags on every load, even on an ID match. A note-effect
+  descriptor can declare MIDI support. When note ports are available,
+  check the first port in each direction for a dialect the host supports.
+  Exercise both matching and fallback IDs with `pulp-test-clap-identity`.
 - The slot must own the `clap_host_t` it exposes to the plug-in; the
   plug-in stores the pointer and will deref it later.
 - After a successful `CLAP_EXT_STATE` restore, clear any cached host

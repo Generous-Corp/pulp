@@ -1708,6 +1708,14 @@ evidence:
   prompt authored is left exactly as written, *including a deliberate zero*.
   Opening a control is benign, so a nominated association is good enough to
   act on.
+- On Fundamental Delay, the Mix input is jack 3 and the Mix CV depth is
+  parameter 7. The measured panel has a separate Audio input. A bare “Mix”
+  label can otherwise look like audio. Omitting depth gave different values
+  in the preview and in a Rack 2.6.6 load. Check the actual mix against dry
+  and wet taps with depth zero and enabled. A moving LFO alone proves
+  nothing about the sound. Preserve explicit depth and measured port roles.
+  A fresh generation can correct an out-of-range CV cable index only when
+  its exact bipolar control identifies one free, measured CV input.
 - **`dead_edge_errors`** is the report, and it can reject a patch, so it only
   does that where a witness receipt rendered audio
   (`cv-depth-receipts.json`). Everything else reaches the reader through

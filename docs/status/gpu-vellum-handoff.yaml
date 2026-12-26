@@ -718,8 +718,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "test/cmake/gpu_health_tests.cmake",
           "state": "pulp-owned-retained",
-          "revision": "90b26835e148ef1471704bbf9c768187d549ea67",
-          "object_id": "fd22fcc7d1c67e969836508b84bf185e7f1b725a",
+          "revision": "8a26661b286b1a1f028bff5889fab3afa6123b5f",
+          "object_id": "f953eeec5898a0ce7f1bc08d6ee175c1b955dfd0",
           "object_type": "blob"
         },
         {
@@ -2751,8 +2751,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "6c7ec5ad3981cf4fbbdddc2fae3e31618b98310f",
-          "object_id": "4986a4ba084556fe3148039e15d7ef6f2d9f3fad",
+          "revision": "9f8cb0e16011be4a29bc4a92bac35926ced7cc1a",
+          "object_id": "b8895c696ef1f2d7e6c02708e147eb800beb62d5",
           "object_type": "blob"
         },
         {

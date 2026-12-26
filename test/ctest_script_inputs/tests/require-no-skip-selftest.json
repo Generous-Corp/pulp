@@ -1,0 +1,11 @@
+{
+ "name": "require-no-skip-selftest",
+ "record": {
+  "entry": "tools/scripts/test_require_no_skip.py",
+  "inputs": [
+   "tools/scripts/require_no_skip.py",
+   "tools/scripts/test_require_no_skip.py"
+  ],
+  "kind": "python"
+ }
+}

@@ -8,10 +8,12 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -165,6 +167,66 @@ TEST_CASE("Dawn A2 provider executes parallel blocks with ordered causal history
     submit(1, reset_block);
     collect(1, reset_block);
     REQUIRE(arena.release());
+}
+
+TEST_CASE("Dawn A2 history fence failure is exercised and fails closed",
+          "[gpu_audio][shared_io][a2][dawn][fault]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .fault = DawnSharedIoProvider::Fault::FailFirstA2HistoryFence,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 history-fence fault unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    auto program = created.provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoArenaProvider::SlotResources resources;
+    REQUIRE(created.provider->create_slot(0, spec.block_size * sizeof(float),
+                                          spec.block_size * sizeof(float), resources));
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    REQUIRE(created.provider->acquire_slot_buffers(resources, handle));
+    REQUIRE(program->prepare(*created.provider,
+                             std::span<const SharedIoArenaProvider::SlotBufferHandle>(&handle, 1)));
+    REQUIRE(created.provider->reset_a2_history(17));
+    CHECK_FALSE(created.provider->drain());
+    CHECK(created.provider->stats().a2_history_fences >= 1);
+    CHECK(created.provider->stats().fault_injections >= 1);
+}
+
+TEST_CASE("Dawn A2 readback cancellation fault is exercised",
+          "[gpu_audio][shared_io][a2][dawn][fault]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .fault = DawnSharedIoProvider::Fault::CancelA2ReadbackBeforeQueue,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 readback fault unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    auto program = created.provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoArena arena;
+    REQUIRE(arena.prepare(*created.provider,
+                          {.slots = 1,
+                           .input_bytes_per_slot = spec.block_size * sizeof(float),
+                           .output_bytes_per_slot = spec.block_size * sizeof(float),
+                           .storage_kind = SharedIoArenaProvider::StorageKind::Staged},
+                          std::move(program)));
+    auto write = arena.grant_write(1);
+    REQUIRE(write);
+    std::fill(write->bytes.begin(), write->bytes.end(), std::byte{0});
+    REQUIRE(arena.publish_written({write->token}));
+    REQUIRE(arena.submit(write->token));
+    (void)arena.drain_completions();
+    CHECK(created.provider->stats().fault_injections >= 1);
+    (void)arena.release();
 }
 
 TEST_CASE("Dawn A2 bindings retain exact physical slots and compact large indices",

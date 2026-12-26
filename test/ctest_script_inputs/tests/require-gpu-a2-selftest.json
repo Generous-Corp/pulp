@@ -1,0 +1,11 @@
+{
+ "name": "require-gpu-a2-selftest",
+ "record": {
+  "entry": "tools/scripts/test_require_gpu_a2.py",
+  "inputs": [
+   "tools/scripts/require_gpu_a2.py",
+   "tools/scripts/test_require_gpu_a2.py"
+  ],
+  "kind": "python"
+ }
+}

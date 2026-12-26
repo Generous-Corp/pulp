@@ -1055,15 +1055,103 @@
                 PULP_GPU_AUDIO_EXPECTED_DAWN_SHA="${_pulp_gpu_audio_expected_dawn_sha}")
             add_dependencies(pulp-gpu-dawn-shared-io-a2-probe
                 pulp-gpu-dawn-shared-io-provider-probe)
+            set(_pulp_gpu_audio_a2_prelink_receipt
+                "${_pulp_gpu_audio_identity_dir}/$<CONFIG>/a2-pre-link.json")
+            set(_pulp_gpu_audio_a2_bound_receipt
+                "${_pulp_gpu_audio_identity_dir}/$<CONFIG>/a2-bound.json")
+            set_property(TARGET pulp-gpu-dawn-shared-io-a2-probe APPEND PROPERTY
+                LINK_DEPENDS
+                    "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/fetch_skia_for_release.py"
+                    "${_pulp_gpu_audio_configure_receipt}"
+                    "${_pulp_gpu_audio_dawn_header}"
+                    "${PULP_SKIA_DAWN_ARCHIVE}"
+                    "${SKIA_DIR}/.skia-asset-sha256"
+                    "${SKIA_DIR}/.skia-generation-manifest.json"
+                    "${SKIA_DIR}/.skia-source-archive.zip")
+            add_custom_command(TARGET pulp-gpu-dawn-shared-io-a2-probe PRE_LINK
+                COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${_pulp_gpu_audio_identity_dir}/$<CONFIG>"
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py"
+                    prelink
+                    --manifest "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                    --platform darwin-arm64
+                    --skia-dir "${SKIA_DIR}"
+                    --dawn-header "${_pulp_gpu_audio_dawn_header}"
+                    --dawn-library "${PULP_SKIA_DAWN_ARCHIVE}"
+                    --configured-receipt "${_pulp_gpu_audio_configure_receipt}"
+                    --result "${_pulp_gpu_audio_a2_prelink_receipt}"
+                VERBATIM)
+            add_custom_command(TARGET pulp-gpu-dawn-shared-io-a2-probe POST_BUILD
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py"
+                    bind
+                    --manifest "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                    --platform darwin-arm64
+                    --skia-dir "${SKIA_DIR}"
+                    --dawn-header "${_pulp_gpu_audio_dawn_header}"
+                    --dawn-library "${PULP_SKIA_DAWN_ARCHIVE}"
+                    --configured-receipt "${_pulp_gpu_audio_configure_receipt}"
+                    --prelink-receipt "${_pulp_gpu_audio_a2_prelink_receipt}"
+                    --executable "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>"
+                    --result "${_pulp_gpu_audio_a2_bound_receipt}"
+                VERBATIM)
+            add_test(NAME pulp-gpu-dawn-shared-io-a2-identity
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py"
+                    verify
+                    --manifest "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                    --platform darwin-arm64
+                    --skia-dir "${SKIA_DIR}"
+                    --dawn-header "${_pulp_gpu_audio_dawn_header}"
+                    --dawn-library "${PULP_SKIA_DAWN_ARCHIVE}"
+                    --configured-receipt "${_pulp_gpu_audio_configure_receipt}"
+                    --prelink-receipt "${_pulp_gpu_audio_a2_prelink_receipt}"
+                    --executable "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>"
+                    --receipt "${_pulp_gpu_audio_a2_bound_receipt}")
+            set_tests_properties(pulp-gpu-dawn-shared-io-a2-identity PROPERTIES
+                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_provider_identity
+                FIXTURES_SETUP pulp_gpu_dawn_shared_io_a2_identity
+                TIMEOUT 60)
             add_test(NAME pulp-gpu-dawn-shared-io-a2-probe
                 COMMAND pulp-gpu-dawn-shared-io-a2-probe)
             set_tests_properties(pulp-gpu-dawn-shared-io-a2-probe PROPERTIES
-                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_provider_identity
+                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_a2_identity
                 RESOURCE_LOCK pulp_gpu
                 SKIP_RETURN_CODE 77
                 TIMEOUT 60)
 
             pulp_gpu_proof_end()
+
+            # The ordinary A2 probe remains an honest diagnostic and may skip
+            # when no adapter is present. A physical qualification receipt uses
+            # this separate owner-run entry point, which converts that skip to
+            # a failure so an unexecuted probe cannot count as proof. The
+            # identity prerequisite is invoked by the wrapper itself instead
+            # of FIXTURES_REQUIRED, because CTest would otherwise omit this
+            # required lane when the identity fixture is skipped.
+            add_test(NAME pulp-gpu-dawn-shared-io-a2-required
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/require_gpu_a2.py"
+                    --identity "${Python3_EXECUTABLE}"
+                        "${PROJECT_SOURCE_DIR}/tools/scripts/gpu_audio_provider_identity.py"
+                        verify
+                        --manifest "${PROJECT_SOURCE_DIR}/tools/deps/manifest.json"
+                        --platform darwin-arm64
+                        --skia-dir "${SKIA_DIR}"
+                        --dawn-header "${_pulp_gpu_audio_dawn_header}"
+                        --dawn-library "${PULP_SKIA_DAWN_ARCHIVE}"
+                        --configured-receipt "${_pulp_gpu_audio_configure_receipt}"
+                        --prelink-receipt "${_pulp_gpu_audio_a2_prelink_receipt}"
+                        --executable "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>"
+                        --receipt "${_pulp_gpu_audio_a2_bound_receipt}"
+                    --probe "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>")
+            set_tests_properties(pulp-gpu-dawn-shared-io-a2-required PROPERTIES
+                LABELS "gpu-proof;gpu-proof-required"
+                RESOURCE_LOCK pulp_gpu
+                TIMEOUT 60)
         endif()
 
         unset(_pulp_gpu_audio_asset_sha256)
