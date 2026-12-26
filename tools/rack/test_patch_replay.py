@@ -194,6 +194,72 @@ class PatchResponseReplay(unittest.TestCase):
                         "make the voice darker", inventory, None, retries=0,
                         response_file=str(response), base_patch=base)
 
+    def test_saved_response_runs_identity_and_cartog_repairs_before_intent(self):
+        def entry(params, inputs, outputs):
+            return {
+                "params": params,
+                "inputs": inputs,
+                "outputs": outputs,
+                "inputs_xy": [(float(index), 0.0)
+                              for index in range(len(inputs))],
+                "outputs_xy": [(float(index), 1.0)
+                               for index in range(len(outputs))],
+            }
+
+        vco = entry([{"id": 2, "name": "Frequency", "min": -54.0,
+                      "max": 54.0}], ["1V/octave pitch"], ["Sawtooth"])
+        vco["name"] = "VCO"
+        delay = entry([
+            {"id": 3, "name": "Mix", "min": 0.0, "max": 1.0},
+            {"id": 7, "name": "Mix CV", "min": -1.0, "max": 1.0},
+        ], ["Time", "Feedback", "Tone", "Mix", "Audio", "Clock"],
+            ["Mix", "Wet"])
+        delay["name"] = "Delay"
+        audio = entry([], ["Left", "Right"], ["Left", "Right"])
+        audio["name"] = "Audio 2"
+        inventory = {
+            "Fundamental": {"name": "Fundamental", "modules": {
+                "VCO": vco, "Delay": delay}},
+            "Alternate": {"name": "Alternate", "modules": {
+                "VCO": json.loads(json.dumps(vco)),
+                "Delay": json.loads(json.dumps(delay))}},
+            "Core": {"name": "Core", "modules": {
+                "AudioInterface2": audio}},
+        }
+        response_patch = {
+            "version": "2.6.6",
+            "modules": [
+                {"id": 1, "plugin": "Core", "model": "VCO",
+                 "params": [{"id": 2, "value": -12.0}]},
+                {"id": 2, "plugin": "Core", "model": "Delay",
+                 "params": [{"id": 3, "value": 0.5}]},
+                {"id": 3, "plugin": "Core", "model": "AudioInterface2"},
+            ],
+            "cables": [{"id": 1, "outputModuleId": 1, "outputId": 0,
+                        "inputModuleId": 2, "inputId": 7}],
+        }
+        with tempfile.TemporaryDirectory() as root:
+            response = pathlib.Path(root) / "response.txt"
+            response.write_text(self._response(response_patch), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                    mock.patch.object(
+                        patch, "prepare_and_lint",
+                        side_effect=lambda value, _inventory, **_: (value, [])), \
+                    mock.patch.object(patch, "configure_audio", return_value=None), \
+                    mock.patch.object(
+                        patch, "audibility",
+                        return_value=(patch.AUDIBLE, "audible")):
+                got, _, shortfall = patch.generate(
+                    "use Fundamental/VCO and Fundamental/Delay",
+                    inventory, None, retries=0, response_file=str(response))
+
+        identities = {(module["plugin"], module["model"])
+                      for module in got["modules"]}
+        self.assertIn(("Fundamental", "VCO"), identities)
+        self.assertIn(("Fundamental", "Delay"), identities)
+        self.assertEqual(got["cables"][0]["inputId"], 3)
+        self.assertIsNone(shortfall)
+
 
 if __name__ == "__main__":
     unittest.main()
