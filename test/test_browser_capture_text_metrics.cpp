@@ -901,13 +901,13 @@ TEST_CASE("a capture with no resolved face says so out loud",
 TEST_CASE("font metrics are bound to the consumed snapshot bytes",
           "[browser-capture][native-lowering][text-metrics]") {
     const pulp::test::ScopedTempDir fixture("pulp-stale-metric-binding");
-    const auto path = fixture.path() / "dom-snapshot.json";
+    const auto path = fixture.path / "dom-snapshot.json";
     fs::copy(wrap_snapshot(), path);
     std::ifstream in(path, std::ios::binary);
     REQUIRE(in);
     const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto write_report = [&](const std::string& binding) {
-        std::ofstream out(fixture.path() / "platform-fonts.json", std::ios::binary);
+        std::ofstream out(fixture.path / "platform-fonts.json", std::ios::binary);
         out << "{" << binding << R"("runs":[{"layout_index":4,)"
             << R"("line_metrics":{"ascent":12,"descent":3},)"
             << R"("resolved":[{"post_script_name":"Inter-Regular","glyph_count":5}]}]})";
