@@ -151,6 +151,15 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
             errors.append(f"policy inventory exception must be exact, not a wildcard: {pattern}")
     if isinstance(policy.get("unified_control_seams"), list) and len(set(policy["unified_control_seams"])) != len(policy["unified_control_seams"]):
         errors.append("policy unified_control_seams contains duplicates")
+    if (
+        isinstance(policy.get("control_markers"), list)
+        and isinstance(policy.get("control_header_patterns"), list)
+        and policy.get("control_markers")
+        and policy.get("control_header_patterns")
+    ):
+        for pattern in policy["control_header_patterns"]:
+            if not any(_contains_term(pattern, marker) for marker in policy["control_markers"]):
+                errors.append(f"control header pattern has no declared control marker: {pattern}")
     return errors
 
 
