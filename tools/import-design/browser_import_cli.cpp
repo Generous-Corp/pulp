@@ -5,6 +5,7 @@
 #include "browser_html_import.hpp"
 #include "html_intake.hpp"
 #include "browser_import_cli_internal.hpp"
+#include "import_png_codec.hpp"
 #include "render_artifact_path.hpp"
 #include "sprite_skins.hpp"
 
@@ -38,6 +39,86 @@ std::string source_artifact_label(pulp::view::DesignSource source) {
                     },
                     '-');
     return label;
+}
+
+bool crop_reference_to_authored_frame(const pulp::view::DesignIR& design_ir,
+                                      const fs::path& reference, const fs::path& destination,
+                                      std::string& error) {
+    const auto get_number = [&](const char* key) -> std::optional<double> {
+        const auto found = design_ir.root.attributes.find(key);
+        if (found == design_ir.root.attributes.end())
+            return std::nullopt;
+        try {
+            std::size_t consumed = 0;
+            const auto value = std::stod(found->second, &consumed);
+            if (consumed != found->second.size() || !std::isfinite(value))
+                return std::nullopt;
+            return value;
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    };
+    const auto x = get_number("browser_authored_frame_x");
+    const auto y = get_number("browser_authored_frame_y");
+    const auto width = get_number("browser_authored_frame_width");
+    const auto height = get_number("browser_authored_frame_height");
+    const auto dpr = get_number("browser_device_scale_factor");
+    if (!x || !y || !width || !height || !dpr || *dpr <= 0.0)
+        return true;
+
+    std::ifstream input(reference, std::ios::binary);
+    if (!input) {
+        error = "could not read browser reference for authored-frame crop";
+        return false;
+    }
+    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input),
+                                          std::istreambuf_iterator<char>()};
+    auto source = decode_png_rgba(bytes.data(), bytes.size());
+    if (!source.valid()) {
+        error = "could not decode browser reference for authored-frame crop";
+        return false;
+    }
+    const auto to_pixels = [dpr = *dpr](double value) {
+        return static_cast<int>(std::lround(value * dpr));
+    };
+    const int left = to_pixels(*x);
+    const int top = to_pixels(*y);
+    const int crop_width = to_pixels(*width);
+    const int crop_height = to_pixels(*height);
+    if (left < 0 || top < 0 || crop_width <= 0 || crop_height <= 0 ||
+        left > source.width - crop_width || top > source.height - crop_height)
+        return true;
+    if (left == 0 && top == 0 && crop_width == source.width && crop_height == source.height)
+        return true;
+
+    ImportPngImage cropped;
+    cropped.width = crop_width;
+    cropped.height = crop_height;
+    cropped.rgba.resize(static_cast<std::size_t>(crop_width) * crop_height * 4);
+    for (int row = 0; row < crop_height; ++row) {
+        const auto* source_row =
+            source.rgba.data() + (static_cast<std::size_t>(top + row) * source.width + left) * 4;
+        auto* destination_row =
+            cropped.rgba.data() + static_cast<std::size_t>(row) * crop_width * 4;
+        std::copy_n(source_row, static_cast<std::size_t>(crop_width) * 4, destination_row);
+    }
+    const auto encoded = encode_png_rgba(cropped);
+    if (encoded.empty()) {
+        error = "could not encode cropped browser reference";
+        return false;
+    }
+    std::ofstream output(destination, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        error = "could not write cropped browser reference";
+        return false;
+    }
+    output.write(reinterpret_cast<const char*>(encoded.data()),
+                 static_cast<std::streamsize>(encoded.size()));
+    if (!output) {
+        error = "could not finish cropped browser reference";
+        return false;
+    }
+    return true;
 }
 
 fs::path normalized_destination(const fs::path& path) {
@@ -750,6 +831,20 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
         if (reference_image.empty()) {
             reference_image =
                 captured->reference_png.string();
+        }
+        const bool crop_to_authored_frame =
+            design_ir.root.attributes.contains("browser_authored_frame_width");
+        if (crop_to_authored_frame) {
+            const auto cropped_reference =
+                transient_capture / "validation-proof/reference-cropped.png";
+            std::string crop_error;
+            if (!crop_reference_to_authored_frame(design_ir, reference_image, cropped_reference,
+                                                  crop_error)) {
+                std::cerr << "Error: " << crop_error << "\n";
+                return BrowserImportFailure{1};
+            }
+            if (fs::exists(cropped_reference))
+                reference_image = cropped_reference.string();
         }
 
         std::cout << "Browser capture → "

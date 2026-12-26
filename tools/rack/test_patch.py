@@ -2058,14 +2058,15 @@ def check_bundled_pack_repair() -> tuple:
 #: An invented library for the fetch planner, kept apart from BRAND_CAT so
 #: that adding a plugin here to test a bound cannot quietly change what the
 #: expansion tests above are counting.
+_FETCH_TEST_ARCH = P.rack_arch()
 FETCH_CAT = {
-    "AcmeOne": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.1"},
-    "AcmeTwo": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.2"},
-    "AcmeThree": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.3"},
-    "AcmePaid": {"brand": "Acme Audio", "arches": ["mac-arm64"], "version": "2.4",
+    "AcmeOne": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.1"},
+    "AcmeTwo": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.2"},
+    "AcmeThree": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.3"},
+    "AcmePaid": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.4",
                  "premium": True},
     "AcmeOld": {"brand": "Acme Audio", "arches": ["win-x64"], "version": "1.0"},
-    "Zephyr": {"brand": "Zephyr", "arches": ["mac-arm64"], "version": "3.0"},
+    "Zephyr": {"brand": "Zephyr", "arches": [_FETCH_TEST_ARCH], "version": "3.0"},
 }
 
 FETCH_MIDX = {
