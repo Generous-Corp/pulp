@@ -8200,6 +8200,15 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         if not isinstance(patch, dict):
             ctx = "The patch block must contain a JSON object."
             continue
+        # Validate the model-authored JSON before any repair helper reads
+        # module, cable, or parameter IDs. This preserves fail-closed
+        # diagnostics for scalar arrays, booleans, and unhashable identities.
+        identity_errors = identity_type_errors(patch)
+        if identity_errors:
+            keep_attempt(patch, "rejected by the identity type contract:\n" +
+                         "\n".join(identity_errors), attempt + 1, "rejected")
+            ctx = "The patch was rejected:\n" + "\n".join(identity_errors)
+            continue
         named_errors = named_module_errors(
             patch, named_intent["required"],
             named_intent["absent"] |
