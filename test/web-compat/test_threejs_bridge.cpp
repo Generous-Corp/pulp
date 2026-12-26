@@ -4,9 +4,9 @@
 #include "../mac_window_harness.hpp"
 #include <TargetConditionals.h>
 #endif
-#include "include/core/SkData.h"
-#include "include/core/SkImage.h"
-#include "include/core/SkImageInfo.h"
+#include <include/core/SkData.h>
+#include <include/core/SkImage.h>
+#include <include/core/SkImageInfo.h>
 #include <pulp/canvas/skia_canvas.hpp>
 #include <pulp/render/skia_surface.hpp>
 #include <pulp/view/canvas_widget.hpp>

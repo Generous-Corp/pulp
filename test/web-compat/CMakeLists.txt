@@ -161,6 +161,11 @@ if(PULP_HAS_SKIA AND PULP_ENABLE_GPU AND PULP_HAS_THREEJS)
         PULP_HAS_SKIA=1
         PULP_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}/test"
         PULP_THREEJS_SOURCE_DIR="${threejs_SOURCE_DIR}")
+    # The bridge reads external Three.js modules. PulpDependencies verifies
+    # each file against this checkout pin, including with the shared cache.
+    pulp_test_data(pulp-test-threejs-bridge NO_DEFINE
+        SOURCES test_threejs_bridge.cpp
+        PATHS tools/cmake/threejs-runtime-manifest.json)
     target_include_directories(pulp-test-threejs-bridge PRIVATE
         ${WEBCOMPAT_INCLUDE_DIR} ${SKIA_INCLUDE_DIRS})
     if(APPLE)
