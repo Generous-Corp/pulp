@@ -4698,6 +4698,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        # A developer may be recording a real request. Stub calls must
+        # neither fill that file nor collide on their second prompt.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("FORGE_MODEL_PROMPT_RECORD", None)
+            sys.exit(main())
     finally:
         shutil.rmtree(_TEST_ATTEMPT_ROOT, ignore_errors=True)
