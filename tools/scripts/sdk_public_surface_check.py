@@ -78,7 +78,13 @@ def _safe_pattern(value: str) -> bool:
 
 
 def _normalise_term(value: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
+    # Product vocabulary also appears in C++ identifiers and filenames. Split
+    # the two common CamelCase boundaries before lower-casing so
+    # `PhysicalStudioKnob`, `SWAMReference`, and `GestureChordJam` cannot evade
+    # a multi-word policy term while ordinary punctuation remains a separator.
+    separated = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value)
+    separated = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", separated)
+    return " ".join(re.findall(r"[a-z0-9]+", separated.lower()))
 
 
 def _contains_term(value: str, term: str) -> bool:
@@ -398,7 +404,17 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
                 # already exists in the candidate's base. They never authorize
                 # a newly added path or content reference.
                 errors.append(f"changed public header introduces product term {term!r}: {path}")
-        if _matches(path, policy["control_header_patterns"]):
+        # Existing control headers are governed by the explicit pattern list.
+        # A newly added public header is also a control when its path or new
+        # content names one of the declared reusable control markers. Limiting
+        # marker inference to new headers preserves historical compatibility
+        # without silently admitting a new control contract without a row.
+        is_new_header = base_revision is None or not base_revision.exists(path)
+        has_control_marker = any(
+            _contains_term(path, marker) or _contains_term(added_text, marker)
+            for marker in policy["control_markers"]
+        )
+        if _matches(path, policy["control_header_patterns"]) or (is_new_header and has_control_marker):
             referenced = [
                 identity for identity, row in rows.items()
                 if any(_installed_name(path) == header for header in row.get("headers", []))

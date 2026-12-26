@@ -48,8 +48,8 @@
     "core/scene/include/pulp/scene/scene_data.hpp",
     "core/scene/include/pulp/scene/scene_graph.hpp",
     "core/scene/include/pulp/scene/scene_stats.hpp",
-    "core/scene/include/pulp/scene/sidecar.hpp"
-    ,"inspect/include/pulp/inspect/capability_definitions.inc",
+    "core/scene/include/pulp/scene/sidecar.hpp",
+    "inspect/include/pulp/inspect/capability_definitions.inc",
     "inspect/include/pulp/inspect/control_registry_digest.inc",
     "inspect/include/pulp/inspect/protocol_methods.inc"
   ],

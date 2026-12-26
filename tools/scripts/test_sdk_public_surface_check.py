@@ -90,6 +90,17 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = policy.check(root, "HEAD~1", None)
         self.assertTrue(any("product term" in error for error in errors))
 
+    def test_new_product_term_in_camel_case_content_fails(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/neutral_name.hpp"
+        header.write_text("class PrivateProductKnob {};\n", encoding="utf-8")
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        inventory["public_headers_by_root"]["core/audio/include"].append("pulp/audio/neutral_name.hpp")
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
+        self.commit(root, "bad camel-case product reference")
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("product term" in error for error in errors))
+
     def test_compatibility_does_not_allow_new_product_reference(self) -> None:
         root = self.make_repo()
         policy_document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text(encoding="utf-8"))
@@ -110,6 +121,24 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.commit(root, "bad control header")
         errors = policy.check(root, "HEAD~1", None)
         self.assertTrue(any("unified-controls row" in error for error in errors))
+
+    def test_new_marker_header_requires_manifest_row(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/new_control_contract.hpp"
+        header.write_text("struct ControlContract {};\n", encoding="utf-8")
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        inventory["public_headers_by_root"]["core/audio/include"].append("pulp/audio/new_control_contract.hpp")
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
+        self.commit(root, "bad unregistered gesture contract")
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("unified-controls row" in error for error in errors))
+
+    def test_existing_header_marker_edit_does_not_reclassify_history(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/neutral.hpp"
+        header.write_text("// historical gesture mention\n", encoding="utf-8")
+        self.commit(root, "historical marker edit")
+        self.assertEqual(policy.check(root, "HEAD~1", None), [])
 
     def test_policy_reads_committed_revision_not_dirty_worktree(self) -> None:
         root = self.make_repo()
