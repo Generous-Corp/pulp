@@ -756,7 +756,7 @@
     "tools/scripts/test_prepush_gate_supervisor.py": 4,
     "tools/scripts/test_prepush_queue_rebase_hint.py": 9,
     "tools/scripts/test_protected_merge_receipt.py": 16,
-    "tools/scripts/test_pulp_test_data_cmake.py": 2,
+    "tools/scripts/test_pulp_test_data_cmake.py": 1,
     "tools/scripts/test_pulp_test_group.py": 6,
     "tools/scripts/test_pulp_uninstall.py": 2,
     "tools/scripts/test_queue_age_watchdog.py": 3,
