@@ -2152,7 +2152,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // paint use these edges. A transformed box was measured after the
     // transform and cannot supply a local paint adjustment.
     const auto record_paint_rect = [&](IRNode& node, const CapturedBox& box) {
-        if (!has_scale) return;
+        if (!has_scale)
+            return;
         if (node.attributes.contains("browser_box_paint_rect_ineligible") ||
             (node.style.transform && !node.style.transform->empty() &&
              *node.style.transform != "none"))

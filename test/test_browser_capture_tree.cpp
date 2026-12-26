@@ -802,7 +802,8 @@ TEST_CASE("device-scale box paint and overflow use the browser's page grid befor
             CHECK(fill->style.clip_rect->height == 8.5f);
             const auto* negative = find_named(root, "div.leaf");
             REQUIRE(negative);
-            CHECK(attribute(*negative, "browser_box_paint_left_px") == std::to_string(0 - 2 * crop));
+            CHECK(attribute(*negative, "browser_box_paint_left_px") ==
+                  std::to_string(0 - 2 * crop));
         }
     }
 

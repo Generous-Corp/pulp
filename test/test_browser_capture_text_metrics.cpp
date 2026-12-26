@@ -999,13 +999,16 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
         REQUIRE(index);
         pulp::view::DesignIR ir;
         lower_painted_tree(*index, 0, 0, dpr, ir.root);
-        const auto roundtrip = pulp::view::parse_design_ir_json(pulp::view::serialize_design_ir(ir));
+        const auto roundtrip =
+            pulp::view::parse_design_ir_json(pulp::view::serialize_design_ir(ir));
         int runs = 0;
         int marked = 0;
         const auto visit = [&](const auto& self, const pulp::view::IRNode& node) -> void {
             const auto marker = node.attributes.find("browser_text_metrics_dpr");
-            if (node.text_layout_basis) ++runs;
-            if (measured_at_scale && node.text_layout_basis && node.text_layout_basis->line_metrics) {
+            if (node.text_layout_basis)
+                ++runs;
+            if (measured_at_scale && node.text_layout_basis &&
+                node.text_layout_basis->line_metrics) {
                 REQUIRE(marker != node.attributes.end());
                 CHECK(node.type == "text");
                 CHECK(marker->second == "2.000000");
@@ -1013,7 +1016,8 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
             } else {
                 CHECK(marker == node.attributes.end());
             }
-            for (const auto& child : node.children) self(self, child);
+            for (const auto& child : node.children)
+                self(self, child);
         };
         visit(visit, roundtrip.root);
         CHECK(runs > 0);

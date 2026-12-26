@@ -318,7 +318,8 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
     const auto paint_scale = member(snapshot, "paintDeviceScale");
     if (json_number(paint_scale)) {
         const double value = paint_scale.getWithDefault<double>(0.0);
-        if (std::isfinite(value) && value > 0.0) index.paint_device_scale_ = value;
+        if (std::isfinite(value) && value > 0.0)
+            index.paint_device_scale_ = value;
     }
 
     // Without the request order the style rows cannot be read at all: entry N
