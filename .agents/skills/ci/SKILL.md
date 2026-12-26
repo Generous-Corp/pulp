@@ -246,6 +246,11 @@ on a real PR. Do them in order.
    `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
+
+   SDK notice verification reads `NOTICE.md`, `pulp.lock`, and the dependency
+   helpers from the exact release ref. Keep that source snapshot when changing
+   the release-content check so generated license text cannot come from a
+   different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
 4. **Read `mergeStateStatus` correctly:**
