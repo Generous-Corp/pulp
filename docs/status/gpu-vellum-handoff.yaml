@@ -459,8 +459,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "core/view/platform/mac/window_host_mac.mm",
           "state": "pulp-owned-retained",
-          "revision": "893aa2774d2e0d18a58881ef817fe43ce9d993e9",
-          "object_id": "c2229bda491f9a7c70f3f231523366ffc426a788",
+          "revision": "f27741112d0ac0c8884c4a05a16cbf78411fdbae",
+          "object_id": "e3fb3c11ed5ae29034f9994e9440e869a334eb95",
           "object_type": "blob"
         },
         {
@@ -2743,48 +2743,48 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/screenshot/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "6c1d5e02f53072639b79d3c38afc6a0ff8cf592c",
-          "object_id": "b1e6210cc52d68fc15b7387a9308fd6a4f1bd8d7",
+          "revision": "14e7660a634f2fb36687ace7727845fd0f0c8c26",
+          "object_id": "55664aa8c75f7f91e56e94d4bcdc0973ee124b9b",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "03a5d97fee40c184654311e8ae9443c0deb2b724",
-          "object_id": "309ade8f55c7aed9a8b71debfdeb1a6e976244a6",
+          "revision": "6c7ec5ad3981cf4fbbdddc2fae3e31618b98310f",
+          "object_id": "4986a4ba084556fe3148039e15d7ef6f2d9f3fad",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/trace-analysis/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "b5bfc6a92f930af9c616d0bbbbf0f4e6f4228137",
-          "object_id": "71d31dd16ed199ad89b19aa44e02f41b7606a465",
+          "revision": "f0c5fd702bfa338b9d86f65fcc9060f2e1051f75",
+          "object_id": "7c784c8b0650e9ab67b94d38b515f19a780703c4",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/trace-sql/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "b5bfc6a92f930af9c616d0bbbbf0f4e6f4228137",
-          "object_id": "5a455e49922884add8c9bcf49e8eed7cedafc18e",
+          "revision": "f0c5fd702bfa338b9d86f65fcc9060f2e1051f75",
+          "object_id": "6fb1d36dba39bf8c06afc77666ead09420884ad5",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "becc1d22175015fd35db36e856779ec8f9c2cc10",
-          "object_id": "6dce16fdd47c00521b004cab64cecd578da3b40b",
+          "revision": "83306a077b547bd93a1779e4a7faba42386a28cd",
+          "object_id": "4f63ee5db0ea08b4360126be014834b9c1c9570a",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "5dd4f32870c62f0828019ecbe5397c198a33a947",
-          "object_id": "84f606b9f5cb37d9b7048d3a0a1f8da843ef1a64",
+          "revision": "eed85040c5b9d1bd10f0e85613c14a2f945f9284",
+          "object_id": "d4e41dcd6c1422a8bd5f72ff2bca3360f5ecf330",
           "object_type": "blob"
         },
         {
