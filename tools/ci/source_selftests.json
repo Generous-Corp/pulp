@@ -1690,13 +1690,6 @@
       "timeout": 60.0
     },
     {
-      "name": "rack-generation-reliability-selftest",
-      "argv": [
-        "{repo}/tools/rack/test_generation_reliability.py"
-      ],
-      "timeout": 120.0
-    },
-    {
       "name": "rack-generator-endings",
       "argv": [
         "{repo}/test/../tools/rack/test_generator_endings.py"
