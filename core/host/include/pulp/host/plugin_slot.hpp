@@ -525,6 +525,11 @@ class PluginSlot {
     virtual std::uint64_t state_change_count() const noexcept {
         return 0;
     }
+
+    /// True when the loaded instance explicitly declares zero audio input ports.
+    virtual bool declares_no_audio_inputs() const {
+        return false;
+    }
 };
 
 /// Exactly one loaded slot or typed refusal. A successful slot owns its receipt.

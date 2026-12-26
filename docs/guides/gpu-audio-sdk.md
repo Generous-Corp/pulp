@@ -588,7 +588,11 @@ claim UMA shared execution from `capability_report()` alone.
 
 When a capability change affects the installed GPU-audio surface, the required
 macOS ARM64 build publishes an exact SDK artifact named
-`pulp-gpu-audio-sdk-<tested-sha>-macos`. The archive contains the installed
+`pulp-gpu-audio-sdk-<tested-sha>-macos`. The merge queue publishes it for the
+commit that lands. A pull request publishes it only when it also changes the
+files listed under "macOS builds in the merge queue" in
+[local CI](local-ci.md); for any other branch, run `build.yml` on it by hand
+without `pr_number`. The archive contains the installed
 `PulpConfig.cmake`, public headers, libraries, and a receipt with the source
 SHA and per-file hashes. A downstream consumer should unpack that artifact and
 pass the receipt's `source_sha` to its installed-SDK validator. A build-tree

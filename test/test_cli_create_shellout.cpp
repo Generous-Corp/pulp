@@ -423,39 +423,45 @@ TEST_CASE("pulp create Git opt-outs and in-tree examples do not initialize repos
     REQUIRE(r.exit_code == 0);
     CHECK_FALSE(fs::exists(standalone / ".git"));
 
-    const auto examples_cmake = source_root() / "examples" / "CMakeLists.txt";
-    const auto original = read_file(examples_cmake);
-    const auto in_tree = source_root() / "examples" / "GitFlagProbe";
-    std::error_code ec;
-    fs::remove_all(in_tree, ec);
-    // In-tree create runs the doctor "Build configured" gate, which looks for
-    // <root>/build/CMakeCache.txt. CI configures in build-macos etc., so stub
-    // the marker for the probe when the checkout has no `build/` of its own.
-    const auto build_dir = source_root() / "build";
-    const bool had_build_dir = fs::exists(build_dir);
-    const auto cache_marker = build_dir / "CMakeCache.txt";
-    bool created_marker = false;
-    if (!fs::exists(cache_marker)) {
-        fs::create_directories(build_dir, ec);
-        std::ofstream marker(cache_marker);
-        created_marker = marker.good();
+    // The in-tree half runs against a stand-in checkout: in this one it would
+    // edit examples/CMakeLists.txt and walk the whole tree, which no test can
+    // declare as an input. `pulp create` takes a directory holding
+    // CMakeLists.txt and core/ as the root, and the doctor's "Build configured"
+    // gate looks for build/CMakeCache.txt.
+    const auto checkout = tmp.path / "checkout";
+    write_file(checkout / "CMakeLists.txt", "# stand-in checkout\n");
+    write_file(checkout / "build" / "CMakeCache.txt", "");
+    write_file(checkout / "examples" / "CMakeLists.txt", "");
+    fs::create_directories(checkout / "core");
+    fs::create_directories(checkout / "external" / "vst3sdk" / "pluginterfaces");
+    fs::create_directories(checkout / "external" / "AudioUnitSDK" / "include");
+    // The doctor's "WidgetBridge generated API" gate reads these.
+    for (const char* rel : {"tools/scripts/generate_widget_bridge_api.py",
+                            "core/view/src/widget_bridge_api_manifest.tsv",
+                            "core/runtime/include/pulp/runtime/reload_autocaps.hpp",
+                            "core/runtime/include/pulp/runtime/reload_capabilities.hpp",
+                            "packages/pulp-react/src/bridge-globals.generated.d.ts",
+                            "packages/pulp-react/src/bridge-mock-functions.generated.ts",
+                            "packages/pulp-react/src/bridge-mock-safe-functions.generated.ts",
+                            "docs/reference/js-bridge.md"}) {
+        fs::create_directories((checkout / rel).parent_path());
+        fs::copy_file(source_root() / rel, checkout / rel);
     }
+    fs::create_directories(checkout / "tools" / "templates");
+    for (const char* kit : {"agent-toolkit", "effect", "gain", "instrument", "standalone"}) {
+        fs::copy(source_root() / "tools" / "templates" / kit,
+                 checkout / "tools" / "templates" / kit, fs::copy_options::recursive);
+    }
+    const auto in_tree = checkout / "examples" / "GitFlagProbe";
     r = run_create({"create", "Git Flag Probe", "--in-tree", "--output",
                     native_path_string(in_tree), "--no-build", "--ci", "--git"},
-                   source_root());
-    // Observe the result before cleanup so a regression cannot be erased first.
-    const bool in_tree_has_git = fs::exists(in_tree / ".git");
-    std::ofstream restore(examples_cmake);
-    restore << original;
-    restore.close();
-    fs::remove_all(in_tree, ec);
-    if (created_marker)
-        fs::remove(cache_marker, ec);
-    if (!had_build_dir)
-        fs::remove(build_dir, ec);
+                   checkout);
     INFO(r.stdout_output << r.stderr_output);
     REQUIRE(r.exit_code == 0);
-    CHECK_FALSE(in_tree_has_git);
+    CHECK_FALSE(fs::exists(in_tree / ".git"));
+    // Proof that the stand-in was the root the command worked in.
+    CHECK(read_file(checkout / "examples" / "CMakeLists.txt").find("add_subdirectory(") !=
+          std::string::npos);
 }
 
 TEST_CASE("pulp create skips Git setup inside an existing work tree",

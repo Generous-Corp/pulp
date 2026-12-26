@@ -9170,6 +9170,46 @@
           "rationale": "This slice describes no installed design-time authoring capability."
         }
       }
+    },
+    {
+      "id": "timeline-fuzz-smoke-reproducer-upload",
+      "title": "Timeline fuzz uploads reproducers left by the smoke pass",
+      "classification": "ci_test_only",
+      "delivery_state": "pending",
+      "claim_id": "timeline-fuzz-smoke-reproducer-upload-20261224",
+      "owned_paths": [
+        ".github/workflows/timeline-fuzz.yml"
+      ],
+      "evidence": [
+        {
+          "path": ".github/workflows/timeline-fuzz.yml",
+          "needles": [
+            "build-libfuzzer/test/crash-*"
+          ]
+        }
+      ],
+      "surfaces": {
+        "installed_sdk": {
+          "disposition": "not_applicable",
+          "rationale": "This changes which crash files a CI job uploads. No header, target, command, tool or capability changes."
+        },
+        "offline_timeline_cli": {
+          "disposition": "not_applicable",
+          "rationale": "This changes which crash files a CI job uploads. No header, target, command, tool or capability changes."
+        },
+        "offline_timeline_mcp": {
+          "disposition": "not_applicable",
+          "rationale": "This changes which crash files a CI job uploads. No header, target, command, tool or capability changes."
+        },
+        "live_product_control": {
+          "disposition": "not_applicable",
+          "rationale": "This changes which crash files a CI job uploads. No header, target, command, tool or capability changes."
+        },
+        "design_time_agent_manifest": {
+          "disposition": "not_applicable",
+          "rationale": "This changes which crash files a CI job uploads. No header, target, command, tool or capability changes."
+        }
+      }
     }
   ],
   "tombstones": []

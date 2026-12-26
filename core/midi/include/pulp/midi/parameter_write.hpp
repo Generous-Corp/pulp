@@ -19,8 +19,17 @@ struct MidiParameterWriteRequest {
 
 /// An ordered MIDI 1.0 parameter selection and data-entry sequence.
 class MidiParameterWrite {
+    // Only this class can name this, so only encode() makes a sequence. MSVC
+    // 14.52 refuses a private constructor when it evaluates encode() at compile
+    // time.
+    struct EncodeOnly {
+        constexpr explicit EncodeOnly() noexcept {}
+    };
+
   public:
     using Message = std::array<std::uint8_t, 3>;
+
+    constexpr explicit MidiParameterWrite(EncodeOnly) noexcept {}
 
     /// Emits selection MSB, selection LSB, Data Entry MSB, and Data Entry
     /// LSB for a 14-bit value. The sequence leaves the parameter selected.
@@ -36,14 +45,14 @@ class MidiParameterWrite {
             (!wide && request.width != MidiParameterValueWidth::k7Bit) || request.channel < 0 ||
             request.channel > 15 || request.parameter < 0 || request.parameter >= kMax14 ||
             request.value < 0 || request.value > (wide ? kMax14 : kMax7))
-            return {};
+            return MidiParameterWrite(EncodeOnly{});
 
         const auto status = static_cast<std::uint8_t>(0xb0 | request.channel);
         const auto cc = [status](std::uint8_t controller, int value) constexpr -> Message {
             return {status, controller, static_cast<std::uint8_t>(value)};
         };
 
-        MidiParameterWrite result;
+        MidiParameterWrite result(EncodeOnly{});
         result.size_ = 3;
         result.messages_[0] = cc(registered ? 101 : 99, request.parameter >> 7);
         result.messages_[1] = cc(registered ? 100 : 98, request.parameter & kMax7);
@@ -75,7 +84,6 @@ class MidiParameterWrite {
     const Message* end() const&& = delete;
 
   private:
-    constexpr MidiParameterWrite() noexcept = default;
     std::array<Message, 4> messages_{};
     std::size_t size_ = 0;
 };

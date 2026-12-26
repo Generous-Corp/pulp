@@ -193,6 +193,13 @@ jobs:
           python3 -m pip install --quiet 'pyyaml>=6'
           python3 tools/scripts/test_android_premerge_probe.py
 
+      - name: Android APK contents check without unzip
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'pyyaml>=6'
+          python3 tools/scripts/test_android_apk_contents_check.py
+
       - name: Workflow lint regression contract
         shell: bash
         run: |
