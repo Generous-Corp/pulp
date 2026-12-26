@@ -21,6 +21,8 @@ Output **exactly two fenced blocks and nothing else** — no commentary:
 The identifiers and parameter numbers in this example illustrate the JSON
 shape. Copy the exact plugin slug, module slug, jack IDs, and parameter IDs
 from the available modules below.
+Use the plugin slug in the module's inventory heading, before the dash.
+The module slug is the code in backticks under that same heading.
 
 ```jsonc
 {
@@ -44,7 +46,9 @@ from the available modules below.
   left to right in signal order, starting at `[0, 0]`, so the rack reads the way
   the audio flows. A second row is `y: 1`.
 - **`outputId` / `inputId` are PORT INDICES**, counting from 0 in the order the
-  module declares them. Use only the indices given in the inventory below.
+  module declares them. Read them from the output and input lists respectively.
+  A parameter named “Mix CV” sets a depth. Use the input list to find its
+  jack, even when the jack and knob names look alike.
 - Cable colours: `#f3374b` `#ffb437` `#00b56e` `#3695ef` `#8b4ade`. Use one
   colour per signal role so the patch reads at a glance — audio one colour,
   pitch/gate another, modulation a third.
@@ -97,6 +101,10 @@ rejection will name the connection you left out.
    `{"id": 0, "physical": 40, "unit": "Hz"}` instead. The generator converts
    it into that module's raw knob position; never perform that conversion or
    substitute a raw guess yourself.
+   If a parameter line does not include a `; physical ...` descriptor, its
+   physical unit is unknown. Never invent a `physical` or `unit` field for
+   that control. Use a raw `value` within the displayed range, or omit the
+   parameter if the default is suitable.
 7. **A level, gain, volume or amount knob MULTIPLIES its CV — it does not add
    to it.** Setting one to 0 makes that module silent however hard its CV is
    driven, and no amount of re-triggering will recover it. When an envelope

@@ -1592,6 +1592,34 @@ def infer_port_role(name: str | None, tags: list | None,
     return "Cv"
 
 
+def _cartog_depth_id(mod: dict, jack: int) -> int | None:
+    """Exact, unique input-to-bipolar-depth pair on a measured panel."""
+    inputs = mod.get("inputs") or []
+    coords = mod.get("inputs_xy") or []
+    if (not isinstance(coords, (list, tuple))
+            or not 0 <= jack < min(len(inputs), len(coords))):
+        return None
+    point = coords[jack]
+    if (not isinstance(point, (list, tuple)) or len(point) != 2
+            or not all(type(v) in (int, float) and math.isfinite(v) for v in point)):
+        return None
+    names = [n.strip().casefold() if isinstance(n, str) else "" for n in inputs]
+    label = names[jack]
+    if not label or names.count(label) != 1:
+        return None
+    params = mod.get("params") or []
+    if not isinstance(params, list) or not all(isinstance(p, dict) for p in params):
+        return None
+    matches = [p for p in params
+               if str(p.get("name") or "").strip().casefold() == label + " cv"]
+    if len(matches) != 1 or not cv_depth.attenuverter_shaped(matches[0]):
+        return None
+    pid = matches[0].get("id")
+    if type(pid) is int and sum(p.get("id") == pid for p in params) == 1:
+        return pid
+    return None
+
+
 def _infer_port_roles(inv: dict) -> None:
     """Fill in port roles for every module nobody cartographed.
 
@@ -1618,6 +1646,14 @@ def _infer_port_roles(inv: dict) -> None:
                     continue
                 kind = "in" if names_key == "inputs" else "out"
                 roles = [infer_port_role(n, tags, kind) for n in names]
+                # Delay's "Mix" is a modulation input, unlike its "Mix"
+                # output. A separate audio jack and matching depth knob
+                # disambiguate the input. Explicit roles still win above.
+                if kind == "in" and "Audio" in names:
+                    for i, name in enumerate(names):
+                        if (name == "Mix" and roles[i] == "Audio"
+                                and _cartog_depth_id(mod, i) is not None):
+                            roles[i] = "Cv"
                 if any(roles):
                     mod[roles_key] = roles
                     mod[roles_key + "_inferred"] = True
@@ -2033,19 +2069,35 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
 def repair_unique_installed_module_identities(
         patch: dict, inv: dict,
         protected: set[tuple[str, str]] | None = None,
-        allowed_plugins: set[str] | None = None) -> list[str]:
+        allowed_plugins: set[str] | None = None, *,
+        shown: dict | None = None,
+        allowed: set[tuple[str, str]] | None = None,
+        forbidden: set[tuple[str, str]] | None = None,
+        baseline: dict | None = None) -> list[str]:
     """Repair a model's plugin label when the module identity is unique.
 
     The library brief exposes module names and brands separately. Models can
     therefore pair a real module with a neighboring brand, or echo a display
     brand where Rack needs the plugin slug. Only an unprotected identity with
-    exactly one installed plugin owner is repaired. Ambiguous matches remain a
-    lint error so this cannot silently choose between two implementations.
+    exactly one eligible, visible installed owner is repaired. Ambiguous
+    matches remain a lint error.
     """
     protected = protected or set()
+    forbidden = protected if forbidden is None else forbidden
+    baseline_ids = {m["id"] for m in (baseline or {}).get("modules", [])}
+    rules = module_state_rules()
     owners: dict[str, list[str]] = {}
-    for plugin, package in inv.items():
+    # A hidden vendor must neither win nor create a false tie. Baseline
+    # modules may appear for context even outside a closed edit selection.
+    for plugin, package in (inv if shown is None else shown).items():
+        if allowed_plugins is not None and plugin not in allowed_plugins:
+            continue
         for model in (package.get("modules") or {}):
+            pair = (plugin, model)
+            if pair in forbidden or (allowed is not None and pair not in allowed):
+                continue
+            if fresh_generation_refusal(plugin, model, inv, rules):
+                continue
             owners.setdefault(model, []).append(plugin)
 
     repairs: list[str] = []
@@ -2061,21 +2113,65 @@ def repair_unique_installed_module_identities(
         model = module.get("model")
         if not isinstance(plugin, str) or not isinstance(model, str):
             continue
-        if (plugin, model) in protected:
+        if ((plugin, model) in protected or module.get("id") in baseline_ids
+                or "data" in module or "version" in module):
             continue
+        # Never swap an installed identity, even when its map is incomplete.
         if model in (inv.get(plugin, {}).get("modules") or {}):
             continue
         candidates = owners.get(model, [])
         if len(candidates) != 1 or candidates[0] == plugin:
             continue
         replacement = candidates[0]
-        if allowed_plugins is not None and replacement not in allowed_plugins:
-            continue
-        if (replacement, model) in protected:
+        actual = inv.get(replacement, {}).get("modules", {}).get(model)
+        if not isinstance(actual, dict) or (
+                shown is not None and not complete_authoring_surface(actual)):
             continue
         module["plugin"] = replacement
         repairs.append(f"{plugin}/{model} → {replacement}/{model}")
     return repairs
+
+
+def repair_cartog_cv_inputs(patch: dict, inv: dict, why: dict) -> list[str]:
+    """Correct a CV knob ID used as a nonexistent input in a fresh patch."""
+    by_id = {m["id"]: m for m in patch["modules"]}
+    if len(by_id) != len(patch["modules"]):
+        return []
+    occupied = {(c["inputModuleId"], c["inputId"]) for c in patch["cables"]}
+    changes = []
+    for cable in patch["cables"]:
+        src = by_id.get(cable["outputModuleId"])
+        dst = by_id.get(cable["inputModuleId"])
+        if not src or not dst or port_role(
+                inv, src["plugin"], src["model"], "out", cable["outputId"]) != "Cv":
+            continue
+        info = inv.get(dst["plugin"], {}).get("modules", {}).get(dst["model"], {})
+        index = cable["inputId"]
+        coords = info.get("inputs_xy") or []
+        # Only an out-of-range ID is unambiguous. Leave sparse holes, unknown
+        # maps and already valid jacks for the ordinary Cartog lint.
+        inputs = info.get("inputs") or []
+        if (not isinstance(coords, (list, tuple)) or not coords
+                or index < max(len(inputs), len(coords))):
+            continue
+        matches = [i for i in range(len(inputs))
+                   if _cartog_depth_id(info, i) == index]
+        if len(matches) != 1:
+            continue
+        jack = matches[0]
+        if (port_role(inv, dst["plugin"], dst["model"], "in", jack) != "Cv"
+                or (dst["id"], jack) in occupied):
+            continue
+        prefix = f"{src['id']}:{cable['outputId']}>{dst['id']}:"
+        if prefix + str(jack) in why:
+            continue
+        cable["inputId"] = jack
+        occupied.add((dst["id"], jack))
+        if prefix + str(index) in why:
+            why[prefix + str(jack)] = why.pop(prefix + str(index))
+        changes.append(f"{dst['plugin']}/{dst['model']} input {index} → {jack} "
+                       f"({inputs[jack]})")
+    return changes
 
 
 def place_physical_targets(patch: dict, inv: dict) -> list[str]:
@@ -8209,6 +8305,14 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(identity_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(identity_errors)
             continue
+        forbidden = (named_intent["absent"] | named_intent["decrease"]
+                     | named_intent["nonincreasing"])
+        identity_repairs = repair_unique_installed_module_identities(
+            patch, inv, named_intent["required"] | forbidden,
+            shown=model_inventory, allowed=allowed_modules, forbidden=forbidden,
+            baseline=base_patch)
+        for repair in identity_repairs:
+            print(f"  identity repair: {repair}", flush=True)
         named_errors = named_module_errors(
             patch, named_intent["required"],
             named_intent["absent"] |
@@ -8231,18 +8335,6 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(maker_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(maker_errors)
             continue
-        protected_identities = (
-            named_intent["required"] | named_intent["absent"] |
-            named_intent["decrease"] | named_intent["nonincreasing"])
-        exclusive_plugins = exclusive_maker_plugins(mentions)
-        excluded_plugins = excluded_maker_plugins(maker_resolution)
-        allowed_identity_plugins = (
-            (exclusive_plugins | {"Core"}) if exclusive_plugins else
-            (set(inv) - excluded_plugins))
-        identity_repairs = repair_unique_installed_module_identities(
-            patch, inv, protected_identities, allowed_identity_plugins)
-        for repair in identity_repairs:
-            print(f"  identity repair: {repair}", flush=True)
         why = {}
         if wj:
             try:
@@ -8251,6 +8343,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                     why = notes
             except json.JSONDecodeError:
                 pass                       # prose is optional; the patch is not
+        if base_patch is None:
+            for note in repair_cartog_cv_inputs(patch, inv, why):
+                print(f"  Cartog input repair: {note}", flush=True)
         if claimed.slug == "acid-voice" and module_idiom_contract is None:
             for note in materialize_acid_witness(patch):
                 print(f"  contract repair: {note}", flush=True)

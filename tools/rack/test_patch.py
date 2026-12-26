@@ -138,7 +138,7 @@ def voice(**over):
          "modules": [mod(1, "Fundamental", "VCO"),
                      mod(2, "Fundamental", "VCF", (10, 0)),
                      mod(3, "Core", "AudioInterface2", (20, 0))],
-         "cables": [cable(1, 1, 0, 2, 0), cable(2, 2, 0, 3, 0)]}
+         "cables": [cable(1, 1, 0, 2, 3), cable(2, 2, 0, 3, 0)]}
     p.update(over)
     return p
 
@@ -159,10 +159,10 @@ CASES = [
         "cables": [cable(1, 1, 0, 2, 1), cable(2, 2, 0, 3, 0)]}, True, None),
     ("modules from several vendors mixed", {
         "version": "2.6.6",
-        "modules": [mod(1, "ForgeModular", "LFO"),
+        "modules": [mod(1, "ForgeModular", "VCO"),
                     mod(2, "Fundamental", "VCF", (10, 0)),
                     mod(3, "Core", "AudioInterface2", (20, 0))],
-        "cables": [cable(1, 1, 0, 2, 1), cable(2, 2, 0, 3, 0)]}, True, None),
+        "cables": [cable(1, 1, 0, 2, 3), cable(2, 2, 0, 3, 0)]}, True, None),
     ("a stereo pair into the interface", {
         "version": "2.6.6",
         "modules": [mod(1, "Fundamental", "VCO"),
