@@ -3,8 +3,8 @@
 #include "detail/cpu_shared_io_provider.hpp"
 #include "detail/shared_io_program_session.hpp"
 
-#include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
@@ -306,7 +306,8 @@ TEST_CASE("A2 arena refuses an unarmed reset without erasing causal state",
     REQUIRE(arena.publish_written({lease->token}));
     REQUIRE(arena.submit(lease->token));
     REQUIRE(arena.drain_completions().accepted == 1);
-    auto output = arena.acquire_output(lease->token.preparation_epoch, lease->token.stream_sequence);
+    auto output =
+        arena.acquire_output(lease->token.preparation_epoch, lease->token.stream_sequence);
     REQUIRE(output);
     std::memcpy(actual.data(), output->bytes.data(), bytes);
     CHECK(actual == expected);
