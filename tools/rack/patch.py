@@ -1204,10 +1204,12 @@ def _add_portmap(inv: dict) -> None:
         if mod is None:
             continue
         for kind, key in (("inputs", "inputs"), ("outputs", "outputs")):
-            ports = entry.get(kind) or []
-            if not ports:
+            # An explicit [] measures zero jacks. Missing scan data stays
+            # unknown so it cannot qualify an incomplete authoring surface.
+            ports = entry.get(kind)
+            if not isinstance(ports, list):
                 continue
-            width = max(p["index"] for p in ports) + 1
+            width = max((p["index"] for p in ports), default=-1) + 1
             names = [None] * width
             coords = [None] * width
             for p in ports:
@@ -1253,7 +1255,7 @@ def _add_portmap(inv: dict) -> None:
                     if isinstance(q.get(field), (int, float)):
                         one[field] = q[field]
                 folded.append(one)
-            if folded:
+            if folded or entry.get("params") == []:
                 folded.sort(key=lambda q: q["id"])
                 mod["params"] = folded
 
@@ -2163,12 +2165,12 @@ def repair_cartog_cv_inputs(patch: dict, inv: dict, why: dict) -> list[str]:
                 or (dst["id"], jack) in occupied):
             continue
         prefix = f"{src['id']}:{cable['outputId']}>{dst['id']}:"
-        if prefix + str(jack) in why:
-            continue
         cable["inputId"] = jack
         occupied.add((dst["id"], jack))
+        # Prose can already name the measured jack. Keep that explanation
+        # and discard any stale key for the knob ID.
         if prefix + str(index) in why:
-            why[prefix + str(jack)] = why.pop(prefix + str(index))
+            why.setdefault(prefix + str(jack), why.pop(prefix + str(index)))
         changes.append(f"{dst['plugin']}/{dst['model']} input {index} → {jack} "
                        f"({inputs[jack]})")
     return changes

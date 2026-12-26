@@ -111,7 +111,43 @@ class PatchResponseReplay(unittest.TestCase):
                                    for path in pathlib.Path(root).glob("*.txt"))
             self.assertIn("patch cables must be a JSON array", evidence)
 
+    def test_cartog_fold_distinguishes_empty_sides_and_knobs_from_unknown(self):
+        import portmap_seed
+
+        port = [{"index": 0, "name": "Audio", "x": 12, "y": 24}]
+        for inputs, outputs in (([], port), (port, [])):
+            for missing in (None, "inputs", "outputs", "params"):
+                with self.subTest(inputs=inputs, missing=missing):
+                    module = {}
+                    inv = {"A": {"modules": {"Utility": module}}}
+                    scan = {"plugin": "A", "model": "Utility", "inputs": inputs,
+                            "outputs": outputs, "params": []}
+                    if missing:
+                        del scan[missing]
+                    with mock.patch.object(portmap_seed, "entries", return_value=[scan]):
+                        patch._add_portmap(inv)
+                    self.assertEqual(patch.complete_authoring_surface(module),
+                                     missing is None)
+                    if missing:
+                        self.assertNotIn(missing, module)
+                    else:
+                        self.assertEqual(module["params"], [])
+                        empty = "outputs" if inputs else "inputs"
+                        self.assertEqual(module[empty], [])
+                        self.assertEqual(module[empty + "_xy"], [])
+
     def test_saved_response_runs_identity_and_cartog_repairs_before_intent(self):
+        self._check_repaired_response({"4:0>2:7": "move the wet level"})
+
+    def test_saved_response_accepts_scanned_source_without_inputs_or_knobs(self):
+        self._check_repaired_response({"4:0>2:7": "move the wet level"}, scanned=True)
+
+    def test_saved_response_keeps_notes_already_on_the_correct_jack(self):
+        self._check_repaired_response({"4:0>2:3": "move the wet level"})
+        self._check_repaired_response({"4:0>2:3": "move the wet level",
+                                       "4:0>2:7": "stale knob ID"})
+
+    def _check_repaired_response(self, notes, scanned=False):
         def entry(params, inputs, outputs):
             return {
                 "params": params,
@@ -144,8 +180,18 @@ class PatchResponseReplay(unittest.TestCase):
                 "AudioInterface2": audio}},
         }
 
-        inventory["Fundamental"]["modules"]["LFO"] = {
-            "name": "LFO", "outputs": ["Sine"], "roles_out": ["Cv"]}
+        lfo = {"name": "LFO", "roles_out": ["Cv"]}
+        inventory["Fundamental"]["modules"]["LFO"] = lfo
+        if scanned:
+            import portmap_seed
+
+            scan = {"plugin": "Fundamental", "model": "LFO", "inputs": [],
+                    "outputs": [{"index": 0, "name": "Sine", "x": 3, "y": 5}],
+                    "params": []}
+            with mock.patch.object(portmap_seed, "entries", return_value=[scan]):
+                patch._add_portmap(inventory)
+        else:
+            lfo["outputs"] = ["Sine"]
         patch._infer_port_roles(inventory)
         response_patch = {
             "version": "2.6.6",
@@ -155,7 +201,7 @@ class PatchResponseReplay(unittest.TestCase):
                 {"id": 2, "plugin": "Core", "model": "Delay",
                  "params": [{"id": 3, "value": 0.5}]},
                 {"id": 3, "plugin": "Core", "model": "AudioInterface2"},
-                {"id": 4, "plugin": "Fundamental", "model": "LFO"},
+                {"id": 4, "plugin": "Core" if scanned else "Fundamental", "model": "LFO"},
             ],
             "cables": [
                 {"id": 1, "outputModuleId": 4, "outputId": 0,
@@ -169,8 +215,7 @@ class PatchResponseReplay(unittest.TestCase):
             module["pos"] = [index * 24, 0]
         with tempfile.TemporaryDirectory() as root:
             response = pathlib.Path(root) / "response.txt"
-            text = self._response(response_patch).replace(
-                "{}", '{"4:0>2:7": "move the wet level"}')
+            text = self._response(response_patch).replace("{}", json.dumps(notes))
             response.write_text(text, encoding="utf-8")
             with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
                     mock.patch.object(patch, "configure_audio", return_value=None), \
@@ -185,6 +230,7 @@ class PatchResponseReplay(unittest.TestCase):
                       for module in got["modules"]}
         self.assertIn(("Fundamental", "VCO"), identities)
         self.assertIn(("Fundamental", "Delay"), identities)
+        self.assertIn(("Fundamental", "LFO"), identities)
         self.assertEqual(got["cables"][0]["inputId"], 3)
         self.assertIn({"id": 7, "value": 0.5}, got["modules"][1]["params"])
         self.assertEqual(why, {"4:0>2:3": "move the wet level"})
