@@ -903,7 +903,8 @@ Watch out for:
   file. `pulp ship release --entitlements` passes the file to both its sign and
   package stages.
 - **A dSYM is written before every strip.** `dsymutil` runs on the UNSTRIPPED
-  build-output executable, writing `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
+  executable (the private staging copy for the combined installer), writing
+  `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
   (`pulp ship package`) or `<out>/symbols/<kind>/<bundle>.dSYM` (the installer
   script). It carries the full symbol table under the UUID the stripped copy
   keeps, so a crash report from an installed plug-in symbolicates against it

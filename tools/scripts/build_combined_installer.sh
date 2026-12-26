@@ -131,6 +131,16 @@ UNINSTALL_IN="${UNINSTALL_IN:-}"
 WELCOME_FILE="${WELCOME_FILE:-}"; LICENSE_FILE="${LICENSE_FILE:-}"
 README_FILE="${README_FILE:-}"; CONCLUSION_FILE="${CONCLUSION_FILE:-}"
 
+# Reject malformed destinations before even creating staging/output directories.
+if [[ ${#C_DEST[@]} -gt 0 ]]; then
+  python3 "$HERE/combined_installer_payload.py" destinations -- "${C_DEST[@]}"
+fi
+[[ "$NAME" != */* && "$VERSION" != */* ]] || {
+  echo "error: installer name and version must be path components" >&2; exit 2; }
+PKG="$OUT/$NAME-$VERSION.pkg"
+python3 "$HERE/combined_installer_payload.py" outputs -- \
+  "$PKG" ${SIGNED_PAYLOAD_MANIFEST:+"$SIGNED_PAYLOAD_MANIFEST"}
+
 # Freeze every distribution input in a private staging tree before inspecting,
 # signing, or packaging it.  The caller's build output is evidence and may be
 # reused for a retry, so no release operation is allowed to mutate it in place.
@@ -161,11 +171,13 @@ stage_distribution_inputs() {
   for (( _i=0; _i<${#C_SRC[@]}; _i++ )); do
     _src="${C_SRC[$_i]}"
     [[ -d "$_src" ]] || { echo "missing: $_src" >&2; exit 2; }
-    _dest="$STAGE/input/content/$_i"
+    # Verify using the install-relative path even if the source contains
+    # only the *inside* of a bundle named by the install destination.
+    _dest="$STAGE/input/content/$_i${C_DEST[$_i]}"
     mkdir -p "$_dest"
     ditto --norsrc "$_src/." "$_dest/" || {
       echo "error: could not stage content input: $_src" >&2; exit 2; }
-    C_SRC[$_i]="$_dest"
+    C_SRC[$_i]="$STAGE/input/content/$_i"
   done
 }
 stage_distribution_inputs
@@ -497,10 +509,8 @@ PLUGIN_ENTRIES=""    # one "pluginIndex<TAB>pluginName<TAB>choiceId" line per fo
 declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=() P_PAYLOAD_PACKAGE=() P_PAYLOAD_ID=() P_PAYLOAD_CHOICE=()
 # Every component, including generic content, is bound to its private staged
 # root and package receipt. The archive gate below compares all of them.
-declare -a P_COMPONENT_ROOT=() P_COMPONENT_PACKAGE=() P_COMPONENT_ID=()
-# Private component roots whose signed bytes will be packaged. The optional
-# manifest is generated from these roots rather than from caller-owned inputs.
-declare -a SIGNED_PAYLOAD_ROOTS=()
+# Four consecutive arguments per component, safe for spaces and option-like names.
+declare -a COMPONENTS=()
 
 # The helper enumerates literal names and propagates read/traversal failures.
 # Pass the exact pkgbuild exclusion arguments so signed metadata sidecars do
@@ -555,7 +565,6 @@ verify_product_payload_identities() {
   # well as the executable, so correct bytes in the wrong directory fail.
   local archive="$1" expanded="$STAGE/expanded-product" i bundle install_dir executable expected digest
   local component candidate match got packaged_digest
-  [[ "${#P_COMPONENT_ROOT[@]}" -gt 0 ]] || return 0
   # pkgutil --expand-full requires a destination that does not already exist.
   # Do not pre-create it: the real macOS tool rejects an existing directory,
   # while a permissive test double would otherwise hide that release failure.
@@ -592,19 +601,10 @@ verify_product_payload_identities() {
     }
     echo "  verified packaged payload: $bundle/$executable sha256=$got bundle-digest=$packaged_digest"
   done
-  # Generic components have no bundle executable to bind, so compare their
-  # complete extracted payload and PackageInfo after the bundle-specific gates.
-  # This keeps the established executable diagnostics while covering
-  # content-only and mixed installers.
-  for ((i=0; i<${#P_COMPONENT_ROOT[@]}; i++)); do
-    # Put option-like filter arguments before `--` so component package names
-    # beginning with `--` remain literal positional values.  argparse honors
-    # the terminator and passes the expanded archive identity through intact.
-    python3 "$HERE/combined_installer_payload.py" payload \
-      "${APPLEDOUBLE_FILTER_ARGS[@]}" -- "$expanded" \
-      "${P_COMPONENT_PACKAGE[$i]}" "${P_COMPONENT_ID[$i]}" \
-      "${P_COMPONENT_ROOT[$i]}" || exit 2
-  done
+  # Check all receipts, including content-only installers, against the same
+  # immutable snapshot used for the public manifest before productbuild.
+  python3 "$HERE/combined_installer_payload.py" verify-snapshot \
+    ${MANIFEST_ARGS[@]+"${MANIFEST_ARGS[@]}"} -- "$expanded" "$SNAPSHOT" || exit 2
 }
 # ── Installer panes ─────────────────────────────────────────────────────────
 # Welcome / licence / read-me / conclusion. productbuild resolves these by
@@ -647,7 +647,7 @@ done
 for ((i=0; i<${#C_DEST[@]}; i++)); do
   # Content installs a directory's CONTENTS into a destination, so the
   # destination itself is not ours to delete — only what we put in it.
-  for entry in "${C_SRC[$i]}"/*; do
+  for entry in "${C_SRC[$i]}${C_DEST[$i]}"/*; do
     [[ -e "$entry" ]] || continue
     MANIFEST_TEXT="${MANIFEST_TEXT}path: ${C_DEST[$i]}/$(basename "$entry")
 "
@@ -764,7 +764,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   cid="plugin-${plugin_idx}-${k}"                       # unique per plugin+format
   f="${pname}.${k}.pkg"
   record_bundle_payload_identity "$p" "$install_dir" "$f" "$cid"
-  plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}"
+  plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}-$i"
   plugin_dest="$plugin_root$install_dir/$(basename "$p")"
   mkdir -p "$(dirname "$plugin_dest")"
   ditto --norsrc "$p" "$plugin_dest"
@@ -777,14 +777,17 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     echo "  scripts: ${PS_DIR[$s]}"
     break
   done
+  if [[ "$k" == aax ]]; then
+    # AAX is already signed. Check its final copy after PACE validation and
+    # xattr processing. Other formats intentionally re-sign pinned libraries.
+    python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+      "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$plugin_dest"
+  fi
   pkgbuild --root "$plugin_root" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
     --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+${SCRIPT_ARGS[@]}}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
-  P_COMPONENT_ROOT+=("$plugin_root")
-  P_COMPONENT_PACKAGE+=("$f")
-  P_COMPONENT_ID+=("com.pulp.$NAME.$cid.pkg")
-  SIGNED_PAYLOAD_ROOTS+=("$plugin_root")
+  COMPONENTS+=("$f" "com.pulp.$NAME.$cid.pkg" "$cid" "$plugin_root")
   case "$k" in au) d="Logic, GarageBand";; vst3) d="Most DAWs";; clap) d="REAPER, Bitwig";;
                aax) d="Pro Tools";; esac
   add_ref "$cid" "$(echo "$k" | tr a-z A-Z)" "$d" "$f"
@@ -817,7 +820,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
   deep_sign "$p" "$ent"
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r/Applications"
+  r="$STAGE/app-component-$i"; mkdir -p "$r/Applications"
   # Keep the signed app while excluding resource forks and Finder metadata
   # that pkgbuild would otherwise serialize as AppleDouble `._*` payload files.
   app_dest="$r/Applications/$(basename "$p")"
@@ -869,10 +872,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
-  P_COMPONENT_ROOT+=("$r")
-  P_COMPONENT_PACKAGE+=("$f")
-  P_COMPONENT_ID+=("com.pulp.$NAME.$id.pkg")
-  SIGNED_PAYLOAD_ROOTS+=("$r")
+  COMPONENTS+=("$f" "com.pulp.$NAME.$id.pkg" "$id" "$r")
   add_ref "$id" "$t" "$t" "$f"
   if [[ -n "${A_GROUP[$i]}" ]]; then
     # Nested under its product's group, and REQUIRED. The standalone carries
@@ -944,10 +944,10 @@ CHOICES="$CHOICES$APP_TOP_LINES"
 
 echo "== content =="
 for ((i=0; i<${#C_TITLE[@]}; i++)); do
-  t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}"
+  t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}$dest"
   [[ -d "$src" ]] || { echo "missing: $src" >&2; exit 2; }
   id="content-$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r$dest"
+  r="$STAGE/content-component-$i"; mkdir -p "$r$dest"
   ditto --norsrc "$src/." "$r$dest/"
   if command -v xattr >/dev/null 2>&1; then xattr -rc "$r$dest"; fi
   python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
@@ -956,10 +956,7 @@ for ((i=0; i<${#C_TITLE[@]}; i++)); do
   pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     --install-location / "$STAGE/comp/$f" >/dev/null
-  P_COMPONENT_ROOT+=("$r")
-  P_COMPONENT_PACKAGE+=("$f")
-  P_COMPONENT_ID+=("com.pulp.$NAME.$id.pkg")
-  SIGNED_PAYLOAD_ROOTS+=("$r")
+  COMPONENTS+=("$f" "com.pulp.$NAME.$id.pkg" "$id" "$r")
   add_ref "$id" "$t" "$desc" "$f"
   CHOICES="$CHOICES<line choice=\"$id\"/>"   # content sits at the top level
 done
@@ -977,31 +974,17 @@ cat > "$STAGE/distribution.xml" <<XML
   $REFS
 </installer-gui-script>
 XML
-PKG="$OUT/$NAME-$VERSION.pkg"
-# Keep caller-visible artifacts untouched until the complete archive has
-# passed extraction and signing. A failed retry must not publish a new manifest
-# beside an older package, and the manifest path must not alias the package.
+# The file/link-only public manifest is optional. Full install collision,
+# directory, mode and archive checks always run, including content-only builds.
+SNAPSHOT="$STAGE/component-snapshot.json"
+MANIFEST_ARGS=()
+PUBLISH_MANIFEST=()
 if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
-  manifest_parent="$(cd "$(dirname "$SIGNED_PAYLOAD_MANIFEST")" && pwd)"
-  manifest_path="$manifest_parent/$(basename "$SIGNED_PAYLOAD_MANIFEST")"
-  pkg_path="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
-  [[ "$manifest_path" != "$pkg_path" ]] || {
-    echo "error: signed payload manifest must not alias the installer package" >&2
-    exit 2
-  }
-  SIGNED_PAYLOAD_MANIFEST_TMP="$STAGE/signed-payload-manifest.json"
-else
-  SIGNED_PAYLOAD_MANIFEST_TMP=""
+  MANIFEST_ARGS=(--manifest "$STAGE/signed-payload-manifest.json")
+  PUBLISH_MANIFEST=("$STAGE/signed-payload-manifest.json" "$SIGNED_PAYLOAD_MANIFEST")
 fi
-# Build the optional signed staging manifest before productbuild. It records
-# the exact private roots after all bundle signing and before product archive
-# assembly, so consumers can compare extracted bytes without trusting their
-# original build tree as both source and proof.
-if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
-  python3 "$HERE/combined_installer_payload.py" write-manifest \
-    "$SIGNED_PAYLOAD_MANIFEST_TMP" "${SIGNED_PAYLOAD_ROOTS[@]}" \
-    "${APPLEDOUBLE_FILTER_ARGS[@]}"
-fi
+python3 "$HERE/combined_installer_payload.py" freeze "${APPLEDOUBLE_FILTER_ARGS[@]}" \
+  ${MANIFEST_ARGS[@]+"${MANIFEST_ARGS[@]}"} -- "$SNAPSHOT" "$VERSION" "${COMPONENTS[@]}"
 
 # Build the product archive UNSIGNED, then sign it with productsign.
 #
@@ -1077,10 +1060,7 @@ if [[ "$NOTARIZE" == 1 ]]; then
   fi
   xcrun stapler validate "$_signed_pkg"
 fi
-mv -f "$_signed_pkg" "$PKG"
-if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
-  mkdir -p "$(dirname "$SIGNED_PAYLOAD_MANIFEST")"
-  mv -f "$SIGNED_PAYLOAD_MANIFEST_TMP" "$SIGNED_PAYLOAD_MANIFEST"
-fi
+python3 "$HERE/combined_installer_payload.py" publish -- "$_signed_pkg" "$PKG" \
+  ${PUBLISH_MANIFEST[@]+"${PUBLISH_MANIFEST[@]}"}
 echo "OK → $PKG"
 # staging tree removed by the EXIT trap
