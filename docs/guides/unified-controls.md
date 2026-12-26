@@ -44,6 +44,11 @@ must not become a place to add new product behavior. New product-specific
 terms in a shared header require a reviewed policy change and a consumer
 boundary explanation.
 
+The staged SDK also carries framework-owned Vellum bridge headers and generated
+build metadata. Those paths are explicitly listed in the policy's staged-header
+allowlist. The allowlist does not suppress product-vocabulary scanning or add
+those headers to Pulp's reusable-control inventory.
+
 Use `python3 tools/scripts/sdk_public_surface_check.py` before opening a PR.
 Use `--sdk-prefix <prefix>` on a staged SDK to verify that every inventoried
 public header is installed and that no example or product tree leaked into the
