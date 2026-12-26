@@ -50,7 +50,8 @@ TEST_CASE("release tools reject a source build with Vellum D15", "[cli][sdk][shi
     REQUIRE(error.find("development-only Vellum D15") != std::string::npos);
 }
 
-TEST_CASE("distribution artifact scan finds a nested Vellum D15 runtime", "[cli][sdk][ship]") {
+TEST_CASE("distribution artifact scan rejects Vellum D15 under Contents/MacOS",
+          "[cli][sdk][ship]") {
     TempDir tmp;
     const auto bundle = tmp.path / "Stale.clap";
     const auto runtime = bundle / "Contents" / "MacOS" / "libvellum-gpu.dylib";
@@ -58,6 +59,50 @@ TEST_CASE("distribution artifact scan finds a nested Vellum D15 runtime", "[cli]
     std::ofstream(runtime) << "development-only runtime\n";
 
     REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(runtime) == runtime);
+}
+
+TEST_CASE("distribution artifact scan finds the legacy D15 SDK runtime layout",
+          "[cli][sdk][ship]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "LegacySdk";
+    const auto runtime = bundle / "pulp-sdk" / "lib" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "development-only runtime\n";
+
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+}
+
+TEST_CASE("distribution artifact scan ignores a production Vellum bundle runtime",
+          "[cli][sdk][ship]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "Production.clap";
+    const auto runtime = bundle / "Contents" / "Frameworks" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "production runtime\n";
+
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(runtime).empty());
+}
+
+TEST_CASE("distribution artifact scan ignores spoofed Vellum runtime names", "[cli][sdk][ship]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "Spoofed.clap";
+    const auto unrelated = bundle / "libvellum-gpu.dylib";
+    const auto wrong_sdk_parent = bundle / "pulp-sdk" / "share" / "libvellum-gpu.dylib";
+    const auto nested_framework =
+        bundle / "Contents" / "Frameworks" / "nested" / "libvellum-gpu.dylib";
+    fs::create_directories(unrelated.parent_path());
+    fs::create_directories(wrong_sdk_parent.parent_path());
+    fs::create_directories(nested_framework.parent_path());
+    std::ofstream(unrelated) << "unrelated\n";
+    std::ofstream(wrong_sdk_parent) << "wrong SDK layout\n";
+    std::ofstream(nested_framework) << "nested production runtime\n";
+
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(unrelated).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(wrong_sdk_parent).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(nested_framework).empty());
 }
 
 TEST_CASE("distribution artifact scan ignores an unrelated selected bundle", "[cli][sdk][ship]") {

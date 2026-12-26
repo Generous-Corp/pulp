@@ -96,6 +96,12 @@ fs::path pulp_binary() {
     if (const char* env = std::getenv("PULP_CLI_PATH"); env && *env) {
         return fs::path(env);
     }
+#ifdef PULP_CLI_BINARY
+    // A direct run from the checkout must exercise this build's CLI, too.
+    if (fs::exists(PULP_CLI_BINARY)) {
+        return fs::path(PULP_CLI_BINARY);
+    }
+#endif
     auto build_root = fs::current_path() / "..";
     for (const auto& candidate : {
              build_root / "tools" / "cli" / "pulp-cpp",
@@ -171,6 +177,15 @@ fs::path make_fake_bundle(const fs::path& root,
     std::ofstream marker(bundle / "Contents" / "Info.plist");
     marker << "<plist><dict></dict></plist>\n";
     return bundle;
+}
+
+// Stale D15 bundles put the runtime beside the executable. Production
+// bundles use the same leaf name under Contents/Frameworks.
+void write_stale_vellum_runtime(const fs::path& bundle) {
+    const auto runtime = bundle / "Contents" / "MacOS" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "stale development runtime\n";
+    REQUIRE(fs::is_regular_file(runtime));
 }
 
 void make_fake_standalone_app(const fs::path& app,
@@ -2013,9 +2028,7 @@ TEST_CASE_METHOD(ShipShelloutFixture,
     }
     auto root = make_fake_project("sign-path-vellum-d15", true);
     auto app = root.parent_path() / (root.filename().string() + "-outside.app");
-    fs::create_directories(app / "Contents" / "Frameworks");
-    std::ofstream(app / "Contents" / "Frameworks" / "libvellum-gpu.dylib")
-        << "stale development runtime\n";
+    write_stale_vellum_runtime(app);
 
     auto r = run_pulp_in(root, {"ship", "sign", "--identity", "Developer ID Application: Fake",
                                 "--path", app.string()});
@@ -2085,8 +2098,7 @@ TEST_CASE_METHOD(ShipShelloutFixture,
     }
     auto root = make_fake_project("notarize-vellum-d15", true);
     auto package = root.parent_path() / (root.filename().string() + "-outside.pkg");
-    fs::create_directories(package / "Payload");
-    std::ofstream(package / "Payload" / "libvellum-gpu.dylib") << "stale development runtime\n";
+    write_stale_vellum_runtime(package / "Payload" / "Stale.app");
 
     auto r = run_pulp_in(root, {"ship", "notarize", "--path", package.string(), "--staple"});
     REQUIRE_FALSE(r.timed_out);
@@ -2208,8 +2220,7 @@ TEST_CASE_METHOD(ShipShelloutFixture, "pulp ship share rejects an explicit stale
     auto root = make_fake_project("share-vellum-d15", true);
     auto app = root.parent_path() / (root.filename().string() + "-outside.app");
     make_fake_standalone_app(app, "Stale");
-    std::ofstream(app / "Contents" / "MacOS" / "libvellum-gpu.dylib")
-        << "stale development runtime\n";
+    write_stale_vellum_runtime(app);
 
     auto r = run_pulp_in(root, {"ship", "share", app.string(), "--dry-run"});
     REQUIRE_FALSE(r.timed_out);
@@ -2218,6 +2229,16 @@ TEST_CASE_METHOD(ShipShelloutFixture, "pulp ship share rejects an explicit stale
     REQUIRE(contains(combined, "development-only Vellum D15"));
     REQUIRE_FALSE(contains(combined, "share plan"));
     REQUIRE_FALSE(contains(combined, "Signing app"));
+
+    // Hold the bytes constant and change only the layout. The production
+    // provider must reach planning without doing any signing or notarization.
+    fs::create_directories(app / "Contents" / "Frameworks");
+    fs::rename(app / "Contents" / "MacOS" / "libvellum-gpu.dylib",
+               app / "Contents" / "Frameworks" / "libvellum-gpu.dylib");
+    auto production = run_pulp_in(root, {"ship", "share", app.string(), "--dry-run"});
+    REQUIRE_FALSE(production.timed_out);
+    REQUIRE(production.exit_code == 0);
+    REQUIRE(contains(production.stdout_output + production.stderr_output, "share plan"));
 
     fs::remove_all(app);
     fs::remove_all(root);
@@ -2343,9 +2364,7 @@ TEST_CASE_METHOD(ShipShelloutFixture,
               << "PULP_SDK_DISTRIBUTION_ELIGIBLE:INTERNAL=TRUE\n";
     }
     auto bundle = make_fake_bundle(root, "CLAP", "Stale.clap");
-    fs::create_directories(bundle / "Contents" / "Frameworks");
-    std::ofstream(bundle / "Contents" / "Frameworks" / "libvellum-gpu.dylib")
-        << "stale development runtime\n";
+    write_stale_vellum_runtime(bundle);
 
     auto r = run_pulp_in(root, {"ship", "package", "--product", "Stale"});
     REQUIRE_FALSE(r.timed_out);

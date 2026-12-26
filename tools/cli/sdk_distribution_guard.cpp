@@ -9,9 +9,33 @@
 
 namespace pulp::cli {
 
+namespace {
+
+// The retired D15 provider is identified by the SDK archive layout. A shipped
+// Vellum runtime has the same leaf name under a bundle's Contents/Frameworks
+// directory, so the leaf name alone is not provenance evidence.
+bool is_vellum_d15_runtime_path(const std::filesystem::path& path) {
+    const auto normalized = path.lexically_normal();
+    auto it = normalized.end();
+    if (it == normalized.begin())
+        return false;
+    --it;
+    if (*it != "libvellum-gpu.dylib" || it == normalized.begin())
+        return false;
+    --it;
+    const auto parent = *it;
+    if (it == normalized.begin())
+        return false;
+    --it;
+    const auto grandparent = *it;
+    return (parent == "lib" && grandparent == "pulp-sdk") ||
+           (parent == "MacOS" && grandparent == "Contents");
+}
+
+} // namespace
+
 std::filesystem::path vellum_d15_artifact_offender(const std::filesystem::path& artifact,
                                                    bool follow_directory_symlinks) {
-    constexpr auto runtime_name = "libvellum-gpu.dylib";
     std::error_code ec;
     if (artifact.empty())
         return {};
@@ -20,7 +44,7 @@ std::filesystem::path vellum_d15_artifact_offender(const std::filesystem::path& 
         return artifact;
     if (!artifact_exists)
         return {};
-    if (artifact.filename() == runtime_name)
+    if (!std::filesystem::is_directory(artifact, ec) && is_vellum_d15_runtime_path(artifact))
         return artifact;
     if (!std::filesystem::is_directory(artifact, ec))
         return {};
@@ -36,7 +60,7 @@ std::filesystem::path vellum_d15_artifact_offender(const std::filesystem::path& 
     if (ec)
         return artifact;
     while (!ec && it != end) {
-        if (it->path().filename() == runtime_name)
+        if (is_vellum_d15_runtime_path(it->path()))
             return it->path();
         if (it.depth() > 64)
             return artifact;
