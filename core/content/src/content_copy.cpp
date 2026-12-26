@@ -675,7 +675,8 @@ bool open_input(const fs::path& canonical, Fd& out, std::error_code& ec) {
     // canonical.parent_path() by name would follow a replacement junction
     // before the handle-relative walk had a chance to reject it.
     const auto root = canonical.root_path();
-    Fd current(::CreateFileW(root.c_str(), FILE_READ_ATTRIBUTES,
+    const bool is_root = !canonical.has_relative_path();
+    Fd current(::CreateFileW(root.c_str(), is_root ? FILE_GENERIC_READ : FILE_READ_ATTRIBUTES,
                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
     if (!current.valid()) {
