@@ -27,6 +27,14 @@
       "core/gpu_audio/include/pulp/gpu_audio/gpu_convolution_reverb.hpp"
     ]
   },
+  "staged_path_compatibility": {
+    "forge": [
+      "external/lv2/include/lv2/atom/forge.h",
+      "include/pulp/host/detail/forge_*.hpp",
+      "include/pulp/host/forge_*.hpp",
+      "share/pulp/forge-catalog.schema.json"
+    ]
+  },
   "inventory_exceptions": [
     "core/timeline_view/include/pulp/timeline_view/arranger_view.hpp",
     "core/timeline_view/include/pulp/timeline_view/piano_roll_view.hpp",

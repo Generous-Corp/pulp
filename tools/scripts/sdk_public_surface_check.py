@@ -111,7 +111,7 @@ def _installed_name(source_path: str) -> str:
 def _validate_policy(policy: dict[str, Any]) -> list[str]:
     required = {
         "schema_version", "public_header_roots", "inventory", "product_terms",
-        "compatibility_terms", "inventory_exceptions", "control_markers",
+        "compatibility_terms", "staged_path_compatibility", "inventory_exceptions", "control_markers",
         "control_header_patterns", "unified_control_seams", "unified_control_manifest",
         "staged_header_allowlist",
     }
@@ -152,6 +152,16 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
     )
     if not valid_compatibility:
         errors.append("policy compatibility_terms must map terms to non-empty safe path lists")
+    staged_compatibility = policy.get("staged_path_compatibility")
+    valid_staged_compatibility = isinstance(staged_compatibility, dict) and all(
+        isinstance(term, str) and bool(term) and isinstance(patterns, list) and bool(patterns)
+        and all(isinstance(pattern, str) and _safe_pattern(pattern) for pattern in patterns)
+        for term, patterns in (
+            staged_compatibility.items() if isinstance(staged_compatibility, dict) else []
+        )
+    )
+    if not valid_staged_compatibility:
+        errors.append("policy staged_path_compatibility must map terms to non-empty safe path lists")
     for pattern in policy.get("inventory_exceptions", []) if isinstance(policy.get("inventory_exceptions"), list) else []:
         if any(char in pattern for char in "*?["):
             errors.append(f"policy inventory exception must be exact, not a wildcard: {pattern}")
@@ -299,6 +309,7 @@ def _check_staged_prefix(
     exceptions: set[str],
     product_terms: list[str],
     compatibility: dict[str, list[str]],
+    staged_path_compatibility: dict[str, list[str]],
     staged_header_allowlist: list[str],
 ) -> list[str]:
     errors: list[str] = []
@@ -335,6 +346,8 @@ def _check_staged_prefix(
                 continue
             installed_header = rel.removeprefix("include/") if rel.startswith("include/") else ""
             source_path = next((source for source in source_headers if _installed_name(source) == installed_header), "")
+            if term in staged_path_compatibility and _matches(rel, staged_path_compatibility[term]):
+                continue
             if term in compatibility and _matches(source_path, compatibility[term]):
                 continue
             errors.append(f"staged SDK contains product-specific path term {term!r}: {rel}")
@@ -374,6 +387,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
     base_revision = Revision(root, base) if base else None
     product_terms = policy["product_terms"]
     compatibility = policy["compatibility_terms"]
+    staged_path_compatibility = policy["staged_path_compatibility"]
     for path in changed_headers:
         added_text = "\n".join(_added_lines(root, base, revision.name, path))
         for term in product_terms:
@@ -400,7 +414,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
         prefix = sdk_prefix.resolve()
         errors.extend(_check_staged_prefix(
             prefix, source_set, inventory, exceptions, product_terms, compatibility,
-            policy["staged_header_allowlist"],
+            staged_path_compatibility, policy["staged_header_allowlist"],
         ))
         include_root = prefix / "include"
         for source_path in sorted(source_headers):

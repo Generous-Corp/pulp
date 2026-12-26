@@ -37,6 +37,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
             "inventory": "docs/status/consumption-profiles.json",
             "product_terms": ["private product"],
             "compatibility_terms": {"legacy": ["core/host/include/pulp/host/legacy.hpp"]},
+            "staged_path_compatibility": {"legacy": ["compat/legacy.hpp"]},
             "inventory_exceptions": [],
             "control_markers": ["control"],
             "control_header_patterns": ["core/audio/include/pulp/audio/*control.hpp"],
@@ -214,6 +215,38 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
         (prefix / "assets/private-product-profile.json").parent.mkdir(parents=True)
         (prefix / "assets/private-product-profile.json").write_text("{}\n", encoding="utf-8")
+        errors = policy.check(root, None, prefix)
+        self.assertTrue(any("product-specific path term" in error for error in errors))
+
+    def test_staged_path_compatibility_allows_declared_shared_path(self) -> None:
+        root = self.make_repo()
+        policy_document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text(encoding="utf-8"))
+        policy_document["product_terms"] = ["private product"]
+        policy_document["staged_path_compatibility"] = {"private product": ["compat/private-product.json"]}
+        (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(policy_document), encoding="utf-8")
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        compatible = prefix / "compat/private-product.json"
+        compatible.parent.mkdir(parents=True)
+        compatible.write_text("{}\n", encoding="utf-8")
+        self.assertEqual(policy.check(root, None, prefix), [])
+
+    def test_staged_path_compatibility_does_not_allow_unlisted_path(self) -> None:
+        root = self.make_repo()
+        policy_document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text(encoding="utf-8"))
+        policy_document["product_terms"] = ["private product"]
+        policy_document["staged_path_compatibility"] = {"private product": ["compat/private-product.json"]}
+        (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(policy_document), encoding="utf-8")
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        forbidden = prefix / "include/pulp/private-product.hpp"
+        forbidden.write_text("{}\n", encoding="utf-8")
         errors = policy.check(root, None, prefix)
         self.assertTrue(any("product-specific path term" in error for error in errors))
 
