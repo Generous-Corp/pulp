@@ -37,7 +37,7 @@ namespace {
 // scanner stays best-effort.
 std::string parse_lv2_plugin_uri(const std::string& bundle_dir) {
     std::error_code ec;
-    auto manifest = fs::path(bundle_dir) / "manifest.ttl";
+    auto manifest = detail::plugin_path_from_utf8(bundle_dir) / "manifest.ttl";
     if (!fs::exists(manifest, ec)) return {};
 
     std::ifstream f(manifest);

@@ -150,11 +150,13 @@ std::filesystem::path current_executable_directory() {
     const auto canonical = fs::canonical(buffer, ec);
     return (ec ? fs::path(buffer) : canonical).parent_path();
 #elif defined(_WIN32)
-    char buffer[MAX_PATH];
-    const DWORD length = GetModuleFileNameA(nullptr, buffer, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH)
+    std::wstring path(32768, L'\0');
+    const DWORD length =
+        GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= path.size())
         return {};
-    return fs::path(buffer).parent_path();
+    path.resize(length);
+    return fs::path(path).parent_path();
 #else
     char buffer[4096];
     const ssize_t length = ::readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);

@@ -9,6 +9,7 @@
 //     crash / hang / emit garbage on demand (validates the Crash,
 //     Timeout, and "unparseable worker output" classifications).
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/isolated_scanner.hpp>
 #include <pulp/host/scan_blacklist.hpp>
 #include <pulp/host/scanner.hpp>
@@ -25,6 +26,10 @@
 #include <optional>
 #include <string>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #ifndef PULP_ISOLATED_SCANNER_REAL_WORKER
 #error "PULP_ISOLATED_SCANNER_REAL_WORKER must point at the pulp-scan-worker binary"
 #endif
@@ -38,6 +43,11 @@ using pulp::host::IsolatedPluginScanner;
 using pulp::host::ScanStatus;
 
 namespace {
+
+#if defined(_WIN32)
+constexpr wchar_t kUnicodeInstallName[] = L"\u65e5\u672c\u8a9e-\U0001f3b5";
+constexpr wchar_t kWorkerFilename[] = L"pulp-scan-worker.exe";
+#endif
 
 struct ScratchDir {
     fs::path path;
@@ -149,6 +159,51 @@ TEST_CASE("IsolatedPluginScanner never publishes an inspector session",
     REQUIRE(result.descriptor.has_value());
     REQUIRE_FALSE(fs::exists(runtime_dir));
 }
+
+#if defined(_WIN32)
+TEST_CASE("find_scan_worker discovers a sibling in a Unicode Windows install",
+          "[host][isolated-scanner][scanner][windows]") {
+    const auto code_page = GetACP();
+    if (code_page != CP_UTF8 && code_page != 54936) {
+        BOOL used_default = FALSE;
+        REQUIRE(WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, kUnicodeInstallName,
+                                    -1, nullptr, 0, nullptr, &used_default) > 0);
+        REQUIRE(used_default);
+    }
+
+    std::wstring executable(32768, L'\0');
+    const DWORD length =
+        GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    REQUIRE(length > 0);
+    REQUIRE(length < executable.size());
+    executable.resize(length);
+
+    ScratchDir scratch("unicode-install");
+    const auto install = scratch.path / kUnicodeInstallName;
+    REQUIRE(fs::create_directory(install));
+    const auto probe = install / L"probe.exe";
+    REQUIRE(fs::copy_file(executable, probe));
+    REQUIRE(fs::copy_file(
+        pulp::host::detail::plugin_path_from_utf8(PULP_ISOLATED_SCANNER_REAL_WORKER),
+        install / kWorkerFilename));
+
+    pulp::platform::ProcessOptions options;
+    options.working_directory = pulp::host::detail::plugin_path_to_utf8(scratch.path);
+    options.timeout_ms = 10000;
+    const auto result = pulp::platform::ChildProcess::run(
+        pulp::host::detail::plugin_path_to_utf8(probe), {"[.unicode-worker-probe]"}, options);
+    INFO(result.stdout_output);
+    INFO(result.stderr_output);
+    REQUIRE_FALSE(result.timed_out);
+    REQUIRE(result.exit_code == 0);
+}
+
+TEST_CASE("find_scan_worker probe in the relocated executable", "[.unicode-worker-probe]") {
+    REQUIRE(_wputenv_s(L"PULP_SCAN_WORKER", L"") == 0);
+    const auto expected = fs::current_path() / kUnicodeInstallName / kWorkerFilename;
+    REQUIRE(pulp::host::find_scan_worker() == pulp::host::detail::plugin_path_to_utf8(expected));
+}
+#endif
 
 TEST_CASE("pulp-scan-worker command line reports usage and unsupported bundles",
           "[tools][scan-worker]") {

@@ -10,6 +10,7 @@
 #include <pulp/audio/buffer.hpp>
 #include <pulp/midi/buffer.hpp>
 #include "harness/rt_allocation_probe.hpp"
+#include "support/unique_temp_dir.hpp"
 #include <array>
 #include <algorithm>
 #include <atomic>
@@ -288,9 +289,8 @@ TEST_CASE("scan_clap_bundle_descriptors survives malformed bundle (dlopen-fail p
 TEST_CASE("PluginScanner LV2 bundle uses URI from manifest.ttl as unique_id",
           "[host][scanner][issue-491]") {
     namespace fs = std::filesystem;
-    auto tmp = fs::temp_directory_path() / "pulp_lv2_scan_test.lv2";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
+    pulp::test::ScopedTempDir scratch("pulp-lv2-scan");
+    const auto tmp = scratch.path / fs::path(u8"\u65e5\u672c\u8a9e-\U0001f3b5.lv2");
     fs::create_directories(tmp);
 
     // Minimal manifest.ttl in the canonical LV2 shape.
@@ -313,13 +313,15 @@ TEST_CASE("PluginScanner LV2 bundle uses URI from manifest.ttl as unique_id",
     opts.scan_clap = false;
     opts.scan_au = false;
     opts.scan_lv2 = true;
-    opts.extra_paths.push_back(tmp.parent_path().string());
+    opts.only_extra_paths = true;
+    opts.extra_paths.push_back(detail::plugin_path_to_utf8(scratch.path));
+    const auto bundle_path = detail::plugin_path_to_utf8(tmp);
 
     PluginScanner scanner;
     auto all = scanner.scan(opts);
     bool found = false;
     for (const auto& p : all) {
-        if (p.path == tmp.string()) {
+        if (p.path == bundle_path) {
             found = true;
             // The stable identifier is the URI from manifest.ttl.
             REQUIRE(p.unique_id == "http://example.com/plugins/PulpTestCompressor");
@@ -329,8 +331,6 @@ TEST_CASE("PluginScanner LV2 bundle uses URI from manifest.ttl as unique_id",
         }
     }
     REQUIRE(found);
-
-    fs::remove_all(tmp, ec);
 }
 
 TEST_CASE("PluginScanner LV2 bundle falls back to stem when manifest.ttl missing",
