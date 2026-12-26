@@ -695,6 +695,20 @@ unset(_ui_free_context_regression_include_file)
 # has no mode-1 slots, so the mode-1 fixture cannot be built: the test gets
 # RELOAD_EDITOR_NO_LEGACY_FIXTURE in its place and compiles that case out.
 if(NOT WIN32 AND TARGET pulp-format-core)
+    # The public reload shell header defaults the watcher to enabled.  The
+    # format-core target must publish the profile binding so release archives
+    # compile the watcher out and consumers see the same declaration set.
+    get_target_property(_reload_definitions pulp-format-core INTERFACE_COMPILE_DEFINITIONS)
+    if(NOT "PULP_RELOAD_DEV_WATCHER=$<BOOL:${PULP_DEV_BUILD}>" IN_LIST _reload_definitions)
+        message(FATAL_ERROR
+            "format-core must publish PULP_RELOAD_DEV_WATCHER=$<BOOL:${PULP_DEV_BUILD}>; "
+            "got [${_reload_definitions}]")
+    endif()
+    add_test(NAME format-reload-watcher-profile-binding
+        COMMAND ${CMAKE_COMMAND} -E true)
+    set_tests_properties(format-reload-watcher-profile-binding PROPERTIES
+        LABELS "format;reload;cmake")
+
     function(_pulp_reload_editor_fixture target generation legacy_view)
         add_library(${target} MODULE "${CMAKE_SOURCE_DIR}/test/fixtures/reload_logic_editor.cpp")
         set_target_properties(${target} PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON)

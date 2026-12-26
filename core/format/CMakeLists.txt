@@ -98,6 +98,14 @@ target_sources(pulp-format-core PRIVATE
     src/third_party_notices.cpp
 )
 
+# The reload shell header defaults its development watcher to enabled so that
+# standalone consumers get the useful developer behavior without extra flags.
+# A release profile must override that default on the core target itself.  The
+# definition is PUBLIC because the watcher-controlled declarations live in a
+# public header and every consumer must compile the same shell contract.
+target_compile_definitions(pulp-format-core PUBLIC
+    PULP_RELOAD_DEV_WATCHER=$<BOOL:${PULP_DEV_BUILD}>)
+
 # The view-free hot-reload editor shell. Its header is a small interface; the
 # reload stack it is built on (slot, controller, watcher, dlopen) stays in this
 # TU. Built on the desktop hosts where the reload shells run and are tested.

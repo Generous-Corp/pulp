@@ -104,7 +104,8 @@ class ReloadableShellCore : public Processor {
     static constexpr double kCrossfadeMs = 12.0;
 
     /// @param logic_path path to the logic shared library. Empty → resolve from
-    /// the `PULP_RELOAD_LOGIC_PATH` environment variable.
+    /// the `PULP_RELOAD_LOGIC_PATH` environment variable in a development
+    /// watcher build, or remain a passthrough shell in a release build.
     explicit ReloadableShellCore(std::string logic_path = {})
         : logic_path_(resolve_logic_path(std::move(logic_path))) {
         load_initial();
@@ -372,8 +373,10 @@ class ReloadableShellCore : public Processor {
     static std::string resolve_logic_path(std::string explicit_path) {
         if (!explicit_path.empty())
             return explicit_path;
+#if PULP_RELOAD_DEV_WATCHER
         if (const char* env = std::getenv("PULP_RELOAD_LOGIC_PATH"); env && *env)
             return std::string(env);
+#endif
         return {};
     }
 
@@ -421,8 +424,12 @@ class ReloadableShellCore : public Processor {
     void load_initial() {
         descriptor_ = default_descriptor();
         if (logic_path_.empty()) {
+#if PULP_RELOAD_DEV_WATCHER
             runtime::log_info("[reload-shell] no logic path (set PULP_RELOAD_LOGIC_PATH "
                               "or pass one); running as passthrough");
+#else
+            runtime::log_info("[reload-shell] no logic path (pass one); running as passthrough");
+#endif
             return;
         }
         // Load the initial image from a PRIVATE staged copy, never the watched
