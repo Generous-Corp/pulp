@@ -1817,6 +1817,12 @@ mode. Judging it by the SDK's mode instead failed the first Vellum-default
 release: its CLI host rightly declared GPU health. A matrix without
 `ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
 
+From the matrix's `sdk_license_texts_floor` on, the release verifier
+regenerates the expected Pulp notices from the selected release checkout.
+It checks the installed manifest, exact license texts, library attribution,
+and read permissions. Bundled Vellum notices are checked against the inventory
+pinned in `pulp.lock`. Releases below the floor keep their historical contract.
+
 The verifier reads each archive's format from its bytes, and the archive reader
 uses that one decision: gzip tar everywhere except Windows, whose CLI is a ZIP
 and whose SDK keeps the `.tar.gz` name over ZIP or tar data. A gzip archive must

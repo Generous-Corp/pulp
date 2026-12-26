@@ -26,6 +26,7 @@
 // Vendor-agnostic: no framework or vendor name appears in this file. Framework
 // identity is runtime DATA carried by the registry descriptor.
 
+#include "powershell_download.hpp"
 #include "tool_registry.hpp"
 #include "import_spi.hpp"
 
@@ -402,10 +403,7 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
     if (is_remote) {
 #ifdef _WIN32
         auto dl = pulp::platform::exec(
-            "powershell",
-            {"-Command", "Invoke-WebRequest -Uri '" + source + "' -OutFile '" +
-                             archive_path.string() + "'"},
-            300000);
+            "powershell", pulp::cli::powershell_download_arguments(source, archive_path), 300000);
 #else
         auto dl = pulp::platform::exec(
             "curl", {"-sSfL", "-o", archive_path.string(), source}, 300000);

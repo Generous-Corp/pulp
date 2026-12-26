@@ -160,6 +160,7 @@
    "tools/cli/cmd_pr.cpp",
    "tools/cli/cmd_sdk.cpp",
    "tools/cli/cmd_ship.cpp",
+   "tools/cli/cmd_upgrade.cpp",
    "tools/cli/cmd_version.cpp",
    "tools/cli/focused_build.cpp",
    "tools/cli/import_spi.cpp",
