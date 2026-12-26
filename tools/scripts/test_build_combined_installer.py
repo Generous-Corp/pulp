@@ -122,7 +122,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
         def tool(name: str, body: str) -> None:
             path = fake_bin / name
-            path.write_text("#!/bin/bash\n" + body)
+            path.write_text("#!/bin/bash\n" + body, encoding="utf-8")
             path.chmod(0o755)
 
         tool("mktemp", 'if [[ "$*" == -d ]]; then exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
@@ -191,10 +191,10 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<plist version="1.0"><dict>'
             "<key>CFBundleExecutable</key><string>Fixture</string>"
-            "</dict></plist>\n"
+            "</dict></plist>\n", encoding="utf-8"
         )
         executable = macos / "Fixture"
-        executable.write_text("#!/bin/bash\nexit 0\n")
+        executable.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
         executable.chmod(0o755)
 
         argv = [
@@ -234,7 +234,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
     def _run(self, fixture: dict) -> subprocess.CompletedProcess:
         return subprocess.run(
-            fixture["argv"], cwd=ROOT, env=fixture["env"], text=True,
+            fixture["argv"], cwd=ROOT, env=fixture["env"], text=True, encoding="utf-8",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
         )
 
@@ -248,9 +248,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             tmp = Path(raw)
             fixture = self._fixture(tmp, notary_rc=0, notary_delay="6")
             log = tmp / "run.log"
-            with log.open("w") as handle:
+            with log.open("w", encoding="utf-8") as handle:
                 proc = subprocess.Popen(
-                    fixture["argv"], cwd=ROOT, env=fixture["env"], text=True,
+                    fixture["argv"], cwd=ROOT, env=fixture["env"], text=True, encoding="utf-8",
                     stdout=handle, stderr=subprocess.STDOUT,
                 )
                 try:
@@ -258,7 +258,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     alive_when_seen = False
                     for _ in range(300):  # up to 30s, well inside the 6s wait
                         time.sleep(0.1)
-                        text = log.read_text(errors="replace")
+                        text = log.read_text(encoding="utf-8", errors="replace")
                         if "[heartbeat] notarization in progress" in text:
                             beats = text.count("[heartbeat] notarization in progress")
                             alive_when_seen = proc.poll() is None
@@ -268,12 +268,12 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     self.assertTrue(
                         alive_when_seen,
                         msg="no heartbeat observed while the run was still alive; "
-                            f"log so far:\n{log.read_text(errors='replace')}",
+                            f"log so far:\n{log.read_text(encoding='utf-8', errors='replace')}",
                     )
                     self.assertGreaterEqual(beats, 1)
                 finally:
                     proc.wait(timeout=120)
-            self.assertEqual(proc.returncode, 0, msg=log.read_text(errors="replace"))
+            self.assertEqual(proc.returncode, 0, msg=log.read_text(encoding="utf-8", errors="replace"))
 
     def test_cancelling_before_the_sleep_pid_is_known_signals_only_the_sleep(self) -> None:
         """A TERM can land between `sleep &` and recording its pid.
@@ -339,7 +339,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, msg=result.stdout)
             self.assertIn("id: 00000000-0000-0000-0000-000000000000", result.stdout)
             self.assertIn("notarytool-stderr-marker", result.stdout)
-            self.assertIn("stapler staple", fixture["staple"].read_text())
+            self.assertIn("stapler staple", fixture["staple"].read_text(encoding="utf-8"))
             self.assertIn("OK \u2192", result.stdout)
 
     def test_a_failed_notarization_never_reaches_stapler_staple(self) -> None:
@@ -387,7 +387,7 @@ class CombinedInstallerTest(unittest.TestCase):
 
     def _write_tool(self, directory: Path, name: str, body: str) -> None:
         path = directory / name
-        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
+        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
     def _run_installer(
@@ -700,7 +700,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                     "<plist version=\"1.0\"><dict>"
                     f"<key>CFBundleExecutable</key><string>{plugin_name}</string>"
-                    "</dict></plist>\n"
+                    "</dict></plist>\n", encoding="utf-8"
                 )
                 executable = macos / plugin_name
                 if macho_plugins:
@@ -780,7 +780,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{plugin_name}-{kind}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--plugin-scripts", kind, plugin_name, str(scripts)))
             def make_app(app_name: str) -> Path:
@@ -804,14 +804,14 @@ class CombinedInstallerTest(unittest.TestCase):
                     (vb / "XPCServices" / "Downloader.xpc" / "Contents").mkdir(parents=True)
                     (vb / "Updater.app" / "Contents" / "MacOS").mkdir(parents=True)
                     for exe in (vb / "Sparkle", vb / "Autoupdate"):
-                        exe.write_text("fixture\n")
+                        exe.write_text("fixture\n", encoding="utf-8")
                         exe.chmod(0o755)
                     (fw / "Versions" / "Current").symlink_to("B")
                 if embed_helper_in == app_name:
                     helper = bundle / "Contents" / "Helpers" / "Capture Helper.app" / "Contents" / "MacOS"
                     helper.mkdir(parents=True)
                     executable = helper / "Capture Helper"
-                    executable.write_text("fixture helper\n")
+                    executable.write_text("fixture helper\n", encoding="utf-8")
                     executable.chmod(0o755)
                     (helper / "libcapture.dylib").write_bytes(b"fixture dylib\n")
                 args.extend(("--app", title, str(bundle)))
@@ -819,7 +819,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{title}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--app-scripts", title, str(scripts)))
             # Apps nested under a product group, which are also forced on.
@@ -830,7 +830,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{title}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--app-scripts", title, str(scripts)))
             for bundle_name, title in product_titles or []:
@@ -932,18 +932,19 @@ class CombinedInstallerTest(unittest.TestCase):
                 cwd=ROOT,
                 env=env,
                 text=True,
+                encoding="utf-8",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
             )
             if signing_mutation:
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-                self.assertIn("libvellum-gpu.dylib", codesign_argv_capture.read_text())
+                self.assertIn("libvellum-gpu.dylib", codesign_argv_capture.read_text(encoding="utf-8"))
                 for provider in tmp.glob("*/Contents/Frameworks/libvellum-gpu.dylib"):
                     self.assertEqual(provider.read_bytes(), b"Vellum provider fixture\n")
                 pkg_components_capture.unlink(missing_ok=True)
                 completed = subprocess.run(args, cwd=ROOT, env=env, text=True,
-                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", check=False)
             self._last_returncode = completed.returncode
             self._last_installer_output = completed.stdout + completed.stderr
             self._last_wraptool_argv = (
@@ -984,25 +985,25 @@ class CombinedInstallerTest(unittest.TestCase):
                 msg=f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
             )
             relocation = (
-                relocation_capture.read_text()
+                relocation_capture.read_text(encoding="utf-8")
                 if relocation_capture.is_file()
                 else ""
             )
             self._last_pkgbuild_argv = (
-                pkg_argv_capture.read_text() if pkg_argv_capture.is_file() else ""
+                pkg_argv_capture.read_text(encoding="utf-8") if pkg_argv_capture.is_file() else ""
             )
             self._last_codesign_argv = (
-                codesign_argv_capture.read_text()
+                codesign_argv_capture.read_text(encoding="utf-8")
                 if codesign_argv_capture.is_file()
                 else ""
             )
             self._last_productbuild_argv = (
-                productbuild_argv_capture.read_text()
+                productbuild_argv_capture.read_text(encoding="utf-8")
                 if productbuild_argv_capture.is_file()
                 else ""
             )
             self._last_productsign_argv = (
-                productsign_argv_capture.read_text()
+                productsign_argv_capture.read_text(encoding="utf-8")
                 if productsign_argv_capture.is_file()
                 else ""
             )
@@ -1028,7 +1029,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 .read_bytes().endswith(b"stripped")
                 for bundle in plugin_bundles
             )
-            return capture.read_text(), relocation
+            return capture.read_text(encoding="utf-8"), relocation
 
     def test_development_vellum_runtime_is_rejected_before_signing(self) -> None:
         for fixture in ("file", "sidecar-symlink", "bundle-symlink"):
