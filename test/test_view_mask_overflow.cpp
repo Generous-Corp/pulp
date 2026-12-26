@@ -139,7 +139,11 @@ struct MaskSpyCanvas : pulp::canvas::RecordingCanvas {
 TEST_CASE("View::paint_all routes through save_layer_with_mask when mask-image is set",
           "[view][mask-image]") {
     pulp::view::View v;
-    v.set_bounds({0, 0, 100, 50});
+    v.set_bounds({10.625f, 20.25f, 100, 50});
+    // A browser device-grid capture may move the painted edge by half a CSS
+    // pixel while retaining fractional layout bounds. Mask coordinates are
+    // defined in the logical layer rect and must remain unchanged.
+    v.set_captured_box_paint_rect(10.5f, 20.0f, 110.5f, 70.0f, 2.0f);
     v.set_mask_image("linear-gradient(to bottom, black, transparent)");
     v.set_mask_size("100% 100%");
 
@@ -154,6 +158,29 @@ TEST_CASE("View::paint_all routes through save_layer_with_mask when mask-image i
     REQUIRE(m.h == 50);
     REQUIRE(m.mask_image == "linear-gradient(to bottom, black, transparent)");
     REQUIRE(m.mask_size == "100% 100%");
+}
+
+TEST_CASE("plain captured opacity layers use the snapped paint rectangle",
+          "[view][opacity][captured-paint]") {
+    pulp::view::View v;
+    v.set_bounds({10.625f, 20.25f, 100, 50});
+    v.set_opacity(0.5f);
+    v.set_captured_box_paint_rect(10.5f, 20.0f, 110.5f, 70.0f, 2.0f);
+
+    pulp::canvas::RecordingCanvas canvas;
+    v.paint_all(canvas);
+
+    const auto it = std::find_if(canvas.commands().begin(), canvas.commands().end(),
+                                 [](const auto& command) {
+                                     return command.type ==
+                                            pulp::canvas::DrawCommand::Type::save_layer;
+                                 });
+    REQUIRE(it != canvas.commands().end());
+    CHECK(it->f[0] == Catch::Approx(-0.125f));
+    CHECK(it->f[1] == Catch::Approx(-0.25f));
+    CHECK(it->f[2] == Catch::Approx(100.0f));
+    CHECK(it->f[3] == Catch::Approx(50.0f));
+    CHECK(it->f[4] == Catch::Approx(0.5f));
 }
 
 TEST_CASE("View::paint_all does NOT route through save_layer_with_mask when mask-image is empty",
