@@ -83,7 +83,7 @@ class BundleManifestTest(unittest.TestCase):
                     self.assertEqual(payload.main(), 2)
                     self.assertFalse(output.exists())
             payload.write_signed_payload_manifest(output, [root], ["^CVS$"])
-            self.assertEqual(list(json.loads(output.read_text())["payload"]), ["readable"])
+            self.assertEqual(list(json.loads(output.read_text(encoding="utf-8"))["payload"]), ["readable"])
 
     def test_install_collisions_include_directories_modes_and_unicode_in_both_orders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
