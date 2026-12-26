@@ -1063,9 +1063,14 @@ harness or `ctest`.
     first.
 - **MIR structural oracle** (`mir.py`, opt-in, license-fenced): aubio (`PULP_AUBIO_BIN`,
   GPL-3.0) — a *feature extractor*, NOT a quality metric, so it is a SEPARATE layer from
-  `perceptual.py`. Gives an independent onset-count cross-check under
-  `report["advisory"]["mir_oracles"]` to non-circularly validate `onset_drift`. ADVISORY,
-  never a gate/baseline. **License fence for both layers:** GPL tools (PEAQ/AQUA-Tk/aubio)
+  `perceptual.py`. Gives an independent onset-COUNT cross-check under
+  `report["advisory"]["mir_oracles"]`: it can hint at lost, doubled or merged hits, but hits
+  that move by a few ms leave the count unchanged, so it does not validate `onset_drift`.
+  `skipped` means not installed, `error` means it ran and gave no usable answer; only `ok`
+  carries a delta, so never read a missing delta as agreement. Any env-path adapter must
+  check the exit code and refuse output it does not recognise. The parser has only been
+  checked against stubs, not a real aubio. ADVISORY, never a
+  gate/baseline. **License fence for both layers:** GPL tools (PEAQ/AQUA-Tk/aubio)
   are reached ONLY via a developer-set env-path over a process boundary, never bundled,
   fetched, linked, or added to `tool-registry.json` — so no copyleft obligation attaches
   and no runtime warning is needed (consistent with how the lab already treats PEAQ).

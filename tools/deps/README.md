@@ -10,6 +10,7 @@ This directory is the machine-readable dependency inventory and update-validatio
 - `license_texts.py`: finds truncated license texts
 - `patches.json` — for each vendored or forked dependency, its upstream ref, the SHA-256 of each touched file at that ref, and the ordered patch files carried on top (`patches/<name>/*.patch`)
 - `check_patches.py` — copies the touched files to scratch, reverse-applies the patch series last to first, and requires the result to equal upstream byte for byte
+- `v8_notices.py` — writes the list of third-party code inside the pinned V8 library to `NOTICE.md` from the release's legal manifests (`--write`); `audit.py --strict` fails when the list is for another V8 or was edited by hand
 - `validate_hosts.py` — runs outer-loop validation locally and on optional SSH targets
 - `wgpu_native_digests.py` — computes the `sha256` (archive) and `tree_sha256` (extracted tree) pinned for each wgpu-native release asset in the manifest's `artifacts` list
 

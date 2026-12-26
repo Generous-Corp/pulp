@@ -222,7 +222,8 @@ A listener may close the editor it runs in, for example by setting a parameter
 that makes the host close the window. It runs to its end, but native calls after
 the close do nothing and return `undefined`. A `window` key event and the
 synthetic `document` `mousedown` go only to editors that are still open when
-their turn comes.
+their turn comes. The function that receives a native message from the plug-in
+follows the same rule.
 
 ## Pulp-specific author hints
 

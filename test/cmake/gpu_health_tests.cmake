@@ -44,12 +44,15 @@ if(APPLE AND NOT IOS AND NOT PULP_IOS AND PULP_ENABLE_GPU AND NOT _pulp_retired
     add_test(NAME gpu-dpr-calibration-failure-proof
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_SOURCE_DIR}/tools/scripts/test_gpu_dpr_calibration_failure_proof.py"
-                "$<TARGET_FILE:pulp-gpu-dpr-native-measurement>")
+                "$<TARGET_FILE_DIR:pulp-gpu-dpr-native-measurement>/$<TARGET_FILE_NAME:pulp-gpu-dpr-native-measurement>")
     # It drives the real producer: twenty fresh GPU processes precede the
     # calibration control, so this runs in minutes on dedicated hardware. The
     # `slow` label keeps it off the required gate, which neither builds the
     # producer nor configures PULP_BENCHMARK/PULP_TRACING; the test reports a
     # skip rather than a pass when either premise is absent.
+    # The path is spelled in two parts on purpose: CMake 4.5 records a build
+    # dependency for TARGET_FILE and reports the test Not Run when the
+    # EXCLUDE_FROM_ALL producer is absent, before the script can skip.
     set_tests_properties(gpu-dpr-calibration-failure-proof PROPERTIES
         LABELS "gpu;gpu-dpr;calibration;slow"
         RESOURCE_LOCK pulp_gpu
