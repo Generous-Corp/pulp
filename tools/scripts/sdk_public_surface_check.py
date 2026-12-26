@@ -194,7 +194,8 @@ def check(root: Path, base: str, candidate: str) -> list[str]:
     errors = _validate_policy(policy)
     if errors:
         return errors
-    if before.entry(POLICY):
+    previous = policy
+    if before.entry(POLICY) and before.entry(POLICY) != revision.entry(POLICY):
         previous = before.document(POLICY)
         errors = _validate_policy(previous)
         if errors:
@@ -215,6 +216,10 @@ def check(root: Path, base: str, candidate: str) -> list[str]:
 
     # Adapters share the SDK checks but have a separate framework census.
     headers.update(_headers(revision, ADAPTER_HEADER_ROOTS, errors, optional=True))
+    # Classifying a previously private directory as public exposes its existing
+    # files too, even if none of the blobs changed in this PR.
+    previous_roots = [*previous["public_header_roots"], *ADAPTER_HEADER_ROOTS]
+    original_headers = _headers(before, previous_roots, errors, optional=True)
     groups: dict[str, list[str]] = {}
     changed = set()
     for path in sorted(headers):
@@ -223,7 +228,7 @@ def check(root: Path, base: str, candidate: str) -> list[str]:
             errors.append(f"public header is not a regular Git blob: {path}")
             continue
         groups.setdefault(entry.object_id, []).append(path)
-        prior = before.entry(path)
+        prior = before.entry(path) if path in original_headers else None
         if prior == entry:
             continue
         changed.add(path)

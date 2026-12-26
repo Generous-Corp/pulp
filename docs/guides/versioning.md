@@ -65,6 +65,13 @@ Layer 3 (PR gate, authoritative)
 
 Every layer calls into the same two Python scripts — `tools/scripts/version_bump_check.py` and `tools/scripts/skill_sync_check.py`. Heuristics live in the scripts; layer differences are only about where and how the exit code is enforced.
 
+The required version and skill sync job also runs the
+[SDK public surface check](../reference/sdk-public-surface.md) on each pull
+request and merge group. It verifies the event commit and checks the full
+range against the resolved comparison base. Replay the committed change with
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
+This check covers public header sources. Test package contents separately.
+
 ---
 
 ## Platform-asymmetric gates

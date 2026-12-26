@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,14 +28,31 @@ DECLARED_SCRIPT_INPUTS = (
 
 
 class SdkPublicSurfaceCheckTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tempdir = tempfile.TemporaryDirectory()
-        self.root = Path(self.tempdir.name)
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        self.env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self.root / "empty-config")})
-        clean = patch.dict(os.environ, self.env, clear=True)
+    @classmethod
+    def setUpClass(cls):
+        # Copy a small committed tree, including its Git index, per test. This
+        # keeps cases independent without rebuilding the same history each time.
+        seed = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(seed.cleanup)
+        cls.template = Path(seed.name)
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        cls.env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(cls.template / "empty-config")})
+        clean = patch.dict(os.environ, cls.env, clear=True)
         clean.start()
-        self.addCleanup(clean.stop)
+        cls.addClassCleanup(clean.stop)
+        builder = cls()
+        builder.root = cls.template
+        builder._create_fixture()
+        cls.headers, cls.base = builder.headers, builder.base
+
+    def setUp(self):
+        case = tempfile.TemporaryDirectory()
+        self.addCleanup(case.cleanup)
+        self.root = Path(case.name)
+        shutil.copytree(self.template, self.root, dirs_exist_ok=True)
+        self.policy = json.loads((self.root / gate.POLICY).read_text(encoding="utf-8"))
+
+    def _create_fixture(self):
         self.headers = {
             "fixture/audio/include": "pulp/audio/one.hpp",
             "fixture/view/audio/include": "pulp/view/audio/two.hpp",
@@ -55,14 +73,11 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         }
         self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
         self._write("tools/scripts/sdk_public_surface_check.py", CHECKER_PATH.read_text(encoding="utf-8"))
-        self._git("init", "-q")
+        self._git("init", "--template=", "-q")
         self._git("config", "user.email", "test@example.invalid")
         self._git("config", "user.name", "SDK test")
         self._commit("base")
         self.base = self._git("rev-parse", "HEAD").strip()
-
-    def tearDown(self) -> None:
-        self.tempdir.cleanup()
 
     def _git(self, *args: str) -> str:
         result = subprocess.run(["git", *args], cwd=self.root, text=True, encoding="utf-8",
@@ -104,6 +119,19 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.assertEqual(self._check(), [])
         self._write(filename, "struct NeutralForge {}; struct ForgeThing {};")
         self._commit("extra term")
+        self.assertIn("introduces product term", str(self._check()))
+
+    def test_newly_exposed_existing_header_is_checked(self):
+        header = "extra/include/pulp/thing.hpp"
+        self._write(header, "class PhysicalStudio {};")
+        self._commit("consumer-only source")
+        self.base = self._git("rev-parse", "HEAD").strip()
+        data = self._inventory()
+        data["public_headers_by_root"]["extra/include"] = ["pulp/thing.hpp"]
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self.policy["public_header_roots"].append("extra/include/pulp")
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._commit("expose as public header")
         self.assertIn("introduces product term", str(self._check()))
 
     def test_clean_source_passes(self) -> None:
@@ -155,23 +183,25 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = self._check()
         self.assertTrue(any("product term" in e for e in errors), errors)
 
-    @unittest.skipIf(os.name == "nt", "symlink support depends on developer mode")
     def test_public_symlink_fails(self) -> None:
-        path = self.root / "fixture/audio/include/pulp/audio/link.hpp"
-        path.symlink_to("one.hpp")
+        path = "fixture/audio/include/pulp/audio/link.hpp"
         data = self._inventory()
         data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/link.hpp")
         self._write("docs/status/consumption-profiles.json", json.dumps(data))
-        self._commit("symlink header")
-        errors = self._check()
-        self.assertTrue(any("not a regular Git blob" in e for e in errors), errors)
+        # Git's index represents both file modes on filesystems without symlinks
+        # or executable bits. These must fail even with core.filemode=false.
+        self._write(path, "one.hpp")
+        self._git("add", ".")
+        oid = self._git("rev-parse", ":" + path).strip()
+        self._git("update-index", "--cacheinfo", "120000", oid, path)
+        self._git("commit", "-qm", "symlink header")
+        self.assertIn("not a regular Git blob", str(self._check()))
 
     def test_public_executable_mode_fails(self) -> None:
-        path = self.root / "fixture/audio/include" / self.headers["fixture/audio/include"]
-        path.chmod(0o755)
-        self._commit("executable header")
-        errors = self._check()
-        self.assertTrue(any("not a regular Git blob" in e for e in errors), errors)
+        self._git("config", "core.filemode", "false")
+        self._git("update-index", "--chmod=+x", "fixture/audio/include/pulp/audio/one.hpp")
+        self._git("commit", "-qm", "executable header")
+        self.assertIn("not a regular Git blob", str(self._check()))
 
     def test_policy_root_and_term_removal_fails(self) -> None:
         policy = dict(self.policy)
