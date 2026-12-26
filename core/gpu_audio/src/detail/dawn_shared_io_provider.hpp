@@ -1,7 +1,8 @@
 #pragma once
 
-#include "shared_io_wavenet_spec.hpp"
+#include "shared_io_a2_spec.hpp"
 #include "shared_io_arena.hpp"
+#include "shared_io_wavenet_spec.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -66,6 +67,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         CancelReadbackMapping,
         RetireAfterReadbackSuccess,
         FirstDrainFailure,
+        CancelA2ReadbackBeforeQueue,
+        FailFirstA2HistoryFence,
     };
 
     struct Options {
@@ -91,6 +94,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         // expiry drain() abandons to quarantine: the device is destroyed and
         // every slot stays pinned until a later drain() observes disposal.
         std::uint64_t drain_budget_ns = 0;
+        // Opt-in quiescent readback for the A2 counter wrap test only.
+        bool enable_a2_position_probe_for_testing = false;
     };
 
     struct CreateResult {
@@ -114,6 +119,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::uint64_t host_frees = 0;
         std::uint64_t drain_calls = 0;
         std::uint64_t failed_drains = 0;
+        std::uint64_t a2_history_fences = 0;
+        std::uint64_t a2_history_completions = 0;
         std::uint64_t terminal_busy_retries = 0;
         std::uint64_t fault_injections = 0;
         std::uint64_t process_events_calls = 0;
@@ -163,6 +170,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // require an instance-qualified submit token before they can be enabled.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
+    // Factory for the provider-owned A2 causal neural program. Its weights,
+    // parameters, and history remain in provider-owned Dawn buffers.
+    std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     ~DawnSharedIoProvider() override;
 
     DawnSharedIoProvider(const DawnSharedIoProvider&) = delete;
@@ -215,6 +225,24 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // 2 s deadline passes; host-thread test and diagnostic use only, while no
     // submission is in flight.
     bool read_wavenet_stream_position(std::uint32_t& position) noexcept;
+
+    bool prepare_a2_program(const A2ProgramSpec& spec,
+                            std::span<const SlotBufferHandle> slots) noexcept;
+    bool submit_a2_program(const SlotResources&, SlotToken,
+                           std::shared_ptr<SharedIoTerminalInbox>) noexcept;
+    bool release_a2_program() noexcept;
+    // Quiescent reset of the provider-owned A2 causal state. This operation
+    // uses queue ordering and never performs a blocking readback.
+    bool reset_a2_history(std::uint32_t next_position = 0) noexcept;
+    // Includes failures still quarantined until the physical drain.
+    bool a2_failed() const noexcept;
+    // Test-only dispatcher observation after service, before the physical drain.
+    // Does not pump callbacks or alter submission state.
+    bool a2_failure_consumed_for_testing(std::uint64_t sequence) const noexcept;
+    // Host-only diagnostic. Requires explicit opt-in and zero pending submissions.
+    // The budget is capped at two seconds. Zero tests timeout without pumping callbacks.
+    std::optional<std::uint32_t>
+    read_a2_position_for_testing(std::uint64_t timeout_ns = 2'000'000'000) noexcept;
 
   private:
     friend class DawnSharedIoConvolutionProgram;

@@ -1,29 +1,33 @@
 # Private A2 provider integration status
 
-This bounded base adds the deterministic `A2CpuReference`, the private WGSL
-shader-plan invariants, and a provider-owned CPU fallback with persistent causal
-state. The registered execution-proof suite checks deterministic output,
-multi-block lifecycle, and stream ordering. It does not execute Dawn or Metal,
-establish realtime behavior, or establish eligibility.
+The contract head supplies the deterministic `A2CpuReference`, the private
+`A2ProgramSpec`, and the reset and sequencing safeguards. This successor adds
+the bounded Dawn provider seam without adding a public session or dispatcher.
+`DawnSharedIoA2Program` copies the validated model descriptor at preparation.
+`DawnSharedIoProvider` owns the weights, device position, persistent causal
+history, and one validated bind group per live slot. A2 submissions use the
+existing terminal, staged-readback, device-loss, and physical-drain machinery.
 
-The next provider seam is currently blocked at the source level. The repository
-now has an `A2ProgramSpec`, `A2ShaderPlan`, and CPU fallback, but
-`DawnSharedIoProvider` can allocate its fixed input/output slot resources and can
-dispatch a prepared program with staged readback only for its existing
-`SharedIoConvolutionProgramSpec` and `WavenetProgramSpec` variants.
-`submit_impl()` selects those plans by an internal kind and otherwise dispatches
-the provider's fixed identity pipeline. The Dawn provider still has no A2
-program variant, persistent history allocation, A2 bind-group construction, or
-provider submit kind that can connect `A2ShaderPlan` and `kA2Wgsl` to the
-existing slot lifecycle.
+The private WGSL source uses one 64-lane workgroup. Every lane reaches the
+storage barriers, each layer publishes its causal ring before its consumers
+read it, and the device position advances once per dispatch. `A2ShaderPlan`
+reserves power-of-two rings for every layer and the output head. The provider
+rejects mismatched slot identity, retired generations, undersized buffers,
+sequence gaps, and a second prepared A2 program before it allocates Dawn
+resources. Queue-ordered clear and position writes implement the quiescent
+history reset seam.
 
-Adding that connection safely requires a separate private `DawnSharedIoProvider`
-program variant that owns the weight/parameter/history buffers, creates one
-bind group per slot, validates slot byte sizes before allocation, and selects
-the A2 dispatch while retaining the existing terminal/readback path. Reusing
-the generic identity pipeline would silently execute the wrong shader. Reusing
-the WaveNet plan would alias incompatible history layouts. Dawn implementation,
-Metal execution, and any diagnostic readback remain deferred to that follow-up.
+The exact-provider proof is opt-in with `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`.
+It prepares two staged slots at block size 64, submits overlapping blocks,
+compares three ordered blocks against the scalar oracle, rejects a sequence
+gap without contaminating the stream, reads the device position, resets history
+and position, and proves a fresh block after reset. The retained Release proof
+used Dawn revision `34b40be8613254ef6e726db2c1f856707f9fbfb5` and archive
+SHA-256 `dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060`.
 
-The next provider implementation must use the governed SDK selection and retain
-the existing hash validation. No local SDK path is part of this contract.
+Residual work remains deliberately private. The A2-specific fault matrix for
+loss, staged map cancellation, history-fence failure, and drain quarantine
+needs a separate adversarial pass. A public A2 session or dispatcher, realtime
+qualification, and product eligibility are deferred. The existing CPU fallback
+and generic Dawn conformance tests remain the fallback and provider lifecycle
+receipts for this stage.
