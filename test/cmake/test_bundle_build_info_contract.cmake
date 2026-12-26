@@ -204,6 +204,89 @@ foreach(_case "Darwin=Resources" "=Resources" "iOS=" "tvOS=" "watchOS=" "visionO
     _expect("bundle resource subdir for '${_system}'" "${_subdir}" "${_expected}")
 endforeach()
 
+# 9a. An installed SDK contributes archive identities from its own provenance
+# records.  The fixture stands in for find_package(Pulp)'s PULP_SDK_DIR and
+# keeps the values independent from the source checkout's pins.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7")
+file(WRITE "${_sdk_fixture}/sdk-provenance.json"
+    "{\"schema\":\"pulp.sdk-provenance.v1\",\"archive_sha256\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}\n")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.json"
+    "{\"schema\":\"pulp.vellum-sdk-provenance.v1\",\"source\":\"pinned-release\",\"verified\":true,\"tag\":\"v9.8.7\",\"version\":\"9.8.7\",\"archive_sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"manifest_sha256\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\"}\n")
+set(PULP_SDK_DIR "${_sdk_fixture}")
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("installed SDK archive identity" "${_sdk_archive}"
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+_expect("installed Vellum version" "${_vellum_version}" "9.8.7")
+_expect("installed Vellum archive identity" "${_vellum_archive}"
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+file(REMOVE_RECURSE "${_sdk_fixture}")
+unset(PULP_SDK_DIR)
+
+# A record with the wrong schema/source/verification state is rejected rather
+# than silently producing a partially trusted build-info record.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-invalid-vellum")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.json"
+    "{\"schema\":\"wrong.schema\",\"source\":\"local\",\"verified\":false,\"tag\":\"v9.8.7\",\"version\":\"9.8.7\",\"archive_sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"manifest_sha256\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\"}\n")
+set(_invalid_script "${WORK_DIR}/invalid-vellum.cmake")
+file(WRITE "${_invalid_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_invalid_script}"
+    RESULT_VARIABLE _invalid_result OUTPUT_QUIET ERROR_QUIET)
+if(_invalid_result EQUAL 0)
+    message(FATAL_ERROR "invalid Vellum provenance record was accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}")
+unset(PULP_SDK_DIR)
+
+# A second version directory cannot be ignored as stale data.  The installed
+# SDK must have one authoritative Vellum release record.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-stale-vellum")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.6")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.json" "{}\n")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.6/pulp-vellum-provenance.json" "{}\n")
+set(_stale_script "${WORK_DIR}/stale-vellum.cmake")
+file(WRITE "${_stale_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_stale_script}"
+    RESULT_VARIABLE _stale_result OUTPUT_QUIET ERROR_QUIET)
+if(_stale_result EQUAL 0)
+    message(FATAL_ERROR "stale Vellum version directories were accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}")
+unset(PULP_SDK_DIR)
+
+# A symlinked version directory cannot smuggle a record from outside the SDK.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-symlink-vellum")
+set(_vellum_real "${WORK_DIR}/vellum-real-record")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk" "${_vellum_real}")
+file(WRITE "${_vellum_real}/pulp-vellum-provenance.json" "{}\n")
+file(CREATE_LINK "${_vellum_real}" "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7" SYMBOLIC)
+set(_symlink_script "${WORK_DIR}/symlink-vellum.cmake")
+file(WRITE "${_symlink_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_symlink_script}"
+    RESULT_VARIABLE _symlink_result OUTPUT_QUIET ERROR_QUIET)
+if(_symlink_result EQUAL 0)
+    message(FATAL_ERROR "symlinked Vellum version directory was accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}" "${_vellum_real}")
+unset(PULP_SDK_DIR)
+
+# Source-tree builds have no installed archive marker.  They remain valid and
+# emit null identities instead of borrowing a digest from another checkout.
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("source SDK archive identity is empty" "${_sdk_archive}" "")
+_expect("source Vellum archive identity is empty" "${_vellum_archive}" "")
+
 # 10. Retiring an earlier layout's Resources/ in a shallow bundle: Pulp's own
 #     records are deleted, the directory goes once that leaves it empty, and
 #     anything else the bundle put there is kept.
