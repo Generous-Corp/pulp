@@ -162,6 +162,39 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = policy.check(root, None, prefix)
         self.assertTrue(any("product-specific path term" in error for error in errors))
 
+    def test_staged_prefix_missing_header_fails(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        (prefix / "include/pulp/audio").mkdir(parents=True)
+        errors = policy.check(root, None, prefix)
+        self.assertTrue(any("missing public header" in error for error in errors))
+
+    def test_staged_prefix_hash_mismatch_fails(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_text("tampered\n", encoding="utf-8")
+        errors = policy.check(root, None, prefix)
+        self.assertTrue(any("differs from source revision" in error for error in errors))
+
+    def test_staged_prefix_scans_product_paths_outside_include(self) -> None:
+        root = self.make_repo()
+        policy_document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text(encoding="utf-8"))
+        policy_document["product_terms"] = ["private product"]
+        (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(policy_document), encoding="utf-8")
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        (prefix / "assets/private-product-profile.json").parent.mkdir(parents=True)
+        (prefix / "assets/private-product-profile.json").write_text("{}\n", encoding="utf-8")
+        errors = policy.check(root, None, prefix)
+        self.assertTrue(any("product-specific path term" in error for error in errors))
+
     def test_candidate_checkout_policy_passes(self) -> None:
         # The source-selftest lane runs this fixture module from the candidate
         # checkout. Keep the fixture cases above, but also evaluate the exact
