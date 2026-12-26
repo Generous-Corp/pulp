@@ -597,8 +597,7 @@ static bool download_file(const std::string& url, const fs::path& dest) {
     fs::create_directories(dest.parent_path());
 #ifdef _WIN32
     auto r = pulp::platform::exec(
-        "powershell",
-        {"-NoProfile", "-Command", pulp::cli::powershell_download(url, dest.string())}, 60000);
+        "powershell", pulp::cli::powershell_download_arguments(url, dest.string()), 60000);
 #else
     auto r = pulp::platform::exec("curl", {"-sSfL", "-o", dest.string(), url}, 60000);
 #endif

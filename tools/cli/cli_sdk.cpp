@@ -115,8 +115,7 @@ static int download_file(const std::string& url, const std::string& dest,
                          const std::string& label) {
 #ifdef _WIN32
     const auto result = pulp::platform::exec(
-        "powershell", {"-NoProfile", "-Command", pulp::cli::powershell_download(url, dest)},
-        300000);
+        "powershell", pulp::cli::powershell_download_arguments(url, dest), 300000);
     if (!result.stderr_output.empty())
         std::cerr << result.stderr_output;
     return result.exit_code;

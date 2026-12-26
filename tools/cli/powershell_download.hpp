@@ -1,22 +1,61 @@
 #pragma once
 
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace pulp::cli {
 
-// The PowerShell command that downloads `url` to the file `dest`, for
-// `powershell -Command`. The progress bar of Windows PowerShell 5 makes a large
-// download many times slower: 88 seconds instead of 0.2 for the CLI archive.
+inline std::string base64_encode(std::string_view input) {
+    constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string output;
+    output.reserve((input.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < input.size(); i += 3) {
+        const auto a = static_cast<unsigned char>(input[i]);
+        const auto b = i + 1 < input.size() ? static_cast<unsigned char>(input[i + 1]) : 0;
+        const auto c = i + 2 < input.size() ? static_cast<unsigned char>(input[i + 2]) : 0;
+        output += alphabet[a >> 2];
+        output += alphabet[((a & 0x03) << 4) | (b >> 4)];
+        output += i + 1 < input.size() ? alphabet[((b & 0x0f) << 2) | (c >> 6)] : '=';
+        output += i + 2 < input.size() ? alphabet[c & 0x3f] : '=';
+    }
+    return output;
+}
+
+inline std::string base64_utf16le(std::string_view input) {
+    std::string utf16le;
+    utf16le.reserve(input.size() * 2);
+    for (const unsigned char c : input) {
+        utf16le.push_back(static_cast<char>(c));
+        utf16le.push_back('\0');
+    }
+    return base64_encode(utf16le);
+}
+
+// Base64 payload for a fixed PowerShell downloader. URL and destination are
+// base64 encoded before being inserted into the script, so they remain data
+// even when they contain quotes or other PowerShell syntax. The encoded command
+// also keeps the Windows PowerShell 5 progress bar disabled for large downloads.
 inline std::string powershell_download(const std::string& url, const std::string& dest) {
-    // A single-quoted PowerShell string takes everything literally but the quote.
-    const auto literal = [](const std::string& text) {
-        std::string out = "'";
-        for (const char c : text)
-            out += c == '\'' ? std::string("''") : std::string(1, c);
-        return out + "'";
-    };
-    return "$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri " +
-           literal(url) + " -OutFile " + literal(dest);
+    const auto url_data = base64_encode(url);
+    const auto dest_data = base64_encode(dest);
+    const std::string script =
+        "$ProgressPreference='SilentlyContinue';"
+        "$u=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+        url_data + "'));" + "$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+        dest_data + "'));" + "Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $d";
+    return base64_utf16le(script);
+}
+
+inline std::vector<std::string> powershell_download_arguments(const std::string& url,
+                                                              const std::string& dest) {
+    return {"-NoProfile", "-EncodedCommand", powershell_download(url, dest)};
+}
+
+inline std::string powershell_download_shell_command(const std::string& url,
+                                                     const std::string& dest) {
+    const auto args = powershell_download_arguments(url, dest);
+    return "powershell " + args[0] + " " + args[1] + " " + args[2];
 }
 
 } // namespace pulp::cli

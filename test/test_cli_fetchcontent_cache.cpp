@@ -1012,13 +1012,22 @@ TEST_CASE("SDK copy fallback tolerates a source that cannot be deleted",
 #endif
 }
 
-TEST_CASE("a PowerShell download has no progress bar and takes names literally",
+TEST_CASE("a PowerShell download passes names as data, outside command text",
           "[cli][cache][windows]") {
-    const auto command =
-        pulp::cli::powershell_download("https://example.invalid/a.zip", "C:\\Users\\O'Neil\\a.zip");
-    CHECK(command.rfind("$ProgressPreference = 'SilentlyContinue'; ", 0) == 0);
-    CHECK(command.find("Invoke-WebRequest -UseBasicParsing") != std::string::npos);
-    CHECK(command.find("-OutFile 'C:\\Users\\O''Neil\\a.zip'") != std::string::npos);
-    // The callers put it in double quotes.
-    CHECK(command.find('"') == std::string::npos);
+    const auto url = "https://example.invalid/\xE2\x80\x99"
+                     "a.zip";
+    const auto dest = "C:\\Users\\O'Neil\\a.zip";
+    const auto args = pulp::cli::powershell_download_arguments(url, dest);
+    REQUIRE(args.size() == 3);
+    CHECK(args[0] == "-NoProfile");
+    CHECK(args[1] == "-EncodedCommand");
+    CHECK(args[2].find(url) == std::string::npos);
+    CHECK(args[2].find(dest) == std::string::npos);
+    CHECK(args[2].find("Invoke-WebRequest") == std::string::npos);
+    CHECK(pulp::cli::powershell_download(url, dest) !=
+          pulp::cli::powershell_download("https://example.invalid/other.zip", dest));
+    const auto command = pulp::cli::powershell_download_shell_command(url, dest);
+    CHECK(command.find(url) == std::string::npos);
+    CHECK(command.find(dest) == std::string::npos);
+    CHECK(command.find("powershell -NoProfile -EncodedCommand ") == 0);
 }

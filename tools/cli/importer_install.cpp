@@ -402,11 +402,9 @@ ImporterInstallResult install_importer(const ToolDescriptor& tool,
 
     if (is_remote) {
 #ifdef _WIN32
-        auto dl =
-            pulp::platform::exec("powershell",
-                                 {"-NoProfile", "-Command",
-                                  pulp::cli::powershell_download(source, archive_path.string())},
-                                 300000);
+        auto dl = pulp::platform::exec(
+            "powershell", pulp::cli::powershell_download_arguments(source, archive_path.string()),
+            300000);
 #else
         auto dl = pulp::platform::exec(
             "curl", {"-sSfL", "-o", archive_path.string(), source}, 300000);

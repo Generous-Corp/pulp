@@ -716,8 +716,7 @@ int cmd_cache(const std::vector<std::string>& args) {
 
         std::string download_cmd;
 #ifdef _WIN32
-        download_cmd = "powershell -NoProfile -Command \"" +
-                       pulp::cli::powershell_download(url, sdk_cache.string()) + "\"";
+        download_cmd = pulp::cli::powershell_download_shell_command(url, sdk_cache.string());
 #else
         download_cmd = "curl -fSL -o " + sdk_cache.string() + " " + url;
 #endif
