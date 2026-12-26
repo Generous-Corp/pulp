@@ -87,6 +87,9 @@ enum class GpuAudioProgramError : std::uint8_t {
     // validate_gpu_audio_capability() rejects as CpuProviderOnGpuPath, so
     // such a program could never bind. Appended.
     CpuProviderOnGpuPath = 24,
+    // The selected provider has not authenticated an implementation for this
+    // program kind. This keeps unsupported A2 descriptors fail-closed.
+    CapabilityProgramKindUnavailable = 25,
 };
 
 /// Backend-neutral metadata for a typed program prepared for a fixed audio
@@ -216,6 +219,10 @@ validate_gpu_audio_program(const GpuAudioProgramDescriptor& program,
         return {GpuAudioProgramError::CapabilityProviderMismatch};
     if (program.miss_policy == MissPolicy::CpuFallback && !capability.fallback_available)
         return {GpuAudioProgramError::CapabilityFallbackUnavailable};
+    // NeuralA2 is descriptive until a provider-owned A2 program variant is
+    // authenticated. The current capability report carries no kind witness.
+    if (program.kind == GpuAudioProgramKind::NeuralA2)
+        return {GpuAudioProgramError::CapabilityProgramKindUnavailable};
     // The checks above compare the two sides. A report can agree with the
     // descriptor on every compared field and still contradict itself, for
     // example an out-of-domain enum in a field the descriptor leaves Unknown.

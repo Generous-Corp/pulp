@@ -589,6 +589,24 @@ TEST_CASE("GpuAudioProgramDescriptor rejects capability drift before execution",
           GpuAudioProgramError::CapabilityFallbackPolicyMismatch);
 }
 
+TEST_CASE("GpuAudioProgramDescriptor refuses A2 until the provider authenticates its kind",
+          "[gpu_audio][program][a2][negative]") {
+    auto program = valid_shared_program();
+    program.kind = GpuAudioProgramKind::NeuralA2;
+    GpuAudioCapabilityReport capability;
+    capability.path = GpuAudioExecutionPath::SharedMemory;
+    capability.provider = GpuAudioProvider::Dawn;
+    capability.eligibility = GpuAudioEligibility::Eligible;
+    capability.fallback_policy = MissPolicy::CpuFallback;
+    capability.prepared_lead_blocks = 2;
+    capability.prepared = true;
+    capability.fallback_available = true;
+    capability.unavailable_reason = GpuAudioUnavailableReason::None;
+
+    CHECK(validate_gpu_audio_program(program, capability).error ==
+          GpuAudioProgramError::CapabilityProgramKindUnavailable);
+}
+
 namespace pulp::gpu_audio::test_detail {
 
 class RealtimeHookNode : public GpuAudioNode {

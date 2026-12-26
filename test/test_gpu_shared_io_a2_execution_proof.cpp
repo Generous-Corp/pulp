@@ -67,6 +67,34 @@ TEST_CASE("A2 private execution proof is deterministic and causal", "[gpu_audio]
     }
 }
 
+TEST_CASE("A2 CPU proof matches immutable independent golden vectors",
+          "[gpu_audio][a2][execution][golden]") {
+    // These vectors come from a separately implemented scalar model fixture,
+    // kept immutable so changing the production reference and the oracle
+    // together cannot make this proof pass. The fixture uses the Lite topology,
+    // deterministic weights from make_spec, and sin(i * .17).
+    constexpr std::array<float, 8> first{0.0938058197f, 0.0938930213f, 0.0939881951f,
+                                         0.0940900370f, 0.0941968113f, 0.0943063498f,
+                                         0.0944163799f, 0.0945245922f};
+    constexpr std::array<float, 8> second{0.0950251445f, 0.0949795693f, 0.0949475169f,
+                                          0.0949283838f, 0.0949210972f, 0.0949242711f,
+                                          0.0949364007f, 0.0949553996f};
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    A2CpuReference reference(spec);
+    REQUIRE(reference.valid());
+    std::vector<float> input(spec.block_size), output(spec.block_size);
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = std::sin(static_cast<float>(i) * 0.17f);
+    REQUIRE(reference.process(input, output));
+    for (std::size_t i = 0; i < first.size(); ++i)
+        CHECK(output[i] == Catch::Approx(first[i]).margin(1.0e-6f));
+    REQUIRE(reference.process(input, output));
+    for (std::size_t i = 0; i < second.size(); ++i)
+        CHECK(output[i] == Catch::Approx(second[i]).margin(1.0e-6f));
+}
+
 TEST_CASE("A2 proof carries the private WGSL execution source", "[gpu_audio][a2][execution]") {
     CHECK(kA2Wgsl.find("@compute") != std::string_view::npos);
     CHECK(kA2Wgsl.find("leaky_relu") != std::string_view::npos);
@@ -128,5 +156,89 @@ TEST_CASE("CPU provider A2 fallback preserves causal state and lifecycle",
         CHECK(actual == expected);
         REQUIRE(session.release_output({output->token}));
     }
+    REQUIRE(session.release());
+}
+
+TEST_CASE("CPU provider A2 fallback refuses sequence gaps and preserves state",
+          "[gpu_audio][a2][cpu-provider][negative]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    auto provider = std::make_unique<CpuSharedIoArenaProvider>();
+    auto program = provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoProgramSession session;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    REQUIRE(session.prepare({std::move(provider), std::move(program)},
+                            {.slots = 2,
+                             .input_bytes_per_slot = bytes,
+                             .output_bytes_per_slot = bytes,
+                             .storage_kind = SharedIoArenaProvider::StorageKind::Staged}));
+    std::vector<float> input(spec.block_size, 0.25f);
+    auto first = session.acquire_input(0, 0);
+    REQUIRE(first);
+    std::memcpy(first->bytes.data(), input.data(), bytes);
+    REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(first->token)));
+    session.service(1);
+    const auto first_completion = session.pop_completion();
+    REQUIRE(first_completion);
+    auto first_output = session.acquire_output(*first_completion);
+    REQUIRE(first_output);
+    REQUIRE(session.release_output({first_output->token}));
+
+    auto gap = session.acquire_input(2, 0);
+    REQUIRE(gap);
+    std::memcpy(gap->bytes.data(), input.data(), bytes);
+    CHECK_FALSE(session.submit(SharedIoProgramSession::SubmitToken::admit(gap->token)));
+    // submit() consumes and discards the refused lease, so no terminal or
+    // second cancellation is possible for the gap.
+    CHECK_FALSE(session.cancel(SharedIoProgramSession::SubmitToken::admit(gap->token)));
+    CHECK_FALSE(session.pop_completion());
+
+    auto continuation = session.acquire_input(1, 0);
+    REQUIRE(continuation);
+    std::memcpy(continuation->bytes.data(), input.data(), bytes);
+    REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(continuation->token)));
+    session.service(2);
+    const auto completion = session.pop_completion();
+    REQUIRE(completion);
+    auto output = session.acquire_output(*completion);
+    REQUIRE(output);
+    REQUIRE(session.release_output({output->token}));
+    REQUIRE(session.release());
+}
+
+TEST_CASE("CPU provider A2 fallback handles the sequence wrap boundary",
+          "[gpu_audio][a2][cpu-provider][negative]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    auto provider = std::make_unique<CpuSharedIoArenaProvider>();
+    auto program = provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoProgramSession session;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    REQUIRE(session.prepare({std::move(provider), std::move(program)},
+                            {.slots = 2,
+                             .input_bytes_per_slot = bytes,
+                             .output_bytes_per_slot = bytes,
+                             .storage_kind = SharedIoArenaProvider::StorageKind::Staged}));
+    std::vector<float> input(spec.block_size, 0.25f);
+    for (const auto sequence : {UINT64_MAX - 1u, UINT64_MAX}) {
+        auto lease = session.acquire_input(sequence, 0);
+        REQUIRE(lease);
+        std::memcpy(lease->bytes.data(), input.data(), bytes);
+        REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(lease->token)));
+        session.service(sequence);
+        const auto completion = session.pop_completion();
+        REQUIRE(completion);
+        auto output = session.acquire_output(*completion);
+        REQUIRE(output);
+        REQUIRE(session.release_output({output->token}));
+    }
+    auto wrapped = session.acquire_input(0, 0);
+    REQUIRE(wrapped);
+    CHECK_FALSE(session.submit(SharedIoProgramSession::SubmitToken::admit(wrapped->token)));
+    CHECK_FALSE(session.cancel(SharedIoProgramSession::SubmitToken::admit(wrapped->token)));
     REQUIRE(session.release());
 }
