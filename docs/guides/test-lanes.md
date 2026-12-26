@@ -31,6 +31,11 @@ The nightly sanitizer lane reports through the off-gate reporter. Its reporting
 job needs `actions: read` (to quote the failing log) in addition to
 `issues: write`; this changes no trigger or cadence.
 
+RealtimeSanitizer is not part of the nightly: its job runs on
+`workflow_dispatch` only, so nothing runs it on a schedule. It is Linux-only,
+and a runner selector that names another OS is replaced by `ubuntu-24.04` with a
+warning.
+
 The retired MacPro Linux pool is also excluded from workflow routing. If the
 legacy `PULP_LOCAL_LINUX_RUNS_ON_JSON` or `PULP_AUTO_LINUX_RUNS_ON_JSON`
 setting still contains `pulp-host-macpro`, the workflow uses hosted Linux until
@@ -208,6 +213,8 @@ Routing is driven entirely by CTest `LABELS`, set in each test's
   the ASan lane excludes them because the instrumented prefixes exhaust a hosted
   runner's disk. `graph-paced-timing-matrix-selftest` counts wall-clock deadline
   misses, so both instrumented lanes exclude it by name; the normal lanes run it.
+  They also exclude five Python-only selftests by name, among them the three
+  `clean-lane-builds-*-selftest` entries: a sanitizer sees none of what they run.
 - **no special label** — a normal unit/integration test. Runs on the **required
   gate**. This is where the vast majority of tests belong.
 

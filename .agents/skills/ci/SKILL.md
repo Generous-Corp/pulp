@@ -2097,8 +2097,10 @@ Two things worth keeping straight when reading that lane:
 - **A Python-only selftest that overruns its budget leaves the lane, it does not
   get a longer TIMEOUT.** The UBSan lane runs the suite at `-j<ncpu>` on a
   3-core hosted runner, so `deps-audit-vellum-drift-selftest`,
-  `clean-lane-builds-selftest` and `format-core-public-headers-ui-free-closure`
-  (50 to 90 s on an idle fast host) overran 120 s every run. A per-test
+  the `clean-lane-builds` selftest and `format-core-public-headers-ui-free-closure`
+  (50 to 90 s on an idle fast host) overran 120 s every run. The second one is
+  now three entries, `clean-lane-builds-{core,removal,integrity}-selftest`, which
+  name their test classes; a new class must join one of the lists. A per-test
   `TIMEOUT` above 120 also applies on the required `macos` gate, which
   `ctest_label_exclusion_guard` rejects; and UBSan instruments none of what they
   run. Exclude them by name in the lane, as the two timer cases skip themselves
@@ -14126,29 +14128,16 @@ origin/main:<path>` blobs — before filing anything. Four separate carried-forw
 "open defects" were already fixed on main by the time they were re-examined; each
 would have cost a PR.
 
-## The RTSan lane fails on its runner, not on its tests
+## The RTSan job takes only a Linux runner
 
-`sanitizers.yml`'s `rtsan` job is named `RealtimeSanitizer (Linux x86_64, Clang
-18)` and installs its toolchain with `apt.llvm.org`'s `llvm.sh`. It is also the
-one sanitizer whose selector is resolved *only* on `workflow_dispatch` — on every
-other event the job's `if:` skips it, so the repo variable
-`PULP_SANITIZER_RTSAN_RUNS_ON_JSON` takes effect exactly when the job runs and
-never when anything would notice it being wrong. That variable has held
-`"macos-15"` since May 2026, so every dispatch has routed a Linux-only job onto a
-macOS image and died three retries deep in `Install Clang 18`:
-
-```
-./llvm.sh: line 44: lsb_release: command not found
-##[error]Install Clang 18 failed after 3 attempts (exit 127)
-```
-
-Read that as an infrastructure fault, never as a test result — it fails before
-CMake configures, so the job carries zero information about the suite, including
-the GPU provenance selftests it would otherwise run. The three macOS sanitizers
-are unaffected: their selectors resolve independently, which is why the resolver
-deliberately skips RTSan's resolution on non-dispatch events rather than letting
-a bad RTSan variable fail `resolve-runners` and take ASan/TSan/UBSan down with
-it.
+`sanitizers.yml`'s `rtsan` job installs its toolchain with `apt.llvm.org`'s
+`llvm.sh`, and its selector is resolved only on `workflow_dispatch`, the only
+event that runs the job. So a wrong `PULP_SANITIZER_RTSAN_RUNS_ON_JSON` shows up
+on no schedule. A `"macos-15"` value there sent every dispatch to a macOS image,
+where the install fails on the missing `apt-get`: an infrastructure fault that
+says nothing about the suite. The resolver now runs with `--require-linux`: a
+selector that is not a Linux runner becomes `ubuntu-24.04` with a
+`::warning::` naming the variable or the dispatch input.
 
 Restoring the documented `ubuntu-24.04` default does not make the lane green. The
 job's own comment records that the `apt.llvm.org` Clang 18 package for

@@ -94,6 +94,8 @@ jobs:
         run: |
           set -euo pipefail
           resolve() {
+            # $6 (optional): the job runs only on Linux; the repo-variable name
+            # to report when the selector is not a Linux runner.
             # $5 (optional): comma-separated labels the resolved selector must
             # NOT contain. Mirrors coverage.yml. Used to hard-fail if a macOS
             # sanitizer is ever routed onto the required build-gate pool
@@ -106,7 +108,8 @@ jobs:
               --explicit-env "$2" \
               --override-env "$3" \
               --default-label "$4" \
-              ${5:+--deny-labels "$5"}
+              ${5:+--deny-labels "$5"} \
+              ${6:+--require-linux "$6"}
           }
           # macOS sanitizers carry the deny-labels guard so a dedicated
           # ephemeral VM lane (label pulp-sanitizer-vm-macos, #4101) can never
@@ -143,7 +146,9 @@ jobs:
               "RealtimeSanitizer (Linux x86_64)" \
               EXPLICIT_RTSAN_RUNNER_SELECTOR_JSON \
               RTSAN_RUNS_ON_JSON \
-              ubuntu-24.04)
+              ubuntu-24.04 \
+              "" \
+              PULP_SANITIZER_RTSAN_RUNS_ON_JSON)
           else
             rtsan='"ubuntu-24.04"'
           fi
@@ -318,8 +323,8 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
-          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
-          # format-core-public-headers-ui-free-closure run Python and a
+          # deps-audit-vellum-drift-selftest, the three clean-lane-builds selftests,
+          # and format-core-public-headers-ui-free-closure run Python and a
           # preprocessor only, so ASan instruments none of what they exercise.
           # They overran their 120 s budget (retry included) at -j<ncpu> on the
           # hosted runner, as in the UBSan lane, which excludes them for the
@@ -329,7 +334,7 @@ jobs:
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory|^sdk$|^installed-sdk$' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-selftest$|^format-core-public-headers-ui-free-closure$'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|hover -> click -> drag record/replay produces matching motion fixture|cmake-ios-auv3-configure|cmake-ios-hostapp-links|fdn reverb stays bounded and decaying for every parameter vector|WebSocketChannel echoes a >126-byte message|^deps-audit-vellum-drift-selftest$|^clean-lane-builds-(core|removal|integrity)-selftest$|^format-core-public-headers-ui-free-closure$'
 
   tsan:
     needs: resolve-runners
@@ -511,8 +516,8 @@ jobs:
           # graph-paced-timing-matrix-selftest asserts zero deadline misses on
           # a wall-clock paced render; instrumentation overhead and the -j
           # fan-out produce misses in its negative control.
-          # deps-audit-vellum-drift-selftest, clean-lane-builds-selftest and
-          # format-core-public-headers-ui-free-closure run Python and a
+          # deps-audit-vellum-drift-selftest, the three clean-lane-builds selftests,
+          # and format-core-public-headers-ui-free-closure run Python and a
           # preprocessor only, so UBSan instruments none of what they exercise.
           # They need 50 to 90 s on an idle fast host and overran their 120 s
           # budget on every run (retry included) when scheduled at -j<ncpu> on
@@ -523,7 +528,7 @@ jobs:
             -j$(sysctl -n hw.ncpu) \
             --timeout 120 \
             --label-exclude 'validation|slow|performance|bench|quality-lab|gate-inventory' \
-            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-selftest|format-core-public-headers-ui-free-closure'
+            --exclude-regex 'graph-paced-timing-matrix-selftest|Toolbar add items|deflate empty payload round-trips through raw helpers|IPC named pipe observes abrupt peer death|cmake-ios-auv3-configure|cmake-ios-hostapp-links|MountedVolumeListChangeDetector stop wakes a long poll promptly|ConnectedChildProcess|deps-audit-vellum-drift-selftest|clean-lane-builds-(core|removal|integrity)-selftest|format-core-public-headers-ui-free-closure'
 
   rtsan:
     needs: resolve-runners

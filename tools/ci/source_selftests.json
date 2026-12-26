@@ -299,11 +299,64 @@
       "timeout": 300.0
     },
     {
-      "name": "clean-lane-builds-selftest",
+      "name": "clean-lane-builds-core-selftest",
       "argv": [
         "-m",
         "unittest",
-        "test_clean_lane_builds"
+        "test_clean_lane_builds.BuildGuards",
+        "test_clean_lane_builds.ArtifactGuards",
+        "test_clean_lane_builds.LaneGuards",
+        "test_clean_lane_builds.LaneRetentionGuards",
+        "test_clean_lane_builds.RootGuard",
+        "test_clean_lane_builds.Instruments"
+      ],
+      "cwd": "{repo}/tools/scripts",
+      "timeout": 120.0
+    },
+    {
+      "name": "clean-lane-builds-integrity-selftest",
+      "argv": [
+        "-m",
+        "unittest",
+        "test_clean_lane_builds.LockAndCacheFiles",
+        "test_clean_lane_builds.DurabilityDetails",
+        "test_clean_lane_builds.PlanOutput",
+        "test_clean_lane_builds.TrustedGit",
+        "test_clean_lane_builds.LiveDefaultBranch",
+        "test_clean_lane_builds.LeftoverVetoes",
+        "test_clean_lane_builds.EnrolmentMarker",
+        "test_clean_lane_builds.BoundIdentity",
+        "test_clean_lane_builds.UnfinishedOperations",
+        "test_clean_lane_builds.Interpreter",
+        "test_clean_lane_builds.ReportHygiene",
+        "test_clean_lane_builds.ExecutionBoundary",
+        "test_clean_lane_builds.AncestryOverrides",
+        "test_clean_lane_builds.IndexFlags",
+        "test_clean_lane_builds.NestedLeftovers",
+        "test_clean_lane_builds.DescriptorLiveness",
+        "test_clean_lane_builds.ContentBinding",
+        "test_clean_lane_builds.RootMarkerAndEscaping",
+        "test_clean_lane_builds.Installer",
+        "test_clean_lane_builds.InstrumentFailures"
+      ],
+      "cwd": "{repo}/tools/scripts",
+      "timeout": 120.0
+    },
+    {
+      "name": "clean-lane-builds-removal-selftest",
+      "argv": [
+        "-m",
+        "unittest",
+        "test_clean_lane_builds.Removal",
+        "test_clean_lane_builds.QuarantineGuards",
+        "test_clean_lane_builds.OptOutGuards",
+        "test_clean_lane_builds.NestedRepositoryGuards",
+        "test_clean_lane_builds.DurabilityGuards",
+        "test_clean_lane_builds.FreshPrState",
+        "test_clean_lane_builds.ObjectIdShape",
+        "test_clean_lane_builds.ArgumentGuards",
+        "test_clean_lane_builds.BuildProvenance",
+        "test_clean_lane_builds.ActingGuards"
       ],
       "cwd": "{repo}/tools/scripts",
       "timeout": 120.0

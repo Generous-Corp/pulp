@@ -149,6 +149,8 @@ jobs:
           python3 tools/scripts/test_fork_runner_guard_check.py
           python3 tools/scripts/fork_runner_guard_check.py
           python3 tools/scripts/test_resolve_runs_on_fork.py
+          # The Linux-only RTSan job cannot be routed to another OS by a setting.
+          python3 tools/scripts/test_resolve_runs_on_linux_only.py
           python3 tools/scripts/test_schedule_backstop_check.py
           python3 tools/scripts/schedule_backstop_check.py
 

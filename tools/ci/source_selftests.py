@@ -960,6 +960,18 @@ class _ImportClosure:
         return self._cache[script]
 
 
+def _script_input_rules() -> dict[str, Any]:
+    """Path rules, by test name, for checks that find their inputs with
+    ``git ls-files`` and so name none of them in their source."""
+    directory = str(REPO_ROOT / "tools" / "scripts")
+    sys.path.insert(0, directory)
+    try:
+        import vellum_version_gate
+    finally:
+        sys.path.remove(directory)
+    return {"vellum-version-gate": vellum_version_gate.reads_path}
+
+
 def select_for_changes(
     entries: list[dict[str, Any]],
     changed: list[str],
@@ -981,9 +993,14 @@ def select_for_changes(
             for t in tokens}
     changed_py = {p for p in changed_abs if p.suffix == ".py"}
     closure = _ImportClosure(repo) if changed_py else None
+    rules = _script_input_rules()
     selected = []
     for entry in entries:
         sources = entry_sources(entry, repo)
+        rule = rules.get(entry.get("name"))
+        if rule is not None and any(rule(path) for path in changed):
+            selected.append(entry)
+            continue
         if any(src.resolve() in changed_abs for src in sources):
             selected.append(entry)
             continue
@@ -1585,6 +1602,7 @@ def _resolve_members(names, commands, props, substitutions, repo):
             def _in_repo(text: str) -> str:
                 for var in _CMAKE_SOURCE_VARS:
                     text = text.replace("${" + var + "}", "{repo}")
+                text = text.replace("${CMAKE_COMMAND}", substitutions["CMAKE_COMMAND"])
                 return text
             env_value = member_props["ENVIRONMENT"]
             member_props["ENVIRONMENT"] = ([_in_repo(v) for v in env_value] if isinstance(env_value, list)
@@ -1624,6 +1642,11 @@ def python_ctest_entries(repo: pathlib.Path = REPO_ROOT,
         argv = entry["argv"]
         if entry["name"] in skip or len(argv) < 2 or "ython" not in pathlib.Path(argv[0]).name:
             continue
+        # A script named relative to a WORKING_DIRECTORY at the checkout root is
+        # as much a checkout script as one named through ${CMAKE_SOURCE_DIR}.
+        if entry.get("cwd") == "{repo}" and (repo / argv[1]).is_file() \
+                and not pathlib.Path(argv[1]).is_absolute() and not argv[1].startswith("{repo}"):
+            argv[1] = "{repo}/" + argv[1]
         if not (argv[1].startswith("{repo}/") and argv[1].endswith(".py")):
             continue
         if pathlib.Path(expand(argv[1], repo)).resolve() in manifest_scripts:
