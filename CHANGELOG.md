@@ -9,6 +9,15 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13140"></a>
+## [1.314.0] - 2026-12-26
+
+- release/version bump ([#14296](https://github.com/Generous-Corp/pulp/pull/14296))
+- verify/physical host clap metadata 20261226 ([#14287](https://github.com/Generous-Corp/pulp/pull/14287))
+- fix/rack test isolation 20261226 ([#14290](https://github.com/Generous-Corp/pulp/pull/14290))
+- fix/forge modular reliability clean 20261226 ([#14278](https://github.com/Generous-Corp/pulp/pull/14278))
+- lane/pulp group small ci pr ([#14212](https://github.com/Generous-Corp/pulp/pull/14212))
+
 <a id="v13130"></a>
 ## [1.313.0] - 2026-12-26
 
@@ -15243,6 +15252,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.314.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.314.0
 [1.313.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.313.0
 [1.312.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.312.0
 [1.311.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.311.0
