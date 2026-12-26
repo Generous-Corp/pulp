@@ -228,6 +228,7 @@ static void print_usage() {
     std::cout << "  pulp test               # Run all tests\n";
     std::cout << "  pulp validate           # Validate built plugins\n";
     std::cout << "  pulp docs index         # List available docs\n";
+    std::cout << "  pulp docs open unified-controls # SDK ownership and public-surface policy\n";
     std::cout << "  pulp status             # Show project info\n";
 }
 

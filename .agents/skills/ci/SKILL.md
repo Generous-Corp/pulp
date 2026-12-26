@@ -13,6 +13,14 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The SDK public-surface policy is a required local gate. When a change adds or
+updates reusable public headers, run `python3 tools/scripts/sdk_public_surface_check.py`
+and its focused test before pushing. Keep product profiles and product-only
+fixtures in the consumer repository, and record reusable control seams in the
+unified-controls manifest. Every `cmake --install` SDK staging pass also runs
+the same checker against the actual prefix, so a release or local SDK cannot
+ship a dropped inventoried header or a product tree copied by an install rule.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;

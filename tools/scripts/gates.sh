@@ -11,6 +11,8 @@
 # so a green gates.sh is a superset of the hook's fast half, never a
 # subset of it:
 #   - skill-sync (catches missing SKILL.md updates for mapped paths)
+#   - SDK public-surface policy (shared headers stay product-agnostic and
+#     reusable controls name their unified-control seams)
 #   - skill-path-map lint (the map's own rules match real files, validate
 #     against its schema, and don't quietly widen a subsystem claim)
 #   - version-bump (catches feat:/fix: PRs without a chore: bump versions commit)
@@ -418,6 +420,7 @@ fi
 VBC="$ROOT/tools/scripts/version_bump_check.py"
 SSC="$ROOT/tools/scripts/skill_sync_check.py"
 SPML="$ROOT/tools/scripts/skill_path_map_lint.py"
+SPC="$ROOT/tools/scripts/sdk_public_surface_check.py"
 CSC="$ROOT/tools/scripts/compat_sync_check.py"
 CDC="$ROOT/tools/scripts/config_doc_check.py"
 CDC_MAP="$ROOT/tools/scripts/config_doc_map.json"
@@ -700,6 +703,17 @@ stage_begin "skill-sync check"
 echo "▸ skill-sync check" >&2
 if ! "$PYTHON" "$SSC" --base "$BASE" --config "$CFG" --mode=report; then
     gate_fail "skill-sync check"
+fi
+
+# ── 1a. SDK public-surface policy ─────────────────────────────────────────
+# Keep Pulp product-agnostic at the installed SDK boundary. This is deliberately
+# source-only and runs before any build so a copied product implementation or a
+# new control contract without a unified-controls row cannot reach review.
+echo "" >&2
+stage_begin "SDK public-surface policy"
+echo "▸ SDK public-surface policy" >&2
+if ! "$PYTHON" "$SPC" --root "$ROOT" --base "$BASE"; then
+    gate_fail "SDK public-surface policy"
 fi
 
 # ── 1b. skill-path-map lint ────────────────────────────────────────────────

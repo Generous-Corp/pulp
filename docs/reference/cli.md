@@ -1418,6 +1418,7 @@ pulp docs                         # Show help
 pulp docs index                   # List available docs
 pulp docs search <query>          # Search docs for a string
 pulp docs open <slug>             # Print a doc by slug
+pulp docs open unified-controls   # SDK ownership and public-surface policy
 pulp docs show support <thing>    # Look up support status
 pulp docs show command <name>     # Look up a CLI command
 pulp docs show cmake <name>       # Look up a CMake function

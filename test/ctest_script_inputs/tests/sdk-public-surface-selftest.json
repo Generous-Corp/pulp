@@ -1,0 +1,16 @@
+{
+ "name": "sdk-public-surface-selftest",
+ "record": {
+  "entry": "tools/scripts/test_sdk_public_surface_check.py",
+  "inputs": [
+   "core/audio/include",
+   "core/audio/include/pulp/audio",
+   "docs/status/consumption-profiles.json",
+   "docs/status/sdk-unified-controls.json",
+   "integrations/pulp-vellum/include/pulp/vellum/editor.hpp",
+   "tools/scripts/sdk_public_surface_check.py",
+   "tools/scripts/test_sdk_public_surface_check.py"
+  ],
+  "kind": "python"
+ }
+}

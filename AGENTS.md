@@ -56,6 +56,23 @@ An open PR and a landable PR are different states. The path is:
 
 A queue entry that disappears is an ejection until `main` and the PR state prove a merge; inspect the failing merge-group checks before asking for re-admission.
 
+### Shared SDK ownership and efficient reuse
+
+Pulp ships reusable, product-agnostic primitives and contracts. Product names,
+instrument profiles, artwork, imported designs, presets, and product-only QA
+stay in the consuming project. Before adding a public primitive, search the
+existing headers and run `pulp authority` so an existing contract is extended
+instead of duplicated.
+
+Reusable control work must name its `HostParamSurface`, Vellum
+`GestureTracker`, and instrument-event queue seams where they apply. Add the
+canonical row to `docs/status/sdk-unified-controls.json`, update the matching
+help guide, and include a focused test plus installed-SDK evidence. The
+`sdk-public-surface` gate runs in local gates and the required source-selftest
+lane. It rejects new product-specific terms, copied public implementations,
+missing installed-header inventory, and control contracts without a unified
+controls row.
+
 ### Stalls and reviewer failover
 
 - A review has a roughly 30-minute deadline. Check the m3 reviewer/team-lead

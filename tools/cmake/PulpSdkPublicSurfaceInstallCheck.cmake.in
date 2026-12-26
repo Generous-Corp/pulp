@@ -1,0 +1,29 @@
+# Keep the installed SDK boundary fail-closed at every CMake install.
+# The source-selftest protects the changed source tree. This install-time pass
+# protects the actual prefix that release and local SDK packaging produced.
+
+set(_pulp_sdk_prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+if(NOT EXISTS "@PULP_ROOT_DIR@/.git")
+    message(FATAL_ERROR
+        "Pulp SDK public-surface check requires the source checkout Git metadata "
+        "at @PULP_ROOT_DIR@")
+endif()
+
+execute_process(
+    COMMAND "@Python3_EXECUTABLE@" -I
+        "@PULP_ROOT_DIR@/tools/scripts/sdk_public_surface_check.py"
+        --root "@PULP_ROOT_DIR@"
+        --base HEAD
+        --candidate HEAD
+        --staged-context "@CMAKE_CURRENT_BINARY_DIR@/PulpSdkPublicSurfaceContext.json"
+        --sdk-prefix "${_pulp_sdk_prefix}"
+    RESULT_VARIABLE _pulp_sdk_surface_result
+    OUTPUT_VARIABLE _pulp_sdk_surface_stdout
+    ERROR_VARIABLE _pulp_sdk_surface_stderr
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_STRIP_TRAILING_WHITESPACE)
+if(NOT _pulp_sdk_surface_result EQUAL 0)
+    message(FATAL_ERROR
+        "Pulp SDK public-surface check failed for ${_pulp_sdk_prefix}\n"
+        "${_pulp_sdk_surface_stdout}\n${_pulp_sdk_surface_stderr}")
+endif()

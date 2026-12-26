@@ -8,6 +8,13 @@ requires:
 
 # CLI Maintenance
 
+## Keep public-surface policy discoverable in CLI help
+
+When the SDK public-surface or unified-controls ownership policy changes, keep
+the `pulp docs open unified-controls` usage line aligned with
+`docs/guides/unified-controls.md`. The command is documentation discovery only,
+so it must not add product-specific examples or duplicate the policy checker.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
