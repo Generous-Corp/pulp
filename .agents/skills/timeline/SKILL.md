@@ -676,6 +676,14 @@ missing here or carries the wrong result kind.
   validated `project.json` generation. Generic file and directory publication
   is also no-replace, and unpublished staging remains unreachable; archive
   formats and interchange policy stay in their format/tooling layers.
+- On Windows a project is replaced with `FileRenameInfoEx` and POSIX semantics, so
+  a reader that has the old `project.json` open keeps it and the save succeeds.
+  `MoveFileEx` refuses while the file is open; it is only the fallback for volumes
+  such as FAT. A folder still cannot be renamed there while something beneath it is
+  open.
+- The bounded archive reader ends the process if memory is still charged to its
+  ledger after `finish()`. Destroy containers that use the ledger, do not `clear()`
+  them: MSVC's map and set keep one node until they are destroyed.
 - Project and subtree remapping are two-pass: allocate all owned IDs first, then
   rebuild the snapshot and fix references. `MediaRef::asset_id` is external to
   Clip/Track/Sequence remaps and is translated by `ExternalIdFixup`; failure is

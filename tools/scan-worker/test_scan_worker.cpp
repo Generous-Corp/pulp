@@ -213,6 +213,18 @@ TEST_CASE("pulp-scan-worker emits JSON for a manifest-free VST3 bundle",
     REQUIRE_THAT(result.stdout_output, ContainsSubstring(json_field("path", bundle.string())));
 }
 
+TEST_CASE("pulp-scan-worker receives Unicode bundle paths", "[host][scan-worker]") {
+    ScratchDir scratch("unicode-path");
+    const auto bundle = scratch.path / fs::path(u8"\u65e5\u672c\u8a9e-\U0001f3b5") / "Fixture.vst3";
+    fs::create_directories(bundle);
+    const auto utf8 = bundle.u8string();
+    const std::string path(utf8.begin(), utf8.end());
+
+    const auto result = run_worker({path});
+    REQUIRE(result.exit_code == 0);
+    REQUIRE_THAT(result.stdout_output, ContainsSubstring(json_field("path", path)));
+}
+
 TEST_CASE("pulp-scan-worker reports VST3 moduleinfo identity and booleans",
           "[host][scan-worker]") {
     ScratchDir scratch("vst3-moduleinfo");

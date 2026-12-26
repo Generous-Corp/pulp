@@ -253,7 +253,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         'include': 'pulp/host/scanner.hpp',
-        'fingerprint': 'sha256:23c5d2b996ec52b881d3f7f24055af43e751d60f2a70d0bbc547c7730d316b80',
+        'fingerprint': 'sha256:b5b77ead2c07f52b1ad866fb023c28371f6ad9ce150411daaa596abda44924ce',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Host plugin discovery and explicit strict CLAP selection evidence; not a generator capability or graph identity schema.',

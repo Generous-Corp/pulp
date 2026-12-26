@@ -6,6 +6,7 @@
 // it (rebuilding the binary in place leaves both alone), so a directory is
 // stamped through its largest regular file, which is the executable.
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -44,8 +45,9 @@ inline std::filesystem::path bundle_stamped_file(const std::filesystem::path& pa
     return best.empty() ? path : best;
 }
 
-inline BundleFileStamp bundle_file_stamp(const std::string& path) {
+inline BundleFileStamp bundle_file_stamp(const std::string& path_utf8) {
     namespace fs = std::filesystem;
+    const auto path = plugin_path_from_utf8(path_utf8);
     BundleFileStamp out;
     std::error_code ec;
     if (!fs::exists(path, ec) || ec)

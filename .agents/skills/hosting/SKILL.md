@@ -1949,6 +1949,13 @@ rate change.
   should identify `<plugin>`, not the `seeAlso` object. Keep parser coverage
   in `test/test_plugin_info_metadata.cpp` or `test/test_lv2_host_discovery.cpp`
   when changing `core/host/src/scanner.cpp`.
+- On Windows, VST3 and CLAP each have two standard folders: the user's
+  `%LOCALAPPDATA%\Programs\Common\<format>` and the shared
+  `C:\Program Files\Common Files\<format>`. Installers that run without
+  administrator rights use the first, so `PluginScanner::default_paths` must
+  return both. Scanner path strings use UTF-8. Decode them before filesystem
+  access and use the wide Windows loader so discovery and loading work
+  regardless of the active code page.
 - LV2 invalid-bundle tests deliberately use placeholder `.so` / `.dylib` files.
   Keep the loader's magic-byte preflight before `dlopen` / `LoadLibrary` so
   invalid modules fail quickly and consistently on Windows instead of waiting

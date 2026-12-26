@@ -13,6 +13,7 @@
 // IDs; moduleinfo.json only upgrades plugins that already declare
 // their identity.
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/runtime/log.hpp>
 
 #include <choc/text/choc_JSON.h>
@@ -28,14 +29,15 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::string resolve_moduleinfo_path(const std::string& bundle_path) {
+fs::path resolve_moduleinfo_path(const std::string& bundle_path) {
     // Steinberg's convention across macOS/Windows/Linux:
     //   <Name>.vst3/Contents/Resources/moduleinfo.json
-    fs::path p(bundle_path);
+    const auto p = detail::plugin_path_from_utf8(bundle_path);
     std::error_code ec;
     if (!fs::is_directory(p, ec)) return {};
     auto candidate = p / "Contents" / "Resources" / "moduleinfo.json";
-    if (fs::exists(candidate, ec)) return candidate.string();
+    if (fs::exists(candidate, ec))
+        return candidate;
     return {};
 }
 

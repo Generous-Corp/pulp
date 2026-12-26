@@ -2345,6 +2345,12 @@ output until the child exits, regressing streaming and parent memory use. The
 shell-out coverage pins both the release-smoke `import-design --help` invocation
 and a literal `%PULP_DELEGATE_EXPAND%` argument so a return to `cmd.exe` fails.
 
+**Close a file before you replace it.** Windows refuses to rename onto a file
+that is still open, even when only this process has it open. An `std::ifstream`
+holds the file until it is destroyed or closed, so call `close()` before
+`std::filesystem::rename` puts the new version in its place. macOS and Linux
+accept the rename, so only a Windows run shows the mistake.
+
 ### A CLI subcommand that renders shells out to `pulp-screenshot`
 
 `pulp design gallery` renders each tagged card by spawning the sibling
