@@ -31,6 +31,14 @@ def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
     from bundle_vellum_sdk import (
         HEX64, MANIFEST_NAME, MANIFEST_SCHEMA, locked_sdk, staged_sdk_root,
     )
+    import pulp_lock
+
+    lock_data = pulp_lock.load(lock)
+    provenance_errors = pulp_lock.validate(lock_data)
+    if provenance_errors:
+        raise ValueError(
+            f"invalid Vellum release provenance in {lock}: {'; '.join(provenance_errors)}"
+        )
 
     platform = {
         frozenset({"arm64"}): "darwin-arm64",

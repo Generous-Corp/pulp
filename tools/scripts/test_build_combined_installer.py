@@ -870,13 +870,23 @@ class CombinedInstallerTest(unittest.TestCase):
                 source.chmod(0o755)
                 manifest = manifest_bytes(staged, archive_digest)
                 lock = tmp / "pulp.lock"
-                lock.write_text(json.dumps({
+                lock_data = {
                     "schema": "pulp.lock.v2",
-                    "vellum": {"tag": tag, "sdk": {"darwin-arm64": {
-                        "digest": archive_digest,
-                        "manifest_digest": hashlib.sha256(manifest).hexdigest(),
-                    }}},
-                }), encoding="utf-8")
+                    "vellum": {
+                        "tag": tag,
+                        "sha": "b" * 40,
+                        "sdk": {"darwin-arm64": {
+                            "url": "https://example.invalid/vellum-sdk.tar.gz",
+                            "digest": archive_digest,
+                            "manifest_digest": hashlib.sha256(manifest).hexdigest(),
+                        }},
+                        "gpu_runtime": {"darwin-arm64": {"digest": "c" * 64}},
+                    },
+                    "render_toolchain": {"lock_digest": "d" * 64},
+                }
+                if d15_fixture == "frameworks-invalid-provenance":
+                    del lock_data["render_toolchain"]
+                lock.write_text(json.dumps(lock_data), encoding="utf-8")
                 env["FIXTURE_LOCK"] = str(lock)
                 args.extend(("--architectures", "arm64"))
                 if d15_fixture == "frameworks-forged":
@@ -1003,6 +1013,7 @@ class CombinedInstallerTest(unittest.TestCase):
             ("frameworks-d15", "does not match the pinned SDK"),
             ("frameworks-missing", "missing pinned Vellum SDK manifest"),
             ("frameworks-forged", "manifest does not match pulp.lock"),
+            ("frameworks-invalid-provenance", "invalid Vellum release provenance"),
             ("frameworks-symlink", "unexpected Vellum UI provider path"),
             ("frameworks-extra", "unexpected Vellum UI provider path"),
         ):
