@@ -1638,12 +1638,14 @@ function(_pulp_install_sdk_public_surface_check_now)
         configure_file(
             "${PULP_ROOT_DIR}/tools/cmake/PulpSdkPublicSurfaceInstallCheck.cmake.in"
             "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake" @ONLY)
-        install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake")
+        install(SCRIPT
+            "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake"
+        )
     endif()
 endfunction()
 
 # Vellum mode removes its intentionally unsupported headers through a deferred
-# install(CODE) call. Register this check at the same top-level deferred phase,
+# install-script call. Register this check at the same top-level deferred phase,
 # after that removal was registered, so it validates the final staged prefix.
 function(pulp_install_sdk_public_surface_check)
     cmake_language(DEFER DIRECTORY "${PULP_ROOT_DIR}"
