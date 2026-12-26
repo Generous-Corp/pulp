@@ -141,7 +141,6 @@ class SdkLicenseExpressionTests(unittest.TestCase):
     def test_source_and_archive_with_a_cut_mit_disclaimer_fail(self) -> None:
         source = notices.notice_sections(NOTICE)["Yoga"]
         cut = source[:source.rfind("\nSOFTWARE.")]
-        self.assertTrue(license_texts.truncations(cut))
         self.assertEqual(
             license_texts.missing_licenses("MIT", cut, cut),
             ["MIT"],

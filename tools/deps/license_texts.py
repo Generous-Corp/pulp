@@ -21,15 +21,14 @@ from pathlib import PurePosixPath
 FAMILIES = (
     ("BSD-3-Clause", "redistribution and use in source and binary forms",
      ("redistributions of source code must retain", "redistributions in binary form must reproduce",
-      "neither the name of", "this software is provided", "possibility of such damage")),
+      "this software is provided", "possibility of such damage")),
     ("Zlib", "this software is provided 'as-is', without any express or implied",
      ("must not claim that you wrote the original software",
       "must not be misrepresented as being the original software",
       "may not be removed or altered from any source")),
     ("MIT", "permission is hereby granted, free of charge, to any person obtaining a copy of this software",
      ("without restriction", r"permission notice (?:\(including the next paragraph\) )?shall be included in all copies"
-      "|permission notice appear in all copies", "dealings in|use or performance of this software",
-      r"other dealings in the software\.")),
+      "|permission notice appear in all copies", "dealings in|use or performance of this software")),
     ("Unicode-3.0", "permission is hereby granted, free of charge, to any person obtaining a copy of data files",
      ("without restriction", "permission notice appear with all copies", "use or performance of the data files")),
     # 0BSD is ISC without its condition, so only its name tells it from a truncated ISC text.
@@ -82,6 +81,10 @@ def missing_licenses(declared: str, text: str, notice: str) -> list[str]:
     primary = without_whole_blocks(text)
     flat = flatten(primary)
     whole = {family for family, missing in licenses(primary) if not missing}
+    if "BSD-3-Clause" in declared and "neither the name of" not in flat:
+        whole.discard("BSD-3-Clause")
+    if "MIT" in declared and "other dealings in the software." not in flat:
+        whole.discard("MIT")
     _, apache, appendix = notice.partition("# Appendix: Apache License 2.0 (full text)\n")
     appendix_flat = flatten(appendix)
     if (

@@ -747,7 +747,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             path = Path(td) / "matrix.json"
             doc = json.loads(rac.DEFAULT_MATRIX_PATH.read_bytes())
             del doc["sdk_license_texts_floor"]
-            path.write_text(json.dumps(doc))
+            path.write_text(json.dumps(doc), encoding="utf-8")
             old = rac.ProductMatrix.load(path)
             self.assertNotIn("pulp-sdk/share/pulp/notices/notices.json",
                              rac.required_sdk_members("linux-x64", old, "1.310.0"))
@@ -760,7 +760,9 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             make_platform(root, "linux-x64")
             sdk = root / rac.sdk_asset_name("linux-x64")
             relative = root / "relocated/release_artifact_contents.py"
-            (root / "license_texts.py").write_text("sdk_problems = lambda *args: []\n")
+            (root / "license_texts.py").write_text(
+                "sdk_problems = lambda *args: []\n", encoding="utf-8"
+            )
             rac.verify_sdk_archive(sdk, "linux-x64", VERSION, SOURCE_SHA)
             for cached in (False, True):
                 with self.subTest(cached=cached), mock.patch.dict(sys.modules), mock.patch.object(
@@ -874,7 +876,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 "tag": "v1.0.0", "sdk": {platform: {
                     "digest": saved_digest, "manifest_digest": hashlib.sha256(inventory).hexdigest(),
                 }},
-            }}))
+            }}), encoding="utf-8")
             (root / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
             (root / "NOTICE.md").symlink_to(ROOT / "NOTICE.md")
             payloads = {
