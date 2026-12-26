@@ -231,7 +231,7 @@ file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.j
     "{\"schema\":\"wrong.schema\",\"source\":\"local\",\"verified\":false,\"tag\":\"v9.8.7\",\"version\":\"9.8.7\",\"archive_sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"manifest_sha256\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\"}\n")
 set(_invalid_script "${WORK_DIR}/invalid-vellum.cmake")
 file(WRITE "${_invalid_script}"
-    "include(\"${CMAKE_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
     "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
     "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_invalid_script}"
@@ -251,7 +251,7 @@ file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.j
 file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.6/pulp-vellum-provenance.json" "{}\n")
 set(_stale_script "${WORK_DIR}/stale-vellum.cmake")
 file(WRITE "${_stale_script}"
-    "include(\"${CMAKE_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
     "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
     "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_stale_script}"
@@ -260,6 +260,25 @@ if(_stale_result EQUAL 0)
     message(FATAL_ERROR "stale Vellum version directories were accepted")
 endif()
 file(REMOVE_RECURSE "${_sdk_fixture}")
+unset(PULP_SDK_DIR)
+
+# A symlinked version directory cannot smuggle a record from outside the SDK.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-symlink-vellum")
+set(_vellum_real "${WORK_DIR}/vellum-real-record")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk" "${_vellum_real}")
+file(WRITE "${_vellum_real}/pulp-vellum-provenance.json" "{}\n")
+file(CREATE_LINK "${_vellum_real}" "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7" SYMBOLIC)
+set(_symlink_script "${WORK_DIR}/symlink-vellum.cmake")
+file(WRITE "${_symlink_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_symlink_script}"
+    RESULT_VARIABLE _symlink_result OUTPUT_QUIET ERROR_QUIET)
+if(_symlink_result EQUAL 0)
+    message(FATAL_ERROR "symlinked Vellum version directory was accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}" "${_vellum_real}")
 unset(PULP_SDK_DIR)
 
 # Source-tree builds have no installed archive marker.  They remain valid and

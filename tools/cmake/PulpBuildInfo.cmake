@@ -154,7 +154,9 @@ function(_pulp_build_info_sdk_provenance out_sdk_archive out_vellum_version out_
             "${PULP_SDK_DIR}/share/pulp/vellum-sdk/*")
         set(_vellum_versions "")
         foreach(_vellum_entry IN LISTS _vellum_entries)
-            if(IS_DIRECTORY "${_vellum_entry}")
+            if(IS_SYMLINK "${_vellum_entry}")
+                message(FATAL_ERROR "installed Vellum version entry must not be a symlink: ${_vellum_entry}")
+            elseif(IS_DIRECTORY "${_vellum_entry}")
                 list(APPEND _vellum_versions "${_vellum_entry}")
             endif()
         endforeach()
@@ -178,17 +180,33 @@ function(_pulp_build_info_sdk_provenance out_sdk_archive out_vellum_version out_
         endif()
         file(READ "${_vellum_record}" _vellum_json)
         string(JSON _schema ERROR_VARIABLE _error GET "${_vellum_json}" schema)
+        string(JSON _schema_type ERROR_VARIABLE _schema_type_error TYPE "${_vellum_json}" schema)
         string(JSON _source ERROR_VARIABLE _source_error GET "${_vellum_json}" source)
+        string(JSON _source_type ERROR_VARIABLE _source_type_error TYPE "${_vellum_json}" source)
         string(JSON _verified ERROR_VARIABLE _verified_error GET "${_vellum_json}" verified)
+        string(JSON _verified_type ERROR_VARIABLE _verified_type_error TYPE "${_vellum_json}" verified)
         string(JSON _tag ERROR_VARIABLE _tag_error GET "${_vellum_json}" tag)
+        string(JSON _tag_type ERROR_VARIABLE _tag_type_error TYPE "${_vellum_json}" tag)
         string(JSON _version ERROR_VARIABLE _version_error GET "${_vellum_json}" version)
+        string(JSON _version_type ERROR_VARIABLE _version_type_error TYPE "${_vellum_json}" version)
         string(JSON _candidate ERROR_VARIABLE _digest_error GET "${_vellum_json}" archive_sha256)
+        string(JSON _digest_type ERROR_VARIABLE _digest_type_error TYPE "${_vellum_json}" archive_sha256)
         string(JSON _manifest ERROR_VARIABLE _manifest_error GET "${_vellum_json}" manifest_sha256)
+        string(JSON _manifest_type ERROR_VARIABLE _manifest_type_error TYPE "${_vellum_json}" manifest_sha256)
         if(_error OR _source_error OR _verified_error OR _tag_error OR _version_error
-           OR _digest_error OR _manifest_error
+           OR _digest_error OR _manifest_error OR _schema_type_error OR _source_type_error
+           OR _verified_type_error OR _tag_type_error OR _version_type_error
+           OR _digest_type_error OR _manifest_type_error
+           OR NOT _schema_type STREQUAL "STRING"
+           OR NOT _source_type STREQUAL "STRING"
+           OR NOT _verified_type STREQUAL "BOOLEAN"
+           OR NOT _tag_type STREQUAL "STRING"
+           OR NOT _version_type STREQUAL "STRING"
+           OR NOT _digest_type STREQUAL "STRING"
+           OR NOT _manifest_type STREQUAL "STRING"
            OR NOT _schema STREQUAL "pulp.vellum-sdk-provenance.v1"
            OR NOT _source STREQUAL "pinned-release"
-           OR NOT _verified
+           OR NOT _verified STREQUAL "ON"
            OR NOT _version STREQUAL "${_vellum_dir_version}"
            OR NOT _tag STREQUAL "v${_vellum_dir_version}")
             message(FATAL_ERROR "installed Vellum provenance record is not a verified pinned release: ${_vellum_record}")
