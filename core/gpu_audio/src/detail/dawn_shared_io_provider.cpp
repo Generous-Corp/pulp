@@ -1,10 +1,8 @@
 #include "dawn_shared_io_provider.hpp"
-#include "dawn_shared_io_a2_program.hpp"
 #include "dawn_shared_io_convolution_session.hpp"
 #include "dawn_shared_io_wavenet_program.hpp"
 #include "wavenet_layer_wgsl.hpp"
 
-#include "a2_wgsl.hpp"
 #include "dawn_submission_tracker.hpp"
 #include "gpu_compute_acquisition.hpp"
 #include "provider_dawn_bootstrap.hpp"
@@ -517,22 +515,6 @@ struct DawnSharedIoProvider::Impl {
         std::vector<SlotGroups> slots;
     };
     std::unique_ptr<WavenetPlan> wavenet;
-    // Provider-owned A2 state. The history and parameter position are shared
-    // by every slot because queue submission is ordered for one stream.
-    struct A2Plan {
-        std::uint32_t block_size = 0;
-        std::uint32_t channels = 0;
-        std::uint32_t weight_count = 0;
-        wgpu::ComputePipeline pipeline;
-        wgpu::Buffer weights;
-        wgpu::Buffer params;
-        wgpu::Buffer history;
-        std::vector<std::uint32_t> params_data;
-        std::vector<wgpu::BindGroup> slots;
-        std::uint64_t last_submitted_sequence = 0;
-        bool has_submitted_sequence = false;
-    };
-    std::unique_ptr<A2Plan> a2;
     CompletionPolicy completion_policy = CompletionPolicy::ProcessEvents;
     bool timestamps_enabled = false;
     std::uint64_t completion_wait_ns = 0;
@@ -1142,10 +1124,6 @@ DawnSharedIoProvider::~DawnSharedIoProvider() {
         impl_.release();
         return;
     }
-    if (!release_a2_program()) {
-        impl_.release();
-        return;
-    }
     for (auto* slot : impl_->slots) {
         SlotResources resources;
         resources.opaque = slot;
@@ -1234,15 +1212,6 @@ DawnSharedIoProvider::make_wavenet_program(const WavenetProgramSpec& spec) noexc
         return {};
     try {
         return DawnSharedIoWavenetProgram::create(*this, spec);
-    } catch (...) {
-        return {};
-    }
-}
-
-std::unique_ptr<SharedIoPreparedProgram>
-DawnSharedIoProvider::make_a2_program(const A2ProgramSpec& spec) noexcept {
-    try {
-        return DawnSharedIoA2Program::create(*this, spec);
     } catch (...) {
         return {};
     }
@@ -2141,130 +2110,6 @@ bool DawnSharedIoProvider::prepare_wavenet_program(
     }
 }
 
-bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
-                                              std::span<const SlotBufferHandle> handles) noexcept {
-    if (!impl_ || !impl_->accepting || impl_->a2 || handles.empty() ||
-        !validate_a2_spec(spec).accepted())
-        return false;
-    try {
-        const auto shader_plan = make_a2_shader_plan(spec);
-        if (!shader_plan || shader_plan->params.empty() || shader_plan->state_samples == 0)
-            return false;
-        const auto block_bytes = static_cast<std::uint64_t>(spec.block_size) * sizeof(float);
-        if (block_bytes > std::numeric_limits<std::size_t>::max())
-            return false;
-        for (const auto& handle : handles) {
-            if (!validate_slot_buffers(handle) || handle.slot >= impl_->slots.size())
-                return false;
-            const auto* slot = impl_->slots[handle.slot];
-            if (slot == nullptr || slot->retired || slot->input_logical_bytes < block_bytes ||
-                slot->output_logical_bytes < block_bytes)
-                return false;
-        }
-        const auto history_bytes =
-            static_cast<std::uint64_t>(shader_plan->state_samples) * sizeof(float);
-        const auto params_bytes =
-            static_cast<std::uint64_t>(shader_plan->params.size()) * sizeof(std::uint32_t);
-        const auto weights_bytes = static_cast<std::uint64_t>(spec.weights.size()) * sizeof(float);
-        if (history_bytes > std::numeric_limits<std::size_t>::max() ||
-            params_bytes > std::numeric_limits<std::size_t>::max() ||
-            weights_bytes > std::numeric_limits<std::size_t>::max())
-            return false;
-
-        auto plan = std::make_unique<Impl::A2Plan>();
-        plan->block_size = spec.block_size;
-        plan->channels = a2_channels(spec.kind);
-        plan->weight_count = static_cast<std::uint32_t>(spec.weights.size());
-        plan->params_data = shader_plan->params;
-
-        auto make_pipeline = [&](const char* source) {
-            wgpu::ShaderSourceWGSL wgsl{};
-            wgsl.code = source;
-            wgpu::ShaderModuleDescriptor descriptor{};
-            descriptor.nextInChain = &wgsl;
-            const auto module = impl_->device.CreateShaderModule(&descriptor);
-            wgpu::ComputePipelineDescriptor pipeline_descriptor{};
-            pipeline_descriptor.compute.module = module;
-            pipeline_descriptor.compute.entryPoint = "main";
-            return impl_->device.CreateComputePipeline(&pipeline_descriptor);
-        };
-        auto make_storage = [](const wgpu::Device& device, std::size_t bytes) {
-            wgpu::BufferDescriptor descriptor{};
-            descriptor.size = bytes;
-            descriptor.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
-            return device.CreateBuffer(&descriptor);
-        };
-        auto bind = [&](const wgpu::Buffer& input, const wgpu::Buffer& output) {
-            wgpu::BindGroupEntry entries[5]{};
-            entries[0] = {.binding = 0, .buffer = input, .size = input.GetSize()};
-            entries[1] = {.binding = 1, .buffer = output, .size = output.GetSize()};
-            entries[2] = {.binding = 2, .buffer = plan->weights, .size = plan->weights.GetSize()};
-            entries[3] = {.binding = 3, .buffer = plan->params, .size = plan->params.GetSize()};
-            entries[4] = {.binding = 4, .buffer = plan->history, .size = plan->history.GetSize()};
-            wgpu::BindGroupDescriptor descriptor{};
-            descriptor.layout = plan->pipeline.GetBindGroupLayout(0);
-            descriptor.entryCount = 5;
-            descriptor.entries = entries;
-            return impl_->device.CreateBindGroup(&descriptor);
-        };
-
-        impl_->push_error_scopes();
-        struct ErrorScopeGuard {
-            Impl* impl;
-            bool active = true;
-            ~ErrorScopeGuard() {
-                if (active)
-                    (void)impl->pop_error_scopes();
-            }
-            bool close() noexcept {
-                if (!active)
-                    return true;
-                active = false;
-                return impl->pop_error_scopes();
-            }
-        } error_scope{impl_.get()};
-
-        plan->pipeline = make_pipeline(kA2Wgsl.data());
-        plan->weights = make_storage(impl_->device, static_cast<std::size_t>(weights_bytes));
-        plan->params = make_storage(impl_->device, static_cast<std::size_t>(params_bytes));
-        plan->history = make_storage(impl_->device, static_cast<std::size_t>(history_bytes));
-        if (!plan->pipeline || !plan->weights || !plan->params || !plan->history)
-            return false;
-
-        impl_->queue.WriteBuffer(plan->weights, 0, spec.weights.data(),
-                                 static_cast<std::size_t>(weights_bytes));
-        impl_->queue.WriteBuffer(plan->params, 0, plan->params_data.data(),
-                                 static_cast<std::size_t>(params_bytes));
-        // Clear the persistent history in queue order before any future block
-        // can be submitted. No host readback or audio-thread operation is
-        // involved in this initialization.
-        auto clear_encoder = impl_->device.CreateCommandEncoder();
-        if (!clear_encoder)
-            return false;
-        clear_encoder.ClearBuffer(plan->history, 0, plan->history.GetSize());
-        auto clear_commands = clear_encoder.Finish();
-        if (!clear_commands)
-            return false;
-        impl_->queue.Submit(1, &clear_commands);
-
-        plan->slots.resize(impl_->slots.size());
-        for (const auto& handle : handles) {
-            const auto* slot = impl_->slots[handle.slot];
-            if (slot == nullptr)
-                return false;
-            plan->slots[handle.slot] = bind(slot->input_buffer, slot->output_buffer);
-            if (!plan->slots[handle.slot])
-                return false;
-        }
-        if (!error_scope.close())
-            return false;
-        impl_->a2 = std::move(plan);
-        return true;
-    } catch (...) {
-        return false;
-    }
-}
-
 bool DawnSharedIoProvider::submit_convolution_program(
     const SlotResources& resources, SlotToken token,
     std::shared_ptr<SharedIoTerminalInbox> inbox) noexcept {
@@ -2299,23 +2144,6 @@ bool DawnSharedIoProvider::submit_wavenet_program(
     return true;
 }
 
-bool DawnSharedIoProvider::submit_a2_program(
-    const SlotResources& resources, SlotToken token,
-    std::shared_ptr<SharedIoTerminalInbox> inbox) noexcept {
-    if (!impl_ || !impl_->a2)
-        return false;
-    auto& plan = *impl_->a2;
-    if (plan.has_submitted_sequence &&
-        (plan.last_submitted_sequence == std::numeric_limits<std::uint64_t>::max() ||
-         token.stream_sequence != plan.last_submitted_sequence + 1u))
-        return false;
-    if (!submit_impl(resources, token, std::move(inbox), 3))
-        return false;
-    plan.last_submitted_sequence = token.stream_sequence;
-    plan.has_submitted_sequence = true;
-    return true;
-}
-
 bool DawnSharedIoProvider::submit(const SlotResources& resources, SlotToken token,
                                   std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept {
     return submit_impl(resources, token, std::move(terminal_inbox), 0);
@@ -2328,16 +2156,6 @@ bool DawnSharedIoProvider::release_wavenet_program() noexcept {
         if (slot->submission.accepted)
             return false;
     impl_->wavenet.reset();
-    return true;
-}
-
-bool DawnSharedIoProvider::release_a2_program() noexcept {
-    if (!impl_ || !impl_->a2)
-        return true;
-    for (const auto* slot : impl_->slots)
-        if (slot->submission.accepted)
-            return false;
-    impl_->a2.reset();
     return true;
 }
 
@@ -2360,31 +2178,6 @@ bool DawnSharedIoProvider::reset_wavenet_history(std::uint32_t next_position) no
     const std::uint32_t position[4] = {next_position, plan.weight_count, plan.block_size, 0u};
     impl_->queue.WriteBuffer(plan.position, 0, position, sizeof(position));
     impl_->queue.Submit(1, &commands);
-    return true;
-}
-
-bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position) noexcept {
-    if (!impl_ || !impl_->accepting || !impl_->a2 || device_lost())
-        return false;
-    for (const auto* slot : impl_->slots)
-        if (slot->submission.accepted)
-            return false;
-    auto& plan = *impl_->a2;
-    auto encoder = impl_->device.CreateCommandEncoder();
-    if (!encoder)
-        return false;
-    encoder.ClearBuffer(plan.history, 0, plan.history.GetSize());
-    auto commands = encoder.Finish();
-    if (!commands)
-        return false;
-    // The parameter buffer is read/write in the A2 shader. Queue ordering
-    // makes this seed visible before the clear command's next submission.
-    plan.params_data[2] = next_position;
-    impl_->queue.WriteBuffer(plan.params, 0, plan.params_data.data(),
-                             plan.params_data.size() * sizeof(std::uint32_t));
-    impl_->queue.Submit(1, &commands);
-    plan.has_submitted_sequence = false;
-    plan.last_submitted_sequence = 0;
     return true;
 }
 
@@ -2452,10 +2245,8 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
 
     const bool use_convolution = kind == 1;
     const bool use_wavenet = kind == 2;
-    const bool use_a2 = kind == 3;
     const Impl::ConvolutionPlan* convolution = nullptr;
     const Impl::WavenetPlan* wavenet = nullptr;
-    const Impl::A2Plan* a2 = nullptr;
     if (use_convolution) {
         convolution = impl_->convolution.get();
         if (convolution == nullptr || slot->index >= convolution->slots.size())
@@ -2470,10 +2261,6 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         if (wavenet == nullptr || slot->index >= wavenet->slots.size() ||
             wavenet->slots[slot->index].arrays.size() != wavenet->arrays.size() ||
             wavenet->slots[slot->index].arrays.empty())
-            return false;
-    } else if (use_a2) {
-        a2 = impl_->a2.get();
-        if (a2 == nullptr || slot->index >= a2->slots.size() || !a2->slots[slot->index])
             return false;
     } else if (!impl_->pipeline || !slot->bind_group) {
         return false;
@@ -2596,22 +2383,6 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         pass.DispatchWorkgroups(per_sample);
         pass.SetPipeline(plan.advance);
         pass.SetBindGroup(0, plan.advance_group);
-        pass.DispatchWorkgroups(1);
-        pass.End();
-    } else if (a2 != nullptr) {
-        wgpu::ComputePassDescriptor descriptor{};
-        wgpu::PassTimestampWrites timestamp_writes{};
-        if (timestamping) {
-            timestamp_writes.querySet = slot->timestamp_queries;
-            timestamp_writes.beginningOfPassWriteIndex = 0;
-            timestamp_writes.endOfPassWriteIndex = 1;
-            descriptor.timestampWrites = &timestamp_writes;
-        }
-        auto pass = encoder.BeginComputePass(&descriptor);
-        pass.SetPipeline(a2->pipeline);
-        pass.SetBindGroup(0, a2->slots[slot->index]);
-        // kA2Wgsl is deliberately serial. It is a correctness and lifecycle
-        // probe, not a realtime kernel or a claim about audio-thread timing.
         pass.DispatchWorkgroups(1);
         pass.End();
     } else {
@@ -3005,7 +2776,7 @@ SharedIoProviderCapabilities DawnSharedIoProvider::provider_capabilities() const
 
 bool DawnSharedIoProvider::reconfigure_storage_kind(StorageKind kind) noexcept {
     if (!impl_ || !impl_->accepting || !impl_->reusable || !impl_->slots.empty() ||
-        impl_->convolution || impl_->wavenet || impl_->a2 || device_lost() ||
+        impl_->convolution || impl_->wavenet || device_lost() ||
         impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0 ||
         (kind != StorageKind::ImportedHostPointer && kind != StorageKind::Staged) ||
         (impl_->timestamps_enabled && kind == StorageKind::ImportedHostPointer))

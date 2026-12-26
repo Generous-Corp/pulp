@@ -1,8 +1,7 @@
 #pragma once
 
-#include "shared_io_a2_spec.hpp"
-#include "shared_io_arena.hpp"
 #include "shared_io_wavenet_spec.hpp"
+#include "shared_io_arena.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -164,9 +163,6 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // require an instance-qualified submit token before they can be enabled.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
-    // Factory for the provider-owned A2 causal neural program. Its weights,
-    // parameters, and history remain in provider-owned Dawn buffers.
-    std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     ~DawnSharedIoProvider() override;
 
     DawnSharedIoProvider(const DawnSharedIoProvider&) = delete;
@@ -219,15 +215,6 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // 2 s deadline passes; host-thread test and diagnostic use only, while no
     // submission is in flight.
     bool read_wavenet_stream_position(std::uint32_t& position) noexcept;
-
-    bool prepare_a2_program(const A2ProgramSpec& spec,
-                            std::span<const SlotBufferHandle> slots) noexcept;
-    bool submit_a2_program(const SlotResources&, SlotToken,
-                           std::shared_ptr<SharedIoTerminalInbox>) noexcept;
-    bool release_a2_program() noexcept;
-    // Quiescent reset of the provider-owned A2 causal state. This operation
-    // uses queue ordering and never performs a blocking readback.
-    bool reset_a2_history(std::uint32_t next_position = 0) noexcept;
 
   private:
     friend class DawnSharedIoConvolutionProgram;
