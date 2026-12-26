@@ -163,10 +163,10 @@ def _load_json(revision: Revision, path: str) -> tuple[dict[str, Any] | None, li
     return value, []
 
 
-def _changed_paths(root: Path, base: str | None, revision: Revision) -> set[str]:
+def _changed_paths(root: Path, base: str | None, revision_name: str) -> set[str]:
     if not base:
         return set()
-    result = _git(root, "diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", f"{base}...{revision.name}")
+    result = _git(root, "diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", f"{base}...{revision_name}")
     return {item for item in result.stdout.split("\0") if item}
 
 
@@ -177,12 +177,13 @@ def _source_headers(revision: Revision, roots: list[str]) -> list[str]:
     )
 
 
-def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], list[str]]:
+def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], set[str], list[str]]:
     errors: list[str] = []
     roots = document.get("public_headers_by_root")
     if not isinstance(roots, dict):
-        return set(), ["inventory public_headers_by_root must be an object"]
+        return set(), set(), ["inventory public_headers_by_root must be an object"]
     entries: set[str] = set()
+    installed_entries: set[str] = set()
     for root_name, names in roots.items():
         if not isinstance(root_name, str) or not _safe_relative(root_name):
             errors.append(f"inventory root is not a safe relative path: {root_name!r}")
@@ -198,7 +199,11 @@ def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], list[str]]:
                 errors.append(f"inventory contains duplicate header: {path}")
             else:
                 entries.add(path)
-    return entries, errors
+                try:
+                    installed_entries.add(_installed_name(path))
+                except ValueError as error:
+                    errors.append(str(error))
+    return entries, installed_entries, errors
 
 
 def _control_rows(
@@ -312,7 +317,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
     errors.extend(manifest_errors)
     if inventory_document is None or manifest is None:
         return errors
-    inventory, inventory_errors = _inventory_entries(inventory_document)
+    inventory_sources, inventory, inventory_errors = _inventory_entries(inventory_document)
     errors.extend(inventory_errors)
     source_headers = _source_headers(revision, policy["public_header_roots"])
     source_set = set(source_headers)
@@ -321,9 +326,9 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
         installed = _installed_name(path)
         if path not in exceptions and installed not in inventory:
             errors.append(f"public header is absent from the installed-SDK inventory: {path}")
-    for header in sorted(inventory):
-        if not any(_installed_name(path) == header for path in source_headers):
-            errors.append(f"installed-SDK inventory references a missing public header: {header}")
+    for source_path in sorted(inventory_sources):
+        if source_path not in source_set:
+            errors.append(f"installed-SDK inventory references a missing public header: {source_path}")
     rows, row_errors = _control_rows(revision, manifest, policy, source_set, inventory)
     errors.extend(row_errors)
     changed = _changed_paths(root, base, revision.name)
