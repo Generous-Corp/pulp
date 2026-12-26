@@ -144,6 +144,68 @@ TEST_CASE("browser CLI adapter tags non-browser input as not applicable",
     CHECK(std::holds_alternative<id::BrowserImportNotApplicable>(result));
 }
 
+TEST_CASE("browser CLI crops an in-bounds authored frame once in a fresh workspace",
+          "[import-design][browser-capture][cli-adapter][authored-frame]") {
+    TempTree tree;
+    auto request = request_for(tree);
+    request.dry_run = true;
+
+    bool saw_cropped_reference = false;
+    id::internal::BrowserImportCliOperations operations;
+    operations.import_html = [&](const id::BrowserHtmlImportRequest& capture_request,
+                                 std::string_view) {
+        const auto transient = tree.root / "transient-capture";
+        fs::create_directories(transient);
+        id::ImportPngImage pixels;
+        pixels.width = 12;
+        pixels.height = 10;
+        pixels.rgba.resize(static_cast<std::size_t>(pixels.width) * pixels.height * 4,
+                           0x7f);
+        tree.write(transient / "browser.png", id::encode_png_rgba(pixels));
+
+        pulp::view::DesignIR design_ir;
+        design_ir.source = capture_request.source;
+        design_ir.root.name = "Captured";
+        design_ir.root.style.width = 8.0f;
+        design_ir.root.style.height = 6.0f;
+        design_ir.root.attributes["browser_authored_frame_x"] = "2";
+        design_ir.root.attributes["browser_authored_frame_y"] = "1";
+        design_ir.root.attributes["browser_authored_frame_width"] = "4";
+        design_ir.root.attributes["browser_authored_frame_height"] = "3";
+        design_ir.root.attributes["browser_device_scale_factor"] = "2";
+        return id::BrowserHtmlCaptured{
+            "generic-html", std::move(design_ir), transient, {},
+            transient / "browser.png", {}, {}, {}};
+    };
+    operations.validate_capture = [&](const pulp::view::DesignIR& validation_ir,
+                                      const id::BrowserCaptureValidationOptions& options) {
+        CHECK(validation_ir.root.attributes.at("browser_authored_frame_x") == "0");
+        CHECK(validation_ir.root.attributes.at("browser_authored_frame_y") == "0");
+        const auto dimensions = id::read_png_dimensions(options.reference.string());
+        CHECK(dimensions.first == 8);
+        CHECK(dimensions.second == 6);
+        CHECK(options.reference.parent_path().filename() == "validation-proof");
+        saw_cropped_reference = true;
+        id::BrowserCaptureValidationResult result;
+        result.valid = true;
+        result.passes = true;
+        result.scored = true;
+        result.similarity = 1.0f;
+        result.total_pixels = 48;
+        return result;
+    };
+    operations.localize_assets = [](pulp::view::DesignIR&, const std::string&,
+                                    const std::vector<fs::path>&, std::string*) {
+        FAIL("dry-run must not localize output assets");
+        return false;
+    };
+
+    const auto result = id::internal::run_browser_import_cli_with_operations(
+        request, "<html>", operations);
+    REQUIRE(std::holds_alternative<id::BrowserCapturedImport>(result));
+    CHECK(saw_cropped_reference);
+}
+
 TEST_CASE("browser CLI reads the materialized document only for the imports that publish it",
           "[import-design][browser-capture][cli-adapter]") {
     struct Case {

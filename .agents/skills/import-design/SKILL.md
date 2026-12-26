@@ -8743,3 +8743,11 @@ mounted design is healthy. Classify only the exact placeholder parser form as
 `pre_mount_template_warnings` and retain it in the capture receipt. Runtime
 exceptions, unresolved mounted bindings, failed resources, and malformed SVG
 without the placeholder form remain blocking capture errors.
+
+## Crop browser references before validation registration
+
+When a browser capture materializes an authored-frame crop, create the proof
+directory before encoding the crop. The crop has already applied the frame's
+origin, so validation must receive a zero origin with the original frame size,
+otherwise its registration applies the offset twice and reads outside the
+cropped reference.

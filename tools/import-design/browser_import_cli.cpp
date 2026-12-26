@@ -464,6 +464,7 @@ public:
     std::vector<std::pair<fs::path, fs::path>> primary_artifacts;
     std::vector<fs::path> protected_paths;
     std::vector<std::shared_ptr<BrowserCaptureWorkspace>> workspaces;
+    bool reference_cropped_to_authored_frame = false;
     bool committed = false;
 };
 
@@ -837,14 +838,24 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
         if (crop_to_authored_frame) {
             const auto cropped_reference =
                 transient_capture / "validation-proof/reference-cropped.png";
+            std::error_code crop_directory_error;
+            fs::create_directories(cropped_reference.parent_path(),
+                                   crop_directory_error);
+            if (crop_directory_error) {
+                std::cerr << "Error: could not create cropped browser reference directory: "
+                          << crop_directory_error.message() << "\n";
+                return BrowserImportFailure{1};
+            }
             std::string crop_error;
             if (!crop_reference_to_authored_frame(design_ir, reference_image, cropped_reference,
                                                   crop_error)) {
                 std::cerr << "Error: " << crop_error << "\n";
                 return BrowserImportFailure{1};
             }
-            if (fs::exists(cropped_reference))
+            if (fs::exists(cropped_reference)) {
                 reference_image = cropped_reference.string();
+                reference_cropped_to_authored_frame = true;
+            }
         }
 
         std::cout << "Browser capture → "
@@ -991,8 +1002,16 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
                   << asset_base_error.message() << "\n";
         return BrowserImportFailure{1};
     }
+    auto validation_ir = design_ir;
+    if (reference_cropped_to_authored_frame) {
+        // The crop already applied the authored-frame origin. Keep the frame
+        // size for validation, but register the cropped reference at its own
+        // origin so the same offset is not applied a second time.
+        validation_ir.root.attributes["browser_authored_frame_x"] = "0";
+        validation_ir.root.attributes["browser_authored_frame_y"] = "0";
+    }
     const auto comparison =
-        operations.validate_capture(design_ir, {.reference = reference_image,
+        operations.validate_capture(validation_ir, {.reference = reference_image,
                                                 .rendered = rendered_path,
                                                 .diff = diff_path,
                                                 .width = render_width,

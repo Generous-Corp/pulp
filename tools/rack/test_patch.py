@@ -2059,14 +2059,15 @@ def check_bundled_pack_repair() -> tuple:
 #: that adding a plugin here to test a bound cannot quietly change what the
 #: expansion tests above are counting.
 _FETCH_TEST_ARCH = P.rack_arch()
+_FETCH_TEST_ARCHES = ["mac-arm64", "mac-x64"]
 FETCH_CAT = {
-    "AcmeOne": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.1"},
-    "AcmeTwo": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.2"},
-    "AcmeThree": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.3"},
-    "AcmePaid": {"brand": "Acme Audio", "arches": [_FETCH_TEST_ARCH], "version": "2.4",
+    "AcmeOne": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.1"},
+    "AcmeTwo": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.2"},
+    "AcmeThree": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.3"},
+    "AcmePaid": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.4",
                  "premium": True},
     "AcmeOld": {"brand": "Acme Audio", "arches": ["win-x64"], "version": "1.0"},
-    "Zephyr": {"brand": "Zephyr", "arches": [_FETCH_TEST_ARCH], "version": "3.0"},
+    "Zephyr": {"brand": "Zephyr", "arches": _FETCH_TEST_ARCHES, "version": "3.0"},
 }
 
 FETCH_MIDX = {
@@ -2130,7 +2131,7 @@ def check_named_is_fetched() -> tuple:
     # current number.
     ran += 1
     obtainable = [s for s, e in FETCH_CAT.items()
-                  if e["brand"] == "Acme Audio" and "mac-arm64" in e["arches"]
+                  if e["brand"] == "Acme Audio" and P.rack_arch() in e["arches"]
                   and not e.get("premium")]
     got = plan("a drone from Acme Audio")
     if not got["fetch"]:
@@ -2146,6 +2147,20 @@ def check_named_is_fetched() -> tuple:
     else:
         print(f"  ok     a named maker is fetched, bounded to "
               f"{len(got['fetch'])} of {len(obtainable)} plugin(s)")
+
+    # The catalogue bound must follow Rack's running architecture. Exercise
+    # both supported Mac slugs so this cannot regress to an arm64-only count.
+    for machine, expected_arch in (("x86_64", "mac-x64"), ("arm64", "mac-arm64")):
+        ran += 1
+        with mock.patch("platform.machine", return_value=machine):
+            eligible = [s for s, e in FETCH_CAT.items()
+                        if e["brand"] == "Acme Audio" and
+                        expected_arch in e["arches"] and not e.get("premium")]
+            if len(eligible) != 3:
+                bad += 1
+                print(f"  WRONG  {machine} counted {len(eligible)} eligible catalogue rows")
+            else:
+                print(f"  ok     {machine} counts its {len(eligible)} eligible catalogue rows")
 
     # ── never_buy, and never a plugin this machine cannot load ───────────────
     #
