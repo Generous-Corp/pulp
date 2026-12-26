@@ -157,12 +157,18 @@ if(PULP_HAS_SKIA AND PULP_ENABLE_GPU AND PULP_HAS_THREEJS)
     )
     target_link_libraries(pulp-test-threejs-bridge PRIVATE
         pulp::view pulp::state pulp::render Catch2::Catch2WithMain skia::skia)
+    # Read the same pinned module set whether it came from the shared cache,
+    # the build tree, or a checkout-local SDK. Never let a cache path enter
+    # the compiled-test inventory as an extra checkout dependency.
+    set(_threejs_test_root "${CMAKE_CURRENT_BINARY_DIR}/threejs-runtime")
+    foreach(_file IN LISTS PULP_THREEJS_RUNTIME_FILES)
+        configure_file("${PULP_THREEJS_RUNTIME_DIR}/${_file}" "${_threejs_test_root}/${_file}" COPYONLY)
+    endforeach()
     target_compile_definitions(pulp-test-threejs-bridge PRIVATE
         PULP_HAS_SKIA=1
         PULP_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}/test"
-        PULP_THREEJS_SOURCE_DIR="${threejs_SOURCE_DIR}")
-    # The bridge reads external Three.js modules. PulpDependencies verifies
-    # each file against this checkout pin, including with the shared cache.
+        PULP_THREEJS_SOURCE_DIR="${_threejs_test_root}")
+    unset(_threejs_test_root)
     pulp_test_data(pulp-test-threejs-bridge NO_DEFINE
         SOURCES test_threejs_bridge.cpp
         PATHS tools/cmake/threejs-runtime-manifest.json)
