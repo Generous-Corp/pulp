@@ -187,6 +187,29 @@ class CommitModeTests(unittest.TestCase):
             # Control: the working-tree read sees no baseline and fails.
             self.assertEqual(lint.main(["--root", str(root)]), 1)
 
+    def test_a_baseline_lowered_on_the_base_is_not_a_raise_on_the_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._repo(directory)
+
+            def allow(count: int) -> None:
+                (root / lint.BASELINE).write_text(
+                    json.dumps({"schema": 1, "files": {"tools/a.py": count}}), encoding="utf-8")
+
+            allow(8)
+            self._commit(root, "tools/a.py", FLAGGED)
+            subprocess.run(["git", "checkout", "-q", "-b", "topic"], cwd=root, check=True)
+            self._commit(root, "tools/b.py", CLEAN)
+            subprocess.run(["git", "checkout", "-q", "main"], cwd=root, check=True)
+            allow(0)
+            self._commit(root, "tools/a.py", CLEAN)
+            subprocess.run(["git", "checkout", "-q", "topic"], cwd=root, check=True)
+            against_main = ["--root", str(root), "--base", "main", "--head", "HEAD"]
+            self.assertEqual(lint.main(against_main), 0)
+            # Control: a raise made on the branch itself is still refused.
+            allow(9)
+            self._commit(root, "tools/c.py", CLEAN)
+            self.assertEqual(lint.main(against_main), 1)
+
     def test_a_malformed_committed_baseline_is_a_scan_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = self._repo(directory)

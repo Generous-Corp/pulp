@@ -236,10 +236,15 @@ def write_baseline(path: pathlib.Path, counts: dict[str, int]) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def base_baseline_for(root: pathlib.Path, base: str) -> dict[str, int] | None:
-    """The baseline committed at ``base``, or None when the base has none yet."""
+def base_baseline_for(root: pathlib.Path, base: str, head: str = "HEAD") -> dict[str, int] | None:
+    """The baseline where ``head`` left ``base``, or None when it had none yet.
+
+    An entry lowered on ``base`` since then is not one that ``head`` raised.
+    """
+    fork = subprocess.run(["git", "merge-base", base, head], cwd=root, capture_output=True,
+                          check=True).stdout.decode("ascii").strip()
     result = subprocess.run(
-        ["git", "show", f"{base}:{BASELINE.as_posix()}"], cwd=root, capture_output=True,
+        ["git", "show", f"{fork}:{BASELINE.as_posix()}"], cwd=root, capture_output=True,
     )
     if result.returncode != 0:
         return None
@@ -358,7 +363,7 @@ def main(argv: list[str] | None = None,
     if args.base:
         try:
             changed = changed_lines(root, args.base, args.head or "HEAD")
-            base_baseline = base_baseline_for(root, args.base)
+            base_baseline = base_baseline_for(root, args.base, args.head or "HEAD")
         except subprocess.CalledProcessError as exc:
             print(f"text-encoding-lint: cannot diff against {args.base}: {exc}", file=sys.stderr)
             return 2
