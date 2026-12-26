@@ -50,7 +50,7 @@ TEST_CASE("release tools reject a source build with Vellum D15", "[cli][sdk][shi
     REQUIRE(error.find("development-only Vellum D15") != std::string::npos);
 }
 
-TEST_CASE("distribution artifact scan finds a nested Vellum D15 runtime", "[cli][sdk][ship]") {
+TEST_CASE("distribution artifact scan rejects Vellum D15 under Contents/MacOS", "[cli][sdk][ship]") {
     TempDir tmp;
     const auto bundle = tmp.path / "Stale.clap";
     const auto runtime = bundle / "Contents" / "MacOS" / "libvellum-gpu.dylib";
@@ -58,6 +58,7 @@ TEST_CASE("distribution artifact scan finds a nested Vellum D15 runtime", "[cli]
     std::ofstream(runtime) << "development-only runtime\n";
 
     REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(runtime) == runtime);
 }
 
 TEST_CASE("distribution artifact scan finds the legacy D15 SDK runtime layout",
@@ -80,6 +81,7 @@ TEST_CASE("distribution artifact scan ignores a production Vellum bundle runtime
     std::ofstream(runtime) << "production runtime\n";
 
     REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(runtime).empty());
 }
 
 TEST_CASE("distribution artifact scan ignores spoofed Vellum runtime names", "[cli][sdk][ship]") {
