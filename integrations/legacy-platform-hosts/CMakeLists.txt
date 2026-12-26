@@ -60,6 +60,10 @@ if(APPLE)
             ${_legacy_hosts}/ios/src/accessibility_ios.mm)
         target_sources(pulp-view-tooling PRIVATE
             ${_legacy_hosts}/ios/src/plugin_view_host_ios.mm)
+    else()
+        # The macOS hosts are built from core/view and follow the same rule.
+        target_compile_definitions(pulp-view-core PRIVATE ${_legacy_dev_build})
+        target_compile_definitions(pulp-view-tooling PRIVATE ${_legacy_dev_build})
     endif()
 elseif(WIN32)
     target_sources(pulp-view-core PRIVATE

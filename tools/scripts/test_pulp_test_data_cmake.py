@@ -28,7 +28,8 @@ What must hold:
 - WHOLE_CHECKOUT records an executable whose verdict can depend on any file
   in the checkout, and refuses paths beside it;
 - every executable in the tree is indexed, flagged `under_test` when it is
-  defined under test/, so a test program defined beside its tool is seen;
+  defined under test/, so a test program defined beside its tool is seen,
+  and not when it is the AUv3 extension or container app of a fixture plug-in;
 - NOT_RUN records a reviewed name the test does not run and refuses an edge
   to the same target; runtime-targets.json indexes every built program by
   its artifact name with its own runtime targets.
@@ -145,6 +146,18 @@ class PulpTestDataCMakeTests(unittest.TestCase):
             ex = index["executables"]
             self.assertEqual((ex["tool"]["under_test"], ex["tool"]["sources"]), (False, ["tool.c"]))
             self.assertTrue(ex["solo"]["under_test"])
+
+    def test_a_fixture_plugins_auv3_bundles_are_not_tests(self) -> None:
+        extra = ("add_executable(fx_AUv3 q.c)\nadd_executable(fx_AUv3Host q.c)\nadd_executable(fx_Standalone q.c)\n"
+                 + "".join(f"set_property(TARGET fx_{f} PROPERTY PULP_NOTICES_FORMAT {f})\n"
+                           for f in ("AUv3", "AUv3Host", "Standalone")))
+        with tempfile.TemporaryDirectory() as tmp:
+            src, build = self.project(Path(tmp), extra), Path(tmp) / "build"
+            r = self.configure(src, build)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            ex = json.loads((build / "test/test-data/executables.json").read_text(encoding="utf-8"))["executables"]
+            self.assertEqual({t: ex[t]["under_test"] for t in ("fx_AUv3", "fx_AUv3Host", "fx_Standalone", "solo")},
+                             {"fx_AUv3": False, "fx_AUv3Host": False, "fx_Standalone": True, "solo": True})
 
     def test_a_path_that_matches_nothing_fails_configure(self) -> None:
         with tempfile.TemporaryDirectory() as t:

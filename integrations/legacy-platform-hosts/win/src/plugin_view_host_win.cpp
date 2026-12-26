@@ -788,8 +788,17 @@ class WinPluginViewHost : public PluginViewHost, private win_input::InputRouterH
         // This opt-in seam makes the attach rollback test deterministic without
         // changing the production timer API or exhausting the process timer
         // quota. It is inert unless a test sets the variable.
-        const char* force_failure = std::getenv("PULP_TEST_FORCE_WIN_FRAME_TIMER_FAILURE");
-        if ((force_failure && std::strcmp(force_failure, "1") == 0) || !hwnd_ ||
+#if PULP_DEV_BUILD
+        // Not getenv: the C runtime does not see a variable that the test sets
+        // with SetEnvironmentVariable.
+        char value[2]{};
+        const bool force_failure =
+            GetEnvironmentVariableA("PULP_TEST_FORCE_WIN_FRAME_TIMER_FAILURE", value, 2) == 1 &&
+            value[0] == '1';
+#else
+        constexpr bool force_failure = false;
+#endif
+        if (force_failure || !hwnd_ ||
             SetTimer(hwnd_, kFrameTimerId, kFrameTimerPeriodMs, nullptr) == 0) {
             runtime::log_warn("WinPluginViewHost: SetTimer frame pump failed");
             frame_pump_.suspend();

@@ -326,6 +326,12 @@ function(_pulp_test_data_finalize)
         if(_tdir STREQUAL "${CMAKE_SOURCE_DIR}/test" OR _tdir MATCHES "^${CMAKE_SOURCE_DIR}/test/")
             set(_under_test true)
         endif()
+        # A fixture plug-in's AUv3 extension and container app are products of
+        # one name, not tests. A selector could not tell the two apart.
+        get_target_property(_plugin_format ${_t} PULP_NOTICES_FORMAT)
+        if(_plugin_format MATCHES "^AUv3")
+            set(_under_test false)
+        endif()
         # GPU-audio hardware-evidence executables (test/cmake's
         # pulp_gpu_proof_end): compiled by the gate, run only on a physical GPU.
         get_target_property(_gpu_proof ${_t} PULP_GPU_PROOF)

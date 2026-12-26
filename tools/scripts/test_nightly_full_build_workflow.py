@@ -36,6 +36,26 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
+    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
+        import subprocess
+
+        scripts = "\n".join(step.get("run", "") for step in self.steps.values())
+        for name in ("build-nightly.log", "ctest-nightly.log", "ctest-index.txt", "ctest-inventory.json",
+                     "ctest-junit-shard-1.xml"):
+            self.assertIn(name.replace("shard-1", "shard-${CTEST_SHARD}"), scripts)
+            ignored = subprocess.run(["git", "check-ignore", "--no-index", "-q", name], cwd=ROOT)
+            self.assertEqual(ignored.returncode, 0, f"{name} is not ignored")
+
+    def test_the_file_api_query_exists_before_the_first_configure(self) -> None:
+        run = next(s["run"] for n, s in self.steps.items() if n.startswith("Configure"))
+        self.assertLess(run.index(".cmake/api/v1/query/codemodel-v2"), run.index("cmake -S . -B"))
+
+    def test_a_failed_gallery_comparison_keeps_its_renders(self) -> None:
+        self.assertIn('PULP_GALLERY_RENDER_DIR="${RUNNER_TEMP}/gallery-renders"', self.steps["test"]["run"])
+        upload = self.steps["Upload gallery renders"]
+        self.assertEqual(upload["if"], "always()")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/gallery-renders/*.png")
+
     def test_picture_tests_get_their_python_packages_before_ctest(self) -> None:
         names = list(self.steps)
         step = self.steps["Install visual-analysis Python dependencies"]

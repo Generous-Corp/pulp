@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261225-pulp-own-dev-switches-watch",
+  "created_at": "2026-12-25T06:00:32Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "render-assets-and-backends"
+  ],
+  "rationale": "Pulp's macOS and Windows hosts and its render library read their debugging variables only in a build with PULP_DEV_BUILD, so a released library no longer carries the names. No behavior of design import, capture or rendering changes in a development build, and no authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-skia-surface",
+    "ctest --test-dir build -R pulp-test-view-bridge",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

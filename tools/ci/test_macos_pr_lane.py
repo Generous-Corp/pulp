@@ -12,6 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import macos_pr_lane as lane  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import classify_changes  # noqa: E402
+
 APP = lane.TRUSTED_ACTOR
 
 
@@ -105,11 +108,46 @@ class MacosPrLaneTest(unittest.TestCase):
         self.assertEqual(decide(gating=mode, sdk=None), "full", "an unread file list fails closed")
         self.assertEqual(decide(gating=mode, sdk=False), "contract")
 
-    def test_sdk_rule_is_the_classifier_s(self) -> None:
-        self.assertTrue(lane.sdk_required_from(["core/audio/CMakeLists.txt"]))
-        self.assertTrue(lane.sdk_required_from(["tools/agent-capabilities/x.json"]))
-        self.assertFalse(lane.sdk_required_from(["core/audio/src/gain.cpp", "docs/a.md"]))
+    def test_a_head_builds_the_sdk_only_for_what_a_consumer_tries_early(self) -> None:
+        for files in (
+            # The GPU-audio provider work: its library and one test registration.
+            ["core/gpu_audio/CMakeLists.txt", "core/gpu_audio/src/gpu_stft.cpp",
+             "test/cmake/core_runtime_canvas_signal_tests.cmake"],
+            ["docs/status/agent-capabilities.json"],
+            ["docs/status/agent-capability-handoff.schema.json"],
+            ["test/test_agent_capability_compile.cpp"],
+            ["tools/scripts/agent_capability_registry.py"],
+            ["tools/scripts/test_agent_capability_installed_sdk.py"],
+        ):
+            with self.subTest(files=files):
+                self.assertTrue(lane.sdk_required_from(files))
         self.assertIsNone(lane.sdk_required_from(None))
+
+    def test_other_changes_that_select_the_proof_leave_it_to_the_merge_group(self) -> None:
+        """The classifier, which the merge group reads, still selects it for each."""
+        for files in (
+            ["test/cmake/quality_tests.cmake"],
+            ["test/cmake/cli_tests.cmake", "test/test_cli_create_shellout.cpp"],
+            ["CMakeLists.txt"],
+            ["core/audio/CMakeLists.txt"],
+            ["tools/cmake/PulpInstallRules.cmake"],
+            ["examples/web-demos/wclap-build/CMakeLists.txt"],
+            # A public header's records: none of them is installed.
+            [".agents/skills/agent-capabilities/SKILL.md",
+             "core/midi/include/pulp/midi/parameter_write.hpp",
+             "docs/status/agent-capability-surface/headers/pulp/midi/parameter_write.hpp.json",
+             "tools/agent-capabilities/fingerprints/pulp/midi/parameter_write.hpp.json"],
+        ):
+            with self.subTest(files=files):
+                self.assertTrue(
+                    classify_changes.agent_capability_installed_sdk_required(files))
+                self.assertIs(lane.sdk_required_from(files), False)
+
+    def test_a_head_never_builds_an_sdk_that_would_not_be_published(self) -> None:
+        # build.yml publishes only for a change the classifier selects.
+        files = ["core/gpu_audio/src/gpu_stft.cpp"]
+        self.assertFalse(classify_changes.agent_capability_installed_sdk_required(files))
+        self.assertIs(lane.sdk_required_from(files), False)
 
     def test_a_padded_merge_queue_value_takes_the_full_lane(self) -> None:
         for gating in (" merge-queue", "merge-queue ", "merge-queue\n", "\tmerge-queue"):

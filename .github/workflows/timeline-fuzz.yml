@@ -264,6 +264,8 @@ jobs:
             -timeout=25 \
             -print_final_stats=1
 
+      # The Fuzz step runs from the workspace root; the ctest smoke runs each
+      # target from build-libfuzzer/test and leaves its reproducer there.
       - name: Upload reproducers
         if: failure()
         uses: actions/upload-artifact@v7.0.2
@@ -273,6 +275,9 @@ jobs:
             crash-*
             timeout-*
             oom-*
+            build-libfuzzer/test/crash-*
+            build-libfuzzer/test/timeout-*
+            build-libfuzzer/test/oom-*
           if-no-files-found: ignore
           # Deliberately the long retention, not an oversight: these upload only
           # on failure and hold the crash/timeout/OOM input that reproduces the

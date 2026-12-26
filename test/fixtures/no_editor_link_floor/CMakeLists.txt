@@ -21,9 +21,16 @@ if(NOT _no_editor_formats OR NOT PULP_HAS_CLAP)
     return()
 endif()
 
+# The AUv3 extension and its container app hold the plug-in in an embedded
+# framework, so only their notices are checked, not their own binaries.
+set(_no_editor_auv3 "")
+if(APPLE)
+    set(_no_editor_auv3 AUv3)
+endif()
+
 pulp_add_plugin(PulpNoEditorLinkFloor
     NO_EDITOR
-    FORMATS           ${_no_editor_formats}
+    FORMATS           ${_no_editor_formats} ${_no_editor_auv3}
     PLUGIN_NAME       "Pulp No Editor Link Floor"
     BUNDLE_ID         "dev.pulp.test.no-editor-link-floor"
     MANUFACTURER      "Pulp"
@@ -48,12 +55,14 @@ if(_no_editor_ui_provider STREQUAL "vellum")
 endif()
 pulp_add_plugin(PulpNoEditorLinkFloorControl
     ${_no_editor_control_keyword}
-    FORMATS           CLAP
+    FORMATS           CLAP ${_no_editor_auv3}
     PLUGIN_NAME       "Pulp No Editor Link Floor Control"
     BUNDLE_ID         "dev.pulp.test.no-editor-link-floor-control"
     MANUFACTURER      "Pulp"
     VERSION           "1.0.0"
     CATEGORY          Effect
+    PLUGIN_CODE       "PNeC"
+    MANUFACTURER_CODE "PlNe"
     SOURCES           no_editor_gain.hpp
     PROCESSOR_FACTORY pulp::test_fixtures::create_no_editor_gain
 )
@@ -208,7 +217,20 @@ foreach(_fmt IN LISTS _no_editor_formats)
         "Pulp No Editor Link Floor" ThirdPartyNotices.json)
     list(APPEND _no_editor_notices "${_no_editor_format_sdk_${_fmt}}=${_notices}")
 endforeach()
+set(_control_auv3_notices "")
+if(_no_editor_auv3)
+    foreach(_fmt AUv3 AUv3Host)
+        _pulp_notices_output(_notices PulpNoEditorLinkFloor_${_fmt} ${_fmt}
+            "Pulp No Editor Link Floor" ThirdPartyNotices.json)
+        # AUv3 needs no format SDK, so name a library its framework links.
+        list(APPEND _no_editor_notices "CHOC=${_notices}")
+        _pulp_notices_output(_notices PulpNoEditorLinkFloorControl_${_fmt} ${_fmt}
+            "Pulp No Editor Link Floor Control" ThirdPartyNotices.json)
+        list(APPEND _control_auv3_notices "${_notices}")
+    endforeach()
+endif()
 string(REPLACE ";" "|" _no_editor_notices "${_no_editor_notices}")
+string(REPLACE ";" "|" _control_auv3_notices "${_control_auv3_notices}")
 _pulp_notices_output(_control_notices PulpNoEditorLinkFloorControl_CLAP CLAP
     "Pulp No Editor Link Floor Control" ThirdPartyNotices.json)
 set(_control_notice_requires CLAP Yoga "Notices Probe Component")
@@ -227,6 +249,7 @@ add_test(NAME plugin-third-party-notices
     COMMAND "${CMAKE_COMMAND}"
         "-DNO_EDITOR=${_no_editor_notices}"
         "-DCONTROL=${_control_notices}"
+        "-DCONTROL_AUV3=${_control_auv3_notices}"
         "-DCONTROL_REQUIRES=${_control_notice_requires}"
         "-DCONTROL_FORBIDS=Notices Probe Disabled Feature"
         "-DCONTROL_MISSING_SDKS=NoticesUnclaimed"

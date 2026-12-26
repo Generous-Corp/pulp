@@ -232,6 +232,7 @@ ParseAudioRenderResult parse_audio_render_args(const std::vector<std::string>& a
             const auto v = parse_u32(*value);
             if (!v) return usage_error("--in-channels must be a non-negative integer");
             r.in_channels = *v;
+            r.in_channels_explicit = true;
         } else if (key == "--out-channels") {
             if (!take_value(value)) return usage_error(key + " requires a value");
             const auto v = parse_u32(*value);

@@ -8,4 +8,4 @@ This package is an additive, opt-in developer/CI tool. It is never linked into t
 MIT core or a shipped plugin; FFT/analysis stays tool-side.
 """
 
-__version__ = "0.0.1-p0a"
+__version__ = "0.1.3"

@@ -24,6 +24,7 @@ import re
 import shutil
 import sys
 import tempfile
+from unittest import mock
 
 # The production default belongs in Application Support; a test corpus never
 # does. Set this before importing patch.py because its attempt root is resolved
@@ -138,7 +139,7 @@ def voice(**over):
          "modules": [mod(1, "Fundamental", "VCO"),
                      mod(2, "Fundamental", "VCF", (10, 0)),
                      mod(3, "Core", "AudioInterface2", (20, 0))],
-         "cables": [cable(1, 1, 0, 2, 0), cable(2, 2, 0, 3, 0)]}
+         "cables": [cable(1, 1, 0, 2, 3), cable(2, 2, 0, 3, 0)]}
     p.update(over)
     return p
 
@@ -159,10 +160,10 @@ CASES = [
         "cables": [cable(1, 1, 0, 2, 1), cable(2, 2, 0, 3, 0)]}, True, None),
     ("modules from several vendors mixed", {
         "version": "2.6.6",
-        "modules": [mod(1, "ForgeModular", "LFO"),
+        "modules": [mod(1, "ForgeModular", "VCO"),
                     mod(2, "Fundamental", "VCF", (10, 0)),
                     mod(3, "Core", "AudioInterface2", (20, 0))],
-        "cables": [cable(1, 1, 0, 2, 1), cable(2, 2, 0, 3, 0)]}, True, None),
+        "cables": [cable(1, 1, 0, 2, 3), cable(2, 2, 0, 3, 0)]}, True, None),
     ("a stereo pair into the interface", {
         "version": "2.6.6",
         "modules": [mod(1, "Fundamental", "VCO"),
@@ -2083,6 +2084,12 @@ FETCH_MIDX = {
 }
 
 
+def _mock_build_environment(root: str):
+    """Keep simulated installs and their process-lifetime locks off the live pack."""
+    return mock.patch.dict(os.environ, RACK_PLUGIN_DIR=os.path.join(root, "plugins"),
+                           FORGE_GENERATION_LOCK_DIR=os.path.join(root, "locks"))
+
+
 def check_named_is_fetched() -> tuple:
     """Naming something must guarantee it is here before generation.
 
@@ -2296,7 +2303,7 @@ def check_named_is_fetched() -> tuple:
     P.ensure_audibility_sdk = fake_sdk
     toolpaths.missing_prerequisites = lambda *args, **kwargs: []
     try:
-        with tempfile.TemporaryDirectory() as out_dir:
+        with tempfile.TemporaryDirectory() as out_dir, _mock_build_environment(out_dir):
             P.main(["patch.py", "build", "@Acme Audio a drone", "--out",
                     os.path.join(out_dir, "fetch-test.vcv")])
     except Stop:
@@ -3712,7 +3719,7 @@ def check_default_output_write_probe() -> tuple:
              toolpaths.missing_prerequisites)
     old_home = os.environ.get("HOME")
     try:
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory() as home, _mock_build_environment(home):
             os.environ["HOME"] = home
             P.inventory = lambda: {}
             P.catalog = lambda *args, **kwargs: {}

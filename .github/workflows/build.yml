@@ -2732,7 +2732,7 @@ jobs:
               # `--retry-all-errors`; the SHA-256 check below still rejects any
               # bad bytes a retried transfer could leave behind.
               curl --fail --location --retry 8 --retry-all-errors --retry-delay 15 \
-                --connect-timeout 30 --output "$archive" \
+                --connect-timeout 30 --speed-limit 1 --speed-time 60 --output "$archive" \
                 https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.47/mac-arm64/chrome-mac-arm64.zip
             fi
             echo "gate-artifact: chrome source=$source bytes=$(wc -c < "$archive" | tr -d ' ')"
@@ -5618,7 +5618,7 @@ jobs:
               # `--retry-all-errors`; the SHA-256 check below still rejects any
               # bad bytes a retried transfer could leave behind.
               curl --fail --location --retry 8 --retry-all-errors --retry-delay 15 \
-                --connect-timeout 30 --output "$archive" \
+                --connect-timeout 30 --speed-limit 1 --speed-time 60 --output "$archive" \
                 https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.47/mac-arm64/chrome-mac-arm64.zip
             fi
             echo "gate-artifact: chrome source=$source bytes=$(wc -c < "$archive" | tr -d ' ')"

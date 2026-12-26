@@ -307,3 +307,20 @@ jobs:
         run: |
           echo "MSVC build of the release CLI targets: ${BUILD_OUTCOME}"
           test "$BUILD_OUTCOME" = success
+
+  # One tracking issue for a red run on main (offgate-report.yml). Advisory:
+  # nothing requires this workflow, so this is how a red result gets noticed.
+  offgate-report:
+    name: Off-gate report
+    needs: [scope, compile]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: windows-cli-compile
+      severity: advisory
+      platform: windows
+      conclusion: ${{ needs.scope.result != 'success' && needs.scope.result || needs.compile.result }}

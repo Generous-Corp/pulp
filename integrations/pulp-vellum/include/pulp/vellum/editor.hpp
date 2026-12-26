@@ -501,14 +501,22 @@ class Editor final : public format::Editor, public format::EditorAttachDiagnosti
             if (editor_.root_ == nullptr || editor_.invalidated_)
                 return format::AutomationResult::failure(format::AutomationStatus::no_editor,
                                                          "the editor is closed");
-            return detail::inject_view_input(*editor_.root_, request_json);
+            return detail::inject_view_input(*editor_.root_, request_json, held_press_);
+        }
+
+        void cancel_press() noexcept {
+            if (editor_.root_ != nullptr)
+                detail::cancel_held_press(*editor_.root_, held_press_);
         }
 
       private:
         Editor& editor_;
+        detail::HeldPress held_press_;
     };
 
     void close_attachment() {
+        // While the parameter bridge is still open, so the gesture it began ends.
+        automation_.cancel_press();
         ++attach_generation_;
         presentation_pending_ = false;
         if (env_.lifetime_)

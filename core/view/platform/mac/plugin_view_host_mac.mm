@@ -3350,7 +3350,7 @@ private:
     int frame_ok_count_ = 0;
     // A frame reached the layer (a capture reads one back and does not).
     bool presented_ = false;
-    int display_link_ticks_ = 0;  // env-gated diagnostic counter only
+    [[maybe_unused]] int display_link_ticks_ = 0; // env-gated diagnostic counter only
     // Design viewport: when (>0, >0) root paints at design size and the
     // Skia canvas applies translate+scale to fit the host bounds. Mouse
     // coords are inverse-mapped via window_to_root_point().
@@ -3549,6 +3549,7 @@ private:
         // emitting real, non-black content frame after frame — impossible to
         // confirm with screencapture in a permission-blocked env. Off by default;
         // costs a full GPU readback on the sampled frames only.
+#if PULP_DEV_BUILD
         static const int kStatEvery = [] {
             if (const char* e = std::getenv("PULP_EMBED_GPU_FRAME_STAT")) {
                 int n = std::atoi(e);
@@ -3611,6 +3612,7 @@ private:
                         unique);
             }
         }
+#endif
 
         bool captured = true;
         if (capture_pixels && capture_width && capture_height) {
@@ -3651,6 +3653,7 @@ private:
 
         // PULP_EMBED_GPU_FRAME_STAT — env-gated proof that the CVDisplayLink is
         // actually ticking in the embedded case. Logs every ~120 vsyncs.
+#if PULP_DEV_BUILD
         if (std::getenv("PULP_EMBED_GPU_FRAME_STAT")) {
             int n = ++self->display_link_ticks_;
             if (n == 1 || (n % 120) == 0) {
@@ -3661,6 +3664,7 @@ private:
                         self->continuous_frames_.load(std::memory_order_relaxed) ? 1 : 0);
             }
         }
+#endif
 
         // Gate on the link thread — see should_dispatch_host_frame(). A vsync we
         // decline to dispatch is a vsync the pump never measures, so it is

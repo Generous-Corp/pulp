@@ -309,8 +309,8 @@ struct Lv2ProbeCapture {
 
 Lv2ProbeCapture g_lv2_probe;
 
-class Lv2EntryProbeProcessor final : public Processor {
-public:
+class Lv2EntryProbeProcessor : public Processor {
+  public:
     PluginDescriptor descriptor() const override {
         PluginDescriptor desc;
         desc.name = "Lv2EntryProbe";
@@ -405,6 +405,21 @@ public:
 
 std::unique_ptr<Processor> make_lv2_entry_probe() {
     return std::make_unique<Lv2EntryProbeProcessor>();
+}
+
+// The entry probe with no audio port at all, the usual shape of a MIDI effect.
+class Lv2NoAudioProbeProcessor final : public Lv2EntryProbeProcessor {
+  public:
+    PluginDescriptor descriptor() const override {
+        auto desc = Lv2EntryProbeProcessor::descriptor();
+        desc.input_buses = {};
+        desc.output_buses = {};
+        return desc;
+    }
+};
+
+std::unique_ptr<Processor> make_lv2_no_audio_probe() {
+    return std::make_unique<Lv2NoAudioProbeProcessor>();
 }
 
 struct Lv2FactoryGuard {
@@ -564,6 +579,44 @@ TEST_CASE("LV2 generic entry refuses instantiation without URID map",
                                      48000.0,
                                      "",
                                      empty_features) == nullptr);
+}
+
+TEST_CASE("LV2 runs a processor that declares no output bus", "[format][lv2]") {
+    Lv2FactoryGuard factory(&make_lv2_no_audio_probe);
+    Lv2FeatureBundle features;
+    Lv2HandleGuard handle{
+        lv2_generic::instantiate(&lv2_generic::g_lv2_descriptor, 48000.0, "", features.features)};
+    REQUIRE(handle.handle != nullptr);
+    auto* inst = static_cast<PulpLv2Instance*>(handle.handle);
+    REQUIRE(inst->num_audio_inputs == 0);
+    REQUIRE(inst->num_audio_outputs == 0);
+
+    float gain = 1.0f;
+    LV2SequenceBuffer midi_in;
+    const uint32_t capacity = prepare_sequence(midi_in, inst->urid_atom_sequence);
+    append_midi_event(midi_in.as_seq(), capacity, inst->urid_midi_event, 3, 0x90, 60, 100);
+    LV2SequenceBuffer midi_out;
+    midi_out.prepare_as_output_port();
+
+    // No audio ports, so the control port is first.
+    lv2_generic::connect_port(handle.handle, 0, &gain);
+    lv2_generic::connect_port(handle.handle, 1, midi_in.as_seq());
+    lv2_generic::connect_port(handle.handle, 2, midi_out.as_seq());
+    lv2_generic::activate(handle.handle);
+    lv2_generic::run(handle.handle, 8);
+    lv2_generic::deactivate(handle.handle);
+
+    REQUIRE(g_lv2_probe.process_calls == 1);
+    REQUIRE(g_lv2_probe.last_midi_count == 1);
+    REQUIRE(g_lv2_probe.process_buffer_active_outputs == 1);
+    REQUIRE(g_lv2_probe.process_buffer_layouts_match);
+    REQUIRE(g_lv2_probe.process_buffer_storage_valid);
+    std::size_t sent = 0;
+    LV2_ATOM_SEQUENCE_FOREACH(midi_out.as_seq(), ev) {
+        REQUIRE(ev->time.frames == 7);
+        ++sent;
+    }
+    REQUIRE(sent == 1);
 }
 
 TEST_CASE("LV2 generic entry wires ports, audio, control values, and MIDI",

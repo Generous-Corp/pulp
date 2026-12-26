@@ -335,6 +335,9 @@ function(_pulp_apply_view_mac_objc_suffix target)
     # across them and the last-added target's value would win for all.)
     target_compile_definitions(${target}
         PRIVATE PULP_VIEW_OBJC_SUFFIX=_${_pulp_view_objc_suffix})
+    # The same sources read their development hooks in a dev build only.
+    target_compile_definitions(${target}
+        PRIVATE PULP_DEV_BUILD=$<BOOL:${PULP_DEV_BUILD}>)
     if(_pulp_lite_editor)
         target_compile_definitions(${target} PRIVATE PULP_VIEW_LITE_HOST=1)
         target_sources(${target} PRIVATE

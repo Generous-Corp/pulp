@@ -21,6 +21,10 @@ live in `docs/guides/intel-support.md` — read it first.
 
 ## The Tier-1 Rosetta lane measures logic, not speed
 
+The lane is scheduled weekly and limited to 240 minutes, because a cold build
+plus the full suite under Rosetta does not finish in 90. It goes back to daily
+after the first complete run.
+
 `intel-portability.yml` runs x86_64 binaries under Rosetta on an arm64 runner, at
 roughly a third of native speed. Anything asserting a wall-clock budget therefore
 reports the emulator.
@@ -274,6 +278,10 @@ fi
 Use the repository helper rather than GNU `timeout`: macOS does not provide the
 latter, and the helper terminates the whole compiler process group before
 returning the same exit-124 contract.
+
+A stopped build tested nothing, so the run is still not a pass: the watchdog's
+last step fails it (a failure, not a cancel) without filing a product tracker or
+closing an open one.
 
 The job then finishes **normally** with a loud, explicit infra-skip, and the run can
 reach a conclusive success/failure. Do **not** reach for job-level `continue-on-error`
