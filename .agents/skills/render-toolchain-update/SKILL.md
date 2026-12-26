@@ -816,6 +816,11 @@ an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
 
+The updater does not check that a plug-in built with the new SDK can ship. The SDK's
+library is copied into every such plug-in. Before publishing the pin, run
+`pulp ship sign` and `pulp ship package` on a plug-in with a C++ editor and on one
+with `UI_SCRIPT`.
+
 The updater adds a lock entry for every platform the release publishes that
 `vellum_release.PLATFORMS` names, so a new platform needs only its name there and
 a matching key in `PulpVellumLock.cmake`. A platform the lock already lists must
