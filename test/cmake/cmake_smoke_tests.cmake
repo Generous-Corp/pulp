@@ -71,6 +71,9 @@ if(APPLE AND NOT PULP_IOS)
         # before Xcode finishes generating. The shell script's internal
         # timeouts are tighter (600s configure + 1500s build).
         TIMEOUT 2700
+        # A from-scratch Xcode build (no ccache there): without this ctest
+        # runs other tests on its cores and it misses its own build limit.
+        PROCESSORS 4
         # Tagged `slow` for fast-CI exclusion: a fresh-cache
         # configure spends ~3 minutes downloading + unpacking iOS-leg
         # FetchContent sources before the actual smoke fires. Full-CI
@@ -350,6 +353,14 @@ if(APPLE)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
         SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
+    # A bundle that embeds another image carries that image's notices.
+    add_test(NAME cmake-notices-embedded-bundles
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/notices-embedded-bundles
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_notices_embedded_bundles.cmake)
+    set_tests_properties(cmake-notices-embedded-bundles PROPERTIES
+        LABELS "cmake;auv3;ship" TIMEOUT 120)
 endif()
 # Toggling pulp_add_binary_data(COMPRESS) in an existing Makefile build dir
 # regenerates the embedded source without a clean reconfigure.
@@ -627,6 +638,9 @@ add_test(NAME cmake-pulp-install-layout
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
         -DPULP_EXPECT_GPU_CLI=$<BOOL:$<TARGET_EXISTS:pulp-cli>>
         -DPULP_EXPECT_RUST_CLI=$<BOOL:$<TARGET_EXISTS:pulp-rust-cli>>
+        -DPULP_HAS_VELLUM=$<BOOL:$<TARGET_EXISTS:pulp-vellum>>
+        -DPULP_HAS_VELLUM_AUDIO=$<BOOL:$<TARGET_EXISTS:pulp-vellum-audio>>
+        -DPULP_HAS_VELLUM_COMPONENTS=$<BOOL:$<TARGET_EXISTS:pulp-vellum-components>>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_install_layout.cmake)
 set_tests_properties(cmake-pulp-install-layout PROPERTIES
     # `slow`: runs `cmake --install` from this build into a

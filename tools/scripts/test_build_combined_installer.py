@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest import mock
@@ -81,6 +82,9 @@ class BundleManifestTest(unittest.TestCase):
             self.assertNotEqual(before, payload.bundle_digest(bundle, []))
 
 
+# Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
+# Apple tools by absolute path; there is nothing to run elsewhere.
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS installer tools")
 class NotarizationHeartbeatTest(unittest.TestCase):
     """The liveness heartbeat around the notarization wait.
 
@@ -267,6 +271,42 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     proc.wait(timeout=120)
             self.assertEqual(proc.returncode, 0, msg=log.read_text(errors="replace"))
 
+    def test_cancelling_before_the_sleep_pid_is_known_signals_only_the_sleep(self) -> None:
+        """A TERM can land between `sleep &` and recording its pid.
+
+        A DEBUG trap delivers it exactly there. The driver runs in its own
+        session, so a signal to "its process group" reaches nothing else.
+        """
+        driver = textwrap.dedent("""\
+            set -euo pipefail
+            . "$1"
+            sleep 30 >/dev/null 2>&1 &
+            bystander=$!
+            inject() {
+                [[ "$BASH_COMMAND" == '_hb_sleep_pid=$!' ]] || return 0
+                echo injected
+                kill -TERM "$(exec sh -c 'echo $PPID')"
+            }
+            set -T
+            trap inject DEBUG
+            pulp_run_with_heartbeat wait 30 sleep 2
+            trap - DEBUG
+            kill -0 "$bystander"
+            kill "$bystander"
+            echo survived
+            """)
+        result = subprocess.run(
+            ["/bin/bash", "-c", driver, "driver",
+             str(SCRIPT.parent / "lib" / "heartbeat_wait.sh")],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+            start_new_session=True, check=False,
+            # An orphaned 30s sleep would keep the pipe open past this.
+            timeout=15,
+        )
+        self.assertIn("injected", result.stdout)
+        self.assertIn("survived", result.stdout)
+        self.assertEqual(result.returncode, 0, msg=result.stdout)
+
     def test_a_wait_shorter_than_one_interval_emits_no_heartbeat(self) -> None:
         """Negative control for the test above.
 
@@ -318,6 +358,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             self.assertNotIn("OK \u2192", result.stdout)
 
 
+# Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
+# Apple tools by absolute path; there is nothing to run elsewhere.
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS installer tools")
 class CombinedInstallerTest(unittest.TestCase):
     def test_bundle_staging_excludes_appledouble_metadata(self) -> None:
         """All pkgbuild roots must omit resource forks and Finder sidecars.

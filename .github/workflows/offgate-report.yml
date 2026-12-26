@@ -78,8 +78,10 @@ jobs:
     timeout-minutes: 10
     outputs:
       result: ${{ steps.report.outputs.result }}
+    # One pending run per group: a newer one cancels it. Keyed by ref too, so
+    # a pull request's report, which writes nothing, cannot cancel main's.
     concurrency:
-      group: offgate-report-${{ inputs.lane }}
+      group: offgate-report-${{ inputs.lane }}-${{ github.ref }}
       cancel-in-progress: false
     steps:
       # The default branch's script, never the calling ref's: this job holds

@@ -21,6 +21,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 # The repository lock; ctest passes it so the input record declares it.

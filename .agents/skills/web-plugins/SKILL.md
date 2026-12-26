@@ -27,6 +27,10 @@ and WebCLAP steps run from nested working directories, so those two calls must
 use `bash "$GITHUB_WORKSPACE/tools/ci/governed-build.sh"`; a relative
 `tools/ci/` path resolves inside the demo tree and fails before compilation.
 
+The workflow's two root configures pass `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`.
+No Vellum SDK targets Emscripten or WASI, so a web build has only Pulp's own UI
+or none (`PULP_WEB_UI` below).
+
 ## Browser editor build option
 
 Standalone web builds default to `PULP_WEB_UI=OFF`. WAM and WebCLAP build
@@ -658,6 +662,18 @@ also receives library strings. Keep its HTML/selector scanners linear and cover
 long repeated whitespace/bracket inputs in `test/dom-security.test.mjs`; a test
 helper must not turn an adversarial label into a regular-expression denial of
 service.
+
+## Landmine: a WebCLAP host must pass the plugin's own port counts
+
+`process()` takes exactly the audio ports `clap.audio-ports` declares, each at its
+declared channel width: none in for an instrument, none at all for a MIDI effect.
+Pulp's CLAP adapter answers any other count or width with a silent block and
+`CLAP_PROCESS_CONTINUE`, so nothing errors. A host that always passes one stereo
+port in and out plays every effect and leaves every instrument silent, and the
+PulpGain proofs stay green. Prove a host with an instrument:
+`packages/pulp-web-player/test/wclap-processor-sound.mjs` for the worklet and
+`cloudflare/validate-pages.mjs` for the assembled pages. Pulp's only in-repo
+instrument module is the unpublished `TestTone` fixture.
 
 ## Landmine: CLAP has no parameter `unit` — only `value_to_text`
 

@@ -391,7 +391,9 @@ pulp_add_test_suite(pulp-test-headless GROUP pulp-test-group-cap-format
 if(APPLE AND NOT PULP_IOS)
     pulp_add_test_suite(pulp-test-standalone-persistence-mac
         SOURCES test_standalone_persistence_mac.mm
-        LIBRARIES ${PULP_TEST_STANDALONE})
+        LIBRARIES ${PULP_TEST_STANDALONE}
+        # Each case removes the shared user-defaults keys when it ends.
+        PROPERTIES RESOURCE_LOCK pulp_appkit_restoration_defaults)
 endif()
 pulp_add_test_suite(pulp-test-format-hardening GROUP pulp-test-group-cap-format
     LIBRARIES pulp::format)
@@ -712,7 +714,9 @@ if(PULP_HAS_CLAP)
             # the full matrix is a slow lane; the robustness test below is the
             # fast per-PR proof of the checker's own deadline and JSON output.
             set_tests_properties(clap-conformance-checker PROPERTIES
-                LABELS "format;clap;tools;slow" TIMEOUT 120)
+                LABELS "format;clap;tools;slow" TIMEOUT 120
+                # A virtual Mac cannot count instructions; see the script.
+                SKIP_RETURN_CODE 77)
             add_test(NAME clap-conformance-checker-robustness
                 COMMAND ${Python3_EXECUTABLE}
                     "${CMAKE_SOURCE_DIR}/tools/audio/clap-conformance/test_clap_conformance.py"

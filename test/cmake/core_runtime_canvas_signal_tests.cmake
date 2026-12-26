@@ -1386,6 +1386,13 @@ endif()
 pulp_add_test_suite(pulp-test-standalone-settings-model GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
 
+# The menu items and the opening size every contract-editor window shares, whatever
+# toolkit draws the window. Opens no window, so it runs on every platform.
+pulp_add_test_suite(pulp-test-standalone-contract-editor-rules
+    GROUP pulp-test-group-core-standalone
+    LIBRARIES ${PULP_TEST_STANDALONE}
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+
 # Test signal source (sine tone, file playback)
 pulp_add_test_suite(pulp-test-test-signal GROUP pulp-test-group-core-standalone
     LIBRARIES ${PULP_TEST_STANDALONE})
@@ -1534,6 +1541,11 @@ target_include_directories(pulp-test-platform-dialog-delivery PRIVATE
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pulp_add_test_suite(pulp-test-linux-native-dialogs
         LIBRARIES pulp::platform)
+elseif(WIN32)
+    pulp_add_test_suite(pulp-test-windows-native-dialogs
+        LIBRARIES pulp::platform user32 ole32)
+    target_include_directories(pulp-test-windows-native-dialogs PRIVATE
+        ${CMAKE_SOURCE_DIR}/core/platform/src)
 endif()
 
 # D-Bus client + Linux xdg-desktop-portal file-dialog backend

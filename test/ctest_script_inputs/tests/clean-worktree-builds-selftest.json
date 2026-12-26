@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_clean_worktree_builds.py",
   "inputs": [
+   "tools/scripts/parallel_unittest.py",
    "tools/scripts/test_clean_worktree_builds.py"
   ],
   "kind": "python"

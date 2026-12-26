@@ -16,11 +16,28 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 
 SKIP = 77
+
+
+def keep_renders(out: str) -> None:
+    """Copy this run's renders to PULP_GALLERY_RENDER_DIR, when it is set.
+
+    A failed comparison is judged by looking at the picture, and the renders
+    are otherwise left in a temporary directory on a runner that is discarded.
+    """
+    keep = os.environ.get("PULP_GALLERY_RENDER_DIR")
+    if not keep:
+        return
+    os.makedirs(keep, exist_ok=True)
+    for theme in ("light", "dark"):
+        render = f"{out}-{theme}.png"
+        if os.path.exists(render):
+            shutil.copyfile(render, os.path.join(keep, f"widget-gallery-{theme}.png"))
 
 
 def main() -> int:
@@ -64,11 +81,13 @@ def main() -> int:
             print("SKIP: Pillow (PIL) not available for visual diff")
             return SKIP
         if rsize != gsize:
+            keep_renders(out)
             print(f"FAIL: {theme} size {rsize} != golden {gsize}", file=sys.stderr)
             return 1
         frac = changed_fraction(rpx, gpx, args.channel_tol)
         worst = max(worst, frac)
         if frac > args.fail_fraction:
+            keep_renders(out)
             print(f"FAIL: {theme} gallery drifted {frac * 100:.2f}% "
                   f"(> {args.fail_fraction * 100:.1f}%). Re-render the golden in "
                   f"assets/design-system/ink-signal/reference/gallery/ if intentional.",

@@ -293,6 +293,23 @@ class RunCappedTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", str(seconds), "--", *cmd],
                               capture_output=True, text=True, encoding="utf-8", check=False)
 
+    def test_a_group_of_which_only_a_zombie_is_left_still_reports_the_cap(self) -> None:
+        # A child leaves its own exited child unreaped in the group and moves to a session of its own.
+        # macOS then refuses to signal the group (EPERM), which must not replace the timeout status.
+        leader = ("import os, time\n"
+                  "if os.fork() == 0:\n"
+                  "    if os.fork() == 0:\n"
+                  "        os._exit(0)\n"
+                  "    os.setsid()\n"
+                  "    time.sleep(12)\n"
+                  "    os._exit(0)\n"
+                  "time.sleep(60)\n")
+        proc = subprocess.run([sys.executable, str(HERE / "run_capped.py"), "--seconds", "1", "--",
+                               sys.executable, "-c", leader],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8",
+                              env={**os.environ, "PULP_RUN_CAPPED_GRACE": "1"}, timeout=60)
+        self.assertEqual(proc.returncode, 124, proc.stderr)
+
     @unittest.skipUnless(taskpolicy_background_allowed(), "taskpolicy -b is not permitted on this host")
     @unittest.skipUnless(priority_change_allowed(), "setpriority is denied on this host")
     def test_background_lowers_cpu_priority_without_throttling_disk_io(self) -> None:
