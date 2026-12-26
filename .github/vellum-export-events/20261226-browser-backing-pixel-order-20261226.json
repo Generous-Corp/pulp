@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261226-browser-backing-pixel-order-20261226",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-26T11:53:24Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/src/design_import_native_common.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Remove a second vertical reflection only from the Pulp compatibility importer. ImageView and Vellum already paint a decoded reference top first. Full and clipped parity tests cover Skia and Core Graphics. Import ownership and the public DesignIR contract stay unchanged.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1511",
+  "covers_commits": [
+    "3069dd005aaf4cf09a4da3824f68fcd277b8a36b"
+  ]
+}
