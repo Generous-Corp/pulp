@@ -920,7 +920,7 @@ TEST_CASE("Runtime environment helpers preserve Windows UTF-16 values",
         REQUIRE(_wputenv_s(L"PULP_RUNTIME_TEST_UNICODE_ENV", L"") == 0);
     }
 #else
-    SUCCEED("Windows-only environment encoding check");
+    SKIP("Windows-only environment encoding check");
 #endif
 }
 
