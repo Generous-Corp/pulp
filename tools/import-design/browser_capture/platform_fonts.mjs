@@ -127,7 +127,14 @@ export const LINE_METRICS_FUNCTION = `function(pseudo) {
   const canvas = new OffscreenCanvas(1, 1);
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const request = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' +
+  // Blink rounds the primary face metrics at device size. OffscreenCanvas
+  // rounds at its requested size, so a CSS-size request loses fractional
+  // ascents and descents before the layout is replayed on a scaled surface.
+  const dpr = globalThis.devicePixelRatio ?? 1;
+  if (!Number.isFinite(dpr) || dpr <= 0 || !s.fontSize.endsWith('px')) return null;
+  const size = Number(s.fontSize.slice(0, -2)) * dpr;
+  if (!Number.isFinite(size) || size <= 0) return null;
+  const request = s.fontStyle + ' ' + s.fontWeight + ' ' + size + 'px ' +
                   s.fontFamily;
   // An unparseable request leaves the previous font in place, which would
   // report that font's metrics as this element's. Comparing the result with
@@ -143,8 +150,8 @@ export const LINE_METRICS_FUNCTION = `function(pseudo) {
   if (ctx.font !== overDefault) return null;
   ctx.fontStretch = stretch;
   const m = ctx.measureText('H');
-  const ascent = m.fontBoundingBoxAscent;
-  const descent = m.fontBoundingBoxDescent;
+  const ascent = m.fontBoundingBoxAscent / dpr;
+  const descent = m.fontBoundingBoxDescent / dpr;
   if (!Number.isFinite(ascent) || !Number.isFinite(descent)) return null;
   return { ascent, descent };
 }`;

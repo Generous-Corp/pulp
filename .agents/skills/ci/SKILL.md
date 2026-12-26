@@ -4445,6 +4445,18 @@ while the receipt was sound (PR 9024). Every REQUIRED context from
 absent one refuses and is named. Preamble refusals name their field (workflow
 name, event, head_sha, path).
 
+## Reproducing slow starts on shared macOS runners
+
+When a timeout test also needs a prior failure, verify that the failure
+marker reached the log. A busy runner can spend one second starting Python.
+Exercise deadline expiry with a real hanging child and check the log parser
+separately with the failure marker and exit status 124. A timeout after a
+failure must still fail the gate.
+
+Reserve the four combined-installer workers with CTest `PROCESSORS 4`.
+Preserve the 90-second deadline and check that every case still runs when
+investigating scheduling changes.
+
 ## A test that "fails" on the required gate may only have run out of clock
 
 Before debugging what a failing gate test *does*, check whether it failed on

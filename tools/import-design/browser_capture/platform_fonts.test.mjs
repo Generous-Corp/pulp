@@ -99,6 +99,7 @@ test("a run whose metrics cannot be measured records null, not a guess", async (
 
 function runMeasure(style, canvasFont = {}) {
   const context = {
+    devicePixelRatio: canvasFont.dpr,
     Element: class {},
     getComputedStyle: (element, pseudo) => {
       context.lastPseudo = pseudo;
@@ -118,6 +119,7 @@ function runMeasure(style, canvasFont = {}) {
             this._font = canvasFont.normalize ? canvasFont.normalize(value) : value;
           },
           measureText() {
+            if (canvasFont.measure) return canvasFont.measure(this.font);
             return { fontBoundingBoxAscent: 15, fontBoundingBoxDescent: 4 };
           },
         };
@@ -139,6 +141,43 @@ const baseStyle = {
 test("line metrics come from the canvas primary-font bounding box", () => {
   // The function runs in another realm; compare its plain values.
   assert.deepEqual({ ...runMeasure(baseStyle) }, { ascent: 15, descent: 4 });
+});
+
+test("captured metrics round at the browser device scale and remain in CSS pixels", () => {
+  for (const [dpr, size, ascent, descent] of [
+    [1, 16, 14, 3],
+    [1.25, 20, 18, 4],
+    [1.5, 24, 22, 5],
+    [2, 32, 29, 7],
+  ]) {
+    const result = runMeasure(baseStyle, {
+      dpr,
+      measure(font) {
+        assert.equal(font, `normal 400 ${size}px Times`);
+        return { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent };
+      },
+    });
+    assert.deepEqual({ ...result }, { ascent: ascent / dpr, descent: descent / dpr });
+  }
+});
+
+test("fractional CSS font sizes keep their precision through device scaling", () => {
+  const style = { ...baseStyle, fontStyle: "italic", fontSize: "13.375px" };
+  const result = runMeasure(style, {
+    dpr: 2,
+    measure(font) {
+      assert.equal(font, "italic 400 26.75px Times");
+      return { fontBoundingBoxAscent: 24, fontBoundingBoxDescent: 5 };
+    },
+  });
+  assert.deepEqual({ ...result }, { ascent: 12, descent: 2.5 });
+});
+
+test("invalid device scales and non-pixel font sizes cannot produce a line basis", () => {
+  for (const dpr of [0, -1, NaN, Infinity]) {
+    assert.equal(runMeasure(baseStyle, { dpr }), null);
+  }
+  assert.equal(runMeasure({ ...baseStyle, fontSize: "1.5em" }, { dpr: 2 }), null);
 });
 
 test("a font request the canvas rejects measures nothing", () => {
