@@ -2290,7 +2290,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
             // geometry or filter extent.
             const auto& owner_style = owner.node.style;
             const bool plain_opacity_layer =
-                device_grid && owner_style.opacity && *owner_style.opacity < 1.0f &&
+                device_grid && paint_snap_allowed[group] && owner_style.opacity &&
+                *owner_style.opacity < 1.0f &&
                 !set_and_not(owner_style.mix_blend_mode, "normal") &&
                 !set_and_not(owner_style.filter, "none") &&
                 !set_and_not(owner_style.backdrop_filter, "none") &&

@@ -5159,3 +5159,36 @@ TEST_CASE("device-grid opacity groups use snapped descendant ink for containment
     CHECK(*group->style.opacity == Catch::Approx(0.5f));
     CHECK_FALSE(group->children.front().style.opacity.has_value());
 }
+
+TEST_CASE("device-grid opacity under a logical ancestor keeps logical layer bounds",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid][compositing]") {
+    // The mask ancestor disables captured paint rectangles for its subtree.
+    // The opacity group and its child retain the same fractional layout edge;
+    // using the group's snapped edge here would falsely reject the group.
+    const SnapshotSpec spec{
+        .node_names = "[0,1,2,3,3,3,3]",
+        .node_types = "[9,1,1,1,1,1,1]",
+        .parents = "[-1,0,1,2,3,2,4]",
+        .attributes = "[[],[],[],[],[],[],[]]",
+        .layout_nodes = "[0,1,2,3,4,5,6]",
+        .styles = "[[4,5,8,7,10,7],[4,5,8,7,10,7],[4,5,8,7,10,7],"
+                  "[4,5,8,7,10,12],[4,6,8,7,10,7],[4,5,8,7,9,7],[4,5,8,7,9,7]]",
+        .bounds = "[[0,0,200,100],[0,0,200,100],[0,0,200,100],[0,0,200,100],"
+                  "[10.375,10,100,60],[150,10,40,40],[10.375,20,40,20]]",
+        .paint_orders = "[0,1,2,3,4,5,6]",
+        .computed_names = R"(["display","opacity","overflow","transform",)"
+                          R"("background-color","mask-image"])",
+        .strings = R"J("#document","HTML","BODY","DIV","block","1","0.5",)J"
+                   R"J("none","visible","rgb(200, 200, 200)","rgba(0, 0, 0, 0)",)J"
+                   R"J("url(mask.png)")J",
+        .extra_top = R"(,"paintDeviceScale":2)",
+    };
+    const auto lowered = lower_snapshot(spec, "group-opacity-under-mask", {}, true, 2.0);
+
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    CHECK(lowered.counts.isolating_groups_refused >= 1);
+    CHECK_FALSE(group->attributes.contains("browser_box_paint_left_px"));
+    REQUIRE(group->children.size() == 1);
+    CHECK_FALSE(group->children.front().style.opacity.has_value());
+}
