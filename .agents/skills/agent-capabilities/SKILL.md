@@ -5,6 +5,17 @@ description: Maintain Pulp's installed design-time agent capability manifest and
 
 # Agent Capabilities
 
+## Keep install-time SDK checks after every late install rule
+
+`tools/cmake/PulpInstallRules.cmake` exposes
+`pulp_install_sdk_public_surface_check()`. The top-level build must call it
+after late metadata installers such as `pulp_install_forge_catalog()`, so the
+checker sees the complete staged prefix. If a new install rule adds a shared
+SDK file with product vocabulary, record only its exact staged path in
+`docs/policies/sdk-public-surface.json` under `staged_path_compatibility` and
+add a negative fixture for an unlisted path. Do not broaden the product-term
+allowlist or move product assets into Pulp.
+
 ## The counters are assigned at land
 
 `MANIFEST_REVISION` and `SURFACE_INVENTORY_VERSION` are assigned by the
