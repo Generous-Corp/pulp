@@ -965,6 +965,9 @@ advisory lane. Integer `from_chars` is fine everywhere. For the float value,
 parse through `pulp::format::detail::parse_double_c_locale`
 (`core/format/include/pulp/format/detail/locale_independent_float.hpp`), a
 C-locale `strtod` wrapper shared with the `.pulpset` parser.
+On Apple it includes `<xlocale.h>` as well as `<locale.h>`: the macOS 15.0
+SDK declares `locale_t`, `newlocale` and `uselocale` only there, and newer SDKs
+hide a missing include.
 
 ### GUI layout must match across CLAP TUs
 
