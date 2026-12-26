@@ -73,6 +73,10 @@ def _safe_relative(value: str) -> bool:
     return bool(value) and bool(SAFE_RELATIVE.fullmatch(value)) and not value.startswith("/") and ".." not in PurePosixPath(value).parts
 
 
+def _safe_pattern(value: str) -> bool:
+    return bool(value) and not value.startswith("/") and ".." not in PurePosixPath(value.replace("*", "x").replace("?", "x")).parts and "\\" not in value
+
+
 def _normalise_term(value: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
 
@@ -138,7 +142,7 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
     compatibility = policy.get("compatibility_terms")
     valid_compatibility = isinstance(compatibility, dict) and all(
         isinstance(term, str) and bool(term) and isinstance(patterns, list) and bool(patterns)
-        and all(isinstance(pattern, str) and _safe_relative(pattern) for pattern in patterns)
+        and all(isinstance(pattern, str) and _safe_pattern(pattern) for pattern in patterns)
         for term, patterns in (compatibility.items() if isinstance(compatibility, dict) else [])
     )
     if not valid_compatibility:
