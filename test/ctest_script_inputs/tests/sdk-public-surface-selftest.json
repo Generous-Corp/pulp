@@ -5,7 +5,6 @@
   "inputs": [
    "core/audio/include",
    "core/audio/include/pulp/audio",
-   "docs/policies/sdk-public-surface.json",
    "docs/status/consumption-profiles.json",
    "docs/status/sdk-unified-controls.json",
    "tools/scripts/sdk_public_surface_check.py",

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import sdk_public_surface_check as policy
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
 
 class SdkPublicSurfaceCheckTests(unittest.TestCase):
     def commit(self, root: Path, message: str) -> None:
@@ -86,7 +88,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
 
     def test_missing_policy_field_fails_closed(self) -> None:
         root = self.make_repo()
-        document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text())
+        document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text(encoding="utf-8"))
         del document["control_header_patterns"]
         (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(document), encoding="utf-8")
         self.commit(root, "malformed policy")
@@ -95,7 +97,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
 
     def test_manifest_rejects_noncanonical_references(self) -> None:
         root = self.make_repo()
-        document = json.loads((root / "docs/status/sdk-unified-controls.json").read_text())
+        document = json.loads((root / "docs/status/sdk-unified-controls.json").read_text(encoding="utf-8"))
         row = document["controls"][0]
         row["id"] = "bad-id"
         row["headers"] = ["../neutral.hpp"]
@@ -112,7 +114,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         root = self.make_repo()
         duplicate = root / "core/audio/include/pulp/audio/copy.hpp"
         duplicate.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
-        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text())
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
         inventory["public_headers_by_root"]["core/audio/include"].append("pulp/audio/copy.hpp")
         (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
         self.commit(root, "duplicate public header")
@@ -131,6 +133,14 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         bad.write_text("product\n", encoding="utf-8")
         errors = policy.check(root, None, prefix)
         self.assertTrue(any("product-specific path term" in error for error in errors))
+
+    def test_candidate_checkout_policy_passes(self) -> None:
+        # The source-selftest lane runs this fixture module from the candidate
+        # checkout. Keep the fixture cases above, but also evaluate the exact
+        # candidate revision so the required lane cannot pass on fixtures alone.
+        if not (REPO_ROOT / ".git").exists():
+            self.skipTest("source checkout is unavailable")
+        self.assertEqual(policy.check(REPO_ROOT, "origin/main", None), [])
 
     def tearDown(self) -> None:
         # Fixture repositories are intentionally disposable. Explicit cleanup

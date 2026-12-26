@@ -94,15 +94,6 @@ add_test(NAME sdk-public-surface-selftest
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_sdk_public_surface_check.py")
 set_tests_properties(sdk-public-surface-selftest PROPERTIES TIMEOUT 120)
 
-# The fixture regression above protects the checker implementation. This
-# second registration evaluates the actual candidate checkout and its exact
-# public-header policy on the required source-selftest lane.
-add_test(NAME sdk-public-surface-policy-source-check
-    COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/sdk_public_surface_check.py"
-        --root "${CMAKE_SOURCE_DIR}" --base origin/main)
-set_tests_properties(sdk-public-surface-policy-source-check PROPERTIES TIMEOUT 180)
-
 # The catalog generator regression is source-only and must be visible to the
 # source-selftest lane as well as the manifest runner.
 add_test(NAME make-catalog-component-selftest
