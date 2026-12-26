@@ -80,6 +80,9 @@ TEST_CASE("profile watcher and development environment are independent scan gate
             const auto gates = release_scan_gates_from_cache(cache);
             CHECK(has(gates, kGateReloadShip) == release);
             CHECK(has(gates, kGateDevEnvOff) == !dev_build);
+            const auto shipping = release_scan_gates(cache, std::nullopt);
+            CHECK(has(shipping, kGateReloadShip) == (release || !dev_build));
+            CHECK(has(shipping, kGateDevEnvOff) == !dev_build);
         }
     }
 }

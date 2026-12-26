@@ -292,7 +292,12 @@ Product test seams are registered in the same list as `test-seam.<product>` entr
   `bridge-exec-off` and `tracing-off`; a source-install stamp (top-level
   `bridge_exec`, `build_profile: release`) proves the first three, so
   an SDK-based plug-in whose own cache records none of those options is still
-  scanned against what its SDK proves. `control-stripped` is never derived here.
+  scanned against what its SDK proves. The dev profile keeps the reload
+  watcher even when `PULP_DEV_BUILD=OFF`. When that flag is off, the
+  shipping scan requires both `dev-env-off` and `reload-ship` even if
+  the cache records `PULP_RELOAD_DEV_WATCHER=1`. The release profile
+  sets the watcher to zero for the format library and its consumers.
+  `control-stripped` is never derived here.
 - **Skips say why.** No cache, no gate recorded, no scanner (it is looked for
   at `<CMAKE_HOME_DIRECTORY>/tools/cmake/` then `<Pulp_DIR>/`, where the SDK
   installs it), nothing native under the artifact (a `.dmg`, a `.pkg`), or a
@@ -358,6 +363,9 @@ and ctest registrations: `AssertNoJsSymbols.cmake`, `AssertNoTracingSymbols.cmak
 and `check_control_shipping_artifact.cmake`, which is installed into the SDK
 beside the list and the module (`lib/cmake/Pulp/`) and counts both as stamp
 inputs, so editing the list rescans every control-shipping artifact.
+The forced shipping reload fixture checks every reload marker and both logic
+path lookups when linked with development libraries. With development hooks
+disabled it also checks the full `dev-env-off` list.
 
 **Adding a marker is one JSON entry.** Two ctests then hold it:
 `release-artifact-forbidden-list-selftest` (shape, unique id and pattern, every
