@@ -68,12 +68,12 @@ fs::path repo_root() {
 
 void write_file(const fs::path& path, const std::string& body) {
     fs::create_directories(path.parent_path());
-    std::ofstream f(path);
+    std::ofstream f(path, std::ios::binary);
     f << body;
 }
 
 std::string read_file(const fs::path& path) {
-    std::ifstream f(path);
+    std::ifstream f(path, std::ios::binary);
     if (!f.is_open()) return {};
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }

@@ -351,7 +351,10 @@ TEST_CASE("timeline MCP operations edit and render inline projects", "[mcp][tool
     require_contains(changed_render, R"JSON("frames":"32")JSON");
 
     const auto original_audio = pulp::audio::read_audio_file(original_path.string());
-    const auto changed_audio = pulp::audio::read_audio_file(changed_path.string());
+    // The reader takes a narrow path, which cannot name this file everywhere.
+    const auto changed_copy = temp.path / "changed-copy.wav";
+    std::filesystem::copy_file(changed_path, changed_copy);
+    const auto changed_audio = pulp::audio::read_audio_file(changed_copy.string());
     REQUIRE(original_audio);
     REQUIRE(changed_audio);
     REQUIRE_THAT(original_audio->channels[0][0], WithinAbs(0.8f, 1e-7f));

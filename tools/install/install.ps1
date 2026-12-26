@@ -91,7 +91,12 @@ New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 try {
     $ZipPath = Join-Path $TmpDir "pulp.zip"
     Write-Host "Downloading $DownloadUrl..."
-    Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing
+    # The progress bar of Windows PowerShell 5 makes a large download many times
+    # slower. The block keeps the setting out of the caller's session.
+    & {
+        $ProgressPreference = "SilentlyContinue"
+        Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing
+    }
     $SumsPath = Join-Path $TmpDir "SHA256SUMS"
     $HasSums = $true
     try {

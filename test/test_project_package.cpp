@@ -728,9 +728,18 @@ TEST_CASE("Package writer rejects a root pathname rebound away from its lock",
     REQUIRE(writer);
     const auto displaced =
         temporary.path.parent_path() / (temporary.path.filename().string() + "-displaced");
+    const std::vector<std::uint8_t> bytes{'p', 'i', 'n'};
+#if defined(_WIN32)
+    // The writer's open lock file keeps the root from being renamed at all.
+    std::error_code refused;
+    fs::rename(temporary.path, displaced, refused);
+    REQUIRE(refused);
+    REQUIRE_FALSE(fs::exists(displaced));
+    REQUIRE(writer->stage_blob(BlobStore::Media, hash_bytes(bytes), bytes));
+    REQUIRE(fs::is_regular_file(temporary.path / "media" / hash_bytes(bytes).to_hex()));
+#else
     fs::rename(temporary.path, displaced);
     fs::create_directories(temporary.path / "media");
-    const std::vector<std::uint8_t> bytes{'p', 'i', 'n'};
 
     const auto staged = writer->stage_blob(BlobStore::Media, hash_bytes(bytes), bytes);
 
@@ -739,6 +748,7 @@ TEST_CASE("Package writer rejects a root pathname rebound away from its lock",
     REQUIRE(fs::is_empty(temporary.path / "media"));
     std::error_code ignored;
     fs::remove_all(displaced, ignored);
+#endif
 }
 
 TEST_CASE("Package readers reject root rebinding without touching the replacement",
@@ -1894,10 +1904,18 @@ TEST_CASE("Atomic publication remains bound to a renamed destination parent",
     g_rebind_source.clear();
     g_rebind_displaced.clear();
     REQUIRE(committed);
+#if defined(_WIN32)
+    // Windows does not rename a directory while the publisher holds handles to
+    // entries beneath it, so the parent stays where it was.
+    REQUIRE(committed.value() == AtomicPublishOutcome::PublishedDurably);
+    REQUIRE_FALSE(fs::exists(displaced));
+    REQUIRE(read_text(parent / "published" / "original.txt") == "original");
+#else
     REQUIRE(committed.value() == AtomicPublishOutcome::PublishedDurabilityUncertain);
     REQUIRE(read_text(displaced / "published" / "original.txt") == "original");
     REQUIRE(read_text(parent / "replacement.txt") == "replacement");
     REQUIRE_FALSE(fs::exists(parent / "published"));
+#endif
 }
 
 TEST_CASE("Package writer anchors a relative root before publication callbacks",
@@ -2017,8 +2035,16 @@ TEST_CASE("Package writer fences the same pre-existing blob handle that it verif
     g_swap_after_blob_verification.clear();
     g_blob_swap_source.clear();
 
+#if defined(_WIN32)
+    // The writer's handle keeps the verified blob from being removed or
+    // replaced, so the swap itself fails and the blob stays as verified.
+    REQUIRE(restaged);
+    REQUIRE(read_text(temporary.path / "media" / hash.to_hex()) == "durable");
+    REQUIRE(fs::exists(temporary.path / "media/blob-swap"));
+#else
     REQUIRE_FALSE(restaged);
     REQUIRE(restaged.error().code == PackageErrorCode::DurabilityUncertain);
+#endif
 }
 
 TEST_CASE("Project publication rejects a blob pathname swapped after handle verification",

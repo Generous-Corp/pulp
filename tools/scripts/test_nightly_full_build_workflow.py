@@ -12,8 +12,11 @@ the freshness alarm exists and reads the nightly.
 """
 from __future__ import annotations
 
+import datetime
+import json
 import pathlib
 import re
+import subprocess
 import unittest
 
 import yaml
@@ -36,9 +39,12 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
-    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
-        import subprocess
+    def test_a_branch_dispatch_checks_out_the_history_main_is_compared_with(self):
+        checkout = self.steps["actions/checkout@v7.0.1"]
+        self.assertEqual(checkout["with"]["fetch-depth"],
+                         "${{ github.ref == 'refs/heads/main' && 1 || 0 }}")
 
+    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
         scripts = "\n".join(step.get("run", "") for step in self.steps.values())
         for name in ("build-nightly.log", "ctest-nightly.log", "ctest-index.txt", "ctest-inventory.json",
                      "ctest-junit-shard-1.xml"):
@@ -118,6 +124,11 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "nightly-ctest-junit-shard-${{ matrix.shard }}")
         self.assertEqual(upload["with"]["path"], "ctest-junit-shard-${{ matrix.shard }}.xml")
 
+    def test_the_shard_summary_reports_skip_reasons_and_unlisted_failures(self):
+        summary = self.steps["Record shard result"]["run"]
+        self.assertIn('--junit "ctest-junit-shard-${CTEST_SHARD}.xml"', summary)
+        self.assertIn("cat ctest-unlisted.txt", summary)
+
     def test_ctest_is_parallel_governed_and_bounded_per_test(self):
         run = self.steps["test"]["run"]
         self.assertRegex(run, r"ctest --test-dir[^\n]*-j\"?\$\{jobs\}\"?")
@@ -159,9 +170,9 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertIn('echo "status=${ctest_status}"', run)
         self.assertNotRegex(run, r"if ctest ")
 
-    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True, picked=("a", "b")):
+    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True, listed="b", picked=("a", "b")):
         """Run the real status block of the test step with a stub ctest and tee."""
-        import json, subprocess, tempfile
+        import json, subprocess, sys, tempfile
         run = self.steps["test"]["run"]
         block = run[run.index("set +e"):run.index('echo "status=${ctest_status}"') + len('echo "status=${ctest_status}"')]
         # Keep only the ctest pipeline and the status logic: drop the long comment-only parts.
@@ -170,6 +181,19 @@ class NightlyBudgetTests(unittest.TestCase):
             (pathlib.Path(tmp) / "ctest-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
             out = pathlib.Path(tmp) / "out"  # GITHUB_OUTPUT target; the block's echo is read from stdout
             tee = "tee() { cat > /dev/null; return 3; }" if not tee_ok else 'tee() { command tee "$@"; }'
+            (pathlib.Path(tmp) / "ctest-junit-shard-1.xml").write_text(
+                '<testsuite><testcase name="b" status="fail"/></testsuite>', encoding="utf-8")
+            known = pathlib.Path(tmp) / "known.json"
+            # Dated by the clock the script under test reads: it runs as a child, which the future-clock
+            # canary does not shift. Ending tomorrow keeps the entry live across UTC midnight.
+            today, tomorrow = subprocess.run(
+                [sys.executable, "-I", "-c", "import datetime as d; n = d.datetime.now(d.timezone.utc).date(); "
+                 "print(n, n + d.timedelta(days=1))"],
+                capture_output=True, text=True, encoding="utf-8", check=True).stdout.split()
+            known.write_text(json.dumps({"entries": [{
+                "test": listed, "added": today, "until": tomorrow,
+                "issue": "https://github.com/Generous-Corp/pulp/issues/1"}]}), encoding="utf-8")
+            block = block.replace("--list tools/ci/nightly_known_failures.json", f"--list {known}")
             script = "\n".join([
                 "set -eo pipefail", f"ln -s {ROOT}/tools tools",
                 "ctest() { printf '%s' \"$FAKE_LOG\"; return \"$FAKE_RC\"; }", tee,
@@ -187,6 +211,9 @@ class NightlyBudgetTests(unittest.TestCase):
 
     def test_status_block_reports_a_complete_failing_run_as_fail(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8), "status=fail")
+
+    def test_status_block_reports_an_unlisted_failing_test(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8, listed="a"), "status=unlisted")
 
     def test_status_block_reports_incomplete_when_a_picked_test_has_no_result(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8, picked=("a", "b", "c")), "status=incomplete")
@@ -281,8 +308,9 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(final["if"], "always()")
         run = final["run"]
         self.assertIn('"${BUILD_STATUS}" = "pass"', run)
-        # Failing tests of a completed run stay informational.
+        # Only listed failing tests leave a completed run passing.
         self.assertRegex(run, r"pass\|fail\) ;;")
+        self.assertRegex(run, r"unlisted\) .*exit 1")
         self.assertIn("exit 1", run)
 
     def test_each_shard_records_its_statuses_for_the_report(self):
@@ -295,6 +323,26 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertIn("matrix.shard", upload["with"]["name"])
         self.assertIn("shard-status.txt", upload["with"]["path"])
+
+
+class KnownFailureGateScopeTests(unittest.TestCase):
+    def test_the_gate_cannot_run_on_a_pull_request(self):
+        nightly = load("nightly-full-build.yml")
+        triggers = nightly.get("on", nightly.get(True))
+        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch", "workflow_call"})
+
+    def test_a_caller_that_is_not_the_nightly_keeps_its_verdict(self):
+        step = load("nightly-full-build.yml")["jobs"]["full-build"]["steps"]
+        test = next(s for s in step if s.get("id") == "test")
+        self.assertIn("inputs.report_issue", test["env"]["KNOWN_GATE"])
+        self.assertIn('[ "${KNOWN_GATE:-true}" != false ]', test["run"])
+
+
+    def test_a_callers_schedule_does_not_advance_the_pass_streaks(self):
+        steps = load("nightly-full-build.yml")["jobs"]["report"]["steps"]
+        save = next(s for s in steps if s.get("name") == "Save the pass streaks")
+        self.assertIn("format('{0}', inputs.report_issue) != 'false'", save["if"])
+        self.assertIn("github.event_name == 'schedule'", save["if"])
 
 
 class NightlyCallableTests(unittest.TestCase):
