@@ -138,6 +138,15 @@ class ClapSlot final : public detail::RequestDrivenSlot {
     void attach_plugin(const clap_plugin_t* plugin, PluginInfo filled) {
         plugin_ = plugin;
         info_ = std::move(filled);
+        // Scanner/cache rows are caller-owned estimates. Clear capabilities
+        // before asking the initialized instance so a valid load with a stale
+        // row cannot retain MIDI or sidechain claims when the instance has no
+        // corresponding extension. apply_clap_descriptor() may restore the
+        // descriptor-level NOTE_EFFECT claim below, and an available extension
+        // then replaces it with the actual port dialects.
+        info_.supports_midi_in = false;
+        info_.supports_midi_out = false;
+        info_.supports_sidechain = false;
         if (plugin_->desc)
             detail::apply_clap_descriptor(info_, *plugin_->desc);
         // The descriptor tells us the category. Only the initialized instance

@@ -2491,7 +2491,9 @@ positive-octave ratio may select an available mip. Loop, reverse, non-exact, and
 missing-level cases stay on the base source and use the normal interpolation or
 ratio-tracking-sinc policy.
 
-For CLAP, `plugin-inspect` reports the selected descriptor's instrument and effect flags. The input and output counts are the channel widths of the first declared audio ports. A synth with no audio input reports zero inputs. A synth that also accepts external audio reports its declared input width. When the instance lacks an audio ports extension, the host retains the supplied channel counts, which default to stereo. When a missing ID falls back to the first descriptor, the host discards cached capabilities from the missing plug-in.
+For CLAP, `plugin-inspect` reports the selected descriptor's instrument and effect flags. The input and output counts are the channel widths of the first declared audio ports. A synth with no audio input reports zero inputs. A synth that also accepts external audio reports its declared input width. When the instance lacks an audio ports extension, the host retains the supplied channel counts, which default to stereo. When a missing ID falls back to the first descriptor, the host discards the previous plug-in's cached channel counts.
+
+Routing tools should read `PluginSlot::info()` after loading. Even when the ID matches, Pulp refreshes MIDI input, MIDI output and sidechain flags from the selected plug-in. A note-effect descriptor can supply MIDI flags when note ports are unavailable. If the instance exposes note ports, the first port in each direction must support CLAP notes or MIDI for that direction to be available.
 
 `plugin-inspect` and `render` load arbitrary vendor code only in disposable child processes with bounded timeouts. This is crash/hang containment, not a security sandbox for malicious software. `plugin-inspect` is the discovery step; its parameter IDs and plain-domain ranges feed `render`.
 

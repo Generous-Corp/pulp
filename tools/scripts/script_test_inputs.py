@@ -876,12 +876,17 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
-def source_signals(root: Path, rel: str, defines: list[str]) -> list[str]:
+def source_signals(root: Path, rel: str, defines: list[str], build_dir: Path | None = None) -> list[str]:
     """The data-read signals a source's text carries: the fixed ones plus the
     names of its executable's definitions that point into the checkout. A
-    mention inside a comment is not a read."""
+    mention inside a comment is not a read. Generated sources use the same
+    ${CMAKE_BINARY_DIR} token as script entries, including for out-of-tree
+    builds, so resolve those against the configured binary directory."""
     try:
-        text = strip_c_comments((root / rel).read_text(encoding="utf-8", errors="replace"),
+        path = (build_dir / rel[len(BINARY_DIR_TOKEN) + 1:]
+                if build_dir is not None and rel.startswith(BINARY_DIR_TOKEN + "/")
+                else root / rel)
+        text = strip_c_comments(path.read_text(encoding="utf-8", errors="replace"),
                                 keep_strings=True)
     except OSError:
         return []
@@ -1182,10 +1187,10 @@ def compiled_entries(root: Path, build_dir: Path | None) -> dict | None:
         return None
     out = {}
     artifacts = load_runtime_artifacts(build_dir)
-    # A configure-generated source (tools/cli/generated/*.cpp) arrives
-    # repo-relative under the build directory's own name when that directory
-    # sits inside the checkout. Record it under the token instead, as entry
-    # scripts are, so the list does not depend on which build dir wrote it.
+    # A configure-generated source (tools/cli/generated/*.cpp) arrives either
+    # as a binary-dir token from CMake or repo-relative under the build
+    # directory's own name on older configure evidence. Record both forms
+    # under the token so the list does not depend on which build dir wrote it.
     build_rel = _rel(build_dir, root)
 
     def tokenized(paths) -> list[str]:
@@ -1199,14 +1204,16 @@ def compiled_entries(root: Path, build_dir: Path | None) -> dict | None:
         decl = _read_json(build_dir / TEST_DATA_DIR / f"{target}.inputs.json") or {}
         declared_sources = set(decl.get("sources") or [])
         defines = list(rec.get("tree_defines") or [])
-        reading = {src for src in rec.get("sources") or [] if source_signals(root, src, defines)}
+        reading = {src for src in rec.get("sources") or []
+                   if source_signals(root, src, defines, build_dir)}
         data_sources = reading | declared_sources
         # A configure-generated source holds text rendered from docs (the
         # migration index quotes API names such as ChildProcessManager), so its
         # words are not a process-API call, and whether the file exists yet
         # would otherwise change the entry.
         spawn_rec = dict(rec, sources=[x for x in rec.get("sources") or []
-                                       if not (build_rel and build_rel != "." and x.startswith(build_rel + "/"))])
+                                       if not x.startswith(BINARY_DIR_TOKEN + "/") and
+                                       not (build_rel and build_rel != "." and x.startswith(build_rel + "/"))])
         spawns, spawning, unmatched = spawn_state(root, spawn_rec, target, artifacts)
         if not data_sources and spawns is None and not decl.get("whole_checkout"):
             continue
@@ -1216,8 +1223,9 @@ def compiled_entries(root: Path, build_dir: Path | None) -> dict | None:
         # Declared build-root sources are already carried by `sources`. Their
         # configure-generated text may exist on one host but not another, so
         # its incidental signals cannot be evidence in detected_sources.
-        generated_declared = (set() if not build_rel or build_rel == "." else
-                              {src for src in declared_sources if src.startswith(build_rel + "/")})
+        generated_declared = {src for src in declared_sources
+                              if src.startswith(BINARY_DIR_TOKEN + "/") or
+                              (build_rel and build_rel != "." and src.startswith(build_rel + "/"))}
         entry = {"kind": "compiled",
                  "data": ("whole_checkout" if whole else
                           ("undeclared" if undeclared else "declared") if data_sources else "none"),
@@ -1246,7 +1254,8 @@ def data_summary(root: Path, build_dir: Path | None) -> dict | None:
     if index is None or entries is None:
         return None
     psd = sorted(exe for exe, rec in index.items()
-                 if any("PULP_SOURCE_DIR" in source_signals(root, s, []) for s in rec.get("sources") or []))
+                 if any("PULP_SOURCE_DIR" in source_signals(root, s, [], build_dir)
+                        for s in rec.get("sources") or []))
     with_manifest = sorted(exe for exe in psd if entries.get(exe, {}).get("inputs"))
     return {"executables": len(index),
             "reading_pulp_source_dir": len(psd), "reading_pulp_source_dir_with_manifest": len(with_manifest),

@@ -25,7 +25,10 @@
       "needles": [
         "detail::apply_clap_descriptor(info_, *plugin_->desc)",
         "info_.num_inputs = inputs",
-        "info_.supports_midi_in = has_note_port(true)"
+        "info_.supports_midi_in = has_note_port(true)",
+        "info_.supports_midi_in = false",
+        "info_.supports_midi_out = false",
+        "info_.supports_sidechain = false"
       ]
     },
     {
@@ -34,7 +37,10 @@
     },
     {
       "path": "test/test_clap_identity.cpp",
-      "needles": ["CLAP loaded metadata follows the selected descriptor and its declared ports"]
+      "needles": [
+        "CLAP loaded metadata follows the selected descriptor and its declared ports",
+        "a valid non-fallback load drops stale capabilities when extensions are absent"
+      ]
     },
     {
       "path": "test/test_cmd_audio_render.cpp",
@@ -74,7 +80,7 @@
     },
     "live_product_control": {
       "disposition": "not_applicable",
-      "rationale": "Plug-in metadata supports existing host routing. It grants no new transport, automation or parameter writes."
+      "rationale": "Sequencer and modular hosts use the loaded instance for MIDI and sidechain routing, including when a matching cached ID has lost a port extension. This adds no transport, automation or parameter writes."
     },
     "design_time_agent_manifest": {
       "disposition": "not_applicable",

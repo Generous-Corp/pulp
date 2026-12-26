@@ -1127,6 +1127,14 @@ harness or `ctest`.
   `not_applicable`); self-aligns
   per onset so `--align` is a no-op and the global sample-domain advisory is suppressed. That takes
   compare to **6 of the lab's 7 detectors** reachable from the agent-facing surface (up from 2).
+  Compare a render to itself and to a second unchanged render before trusting a transient
+  verdict. For sustained material, verify that detected onsets represent actual attacks.
+  Local alignment compares differences between adjacent samples inside both windows. Including
+  the artificial jump from zero at the start of each window once shifted an identical tone
+  by 453 samples and reported an attack loss. Keep a dropped-hit control alongside identity.
+  Record `provenance.quality_lab_version` from file comparisons (0.1.3 and later) with both
+  input hashes. A registry pin alone cannot identify the evaluator that ran.
+
   `compare.STEREO_PROFILES` / `ONSET_PROFILES` mark the capability-specific axes, and
   `NET_DEFAULT_PROFILES` (the regression net's default) excludes them so they don't emit spurious
   `not_applicable` rows on the wrong material — a suite opts in. `compare.MONO_PROFILES` /

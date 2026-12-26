@@ -49,6 +49,8 @@
 #     [--no-notarize]
 #     [--keep-symbols]                    (ship au/vst3/clap modules without
 #                                          stripping local symbols)
+#     [--signed-payload-manifest PATH]     (write a normalized JSON manifest of
+#                                          the exact private signed staging tree)
 #
 # Example (see examples/super-convolver/package.sh for a real invocation).
 set -euo pipefail
@@ -66,6 +68,7 @@ NOTARIZE_HEARTBEAT_SECS="${PULP_NOTARIZE_HEARTBEAT_SECS:-30}"
 
 NAME=""; VERSION=""; APP_ID=""; INST_ID=""; OUT=""; NOTARIZE=1
 KEEP_SYMBOLS=0
+SIGNED_PAYLOAD_MANIFEST=""
 ALLOW_UNVERIFIED_AAX_WRAP=0
 HOST_ARCHITECTURES=""
 # Parallel arrays of components.
@@ -90,6 +93,7 @@ while [[ $# -gt 0 ]]; do
     --architectures) HOST_ARCHITECTURES="$2"; shift 2;;
     --no-notarize) NOTARIZE=0; shift;;
     --keep-symbols) KEEP_SYMBOLS=1; shift;;
+    --signed-payload-manifest) SIGNED_PAYLOAD_MANIFEST="$2"; shift 2;;
     --allow-unverified-aax-wrap) ALLOW_UNVERIFIED_AAX_WRAP=1; shift;;
     --plugin) P_KIND+=("$2"); P_PATH+=("$3"); shift 3;;
     --product-title) PT_NAME+=("$2"); PT_TITLE+=("$3"); shift 3;;
@@ -127,38 +131,59 @@ UNINSTALL_IN="${UNINSTALL_IN:-}"
 WELCOME_FILE="${WELCOME_FILE:-}"; LICENSE_FILE="${LICENSE_FILE:-}"
 README_FILE="${README_FILE:-}"; CONCLUSION_FILE="${CONCLUSION_FILE:-}"
 
-# Verify provider bytes before codesign replaces their original signatures.
-python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
-  "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- \
-  ${P_PATH[@]+"${P_PATH[@]}"} \
-  ${A_PATH[@]+"${A_PATH[@]}"}
+# Reject malformed destinations before even creating staging/output directories.
+if [[ ${#C_DEST[@]} -gt 0 ]]; then
+  python3 "$HERE/combined_installer_payload.py" destinations -- "${C_DEST[@]}"
+fi
+[[ "$NAME" != */* && "$VERSION" != */* ]] || {
+  echo "error: installer name and version must be path components" >&2; exit 2; }
+PKG="$OUT/$NAME-$VERSION.pkg"
+python3 "$HERE/combined_installer_payload.py" outputs -- \
+  "$PKG" ${SIGNED_PAYLOAD_MANIFEST:+"$SIGNED_PAYLOAD_MANIFEST"}
 
-STAGE="$(mktemp -d)"; mkdir -p "$OUT" "$STAGE/comp"
+# Freeze every distribution input in a private staging tree before inspecting,
+# signing, or packaging it.  The caller's build output is evidence and may be
+# reused for a retry, so no release operation is allowed to mutate it in place.
+# Content is staged too because a generic content component can carry a Vellum
+# provider bundle just like a plug-in or standalone app can.
+STAGE="$(mktemp -d)"; mkdir -p "$OUT" "$STAGE/comp" "$STAGE/input"
 trap 'rm -rf "$STAGE"' EXIT   # clean the staging tree on any exit (success, error, signal)
-
-# All later reads and signatures use private copies of the verified inputs.
-stage_input() {
-  local source="$1" destination="$2"
-  [[ -d "$source" ]] || { echo "missing: $source" >&2; return 2; }
-  mkdir -p "$(dirname "$destination")"
-  ditto --norsrc "$source" "$destination"
+stage_distribution_inputs() {
+  local _src _dest _i
+  for (( _i=0; _i<${#P_PATH[@]}; _i++ )); do
+    _src="${P_PATH[$_i]}"
+    [[ -d "$_src" ]] || { echo "missing: $_src" >&2; exit 2; }
+    _dest="$STAGE/input/plugins/$_i/$(basename "$_src")"
+    mkdir -p "$(dirname "$_dest")"
+    ditto --norsrc "$_src" "$_dest" || {
+      echo "error: could not stage plug-in input: $_src" >&2; exit 2; }
+    P_PATH[$_i]="$_dest"
+  done
+  for (( _i=0; _i<${#A_PATH[@]}; _i++ )); do
+    _src="${A_PATH[$_i]}"
+    [[ -d "$_src" ]] || { echo "missing: $_src" >&2; exit 2; }
+    _dest="$STAGE/input/apps/$_i/$(basename "$_src")"
+    mkdir -p "$(dirname "$_dest")"
+    ditto --norsrc "$_src" "$_dest" || {
+      echo "error: could not stage app input: $_src" >&2; exit 2; }
+    A_PATH[$_i]="$_dest"
+  done
+  for (( _i=0; _i<${#C_SRC[@]}; _i++ )); do
+    _src="${C_SRC[$_i]}"
+    [[ -d "$_src" ]] || { echo "missing: $_src" >&2; exit 2; }
+    # Verify using the install-relative path even if the source contains
+    # only the *inside* of a bundle named by the install destination.
+    _dest="$STAGE/input/content/$_i${C_DEST[$_i]}"
+    mkdir -p "$_dest"
+    ditto --norsrc "$_src/." "$_dest/" || {
+      echo "error: could not stage content input: $_src" >&2; exit 2; }
+    C_SRC[$_i]="$STAGE/input/content/$_i"
+  done
 }
-for ((i=0; i<${#P_PATH[@]}; i++)); do
-  staged="$STAGE/inputs/plugin-$i/$(basename "${P_PATH[$i]}")"
-  stage_input "${P_PATH[$i]}" "$staged"
-  P_PATH[$i]="$staged"
-done
-for ((i=0; i<${#A_PATH[@]}; i++)); do
-  staged="$STAGE/inputs/app-$i/$(basename "${A_PATH[$i]}")"
-  stage_input "${A_PATH[$i]}" "$staged"
-  A_PATH[$i]="$staged"
-done
-for ((i=0; i<${#C_SRC[@]}; i++)); do
-  staged="$STAGE/inputs/content-$i"
-  stage_input "${C_SRC[$i]}" "$staged"
-  C_SRC[$i]="$staged"
-done
-# Copying may race a rebuild. Verify the copies before any signing tool runs.
+stage_distribution_inputs
+
+# Verify the frozen provider bytes before codesign replaces their original
+# signatures.  Every input category is included, including generic content.
 python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
   "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- \
   ${P_PATH[@]+"${P_PATH[@]}"} \
@@ -203,6 +228,15 @@ for _distribution_input in \
     exit 1
   fi
 done
+
+# Re-read the frozen providers after all pre-signing scans. This closes the
+# window where a staging-side mutation could otherwise occur between the first
+# provenance check and codesign.
+python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+  "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- \
+  ${P_PATH[@]+"${P_PATH[@]}"} \
+  ${A_PATH[@]+"${A_PATH[@]}"} \
+  ${C_SRC[@]+"${C_SRC[@]}"}
 
 if [[ -f ~/.config/pulp/secrets/keychain.env ]]; then
   source ~/.config/pulp/secrets/keychain.env
@@ -473,6 +507,10 @@ PLUGIN_ENTRIES=""    # one "pluginIndex<TAB>pluginName<TAB>choiceId" line per fo
 # hashes are the guard against the failure mode where pkgbuild/productbuild
 # silently packages a different bundle than the signed source bundle.
 declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=() P_PAYLOAD_PACKAGE=() P_PAYLOAD_ID=() P_PAYLOAD_CHOICE=()
+# Every component, including generic content, is bound to its private staged
+# root and package receipt. The archive gate below compares all of them.
+# Four consecutive arguments per component, safe for spaces and option-like names.
+declare -a COMPONENTS=()
 
 # The helper enumerates literal names and propagates read/traversal failures.
 # Pass the exact pkgbuild exclusion arguments so signed metadata sidecars do
@@ -527,7 +565,6 @@ verify_product_payload_identities() {
   # well as the executable, so correct bytes in the wrong directory fail.
   local archive="$1" expanded="$STAGE/expanded-product" i bundle install_dir executable expected digest
   local component candidate match got packaged_digest
-  [[ "${#P_PAYLOAD_BUNDLE[@]}" -gt 0 ]] || return 0
   # pkgutil --expand-full requires a destination that does not already exist.
   # Do not pre-create it: the real macOS tool rejects an existing directory,
   # while a permissive test double would otherwise hide that release failure.
@@ -564,6 +601,10 @@ verify_product_payload_identities() {
     }
     echo "  verified packaged payload: $bundle/$executable sha256=$got bundle-digest=$packaged_digest"
   done
+  # Check all receipts, including content-only installers, against the same
+  # immutable snapshot used for the public manifest before productbuild.
+  python3 "$HERE/combined_installer_payload.py" verify-snapshot \
+    ${MANIFEST_ARGS[@]+"${MANIFEST_ARGS[@]}"} -- "$expanded" "$SNAPSHOT" || exit 2
 }
 # ── Installer panes ─────────────────────────────────────────────────────────
 # Welcome / licence / read-me / conclusion. productbuild resolves these by
@@ -606,7 +647,7 @@ done
 for ((i=0; i<${#C_DEST[@]}; i++)); do
   # Content installs a directory's CONTENTS into a destination, so the
   # destination itself is not ours to delete — only what we put in it.
-  for entry in "${C_SRC[$i]}"/*; do
+  for entry in "${C_SRC[$i]}${C_DEST[$i]}"/*; do
     [[ -e "$entry" ]] || continue
     MANIFEST_TEXT="${MANIFEST_TEXT}path: ${C_DEST[$i]}/$(basename "$entry")
 "
@@ -695,6 +736,8 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   case "$k" in
     au|vst3|clap)
       p="$(stage_stripped_plugin "$k" "$p")" || exit 2
+      python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+        "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
       deep_sign "$p";;
     aax)
       verify_presigned_aax "$p"
@@ -721,7 +764,7 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   cid="plugin-${plugin_idx}-${k}"                       # unique per plugin+format
   f="${pname}.${k}.pkg"
   record_bundle_payload_identity "$p" "$install_dir" "$f" "$cid"
-  plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}"
+  plugin_root="$STAGE/root-plugin-${plugin_idx}-${k}-$i"
   plugin_dest="$plugin_root$install_dir/$(basename "$p")"
   mkdir -p "$(dirname "$plugin_dest")"
   ditto --norsrc "$p" "$plugin_dest"
@@ -734,10 +777,17 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     echo "  scripts: ${PS_DIR[$s]}"
     break
   done
+  if [[ "$k" == aax ]]; then
+    # AAX is already signed. Check its final copy after PACE validation and
+    # xattr processing. Other formats intentionally re-sign pinned libraries.
+    python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+      "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$plugin_dest"
+  fi
   pkgbuild --root "$plugin_root" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
     --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+${SCRIPT_ARGS[@]}}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
+  COMPONENTS+=("$f" "com.pulp.$NAME.$cid.pkg" "$cid" "$plugin_root")
   case "$k" in au) d="Logic, GarageBand";; vst3) d="Most DAWs";; clap) d="REAPER, Bitwig";;
                aax) d="Pro Tools";; esac
   add_ref "$cid" "$(echo "$k" | tr a-z A-Z)" "$d" "$f"
@@ -766,9 +816,11 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     echo "  uninstaller → $app_base.app/Contents/Resources/uninstall.sh"
     UNINSTALL_PLACED=1
   fi
+  python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+    "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
   deep_sign "$p" "$ent"
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r/Applications"
+  r="$STAGE/app-component-$i"; mkdir -p "$r/Applications"
   # Keep the signed app while excluding resource forks and Finder metadata
   # that pkgbuild would otherwise serialize as AppleDouble `._*` payload files.
   app_dest="$r/Applications/$(basename "$p")"
@@ -820,6 +872,7 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
+  COMPONENTS+=("$f" "com.pulp.$NAME.$id.pkg" "$id" "$r")
   add_ref "$id" "$t" "$t" "$f"
   if [[ -n "${A_GROUP[$i]}" ]]; then
     # Nested under its product's group, and REQUIRED. The standalone carries
@@ -891,16 +944,19 @@ CHOICES="$CHOICES$APP_TOP_LINES"
 
 echo "== content =="
 for ((i=0; i<${#C_TITLE[@]}; i++)); do
-  t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}"
+  t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}$dest"
   [[ -d "$src" ]] || { echo "missing: $src" >&2; exit 2; }
   id="content-$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r$dest"
+  r="$STAGE/content-component-$i"; mkdir -p "$r$dest"
   ditto --norsrc "$src/." "$r$dest/"
   if command -v xattr >/dev/null 2>&1; then xattr -rc "$r$dest"; fi
+  python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+    "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$r"
   f="$id.pkg"
   pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     --install-location / "$STAGE/comp/$f" >/dev/null
+  COMPONENTS+=("$f" "com.pulp.$NAME.$id.pkg" "$id" "$r")
   add_ref "$id" "$t" "$desc" "$f"
   CHOICES="$CHOICES<line choice=\"$id\"/>"   # content sits at the top level
 done
@@ -918,7 +974,18 @@ cat > "$STAGE/distribution.xml" <<XML
   $REFS
 </installer-gui-script>
 XML
-PKG="$OUT/$NAME-$VERSION.pkg"
+# The file/link-only public manifest is optional. Full install collision,
+# directory, mode and archive checks always run, including content-only builds.
+SNAPSHOT="$STAGE/component-snapshot.json"
+MANIFEST_ARGS=()
+PUBLISH_MANIFEST=()
+if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
+  MANIFEST_ARGS=(--manifest "$STAGE/signed-payload-manifest.json")
+  PUBLISH_MANIFEST=("$STAGE/signed-payload-manifest.json" "$SIGNED_PAYLOAD_MANIFEST")
+fi
+python3 "$HERE/combined_installer_payload.py" freeze "${APPLEDOUBLE_FILTER_ARGS[@]}" \
+  ${MANIFEST_ARGS[@]+"${MANIFEST_ARGS[@]}"} -- "$SNAPSHOT" "$VERSION" "${COMPONENTS[@]}"
+
 # Build the product archive UNSIGNED, then sign it with productsign.
 #
 # `productbuild --sign` asks Security for the Developer ID Installer private key
@@ -930,6 +997,7 @@ PKG="$OUT/$NAME-$VERSION.pkg"
 # routes the private-key use through productsign, which is authorized, and
 # yields a byte-equivalent signed archive.
 _unsigned_pkg="$STAGE/$NAME-$VERSION-unsigned.pkg"
+_signed_pkg="$STAGE/$NAME-$VERSION-signed.pkg"
 productbuild --distribution "$STAGE/distribution.xml" --package-path "$STAGE/comp" \
   ${RESOURCE_ARGS:+--resources "$STAGE/resources"} \
   "$_unsigned_pkg" >/dev/null
@@ -946,7 +1014,7 @@ verify_product_payload_identities "$_unsigned_pkg"
   exit 1
 }
 productsign --sign "$INST_ID" --keychain "$PULP_SIGN_KEYCHAIN" \
-  "$_unsigned_pkg" "$PKG" >/dev/null
+  "$_unsigned_pkg" "$_signed_pkg" >/dev/null
 rm -f "$_unsigned_pkg"
 if [[ "$NOTARIZE" == 1 ]]; then
   _notarized=0
@@ -963,7 +1031,7 @@ if [[ "$NOTARIZE" == 1 ]]; then
     # a build that stopped. Falling through to notarytool is strictly better:
     # it needs no project, only the key.
     if pulp_run_with_heartbeat "notarization ($CLI)" "$NOTARIZE_HEARTBEAT_SECS" \
-         "$CLI" ship notarize --path "$PKG"; then
+         "$CLI" ship notarize --path "$_signed_pkg"; then
       _notarized=1
     else
       echo "  note: '$CLI ship notarize' declined here (it resolves a project" >&2
@@ -985,12 +1053,14 @@ if [[ "$NOTARIZE" == 1 ]]; then
       exit 1
     fi
     pulp_run_with_heartbeat "notarization" "$NOTARIZE_HEARTBEAT_SECS" \
-      xcrun notarytool submit "$PKG" \
+    xcrun notarytool submit "$_signed_pkg" \
       --key "$PULP_NOTARY_KEY_PATH" --key-id "$PULP_NOTARY_KEY_ID" \
       --issuer "$PULP_NOTARY_ISSUER_ID" --wait
-    xcrun stapler staple "$PKG"
+    xcrun stapler staple "$_signed_pkg"
   fi
-  xcrun stapler validate "$PKG"
+  xcrun stapler validate "$_signed_pkg"
 fi
+python3 "$HERE/combined_installer_payload.py" publish -- "$_signed_pkg" "$PKG" \
+  ${PUBLISH_MANIFEST[@]+"${PUBLISH_MANIFEST[@]}"}
 echo "OK → $PKG"
 # staging tree removed by the EXIT trap

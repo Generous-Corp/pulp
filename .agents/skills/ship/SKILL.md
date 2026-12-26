@@ -903,7 +903,8 @@ Watch out for:
   file. `pulp ship release --entitlements` passes the file to both its sign and
   package stages.
 - **A dSYM is written before every strip.** `dsymutil` runs on the UNSTRIPPED
-  build-output executable, writing `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
+  executable (the private staging copy for the combined installer), writing
+  `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
   (`pulp ship package`) or `<out>/symbols/<kind>/<bundle>.dSYM` (the installer
   script). It carries the full symbol table under the UUID the stripped copy
   keeps, so a crash report from an installed plug-in symbolicates against it
@@ -2561,3 +2562,14 @@ asset is now a real gzip tar, so it extracts with the same `tar` as the others.
 ## A manual release retry must run from the exact tag ref
 
 `release-cli.yml`'s dispatch guard refuses unless `github.ref` is `refs/tags/<version>`, in addition to the tag commit matching `github.sha`. A branch dispatch that happens to sit at the tag commit would otherwise publish with branch-ref provenance. `test_release_workflow_test_step.py` runs the guard against a fake `gh` for both the reject and accept paths.
+
+**Freeze and re-verify installer providers.** Copy every plugin, app, and content
+input into private staging before provenance checks or signing. Verify the
+Vellum provider against `pulp.lock` after staging and run the same verification
+again immediately before signing. Emit the generic
+`pulp.signed-payload-manifest.v1` from the staged payload and validate its file
+hashes, link targets, and bundle identities after package extraction. Never
+reuse or mutate source artifacts during signing retries. Keep
+`tools/scripts/test_build_combined_installer.py` coverage for provider mutation,
+content providers, signing retries, manifest shape, overlap rejection, and
+private dSYM staging.

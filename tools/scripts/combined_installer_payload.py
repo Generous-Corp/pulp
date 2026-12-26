@@ -10,7 +10,10 @@ import os
 from pathlib import Path
 import re
 import stat
-import subprocess
+import shutil
+import signal
+import tempfile
+import unicodedata
 import sys
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
@@ -25,6 +28,16 @@ def file_digest(path: Path) -> str:
 
 
 VELLUM_PROVIDER = "libvellum-gpu.dylib"
+
+# The optional signed-payload manifest is a JSON object with this wrapper:
+#   {"schema": "pulp.signed-payload-manifest.v1", "payload": {
+#       "Applications/Foo.app/Contents/Info.plist": ["file", "<sha256>"],
+#       "Library/.../Current": ["link", "Versions/A"]}}
+# `payload` uses the standard file/link identity values consumed by downstream
+# package verifiers. It is generated from the private signed component
+# roots, before productbuild, and is therefore independent of the source build
+# tree and of the later package extraction.
+SIGNED_PAYLOAD_MANIFEST_SCHEMA = "pulp.signed-payload-manifest.v1"
 
 
 def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
@@ -76,28 +89,341 @@ def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
     return digest
 
 
+def literal_directory(path: Path) -> Path:
+    """Require real ancestors, including the scan root, before enumerating it."""
+    path = path.absolute()
+    # macOS creates its own temporary directories through these system aliases.
+    # Do not resolve user-supplied path components or accept other symlinks.
+    if sys.platform == "darwin" and path.parts[1:2] in (("tmp",), ("var",)):
+        alias = Path("/", path.parts[1])
+        if alias.is_symlink() and os.readlink(alias) in (
+                "private/" + alias.name, "/private/" + alias.name):
+            path = Path("/private", *path.parts[1:])
+    for parent in (*reversed(path.parents), path):
+        if parent.name == ".." or not stat.S_ISDIR(parent.lstat().st_mode):
+            raise ValueError(f"provider scan requires real directories: {parent}")
+    return path
+
+
+def literal_entries(root: Path, filters: list[str]):
+    """Enumerate the literal tree, propagating errors and pruning filtered subtrees."""
+    patterns = [re.compile(pattern) for pattern in filters]
+
+    def visit(directory: Path):
+        with os.scandir(directory) as entries:
+            names = sorted(entry.name for entry in entries)
+        for name in names:
+            path = directory / name
+            relative = path.relative_to(root)
+            if any(pattern.search(relative.as_posix()) for pattern in patterns):
+                continue
+            mode = path.lstat().st_mode
+            yield relative, mode
+            if stat.S_ISDIR(mode):
+                yield from visit(path)
+
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError(f"signed payload root must be a real directory: {root}")
+    yield from visit(root)
+
+
+def check_private_link(root: Path, link: Path, entries: dict[Path, int]) -> None:
+    """Only inspect links against the literal inventory, never traverse a target."""
+    remaining = list(link.parts)
+    current = Path()
+    followed = set()
+    while remaining:
+        part = remaining.pop(0)
+        if part == "..":
+            if not current.parts:
+                raise ValueError(f"link leaves private staging: {root / link}")
+            current = current.parent
+            continue
+        candidate = current / part
+        mode = entries.get(candidate)
+        if mode is None or candidate in followed:
+            raise ValueError(f"unresolved or cyclic staging link: {root / link}")
+        if stat.S_ISLNK(mode):
+            followed.add(candidate)
+            target = Path(os.readlink(root / candidate))
+            if target.is_absolute():
+                raise ValueError(f"link leaves private staging: {root / link}")
+            remaining = list(target.parts) + remaining
+        else:
+            if remaining and not stat.S_ISDIR(mode):
+                raise ValueError(f"invalid staging link: {root / link}")
+            current = candidate
+    if stat.S_ISREG(entries.get(current, 0)):
+        return
+    # macOS frameworks expose a literal version directory via Versions/Current
+    # and top-level aliases such as Resources -> Versions/Current/Resources.
+    # Every real version has already been enumerated. Do not treat linked
+    # bundles, Contents or Frameworks directories as framework aliases.
+    for parent in link.parents:
+        if parent.suffix.casefold() == ".framework":
+            relative = link.relative_to(parent)
+            if (stat.S_ISDIR(entries.get(current, 0))
+                    and current.is_relative_to(parent / "Versions")
+                    and len(current.relative_to(parent / "Versions").parts) >= 1
+                    and (relative == Path("Versions/Current")
+                         or (len(relative.parts) == 1
+                             and relative.name.casefold() in {
+                                 "resources", "headers", "privateheaders", "modules",
+                                 "libraries", "helpers", "xpcservices"}))):
+                return
+            break
+    raise ValueError(f"unexpected linked provider ancestor: {root / link}")
+
+
 def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path]) -> None:
+    bundle_suffixes = {".app", ".component", ".vst3", ".clap", ".aaxplugin",
+                       ".bundle", ".appex", ".xpc", ".plugin"}
     expected = None
     for bundle in bundles:
-        if not bundle.exists():
-            continue
-        bundle = bundle.absolute()
-        entries = subprocess.check_output(
-            ["find", "-L", bundle, "-iname", VELLUM_PROVIDER, "-print0"],
-        )
-        for entry in entries.split(b"\0")[:-1]:
-            provider = Path(os.fsdecode(entry))
-            if tuple(part.casefold() for part in provider.parts[-3:-1]) == ("contents", "macos"):
+        root = literal_directory(bundle)
+        entries = dict(literal_entries(root, []))
+        for relative, mode in entries.items():
+            if relative.name.casefold() != VELLUM_PROVIDER:
+                continue
+            provider = root / relative
+            if tuple(part.casefold() for part in relative.parts[-3:-1]) == ("contents", "macos"):
                 raise ValueError(f"development-only Vellum D15 GPU-audio runtime found in {bundle}")
-            relative = provider.relative_to(bundle)
             if (relative.parts[-3:] != ("Contents", "Frameworks", VELLUM_PROVIDER)
-                    or provider.resolve(strict=True) != bundle.resolve(strict=True) / relative
-                    or not stat.S_ISREG(provider.lstat().st_mode)):
+                    or provider.parents[2].suffix.casefold() not in bundle_suffixes
+                    or not stat.S_ISREG(mode)):
                 raise ValueError(f"unexpected Vellum UI provider path: {provider}")
             if expected is None:
                 expected = pinned_vellum_provider_digest(lock, architectures)
             if file_digest(provider) != expected:
                 raise ValueError(f"Vellum UI provider does not match the pinned SDK: {provider}")
+        for relative, mode in entries.items():
+            if stat.S_ISLNK(mode):
+                check_private_link(root, relative, entries)
+
+
+def validate_destinations(destinations: list[str]) -> None:
+    for destination in destinations:
+        if (not destination.startswith("/") or destination.startswith("//")
+                or any(part in ("", ".", "..") for part in destination.split("/")[1:])
+                or any(ord(char) < 32 for char in destination)):
+            raise ValueError(f"invalid content install destination: {destination!r}")
+
+
+def volume_key(path: str) -> str:
+    return unicodedata.normalize("NFD", path.casefold())
+
+
+def component_entries(root: Path, filters: list[str]) -> dict[str, list]:
+    entries = {}
+    for path, mode in literal_entries(root, filters):
+        permissions = stat.S_IMODE(mode)
+        if stat.S_ISDIR(mode):
+            row = ["directory", permissions]
+        elif stat.S_ISREG(mode):
+            row = ["file", permissions, file_digest(root / path)]
+        elif stat.S_ISLNK(mode):
+            row = ["link", permissions, os.readlink(root / path)]
+        else:
+            raise ValueError(f"unsupported signed payload entry: {root / path}")
+        entries[path.as_posix()] = row
+    return entries
+
+
+def public_payload(components) -> dict[str, list[str]]:
+    """Check all installed paths, then project only file/link identities for v1."""
+    installed = {}
+    result = {}
+    for entries in components:
+        for relative, identity in entries.items():
+            key = volume_key(relative)
+            if key in installed and not (identity[0] == "directory" and installed[key] == identity):
+                raise ValueError(f"signed payload roots overlap at {relative}")
+            installed[key] = identity
+            if identity[0] != "directory":
+                result[relative] = [identity[0], identity[2]]
+    # Each literal directory is included, even an empty one. Also reject
+    # sparse maps and non-directory parents independently of input order.
+    for key in installed:
+        parent, _, _ = key.rpartition("/")
+        if parent and (parent not in installed or installed[parent][0] != "directory"):
+            raise ValueError(f"signed payload roots overlap or omit a parent at {key}")
+    return dict(sorted(result.items()))
+
+
+def signed_payload_manifest(roots: list[Path], filters: list[str]) -> dict[str, list[str]]:
+    return public_payload(component_entries(root, filters) for root in roots)
+
+
+def write_manifest(output: Path, payload: dict[str, list[str]]) -> None:
+    document = {"schema": SIGNED_PAYLOAD_MANIFEST_SCHEMA, "payload": payload}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def write_signed_payload_manifest(output: Path, roots: list[Path], filters: list[str]) -> None:
+    write_manifest(output, signed_payload_manifest(roots, filters))
+
+
+def freeze_components(snapshot: Path, manifest: Path | None, components: list[str],
+                      filters: list[str], version: str) -> None:
+    """Take one private pre-productbuild snapshot, even without a public sidecar."""
+    if not components or len(components) % 4:
+        raise ValueError("expected package, receipt, choice and root for each component")
+    records = {}
+    packages, identifiers, choices = set(), set(), set()
+    for index in range(0, len(components), 4):
+        package, identifier, choice, directory = components[index:index+4]
+        if (not package.endswith(".pkg") or "/" in package or not identifier or not choice
+                or volume_key(package) in packages or identifier in identifiers or choice in choices):
+            raise ValueError(f"duplicate or invalid component mapping: {package}")
+        packages.add(volume_key(package))
+        identifiers.add(identifier)
+        choices.add(choice)
+        records[package] = {
+            "identifier": identifier, "choice": choice, "version": version,
+            "entries": component_entries(Path(directory), filters),
+        }
+    payload = public_payload(record["entries"] for record in records.values())
+    snapshot.write_text(json.dumps(records, sort_keys=True) + "\n", encoding="utf-8")
+    if manifest:
+        write_manifest(manifest, payload)
+
+
+def read_xml(path: Path) -> ET.Element:
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError(f"expected regular package metadata: {path}")
+    return ET.parse(path).getroot()
+
+
+def verify_snapshot(expanded: Path, snapshot: Path, manifest: Path | None) -> None:
+    """Bind the extracted graph and payload to the single frozen inventory."""
+    records = json.loads(snapshot.read_text(encoding="utf-8"))
+    if not stat.S_ISDIR(expanded.lstat().st_mode):
+        raise ValueError(f"product must be an expanded directory: {expanded}")
+    names = {node.name for node in expanded.iterdir()
+             if node.name not in ("Distribution", "Resources")}
+    if names != records.keys():
+        raise ValueError(f"unexpected component inventory: {sorted(names ^ records.keys())}")
+    distribution = read_xml(expanded / "Distribution")
+    if (distribution.tag != "installer-gui-script"
+            or len(distribution.findall("choices-outline")) != 1):
+        raise ValueError("invalid product distribution")
+    # Group choices have no pkg-ref. Only payload choices bind a receipt.
+    choices = [c for c in distribution.findall("choice") if c.findall("pkg-ref")]
+    refs = distribution.findall("pkg-ref")
+    ids = {record["identifier"] for record in records.values()}
+    if (len(choices) != len(records) or {ref.get("id") for ref in refs} != ids
+            or len(distribution.findall(".//pkg-ref")) != len(refs) + len(records)):
+        raise ValueError("unexpected distribution receipt or choice inventory")
+    for package, record in records.items():
+        component = expanded / package
+        if not stat.S_ISDIR(component.lstat().st_mode):
+            raise ValueError(f"component must be a real directory: {component}")
+        info = read_xml(component / "PackageInfo")
+        identifier = record["identifier"]
+        choice = record["choice"]
+        if (info.tag != "pkg-info" or info.get("identifier") != identifier
+                or info.get("install-location") != "/" or info.get("version") != record["version"]):
+            raise ValueError(f"component identity/install-location mismatch: {package}")
+        verify_reference(distribution, package, identifier, choice)
+        # Filters apply only at packaging time. Unexpected extracted paths
+        # must fail even if their names would have been filtered from staging.
+        actual = component_entries(component / "Payload", [])
+        if actual != record["entries"]:
+            paths = actual.keys() | record["entries"].keys()
+            mismatch = next(p for p in sorted(paths) if actual.get(p) != record["entries"].get(p))
+            raise ValueError(f"component payload differs from frozen root: {package}/{mismatch}")
+    if manifest:
+        expected = public_payload(record["entries"] for record in records.values())
+        if json.loads(manifest.read_text(encoding="utf-8")) != {
+                "schema": SIGNED_PAYLOAD_MANIFEST_SCHEMA, "payload": expected}:
+            raise ValueError("signed payload manifest does not match frozen inventory")
+
+
+def verify_reference(distribution: ET.Element, package: str, identifier: str, choice: str) -> None:
+    # productbuild may append metadata-only refs for the same receipt.
+    refs = [(ref.text or "").strip() for ref in distribution.findall("pkg-ref")
+            if ref.get("id") == identifier and (ref.text or "").strip()]
+    choices = [node for node in distribution.findall("choice") if node.get("id") == choice]
+    lines = [node for node in distribution.findall("./choices-outline//line")
+             if node.get("choice") == choice]
+    if (len(refs) != 1 or refs[0] not in (package, "#" + package, "#" + quote(package, safe=""))
+            or len(choices) != 1 or len(lines) != 1
+            or [ref.get("id") for ref in choices[0].findall("pkg-ref")] != [identifier]
+            or any((ref.text or "").strip() for ref in choices[0].findall("pkg-ref"))):
+        raise ValueError(f"packaged component choice/reference mismatch: {package}")
+
+
+def validate_outputs(outputs: list[Path]) -> None:
+    """Check aliases before creating even the parents of a prospective pair."""
+    seen: list[Path] = []
+    for path in outputs:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"installer output must be a regular file: {path}")
+        real = path.resolve()
+        key = Path(volume_key(str(real)))
+        for other in seen:
+            other_key = Path(volume_key(str(other)))
+            if (key == other_key or key in other_key.parents or other_key in key.parents
+                    or (real.exists() and other.exists() and real.samefile(other))):
+                raise ValueError("signed payload manifest must not alias the installer package")
+        seen.append(real)
+
+
+def publish_outputs(pairs: list[tuple[Path, Path]]) -> None:
+    """Prepare same-filesystem replacements, restoring both on a failed rename."""
+    destinations = [dst for _, dst in pairs]
+    validate_outputs(destinations)
+    pending = []
+    changed = []
+    scratch = []
+    retain = set()
+
+    def interrupt(signum, _frame):
+        raise InterruptedError(f"publication interrupted by signal {signum}")
+
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = {sig: signal.signal(sig, interrupt) for sig in signals}
+    try:
+        for source, target in pairs:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            work = Path(tempfile.mkdtemp(prefix=".pulp-publish-", dir=target.parent))
+            scratch.append(work)
+            staged = work / "new"
+            shutil.copy2(source, staged)
+            if file_digest(staged) != file_digest(source):
+                raise ValueError(f"installer output copy mismatch: {target}")
+            pending.append((staged, target))
+        validate_outputs(destinations)
+        for staged, target in pending:
+            backup = None
+            if target.exists():
+                backup = staged.parent / "previous"
+                os.link(target, backup)
+            # Register before the rename: interruption can arrive immediately
+            # after the system call, before Python executes the next line.
+            changed.append((target, backup))
+            os.replace(staged, target)
+    except BaseException:
+        for sig in handlers:
+            signal.signal(sig, signal.SIG_IGN)
+        for target, backup in reversed(changed):
+            try:
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                elif not (target.exists() and target.samefile(backup)):
+                    os.replace(backup, target)
+            except OSError as error:
+                if backup is not None:
+                    retain.add(backup.parent)
+                print(f"error: could not restore {target} from {backup}: {error}", file=sys.stderr)
+        raise
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+        for work in scratch:
+            if work not in retain:
+                shutil.rmtree(work, ignore_errors=True)
 
 
 def bundle_digest(bundle: Path, filters: list[str]) -> str:
@@ -150,22 +476,10 @@ def verify_component(expanded: Path, package: str, identifier: str, choice: str,
             raise ValueError(f"installed payload path must use real directories: {current}")
     if not stat.S_ISREG((current / executable).lstat().st_mode):
         raise ValueError("expected exactly one packaged payload executable as a regular file")
-    info = ET.parse(expanded / package / "PackageInfo").getroot()
+    info = read_xml(expanded / package / "PackageInfo")
     if info.tag != "pkg-info" or info.get("identifier") != identifier or info.get("install-location") != "/":
         raise ValueError(f"packaged component identity/install-location mismatch: {package}")
-    distribution = ET.parse(expanded / "Distribution").getroot()
-    # productbuild appends a metadata-only pkg-ref for the same receipt.
-    # Count archive locations separately, including any competing locations.
-    refs = [(ref.text or "").strip() for ref in distribution.findall("pkg-ref")
-            if ref.get("id") == identifier and (ref.text or "").strip()]
-    choices = [node for node in distribution.findall("choice") if node.get("id") == choice]
-    outline_entries = [node for node in distribution.findall("./choices-outline//line")
-                       if node.get("choice") == choice]
-    if (len(refs) != 1 or refs[0] not in (package, "#" + package, "#" + quote(package, safe=""))
-            or len(choices) != 1
-            or len(outline_entries) != 1
-            or [ref.get("id") for ref in choices[0].findall("pkg-ref")] != [identifier]):
-        raise ValueError(f"packaged component choice/reference mismatch: {package}")
+    verify_reference(read_xml(expanded / "Distribution"), package, identifier, choice)
     # Every component this recipe builds installs its staged tree at /. Another
     # component must not overwrite a verified bundle or replace its ancestors.
     for other in expanded.iterdir():
@@ -173,7 +487,7 @@ def verify_component(expanded: Path, package: str, identifier: str, choice: str,
             continue
         if not stat.S_ISDIR(other.lstat().st_mode):
             raise ValueError(f"component must be a real directory: {other}")
-        other_info = ET.parse(other / "PackageInfo").getroot()
+        other_info = read_xml(other / "PackageInfo")
         if other_info.tag != "pkg-info" or other_info.get("install-location") != "/":
             raise ValueError(f"packaged component install-location mismatch: {other.name}")
         cursor = other
@@ -202,17 +516,51 @@ def main() -> int:
     provider.add_argument("lock", type=Path)
     provider.add_argument("architectures")
     provider.add_argument("bundles", nargs="*", type=Path)
+    manifest = commands.add_parser("write-manifest")
+    manifest.add_argument("output", type=Path)
+    manifest.add_argument("roots", nargs="*", type=Path)
+    manifest.add_argument("--filter", action="append", default=[])
+    destination = commands.add_parser("destinations")
+    destination.add_argument("paths", nargs="+")
+    outputs = commands.add_parser("outputs")
+    outputs.add_argument("paths", type=Path, nargs="+")
+    freeze = commands.add_parser("freeze")
+    freeze.add_argument("--filter", action="append", default=[])
+    freeze.add_argument("--manifest", type=Path)
+    freeze.add_argument("snapshot", type=Path)
+    freeze.add_argument("version")
+    freeze.add_argument("components", nargs="+")
+    verify = commands.add_parser("verify-snapshot")
+    verify.add_argument("--manifest", type=Path)
+    verify.add_argument("expanded", type=Path)
+    verify.add_argument("snapshot", type=Path)
+    publish = commands.add_parser("publish")
+    publish.add_argument("paths", type=Path, nargs="+")
     args = parser.parse_args()
     if args.command == "verify-vellum-provider":
         try:
             verify_vellum_providers(args.lock, args.architectures, args.bundles)
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
             print(f"error: Vellum provider verification: {error}", file=sys.stderr)
             return 2
         return 0
     try:
         if args.command == "digest":
             print(bundle_digest(args.bundle, args.filter))
+        elif args.command == "write-manifest":
+            write_signed_payload_manifest(args.output, args.roots, args.filter)
+        elif args.command == "destinations":
+            validate_destinations(args.paths)
+        elif args.command == "outputs":
+            validate_outputs(args.paths)
+        elif args.command == "freeze":
+            freeze_components(args.snapshot, args.manifest, args.components, args.filter, args.version)
+        elif args.command == "verify-snapshot":
+            verify_snapshot(args.expanded, args.snapshot, args.manifest)
+        elif args.command == "publish":
+            if len(args.paths) not in (2, 4):
+                parser.error("expected one or two source and destination pairs")
+            publish_outputs(list(zip(args.paths[::2], args.paths[1::2])))
         else:
             verify_component(args.expanded, args.package, args.identifier, args.choice,
                              args.install_dir, args.bundle, args.executable)
