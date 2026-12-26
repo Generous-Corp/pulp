@@ -13,6 +13,14 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
+explains the public-header check in local gates and required version and skill
+sync. Run `python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
+Preserve the event commit and resolved base when editing the workflow. The
+source fixture replays a clean event, an invalid earlier commit followed by
+unrelated edits, and an event SHA mismatch. Review semantic duplication,
+control routing, consumer tests and installed contents separately.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;
