@@ -499,9 +499,9 @@ class RunTests(unittest.TestCase):
     def test_unicode_separators_are_literal_in_env_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "env"
-            path.write_text("KEY=one\u2028two\nMULTI<<EOF\nx\u0085y\nz\nEOF\n",
+            path.write_text("KEY=one\u2028two\nMULTI<<EOF\nx\x85y\nz\nEOF\n",
                             encoding="utf-8")
-            self.assertEqual(rcm.read_env_file(path), {"KEY": "one\u2028two", "MULTI": "x\u0085y\nz"})
+            self.assertEqual(rcm.read_env_file(path), {"KEY": "one\u2028two", "MULTI": "x\x85y\nz"})
 
     def run_plan(self, steps):
         data = {"platform": "darwin-x64", "runner_os": "macOS", "release_tag": "v1.0.0",
