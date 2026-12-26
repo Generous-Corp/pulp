@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from quality_lab import audio_io, compare, generate
+from quality_lab import __version__, audio_io, compare, generate
 from quality_lab.dsp import highband
 
 
@@ -128,6 +128,7 @@ def test_compare_files_roundtrip_with_provenance(tmp_path):
     report = compare.compare_files(ref_p, cand_p, reference_role="golden")
     assert report["verdict"] == compare.VERDICT_REGRESSION
     prov = report["provenance"]
+    assert prov["quality_lab_version"] == __version__
     assert prov["sample_rate"] == sr
     assert len(prov["ref_sha256"]) == 64 and len(prov["cand_sha256"]) == 64
     assert prov["ref_sha256"] != prov["cand_sha256"]

@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import alignment, audio_io, schema
+from . import __version__, alignment, audio_io, schema
 from .align import detect_onsets
 from .dsp import (
     dc_offset_metrics,
@@ -945,6 +945,7 @@ def compare_files(
         input_channels=(ref_ch, cand_ch), stereo=stereo, align=align,
     )
     report["provenance"] = {
+        "quality_lab_version": __version__,
         "reference": reference_wav,
         "candidate": candidate_wav,
         "ref_sha256": _sha256(reference_wav),
