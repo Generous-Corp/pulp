@@ -30,6 +30,10 @@ because native and POSIX paths cannot be reconciled safely). The main Windows
 matrix follows the same rule, so custom runner selectors cannot bypass the
 worker governor.
 
+Each workflow that configures Pulp also names which UI it builds, with
+`-DPULP_UI_FROM_VELLUM_IN_TREE`. The GCC compile, drift and cross-platform gates
+pass `OFF`; the build gate passes the mode its runner's release SDK ships. See [Which UI a lane builds](test-lanes.md#which-ui-a-lane-builds).
+
 > Setting up a dedicated machine as a persistent CI runner? See
 > [self-hosted-runner.md](self-hosted-runner.md) for the walkthrough
 > + first-run gotchas (git-lfs hook conflict, Xcode license,
@@ -45,7 +49,8 @@ This is required for generic HTML source-to-native tests: the browser capture is
 the visual reference for Skia lowering. The local runner image does not need a
 mutable global browser, but the workflow must fail if the pinned archive cannot
 be downloaded, verified, extracted, or executed; a skipped browser comparison
-is not a passing fidelity gate.
+is not a passing fidelity gate. A download that receives nothing for 60 seconds
+is dropped and retried.
 
 The browser-capture Node tests are intentionally split by execution contract:
 dependency-free units, the serial real-Chromium integration file (with its own
@@ -1203,12 +1208,15 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   at -j3 the tests that configure and build whole trees slow each other 2-4x,
   so one runner ran out of ctest time with about 1,700 tests unrun. The
   `full-build` job is a matrix of ctest shards: each builds the full tree and
-  runs `ctest -I k,,N`, every Nth test from k, so the shards together run the
-  whole suite once. A final `report` job reads each shard's recorded status,
+  runs the tests whose names hash to it (`tools/ci/nightly_shard.py`). Test
+  numbers cannot be used for this, because Catch2 lists cases in random order
+  and each build numbers them differently. Each shard uploads the list of all
+  its tests and of the ones it picked; the run fails when a test is picked
+  twice, or when any build has a test that no shard picked. A final `report` job reads each shard's recorded status,
   decides the run and maintains the tracking issue.
 - **The budget sits under the reaper's cutoff.** Each shard has
   `timeout-minutes: 216`, with step budgets of 103 for the build, 5 for
-  the Python packages and 90 for
+  the Python packages, 3 for the reload suites and 87 for
   ctest, the report job has 8 and the tracker job 5, so the whole `needs` chain
   is 229 minutes (a calling tier allows 229 for the longest chain, and 10 more
   for queueing stays under the cutoff), so a shard that runs out its budget still
@@ -1224,7 +1232,15 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   because expressions treat null and false as equal). The concurrency group carries
   `${{ github.workflow }}`, so a caller never queues behind the nightly. Each
   shard uploads `nightly-ctest-junit-shard-<k>` from `ctest --output-junit`.
-- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+- **Two suites of Pulp's own UI must pass there.** No required job runs
+  `pulp-test-hot-reload` and `pulp-test-scripted-ui` in full: the macOS job
+  builds with Vellum's UI, and the Linux job leaves out slow cases. The first
+  shard runs both with `tools/ci/own_ui_reload_suites.py`, and the run fails
+  when a case fails, is skipped or is missing. Remove the step when the last
+  platform has moved to Vellum's UI.
+- **An unfinished ctest is a failure, and so is an unlisted failing test.** A
+  failing test fails the run unless `tools/ci/nightly_known_failures.json` lists
+  it with an issue and an unexpired date of at most 14 days. A shard's ctest
   killed by its timeout or a cancel writes no status, and the report job reads
   that, or a shard with no record, as an incomplete suite
   (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
@@ -1307,6 +1323,17 @@ to the newest entry for the same toolchain). Only the nightly on `main` saves
 it, because the repository's 10 GB Actions cache is already full and a save from
 every dispatch would evict other workflows' entries. A self-hosted runner skips
 both steps and keeps its own storage.
+
+### Android APK contents verification
+
+The Android jobs in `android.yml` and `cross-platform-check.yml` build the
+debug APK for `arm64-v8a` and `x86_64`, then verify that it contains
+`libpulp.so`. The verification step uses Python's built-in `zipfile` module to
+list the archive because `windows-latest` does not provide `unzip`. An archive
+that cannot be read fails before the library-presence check, so an unreadable
+APK cannot be reported as a missing library. The workflow-lint job runs
+`tools/scripts/test_android_apk_contents_check.py` to exercise both steps with
+present, missing, and unreadable APK contents.
 
 ### Windows skips the source-selftest lane
 
@@ -2132,7 +2159,7 @@ runs every build in one of two classes, chosen by `PULP_BUILD_CLASS`:
 | Class | Who | Lease request | QoS | On denial |
 |---|---|---|---|---|
 | `interactive` (default) | `pulp build`, manual builds, release/packaging builds | the host's interactive share; any partial grant down to `interactive_min_cores`, waiting up to `interactive_wait_secs` for it | normal, always | leaseless `-j2` at normal QoS (never the background floor) |
-| `background` | every Shipyard-local stage in `.shipyard/config.toml` | the profile size, partial grants accepted | the host role's QoS (background on laptops) | the agent-floor lease, then leaseless `-j2` |
+| `background` | every Shipyard-local stage in `.shipyard/config.toml` | the profile size, partial grants accepted | the host role's QoS (background on laptops) | the agent-floor lease, then leaseless `-j2` at the host's floor QoS (`utility` where it says so) |
 
 Against a tartci that predates classes (no `TARTCI_GOVERNOR_SCHEMA` in `tartci
 host-profile`), both classes use the class-less lease contract, and an
@@ -2442,7 +2469,8 @@ repeating the covered suites on the next host.
 When a quick check fails, `gates.sh` skips the stages that take minutes
 (generated test manifests, source suites, the sync job's commands and the shell
 cache tests) and lists them NOT CHECKED, because the run has failed already. The
-quick checks after them still run. `--keep-going` runs everything, to see every
+quick checks after them still run. When the generated test manifests fail, the
+long stages after that one are skipped the same way. `--keep-going` runs everything, to see every
 failure in one run.
 
 Knobs, each of which prints NOT CHECKED when it skips something:
@@ -3398,6 +3426,9 @@ fails is never in their shared set), a leg that ran no test step is not
 evidence, and a green push run is never read as health. The signal carries
 `main_push_run_id`, `main_push_execution` and `main_push_failing_tests`.
 `tools/ci/fixtures/base_poison_2026-10-23.json` replays that night.
+
+The same artifact carries `test/fail-below-artifacts/` when the browser-HTML
+`--fail-below` case fails: the captured reference, the render and the diff.
 
 **Contexts are read from their own check suite.** A required context produced
 by a workflow other than `build.yml` is read from that merge-group run's check
@@ -4546,15 +4577,31 @@ literally; a padded value is not this mode.
 
 Two kinds of pull request into `main` keep the full lane:
 
-- one whose changed files need the installed GPU-audio SDK
+- one whose installed SDK a downstream consumer may try before it lands. Its
+  files must select the installed-SDK proof
   (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
-  `tools/scripts/classify_changes.py`), because only a building pull-request
-  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
-  that downstream consumers validate against;
+  `tools/scripts/classify_changes.py`), and one of them must be in the shorter
+  `UNMERGED_SDK_PATTERNS` in `tools/ci/macos_pr_lane.py`: `core/gpu_audio/**`,
+  or the capability manifest and the scripts that write and prove it. That head
+  publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact;
 - one whose changed-file list cannot be read in full.
 
 A pull request into any other base, such as `develop/**`, has no merge queue
 and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Any other change that selects the proof, such as a test registered in a
+`.cmake` file, takes the contract lane. Its merge group still runs the proof in
+the full suite and publishes the artifact for the merge-group commit. To get the
+artifact from any other branch before it lands, dispatch `build.yml` on that
+branch without `pr_number`:
+
+```bash
+gh workflow run build.yml --ref <branch> -f run_windows=false
+```
+
+A dispatch always builds in full and publishes the SDK of the branch's head
+commit. With `pr_number` it tests the pull request's merge commit and publishes
+no SDK.
 
 Everything else about the `macos` check is unchanged. A skip-safe change still
 bypasses the macOS build on the pull request through the existing skip-safe
@@ -4816,6 +4863,12 @@ there and issues an exact-tree receipt, as before (see "Only a ready-to-land PR
 head issues a receipt" in the CI skill).
 
 ### The tier record the arm guard reads
+
+The publisher is off: its job runs only when the repository variable
+`PULP_MACOS_TIER_RECORD` is `on`. `.shipyard/config.toml` names no tiered
+check, so the guard reads no record. To opt in, set the variable, add the App's
+secrets and `[queue] tiered_required_checks`, and remove the variable gate and
+its test.
 
 Shipyard's queue-arm-guard does not read `shipyard-test-tier` annotations, since
 any step, including the code under test, can print one. It reads a *tier
@@ -5835,6 +5888,9 @@ python3 tools/scripts/fleet_snapshot.py --tartci /path/to/tartci --check   # 1 =
 
 `--check` compares registrations only (provenance metadata is expected to
 move) and names every host, lane, or registration added, removed, or changed.
+It fails (exit 1) only when a registration of the Pulp repository was removed or
+changed. Added supply and other repositories' lanes are a warning: refresh the
+file with the next change, no red check asks for it.
 `runner-topology-check.yml` runs it hourly against a fresh shallow clone of the
 public tartci repo on Python 3.12 (tomllib), and a stale snapshot joins the
 same finding and tracking issue as a live routing violation; a failed clone is
@@ -7321,7 +7377,8 @@ an isolated mirror test remains green.
 Intel safety net for this profile. It runs GitHub-hosted `ubuntu-latest` and
 `windows-latest`, files or updates one deduped issue per broken platform, and
 auto-closes the tracker when the platform recovers. Do not add a duplicate
-nightly Intel workflow unless this one is deliberately retired.
+nightly Intel workflow unless this one is deliberately retired. Its Linux
+ARM64 leg runs on Mondays only until it first passes.
 
 After the Windows Release build succeeds, the workflow runs
 `cmake-pulp-windows-std-exceptions` separately from the main CTest suite.
@@ -9645,6 +9702,8 @@ changed-surface families check.
 ## Off-gate lane failure reporting
 
 Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write`, `contents: read` and `actions: read` (to quote the failing log), every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's severity, `area` label and expected cadence (a lane with `"job": null` is read by the heartbeat from its newest completed run instead of a report job), and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
+
+`release-configure` (its daily run) and `windows-cli-compile` (pushes to main) report this way too. Neither is a required check, so the lane issue is how a red result there is noticed.
 
 ## Commit IDs are 40 or 64 hex
 

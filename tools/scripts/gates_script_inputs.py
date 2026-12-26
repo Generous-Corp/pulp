@@ -70,6 +70,8 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -91,6 +93,7 @@ CENSUS_TEST = "consumption-census-drift"
 CENSUS_SCRIPT = Path("tools/scripts/consumption_census.py")
 CENSUS_PROFILES_SCRIPT = Path("tools/scripts/census_profiles.py")
 CENSUS_PROFILES_UNAVAILABLE = 3  # census_profiles.EXIT_NOT_CONFIGURABLE
+CENSUS_PROFILES_BUSY = 4  # census_profiles.EXIT_HOST_BUSY
 CENSUS_FILE = "docs/status/consumption-profiles.json"
 CENSUS_SCHEMA = "docs/status/consumption-profiles.schema.json"
 # What a census measurement reads. census_profiles.inputs_digest hashes the same
@@ -314,7 +317,7 @@ def run_checks(root: Path, build: Path, base: str, reasons: list[str], manifest_
         drift |= check_selftest_manifest(root, build, shown)
         drift |= check_families(root, build, shown, base, families_paths, static_rc)
     if census:
-        drift |= check_census(root, build, shown)
+        drift |= check_census(root, build, shown, census)
     return drift
 
 
@@ -347,7 +350,82 @@ def run_tool(cmd: list[str], root: Path) -> tuple[int, str]:
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
-def check_census(root: Path, build: Path, shown: str) -> int:
+CMAKE_COMMAND = re.compile(r"^[ \t]*([A-Za-z_]\w*)[ \t]*\(", re.M)
+
+
+def cmake_commands(text: str) -> Iterator[tuple[str, str]]:
+    """(name, arguments) of every CMake command; quotes and comments are respected."""
+    at = 0
+    while found := CMAKE_COMMAND.search(text, at):
+        at, depth, args = found.end(), 1, []
+        while at < len(text) and depth:
+            start = at
+            if text[at] == '"':
+                at += 1
+                while at < len(text) and text[at] != '"':
+                    at += 2 if text[at] == "\\" else 1
+            elif text[at] == "#":
+                while at < len(text) and text[at] != "\n":
+                    at += 1
+                continue
+            elif text[at] == "\\":  # an escaped quote or parenthesis opens and closes nothing
+                at += 1
+                args.append(text[start:at + 1])
+                at += 1
+                continue
+            depth += {"(": 1, ")": -1}.get(text[at:at + 1], 0)
+            at += 1
+            args.append(text[start:at])
+        yield found[1].lower(), "".join(args)
+
+
+def named_by_cmake(root: Path, paths: list[str]) -> list[str]:
+    """The paths that a CMake command names, other than one that registers or describes a test.
+
+    A configure reads files that Ninja's list leaves out: a file(READ) without
+    CMAKE_CONFIGURE_DEPENDS, a script run by execute_process (29 files, 2026-12-25).
+    Their paths are often built from variables, so the file name decides, with its
+    directory when several tracked files share the name.
+    """
+    proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True,
+                          encoding="utf-8", check=True)
+    tracked = [p for p in proc.stdout.split("\0") if p]
+    names = Counter(p.rsplit("/", 1)[-1] for p in tracked)
+    text = "\n".join(args for p in tracked if p.endswith(CENSUS_CMAKE_SUFFIXES) and (root / p).is_file()
+                     for name, args in cmake_commands((root / p).read_text(encoding="utf-8", errors="replace"))
+                     if "test" not in name)
+    return [p for p in paths if "/".join(p.rsplit("/", 2)[-1 if names[p.rsplit("/", 1)[-1]] < 2 else -2:]) in text]
+
+
+def reads_no_changed_file(root: Path, build: Path, key: str, reasons: list[str]) -> bool:
+    """Whether this configured build shows that no other profile can have moved.
+
+    Without a record of what each profile's configure reads (a fresh checkout, so
+    every gate host clone) every changed file is a reason. This build was
+    configured from this very tree, Ninja lists the inputs CMake records for
+    regeneration, and named_by_cmake finds the reads CMake does not record. A
+    profile whose features are all on in this build reads no other file, so when
+    none of these changed, configuring a tree per profile measures nothing.
+    A CMake file, a header or a census input is always a reason to measure, and so
+    is a list without the top CMakeLists.txt. Not seen: a file whose name no CMake
+    file has, because a script or a data file names it.
+    """
+    import census_profiles  # noqa: PLC0415 (only the census gate needs it)
+    try:
+        specs, _ = census_profiles.committed_specs(root)
+        here = next(s.features for s in specs if s.key == key)
+        if any(value != "OFF" and here.get(name) != value for s in specs for name, value in s.features.items()):
+            return False
+        read = set(census_profiles.configure_input_paths(build, root))
+        read.update(named_by_cmake(root, reasons))
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError):
+        return False
+    # Every configure reads the top CMakeLists.txt: a list without it is missing or cut short.
+    return "CMakeLists.txt" in read and not any(
+        p in read or p in CENSUS_INPUT_FILES or p.endswith(CENSUS_CMAKE_SUFFIXES + HEADER_SUFFIXES) for p in reasons)
+
+
+def check_census(root: Path, build: Path, shown: str, reasons: list[str] | None = None) -> int:
     """`consumption-census-drift`: the census lists the headers the tree has."""
     script = root / CENSUS_SCRIPT
     if not script.is_file():
@@ -362,6 +440,10 @@ def check_census(root: Path, build: Path, shown: str) -> int:
         # Only a passing check measured its profile; a skipped one measured nothing,
         # whatever its output says, so it may not excuse that profile from the siblings.
         verified = re.search(r"consumption_census_verified=true .*profile=(\S+)", out) if rc == 0 else None
+        if verified and reasons and reads_no_changed_file(root, build, verified.group(1), reasons):
+            say("  consumption-census: no other profile needs a configure: this build has all their features "
+                "and no changed file is one that CMake reads or names")
+            return 0
         return check_other_profiles(root, verified.group(1) if verified else None)
     if rc == 1:
         say("  consumption-census: DRIFT. Regenerate the census from this configured tree and commit it "
@@ -413,10 +495,15 @@ def check_other_profiles(root: Path, verified_key: str | None) -> int:
     if rc == CENSUS_PROFILES_UNAVAILABLE:
         say(f"NOT CHECKED locally: {CENSUS_TEST} (other profiles: this host cannot measure them; the lines above name them)")
         return 0
+    if rc == CENSUS_PROFILES_BUSY:
+        # Not a pass: a stale sibling profile would look the same. Not drift either: nothing has to be regenerated.
+        say("  consumption-census: NOT MEASURED: a profile this build did not measure got no lease (above), because "
+            "the host is busy. The change is not at fault, and the check stays red until it has run.")
+        return 1
     # Status 2 (an internal error), an interpreter failure, a signal (negative) or anything unexpected is
     # a failure of the check, not a reason to skip it.
     say(f"  consumption-census: census_profiles.py ended with status {rc}, which is not a verdict "
-        "(0 current, 1 drift, 3 this host cannot measure). That is a failure of the check itself:")
+        "(0 current, 1 drift, 3 this host cannot measure, 4 host busy). That is a failure of the check itself:")
     return 1
 
 

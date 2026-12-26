@@ -438,3 +438,9 @@ false and asserts in debug. It lives in a side table keyed by `this`, because
 `Processor`'s layout is frozen (`sizeof(Processor)` is pinned in
 `test_processor_defaults.cpp` and the sample-region ABI fixture); never add a
 data member for it. Reference: `docs/reference/runtime-environment.md`.
+
+### A processor with no output bus must still be processed
+
+`main_output_active` stays true when the processor declares no output, with zero
+channels; otherwise the default `process(ProcessBuffers&)` returns before the
+plugin runs and a MIDI effect emits nothing. See the `clap` skill.

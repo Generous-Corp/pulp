@@ -45,6 +45,23 @@ shaping.
 The source subset, the link flags, and the export table are in
 `tools/cmake/PulpWebUi.cmake`.
 
+### On a Vellum SDK
+
+The same editor can take its views, canvas, renderer and browser host from an
+installed Vellum SDK that carries the web view library (`web/view/`). It needs
+the Emscripten release that library was built with, which configure checks:
+
+```sh
+emcmake cmake -S examples/web-demos/super-convolver-ui -B build-webui \
+  -DPULP_WEB_UI=ON -DPULP_WEB_UI_FROM_VELLUM=ON -DCMAKE_BUILD_TYPE=Release \
+  -DVellumWebView_ROOT=<sdk>/web/view -DPULP_WEBUI_CHOC_INCLUDE=<dir containing choc/>
+```
+
+No `SKIA_DIR` is needed, and there is no `.data` file: the library links its ICU
+data. `browser-test/validate.mjs` runs unchanged. `PULP_WEBUI_SKIA_SIMD` and
+`PULP_WEBUI_GANESH_TEST` are refused, because the SDK has no SIMD Skia and the
+second tests Pulp's own surface.
+
 ## Mounting it
 
 ```js

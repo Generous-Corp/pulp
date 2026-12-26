@@ -5,7 +5,7 @@
 #if !defined(PULP_ANDROID_VELLUM_UI)
 // The app without a screen keeps its audio/lifecycle Activity and a blank
 // SurfaceView, whose Kotlin class still needs its natives. With
-// PULP_ANDROID_VELLUM_UI, integrations/pulp-vellum-android defines them.
+// PULP_ANDROID_VELLUM_UI, the Android Vellum integration defines them.
 extern "C" JNIEXPORT void JNICALL
 Java_com_pulp_render_PulpSurfaceView_nativeSetDisplayDensity(JNIEnv*, jobject, jfloat) {}
 extern "C" JNIEXPORT void JNICALL Java_com_pulp_render_PulpSurfaceView_nativeSetSafeAreaInsets(

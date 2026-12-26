@@ -1051,10 +1051,16 @@ if [ -f "$ROOT/tools/scripts/gates_script_inputs.py" ] && [ "${run_long_stages:-
     if ! PULP_GATES_NO_CONFIGURE="$sti_no_configure" PULP_GATES_CONFIGURE_ONLY_TEMP="$sti_temp_configure" \
             "$PYTHON" "$ROOT/tools/scripts/gates_script_inputs.py" --base "$BASE" --repo-root "$ROOT" >"$sti_log" 2>&1; then
         gate_fail "generated test manifests"
+        run_long_stages="$keep_going"
     fi
     grep -v "^NOT CHECKED locally: " "$sti_log" >&2
     sed -n "s/^\(NOT CHECKED locally: .*\)/[script-inputs] \1/p" "$sti_log" >>"$not_checked_log"
     rm -f "$sti_log"
+    if [ "$run_long_stages" -eq 0 ]; then
+        stage_end # so the line below is not counted against this stage
+        echo "gates: the generated test manifests failed; skipping the long stages after them (--keep-going runs them)" >&2
+        echo "[long stages] NOT CHECKED: source suites, sync job commands and shell cache tests; the generated test manifests failed first" >>"$not_checked_log"
+    fi
 fi
 
 # ── 7a-src. Python contract suites the diff can reach ─────────────────────

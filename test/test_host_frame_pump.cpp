@@ -22,6 +22,7 @@
 #include <pulp/view/audio_widgets.hpp>
 #include <pulp/view/value_source.hpp>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -798,4 +799,46 @@ TEST_CASE("IdleCallbackSlot: destroying the slot from inside the callback is saf
     REQUIRE(raw->invoke());
     CHECK_FALSE(*destroyed_in_call);
     CHECK(*live == 0);
+}
+
+TEST_CASE("a frame ends when a callback takes the root off its clock", "[host-frame-pump]") {
+    struct Counting : View {
+        void advance_animations(float) override {
+            ++frames;
+            if (close)
+                close();
+        }
+        int frames = 0;
+        std::function<void()> close;
+    };
+    Counting root;
+    auto child = std::make_unique<Counting>();
+    auto* leaf = child.get();
+    root.add_child(std::move(child));
+    FrameClock clock;
+    HostFramePump pump;
+    root.set_frame_clock(&clock);
+    const auto close = [&] { root.set_frame_clock(nullptr); };
+    CHECK_FALSE(begin_host_frame(&root, clock, pump, 1.0, true).closed);
+    CHECK(advance_host_frame(&root, clock, 0.02f));
+    CHECK(leaf->frames == 1);
+
+    SECTION("an animation, before its children") {
+        root.close = close;
+        CHECK_FALSE(advance_host_frame(&root, clock, 0.02f));
+        CHECK(root.frames == 2);
+    }
+    SECTION("a subscriber, before any animation") {
+        clock.subscribe([&](float) {
+            close();
+            return true;
+        });
+        CHECK_FALSE(advance_host_frame(&root, clock, 0.02f));
+        CHECK(root.frames == 1);
+    }
+    SECTION("an activity probe") {
+        clock.subscribe_activity([&](float) { close(); });
+        CHECK(begin_host_frame(&root, clock, pump, 1.02, true).closed);
+    }
+    CHECK(leaf->frames == 1);
 }

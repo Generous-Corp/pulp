@@ -90,6 +90,7 @@ target_sources(pulp-format-core PRIVATE
     src/descriptor_validation.cpp
     src/native_core_processor.cpp
     src/transport_quantizer.cpp
+    src/audio_midi_settings.cpp
     src/editor_prewarm.cpp
     src/standalone_panel.cpp
     src/standalone_panel_installer.cpp

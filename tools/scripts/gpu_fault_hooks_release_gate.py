@@ -40,6 +40,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import zipfile
 import sys
 from pathlib import Path
@@ -171,6 +172,32 @@ def _detach(mount: Path) -> bool:
     return not os.path.ismount(mount)
 
 
+# hdiutil refuses an attach with this text while the disk image service is busy.
+# Only that refusal is tried again; an image still refused after the last try is a
+# finding like any other image that cannot be opened.
+_ATTACH_BUSY = "Resource temporarily unavailable"
+_ATTACH_TRIES = 4
+_ATTACH_PAUSE_SECONDS = 5.0
+
+
+def _attach(archive: Path, mount: Path):
+    """(the finished `hdiutil attach`, None), or (None, why) when it timed out."""
+    for attempt in range(1, _ATTACH_TRIES + 1):
+        try:
+            done = subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse",
+                                   "-noautoopen", "-mountpoint", str(mount), str(archive)],
+                                  capture_output=True, text=True, timeout=300,
+                                  encoding="utf-8")
+        except subprocess.TimeoutExpired:
+            # It may have mounted before the timeout: never leave it attached.
+            _detach(mount)
+            return None, "hdiutil attach timed out"
+        if done.returncode == 0 or _ATTACH_BUSY not in done.stderr or attempt == _ATTACH_TRIES:
+            return done, None
+        _detach(mount)
+        time.sleep(_ATTACH_PAUSE_SECONDS)
+
+
 def _extract(archive: Path, into: Path) -> str | None:
     """Unpack `archive` into `into`; return why it could not be, or None."""
     name = archive.name.lower()
@@ -206,15 +233,9 @@ def _extract(archive: Path, into: Path) -> str | None:
                 return "hdiutil is not available"
             mount = into / "mnt"
             mount.mkdir()
-            try:
-                done = subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse",
-                                       "-noautoopen", "-mountpoint", str(mount), str(archive)],
-                                      capture_output=True, text=True, timeout=300,
-                                      encoding="utf-8")
-            except subprocess.TimeoutExpired:
-                # It may have mounted before the timeout: never leave it attached.
-                _detach(mount)
-                return "hdiutil attach timed out"
+            done, why = _attach(archive, mount)
+            if why:
+                return why
             if done.returncode != 0:
                 _detach(mount)
                 return f"hdiutil attach failed: {done.stderr.strip()}"

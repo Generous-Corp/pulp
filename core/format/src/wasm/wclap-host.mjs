@@ -455,6 +455,24 @@ export class WebClapPlugin {
     return !!h.call(h.u32(this._stateExt + STATE_EXT.load), this.ptr, this._istream);
   }
 
+  // Channel width of every declared audio port, per direction. process() hands
+  // the plugin exactly these: Pulp's CLAP adapter answers any other count or
+  // width with a silent block, so an instrument must get no input port.
+  _audioPortLayout() {
+    if (this._portLayout) return this._portLayout;
+    const h = this.host;
+    const ext = this._ext("clap.audio-ports");
+    if (!ext) return (this._portLayout = { in: [], out: [] });
+    const info = h.ex.malloc(276); // clap_audio_port_info_t; channel_count @264
+    const widths = (isInput) => Array.from({ length: h.call(h.u32(ext + 0), this.ptr, isInput) }, (_, i) => {
+      if (!h.call(h.u32(ext + 4), this.ptr, i, isInput, info)) throw new Error(`audio port ${i} unreadable`);
+      return h.u32(info + 264);
+    });
+    this._portLayout = { in: widths(1), out: widths(0) };
+    h.ex.free(info);
+    return this._portLayout;
+  }
+
   // Build the reusable in/out event lists ONCE per plugin. The callbacks read
   // mutable host state (this._curEvents), so the funcrefs — which cannot be
   // removed from a wasm table — are allocated a single time and reused across
@@ -475,7 +493,8 @@ export class WebClapPlugin {
       () => 0)); // try_push: drop output events
   }
 
-  // Render one block. `input` is Float32Array[] per channel; `paramEvents` is
+  // Render one block. `input` is Float32Array[] per channel, fed to the first
+  // input port; `paramEvents` is
   // [{id, value}] injected as CLAP_EVENT_PARAM_VALUE at frame 0. Returns the
   // output as Float32Array[] per channel.
   //
@@ -494,25 +513,31 @@ export class WebClapPlugin {
       ptrs.forEach((q, i) => h.setU32(p + i * 4, q));
       return p;
     };
-    const writeChannels = (data) => data.map((ch) => {
-      const p = alloc(frames * 4);
-      new Float32Array(h.memory.buffer, p, frames).set(ch.subarray(0, frames));
-      return p;
-    });
+    const layout = this._audioPortLayout();
 
     try {
-      const inCh = writeChannels(input);
-      const outCh = Array.from({ length: channels }, () => alloc(frames * 4));
-      for (const p of outCh) new Float32Array(h.memory.buffer, p, frames).fill(0);
-
-      const audioBuf = (chPtrs) => {
-        const p = alloc(24);
-        h.setU32(p + 0, ptrArray(chPtrs)); h.setU32(p + 4, 0);
-        h.setU32(p + 8, chPtrs.length); h.setU32(p + 12, 0);
-        h.setU32(p + 16, 0); h.setU32(p + 20, 0);  // constant_mask
-        return p;
+      // One clap_audio_buffer_t (24 bytes) per declared port, contiguous.
+      const audioPorts = (widths, source) => {
+        const base = widths.length ? alloc(widths.length * 24) : 0;
+        const ports = widths.map((width, port) => {
+          const chPtrs = Array.from({ length: width }, (_, c) => {
+            const q = alloc(frames * 4);
+            const view = new Float32Array(h.memory.buffer, q, frames);
+            view.fill(0);
+            const data = port === 0 ? source[c] || source[0] : undefined;
+            if (data) view.set(data.subarray(0, frames));
+            return q;
+          });
+          const p = base + port * 24;
+          h.setU32(p + 0, ptrArray(chPtrs)); h.setU32(p + 4, 0);
+          h.setU32(p + 8, width); h.setU32(p + 12, 0);
+          h.setU32(p + 16, 0); h.setU32(p + 20, 0);  // constant_mask
+          return chPtrs;
+        });
+        return { base, ports };
       };
-      const inBuf = audioBuf(inCh), outBuf = audioBuf(outCh);
+      const ins = audioPorts(layout.in, input), outs = audioPorts(layout.out, []);
+      const outCh = outs.ports[0] || [];
 
       // Param-value events, exposed to the plugin via the reusable in_events list.
       this._curEvents = paramEvents.map(({ id, value }) => {
@@ -537,8 +562,8 @@ export class WebClapPlugin {
       h.setU32(proc + 0, 0); h.setU32(proc + 4, 0);   // steady_time
       h.setU32(proc + 8, frames);
       h.setU32(proc + 12, 0);                          // transport
-      h.setU32(proc + 16, inBuf); h.setU32(proc + 20, outBuf);
-      h.setU32(proc + 24, 1); h.setU32(proc + 28, 1); // 1 in port, 1 out port
+      h.setU32(proc + 16, ins.base); h.setU32(proc + 20, outs.base);
+      h.setU32(proc + 24, layout.in.length); h.setU32(proc + 28, layout.out.length);
       h.setU32(proc + 32, this._inEvents); h.setU32(proc + 36, this._outEvents);
 
       if (!h.call(this._fn(24), this.ptr)) throw new Error("start_processing() failed");
@@ -556,7 +581,11 @@ export class WebClapPlugin {
         this.onMainThread();
       }
 
-      return outCh.map((p) => Float32Array.from(new Float32Array(h.memory.buffer, p, frames)));
+      // The first output port, spread over the caller's channel count (a mono
+      // port feeds every channel; no port is silence).
+      return Array.from({ length: channels || outCh.length }, (_, c) => outCh.length
+        ? Float32Array.from(new Float32Array(h.memory.buffer, outCh[Math.min(c, outCh.length - 1)], frames))
+        : new Float32Array(frames));
     } finally {
       this._curEvents = [];
       for (const p of scratch) h.ex.free(p);

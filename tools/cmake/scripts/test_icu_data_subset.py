@@ -156,6 +156,13 @@ class MachOTest(unittest.TestCase):
         self.assertEqual(filesize, len(smaller))
         self.assertEqual(struct.unpack_from("<Q", new, 32 + 72 + 40)[0], len(smaller))
 
+    def test_rewritten_object_can_be_dead_stripped(self):
+        payload = make_package()
+        obj = make_macho_object(payload)
+        self.assertEqual(struct.unpack_from("<I", obj, 24)[0] & 0x2000, 0)
+        new = subset.replace_macho_payload(obj, payload)
+        self.assertEqual(struct.unpack_from("<I", new, 24)[0] & 0x2000, 0x2000)
+
     def test_rejects_objects_with_relocations(self):
         obj = bytearray(make_macho_object(make_package()))
         struct.pack_into("<I", obj, 32 + 72 + 60, 1)  # section nreloc

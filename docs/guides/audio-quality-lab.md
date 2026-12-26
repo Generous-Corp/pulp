@@ -53,7 +53,7 @@ through the [maturity process](#maturity).
 | Built-in artifact detectors | Pulp Quality Lab Python package | installed with `pulp tool install audio-quality-lab` | localized verdicts for dulling, added HF, roughness, graininess, stereo collapse, and transient smear; stable detectors can participate in gates |
 | Product render/engine hooks | `pulp audio render`, `stretchcli` | built from the checkout; `PULP_STRETCHCLI` can point at `stretchcli` | real-plugin and real-engine candidate renders, baselines, and regression-net runs |
 | Perceptual models | [ViSQOL](https://github.com/google/visqol), [PEAQ](https://en.wikipedia.org/wiki/PEAQ), [AQUA-Tk](https://github.com/Ashvala/AQUA-Tk) | `PULP_VISQOL_BIN`, `PULP_PEAQ_BIN`, `PULP_AQUATK_BIN` | coarse full-reference "is it perceptually worse overall?" checks; advisory, skipped when absent |
-| MIR structural oracle | [aubio](https://github.com/aubio/aubio) | `PULP_AUBIO_BIN` | independent onset/timing feature extraction for checking timing structure; advisory, not a quality metric |
+| MIR structural oracle | [aubio](https://github.com/aubio/aubio) | `PULP_AUBIO_BIN` | independent onset count for spotting lost, doubled or merged hits; advisory, not a quality metric |
 | Review model | any developer-supplied subprocess | `PULP_QLAB_REVIEWER_CMD` | plain-language review of reports and clips; advisory only, never a gate |
 
 ## Install (opt-in)
@@ -410,10 +410,13 @@ speech and don’t fit the reference-vs-candidate contract on musical material.
 **MIR structural oracle (aubio)** — a *separate*, advisory cross-check, not a quality
 metric. [aubio](https://github.com/aubio/aubio) (`PULP_AUBIO_BIN`, GPL-3.0,
 developer-local) is a feature extractor, not a MOS predictor, so it does not sit beside
-the perceptual models above. It gives an **independent** second opinion on onset/timing
-structure (surfaced under the report’s `advisory.mir_oracles` block) — useful for
-non-circularly validating the experimental `onset_drift` detector. Never a gate, never a
-committed baseline.
+the perceptual models above. It gives an **independent** onset count for each file
+(surfaced under the report’s `advisory.mir_oracles` block), which can hint at lost, doubled
+or merged hits. It does not compare when the hits land, so it does not validate the
+experimental `onset_drift` detector. A tool that is not installed reports `skipped`; one
+that fails or prints something other than onset times reports `error` with no delta. The
+parser has been checked against stub programs only, not a real aubio. Never a
+gate, never a committed baseline.
 
 **Advisory reviewer** — a model reads the report (+ optional clips) and names what sounds
 wrong in plain language, catching novel/compound artifacts no fixed detector encodes.

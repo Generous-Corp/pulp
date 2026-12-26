@@ -194,6 +194,9 @@ target_sources(pulp-render PRIVATE
     src/ktx2_decoder.cpp
     src/texture_atlas.cpp
 )
+# Development hooks read from the environment are in a dev build only; a release
+# library must not carry their names.
+target_compile_definitions(pulp-render PRIVATE PULP_DEV_BUILD=$<BOOL:${PULP_DEV_BUILD}>)
 if(PULP_ENABLE_SCENE3D)
     target_sources(pulp-render PRIVATE
         src/renderer3d.cpp

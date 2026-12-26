@@ -4,6 +4,7 @@
   "entry": "tools/scripts/test_script_inputs_precheck.py",
   "inputs": [
    ".github/workflows",
+   "CMakeLists.txt",
    "core/host",
    "core/host/include",
    "docs/status",

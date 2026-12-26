@@ -1,4 +1,5 @@
-// widget_bridge/event_api.cpp - event registrations for WidgetBridge.
+// widget_bridge/event_api.cpp - event registrations for WidgetBridge, the key
+// and document events that reach every live bridge, and native messages.
 
 #include <pulp/view/widget_bridge.hpp>
 #include "api_registry.hpp"
@@ -7,16 +8,25 @@
 #include <pulp/view/pointer_dispatch.hpp>
 
 #include <pulp/view/gesture.hpp>
+#include <pulp/view/input_events.hpp>
+#include <pulp/view/view_lifecycle.hpp>
 #include <pulp/platform/popup_menu.hpp>
+#include <pulp/runtime/log.hpp>
 
 #include <choc/text/choc_JSON.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
 
 namespace pulp::view {
 
@@ -752,6 +762,144 @@ void BridgeRegistrars::register_drop_event_api(WidgetBridge& self) {
         }
         return choc::value::Value();
     });
+}
+
+std::recursive_mutex& all_bridges_mutex() {
+    static std::recursive_mutex m;
+    return m;
+}
+
+std::unordered_set<WidgetBridge*>& all_bridges_set() {
+    static std::unordered_set<WidgetBridge*> set;
+    return set;
+}
+
+namespace {
+// Calls `deliver` for every bridge that is live now and still live at its turn:
+// a handler may close its editor, or open another, which changes the set. The
+// caller holds the lock and an EditorCallScope, which keeps a closed bridge.
+template <typename Deliver> void for_each_live_bridge(Deliver&& deliver) {
+    const auto& live = all_bridges_set();
+    const std::vector<WidgetBridge*> at_start(live.begin(), live.end());
+    for (auto* bridge : at_start)
+        if (live.contains(bridge))
+            deliver(*bridge);
+}
+} // namespace
+
+void WidgetBridge::dispatch_global_key(int key_code, uint16_t modifiers, bool is_down) {
+    const EditorCallScope call;
+    // Hold the registry lock for the entire fan-out. Copying raw pointers
+    // under lock and then iterating unlocked can UAF if a bridge is destroyed
+    // on another thread between snapshot and dispatch. recursive_mutex
+    // tolerates same-thread reentry.
+    std::lock_guard<std::recursive_mutex> lock(all_bridges_mutex());
+    for_each_live_bridge([&](WidgetBridge& b) {
+        // A bridge that was already offered THIS press through the
+        // navigation-claim hook must not receive it twice: an open listbox
+        // would advance two items per arrow and half its entries become
+        // unreachable. But the offer is what makes the delivery a duplicate,
+        // not the claim: the hook reports "handled" only when a JS listener
+        // called `preventDefault()`, and host key paths that return before
+        // reaching the hook arrive here having offered nothing. Suppressing on
+        // the claim alone drops those keys outright, so match and consume the
+        // recorded offer instead. Unmatched presses still deliver.
+        auto& offer = b.last_navigation_offer_;
+        if (offer.pending && offer.key_code == key_code && offer.modifiers == modifiers &&
+            offer.is_down == is_down) {
+            offer.pending = false;
+            return;
+        }
+        b.forward_key_event(key_code, modifiers, is_down);
+    });
+}
+
+bool WidgetBridge::dispatch_key_for_root(View& root, int key_code, uint16_t modifiers,
+                                         bool is_down) {
+    const EditorCallScope call;
+    std::lock_guard<std::recursive_mutex> lock(all_bridges_mutex());
+    bool handled = false;
+    for_each_live_bridge([&](WidgetBridge& bridge) {
+        if (&bridge.root_ == &root)
+            handled =
+                bridge.forward_key_event_handled(key_code, modifiers, is_down, &root) || handled;
+    });
+    // Escape dismissal is a framework default, not a platform-host detail.
+    // Script handlers run first so they can update product state themselves;
+    // the semantic overlay claim is then retired unconditionally. This also
+    // covers React state updates that do not commit until the next host pump,
+    // where relying on `defaultPrevented` alone would leave a stale native
+    // claim alive for another frame (or indefinitely in a quiescent host).
+    if (is_down && key_code == static_cast<int>(KeyCode::escape)) {
+        if (auto* overlay = root.interaction().active_overlay) {
+            overlay->dismiss_claimed_overlay();
+            handled = true;
+        }
+    }
+    return handled;
+}
+
+void WidgetBridge::dispatch_document_event(const std::string& event_type,
+                                           const std::string& event_json_literal) {
+    // FOOTGUN: both arguments are concatenated into a JS expression
+    // verbatim. Call sites MUST pass trusted literals only, never
+    // user-provided or untrusted strings. Current callers
+    // (window_host_mac.mm Esc handler) pass hardcoded "mousedown" /
+    // "pointerdown" + a hardcoded literal "{clientX:-1,clientY:-1,
+    // target:null}". If a future call site needs runtime values,
+    // build the JSON via a serializer and re-validate this contract.
+    //
+    // Same lifetime-safety rationale as dispatch_global_key above: hold the
+    // lock through iteration.
+    const std::string js =
+        "__dispatch__('document', '" + event_type + "', " + event_json_literal + ")";
+    const EditorCallScope call;
+    std::lock_guard<std::recursive_mutex> lock(all_bridges_mutex());
+    for_each_live_bridge([&](WidgetBridge& b) { b.engine_.evaluate(js); });
+}
+
+static void invoke_or_throw(ScriptEngine& engine, std::string_view receiver, std::string_view type,
+                            const choc::value::Value& payload, std::string_view id,
+                            std::string_view context) {
+    const std::string label =
+        context.empty() ? std::string{"native message dispatch"} : std::string{context};
+    try {
+        engine.invoke(receiver, std::string{type}, payload, std::string{id});
+    } catch (const choc::javascript::Error& e) {
+        runtime::log_error("PULP_INVOKE_THROW: name={} receiver={} choc_error={}", label, receiver,
+                           e.what());
+        throw std::runtime_error("failed to invoke " + label + ": " + e.what());
+    } catch (const std::exception& e) {
+        runtime::log_error("PULP_INVOKE_THROW: name={} receiver={} std_error={}", label, receiver,
+                           e.what());
+        throw std::runtime_error("failed to invoke " + label + ": " + e.what());
+    } catch (...) {
+        runtime::log_error("PULP_INVOKE_THROW: name={} receiver={} unknown_exception", label,
+                           receiver);
+        throw std::runtime_error("failed to invoke " + label + ": unknown exception");
+    }
+}
+
+void WidgetBridge::dispatch_native_message(std::string_view receiver, std::string_view type,
+                                           const choc::value::Value& payload, std::string_view id,
+                                           std::string_view context) {
+    if (receiver.empty()) {
+        throw std::invalid_argument("native message receiver must not be empty");
+    }
+    // The receiver may close the editor. That releases this bridge and its
+    // engine, so keep them until this call returns.
+    const EditorCallScope call;
+    if (engine_.closed())
+        return;
+    const auto repaint_generation_before = repaint_request_generation_;
+    const DamageLedger ledger = damage_ledger();
+    invoke_or_throw(engine_, receiver, type, payload, id, context);
+    engine_.pump_message_loop();
+    // Closed: the views may be gone.
+    if (engine_.closed())
+        return;
+    if (repaint_request_generation_ == repaint_generation_before)
+        request_repaint_after(ledger);
 }
 
 } // namespace pulp::view

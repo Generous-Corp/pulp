@@ -1,4 +1,18 @@
 {
  "name": "pulp-test-threejs-bridge",
+ "record": {
+  "data": "undeclared",
+  "detected_sources": [
+   "test/web-compat/test_threejs_bridge.cpp"
+  ],
+  "inputs": [],
+  "kind": "compiled",
+  "sources": [
+   "test/web-compat/test_threejs_bridge.cpp"
+  ],
+  "undeclared_sources": [
+   "test/web-compat/test_threejs_bridge.cpp"
+  ]
+ },
  "scanned": true
 }

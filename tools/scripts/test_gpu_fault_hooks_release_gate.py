@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("gpu_fault_hooks_release_gate",
@@ -281,6 +282,37 @@ class ReleaseGate(unittest.TestCase):
     def test_not_a_build_directory(self):
         (self.build / "CMakeCache.txt").unlink()
         self.assertEqual(self.run_gate(), 2)
+
+
+class DiskImageAttach(unittest.TestCase):
+    """A busy disk image service is tried again; nothing else is, and nothing passes unscanned."""
+
+    BUSY = "hdiutil: attach failed - Resource temporarily unavailable"
+
+    def attach(self, *results):
+        calls = []
+
+        def run(command, **_kwargs):
+            if command[1] != "attach":
+                return subprocess.CompletedProcess(command, 0, "", "")
+            code, err = results[min(len(calls), len(results) - 1)]
+            calls.append(command)
+            return subprocess.CompletedProcess(command, code, "", err)
+
+        with mock.patch.object(GATE.subprocess, "run", run), \
+                mock.patch.object(GATE.time, "sleep", lambda _s: None):
+            done, why = GATE._attach(Path("x.dmg"), Path("mnt"))
+        self.assertIsNone(why)
+        return done.returncode, len(calls)
+
+    def test_a_busy_attach_is_tried_again(self):
+        self.assertEqual(self.attach((1, self.BUSY), (0, "")), (0, 2))
+
+    def test_an_image_that_stays_busy_stays_refused(self):
+        self.assertEqual(self.attach((1, self.BUSY)), (1, GATE._ATTACH_TRIES))
+
+    def test_any_other_refusal_is_not_tried_again(self):
+        self.assertEqual(self.attach((1, "hdiutil: attach failed - image not recognized")), (1, 1))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261225-editor-call-scope-watch",
+  "created_at": "2026-12-25T08:35:04Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-source-ingest"
+  ],
+  "rationale": "docs/reference/compat/imports.md now says that an imported handler may close its editor and links the shared rule on the HTML page. Text only: format detection, parsers, object coverage and the import path are unchanged, and no design-import, Chromium, rendering or packaging authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-editor-host",
+    "ctest --test-dir build -R pulp-test-host-frame-pump",
+    "ctest --test-dir build -R pulp-test-view-lifecycle-contract",
+    "ctest --test-dir build -R pulp-test-widget-bridge-dispatch-global-key",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

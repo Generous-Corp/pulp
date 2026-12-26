@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -370,6 +371,14 @@ class WorkflowContractTest(Harness):
         self.assertEqual(triggers, {"workflow_run": {"workflows": ["Build and Test"],
                                                      "types": ["completed"]}})
         self.assertNotIn("actions/checkout", json.dumps(self.job))
+
+    def test_it_stays_off_until_the_repository_opts_in(self) -> None:
+        # A skipped job takes no runner, and `bookkeeping` then skips too.
+        condition = " ".join(self.job["if"].split())
+        self.assertTrue(condition.startswith("vars.PULP_MACOS_TIER_RECORD == 'on' && ("), condition)
+        config = tomllib.loads((ROOT / ".shipyard/config.toml").read_text(encoding="utf-8"))
+        if config.get("queue", {}).get("tiered_required_checks"):
+            self.fail("Pulp now names tiered checks: drop the variable gate so records are published")
 
     def test_tracking_issue_uses_the_default_branch_and_job_result(self) -> None:
         job = self.workflow["jobs"]["bookkeeping"]

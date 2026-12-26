@@ -116,7 +116,9 @@ TEST_CASE("Audio background readers do not wake the CPU while idle",
     using pulp::test::wakeups_per_second;
     if (!pulp::test::idle_wakeups_supported())
         SKIP("no idle-wakeup counter on this platform");
-    REQUIRE(pulp::test::instrument_sees_polling());
+    const double control = pulp::test::polling_control_wakeups_per_second();
+    INFO("a thread sleeping 10 ms in a loop read " << control << " wakeups/s");
+    REQUIRE(control >= 50.0);
     const double floor = pulp::test::floor_wakeups_per_second();
     WARN("instrument: " << pulp::test::idle_wakeups_instrument() << ", floor " << floor << "/s");
 

@@ -60,8 +60,10 @@
             set_property(TARGET pulp-test-gpu-device-host-owned
                 PROPERTY INTERFACE_LINK_LIBRARIES "${_pulp_dawn_procs_value}")
         endif()
+        # Both spellings, as the PULP_DAWN_PROCS_HOST_OWNED option sets them in
+        # core/render/CMakeLists.txt. The sources read the GPU_ one.
         target_compile_definitions(pulp-test-gpu-device-host-owned
-            PRIVATE PULP_DAWN_PROCS_HOST_OWNED=1)
+            PRIVATE PULP_DAWN_PROCS_HOST_OWNED=1 GPU_DAWN_PROCS_HOST_OWNED=1)
 
         foreach(_pulp_dawn_procs_case IN ITEMS host-owned host-owned-registered)
             string(REPLACE "-" "_" _pulp_dawn_procs_file "${_pulp_dawn_procs_case}")
