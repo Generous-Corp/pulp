@@ -2247,15 +2247,26 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 list.back() - static_cast<int>(group) != static_cast<int>(list.size()))
                 return "interleaved-paint-order";
             // The renderer's group layer is bounded by the root's box, so a
-            // descendant reaching past it would lose that ink.
-            // The renderer bounds a compositing layer by the same device-grid
-            // edges used for the owner's background and its descendants' clips.
-            // Comparing a snapped child against the fractional layout box can
-            // falsely reject a valid group at DPR 2 (for example, an owner at
-            // x=10.625 and a child at x=10.5). Keep the legacy CSS-grid path
-            // unchanged and snap only captures whose launch scale matches the
-            // recorded paint scale.
-            const ClipRect layer = paint_page_rect(rect_of(owner.page_box));
+            // descendant reaching past it would lose that ink. Plain opacity
+            // is the one compositing path whose native materializer uses the
+            // captured device-grid paint rectangle. Masks, filters, blend,
+            // backdrop-filter and custom effects retain their logical layer
+            // bounds because those APIs use the layer rect as their coordinate
+            // space. Keeping this predicate identical to View's
+            // `captured_opacity_layer` avoids fixing opacity by changing mask
+            // geometry or filter extent.
+            const auto& owner_style = owner.node.style;
+            const bool plain_opacity_layer =
+                device_grid && owner_style.opacity && *owner_style.opacity < 1.0f &&
+                !set_and_not(owner_style.mix_blend_mode, "normal") &&
+                !set_and_not(owner_style.filter, "none") &&
+                !set_and_not(owner_style.backdrop_filter, "none") &&
+                !set_and_not(owner_style.mask_image, "none") &&
+                !set_and_not(owner_style.transform, "none") &&
+                !owner.node.attributes.contains("browser_box_paint_rect_ineligible");
+            const ClipRect layer = plain_opacity_layer
+                                      ? paint_page_rect(rect_of(owner.page_box))
+                                      : rect_of(owner.page_box);
             const bool root_clips = owner.node.style.overflow &&
                                     !owner.node.style.overflow->empty() &&
                                     *owner.node.style.overflow != "visible";
