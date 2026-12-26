@@ -166,8 +166,8 @@ TEST_CASE("find_scan_worker discovers a sibling in a Unicode Windows install",
     const auto code_page = GetACP();
     if (code_page != CP_UTF8 && code_page != 54936) {
         BOOL used_default = FALSE;
-        REQUIRE(WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, kUnicodeInstallName,
-                                    -1, nullptr, 0, nullptr, &used_default) > 0);
+        REQUIRE(WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, kUnicodeInstallName, -1, nullptr,
+                                    0, nullptr, &used_default) > 0);
         REQUIRE(used_default);
     }
 
@@ -183,9 +183,9 @@ TEST_CASE("find_scan_worker discovers a sibling in a Unicode Windows install",
     REQUIRE(fs::create_directory(install));
     const auto probe = install / L"probe.exe";
     REQUIRE(fs::copy_file(executable, probe));
-    REQUIRE(fs::copy_file(
-        pulp::host::detail::plugin_path_from_utf8(PULP_ISOLATED_SCANNER_REAL_WORKER),
-        install / kWorkerFilename));
+    REQUIRE(
+        fs::copy_file(pulp::host::detail::plugin_path_from_utf8(PULP_ISOLATED_SCANNER_REAL_WORKER),
+                      install / kWorkerFilename));
 
     pulp::platform::ProcessOptions options;
     options.working_directory = pulp::host::detail::plugin_path_to_utf8(scratch.path);

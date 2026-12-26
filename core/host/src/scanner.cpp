@@ -300,7 +300,8 @@ std::vector<PluginInfo> PluginScanner::scan_directory(const std::string& dir, Pl
 
     std::error_code ec;
     const auto directory = detail::plugin_path_from_utf8(dir);
-    if (!fs::is_directory(directory, ec)) return results;
+    if (!fs::is_directory(directory, ec))
+        return results;
 
     for (const auto& entry : fs::directory_iterator(directory, ec)) {
         auto path = detail::plugin_path_to_utf8(entry.path());

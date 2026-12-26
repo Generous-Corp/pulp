@@ -36,7 +36,8 @@ fs::path resolve_moduleinfo_path(const std::string& bundle_path) {
     std::error_code ec;
     if (!fs::is_directory(p, ec)) return {};
     auto candidate = p / "Contents" / "Resources" / "moduleinfo.json";
-    if (fs::exists(candidate, ec)) return candidate;
+    if (fs::exists(candidate, ec))
+        return candidate;
     return {};
 }
 

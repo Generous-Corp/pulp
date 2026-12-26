@@ -11,10 +11,7 @@
 #include <string_view>
 
 #ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
+#include <pulp/platform/win32_sane.hpp>
 #endif
 
 namespace pulp::runtime {
@@ -28,15 +25,15 @@ inline std::optional<std::string> get_env(std::string_view name) {
         return std::nullopt;
 
     const auto wide_length = static_cast<int>(std::wcslen(value));
-    const auto utf8_length = WideCharToMultiByte(
-        CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length, nullptr, 0, nullptr, nullptr);
+    const auto utf8_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length,
+                                                 nullptr, 0, nullptr, nullptr);
     if (utf8_length <= 0) {
         std::free(value);
         return std::nullopt;
     }
     std::string result(static_cast<std::size_t>(utf8_length), '\0');
-    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length,
-                        result.data(), utf8_length, nullptr, nullptr);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, wide_length, result.data(),
+                        utf8_length, nullptr, nullptr);
     std::free(value);
     if (result.empty()) return std::nullopt;
     return result;

@@ -379,7 +379,7 @@ TEST_CASE("timeline CLI validates edits and renders through the installed comman
     std::filesystem::permissions(write_only_path, std::filesystem::perms::owner_write,
                                  std::filesystem::perm_options::replace);
     REQUIRE(run_cli(cli + " seq apply " + quote(project_path) + " " + quote(command_path) +
-                        " --out " + quote(write_only_path) + " > " + shell_null_device()) == 0);
+                    " --out " + quote(write_only_path) + " > " + shell_null_device()) == 0);
     REQUIRE(std::filesystem::status(write_only_path).permissions() ==
             std::filesystem::perms::owner_write);
 #endif
@@ -471,16 +471,15 @@ TEST_CASE("timeline CLI interchange requires exact consent and publishes new dir
     REQUIRE(plan_json.find(R"json("output")json") == std::string::npos);
     REQUIRE(run_cli(cli + " seq export " + quote(project) + " --format smf --plan --out " +
                     quote(planned) + " > " + shell_null_device() + " 2>&1") == 2);
+    REQUIRE(run_cli(cli + " seq export " + quote(project) + " --format smf --plan --out " +
+                    shell_empty_argument() + " > " + shell_null_device() + " 2>&1") == 2);
     REQUIRE(run_cli(cli + " seq export " + quote(project) +
-                    " --format smf --plan --out " + shell_empty_argument() +
-                    " > " + shell_null_device() + " 2>&1") == 2);
-    REQUIRE(run_cli(cli + " seq export " + quote(project) +
-                    " --format smf --plan --accept-loss clip.absolute > " + shell_null_device() + " 2>&1") == 2);
-    REQUIRE(run_cli(cli + " seq export " + quote(project) +
-                    " --format smf > " + shell_null_device() + " 2>&1") == 2);
-    REQUIRE(run_cli(cli + " seq export " + quote(project) +
-                    " --format smf --out " + shell_empty_argument() + " > " +
+                    " --format smf --plan --accept-loss clip.absolute > " + shell_null_device() +
+                    " 2>&1") == 2);
+    REQUIRE(run_cli(cli + " seq export " + quote(project) + " --format smf > " +
                     shell_null_device() + " 2>&1") == 2);
+    REQUIRE(run_cli(cli + " seq export " + quote(project) + " --format smf --out " +
+                    shell_empty_argument() + " > " + shell_null_device() + " 2>&1") == 2);
     const auto export_result = temp.path() / "export-result.json";
     REQUIRE(run_cli(export_command + " > " + quote(export_result)) == 0);
     const auto export_json = read_text(export_result);
@@ -676,8 +675,8 @@ TEST_CASE("timeline CLI interchange requires exact consent and publishes new dir
 
     const auto imported = temp.path() / "imported";
     REQUIRE(run_cli(cli + " seq import " + quote(exported / "project.mid") +
-                    " --format smf --out " + shell_empty_argument() + " > " +
-                    shell_null_device() + " 2>&1") == 2);
+                    " --format smf --out " + shell_empty_argument() + " > " + shell_null_device() +
+                    " 2>&1") == 2);
     REQUIRE(run_cli(cli + " seq import " + quote(exported / "project.mid") +
                     " --format smf --out " + quote(imported) + " > " + shell_null_device()) == 0);
     REQUIRE(std::filesystem::is_regular_file(imported / "project.json"));
@@ -708,8 +707,8 @@ TEST_CASE("timeline CLI interchange requires exact consent and publishes new dir
     REQUIRE(std::filesystem::is_regular_file(daw_archive));
 
     const auto daw_import = temp.path() / "daw-import";
-    REQUIRE(run_cli(cli + " seq import " + quote(daw_archive) +
-                    " --format dawproject --out " + quote(daw_import) + " > " + shell_null_device()) == 0);
+    REQUIRE(run_cli(cli + " seq import " + quote(daw_archive) + " --format dawproject --out " +
+                    quote(daw_import) + " > " + shell_null_device()) == 0);
     REQUIRE(std::filesystem::is_regular_file(daw_import / "project.json"));
     const auto only_media_beneath = [](const std::filesystem::path& root) {
         std::vector<std::filesystem::path> media_files;
@@ -748,8 +747,8 @@ TEST_CASE("timeline CLI interchange requires exact consent and publishes new dir
     REQUIRE(std::filesystem::is_regular_file(daw_export));
 
     const auto daw_roundtrip = temp.path() / "daw-roundtrip";
-    REQUIRE(run_cli(cli + " seq import " + quote(daw_export) +
-                    " --format dawproject --out " + quote(daw_roundtrip) + " > " + shell_null_device()) == 0);
+    REQUIRE(run_cli(cli + " seq import " + quote(daw_export) + " --format dawproject --out " +
+                    quote(daw_roundtrip) + " > " + shell_null_device()) == 0);
     REQUIRE(std::filesystem::is_regular_file(daw_roundtrip / "project.json"));
     REQUIRE(file_hash(only_media_beneath(daw_roundtrip)) == file_hash(source_path));
     require_equivalent_media_arrangement(decode_project_file(daw_import / "project.json"),

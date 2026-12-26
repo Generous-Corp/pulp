@@ -109,7 +109,8 @@ std::string resolve_vst3_binary(const std::string& path) {
 #else
     auto inner = p;
 #endif
-    if (fs::exists(inner, ec)) return detail::plugin_path_to_utf8(inner);
+    if (fs::exists(inner, ec))
+        return detail::plugin_path_to_utf8(inner);
     return path;
 }
 

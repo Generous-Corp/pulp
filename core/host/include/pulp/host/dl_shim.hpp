@@ -41,7 +41,8 @@ namespace pulp::host::detail {
 
 inline void* dl_open(const char* path, int /*flags*/) {
     const auto native_path = plugin_path_from_utf8(path);
-    if (native_path.empty()) return nullptr;
+    if (native_path.empty())
+        return nullptr;
 
     // Invalid plugin probes are expected during scanning/tests. Suppress the
     // Windows loader's critical-error UI so failures return NULL promptly.

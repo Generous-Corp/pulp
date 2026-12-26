@@ -6,9 +6,8 @@
 
 #include <pulp/host/graph_serializer.hpp>
 
-// The web DSP builds (Emscripten for WAM, plain clang targeting wasm32 for
-// WebCLAP) compile this serializer without the plugin scanner and have no
-// plugin bundles to load; the resolver below has a stub for them.
+// The web DSP builds (Emscripten for WAM, clang targeting wasm32 for WebCLAP)
+// have no plugin scanner and no bundles to load; they get the stub below.
 #if defined(__EMSCRIPTEN__) || defined(__wasm__) || defined(__wasm32__)
 #define PULP_GRAPH_SERIALIZER_WITHOUT_PLUGIN_SCANNER 1
 #endif

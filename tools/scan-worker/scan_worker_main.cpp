@@ -138,7 +138,8 @@ fs::path normalized_bundle_path(const std::string& path) {
     std::error_code ec;
     const auto native = pulp::host::detail::plugin_path_from_utf8(path);
     auto absolute = fs::absolute(native, ec);
-    if (ec) return native.lexically_normal();
+    if (ec)
+        return native.lexically_normal();
     return absolute.lexically_normal();
 }
 

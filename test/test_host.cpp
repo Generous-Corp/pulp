@@ -94,8 +94,8 @@ TEST_CASE("PluginScanner discovers plugins under a Unicode Windows profile",
         constexpr auto cid = "00112233445566778899aabbccddeeff";
         std::ofstream(resources / "moduleinfo.json")
             << R"({"Classes":[{"Category":"Audio Module Class","CID":")" << cid << R"("}]})";
-        const auto plugins = PluginScanner{}.scan({.scan_au = false, .scan_clap = false,
-                                                    .scan_lv2 = false});
+        const auto plugins =
+            PluginScanner{}.scan({.scan_au = false, .scan_clap = false, .scan_lv2 = false});
         const auto path = detail::plugin_path_to_utf8(bundle);
         const auto found = std::ranges::find(plugins, path, &PluginInfo::path);
         REQUIRE(found != plugins.end());
@@ -109,11 +109,12 @@ TEST_CASE("PluginScanner discovers plugins under a Unicode Windows profile",
         REQUIRE(fs::copy_file(PULP_TEST_CLAP_PATH, bundle));
         const auto paths = PluginScanner::default_paths(PluginFormat::CLAP);
         REQUIRE_FALSE(paths.empty());
-        const auto plugins = PluginScanner{}.scan({.scan_vst3 = false, .scan_au = false,
-                                                    .scan_lv2 = false,
-                                                    .extra_paths = {paths.front()},
-                                                    .only_extra_paths = true,
-                                                    .in_process_clap = true});
+        const auto plugins = PluginScanner{}.scan({.scan_vst3 = false,
+                                                   .scan_au = false,
+                                                   .scan_lv2 = false,
+                                                   .extra_paths = {paths.front()},
+                                                   .only_extra_paths = true,
+                                                   .in_process_clap = true});
         REQUIRE(plugins.size() == 1);
         REQUIRE(plugins.front().path == detail::plugin_path_to_utf8(bundle));
         REQUIRE(plugins.front().unique_id == "com.pulp.gain");

@@ -81,7 +81,7 @@ struct ScanOptions {
     bool scan_au = true;
     bool scan_clap = true;
     bool scan_lv2 = true;
-    std::vector<std::string> extra_paths;  // Additional UTF-8 scan directories
+    std::vector<std::string> extra_paths; // Additional UTF-8 scan directories
 
     // Restrict scanning to `extra_paths`, skipping the platform defaults.
     // Tests and hermetic tools use this so they never walk a user's installed
