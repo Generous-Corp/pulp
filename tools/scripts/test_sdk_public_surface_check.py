@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Regression tests for the source SDK public-surface policy."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECKER_PATH = ROOT / "tools/scripts/sdk_public_surface_check.py"
+sys.path.insert(0, str(CHECKER_PATH.parent))
+import sdk_public_surface_check as gate
+
+DECLARED_SCRIPT_INPUTS = (
+    "docs/policies/sdk-public-surface.json", "docs/status/consumption-profiles.json",
+    "docs/reference/cli.md", "docs/reference/sdk-public-surface.md",
+    "docs/policies/agent-contribution-rules.md", ".github/workflows/version-skill-check.yml",
+)
+
+
+class SdkPublicSurfaceCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self.root / "empty-config")})
+        clean = patch.dict(os.environ, self.env, clear=True)
+        clean.start()
+        self.addCleanup(clean.stop)
+        self.headers = {
+            "fixture/audio/include": "pulp/audio/one.hpp",
+            "fixture/view/audio/include": "pulp/view/audio/two.hpp",
+        }
+        for root, name in self.headers.items():
+            self._write(f"{root}/{name}", "namespace pulp { struct Neutral {}; }\n")
+        self._write("fixture/audio/include/pulp/audio/forge_contract.hpp", "namespace pulp { struct NeutralForge {}; }\n")
+        inventory = {"public_headers_by_root": {root: [name] for root, name in self.headers.items()}}
+        inventory["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/forge_contract.hpp")
+        self._write("docs/status/consumption-profiles.json", json.dumps(inventory))
+        self.policy = {
+            "schema_version": 1,
+            "public_header_roots": [key + "/" + name.split("/")[0] for key, name in self.headers.items()],
+            "inventory": "docs/status/consumption-profiles.json",
+            "inventory_root_aliases": {},
+            "inventory_exceptions": [],
+            "product_terms": ["physical studio", "private product", "forge"],
+        }
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write("tools/scripts/sdk_public_surface_check.py", CHECKER_PATH.read_text(encoding="utf-8"))
+        self._git("init", "-q")
+        self._git("config", "user.email", "test@example.invalid")
+        self._git("config", "user.name", "SDK test")
+        self._commit("base")
+        self.base = self._git("rev-parse", "HEAD").strip()
+
+    def tearDown(self) -> None:
+        self.tempdir.cleanup()
+
+    def _git(self, *args: str) -> str:
+        result = subprocess.run(["git", *args], cwd=self.root, text=True, encoding="utf-8",
+                                errors="replace", env=self.env, capture_output=True, check=True)
+        return result.stdout
+
+    def _write(self, relative: str, text: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def _commit(self, message: str) -> None:
+        self._git("add", ".")
+        self._git("commit", "-qm", message)
+
+    def _check(self) -> list[str]:
+        return gate.check(self.root, base=self.base, candidate="HEAD")
+
+    def _inventory(self) -> dict:
+        return json.loads((self.root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+
+    def test_two_sources_cannot_own_one_destination(self):
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/view/audio/include"].append("pulp/audio/one.hpp")
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/view/audio/include/pulp/audio/one.hpp", "struct Other {};")
+        self._commit("collision")
+        self.assertIn("multiple sources", str(self._check()))
+
+    def test_adapter_names_follow_product_policy_without_changing_census(self):
+        self._write("integrations/pulp-vellum/include/pulp/new.hpp", "class PhysicalStudio {};")
+        self._commit("product adapter")
+        self.assertIn("introduces product term", str(self._check()))
+
+    def test_existing_product_names_cannot_expand(self):
+        filename = "fixture/audio/include/pulp/audio/forge_contract.hpp"
+        self._write(filename, "struct NeutralForge {}; // edit")
+        self._commit("existing term")
+        self.assertEqual(self._check(), [])
+        self._write(filename, "struct NeutralForge {}; struct ForgeThing {};")
+        self._commit("extra term")
+        self.assertIn("introduces product term", str(self._check()))
+
+    def test_clean_source_passes(self) -> None:
+        self.assertEqual(self._check(), [])
+
+    def test_unlisted_public_header_fails_inventory(self) -> None:
+        self._write("fixture/audio/include/pulp/audio/two.hpp", "struct Two {};\n")
+        self._commit("add header")
+        errors = self._check()
+        self.assertTrue(any("absent from the installed-SDK inventory" in e for e in errors), errors)
+
+    def test_stale_inventory_entry_fails(self) -> None:
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/missing.hpp")
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._commit("stale inventory")
+        errors = self._check()
+        self.assertTrue(any("references a missing public header" in e for e in errors), errors)
+
+    def _add_duplicate(self, name: str) -> list[str]:
+        source = self.root / "fixture/audio/include" / self.headers["fixture/audio/include"]
+        self._write(f"fixture/audio/include/pulp/audio/{name}.hpp", source.read_text(encoding="utf-8"))
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/audio/include"].append(f"pulp/audio/{name}.hpp")
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._commit(f"duplicate {name}")
+        return self._check()
+
+    def test_duplicate_changed_path_before_unchanged_is_rejected(self) -> None:
+        errors = self._add_duplicate("aaa")
+        self.assertTrue(any("exact duplicates" in e for e in errors), errors)
+
+    def test_duplicate_changed_path_after_unchanged_is_rejected(self) -> None:
+        errors = self._add_duplicate("zzz")
+        self.assertTrue(any("exact duplicates" in e for e in errors), errors)
+
+    def test_new_product_word_fails(self) -> None:
+        self._write("fixture/audio/include/pulp/audio/one.hpp", "namespace PhysicalStudio { struct One {}; }\n")
+        self._commit("product content")
+        errors = self._check()
+        self.assertTrue(any("product term" in e for e in errors), errors)
+
+    def test_new_product_word_in_filename_fails(self) -> None:
+        self._write("fixture/audio/include/pulp/audio/physical_studio.hpp", "struct Product {};\n")
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/physical_studio.hpp")
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._commit("product filename")
+        errors = self._check()
+        self.assertTrue(any("product term" in e for e in errors), errors)
+
+    @unittest.skipIf(os.name == "nt", "symlink support depends on developer mode")
+    def test_public_symlink_fails(self) -> None:
+        path = self.root / "fixture/audio/include/pulp/audio/link.hpp"
+        path.symlink_to("one.hpp")
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/link.hpp")
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._commit("symlink header")
+        errors = self._check()
+        self.assertTrue(any("not a regular Git blob" in e for e in errors), errors)
+
+    def test_public_executable_mode_fails(self) -> None:
+        path = self.root / "fixture/audio/include" / self.headers["fixture/audio/include"]
+        path.chmod(0o755)
+        self._commit("executable header")
+        errors = self._check()
+        self.assertTrue(any("not a regular Git blob" in e for e in errors), errors)
+
+    def test_policy_root_and_term_removal_fails(self) -> None:
+        policy = dict(self.policy)
+        policy["public_header_roots"] = policy["public_header_roots"][1:]
+        policy["product_terms"] = policy["product_terms"][1:]
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(policy))
+        self._commit("weaken policy")
+        errors = self._check()
+        self.assertTrue(any("removed required public root" in e for e in errors), errors)
+        self.assertTrue(any("removed required product term" in e for e in errors), errors)
+
+    def test_policy_inventory_path_cannot_change(self) -> None:
+        policy = dict(self.policy)
+        policy["inventory"] = "docs/status/other.json"
+        self._write("docs/status/other.json", self._inventory_json())
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(policy))
+        self._commit("move inventory")
+        errors = self._check()
+        self.assertTrue(any("inventory path cannot change" in e for e in errors), errors)
+
+    def _inventory_json(self) -> str:
+        return (self.root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8")
+
+    def test_dirty_worktree_is_ignored(self) -> None:
+        self._write("fixture/audio/include/pulp/audio/one.hpp", "PhysicalStudio dirty worktree\n")
+        self.assertEqual(self._check(), [])
+
+    def test_missing_policy_field_fails_closed(self) -> None:
+        policy = dict(self.policy)
+        policy.pop("inventory_root_aliases")
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(policy))
+        self._commit("missing policy field")
+        errors = self._check()
+        self.assertTrue(any("missing field" in e for e in errors), errors)
+
+    def test_workflow_checks_the_event_and_the_whole_change(self):
+        workflow = ROOT / ".github/workflows/version-skill-check.yml"
+        steps = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]["version-skill-check"]["steps"]
+        [step] = [item for item in steps if "python3 tools/scripts/sdk_public_surface_check.py" in item.get("run", "")]
+        script = step["run"].replace("$" + "{{ steps.base.outputs.ref }}", self.base)
+
+        def run(event):
+            return subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=self.root, text=True,
+                                  env={**self.env, "GITHUB_SHA": event}, capture_output=True, encoding="utf-8")
+
+        self.assertEqual(run(self.base).returncode, 0)
+        self._write("fixture/audio/include/pulp/audio/one.hpp", "struct PrivateProduct {};")
+        self._commit("consumer implementation")
+        self._write("last.txt", "unrelated")
+        self._commit("unrelated final edit")
+        failed = run(self._git("rev-parse", "HEAD").strip())
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("introduces product term", failed.stdout)
+        mismatched = run(self.base)
+        self.assertNotEqual(mismatched.returncode, 0)
+        self.assertEqual(mismatched.stdout, "")
+
+    def test_product_policy_cannot_disable_itself(self):
+        self.policy["product_terms"].remove("private product")
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write("fixture/audio/include/pulp/audio/one.hpp", "struct PrivateProduct {};")
+        self._commit("remove protected term")
+        self.assertIn("removed required product term", str(self._check()))
+
+    def test_alias_or_exception_cannot_hide_a_header(self):
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/audio/../audio/include"] = ["pulp/audio/one.hpp"]
+        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._commit("malformed alias")
+        self.assertIn("inventory root", str(self._check()))
+        self.policy["inventory_exceptions"].append("fixture/audio/include/pulp/audio/secret.hpp")
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write("fixture/audio/include/pulp/audio/secret.hpp", "struct Neutral {};")
+        self._commit("new exception")
+        self.assertIn("new inventory exception", str(self._check()))
+
+    def test_effective_canonical_roots_and_vocabulary(self):
+        self.policy["public_header_roots"].extend(["fixture/missing/include/pulp", "fixture//audio/include/pulp"])
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._commit("invalid roots")
+        errors = str(self._check())
+        for part in ("missing", "fixture//audio"):
+            self.assertIn(part, errors)
+        self.policy["product_terms"].append(".!/")
+        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._commit("invalid vocabulary")
+        self.assertIn("invalid product term", str(self._check()))
+
+    def test_merge_base_and_complete_blobs_are_used(self):
+        filename = "fixture/audio/include/pulp/audio/one.hpp"
+        self._write(filename, "// physical\n// model")
+        self._commit("common parent")
+        parent = self._git("rev-parse", "HEAD").strip()
+        self._write(filename, "// physical studio")
+        self._commit("independent tip")
+        self.base = self._git("rev-parse", "HEAD").strip()
+        self._git("checkout", "-q", "--detach", parent)
+        self._write(filename, "// physical\n// studio")
+        self._commit("phrase across changed line")
+        self.assertIn("introduces product term", str(self._check()))
+        self._write(filename, "// physical\n// unrelated\n// studio")
+        self._commit("two disjoint words")
+        self.assertEqual(self._check(), [])
+
+    def test_repository_policy_declares_the_real_census(self):
+        policy = json.loads((ROOT / gate.POLICY).read_text(encoding="utf-8"))
+        self.assertEqual(gate._validate_policy(policy), [])
+        self.assertEqual(policy["inventory"], "docs/status/consumption-profiles.json")
+        census = json.loads((ROOT / policy["inventory"]).read_text(encoding="utf-8"))
+        headers, _, errors = gate._inventory_entries(census, policy["inventory_root_aliases"])
+        self.assertEqual(errors, [])
+        self.assertIn("core/audio/include/pulp/audio/performance_gesture.hpp", headers)
+
+    def test_sdk_help_references_public_surface_policy(self) -> None:
+        cli = (ROOT / "docs/reference/cli.md").read_text(encoding="utf-8")
+        policy = (ROOT / "docs/reference/sdk-public-surface.md").read_text(encoding="utf-8")
+        rules = (ROOT / "docs/policies/agent-contribution-rules.md").read_text(encoding="utf-8")
+        self.assertIn("sdk-public-surface.md", cli)
+        self.assertIn("sdk_public_surface_check.py --base origin/main", policy)
+        self.assertIn("sdk_public_surface_check.py --base origin/main", rules)
+
+
+if __name__ == "__main__":
+    unittest.main()

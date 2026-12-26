@@ -8,6 +8,12 @@ Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C
 
 ---
 
+## Public SDK ownership
+
+Follow the [SDK ownership checklist](docs/reference/sdk-public-surface.md)
+before adding a public header. Reuse existing contracts, keep product code
+in consumers, and document unified control routing and consumer tests.
+
 ## Build & Test Commands
 
 ### Build type — Release is the default

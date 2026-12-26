@@ -26,6 +26,33 @@ DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs
 
 
 class CICoverageParityTests(unittest.TestCase):
+    def test_sdk_policy_checks_the_event_candidate_against_the_resolved_base(self):
+        workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
+                             Loader=yaml.BaseLoader)
+        for event in ("pull_request", "merge_group"):
+            self.assertIn(event, workflow["on"])
+        steps = workflow["jobs"]["version-skill-check"]["steps"]
+        checkout = next(i for i, step in enumerate(steps)
+                        if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(steps[checkout]["with"]["fetch-depth"], "0")
+        base = next(i for i, step in enumerate(steps) if step.get("id") == "base")
+        self.assertIn("tools/scripts/ci_diff_base.py", steps[base]["run"])
+        install = next(i for i, step in enumerate(steps) if "PyYAML==" in step.get("run", ""))
+        [check] = [i for i, step in enumerate(steps)
+                   if "python3 tools/scripts/sdk_public_surface_check.py" in step.get("run", "")]
+        self.assertLess(checkout, base)
+        self.assertLess(base, check)
+        self.assertLess(install, check)
+        for i in (checkout, base, install, check):
+            self.assertNotIn("if", steps[i])
+            self.assertNotIn("continue-on-error", steps[i])
+        script = steps[check]["run"].replace("\\\n", " ")
+        self.assertEqual([" ".join(line.split()) for line in script.strip().splitlines()], [
+            'test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"',
+            'python3 tools/scripts/sdk_public_surface_check.py '
+            '--base "${{ steps.base.outputs.ref }}" --candidate HEAD',
+        ])
+
     def test_sync_job_installs_yaml_before_coverage_suite(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
                              Loader=yaml.BaseLoader)
@@ -114,6 +141,7 @@ class GatesModeTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, target)
         for rel in ("tools/scripts/version_bump_check.py", "tools/scripts/skill_sync_check.py",
+                    "tools/scripts/sdk_public_surface_check.py",
                     "tools/scripts/versioning.json", "tools/scripts/vellum_boundary_lint.py",
                     "tools/scripts/test_shipyard_pr_watchdog.py",
                     "tools/ui-build/lint/clean_output_lint.py", "tools/ci/source_selftests.json",

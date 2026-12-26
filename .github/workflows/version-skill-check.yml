@@ -339,6 +339,12 @@ jobs:
         run: |
           tools/ci/net-retry.sh python3 -m pip install --quiet 'PyYAML==6.0.2'
 
+      - name: Check public SDK surface against the full change
+        run: |
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          python3 tools/scripts/sdk_public_surface_check.py \
+              --base "${{ steps.base.outputs.ref }}" --candidate HEAD
+
       - name: Gate-script fixture tests
         run: |
           python3 tools/scripts/test_gates.py

@@ -1,0 +1,21 @@
+{
+ "name": "sdk-public-surface-selftest",
+ "record": {
+  "entry": "tools/scripts/test_sdk_public_surface_check.py",
+  "inputs": [
+   ".github/workflows/version-skill-check.yml",
+   "core/audio/include/pulp/audio/performance_gesture.hpp",
+   "docs/policies/agent-contribution-rules.md",
+   "docs/policies/sdk-public-surface.json",
+   "docs/reference/cli.md",
+   "docs/reference/sdk-public-surface.md",
+   "docs/status/consumption-profiles.json",
+   "integrations/pulp-vellum-audio/include/pulp",
+   "integrations/pulp-vellum-components/include/pulp",
+   "integrations/pulp-vellum/include/pulp",
+   "tools/scripts/sdk_public_surface_check.py",
+   "tools/scripts/test_sdk_public_surface_check.py"
+  ],
+  "kind": "python"
+ }
+}
