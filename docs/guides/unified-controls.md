@@ -26,14 +26,17 @@ parameter, note-event, or host-surface semantics.
 2. Add one canonical row to `docs/status/sdk-unified-controls.json` when the
    header carries a reusable control or physical-model contract. The row names
    its unified-control seams, consumers, and this guide.
-3. Add a focused test and an installed-SDK consumer compile or runtime check.
+3. Add a focused test. Consumer compile or runtime evidence belongs to the
+   consumer lane and must identify the SDK artifact it exercised.
 4. Expose the contract through existing `HostParamSurface`,
    `Vellum GestureTracker`, and instrument-event queue seams where applicable.
-5. State the exact SDK source head and artifact identity in the consumer receipt.
+5. State the exact SDK source head and artifact identity in any consumer receipt.
 
-The merge gate checks these conditions for changed public headers. A source-only
-product header, a copied implementation, a missing inventory row, or an
-undocumented control contract fails closed.
+The source selftest checks the candidate commit against the immutable lane base
+for changed public headers. It validates policy, inventory, manifest references,
+and explicit seam declarations; it does not create consumer receipts or prove
+runtime behavior. A source-only product header, a copied implementation, a
+missing inventory row, or an undocumented control contract fails closed.
 
 ## Release boundary
 

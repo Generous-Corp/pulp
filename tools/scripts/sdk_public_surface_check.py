@@ -10,6 +10,7 @@ cannot silently widen or narrow the protected surface.
 from __future__ import annotations
 
 import argparse
+import difflib
 import fnmatch
 import hashlib
 import json
@@ -37,6 +38,16 @@ def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     return result
 
 
+def _git_bytes(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    result = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, check=False,
+    )
+    if check and result.returncode != 0:
+        raise RuntimeError(result.stderr.decode("utf-8", "replace").strip()
+                           or f"git {' '.join(args)} failed")
+    return result
+
+
 class Revision:
     """Lossless file and path access to one committed Git tree."""
 
@@ -45,8 +56,19 @@ class Revision:
         self.name = _git(root, "rev-parse", "--verify", f"{name}^{{commit}}").stdout.strip()
 
     def files(self) -> list[str]:
-        result = _git(self.root, "ls-tree", "-r", "-z", "--name-only", self.name)
-        return [item for item in result.stdout.split("\0") if item]
+        result = _git_bytes(self.root, "ls-tree", "-r", "-z", "--name-only", self.name)
+        paths: list[str] = []
+        for raw in result.stdout.split(b"\0"):
+            if not raw:
+                continue
+            try:
+                path = raw.decode("utf-8", "strict")
+            except UnicodeDecodeError as error:
+                raise RuntimeError(f"unsupported non-UTF-8 Git path: {raw!r}") from error
+            if "\n" in path or "\r" in path:
+                raise RuntimeError(f"unsupported newline in Git path: {path!r}")
+            paths.append(path)
+        return paths
 
     def exists(self, path: str) -> bool:
         result = _git(self.root, "cat-file", "-e", f"{self.name}:{path}", check=False)
@@ -62,7 +84,10 @@ class Revision:
         return result.stdout
 
     def text(self, path: str) -> str:
-        return self.bytes(path).decode("utf-8", "replace")
+        try:
+            return self.bytes(path).decode("utf-8", "strict")
+        except UnicodeDecodeError as error:
+            raise RuntimeError(f"unsupported non-UTF-8 contents: {path}") from error
 
 
 def _normalise_path(path: str) -> str:
@@ -119,7 +144,7 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
         "schema_version", "public_header_roots", "inventory", "product_terms",
         "compatibility_terms", "staged_path_compatibility", "inventory_exceptions", "control_markers",
         "control_header_patterns", "unified_control_seams", "unified_control_manifest",
-        "staged_header_allowlist",
+        "staged_header_allowlist", "consumer_evidence",
     }
     errors: list[str] = []
     missing = sorted(required - set(policy))
@@ -132,12 +157,19 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
         errors.append("policy schema_version must be 1")
     list_fields = (
         "public_header_roots", "product_terms", "control_markers",
-        "control_header_patterns", "unified_control_seams",
+        "control_header_patterns", "unified_control_seams", "consumer_evidence",
     )
     for field in list_fields:
         value = policy.get(field)
         if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
             errors.append(f"policy {field} must be a non-empty list of strings")
+    for root in policy.get("public_header_roots", []) if isinstance(policy.get("public_header_roots"), list) else []:
+        if not isinstance(root, str) or not _safe_pattern(root):
+            errors.append(f"policy public_header_roots contains an unsafe pattern: {root!r}")
+    for field in ("product_terms", "control_markers"):
+        for term in policy.get(field, []) if isinstance(policy.get(field), list) else []:
+            if not _normalise_term(term):
+                errors.append(f"policy {field} contains an unusable term: {term!r}")
     allowlist = policy.get("staged_header_allowlist")
     if not isinstance(allowlist, list) or not allowlist or not all(
         isinstance(pattern, str) and _safe_pattern(pattern) for pattern in allowlist
@@ -169,6 +201,8 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
     if not valid_staged_compatibility:
         errors.append("policy staged_path_compatibility must map terms to non-empty safe path lists")
     for pattern in policy.get("inventory_exceptions", []) if isinstance(policy.get("inventory_exceptions"), list) else []:
+        if not _safe_relative(pattern):
+            errors.append(f"policy inventory exception is not a safe relative path: {pattern!r}")
         if any(char in pattern for char in "*?["):
             errors.append(f"policy inventory exception must be exact, not a wildcard: {pattern}")
     if isinstance(policy.get("unified_control_seams"), list) and len(set(policy["unified_control_seams"])) != len(policy["unified_control_seams"]):
@@ -200,19 +234,32 @@ def _load_json(revision: Revision, path: str) -> tuple[dict[str, Any] | None, li
 def _changed_paths(root: Path, base: str | None, revision_name: str) -> set[str]:
     if not base:
         return set()
-    result = _git(root, "diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", f"{base}...{revision_name}")
-    return {item for item in result.stdout.split("\0") if item}
+    result = _git_bytes(root, "diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", f"{base}...{revision_name}")
+    paths: set[str] = set()
+    for raw in result.stdout.split(b"\0"):
+        if not raw:
+            continue
+        try:
+            path = raw.decode("utf-8", "strict")
+        except UnicodeDecodeError as error:
+            raise RuntimeError(f"unsupported non-UTF-8 changed path: {raw!r}") from error
+        if "\n" in path or "\r" in path:
+            raise RuntimeError(f"unsupported newline in changed path: {path!r}")
+        paths.add(path)
+    return paths
 
 
-def _added_lines(root: Path, base: str | None, revision_name: str, path: str) -> list[str]:
-    """Return only candidate-side lines added to one path since base."""
-    if not base:
-        return []
-    result = _git(
-        root, "diff", "--no-ext-diff", "--unified=0", "--format=",
-        f"{base}...{revision_name}", "--", path,
-    )
-    return [line[1:] for line in result.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")]
+def _added_lines(base_revision: Revision | None, revision: Revision, path: str) -> list[str]:
+    """Return candidate lines that are absent from the same path in the base blob."""
+    if base_revision is None or not base_revision.exists(path):
+        return revision.text(path).splitlines()
+    before = base_revision.text(path).splitlines()
+    after = revision.text(path).splitlines()
+    added: list[str] = []
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(None, before, after).get_opcodes():
+        if tag in {"replace", "insert"}:
+            added.extend(after[j1:j2])
+    return added
 
 
 def _source_headers(revision: Revision, roots: list[str]) -> list[str]:
@@ -222,17 +269,16 @@ def _source_headers(revision: Revision, roots: list[str]) -> list[str]:
     )
 
 
-def _adapter_source_digests(root: Path) -> dict[str, str]:
-    """Digest the checked-in Vellum adapter roots that install rules may export."""
+def _adapter_source_digests(revision: Revision) -> dict[str, str]:
+    """Digest adapter headers from the exact candidate tree, never the worktree."""
     digests: dict[str, str] = {}
-    for include_root in sorted(root.glob("integrations/pulp-vellum*/include")):
-        pulp_root = include_root / "pulp"
-        if not pulp_root.is_dir():
+    for path in revision.files():
+        if not path.startswith("integrations/pulp-vellum") or "/include/pulp/" not in path:
             continue
-        for path in pulp_root.rglob("*"):
-            if path.is_file() and path.suffix in HEADER_SUFFIXES:
-                installed = f"pulp/{path.relative_to(pulp_root).as_posix()}"
-                digests[installed] = hashlib.sha256(path.read_bytes()).hexdigest()
+        if Path(path).suffix not in HEADER_SUFFIXES:
+            continue
+        installed = f"pulp/{path.split('/include/pulp/', 1)[1]}"
+        digests[installed] = hashlib.sha256(revision.bytes(path)).hexdigest()
     return digests
 
 
@@ -283,6 +329,8 @@ def _control_rows(
     found: dict[str, dict[str, Any]] = {}
     header_owner: dict[str, str] = {}
     allowed_seams = set(policy["unified_control_seams"])
+    consumer_evidence = set(policy["consumer_evidence"])
+    docs_index = revision.text("docs/status/docs-index.yaml")
     for row in rows:
         if not isinstance(row, dict):
             errors.append("unified-control row must be an object")
@@ -299,12 +347,24 @@ def _control_rows(
             value = row.get(field)
             if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
                 errors.append(f"{identity}: {field} must be a non-empty list of strings")
+        if row.get("classification") != "reusable-control":
+            errors.append(f"{identity}: classification must be reusable-control")
         seams = row.get("unified_controls", [])
         for seam in seams if isinstance(seams, list) else []:
             if seam not in allowed_seams:
                 errors.append(f"{identity}: non-canonical unified control seam: {seam!r}")
+        consumers = row.get("consumers", [])
+        for consumer in consumers if isinstance(consumers, list) else []:
+            if consumer not in consumer_evidence:
+                errors.append(f"{identity}: consumer is not in the declared evidence set: {consumer!r}")
         docs = row.get("docs")
-        if not isinstance(docs, str) or not _safe_relative(docs) or not docs.startswith("guides/") or not docs.endswith(".md") or not revision.exists(f"docs/{docs}"):
+        docs_path = f"docs/{docs}" if isinstance(docs, str) else ""
+        indexed = bool(re.search(rf"(?m)^\s*path:\s*{re.escape(docs)}\s*$", docs_index))
+        is_file = revision.exists(docs_path) and _git(
+            revision.root, "cat-file", "-t", f"{revision.name}:{docs_path}"
+        ).stdout.strip() == "blob"
+        if (not isinstance(docs, str) or not _safe_relative(docs) or not docs.startswith("guides/")
+                or not docs.endswith(".md") or not indexed or not is_file):
             errors.append(f"{identity}: docs must reference an existing docs/guides Markdown file: {docs!r}")
         headers = row.get("headers", [])
         for header in headers if isinstance(headers, list) else []:
@@ -335,9 +395,17 @@ def _load_staged_context(path: Path | None) -> tuple[dict[str, Any], list[str]]:
     dropped = document.get("dropped_headers", [])
     generated = document.get("generated_headers", {})
     adapters = document.get("adapter_headers", {})
+    revision = document.get("revision")
+    installed_headers = document.get("installed_headers", [])
     errors: list[str] = []
     if not isinstance(mode, str) or mode not in {"source", "framework-in-tree"}:
         errors.append(f"staged SDK context mode is invalid: {mode!r}")
+    if revision is not None and (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)):
+        errors.append("staged SDK context revision must be a full commit SHA")
+    if not isinstance(installed_headers, list) or not all(
+        isinstance(item, str) and _safe_relative(item) for item in installed_headers
+    ):
+        errors.append("staged SDK context installed_headers must be a list of safe relative paths")
     if not isinstance(dropped, list) or not all(isinstance(item, str) and _safe_relative(item) for item in dropped):
         errors.append("staged SDK context dropped_headers must be a list of safe relative paths")
     if not isinstance(generated, dict) or not all(
@@ -367,7 +435,7 @@ def _check_staged_prefix(
     staged_context: dict[str, Any],
 ) -> list[str]:
     errors: list[str] = []
-    include_root = prefix / "include"
+    include_root = prefix / staged_context.get("include_dir", "include")
     if not include_root.is_dir():
         return [f"staged SDK is missing include directory: {include_root}"]
     dropped = {
@@ -382,6 +450,15 @@ def _check_staged_prefix(
         _installed_name(path) for path in source_headers
         if path not in exceptions and _installed_name(path) not in dropped_installed
     }
+    configured = {
+        _normalise_path(path).removeprefix("include/")
+        for path in staged_context.get("installed_headers", [])
+    }
+    if configured:
+        expected = configured | {
+            _installed_name(path) for path in source_headers
+            if path in exceptions or _installed_name(path) in dropped_installed
+        }
     allowed_exception_headers = {
         _installed_name(path) for path in source_headers if path in exceptions
     }
@@ -410,8 +487,12 @@ def _check_staged_prefix(
         if not path.is_file():
             continue
         rel = path.relative_to(prefix).as_posix()
+        try:
+            content = path.read_bytes().decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            content = ""
         for term in product_terms:
-            if not _contains_term(rel, term):
+            if not (_contains_term(rel, term) or _contains_term(content, term)):
                 continue
             installed_header = rel.removeprefix("include/") if rel.startswith("include/") else ""
             source_path = next((source for source in source_headers if _installed_name(source) == installed_header), "")
@@ -432,11 +513,27 @@ def _check_staged_prefix(
             errors.append(f"installed SDK is missing configured Vellum adapter header: include/{installed_name}")
         elif hashlib.sha256(adapter.read_bytes()).hexdigest() != expected_digest:
             errors.append(f"installed Vellum adapter header differs from configure output: include/{installed_name}")
+    if adapter_headers:
+        actual_adapter_headers = {
+            path.relative_to(include_root).as_posix()
+            for path in include_root.rglob("*")
+            if path.is_file() and path.suffix in HEADER_SUFFIXES
+            and path.relative_to(include_root).as_posix() in adapter_headers
+        }
+        missing_membership = sorted(actual_adapter_headers - set(adapter_headers))
+        for installed_name in missing_membership:
+            errors.append(f"installed Vellum adapter header was not enabled in configure context: include/{installed_name}")
     return errors
 
 
-def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_path: Path | None = None) -> list[str]:
-    revision = Revision(root)
+def check(
+    root: Path,
+    base: str | None,
+    sdk_prefix: Path | None,
+    staged_context_path: Path | None = None,
+    candidate: str = "HEAD",
+) -> list[str]:
+    revision = Revision(root, candidate)
     policy, errors = _load_json(revision, POLICY.as_posix())
     if policy is None:
         return errors
@@ -453,6 +550,14 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
     errors.extend(inventory_errors)
     source_headers = _source_headers(revision, policy["public_header_roots"])
     source_set = set(source_headers)
+    for root_pattern in policy["public_header_roots"]:
+        if not any(_under_declared_root(path, root_pattern) for path in source_headers):
+            errors.append(f"policy public_header_roots pattern matches no committed public header: {root_pattern}")
+    for term, patterns in policy["compatibility_terms"].items():
+        if not _normalise_term(term):
+            errors.append(f"policy compatibility term is unusable: {term!r}")
+        if not any(_matches(path, patterns) for path in source_headers):
+            errors.append(f"policy compatibility term has no matching source path: {term!r}")
     exceptions = {_normalise_path(item) for item in policy["inventory_exceptions"]}
     for path in source_headers:
         installed = _installed_name(path)
@@ -485,7 +590,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
     compatibility = policy["compatibility_terms"]
     staged_path_compatibility = policy["staged_path_compatibility"]
     for path in changed_headers:
-        added_text = "\n".join(_added_lines(root, base, revision.name, path))
+        added_text = "\n".join(_added_lines(base_revision, revision, path))
         for term in product_terms:
             new_path_reference = _contains_term(path, term) and (base_revision is None or not base_revision.exists(path))
             new_content_reference = _contains_term(added_text, term)
@@ -494,17 +599,10 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
                 # already exists in the candidate's base. They never authorize
                 # a newly added path or content reference.
                 errors.append(f"changed public header introduces product term {term!r}: {path}")
-        # Existing control headers are governed by the explicit pattern list.
-        # A newly added public header is also a control when its path or new
-        # content names one of the declared reusable control markers. Limiting
-        # marker inference to new headers preserves historical compatibility
-        # without silently admitting a new control contract without a row.
-        is_new_header = base_revision is None or not base_revision.exists(path)
-        has_control_marker = any(
-            _contains_term(path, marker) or _contains_term(added_text, marker)
-            for marker in policy["control_markers"]
-        )
-        if _matches(path, policy["control_header_patterns"]) or (is_new_header and has_control_marker):
+        # Public control classification is persisted in the manifest and the
+        # policy's explicit pattern set. Incidental marker text is never a
+        # substitute for an explicit reusable-control row.
+        if _matches(path, policy["control_header_patterns"]):
             referenced = [
                 identity for identity, row in rows.items()
                 if any(_installed_name(path) == header for header in row.get("headers", []))
@@ -538,7 +636,19 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
             context_dropped or staged_context.get("generated_headers") or staged_context.get("adapter_headers")
         ):
             errors.append("source-mode SDK context cannot omit or synthesize public headers")
-        adapter_sources = _adapter_source_digests(root)
+        if staged_context.get("revision") and staged_context["revision"] != revision.name:
+            errors.append(
+                "staged SDK context was generated for a different candidate revision: "
+                f"{staged_context['revision']} != {revision.name}"
+            )
+        allowed_drop_prefixes = (
+            "pulp/format/", "pulp/render/", "pulp/view/", "pulp/canvas/",
+            "pulp/timeline_view/", "pulp/editor/",
+        )
+        for dropped_header in sorted(context_dropped):
+            if not dropped_header.startswith(allowed_drop_prefixes):
+                errors.append(f"staged SDK context cannot omit an arbitrary source header: include/{dropped_header}")
+        adapter_sources = _adapter_source_digests(revision)
         for adapter_path, expected_digest in staged_context.get("adapter_headers", {}).items():
             source_digest = adapter_sources.get(adapter_path)
             if source_digest is None:
@@ -549,7 +659,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
             prefix, source_set, inventory, exceptions, product_terms, compatibility,
             staged_path_compatibility, policy["staged_header_allowlist"], staged_context,
         ))
-        include_root = prefix / "include"
+        include_root = prefix / staged_context.get("include_dir", "include")
         for source_path in sorted(source_headers):
             installed_name = _installed_name(source_path)
             if source_path in exceptions or installed_name in context_dropped or installed_name in generated_installed:
@@ -564,12 +674,14 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--candidate", default="HEAD",
+                        help="exact candidate commit to inspect")
     parser.add_argument("--sdk-prefix", type=Path)
     parser.add_argument("--staged-context", type=Path,
                         help="configure-time JSON describing release-only dropped/generated headers")
     args = parser.parse_args(argv)
     try:
-        errors = check(args.root.resolve(), args.base, args.sdk_prefix, args.staged_context)
+        errors = check(args.root.resolve(), args.base, args.sdk_prefix, args.staged_context, args.candidate)
     except (OSError, ValueError, RuntimeError) as error:
         print(f"sdk-public-surface: FAIL: {error}", file=sys.stderr)
         return 2

@@ -12,8 +12,13 @@
         "Vellum GestureTracker",
         "instrument-event queue"
       ],
-      "consumers": ["Physical Studio", "Forge", "offline renderers"],
-      "docs": "guides/unified-controls.md"
+      "consumers": [
+        "Physical Studio",
+        "Forge",
+        "offline renderers"
+      ],
+      "docs": "guides/unified-controls.md",
+      "classification": "reusable-control"
     }
   ]
 }

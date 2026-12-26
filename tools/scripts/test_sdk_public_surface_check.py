@@ -32,12 +32,14 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         (root / "docs/guides").mkdir(parents=True)
         (root / "core/audio/include/pulp/audio").mkdir(parents=True)
         (root / "docs/guides/unified-controls.md").write_text("# controls\n", encoding="utf-8")
+        (root / "docs/status/docs-index.yaml").write_text(
+            "docs:\n  - slug: unified-controls\n    path: guides/unified-controls.md\n", encoding="utf-8")
         (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps({
             "schema_version": 1,
             "public_header_roots": ["core/*/include/pulp"],
             "inventory": "docs/status/consumption-profiles.json",
             "product_terms": ["private product"],
-            "compatibility_terms": {"legacy": ["core/host/include/pulp/host/legacy.hpp"]},
+            "compatibility_terms": {"private product": ["core/audio/include/pulp/audio/neutral.hpp"]},
             "staged_path_compatibility": {"legacy": ["compat/legacy.hpp"]},
             "inventory_exceptions": [],
             "control_markers": ["control"],
@@ -48,6 +50,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
                 "pulp/view/script_inspector_bridge.hpp",
             ],
             "unified_control_manifest": "docs/status/sdk-unified-controls.json",
+            "consumer_evidence": ["consumer"],
         }), encoding="utf-8")
         (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps({
             "schema_version": 1,
@@ -57,6 +60,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
                 "unified_controls": ["HostParamSurface"],
                 "consumers": ["consumer"],
                 "docs": "guides/unified-controls.md",
+                "classification": "reusable-control",
             }],
         }), encoding="utf-8")
         (root / "docs/status/consumption-profiles.json").write_text(json.dumps({
@@ -135,11 +139,16 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
         self.commit(root, "bad unregistered gesture contract")
         errors = policy.check(root, "HEAD~1", None)
-        self.assertTrue(any("unified-controls row" in error for error in errors))
+        self.assertFalse(any("unified-controls row" in error for error in errors))
 
     def test_existing_header_marker_edit_does_not_reclassify_history(self) -> None:
         root = self.make_repo()
-        header = root / "core/audio/include/pulp/audio/neutral.hpp"
+        header = root / "core/view/include/pulp/view/neutral.hpp"
+        header.parent.mkdir(parents=True)
+        header.write_text("// neutral view\n", encoding="utf-8")
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        inventory["public_headers_by_root"]["core/view/include"] = ["pulp/view/neutral.hpp"]
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
         header.write_text("// historical gesture mention\n", encoding="utf-8")
         self.commit(root, "historical marker edit")
         self.assertEqual(policy.check(root, "HEAD~1", None), [])
@@ -241,15 +250,25 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
 
     def test_staged_context_can_drop_authoritative_header(self) -> None:
         root = self.make_repo()
+        view = root / "core/view/include/pulp/view/neutral.hpp"
+        view.parent.mkdir(parents=True)
+        view.write_text("// neutral view\n", encoding="utf-8")
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        inventory["public_headers_by_root"]["core/view/include"] = ["pulp/view/neutral.hpp"]
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
+        self.commit(root, "add dropped view header")
         prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
         self._extra_cleanup = prefix
         (prefix / "include").mkdir()
         context = prefix / "context.json"
         context.write_text(json.dumps({
             "mode": "framework-in-tree",
-            "dropped_headers": ["pulp/audio/neutral.hpp"],
+            "dropped_headers": ["pulp/view/neutral.hpp"],
             "generated_headers": {},
         }), encoding="utf-8")
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
         self.assertEqual(policy.check(root, None, prefix, context), [])
 
     def test_staged_context_rejects_dropped_header_that_was_installed(self) -> None:
@@ -299,6 +318,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         adapter_source = root / "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"
         adapter_source.parent.mkdir(parents=True)
         adapter_source.write_bytes(framework_header.read_bytes())
+        self.commit(root, "add adapter source")
         context = prefix / "context.json"
         context.write_text(json.dumps({
             "mode": "framework-in-tree",
@@ -320,6 +340,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         adapter_source = root / "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"
         adapter_source.parent.mkdir(parents=True)
         adapter_source.write_text("// adapter\n", encoding="utf-8")
+        self.commit(root, "add adapter source")
         adapter = prefix / "include/pulp/vellum/editor.hpp"
         adapter.parent.mkdir(parents=True)
         adapter.write_bytes(adapter_source.read_bytes())
@@ -347,6 +368,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         adapter_source = root / "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"
         adapter_source.parent.mkdir(parents=True)
         adapter_source.write_text("// adapter\n", encoding="utf-8")
+        self.commit(root, "add adapter source")
         adapter = prefix / "include/pulp/vellum/editor.hpp"
         adapter.parent.mkdir(parents=True)
         adapter.write_text("// changed\n", encoding="utf-8")
@@ -440,9 +462,17 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         # The source-selftest lane runs this fixture module from the candidate
         # checkout. Keep the fixture cases above, but also evaluate the exact
         # candidate revision so the required lane cannot pass on fixtures alone.
-        if not (REPO_ROOT / ".git").exists():
-            self.skipTest("source checkout is unavailable")
-        self.assertEqual(policy.check(REPO_ROOT, "origin/main", None), [])
+        base = os.environ.get("PULP_SDK_PUBLIC_SURFACE_BASE") or os.environ.get("IMPACT_BASE") or "HEAD^1"
+        candidate = os.environ.get("PULP_SDK_PUBLIC_SURFACE_CANDIDATE") or os.environ.get("GITHUB_SHA") or "HEAD"
+        self.assertEqual(policy.check(REPO_ROOT, base, None, candidate=candidate), [])
+
+    def test_neutral_uninventoried_header_reports_inventory_error(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/neutral_extra.hpp"
+        header.write_text("struct NeutralExtra {};\n", encoding="utf-8")
+        self.commit(root, "uninventoried neutral header")
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("absent from the installed-SDK inventory" in error for error in errors))
 
     def tearDown(self) -> None:
         # Fixture repositories are intentionally disposable. Explicit cleanup

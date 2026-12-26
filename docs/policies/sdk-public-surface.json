@@ -30,8 +30,43 @@
   "staged_path_compatibility": {
     "forge": [
       "external/lv2/include/lv2/atom/forge.h",
-      "include/pulp/host/detail/forge_*.hpp",
-      "include/pulp/host/forge_*.hpp",
+      "include/pulp/host/forge_analog_vcf_catalog.hpp",
+      "include/pulp/host/forge_catalog_export.hpp",
+      "include/pulp/host/forge_catalog_index.hpp",
+      "include/pulp/host/forge_catalog_json.hpp",
+      "include/pulp/host/forge_character_delay_catalog.hpp",
+      "include/pulp/host/forge_descriptor_audit.hpp",
+      "include/pulp/host/forge_distortion_catalog.hpp",
+      "include/pulp/host/forge_drum_catalog.hpp",
+      "include/pulp/host/forge_drum_catalog_contract.hpp",
+      "include/pulp/host/forge_dynamics_catalog.hpp",
+      "include/pulp/host/forge_effect_modulation_catalog.hpp",
+      "include/pulp/host/forge_eurorack_utility_catalog.hpp",
+      "include/pulp/host/forge_fdn_reverb_catalog.hpp",
+      "include/pulp/host/forge_fuzz_catalog.hpp",
+      "include/pulp/host/forge_lofi_catalog.hpp",
+      "include/pulp/host/forge_modulation_catalog.hpp",
+      "include/pulp/host/forge_multiband_catalog.hpp",
+      "include/pulp/host/forge_param_descriptor.hpp",
+      "include/pulp/host/forge_pitch_catalog.hpp",
+      "include/pulp/host/forge_saturator_catalog.hpp",
+      "include/pulp/host/forge_sequencing_catalog.hpp",
+      "include/pulp/host/forge_sidechain_catalog.hpp",
+      "include/pulp/host/forge_space_catalog.hpp",
+      "include/pulp/host/forge_synthesis_catalog.hpp",
+      "include/pulp/host/forge_tape_catalog.hpp",
+      "include/pulp/host/forge_wavetable_catalog.hpp",
+      "include/pulp/host/detail/forge_compressor_ballistics.hpp",
+      "include/pulp/host/detail/forge_drum_catalog_descriptor.hpp",
+      "include/pulp/host/detail/forge_drum_catalog_impl.hpp",
+      "include/pulp/host/detail/forge_drum_catalog_instance.hpp",
+      "include/pulp/host/detail/forge_drum_catalog_processing.hpp",
+      "include/pulp/host/detail/forge_dynamics_catalog_descriptor.hpp",
+      "include/pulp/host/detail/forge_effect_modulation_catalog_descriptor.hpp",
+      "include/pulp/host/detail/forge_effect_modulation_extended_catalog.hpp",
+      "include/pulp/host/detail/forge_lofi_catalog_descriptor.hpp",
+      "include/pulp/host/detail/forge_realization_identity.hpp",
+      "include/pulp/host/detail/forge_space_catalog_descriptor.hpp",
       "share/pulp/forge-catalog.schema.json",
       "share/pulp/forge-catalog.json"
     ]
@@ -74,5 +109,10 @@
     "Vellum GestureTracker",
     "instrument-event queue"
   ],
-  "unified_control_manifest": "docs/status/sdk-unified-controls.json"
+  "unified_control_manifest": "docs/status/sdk-unified-controls.json",
+  "consumer_evidence": [
+    "Physical Studio",
+    "Forge",
+    "offline renderers"
+  ]
 }
