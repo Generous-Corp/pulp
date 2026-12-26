@@ -45,68 +45,69 @@ namespace fs = std::filesystem;
 namespace analysis = pulp::test::audio;
 
 void print_render_usage() {
-    std::cout <<
-        "pulp audio render — offline scenario render of a plugin bundle\n\n"
-        "Usage:\n"
-        "  pulp audio render --plugin <bundle> --out <file.wav> \\\n"
-        "       (--duration-ms <n> | --duration-frames <n>) [options]\n\n"
-        "Loads the plugin via the host slot, renders it offline (no DAW, no audio\n"
-        "device), writes a WAV, and prints/writes the same metrics JSON as\n"
-        "`pulp audio validate summarize --json`.\n\n"
-        "Required:\n"
-        "  --plugin <bundle>            Plugin bundle path\n"
-        "  --out <file.wav>             Output WAV (int16)\n"
-        "  --duration-ms|-frames <n>    Render length (one is required)\n\n"
-        "Plugin selection:\n"
-        "  --format clap|vst3|au|auv3|lv2   (default: clap)\n"
-        "  --id <unique-id>             Descriptor URI / unique-id (LV2, multi-plugin CLAP)\n\n"
-        "Render setup:\n"
-        "  --sample-rate <hz>           (default: 48000)\n"
-        "  --block <n>                  Max block size (default: 512)\n"
-        "  --in-channels <n>            (default: 2; use 0 for no input bus)\n"
-        "  --out-channels <n>           (default: 2)\n\n"
-        "Licensed/headless initialization:\n"
-        "  --warmup-ms <n>              Discarded pre-roll + native event pumping\n"
-        "                               (default: 1000 for AU, 0 otherwise)\n"
-        "  --initial-param <id>=<value> Apply a plain-domain value after warm-up\n"
-        "  --settle-ms <n>              Discarded processing after initial writes\n"
-        "                               (default: 250 for AU with initial params)\n"
-        "  --timeout-ms <n>             Worker timeout (default derived from render)\n\n"
-        "Input signal (mutually exclusive; default silence):\n"
-        "  --input <file.wav>           Use a WAV as input (used as-is at --sample-rate;\n"
-        "                               no resampling — a rate mismatch shifts pitch)\n"
-        "  --input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]\n"
-        "                               (sine dbfs default: -6; noise seed default: 1)\n\n"
-        "Automation (repeatable):\n"
-        "  --param <id>=<value>[@frame] Parameter change in the PLAIN domain (native\n"
-        "                               min..max, NOT normalized); @frame is sample-accurate\n"
-        "                               (block-rate on LV2 by its control-port nature)\n"
-        "  --midi note:<note>,<vel>,<on>[,<off>]   Note on at <on>, optional off at <off>\n\n"
-        "Output:\n"
-        "  --tail-ms <n>                Append silent-input processing for plugin tails\n"
-        "  --wav-format int16|int24|float32 (default: int16)\n"
-        "  --manifest <file.json>       Write the metrics manifest to a file\n"
-        "  --json                       Print the metrics manifest to stdout\n\n"
-        "Latency proof (does the plugin's reported latency match the audio?):\n"
-        "  --latency-report <file.json> Write a latency-evidence artifact. Exits NONZERO\n"
-        "                               if the report is disproven, or if it was asked for\n"
-        "                               and could not be proven.\n"
-        "  --latency-policy delayed-null|marker\n"
-        "                               delayed-null (default with noise): null the output\n"
-        "                                 against the input delayed by D, sweeping D. Needs\n"
-        "                                 the plugin in a pass-through/bypass/dry mode --\n"
-        "                                 arrange it with --param.\n"
-        "                               marker (default with impulse): find the one onset.\n"
-        "                                 For plugins that reshape the signal.\n"
-        "  --latency-tolerance <n>      Samples of drift allowed (default: 0)\n"
-        "  --latency-intrinsic <n>      Delay the plugin adds that is NOT latency (leading\n"
-        "                               silence in a known IR). --latency-policy marker only.\n"
-        "  --latency-expect <n>         Pin the INTENDED latency. Without it the proof is\n"
-        "                               self-consistency only -- a plugin whose true delay\n"
-        "                               AND report both moved together still passes.\n\n"
-        "  Example (a bypassed plugin must report its true delay):\n"
-        "    pulp audio render --plugin My.clap --out /tmp/o.wav --duration-ms 500 \\\n"
-        "        --input-signal noise --param 3=1 --latency-report /tmp/latency.json\n";
+    std::cout
+        << "pulp audio render — offline scenario render of a plugin bundle\n\n"
+           "Usage:\n"
+           "  pulp audio render --plugin <bundle> --out <file.wav> \\\n"
+           "       (--duration-ms <n> | --duration-frames <n>) [options]\n\n"
+           "Loads the plugin via the host slot, renders it offline (no DAW, no audio\n"
+           "device), writes a WAV, and prints/writes the same metrics JSON as\n"
+           "`pulp audio validate summarize --json`.\n\n"
+           "Required:\n"
+           "  --plugin <bundle>            Plugin bundle path\n"
+           "  --out <file.wav>             Output WAV (int16)\n"
+           "  --duration-ms|-frames <n>    Render length (one is required)\n\n"
+           "Plugin selection:\n"
+           "  --format clap|vst3|au|auv3|lv2   (default: clap)\n"
+           "  --id <unique-id>             Descriptor URI / unique-id (LV2, multi-plugin CLAP)\n\n"
+           "Render setup:\n"
+           "  --sample-rate <hz>           (default: 48000)\n"
+           "  --block <n>                  Max block size (default: 512)\n"
+           "  --in-channels <n>            Default 2, or 0 for silent input to a CLAP with no "
+           "input bus\n"
+           "  --out-channels <n>           (default: 2)\n\n"
+           "Licensed/headless initialization:\n"
+           "  --warmup-ms <n>              Discarded pre-roll + native event pumping\n"
+           "                               (default: 1000 for AU, 0 otherwise)\n"
+           "  --initial-param <id>=<value> Apply a plain-domain value after warm-up\n"
+           "  --settle-ms <n>              Discarded processing after initial writes\n"
+           "                               (default: 250 for AU with initial params)\n"
+           "  --timeout-ms <n>             Worker timeout (default derived from render)\n\n"
+           "Input signal (mutually exclusive; default silence):\n"
+           "  --input <file.wav>           Use a WAV as input (used as-is at --sample-rate;\n"
+           "                               no resampling — a rate mismatch shifts pitch)\n"
+           "  --input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]\n"
+           "                               (sine dbfs default: -6; noise seed default: 1)\n\n"
+           "Automation (repeatable):\n"
+           "  --param <id>=<value>[@frame] Parameter change in the PLAIN domain (native\n"
+           "                               min..max, NOT normalized); @frame is sample-accurate\n"
+           "                               (block-rate on LV2 by its control-port nature)\n"
+           "  --midi note:<note>,<vel>,<on>[,<off>]   Note on at <on>, optional off at <off>\n\n"
+           "Output:\n"
+           "  --tail-ms <n>                Append silent-input processing for plugin tails\n"
+           "  --wav-format int16|int24|float32 (default: int16)\n"
+           "  --manifest <file.json>       Write the metrics manifest to a file\n"
+           "  --json                       Print the metrics manifest to stdout\n\n"
+           "Latency proof (does the plugin's reported latency match the audio?):\n"
+           "  --latency-report <file.json> Write a latency-evidence artifact. Exits NONZERO\n"
+           "                               if the report is disproven, or if it was asked for\n"
+           "                               and could not be proven.\n"
+           "  --latency-policy delayed-null|marker\n"
+           "                               delayed-null (default with noise): null the output\n"
+           "                                 against the input delayed by D, sweeping D. Needs\n"
+           "                                 the plugin in a pass-through/bypass/dry mode --\n"
+           "                                 arrange it with --param.\n"
+           "                               marker (default with impulse): find the one onset.\n"
+           "                                 For plugins that reshape the signal.\n"
+           "  --latency-tolerance <n>      Samples of drift allowed (default: 0)\n"
+           "  --latency-intrinsic <n>      Delay the plugin adds that is NOT latency (leading\n"
+           "                               silence in a known IR). --latency-policy marker only.\n"
+           "  --latency-expect <n>         Pin the INTENDED latency. Without it the proof is\n"
+           "                               self-consistency only -- a plugin whose true delay\n"
+           "                               AND report both moved together still passes.\n\n"
+           "  Example (a bypassed plugin must report its true delay):\n"
+           "    pulp audio render --plugin My.clap --out /tmp/o.wav --duration-ms 500 \\\n"
+           "        --input-signal noise --param 3=1 --latency-report /tmp/latency.json\n";
 }
 
 int run_isolated_render(const std::vector<std::string>& args,
@@ -273,7 +274,7 @@ static int cmd_audio_render_impl(const std::vector<std::string>& args, bool work
         return 1;
     }
 
-    const auto req = parse_audio_render_args(args);
+    auto req = parse_audio_render_args(args);
     if (req.help) {
         print_render_usage();
         return 0;
@@ -308,6 +309,9 @@ static int cmd_audio_render_impl(const std::vector<std::string>& args, bool work
                      "  / `pulp scan` for a structured diagnosis.\n");
         return 1;
     }
+
+    if (format == host::PluginFormat::CLAP)
+        req.in_channels = req.clap_input_width(slot->declares_no_audio_inputs());
 
     // The requested widths must reach the slot BEFORE prepare(): an AU
     // negotiates its stream format at initialize time.
