@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -24,13 +25,31 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#else
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winternl.h>
+#endif
+
+#include "content_windows_path.hpp"
 
 namespace fs = std::filesystem;
 
 namespace pulp::state {
 
 namespace {
+
+// What names an open file or directory: a descriptor, or a HANDLE's value.
+#ifndef _WIN32
+using NativeFd = int;
+#else
+using NativeFd = std::intptr_t;
+#endif
 
 constexpr const char* kSymlinkRefusal = "Symlinks are not allowed in content packs";
 
@@ -340,26 +359,346 @@ bool copy_from_fd(int fd, const fs::path& dest, const fs::path& rel, std::string
 
 #else // _WIN32
 
-bool check_path_file(const fs::path& source, const fs::path& rel, std::string& error) {
+// An owned Win32 handle. ContentSource keeps the pack's handle as an intptr_t
+// so its header needs no windows.h; INVALID_HANDLE_VALUE is -1 there too.
+class Fd {
+  public:
+    Fd() = default;
+    explicit Fd(HANDLE handle) : handle_(handle) {}
+    Fd(const Fd&) = delete;
+    Fd& operator=(const Fd&) = delete;
+    Fd(Fd&& other) noexcept : handle_(std::exchange(other.handle_, INVALID_HANDLE_VALUE)) {}
+    Fd& operator=(Fd&& other) noexcept {
+        if (this != &other) {
+            reset();
+            handle_ = std::exchange(other.handle_, INVALID_HANDLE_VALUE);
+        }
+        return *this;
+    }
+    ~Fd() {
+        reset();
+    }
+    NativeFd get() const {
+        return reinterpret_cast<NativeFd>(handle_);
+    }
+    bool valid() const {
+        return handle_ != INVALID_HANDLE_VALUE;
+    }
+    void reset() {
+        if (valid())
+            ::CloseHandle(handle_);
+        handle_ = INVALID_HANDLE_VALUE;
+    }
+    HANDLE release() {
+        return std::exchange(handle_, INVALID_HANDLE_VALUE);
+    }
+
+  private:
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+};
+
+HANDLE as_handle(NativeFd fd) {
+    return reinterpret_cast<HANDLE>(fd);
+}
+
+std::error_code windows_error(DWORD code) {
+    return {static_cast<int>(code), std::system_category()};
+}
+
+using NtCreateFileFunction = NTSTATUS(NTAPI*)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+                                              PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG,
+                                              ULONG, PVOID, ULONG);
+using RtlNtStatusToDosErrorFunction = ULONG(NTAPI*)(NTSTATUS);
+
+template <typename Function> Function ntdll_function(const char* name) {
+    return reinterpret_cast<Function>(::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), name));
+}
+
+// Opens the single component `name` beneath the open directory `parent`,
+// whatever it is. OBJ_DONT_REPARSE makes a symlink or a junction fail the open
+// instead of being followed; a cloud or deduplicated file still opens as the
+// file it stands for. The share mode lets others rename, write or delete the
+// entry meanwhile, as POSIX does.
+bool open_entry_at(NativeFd parent, const std::wstring& name, ACCESS_MASK access, Fd& out,
+                   std::error_code& ec) {
+    constexpr ULONG kObjDontReparse = 0x00001000;
+    constexpr NTSTATUS kReparsePointEncountered = static_cast<NTSTATUS>(0xC000050BL);
+    static const auto nt_create_file = ntdll_function<NtCreateFileFunction>("NtCreateFile");
+    static const auto to_dos_error =
+        ntdll_function<RtlNtStatusToDosErrorFunction>("RtlNtStatusToDosError");
+    if (nt_create_file == nullptr || to_dos_error == nullptr) {
+        ec = windows_error(ERROR_PROC_NOT_FOUND);
+        return false;
+    }
+    if (name.empty() || name.size() > 0x7fff / sizeof(wchar_t)) {
+        ec = windows_error(ERROR_INVALID_NAME);
+        return false;
+    }
+    UNICODE_STRING text{};
+    text.Buffer = const_cast<PWSTR>(name.c_str());
+    text.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+    text.MaximumLength = text.Length;
+    OBJECT_ATTRIBUTES attributes{};
+    attributes.Length = sizeof attributes;
+    attributes.RootDirectory = as_handle(parent);
+    attributes.ObjectName = &text;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE | kObjDontReparse;
+    IO_STATUS_BLOCK status_block{};
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    const auto status = nt_create_file(&handle, access, &attributes, &status_block, nullptr, 0,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
+    if (status < 0) {
+        ec = status == kReparsePointEncountered
+                 ? std::make_error_code(std::errc::too_many_symbolic_link_levels)
+                 : windows_error(to_dos_error(status));
+        return false;
+    }
+    ec.clear();
+    out = Fd(handle);
+    return true;
+}
+
+bool is_missing(const std::error_code& ec) {
+    return ec == std::errc::no_such_file_or_directory;
+}
+
+std::string open_failure(const fs::path& rel, const std::error_code& ec) {
+    return ec == std::errc::too_many_symbolic_link_levels ? std::string(kSymlinkRefusal)
+                                                          : metadata_failure(rel, ec);
+}
+
+bool read_info(NativeFd fd, BY_HANDLE_FILE_INFORMATION& info, std::error_code& ec) {
+    if (::GetFileInformationByHandle(as_handle(fd), &info) != 0)
+        return true;
+    ec = windows_error(::GetLastError());
+    return false;
+}
+
+bool is_directory(const BY_HANDLE_FILE_INFORMATION& info) {
+    return (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+// Opens a regular file beneath `parent` without following a link and checks
+// the opened file itself: a regular file with exactly one link. The returned
+// handle is the one the bytes are read from.
+bool open_checked_file(NativeFd parent, const fs::path& name, const fs::path& rel, Fd& out,
+                       std::string& error) {
+    Fd file;
     std::error_code ec;
-    const auto status = fs::symlink_status(source, ec);
-    if (ec) {
-        error = metadata_failure(rel, ec);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!open_entry_at(parent, name.native(), FILE_GENERIC_READ, file, ec) ||
+        !read_info(file.get(), info, ec)) {
+        error = open_failure(rel, ec);
         return false;
     }
-    if (fs::is_symlink(status)) {
-        error = kSymlinkRefusal;
+    if (is_directory(info) || ::GetFileType(as_handle(file.get())) != FILE_TYPE_DISK) {
+        error = "`" + rel.generic_string() + "` is not a regular file";
         return false;
     }
-    const auto links = fs::hard_link_count(source, ec);
-    if (ec) {
-        error = metadata_failure(rel, ec);
-        return false;
-    }
-    if (links > 1) {
+    if (info.nNumberOfLinks > 1) {
         error = hard_link_refusal(rel);
         return false;
     }
+    out = std::move(file);
+    return true;
+}
+
+// Opens the parent directory of `parts` from the pack root without following a
+// link. `dir` keeps the handle alive when `parent` is not the root itself.
+bool open_parent(NativeFd root, const std::vector<fs::path>& parts, Fd& dir, NativeFd& parent,
+                 std::error_code& ec) {
+    parent = root;
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        Fd next;
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!open_entry_at(parent, parts[i].native(), detail::kContentDirectoryTraverse, next,
+                           ec) ||
+            !read_info(next.get(), info, ec))
+            return false;
+        if (!is_directory(info)) {
+            ec = std::make_error_code(std::errc::not_a_directory);
+            return false;
+        }
+        dir = std::move(next);
+        parent = dir.get();
+    }
+    return true;
+}
+
+bool open_beneath(NativeFd root, const fs::path& rel, Fd& out, std::string& error) {
+    const auto parts = components(rel);
+    if (parts.empty()) {
+        error = "Unsafe source path while installing content";
+        return false;
+    }
+    Fd dir;
+    NativeFd parent = root;
+    std::error_code ec;
+    if (!open_parent(root, parts, dir, parent, ec)) {
+        error = open_failure(rel, ec);
+        return false;
+    }
+    return open_checked_file(parent, parts.back(), rel, out, error);
+}
+
+// Lists the open directory `dir_fd` through its own handle.
+bool list_directory(NativeFd dir_fd, std::vector<std::wstring>& names, std::error_code& ec) {
+    std::vector<std::uint64_t> buffer(64 * 1024 / sizeof(std::uint64_t));
+    const auto size = static_cast<DWORD>(buffer.size() * sizeof(std::uint64_t));
+    for (auto query = FileIdBothDirectoryRestartInfo;; query = FileIdBothDirectoryInfo) {
+        if (::GetFileInformationByHandleEx(as_handle(dir_fd), query, buffer.data(), size) == 0) {
+            const auto code = ::GetLastError();
+            if (code == ERROR_NO_MORE_FILES)
+                return true;
+            ec = windows_error(code);
+            return false;
+        }
+        for (const char* at = reinterpret_cast<const char*>(buffer.data());;) {
+            const auto* entry = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(at);
+            std::wstring name(entry->FileName, entry->FileNameLength / sizeof(wchar_t));
+            if (name != L"." && name != L"..")
+                names.push_back(std::move(name));
+            if (entry->NextEntryOffset == 0)
+                break;
+            at += entry->NextEntryOffset;
+        }
+    }
+}
+
+bool scan_directory(NativeFd dir_fd, const fs::path& rel_dir, std::vector<fs::path>& files,
+                    std::vector<fs::path>& dirs, std::string& error) {
+    add_unique(dirs, rel_dir);
+    std::vector<std::wstring> names;
+    std::error_code ec;
+    if (!list_directory(dir_fd, names, ec)) {
+        error = "Failed to scan content pack export: " + ec.message();
+        return false;
+    }
+    for (const auto& name : names) {
+        const fs::path rel = rel_dir / name;
+        if (!pulp::runtime::is_safe_relative_path(rel)) {
+            error = "Unsafe file name in content pack: `" + rel.generic_string() + "`";
+            return false;
+        }
+        Fd entry;
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!open_entry_at(dir_fd, name, FILE_GENERIC_READ, entry, ec) ||
+            !read_info(entry.get(), info, ec)) {
+            error = open_failure(rel, ec);
+            return false;
+        }
+        if (is_directory(info)) {
+            if (!scan_directory(entry.get(), rel, files, dirs, error))
+                return false;
+            continue;
+        }
+        if (info.nNumberOfLinks > 1) {
+            error = hard_link_refusal(rel);
+            return false;
+        }
+        add_unique(files, rel);
+    }
+    return true;
+}
+
+bool scan_declared(NativeFd root, const fs::path& rel_root, std::vector<fs::path>& files,
+                   std::vector<fs::path>& dirs, std::string& error) {
+    const auto parts = components(rel_root);
+    if (parts.empty())
+        return true;
+    Fd dir;
+    Fd leaf;
+    NativeFd parent = root;
+    std::error_code ec;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!open_parent(root, parts, dir, parent, ec) ||
+        !open_entry_at(parent, parts.back().native(), FILE_GENERIC_READ, leaf, ec) ||
+        !read_info(leaf.get(), info, ec)) {
+        if (is_missing(ec))
+            return true;
+        error = open_failure(rel_root, ec);
+        return false;
+    }
+    if (is_directory(info))
+        return scan_directory(leaf.get(), rel_root, files, dirs, error);
+    leaf.reset();
+    if (!open_checked_file(parent, parts.back(), rel_root, leaf, error))
+        return false;
+    add_unique(files, rel_root);
+    return true;
+}
+
+// Copies the bytes of `fd` into a new file at `dest`, created exclusively, and
+// keeps the source's read-only attribute.
+bool copy_from_fd(NativeFd fd, const fs::path& dest, const fs::path& rel, std::string& error) {
+    std::error_code ec;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!read_info(fd, info, ec)) {
+        error = metadata_failure(rel, ec);
+        return false;
+    }
+    fs::create_directories(dest.parent_path(), ec);
+    if (ec) {
+        error = "Failed to create " + dest.parent_path().string() + ": " + ec.message();
+        return false;
+    }
+    const DWORD attributes = (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0
+                                 ? FILE_ATTRIBUTE_READONLY
+                                 : FILE_ATTRIBUTE_NORMAL;
+    Fd out(::CreateFileW(dest.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, attributes, nullptr));
+    if (!out.valid()) {
+        error = "Failed to copy `" + rel.generic_string() +
+                "`: cannot create destination: " + windows_error(::GetLastError()).message();
+        return false;
+    }
+    auto copy_failed = [&] {
+        error = "Failed to copy `" + rel.generic_string() +
+                "`: " + windows_error(::GetLastError()).message();
+        return false;
+    };
+    char buffer[64 * 1024];
+    for (;;) {
+        DWORD n = 0;
+        if (::ReadFile(as_handle(fd), buffer, sizeof buffer, &n, nullptr) == 0)
+            return copy_failed();
+        if (n == 0)
+            break;
+        // A synchronous disk write is complete or fails.
+        DWORD written = 0;
+        if (::WriteFile(as_handle(out.get()), buffer, n, &written, nullptr) == 0)
+            return copy_failed();
+    }
+    if (::CloseHandle(out.release()) == 0)
+        return copy_failed();
+    return true;
+}
+
+// Opens the resolved input one component at a time from its drive or share root.
+bool open_input(const fs::path& canonical, Fd& out, std::error_code& ec) {
+    const auto [anchor, relative] = detail::split_windows_content_path(canonical.native());
+    if (anchor.empty()) {
+        ec = windows_error(ERROR_INVALID_NAME);
+        return false;
+    }
+    const auto parts = components(fs::path(relative));
+    const std::wstring root(anchor);
+    Fd current(::CreateFileW(root.c_str(), detail::content_input_access(parts.empty()),
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!current.valid()) {
+        ec = windows_error(::GetLastError());
+        return false;
+    }
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        Fd next;
+        if (!open_entry_at(current.get(), parts[i].native(),
+                           detail::content_input_access(i + 1 == parts.size()), next, ec)) {
+            return false;
+        }
+        current = std::move(next);
+    }
+    out = std::move(current);
     return true;
 }
 
@@ -453,11 +792,10 @@ bool create_copy_dirs(const fs::path& dest_root, const std::vector<fs::path>& di
     return true;
 }
 
-#ifndef _WIN32
 // Copies `pulp.package.json` (unless `manifest_copied`) and every declared
 // export beneath the already-open pack root `root`. Nothing is opened by path:
 // a root replaced after it was opened changes nothing that is read here.
-bool copy_pack_beneath(int root, const fs::path& dest_root,
+bool copy_pack_beneath(NativeFd root, const fs::path& dest_root,
                        const std::vector<std::string>& declared_paths, bool manifest_copied,
                        std::string& error, const ContentCopyOptions& options) {
     std::vector<fs::path> files;
@@ -489,92 +827,6 @@ bool copy_pack_beneath(int root, const fs::path& dest_root,
     }
     return true;
 }
-#else
-// LCOV_EXCL_START
-bool copy_pack_by_path(const fs::path& source_root, const fs::path& dest_root,
-                       const std::vector<std::string>& declared_paths, bool manifest_copied,
-                       std::string& error, const ContentCopyOptions& options) {
-    std::vector<fs::path> files;
-    std::vector<fs::path> dirs;
-    if (!declared_paths_safe(declared_paths, error))
-        return false;
-    std::error_code ec;
-    if (!manifest_copied) {
-        if (!check_path_file(source_root / "pulp.package.json", fs::path("pulp.package.json"),
-                             error))
-            return false;
-        add_unique(files, fs::path("pulp.package.json"));
-    }
-    for (const auto& declared : declared_paths) {
-        const fs::path rel_root(declared);
-        const auto source = source_root / rel_root;
-        if (fs::is_symlink(fs::symlink_status(source, ec))) {
-            error = kSymlinkRefusal;
-            return false;
-        }
-        if (fs::is_regular_file(source, ec)) {
-            if (!check_path_file(source, rel_root, error))
-                return false;
-            add_unique(files, rel_root);
-            continue;
-        }
-        if (!fs::is_directory(source, ec)) {
-            if (fs::exists(fs::symlink_status(source, ec))) {
-                error = special_file_refusal(rel_root);
-                return false;
-            }
-            continue;
-        }
-        add_unique(dirs, rel_root);
-        for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end;
-             it.increment(ec)) {
-            const auto rel = it->path().lexically_relative(source_root);
-            if (!pulp::runtime::is_safe_relative_path(rel)) {
-                error = "Unsafe file name in content pack: `" + rel.generic_string() + "`";
-                return false;
-            }
-            if (fs::is_symlink(it->symlink_status(ec))) {
-                error = kSymlinkRefusal;
-                return false;
-            }
-            if (it->is_directory(ec)) {
-                add_unique(dirs, rel);
-                continue;
-            }
-            if (!it->is_regular_file(ec)) {
-                error = special_file_refusal(rel);
-                return false;
-            }
-            if (!check_path_file(it->path(), rel, error))
-                return false;
-            add_unique(files, rel);
-        }
-        if (ec) {
-            error = "Failed to scan content pack export: " + ec.message();
-            return false;
-        }
-    }
-    run_after_scan(options);
-    if (!create_copy_dirs(dest_root, dirs, error))
-        return false;
-    for (const auto& rel : files) {
-        const auto source = source_root / rel;
-        const auto dest = dest_root / rel;
-        if (!check_path_file(source, rel, error))
-            return false;
-        std::error_code copy_ec;
-        fs::create_directories(dest.parent_path(), copy_ec);
-        if (!copy_ec)
-            fs::copy_file(source, dest, fs::copy_options::none, copy_ec);
-        if (copy_ec) {
-            error = "Failed to copy `" + rel.generic_string() + "`: " + copy_ec.message();
-            return false;
-        }
-    }
-    return true;
-}
-// LCOV_EXCL_STOP
-#endif
 
 } // namespace
 
@@ -598,35 +850,36 @@ bool ContentSource::copy_declared_to(const fs::path& dest_root,
         error = input_.string() + " is not a content-pack directory";
         return false;
     }
-#ifndef _WIN32
     return copy_pack_beneath(fd_, dest_root, declared_paths, false, error, options);
-#else
-    return copy_pack_by_path(path_, dest_root, declared_paths, false, error,
-                             options); // LCOV_EXCL_LINE
-#endif
 }
 
 ContentSource::~ContentSource() {
 #ifndef _WIN32
     if (fd_ >= 0)
         ::close(fd_);
+#else
+    if (fd_ != -1)
+        ::CloseHandle(as_handle(fd_));
 #endif
 }
 
 bool ContentSource::open(const fs::path& input, std::string& error) {
     input_ = input;
+#ifdef _WIN32
+    if (fd_ != -1)
+        ::CloseHandle(as_handle(fd_));
+    fd_ = -1;
+#endif
     std::error_code ec;
     auto canonical = fs::canonical(input, ec);
     if (ec) {
         if (ec == std::errc::no_such_file_or_directory) {
             kind_ = Kind::missing;
-            path_ = input;
             return true;
         }
         error = "cannot inspect " + input.string() + ": " + ec.message();
         return false;
     }
-    path_ = canonical;
 #ifndef _WIN32
     // Resolve the caller's path once, then open it without following a link
     // and classify what was opened: a pack reached through the user's own
@@ -655,14 +908,26 @@ bool ContentSource::open(const fs::path& input, std::string& error) {
     else
         kind_ = Kind::other;
 #else
-    // LCOV_EXCL_START
-    if (fs::is_directory(canonical, ec))
+    // The same, through a handle: the kind and every later read come from the
+    // directory or file opened here. The open handle does not keep others from
+    // renaming it.
+    Fd opened;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!open_input(canonical, opened, ec) || !read_info(opened.get(), info, ec)) {
+        if (is_missing(ec)) {
+            kind_ = Kind::missing;
+            return true;
+        }
+        error = "Failed to open content pack " + input.string() + ": " + ec.message();
+        return false;
+    }
+    if (is_directory(info))
         kind_ = Kind::directory;
-    else if (fs::is_regular_file(canonical, ec) && is_archive_name(input))
+    else if (::GetFileType(as_handle(opened.get())) == FILE_TYPE_DISK && is_archive_name(input))
         kind_ = Kind::archive;
     else
         kind_ = Kind::other;
-    // LCOV_EXCL_STOP
+    fd_ = reinterpret_cast<NativeFd>(opened.release());
 #endif
     return true;
 }
@@ -672,11 +937,7 @@ bool ContentSource::snapshot_to(const fs::path& dest, std::string& error) const 
         error = input_.string() + " is not a content archive";
         return false;
     }
-#ifndef _WIN32
     return copy_from_fd(fd_, dest, input_.filename(), error);
-#else
-    return snapshot_file(path_, dest, error); // LCOV_EXCL_LINE
-#endif
 }
 
 bool ContentSource::copy_pack_to(const fs::path& dest_root, const DeclaredExports& declared_exports,
@@ -692,7 +953,6 @@ bool ContentSource::copy_pack_to(const fs::path& dest_root, const DeclaredExport
         return false;
     }
     const auto staged_manifest = dest_root / "pulp.package.json";
-#ifndef _WIN32
     {
         Fd manifest;
         if (!open_checked_file(fd_, "pulp.package.json", fs::path("pulp.package.json"), manifest,
@@ -700,25 +960,10 @@ bool ContentSource::copy_pack_to(const fs::path& dest_root, const DeclaredExport
             !copy_from_fd(manifest.get(), staged_manifest, fs::path("pulp.package.json"), error))
             return false;
     }
-#else
-    // LCOV_EXCL_START
-    if (!check_path_file(path_ / "pulp.package.json", fs::path("pulp.package.json"), error))
-        return false;
-    fs::copy_file(path_ / "pulp.package.json", staged_manifest, fs::copy_options::none, ec);
-    if (ec) {
-        error = "Failed to copy `pulp.package.json`: " + ec.message();
-        return false;
-    }
-    // LCOV_EXCL_STOP
-#endif
     std::vector<std::string> declared;
     if (!declared_exports(staged_manifest, declared, error))
         return false;
-#ifndef _WIN32
     return copy_pack_beneath(fd_, dest_root, declared, true, error, options);
-#else
-    return copy_pack_by_path(path_, dest_root, declared, true, error, options); // LCOV_EXCL_LINE
-#endif
 }
 
 bool ContentSource::copy_paths_to(const fs::path& dest_root, const std::vector<std::string>& rels,
@@ -727,11 +972,7 @@ bool ContentSource::copy_paths_to(const fs::path& dest_root, const std::vector<s
         error = input_.string() + " is not a content-pack directory";
         return false;
     }
-#ifndef _WIN32
     return copy_pack_beneath(fd_, dest_root, rels, true, error, {});
-#else
-    return copy_pack_by_path(path_, dest_root, rels, true, error, {}); // LCOV_EXCL_LINE
-#endif
 }
 
 bool extract_archive_entry_exclusive(void* zip_handle, unsigned index, const fs::path& dest,
@@ -1006,7 +1247,8 @@ bool ContentStage::create(const fs::path& plugin_root, std::string& error) {
     // Windows: no owner-only ACL is applied (tracked by the PARKED/windows
     // follow-up); the stage is created exclusively under a fresh name.
     std::error_code ec;
-    fs::create_directory(parent, ec);
+    if (fs::create_directory(parent, ec))
+        created_.push_back(parent);
     if (ec) {
         error = "Failed to create " + parent.string() + ": " + ec.message();
         return false;
