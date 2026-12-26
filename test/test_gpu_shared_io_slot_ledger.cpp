@@ -697,6 +697,7 @@ TEST_CASE("shared IO arena terminal inbox rejects duplicate and stale generation
 TEST_CASE("shared IO arena retirement waits for terminal drain before reset",
           "[gpu_audio][shared_io][arena][retirement]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(1)));
     const auto old_epoch = arena.preparation_epoch();
@@ -717,6 +718,22 @@ TEST_CASE("shared IO arena retirement waits for terminal drain before reset",
     REQUIRE(current);
     CHECK(current->token.preparation_epoch != old.preparation_epoch);
     REQUIRE(arena.discard(current->token));
+    REQUIRE(arena.release());
+}
+
+TEST_CASE("shared IO arena refuses reprime for a non-resumable provider",
+          "[gpu_audio][shared_io][arena][retirement][negative]") {
+    FakeSharedIoProvider provider;
+    SharedIoArena arena;
+    REQUIRE(arena.prepare(provider, arena_config(1)));
+    const auto old_epoch = arena.preparation_epoch();
+    arena.begin_retirement();
+    REQUIRE(provider.drain());
+    REQUIRE(arena.drain_completions().accepted == 0);
+    REQUIRE(arena.quiescent());
+    CHECK_FALSE(provider.can_resume_after_drain());
+    CHECK_FALSE(arena.reset_when_quiescent());
+    CHECK(arena.preparation_epoch() == old_epoch);
     REQUIRE(arena.release());
 }
 
