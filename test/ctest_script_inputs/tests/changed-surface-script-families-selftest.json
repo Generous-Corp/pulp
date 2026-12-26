@@ -9,6 +9,7 @@
    ".github/workflows",
    ".github/workflows/build-macos.yml",
    ".github/workflows/build.yml",
+   "CMakeLists.txt",
    "core/host",
    "core/host/include",
    "core/view/src/widgets.cpp",

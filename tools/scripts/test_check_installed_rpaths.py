@@ -48,14 +48,26 @@ case "${1:-}" in
 esac
 """
 
+# Serves the archive, and the SHA256SUMS file install.sh checks it against.
 MOCK_CURL = """#!/bin/sh
-output=
+output= url=
 while [ "$#" -gt 0 ]; do
-    if [ "$1" = "-o" ]; then shift; output="$1"; fi
+    case "$1" in
+        -o) shift; output="$1" ;;
+        -w) shift ;;
+        -*) ;;
+        *) url="$1" ;;
+    esac
     shift
 done
 [ -n "$output" ] || exit 2
-cp "$MOCK_ARCHIVE" "$output"
+case "$url" in
+    */SHA256SUMS)
+        sum=$(shasum -a 256 < "$MOCK_ARCHIVE")
+        echo "${sum%% *}  pulp-darwin-arm64.tar.gz" > "$output"
+        printf 200 ;;
+    *) cp "$MOCK_ARCHIVE" "$output" ;;
+esac
 """
 
 

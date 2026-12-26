@@ -16,6 +16,11 @@
 
 set -e
 
+# Give up on a git connection that has gone silent for a minute, so the retries
+# below can start instead of waiting forever.
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}"
+export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
+
 # ── Configuration ────────────────────────────────────────────────────────────
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -747,7 +752,7 @@ ensure_shared_archive_source() {
         fi
 
         info "Downloading shared $label source cache..."
-        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 $url -o $target.zip && verify sha256=${expected_sha256:-none} && extract $target.zip into $target"; then
+        if dry "curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --speed-limit 1 --speed-time 60 $url -o $target.zip && verify sha256=${expected_sha256:-none} && extract $target.zip into $target"; then
             return 0
         fi
 
@@ -762,7 +767,7 @@ ensure_shared_archive_source() {
         # Every step checks its own status. This subshell's `set -e` is inert
         # whenever a caller tests the result (`ensure_... || rc=$?`), and a
         # failed download must never be followed by a completion marker.
-        curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 \
+        curl -L --fail --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 --speed-limit 1 --speed-time 60 \
             "$url" -o "$tmpdir/archive.zip" || exit 1
         if [ -n "$expected_sha256" ]; then
             local found_sha256

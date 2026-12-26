@@ -253,6 +253,9 @@ shipping artifact.
   error), which is why `pulp-test-icu-data-breaks` pins the full-data
   boundaries; a new ICU consumer (collation, time zones, number formatting)
   needs the policy in `tools/cmake/scripts/icu_data_subset.py` widened first.
+  The rewrite also sets `MH_SUBSECTIONS_VIA_SYMBOLS` on the data object. The
+  published object lacks it, and ld then keeps all the data in a binary whose
+  ICU code was dead-stripped (`ld -why_live` reports `dont-dead-strip`).
 
 - **Windows ARM64 keeps its `arm64/` slice; never flatten it.** FindSkia.cmake
   selects `build/win-gpu/lib/Release/arm64/` for an arm64-win target and refuses
@@ -832,6 +835,8 @@ wrong for a cross/Intel build on Apple Silicon).
   the per-slice adhoc linker signatures don't merge, and an unsigned arm64
   dylib is **killed at load**. `LC_ID_DYLIB` is already `@rpath/…` and the dylib
   has no `LC_RPATH`, so the `@loader_path` relocatable contract above still holds.
+  A download that receives nothing for 60 seconds fails the configure with
+  "failed to download"; it is not retried, so configure again.
   The two slice digests are not in that file: it reads them from the
   `wgpu-native` row of `tools/deps/manifest.json` (`artifacts`), the same pins
   the single-slice path verifies through `PulpWgpuNative.cmake`. A missing or
@@ -1013,6 +1018,10 @@ starts fake host processes in their own sessions, so a ctest TIMEOUT, which
 kills only the test, cannot reach them: 53 sat orphaned on m5s for days. Hosts
 that a test spawns must exit when their owner pid dies (`PULP_A3_TEST_OWNER_PID`)
 and be reaped and asserted gone by the test itself after every run.
+Its 51 producer runs go three at a time, each alone in its own workspace, because
+a run may plant files in the source roots or rewrite a product. A new case takes
+the workspace it is given, never writes to the shared evidence directory, and
+raises `EXPECTED_RUNS`.
 
 A3 v2 terminal proof also requires digest-bound blank-frame and external audio-thread controls plus the derived four-state trace-producer overhead receipt. Keep the checked-in receipt blocked until all controls, seven campaigns, pinned trace replays, and fresh protected-main publication verification pass.
 

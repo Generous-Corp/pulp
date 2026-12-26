@@ -4,6 +4,7 @@
   "entry": "tools/toolchain/test_check_env.py",
   "inputs": [
    ".github/workflows/build.yml",
+   "CMakeLists.txt",
    "experimental/pulp-rs",
    "tools/cmake/PulpToolchainCheck.cmake",
    "tools/toolchain",

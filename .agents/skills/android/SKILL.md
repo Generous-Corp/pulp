@@ -81,6 +81,7 @@ Kotlin (Android UI)          C++ (Pulp core)
 |------|---------|
 | `tools/cmake/PulpAndroid.cmake` | NDK toolchain integration, Oboe, platform wiring |
 | `integrations/legacy-platform-hosts/android/src/gpu_surface_android.cpp` | Vulkan surface, touch routing, widget hierarchy |
+| `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` | The app's screen on the Vellum SDK |
 | `android/app/src/main/kotlin/com/pulp/render/PulpSurfaceView.kt` | SurfaceView + touch dispatch |
 | `android/app/src/main/kotlin/com/pulp/PulpApplication.kt` | JNI load, lifecycle |
 | `core/platform/src/android/jni_bridge.cpp` | JNI_OnLoad, class caching, exception guards |
@@ -859,18 +860,33 @@ emulator -avd <avd_name> -wipe-data -no-snapshot
 `PULP_ANDROID_UI` defaults to `OFF` for Android CMake builds. The app and
 generated Gradle template pass `-DPULP_ANDROID_UI=OFF` explicitly. The native
 library still includes the DSP, Oboe audio host and CLAP core. The Kotlin
-activity loads it with a blank surface. For a legacy UI build, configure
-with `-DPULP_ANDROID_UI=ON`. When building through Gradle, change the explicit
-CMake argument there as well.
+activity loads it with a blank surface. `-DPULP_ANDROID_UI=ON` still configures
+and compiles the legacy host, but the app can no longer use it: its Kotlin view
+calls the natives of the Vellum screen.
 
-### Linking the Vellum SDK
+### The Vellum screen
 
 `./gradlew assembleDebug -Ppulp.android.vellumUi=true` sets
-`PULP_ANDROID_VELLUM_UI`, which links `pulp-jni` against an installed Vellum SDK
+`PULP_ANDROID_VELLUM_UI` and draws the demo synth with an installed Vellum SDK
 for Android. Set `CMAKE_PREFIX_PATH` to that SDK: `pulp.lock` has no Android
-entry yet, so configure stops with an error without it. The link lives in
-`integrations/pulp-vellum-android/`, because `core_vellum_direction.py` allows
-no Vellum target in the root `CMakeLists.txt`.
+entry yet, so configure stops with an error without it. `PULP_UI=none` in the
+environment turns the option off again with only a status message, and the app
+then shows a blank surface.
+
+- `integrations/pulp-vellum-android/src/demo_synth_screen.cpp` is the whole
+  native side. It defines the `PulpSurfaceView` natives, which
+  `ui_off_jni.cpp` stubs when the option is off. Add a native to both.
+- `integrations/pulp-vellum-android/` also holds the link to the SDK, because
+  `core_vellum_direction.py` allows no Vellum target in the root `CMakeLists.txt`.
+- Everything runs on the main thread. Vellum's window host draws from
+  Choreographer on the thread that calls it, so `PulpSurfaceView` must not
+  start a thread or post its surface callbacks.
+- The screen lives as long as the process. A replaced view can report the end
+  of its surface after the new one started, so the natives check which view
+  is calling.
+- The idle callback runs at every vsync and calls `poll_async_results()` and
+  then `service_frame_callbacks()`; without both, script timers never fire.
+- Android has no accessibility support in Vellum yet, so TalkBack sees one view.
 
 ### Guard PulpAndroid.cmake with if(ANDROID)
 
@@ -1107,27 +1123,15 @@ adb logcat -s Pulp | grep "Audio peak"
 
 This logs every ~3 seconds. If peaks are >0 but you hear nothing, the issue is the emulator audio pipe, not the synth.
 
-## Render Thread with Looper (ANR Prevention)
+## No Render Thread
 
-Dawn shader compilation takes 10-15 seconds on the emulator. Running it on the main thread causes ANR. The fix: a dedicated render thread with its own Looper for AChoreographer:
+Do not add a render thread to `PulpSurfaceView`. Vellum's window host creates the
+GPU device, draws and handles touch on the main thread, driven by Choreographer.
+`test_android_surface_runtime_contract.py` fails if the view starts a thread or
+posts its surface callbacks.
 
-```kotlin
-// Kotlin: launch render thread in surfaceCreated
-renderThread = Thread({
-    Looper.prepare()              // AChoreographer needs a Looper
-    renderLooper = Looper.myLooper()
-    nativeOnSurfaceCreated(holder.surface)  // Dawn init happens here (slow)
-    initComplete = true
-    Looper.loop()                 // Blocks — processes AChoreographer callbacks
-}, "PulpRenderThread").also { it.start() }
-```
-
-Key rules:
-- **AChoreographer requires a thread with a Looper** — plain `std::thread` won't work
-- **Dawn/Skia context must be used from the thread that created them** — render-thread affinity
-- **Touch events must NOT call android_render_frame()** — the choreographer loop handles all rendering
-- **surfaceDestroyed must be non-blocking during init** — if Dawn is still compiling, don't join/block
-- **Quit the Looper on surface destroy**: `renderLooper?.quitSafely()` + `thread.join(5000)`
+The first start blocks the main thread for about 1 s on an emulator with
+`-gpu host`. Keep other slow work out of `surfaceCreated` and `surfaceChanged`.
 
 ### Emulator GPU Mode — NEVER Use swiftshader_indirect
 
@@ -1310,8 +1314,8 @@ accessibility nodes. `onInitializeAccessibilityNodeInfo(host, info)` receives a
 single `AccessibilityNodeInfo` and loops over every C++ accessibility node
 overwriting that same object's `className` / `contentDescription` / `text` — so
 TalkBack sees one node carrying the LAST widget's role, and every other widget
-is invisible. `performAccessibilityAction` likewise dispatches with node index
-`-1`.
+is invisible. `performAccessibilityAction` returns the framework's answer and
+dispatches nothing, because there is no target node to act on.
 
 The C++ → Kotlin role mapping below is correct and matches the wire format, but
 it is **unreachable** until someone implements `AccessibilityNodeProvider` (or

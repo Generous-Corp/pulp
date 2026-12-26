@@ -1961,7 +1961,7 @@ class DawnGpuCompute : public GpuCompute {
             wgpu::PassTimestampWrites tw{};
             if (do_ts) {  // End timestamp on the final (combine) pass.
                 tw.querySet = dev_ts_qs_;
-                tw.beginningOfPassWriteIndex = wgpu::kQuerySetIndexUndefined;
+                tw.beginningOfPassWriteIndex = kUnusedBeginSlot;
                 tw.endOfPassWriteIndex = 1;
                 pd.timestampWrites = &tw;
             }
@@ -3447,6 +3447,23 @@ private:
     std::vector<DeferredCompletion> deferred_completions_;
     bool has_timestamp_ = false;  // TimestampQuery feature enabled on device_
 
+    // Timed spans write their begin tick to slot 0 and their end tick to slot 1.
+    // A pass that carries only one of the two must still say something for the
+    // other. Natively that is kQuerySetIndexUndefined. Emscripten's emdawnwebgpu
+    // binding hands that value to the browser as the number 4294967295 instead
+    // of leaving the member out, the browser rejects the pass as out of range,
+    // and the whole command buffer, audio included, never runs. So the browser
+    // build writes the unwanted tick to a spare slot that is never resolved.
+#ifdef __EMSCRIPTEN__
+    static constexpr uint32_t kUnusedBeginSlot = 2;
+    static constexpr uint32_t kUnusedEndSlot = 3;
+    static constexpr uint32_t kTimestampSlots = 4;
+#else
+    static constexpr uint32_t kUnusedBeginSlot = wgpu::kQuerySetIndexUndefined;
+    static constexpr uint32_t kUnusedEndSlot = wgpu::kQuerySetIndexUndefined;
+    static constexpr uint32_t kTimestampSlots = 2;
+#endif
+
     // Device-level 2-slot timestamp probe, shared by any op that reports
     // GPU-busy time and whose plan struct does not carry its own QuerySet
     // (multi_convolve). Safe to share because every timed op blocks on its
@@ -3458,7 +3475,7 @@ private:
         if (!has_timestamp_) return false;
         wgpu::QuerySetDescriptor qd{};
         qd.type = wgpu::QueryType::Timestamp;
-        qd.count = 2;
+        qd.count = kTimestampSlots;
         dev_ts_qs_ = device_.CreateQuerySet(&qd);
         const uint64_t bytes = 2u * sizeof(uint64_t);
         wgpu::BufferDescriptor rd{};
@@ -3479,8 +3496,8 @@ private:
         wgpu::ComputePassDescriptor pd{};
         wgpu::PassTimestampWrites tw{};
         tw.querySet = dev_ts_qs_;
-        tw.beginningOfPassWriteIndex = begin ? 0u : wgpu::kQuerySetIndexUndefined;
-        tw.endOfPassWriteIndex = begin ? wgpu::kQuerySetIndexUndefined : 1u;
+        tw.beginningOfPassWriteIndex = begin ? 0u : kUnusedBeginSlot;
+        tw.endOfPassWriteIndex = begin ? kUnusedEndSlot : 1u;
         pd.timestampWrites = &tw;
         auto pass = encoder.BeginComputePass(&pd);
         pass.SetPipeline(timestamp_marker_pipeline_);
@@ -4284,8 +4301,8 @@ private:
         for (const auto& bg : stage_bgs) {
             wgpu::ComputePassDescriptor pd{};
             wgpu::PassTimestampWrites tw{};
-            tw.beginningOfPassWriteIndex = wgpu::kQuerySetIndexUndefined;
-            tw.endOfPassWriteIndex = wgpu::kQuerySetIndexUndefined;
+            tw.beginningOfPassWriteIndex = kUnusedBeginSlot;
+            tw.endOfPassWriteIndex = kUnusedEndSlot;
             bool want_ts = false;
             if (begin_ts_qs && idx == 0) {
                 tw.querySet = begin_ts_qs;
@@ -4390,7 +4407,7 @@ private:
         if (plan.ts_qs) return true;
         wgpu::QuerySetDescriptor qd{};
         qd.type = wgpu::QueryType::Timestamp;
-        qd.count = 2;
+        qd.count = kTimestampSlots;
         plan.ts_qs = device_.CreateQuerySet(&qd);
 
         const uint64_t ts_bytes = 2u * sizeof(uint64_t);
@@ -4447,12 +4464,12 @@ private:
             wgpu::ComputePassDescriptor pass_desc{};
             // Bracket the whole pass sequence: beginning-of-pass timestamp on
             // the first pass, end-of-pass on the last (both on a single pass
-            // when log2n == 1). Each unused index MUST stay "undefined"
-            // (UINT32_MAX), not 0 — 0 is a valid slot. Set both explicitly
-            // rather than relying on the wrapper's default member initializers.
+            // when log2n == 1). An unused index must be kUnused*Slot, never 0:
+            // 0 is a valid slot. Set both explicitly rather than relying on the
+            // wrapper's default member initializers.
             wgpu::PassTimestampWrites tw{};
-            tw.beginningOfPassWriteIndex = wgpu::kQuerySetIndexUndefined;
-            tw.endOfPassWriteIndex = wgpu::kQuerySetIndexUndefined;
+            tw.beginningOfPassWriteIndex = kUnusedBeginSlot;
+            tw.endOfPassWriteIndex = kUnusedEndSlot;
             if (do_ts && (s == 0 || s + 1 == plan->log2n)) {
                 tw.querySet = plan->ts_qs;
                 if (s == 0) tw.beginningOfPassWriteIndex = 0;

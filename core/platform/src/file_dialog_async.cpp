@@ -1,6 +1,6 @@
 // Asynchronous file dialogs: routing (async backend, then native panel) and
 // one-shot delivery through the caller's MainThreadScope. The panels
-// themselves live in platform/mac/file_dialog_async_mac.mm.
+// themselves live in platform/{mac,win,linux}.
 
 #include <pulp/platform/file_dialog.hpp>
 
@@ -41,7 +41,52 @@ DialogSession settle(MainThreadScope& scope,
     return DialogSession(state);
 }
 
+// Whether a completion can reach the main thread through `scope`. Without that
+// (a Linux program with no registered HostRunLoop) a dialog on another thread
+// would run the caller's completion there, so the call blocks instead.
+bool can_post(MainThreadScope& scope) {
+    return scope.handle().post([] {});
+}
+
+std::vector<std::string> one(std::optional<std::string> path) {
+    if (!path)
+        return {};
+    return {std::move(*path)};
+}
+
+// The blocking dialogs, which show nothing until a host installs a backend.
+std::vector<std::string> open_blocking(MainThreadScope& scope, const FileDialog::OpenRequest& r) {
+    if (!scope.handle().alive())
+        return {}; // being destroyed, not merely without a loop
+    if (r.choose_files)
+        return r.multiple ? FileDialog::open_files(r.title, r.filters, r.default_path)
+                          : one(FileDialog::open_file(r.title, r.filters, r.default_path));
+    if (r.choose_directories)
+        return r.multiple ? FileDialog::choose_folders(r.title, r.default_path)
+                          : one(FileDialog::choose_folder(r.title, r.default_path));
+    return {};
+}
+
+std::optional<std::string> save_blocking(MainThreadScope& scope, const FileDialog::SaveRequest& r) {
+    if (!scope.handle().alive())
+        return std::nullopt;
+    return FileDialog::save_file(r.title, r.filters, r.default_path, r.default_name);
+}
+
 } // namespace
+
+std::pair<std::optional<std::string>, std::string> detail::copy_to_chosen(const std::string& source,
+                                                                          std::string destination) {
+    const auto utf8 = [](const std::string& s) {
+        return std::filesystem::path(std::u8string(s.begin(), s.end()));
+    };
+    std::error_code ec;
+    std::filesystem::copy_file(utf8(source), utf8(destination),
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec)
+        return {std::nullopt, ec.message()};
+    return {std::move(destination), {}};
+}
 
 void FileDialog::set_async_backend(AsyncBackend backend) {
     std::lock_guard<std::mutex> lock(g_async_mutex);
@@ -84,6 +129,11 @@ DialogSession FileDialog::open_async(MainThreadScope& scope, NativeViewHandle pa
         }
         return settle<Result>(scope, state, finish, {});
     }
+    if (!can_post(scope)) {
+        finish(open_blocking(scope, request));
+        return DialogSession(state);
+    }
+    state->off_main_thread = true;
     state->close = detail::present_native_open(
         parent, request, [finish](Result paths) { finish(std::move(paths)); });
     return settle<Result>(scope, state, finish, {});
@@ -109,6 +159,11 @@ DialogSession FileDialog::save_async(MainThreadScope& scope, NativeViewHandle pa
         }
         return settle<Result>(scope, state, finish, std::nullopt);
     }
+    if (!can_post(scope)) {
+        finish(save_blocking(scope, request));
+        return DialogSession(state);
+    }
+    state->off_main_thread = true;
     state->close = detail::present_native_save(
         parent, request, std::nullopt,
         [finish](Result path, std::string) { finish(std::move(path)); });
@@ -136,13 +191,7 @@ FileDialog::save_copy_async(MainThreadScope& scope, NativeViewHandle parent,
                     finish({std::nullopt, {}});
                     return;
                 }
-                std::error_code ec;
-                std::filesystem::copy_file(source_path, *path,
-                                           std::filesystem::copy_options::overwrite_existing, ec);
-                if (ec)
-                    finish({std::nullopt, ec.message()});
-                else
-                    finish({std::move(path), {}});
+                finish(detail::copy_to_chosen(source_path, std::move(*path)));
             });
             auto cancel = backend.cancel;
             state->close = [cancel, finish] {
@@ -153,6 +202,12 @@ FileDialog::save_copy_async(MainThreadScope& scope, NativeViewHandle parent,
         }
         return settle<Result>(scope, state, finish, {std::nullopt, {}});
     }
+    if (!can_post(scope)) {
+        auto path = save_blocking(scope, request);
+        finish(path ? detail::copy_to_chosen(source_path, std::move(*path)) : Result{});
+        return DialogSession(state);
+    }
+    state->off_main_thread = true;
     state->close =
         detail::present_native_save(parent, request, std::move(source_path),
                                     [finish](std::optional<std::string> path, std::string error) {

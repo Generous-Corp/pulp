@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from quality_lab import audio_io, compare, generate
+from quality_lab import __version__, audio_io, compare, generate
 from quality_lab.dsp import highband
 
 
@@ -128,6 +128,7 @@ def test_compare_files_roundtrip_with_provenance(tmp_path):
     report = compare.compare_files(ref_p, cand_p, reference_role="golden")
     assert report["verdict"] == compare.VERDICT_REGRESSION
     prov = report["provenance"]
+    assert prov["quality_lab_version"] == __version__
     assert prov["sample_rate"] == sr
     assert len(prov["ref_sha256"]) == 64 and len(prov["cand_sha256"]) == 64
     assert prov["ref_sha256"] != prov["cand_sha256"]
@@ -142,10 +143,17 @@ def test_compare_files_sample_rate_mismatch_is_invalid(tmp_path):
     report = compare.compare_files(ref_p, cand_p)
     assert report["verdict"] == compare.VERDICT_INVALID
     assert "sample-rate mismatch" in report["measurements"][0]["reason"]
+    assert report["provenance"]["quality_lab_version"] == __version__
+    assert report["provenance"]["profile"] == "tonal-balance"
 
 
 def test_compare_files_missing_input_is_invalid_not_a_crash():
-    report = compare.compare_files("/nonexistent/ref.wav", "/nonexistent/cand.wav")
+    report = compare.compare_files("/nonexistent/ref.wav", "/nonexistent/cand.wav",
+                                   profile="stereo-width")
+    assert report["provenance"]["quality_lab_version"] == __version__
+    assert report["provenance"]["profile"] == "stereo-width"
+    assert "ref_sha256" not in report["provenance"]
+    assert "cand_sha256" not in report["provenance"]
     assert report["verdict"] == compare.VERDICT_INVALID
 
 

@@ -3,9 +3,11 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 namespace pulp::runtime {
 
@@ -23,6 +25,8 @@ class AliveToken {
         std::mutex mutex;
         std::condition_variable quiesced;
         std::size_t active_leases = 0;
+        // Run by retire() before the owner is gone; see on_retire().
+        std::vector<std::pair<const void*, std::function<void()>>> closers;
 
         // Keep Handle source compatibility for existing callback sites that
         // only need an atomic liveness read or fire-and-forget invalidation.
@@ -130,6 +134,13 @@ class AliveToken {
             return;
 
         std::unique_lock lock(state->mutex);
+        while (!state->closers.empty()) {
+            const auto close = std::move(state->closers.back().second);
+            state->closers.pop_back();
+            lock.unlock();
+            close();
+            lock.lock();
+        }
         state->retired.store(true, std::memory_order_release);
         state->alive.store(false, std::memory_order_release);
         state->quiesced.wait(lock, [&state] { return state->active_leases == 0; });
@@ -138,6 +149,23 @@ class AliveToken {
     void reset() {
         retire();
         state_ = std::make_shared<State>();
+    }
+
+    /// Have `close` run once, on the thread that retires the owner, while the
+    /// owner still exists. It may take a Lease. `key` identifies it to
+    /// cancel_on_retire(); neither call may race a retire on another thread.
+    static void on_retire(const Handle& handle, const void* key, std::function<void()> close) {
+        if (!handle)
+            return;
+        std::lock_guard lock(handle->mutex);
+        if (!handle->retired.load(std::memory_order_acquire))
+            handle->closers.emplace_back(key, std::move(close));
+    }
+    static void cancel_on_retire(const Handle& handle, const void* key) noexcept {
+        if (!handle)
+            return;
+        std::lock_guard lock(handle->mutex);
+        std::erase_if(handle->closers, [key](const auto& c) { return c.first == key; });
     }
 
     static bool is_alive(const Handle& handle) noexcept {

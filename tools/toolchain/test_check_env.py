@@ -21,6 +21,8 @@ from pathlib import Path
 import check_env
 
 HERE = Path(__file__).resolve().parent
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 PLAT = "macos-arm64"
 VERSION_TEXT = {
     "python3": "Python 3.14.4",

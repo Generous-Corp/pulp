@@ -24,7 +24,9 @@ on:
     # Supersession-immune main-dashboard refresh. A scheduled run lives in its
     # own concurrency group (see `concurrency:` below) and forces native
     # coverage (see the `classify` job), without starting on every main push.
-    - cron: '17 */8 * * *'  # 00:17, 08:17, 16:17 UTC — 3×/day, offset off the hour
+    # Once a day until one scheduled run finishes: the recent runs stopped on
+    # a full disk or the suite time budget, and three a day repeated that.
+    - cron: '17 8 * * *'
   pull_request:
     types: [auto_merge_enabled]
   workflow_dispatch:

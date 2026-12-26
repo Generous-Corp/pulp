@@ -1708,6 +1708,14 @@ evidence:
   prompt authored is left exactly as written, *including a deliberate zero*.
   Opening a control is benign, so a nominated association is good enough to
   act on.
+- On Fundamental Delay, the Mix input is jack 3 and the Mix CV depth is
+  parameter 7. The measured panel has a separate Audio input. A bare “Mix”
+  label can otherwise look like audio. Omitting depth gave different values
+  in the preview and in a Rack 2.6.6 load. Check the actual mix against dry
+  and wet taps with depth zero and enabled. A moving LFO alone proves
+  nothing about the sound. Preserve explicit depth and measured port roles.
+  A fresh generation can correct an out-of-range CV cable index only when
+  its exact bipolar control identifies one free, measured CV input.
 - **`dead_edge_errors`** is the report, and it can reject a patch, so it only
   does that where a witness receipt rendered audio
   (`cv-depth-receipts.json`). Everything else reaches the reader through
@@ -2139,6 +2147,14 @@ gone. Anything that embeds a snapshot of the library in the token — the count,
 the slug it happened to come from — silently stops resolving the first time the
 index is rebuilt.
 
+The catalogue contains a maker named T. Keep the suffix of `don't` and
+`doesn’t` out of the candidate list before interpreting sourcing verbs.
+“Make a drone that doesn’t clip” must leave T unselected, while “don’t use
+@T” must exclude it. Test both spellings with `test_maker_intent.py`.
+The model stub in `test_prompt_fidelity.py` writes actual attempt records.
+Keep them in the test's temporary directory even if a developer has enabled
+prompt recording in their shell.
+
 ## A window-root key hook cannot have the arrows while somebody is typing
 
 AppKit offers every key-down to `performKeyEquivalent:` before `keyDown:`, and
@@ -2158,6 +2174,13 @@ has eaten arrives **only** as `is_down=false` (the key-up), while letters and
 Tab arrive with `is_down=true`. And the give-away symptom is that clicking a row
 makes the arrows start working, because that moves focus off the field — which
 reads as the arrows being intermittent rather than as the field eating them.
+
+## A wheel delta is pixels or lines, and the view must scale it
+
+A view that pans or scrolls by `scroll_delta_x` or `scroll_delta_y` has to read
+`MouseEvent::scroll_precise` first: a precise (trackpad) delta is pixels, and a
+classic mouse wheel's delta is lines of 40 pixels each, so using it unscaled
+moves the view a pixel per notch.
 
 ## Showing a view is a layout change, and render_to_png hides it
 

@@ -23,6 +23,16 @@ PULP_VELLUM_AUDIO_ROOT = "integrations/pulp-vellum-audio/include"
 PULP_VELLUM_COMPONENTS_ROOT = "integrations/pulp-vellum-components/include"
 RT_ALLOCATION_PROBE_ROOT = "tools/testing/rt_allocation_probe/include"
 GPU_HEALTH_TOOLING_ROOT = "tools/cli/gpu_health/include"
+# The quarantined platform hosts install their own public headers from their
+# own CMakeLists.txt, outside the install rules.
+LEGACY_HOSTS_ROOT = "integrations/legacy-platform-hosts"
+# Roots whose headers install only when the integration's target exists, so a
+# build configured without the Vellum SDK carries none of them.
+OPTIONAL_INTEGRATION_ROOTS = {
+    "pulp-vellum": PULP_VELLUM_ROOT,
+    "pulp-vellum-audio": PULP_VELLUM_AUDIO_ROOT,
+    "pulp-vellum-components": PULP_VELLUM_COMPONENTS_ROOT,
+}
 # The one header installed from a build-tree path: inspect's rewritten copy of
 # pulp/view/script_inspector_bridge.hpp in the in-tree Vellum mode.
 KEPT_BRIDGE_SOURCE = "${_pulp_inspect_kept_bridge}"
@@ -185,6 +195,28 @@ def _doxygen_roots(root: Path) -> list[str]:
     return roots
 
 
+def _legacy_host_roots(root: Path) -> list[str]:
+    listing = root / LEGACY_HOSTS_ROOT / "CMakeLists.txt"
+    if not listing.is_file():
+        return []
+    text = "\n".join(
+        line.split("#", 1)[0] for line in listing.read_text(encoding="utf-8").splitlines()
+    )
+    loops = re.findall(
+        r'''(?x)
+        foreach\(_legacy_platform\s+([a-z ]+)\)\s*
+        install\(DIRECTORY\s+"\$\{_legacy_hosts\}/\$\{_legacy_platform\}/include/pulp/"\s+
+          DESTINATION\s+"\$\{CMAKE_INSTALL_INCLUDEDIR\}/pulp"\s+
+          FILES_MATCHING\s+PATTERN\s+"\*\.hpp"\s+PATTERN\s+"\*\.h"\s*\)\s*
+        endforeach\(\)
+        ''',
+        text,
+    )
+    if len(loops) != 1 or len(re.findall(r"install\s*\(", text)) != 1:
+        raise ValueError("legacy platform host header install is not the canonical loop")
+    return [f"{LEGACY_HOSTS_ROOT}/{name}/include" for name in loops[0].split()]
+
+
 def _install_roots(root: Path) -> tuple[list[str], set[str], set[str]]:
     raw_text = (root / INSTALL_RULES).read_text()
     text = "\n".join(line.split("#", 1)[0] for line in raw_text.splitlines())
@@ -313,6 +345,7 @@ def _install_roots(root: Path) -> tuple[list[str], set[str], set[str]]:
         roots.append(RT_ALLOCATION_PROBE_ROOT)
     if 'tools/cli/gpu_health/include/pulp_tooling/' in text:
         roots.append(GPU_HEALTH_TOOLING_ROOT)
+    roots.extend(_legacy_host_roots(root))
     roots.append("inspect/include")
 
     marker = "elseif(TARGET pulp-inspect-protocol)"
@@ -329,7 +362,8 @@ def _install_roots(root: Path) -> tuple[list[str], set[str], set[str]]:
 
 
 def check(root: Path, installed_prefix: Path | None = None,
-          inspector_mode: str = "on") -> list[str]:
+          inspector_mode: str = "on",
+          absent_integrations: frozenset[str] = frozenset()) -> list[str]:
     errors: list[str] = []
     try:
         policy = json.loads((root / POLICY).read_text())
@@ -429,6 +463,8 @@ def check(root: Path, installed_prefix: Path | None = None,
                 if path.is_file() and path.suffix in HEADER_SUFFIXES
             }
             selected = set(installed_on)
+            for name in absent_integrations:
+                selected -= installed_by_root.get(OPTIONAL_INTEGRATION_ROOTS[name], set())
             if inspector_mode == "off":
                 selected -= installed_by_root["inspect/include"]
                 required = set(selected) | inspector_off_required
@@ -465,10 +501,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--installed-prefix", type=Path)
     parser.add_argument("--inspector-mode", choices=("on", "off"), default="on")
+    parser.add_argument("--absent-integration", action="append", default=[],
+                        choices=sorted(OPTIONAL_INTEGRATION_ROOTS),
+                        help="integration the installed build left out; its headers "
+                             "must then be absent from the prefix")
     parser.add_argument("--check", action="store_true",
                         help="compatibility no-op; checking is always performed")
     args = parser.parse_args(argv)
-    errors = check(args.repo_root.resolve(), args.installed_prefix, args.inspector_mode)
+    errors = check(args.repo_root.resolve(), args.installed_prefix, args.inspector_mode,
+                   frozenset(args.absent_integration))
     if errors:
         print("doxygen installed-header parity: FAILED", file=sys.stderr)
         for error in errors:

@@ -38,5 +38,4 @@ CMake Error at /w/test/cmake/test_g2_processor_restore_sdk_consumer.cmake:21 (me
 
   The following tests FAILED:
 
-  	 1 - processor-restore-consumer (Timeout) examples host installed-sdk
-
+     1 - processor-restore-consumer (Timeout) examples host installed-sdk

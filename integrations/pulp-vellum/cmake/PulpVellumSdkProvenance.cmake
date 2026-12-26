@@ -39,7 +39,8 @@ function(pulp_vellum_sdk_dedicated_root root out)
         return()
     endif()
     # <directory>|<names allowed there besides vellum* and libvellum*>
-    foreach(_rule "|bin;include;lib;mirror;share" "bin|" "include|" "lib|cmake;pkgconfig"
+    # On Windows, Skia reads icudtl.dat from beside the executable.
+    foreach(_rule "|bin;include;lib;mirror;share" "bin|icudtl.dat" "include|" "lib|cmake;pkgconfig"
             "lib/cmake|" "lib/pkgconfig|" "share|doc" "share/doc|")
         string(REPLACE "|" ";" _fields "${_rule}")
         list(GET _fields 0 _dir)

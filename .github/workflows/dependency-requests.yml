@@ -75,7 +75,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tools/ci/run_without_network.sh cmake -S . -B build-pulp-only \
+          tools/ci/run_without_network.sh cmake -S . -B build-pulp-only -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_ENABLE_GPU=OFF \
             -DPULP_BUILD_TESTS=OFF \
@@ -97,7 +97,7 @@ jobs:
           set -euo pipefail
           # The control only has to ASK for Skia, so it skips the Skia
           # download; the request is noted before provisioning starts.
-          cmake -S . -B build-gpu-control \
+          cmake -S . -B build-gpu-control -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_ENABLE_GPU=ON \
             -DPULP_SKIA_AUTOFETCH=OFF \
@@ -115,7 +115,7 @@ jobs:
           # Skia, and with the network cut it must fail saying so.
           empty="$RUNNER_TEMP/empty-skia-cache"
           mkdir -p "$empty"
-          PULP_SKIA_CACHE_ROOT="$empty" tools/ci/run_without_network.sh cmake -S . -B build-nonet-control \
+          PULP_SKIA_CACHE_ROOT="$empty" tools/ci/run_without_network.sh cmake -S . -B build-nonet-control -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release -DPULP_ENABLE_GPU=ON -DPULP_BUILD_TESTS=OFF \
             -DPULP_BUILD_EXAMPLES=OFF > nonet-control.log 2>&1
           rc=$?

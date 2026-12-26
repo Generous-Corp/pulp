@@ -356,6 +356,15 @@ its ABI shape rather than as the only implemented backend. Patterns to mirror:
 - Pick factory descriptor by `info.unique_id` when set, else first
   available. Then fill the returned `PluginInfo` with any missing
   name / vendor / version / id fields from the descriptor.
+- Use the same descriptor classification for a scan, a path load and an
+  exact load. Inspect audio and note ports after initialization. Some
+  instruments accept external audio. Only a declared absence of audio input
+  ports establishes zero inputs. Preserve supplied channel counts when
+  a matching instance lacks the audio ports extension. Clear cached MIDI
+  and sidechain flags on every load, even on an ID match. A note-effect
+  descriptor can declare MIDI support. When note ports are available,
+  check the first port in each direction for a dialect the host supports.
+  Exercise both matching and fallback IDs with `pulp-test-clap-identity`.
 - The slot must own the `clap_host_t` it exposes to the plug-in; the
   plug-in stores the pointer and will deref it later.
 - After a successful `CLAP_EXT_STATE` restore, clear any cached host
@@ -2627,7 +2636,13 @@ Users can drag a row out of `PluginManagerPanel` and drop it onto a
 graph editor surface to add a plugin node. The panel itself stays
 surface-agnostic — it emits `on_row_drag_start` / `on_row_drag_end`
 callbacks with the row payload, and hosts wire the drop into whichever
-graph the cursor landed on.
+graph the cursor landed on. The Vellum panel (`pulp::vellum_graph`) also emits
+`on_row_drag_cancel` when a started drag is cancelled, for example because its
+window closed: tear down the drop preview there and add nothing.
+
+Any Vellum view whose `on_mouse_up` commits something (a drop, a connection, a
+selection) must override `on_mouse_cancel`. The base class forwards a cancel to
+`on_mouse_up`, so without the override a cancel commits.
 
 Panel contract:
 
@@ -3743,6 +3758,15 @@ including the Android NDK build. zix assumes any `__linux__` target has
 Android branch in `core/host/CMakeLists.txt` defines `HAVE_COPY_FILE_RANGE=0`.
 The `android-build` job runs only on main pushes (it is skipped for
 `pull_request` and `merge_group`), so a host-side C break shows up only there.
+
+### NOMINMAX is defined as empty on Windows
+
+`core/host/CMakeLists.txt` passes `NOMINMAX=`, not `NOMINMAX`, to
+`pulp-host-lilv`, like the root build and `pulp_add_plugin()`. A bare `NOMINMAX`
+defines it as `1`, so a source with its own plain `#define NOMINMAX` gets MSVC
+warning C4005 (macro redefinition), an error under `/WX`. Keep the `=` in any
+new Windows target. A header that defines `NOMINMAX` itself, such as
+`dl_shim.hpp`, still needs `#ifndef` around it: SDK users may set their own value.
 
 ## Saved identity documents
 

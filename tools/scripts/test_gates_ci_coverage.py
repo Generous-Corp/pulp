@@ -210,6 +210,25 @@ class GatesModeTests(unittest.TestCase):
         self.assertEqual(everything.stderr.count("fixture ran"), 5)
         self.assertNotIn("[long stages]", everything.stderr)
 
+    def test_failed_generated_manifests_skip_the_suites_after_them_unless_asked(self):
+        (self.root / "tools/scripts/gates_script_inputs.py").write_text(
+            "print('source-selftests: DRIFT')\nraise SystemExit(1)\n", encoding="utf-8")
+        late = self.root / "tools/scripts/text_encoding_lint.py"
+        late.write_text("print('late quick check ran')\n", encoding="utf-8")
+        self.commit_all()
+        failed = self.run_gates()
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("source-selftests: DRIFT", failed.stderr)
+        self.assertNotIn("fixture ran", failed.stderr)
+        self.assertIn("generated test manifests: fail in", failed.stderr)
+        self.assertIn("[long stages] NOT CHECKED: source suites", failed.stderr)
+        self.assertIn("gates: failed: generated test manifests\n", failed.stderr)
+        self.assertIn("late quick check ran", failed.stdout + failed.stderr)
+        everything = self.run_gates("--keep-going")
+        self.assertEqual(everything.returncode, 1, everything.stderr)
+        self.assertEqual(everything.stderr.count("fixture ran"), 5)
+        self.assertNotIn("[long stages]", everything.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1654,6 +1654,27 @@ pub fn fetch_and_extract(plan: &InstallPlan, tmp_dir: &Path) -> Result<Extracted
     locate_binaries_in_archive(tmp_dir)
 }
 
+/// The `tar` to unpack with. Git Bash puts GNU tar first on `PATH`, and GNU tar
+/// reads `C:\x.tar.gz` as a file on a remote host named C, so Windows uses its
+/// own `System32\tar.exe` when it is there.
+fn tar_program() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            return windows_tar_program(Path::new(&root));
+        }
+    }
+    PathBuf::from("tar")
+}
+
+fn windows_tar_program(system_root: &Path) -> PathBuf {
+    let candidate = system_root.join("System32").join("tar.exe");
+    if candidate.is_file() {
+        candidate
+    } else {
+        PathBuf::from("tar")
+    }
+}
+
 fn extract_archive(archive: &Path, dst: &Path, is_zip: bool) -> Result<()> {
     let archive_str = archive
         .to_str()
@@ -1663,7 +1684,7 @@ fn extract_archive(archive: &Path, dst: &Path, is_zip: bool) -> Result<()> {
         .ok_or_else(|| CliError::Other(format!("non-UTF8 dst path {}", dst.display())))?;
     // Windows' bsdtar handles ZIP via `tar -xf`; tar.gz uses `-xzf`.
     let flags = if is_zip { "-xf" } else { "-xzf" };
-    let s = Command::new("tar")
+    let s = Command::new(tar_program())
         .args([flags, archive_str, "-C", dst_str])
         .status()
         .map_err(|e| CliError::Other(format!("could not spawn tar: {e}")))?;

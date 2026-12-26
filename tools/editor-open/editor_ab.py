@@ -81,6 +81,7 @@ import cmath
 import json
 import os
 import math
+import operator
 import statistics
 import struct
 import subprocess
@@ -1149,6 +1150,28 @@ def read_wav(path):
     return struct.unpack(f"<{n}f", data[i:i + n * 4])
 
 
+# math.sumprod (Python 3.12) runs the sum of products in C; the fallback is the same sum.
+_sumprod = getattr(math, "sumprod", None) or (lambda p, q: sum(map(operator.mul, p, q)))
+
+
+def null_energies(a, b, channels, intervals, lag, stride=1):
+    """(energy of A, energy of A minus B) over every stride-th frame of `intervals`, B read `lag`
+    frames later. The intervals are half-open (lo, hi) frame ranges of A, in order, that B covers at
+    that lag; the stride counts through them as through one list of frames."""
+    sig = res = 0.0
+    phase = 0
+    for lo, hi in intervals:
+        start = lo + phase
+        phase = (start - hi) % stride
+        for c in range(channels):
+            x = a[start * channels + c:hi * channels:stride * channels]
+            y = b[(start + lag) * channels + c:(hi + lag) * channels:stride * channels]
+            d = tuple(map(operator.sub, x, y))
+            sig += _sumprod(x, x)
+            res += _sumprod(d, d)
+    return sig, res
+
+
 def first_event_ms(run):
     """Probe-clock time of the first injected input event, or None."""
     t = [sp[0] for s in run["steps"] for sp in s.get("event_spans", [])]
@@ -1185,14 +1208,7 @@ def aligned_null_db(a_run, b_run, rate=48000, channels=2, refine_ms=5.0, min_ove
         return None, None
 
     def ratio(lag, lo, hi, step):
-        sig = res = 0.0
-        for k in range(lo, hi, step):
-            ia, ib = k * channels, (k + lag) * channels
-            for c in range(channels):
-                x = a[ia + c]
-                d = x - b[ib + c]
-                sig += x * x
-                res += d * d
+        sig, res = null_energies(a, b, channels, [(lo, hi)], lag, step)
         return res / sig if sig > 0 else math.inf
 
     # Coarse search on the first 0.25 s of the common span, every 4th frame.
@@ -1971,8 +1987,6 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
     and the event lag. Or
     (None, None, 0, None) when it cannot be judged. A per-step difference in when audio changes is
     not seen here; overruns and render errors are separate gates."""
-    import bisect
-
     _, event_lag_ms = aligned_null_db(a_run, b_run, rate, channels)
     if event_lag_ms is None:
         return None, None, 0.0, None
@@ -1995,32 +2009,22 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
     a_spans = steady(a_run) if timed(a_run) else [
         (max(0, int((first_event_ms(a_run) - a_run["audio_start_ms"]) * rate / 1000)), fa)]
     b_spans = sorted(steady(b_run))
-    b_starts = [lo for lo, _ in b_spans]
+    # The frames of B inside one of its steady steps. Where two steps overlap, the later-starting
+    # one owns the frames from its start on.
+    b_cover = [(lo, min(hi, b_spans[i + 1][0]) if i + 1 < len(b_spans) else hi)
+               for i, (lo, hi) in enumerate(b_spans)] if timed(b_run) else [(0, fb)]
 
-    b_timed = timed(b_run)
-
-    def in_b_steady(j):
-        if not b_timed:
-            return True
-        i = bisect.bisect_right(b_starts, j) - 1
-        return i >= 0 and b_spans[i][0] <= j < b_spans[i][1]
+    def frames_at(lo, hi, lg):
+        """The (lo, hi) ranges of A inside the span that land in B's steady audio at lag lg."""
+        lo, hi = max(lo, -lg), min(hi, fb - lg)
+        cut = [(max(lo, s - lg), min(hi, e - lg)) for s, e in b_cover]
+        return [(s, e) for s, e in cut if s < e]
 
     min_frames = int(min_step_s * rate)
     lags = sorted({lg for base in (0, event_lag) for lg in range(base - refine, base + refine + 1)})
 
-    def energies(frames, lg, stride=1):
-        sig = res = 0.0
-        for k in frames[::stride]:
-            ia, ib = k * channels, (k + lg) * channels
-            for c in range(channels):
-                x = a[ia + c]
-                d = x - b[ib + c]
-                sig += x * x
-                res += d * d
-        return sig, res
-
     def ratio(frames, lg, stride=1):
-        sig, res = energies(frames, lg, stride)
+        sig, res = null_energies(a, b, channels, frames, lg, stride)
         return res / sig if sig > 0 else None
 
     results, total, sig_all, res_all = [], 0, 0.0, 0.0
@@ -2028,8 +2032,8 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
         lo, hi = max(lo, 0), min(hi, fa)
         best = None
         for lg in lags:
-            frames = [k for k in range(lo, hi) if 0 <= k + lg < fb and in_b_steady(k + lg)]
-            if len(frames) < min_frames:
+            frames = frames_at(lo, hi, lg)
+            if sum(e - s for s, e in frames) < min_frames:
                 continue
             r = ratio(frames, lg, 3)
             if r is None:
@@ -2040,13 +2044,13 @@ def steady_null_db(a_run, b_run, scripted=frozenset(), rate=48000, channels=2, m
         if best is None:
             continue
         _, lg, frames = best
-        sig, res = energies(frames, lg)
+        sig, res = null_energies(a, b, channels, frames, lg)
         if sig <= 0:
             continue
         results.append(lg)
         sig_all += sig
         res_all += res
-        total += len(frames)
+        total += sum(e - s for s, e in frames)
     if not results or total < min_steady_s * rate or sig_all <= 0:
         return None, None, total / rate, event_lag_ms
     # Pooled over the steps, each at its own lag: a dropout in one step must still count, which a
