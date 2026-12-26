@@ -92,7 +92,7 @@ class PulpTestDataCMakeTests(unittest.TestCase):
         if outside is not None:
             command.append(f"-DOUTSIDE_SOURCE={outside}")
         proc = subprocess.run(command,
-                              capture_output=True, text=True, timeout=180)
+                              capture_output=True, text=True, encoding="utf-8", timeout=180)
         # CMake wraps messages at 80 columns; compare on single spaces.
         proc.stderr = " ".join(proc.stderr.split())
         return proc
