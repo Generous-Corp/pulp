@@ -161,6 +161,10 @@ pub fn pinned_binary_if_present() -> Option<PathBuf> {
     pinned_binary_under(&pulp_home()?)
 }
 
+/// The SHA-256 of no bytes at all.
+const EMPTY_SHA256: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /// Compute a file's SHA-256 as lowercase hex by shelling out to the first
 /// available hasher (`sha256sum` → `shasum -a 256` → `certutil`). No crate.
 ///
@@ -168,6 +172,10 @@ pub fn pinned_binary_if_present() -> Option<PathBuf> {
 ///
 /// [`CliError::Other`] when no hasher is available or none produced a hash.
 pub fn sha256_hex(path: &Path) -> Result<String> {
+    // certutil refuses to hash an empty file, so answer for one here.
+    if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0) {
+        return Ok(EMPTY_SHA256.to_string());
+    }
     // sha256sum / shasum print "<hex>  <file>"; take the first hex token.
     for (prog, args) in [
         ("sha256sum", vec![path.to_string_lossy().into_owned()]),

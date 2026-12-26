@@ -8,6 +8,7 @@
 // Falls back to a single filename-derived entry if clap_entry can't be loaded
 // (missing symbol, deinit failure, etc.) so scan() stays best-effort.
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/scanner.hpp>
 #include "clap_descriptor_metadata.hpp"
 #include "plugin_identity_internal.hpp"
@@ -55,7 +56,7 @@ PluginInfo make_filename_fallback(const std::string& path) {
     PluginInfo info;
     info.path = path;
     info.format = PluginFormat::CLAP;
-    info.name = fs::path(path).stem().string();
+    info.name = detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
     info.unique_id = info.name;
     return info;
 }
@@ -194,7 +195,9 @@ std::vector<PluginInfo> scan_clap_bundle_descriptors(const std::string& path) {
         PluginInfo info;
         info.path = path;
         info.format = PluginFormat::CLAP;
-        info.name = desc->name ? desc->name : fs::path(path).stem().string();
+        info.name = desc->name
+                        ? desc->name
+                        : detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
         info.manufacturer = desc->vendor ? desc->vendor : "";
         info.version = desc->version ? desc->version : "";
         info.unique_id = desc->id ? desc->id : info.name;
