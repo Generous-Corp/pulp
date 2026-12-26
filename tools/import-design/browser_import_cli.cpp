@@ -839,8 +839,7 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
             const auto cropped_reference =
                 transient_capture / "validation-proof/reference-cropped.png";
             std::error_code crop_directory_error;
-            fs::create_directories(cropped_reference.parent_path(),
-                                   crop_directory_error);
+            fs::create_directories(cropped_reference.parent_path(), crop_directory_error);
             if (crop_directory_error) {
                 std::cerr << "Error: could not create cropped browser reference directory: "
                           << crop_directory_error.message() << "\n";
@@ -1010,16 +1009,16 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
         validation_ir.root.attributes["browser_authored_frame_x"] = "0";
         validation_ir.root.attributes["browser_authored_frame_y"] = "0";
     }
-    const auto comparison =
-        operations.validate_capture(validation_ir, {.reference = reference_image,
-                                                .rendered = rendered_path,
-                                                .diff = diff_path,
-                                                .width = render_width,
-                                                .height = render_height,
-                                                .fail_below_percent = request.fail_below_percent,
-                                                .require_canvas_ink = request.require_canvas_ink,
-                                                .backend = request.screenshot_backend,
-                                                .asset_base_directory = capture_asset_base});
+    const auto comparison = operations.validate_capture(
+        validation_ir, {.reference = reference_image,
+                        .rendered = rendered_path,
+                        .diff = diff_path,
+                        .width = render_width,
+                        .height = render_height,
+                        .fail_below_percent = request.fail_below_percent,
+                        .require_canvas_ink = request.require_canvas_ink,
+                        .backend = request.screenshot_backend,
+                        .asset_base_directory = capture_asset_base});
     if (!comparison.valid) {
         std::cerr << "Validation error: " << comparison.error << "\n";
         return BrowserImportFailure{1};

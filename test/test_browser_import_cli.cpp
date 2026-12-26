@@ -159,8 +159,7 @@ TEST_CASE("browser CLI crops an in-bounds authored frame once in a fresh workspa
         id::ImportPngImage pixels;
         pixels.width = 12;
         pixels.height = 10;
-        pixels.rgba.resize(static_cast<std::size_t>(pixels.width) * pixels.height * 4,
-                           0x7f);
+        pixels.rgba.resize(static_cast<std::size_t>(pixels.width) * pixels.height * 4, 0x7f);
         tree.write(transient / "browser.png", id::encode_png_rgba(pixels));
 
         pulp::view::DesignIR design_ir;
@@ -173,9 +172,14 @@ TEST_CASE("browser CLI crops an in-bounds authored frame once in a fresh workspa
         design_ir.root.attributes["browser_authored_frame_width"] = "4";
         design_ir.root.attributes["browser_authored_frame_height"] = "3";
         design_ir.root.attributes["browser_device_scale_factor"] = "2";
-        return id::BrowserHtmlCaptured{
-            "generic-html", std::move(design_ir), transient, {},
-            transient / "browser.png", {}, {}, {}};
+        return id::BrowserHtmlCaptured{"generic-html",
+                                       std::move(design_ir),
+                                       transient,
+                                       {},
+                                       transient / "browser.png",
+                                       {},
+                                       {},
+                                       {}};
     };
     operations.validate_capture = [&](const pulp::view::DesignIR& validation_ir,
                                       const id::BrowserCaptureValidationOptions& options) {
@@ -200,8 +204,8 @@ TEST_CASE("browser CLI crops an in-bounds authored frame once in a fresh workspa
         return false;
     };
 
-    const auto result = id::internal::run_browser_import_cli_with_operations(
-        request, "<html>", operations);
+    const auto result =
+        id::internal::run_browser_import_cli_with_operations(request, "<html>", operations);
     REQUIRE(std::holds_alternative<id::BrowserCapturedImport>(result));
     CHECK(saw_cropped_reference);
 }
