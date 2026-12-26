@@ -2593,10 +2593,26 @@ jobs:
             fi
             control_registry_args+=(--control-registry-digest "$control_registry_digest")
           fi
+          notice_source=.
+          notice_required="$(PYTHONPATH=tools/scripts python3 - "$publication_matrix" "${TAG#v}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from release_artifact_contents import ProductMatrix, sdk_license_texts_required
+
+          matrix, version = Path(sys.argv[1]), sys.argv[2]
+          print(int(sdk_license_texts_required(ProductMatrix.load(matrix, version), version)))
+          PY
+          )"
+          if [ "$notice_required" = 1 ]; then
+            notice_source="$(mktemp -d "$RUNNER_TEMP/release-notice-source.XXXXXX")"
+            git archive "$matrix_ref" NOTICE.md pulp.lock tools/deps tools/import-design \
+              | tar -xf - -C "$notice_source"
+          fi
           python3 tools/scripts/release_artifact_contents.py release-assets \
             --all-platforms --version "${TAG#v}" \
             --source-sha "$(git rev-parse "${TAG}^{commit}")" \
-            --source-dir . \
+            --source-dir "$notice_source" \
             --matrix "$publication_matrix" \
             "${control_registry_args[@]}"
 

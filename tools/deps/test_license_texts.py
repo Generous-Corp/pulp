@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import sys
 import tempfile
@@ -20,7 +19,6 @@ import notices  # noqa: E402
 
 MANIFEST = json.loads((ROOT / "tools/deps/manifest.json").read_text(encoding="utf-8"))
 NOTICE = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
-PLATFORMS = json.loads((ROOT / "tools/scripts/release_product_matrix.json").read_text(encoding="utf-8"))["platforms"]
 END = "OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."
 
 
@@ -102,43 +100,23 @@ class BundledTextTests(unittest.TestCase):
                     self.assertIn(phrase, generated(name))
 
 
-class SdkTests(unittest.TestCase):
-    """The packaging check, on the notices this checkout installs."""
-
-    MEMBERS = ("pulp-sdk/lib/libSDL3.a", "pulp-sdk/lib/libyogacore.a", "pulp-sdk/lib/libwgpu_native.so",
-               "pulp-sdk/lib/libpulp-canvas.a", "pulp-sdk/external/skia-build/build/x/lib/libskia.a")
-
+class SdkLicenseExpressionTests(unittest.TestCase):
     def setUp(self) -> None:
-        manifest, texts, errors = notices.build_manifest(
+        self.manifest, self.texts, errors = notices.build_manifest(
             MANIFEST["dependencies"], notices.notice_sections(NOTICE), "1.0.0")
         self.assertEqual(errors, [])
-        self.manifest, self.texts = manifest, {license_texts.NOTICES + rel: text for rel, text in texts.items()}
 
-    def problems(self, platform: str = "linux-x64", members: tuple[str, ...] = MEMBERS) -> list[str]:
+    def test_every_sdk_dependency_satisfies_its_declaration(self) -> None:
         for entry in self.manifest["entries"]:
-            text = self.texts.get(license_texts.NOTICES + entry["license_text"])
-            if text is not None:
-                entry["sha256"] = hashlib.sha256(text.encode()).hexdigest()
-        files = {**self.texts, "pulp-sdk/NOTICE.md": NOTICE,
-                 license_texts.NOTICES + "notices.json": json.dumps(self.manifest)}
-        return license_texts.sdk_problems(members, lambda name: files[name].encode(), platform)
-
-    def test_every_platform_passes(self) -> None:
-        for platform in PLATFORMS:
-            with self.subTest(platform=platform):
-                self.assertEqual(self.problems(platform), [])
-
-    def test_a_truncated_text_fails_even_with_a_matching_digest(self) -> None:
-        path = license_texts.NOTICES + "licenses/yoga.txt"
-        self.texts[path] = self.texts[path][:self.texts[path].index("IN NO EVENT")]
-        self.assertEqual(self.problems(), ["Yoga: MIT text without 'dealings in|use or performance of this software'",
-                                           "Yoga: no whole MIT text"])
+            with self.subTest(name=entry["name"]):
+                self.assertEqual(license_texts.missing_licenses(
+                    entry["license"], self.texts[entry["license_text"]], NOTICE), [])
 
     def test_a_text_that_is_empty_or_cut_anywhere_fails(self) -> None:
         for name, last in {"yoga": "dealings in", "serd": "PERFORMANCE", "nanosvg": "removed or altered",
                            "inter": "OTHER DEALINGS", "pugixml": "DEALINGS IN", "icu": "USE OR PERFORMANCE",
                            "dr-libs": "OTHER DEALINGS"}.items():
-            whole = self.texts[f"{license_texts.NOTICES}licenses/{name}.txt"]
+            whole = self.texts[f"licenses/{name}.txt"]
             declared = next(entry["license"] for entry in self.manifest["entries"]
                             if entry["license_text"] == f"licenses/{name}.txt")
             self.assertEqual(license_texts.missing_licenses(declared, whole, NOTICE), [])
@@ -146,46 +124,68 @@ class SdkTests(unittest.TestCase):
             for size in range(0, end, max(1, end // 25)):
                 with self.subTest(name=name, size=size):
                     self.assertEqual(license_texts.missing_licenses(declared, whole[:size], NOTICE), [declared])
-        self.texts[license_texts.NOTICES + "licenses/yoga.txt"] = ""
-        self.assertEqual(self.problems(), ["Yoga: no whole MIT text"])
 
-    def test_a_text_without_its_conditions_fails(self) -> None:
-        for name, start, end in (("yoga", "The above copyright notice", "THE SOFTWARE IS"),
-                                 ("dawn", "1. Redistributions of", "THIS SOFTWARE IS")):
-            path = f"{license_texts.NOTICES}licenses/{name}.txt"
-            text = self.texts[path]
-            with self.subTest(name=name):
-                self.texts[path] = text[:text.index(start)] + text[text.index(end):]
-                self.assertTrue(self.problems()[0].startswith(("Yoga: MIT text without", "Dawn: BSD-3-Clause text")))
-            self.texts[path] = text
+    def test_spdx_grouping_precedence_and_malformed_expressions(self) -> None:
+        isc = self.texts["licenses/serd.txt"]
+        mit = self.texts["licenses/yoga.txt"]
+        for expression, text, present in (
+            ("ISC OR MIT", isc, True),
+            ("ISC AND (MIT OR Zlib)", isc, False),
+            ("(BSD-3-Clause AND ISC) OR MIT", mit, True),
+            ("ISC OR MIT AND Zlib", isc, True),
+            ("(ISC OR MIT) AND (Zlib OR (BSD-3-Clause AND MIT))", isc + mit, False),
+            ("MIT WITH LLVM-exception", mit, False),
+        ):
+            with self.subTest(expression=expression):
+                self.assertEqual(not license_texts.missing_licenses(expression, text, ""), present)
+        for expression in ("MIT OR", "(MIT", "MIT XOR ISC", "MIT WITH )", "MIT | ISC"):
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                license_texts.missing_licenses(expression, mit, "")
 
-    def test_every_license_of_an_and_expression_is_needed(self) -> None:
-        text = self.texts[license_texts.NOTICES + "licenses/serd.txt"]
-        self.assertEqual(license_texts.missing_licenses("ISC OR MIT", text, ""), [])
-        self.assertEqual(license_texts.missing_licenses("ISC AND (MIT OR Zlib)", text, ""), ["(MIT OR Zlib)"])
-        self.assertEqual(license_texts.missing_licenses("Apache-2.0", "Licensed under the Apache License, Version 2.0",
-                                                        ""), ["Apache-2.0"])
+    def test_fragments_and_nested_licenses_do_not_satisfy_primary_declarations(self) -> None:
+        for license_id, text, notice in (
+            ("Apache-2.0", "Licensed under the Apache License, Version 2.0", "END OF TERMS AND CONDITIONS"),
+            ("OFL-1.1", "see the Inter entry above for the full license text",
+             "## Other Font\n" + self.texts["licenses/inter.txt"]),
+            ("LicenseRef-PublicDomain", "This software is not in the public domain.", ""),
+            ("MIT", license_texts.render("Bundle", ["pin"], self.texts["licenses/yoga.txt"]), ""),
+        ):
+            with self.subTest(license=license_id):
+                self.assertEqual(license_texts.missing_licenses(license_id, text, notice), [license_id])
 
-    def test_texts_missing_inside_skia_fail(self) -> None:
-        path = license_texts.NOTICES + "licenses/skia.txt"
-        self.texts[path] = self.texts[path].partition("License texts: Skia")[0]
-        self.assertEqual(self.problems(), ["Skia: 0 complete blocks of license texts, not one"])
+    def test_apache_reference_needs_the_named_license_and_complete_appendix(self) -> None:
+        self.assertEqual(
+            license_texts.missing_licenses(
+                "Apache-2.0",
+                "Licensed under the Apache License, Version 2.0",
+                NOTICE,
+            ),
+            ["Apache-2.0"],
+        )
 
-    def test_texts_for_another_skia_build_fail(self) -> None:
-        self.assertEqual(len(self.problems("linux-riscv64")), 2)
+    def test_library_inventory_folds_paths_and_rejects_unlisted_names(self) -> None:
+        self.assertEqual(
+            list(license_texts.uncovered_libraries(
+                {"pulp-sdk/lib/libSDL3-static.SO", "pulp-sdk/bin/new.DLL"},
+                set(),
+                "linux-x64",
+                [{"required_by": ["SDL3-static"]}],
+            )),
+            ["pulp-sdk/bin/new.DLL"],
+        )
 
-    def test_a_library_without_an_entry_fails(self) -> None:
-        self.assertEqual(self.problems(members=("pulp-sdk/lib/fastgltf.lib", "pulp-sdk/lib/newlib.lib")),
-                         ["newlib: no entry in the notices manifest names this library"])
+    def test_oversize_notice_is_rejected_before_license_scanning(self) -> None:
+        with self.assertRaises(ValueError):
+            license_texts.truncations("x" * (license_texts.MAX_NOTICE_BYTES + 1))
 
-    def test_a_missing_or_changed_text_file_fails(self) -> None:
-        with mock.patch.object(hashlib, "sha256", return_value=mock.Mock(hexdigest=lambda: "0" * 64)):
-            files = {**self.texts, "pulp-sdk/NOTICE.md": NOTICE,
-                     license_texts.NOTICES + "notices.json": json.dumps(self.manifest)}
-            changed = license_texts.sdk_problems((), lambda name: files[name].encode(), "linux-x64")
-        self.assertIn("Yoga: the license text does not have the recorded SHA-256", changed)
-        del self.texts[license_texts.NOTICES + "licenses/yoga.txt"]
-        self.assertIn("missing or damaged", self.problems()[0])
+    def test_source_lines_cannot_consume_the_digest_or_body(self) -> None:
+        body = "source extra\ntext\n"
+        valid = license_texts.render("Bundle", ["pin"], body)
+        malformed = valid.replace("texts sha256 ", "unexpected header\ntexts sha256 ")
+        text = malformed + valid.replace("Bundle", "Second")
+        self.assertEqual(license_texts.block_problems("Bundle", text, ["pin"]),
+                         ["Bundle: 0 complete blocks of license texts, not one"])
+        self.assertEqual(license_texts.block_problems("Second", text, ["pin"]), [])
 
 
 if __name__ == "__main__":

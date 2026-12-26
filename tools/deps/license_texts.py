@@ -6,14 +6,15 @@ followed by its conditions and disclaimer before the next grant starts, so a com
 license further down never hides a truncated one. `missing_licenses` finds a text that
 is empty or cut before its grant ends. `block_problems` checks a file that
 bundled_license_texts.py wrote, alone or inside a notices entry, against the digest
-it carries. `sdk_problems` checks an SDK package.
+it carries. `uncovered_libraries` checks SDK library attribution.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterator
+from pathlib import PurePosixPath
 
 # (license, pattern that opens the grant, patterns that must follow it before the next
 # license opens). They are compared without case, whitespace or comment marks.
@@ -38,15 +39,13 @@ FAMILIES = (
     ("OFL-1.1", "sil open font license version 1.1 - 26 february 2007",
      ("permission (?:&|and) conditions", "termination", "other dealings in the font software")),
 )
-# (license, phrase that applies it, phrase that ends its full text, which NOTICE.md may hold)
-REFERENCES = (
-    ("Apache-2.0", "licensed under the apache license, version 2.0", "end of terms and conditions"),
-    ("OFL-1.1", "see the inter entry above for the full license text", "other dealings in the font software"),
-    ("LicenseRef-PublicDomain", "public domain", ""),
+SPDX_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+:-]*|[()]")
+BLOCK_START = "License texts: "
+LIBRARY = re.compile(
+    r"(?:\.(?:a|lib|dll|dylib|so|bundle|node|pyd|rlib))(?:\.\d+)*$",
+    re.IGNORECASE,
 )
-BLOCK = re.compile(r"^License texts: (?P<name>.+)\n(?P<sources>(?:source .+\n)+)"
-                   r"texts sha256 (?P<digest>[0-9a-f]{64})\n(?P<body>.*?)^End of license texts: (?P=name)$",
-                   re.M | re.S)
+MAX_NOTICE_BYTES = 4 * 1024 * 1024
 
 
 def flatten(text: str) -> str:
@@ -56,6 +55,8 @@ def flatten(text: str) -> str:
 
 def licenses(text: str) -> list[tuple[str, list[str]]]:
     """(license, missing phrases) for each license that opens in `text`."""
+    if len(text.encode("utf-8")) > MAX_NOTICE_BYTES:
+        raise ValueError("license text exceeds the notice size limit")
     flat = flatten(text)
     opened = sorted((match.start(), family, phrases) for family, opener, phrases in FAMILIES
                     for match in re.finditer(opener, flat))
@@ -70,14 +71,74 @@ def truncations(text: str) -> list[str]:
 
 
 def missing_licenses(declared: str, text: str, notice: str) -> list[str]:
-    """The licenses of the SPDX expression `declared` that `text` does not hold whole.
+    """Return unsatisfied terms of an SPDX expression. Invalid syntax raises ValueError."""
+    primary = without_whole_blocks(text)
+    flat = flatten(primary)
+    whole = {family for family, missing in licenses(primary) if not missing}
+    _, apache, appendix = notice.partition("# Appendix: Apache License 2.0 (full text)\n")
+    appendix_flat = flatten(appendix)
+    if (
+        apache
+        and flat.count("apache license, version 2.0") >= 2
+        and "licensed under the apache license, version 2.0" in flat
+        and len(appendix_flat) >= 10_000
+        and "end of terms and conditions" in appendix_flat
+    ):
+        whole.add("Apache-2.0")
+    _, inter, sections = notice.partition("## Inter\n")
+    if (inter and "see the inter entry above for the full license text" in flat
+            and ("OFL-1.1", []) in licenses(sections.partition("\n## ")[0])):
+        whole.add("OFL-1.1")
+    if re.search(
+        r"public domain \(the tweetnacl authors disclaim all copyright;",
+        flat,
+    ):
+        whole.add("LicenseRef-PublicDomain")
 
-    One side of an OR is enough. A license without a rule here is never found.
-    """
-    flat, full = flatten(text), flatten(text + notice)
-    whole = {family for family, missing in licenses(text) if not missing}
-    whole |= {name for name, applies, end in REFERENCES if applies in flat and end in full}
-    return [part for part in declared.split(" AND ") if not whole & set(part.strip("()").split(" OR "))]
+    tokens = list(SPDX_TOKEN.finditer(declared))
+    if (not tokens or len(tokens) > 128
+            or SPDX_TOKEN.sub("", declared).strip()):
+        raise ValueError(f"invalid SPDX expression: {declared!r}")
+    position = 0
+
+    def take() -> str:
+        nonlocal position
+        if position == len(tokens):
+            raise ValueError(f"incomplete SPDX expression: {declared!r}")
+        token = tokens[position][0]
+        position += 1
+        return token
+
+    def atom() -> bool:
+        token = take()
+        if token == "(":
+            result = expression("OR")
+            if take() != ")":
+                raise ValueError(f"unclosed SPDX group: {declared!r}")
+            return result
+        if token in {"AND", "OR", "WITH", ")"}:
+            raise ValueError(f"unexpected SPDX token: {token}")
+        if position < len(tokens) and tokens[position][0] == "WITH":
+            take()
+            exception = take()
+            if exception in {"AND", "OR", "WITH", "(", ")"}:
+                raise ValueError(f"invalid SPDX exception: {exception}")
+            token += " WITH " + exception
+        return token in whole
+
+    def expression(operator: str) -> bool:
+        term = atom if operator == "AND" else lambda: expression("AND")
+        found = term()
+        while position < len(tokens) and tokens[position][0] == operator:
+            take()
+            right = term()
+            found = (found and right) if operator == "AND" else (found or right)
+        return found
+
+    found = expression("OR")
+    if position != len(tokens):
+        raise ValueError(f"unexpected SPDX token: {tokens[position][0]}")
+    return [] if found else [declared]
 
 
 def digest(body: str) -> str:
@@ -89,76 +150,103 @@ def render(name: str, sources: list[str], body: str) -> str:
             + f"texts sha256 {digest(body)}\n{body}End of license texts: {name}\n")
 
 
+def blocks(text: str) -> Iterator[tuple[int, int, str, list[str], str, str]]:
+    """Yield spans and fields of complete generated blocks."""
+    start = offset = 0
+    name = recorded = ""
+    sources: list[str] = []
+    body: list[str] = []
+    for line in text.splitlines(keepends=True):
+        value = line.removesuffix("\n")
+        if value.startswith(BLOCK_START):
+            start, name = offset, value.removeprefix(BLOCK_START)
+            recorded, sources, body = "", [], []
+        elif name and not recorded:
+            if value.startswith("source ") and len(value) > len("source "):
+                sources.append(value.removeprefix("source "))
+            elif sources and re.fullmatch(r"texts sha256 [0-9a-f]{64}", value):
+                recorded = value.removeprefix("texts sha256 ")
+            else:
+                name = ""
+        elif name:
+            if value == f"End of license texts: {name}":
+                yield start, offset + len(value), name, sources, recorded, "".join(body)
+                name = ""
+            else:
+                body.append(line)
+        offset += len(line)
+
+
 def without_whole_blocks(text: str) -> str:
-    """`text` without its generated blocks that match their digest: those were checked when written."""
-    return BLOCK.sub(lambda block: block[0] if digest(block["body"]) != block["digest"] else "", text)
+    """Remove generated blocks whose bodies match their digest."""
+    kept = []
+    end = 0
+    for start, stop, _, _, recorded, body in blocks(text):
+        if digest(body) == recorded:
+            kept.append(text[end:start])
+            end = stop
+    return "".join(kept) + text[end:]
 
 
 def block_problems(name: str, text: str, sources: list[str]) -> list[str]:
-    """What is wrong with the generated texts for `name` in `text`.
-
-    Each of `sources` must start one of the block's source lines.
-    """
-    blocks = [match for match in BLOCK.finditer(text) if match["name"] == name]
-    if len(blocks) != 1:
-        return [f"{name}: {len(blocks)} complete blocks of license texts, not one"]
-    block = blocks[0]
+    """What is wrong with the generated texts for `name` in `text`."""
+    matching = [(found, recorded, body) for _, _, label, found, recorded, body in blocks(text)
+                if label == name]
+    if len(matching) != 1:
+        return [f"{name}: {len(matching)} complete blocks of license texts, not one"]
+    found, recorded, body = matching[0]
     problems = []
-    if digest(block["body"]) != block["digest"]:
+    if digest(body) != recorded:
         problems.append(f"{name}: the license texts are truncated or were edited")
-    found = [line.removeprefix("source ") for line in block["sources"].splitlines()]
     problems += [f"{name}: the license texts do not cover {source}" for source in sources
                  if not any(line.startswith(source) for line in found)]
     return problems
 
 
 NOTICES = "pulp-sdk/share/pulp/notices/"
-# A shipped library, the CMake target it is known under in the notices manifest where
-# the two names differ.
-TARGETS = {"SDL3": "SDL3-static", "wgpu_native": "webgpu"}
-LIBRARY = re.compile(r"pulp-sdk/(lib|external/skia-build)/(?:.+/)?(?:lib)?([^/]+?)"
-                     r"(?:\.(?:a|lib|dll|dylib|so))+(?:\.\d+)*$")
-SKIA_BUILDS = {"darwin-arm64": "mac-universal", "darwin-x64": "mac-universal",
-               "windows-x64": "win-x64", "windows-arm64": "win-arm64"}
+SKIA_BUILDS = {
+    "darwin-arm64": "mac", "darwin-x64": "mac",
+    "linux-arm64": "linux", "linux-x64": "linux",
+    "windows-arm64": "win", "windows-x64": "win",
+}
+# The pinned desktop release assets have the same component names across slices.
+SKIA_COMPONENTS = (
+    "dawn_combined", "jsonreader", "skia", "skottie", "skparagraph", "skresources",
+    "sksg", "skshaper", "skunicode_core", "skunicode_icu", "svg",
+)
+TARGETS = {"sdl3": "sdl3-static", "wgpu_native": "webgpu", "v8": "v8::v8"}
 
 
-def sdk_problems(members: Iterable[str], read: Callable[[str], bytes], platform: str) -> list[str]:
-    """What is missing from the license texts of an SDK package.
+def skia_members(platform: str) -> set[str]:
+    if platform not in SKIA_BUILDS:
+        return set()
+    layout = f"pulp-sdk/external/skia-build/build/{SKIA_BUILDS[platform]}-gpu/lib/release"
+    if platform == "windows-arm64":
+        layout += "/arm64"
+    windows = platform.startswith("windows-")
+    return {f"{layout}/{stem}.lib" if windows else f"{layout}/lib{stem}.a"
+            for stem in SKIA_COMPONENTS}
 
-    Every third-party library in the package needs an entry in the notices manifest, and
-    every entry a whole text. Skia, Dawn and SDL3 contain further libraries, so theirs
-    must include the generated texts, for this platform's Skia build.
-    """
-    try:
-        entries = json.loads(read(NOTICES + "notices.json"))["entries"]
-        texts = {entry["name"]: read(NOTICES + entry["license_text"]) for entry in entries}
-        declared = {entry["name"]: entry["license"] for entry in entries}
-        targets = {target: entry["name"] for entry in entries for target in entry["required_by"]}
-        notice = read("pulp-sdk/NOTICE.md").decode()
-        problems = [f"{entry['name']}: the license text does not have the recorded SHA-256" for entry in entries
-                    if hashlib.sha256(texts[entry["name"]]).hexdigest() != entry["sha256"]]
-        decoded = {name: text.decode() for name, text in texts.items()}
-    except (KeyError, TypeError, ValueError) as error:
-        return [f"the notices manifest or a text it names is missing or damaged: {error!r}"]
-    for name, text in decoded.items():
-        problems += [f"{name}: {problem}" for problem in truncations(without_whole_blocks(text))]
-        problems += [f"{name}: no whole {license_id} text"
-                     for license_id in missing_licenses(declared[name], text, notice)]
-    needed = set()
-    for member in members:
-        library = LIBRARY.fullmatch(member)
-        if not library or library[1] == "lib" and library[2].startswith("pulp-"):
+
+def uncovered_libraries(members: set[str], first_party: set[str], platform: str,
+                        entries: list[dict]) -> Iterator[str]:
+    """Find libraries without attribution in the trusted SDK notice sources."""
+    known_targets = {
+        target.casefold() for entry in entries for target in entry["required_by"]
+    }
+    bundled = {name.casefold() for name in skia_members(platform)}
+    first_party = {name.casefold() for name in first_party}
+    for original in sorted(members):
+        member = original.casefold()
+        if member in first_party or member in bundled:
             continue
-        if library[1] != "lib":
-            needed |= {"Skia", "Dawn"}
-        else:
-            name = targets.get(TARGETS.get(library[2], library[2]))
-            if name is None:
-                problems.append(f"{library[2]}: no entry in the notices manifest names this library")
-            elif name == "SDL3":
-                needed.add(name)
-    build = SKIA_BUILDS.get(platform, platform)
-    for name in sorted(needed):
-        source = "SDL3 " if name == "SDL3" else f"skia-build-{build}-gpu-release.zip "
-        problems += block_problems(name, decoded.get(name, ""), [source])
-    return problems
+        leaf = PurePosixPath(member).name
+        suffix = LIBRARY.search(leaf)
+        if suffix is None:
+            continue
+        stem = leaf[:suffix.start()].removesuffix(".dll")
+        targets = {TARGETS.get(name, name) for name in (stem, stem.removeprefix("lib"))}
+        if (member.rpartition("/")[0] in {"pulp-sdk/lib", "pulp-sdk/bin"}
+                and not known_targets.isdisjoint(targets)):
+            continue
+        yield original

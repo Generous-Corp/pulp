@@ -679,9 +679,9 @@ Copy a license text whole, from the pinned revision. The strict audit fails on a
 BSD, zlib or MIT text that stops early, also when a whole one follows in the same
 section. Skia, Dawn and SDL3 contain more libraries than NOTICE.md lists; their
 `notice_texts` files (`tools/deps/NOTICE-<name>.txt`) are written by
-`python3 tools/deps/bundled_license_texts.py --write`, never by hand. The release
-check `sdk_problems` in `tools/deps/license_texts.py` refuses an SDK package that
-ships a third-party library no notices entry names in `required_by`.
+`python3 tools/deps/bundled_license_texts.py --write`, never by hand.
+The release verifier regenerates the notices from the release checkout and
+refuses libraries outside its first-party and third-party inventories.
 
 ## Prebuilt platform slices
 

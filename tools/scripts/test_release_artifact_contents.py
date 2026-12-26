@@ -328,6 +328,24 @@ def cli_ui_mode_payload(ui_from_vellum: bool) -> bytes:
                         "ui_from_vellum": ui_from_vellum}) + "\n").encode()
 
 
+def make_fixture_notices() -> dict[str, bytes]:
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.run(
+            [sys.executable, str(ROOT / "tools/deps/notices.py"), "--out", td,
+             "--sdk-version", VERSION],
+            check=True, capture_output=True,
+        )
+        output = Path(td)
+        return {
+            "pulp-sdk/NOTICE.md": (ROOT / "NOTICE.md").read_bytes(),
+            **{f"pulp-sdk/share/pulp/notices/{path.relative_to(output).as_posix()}": path.read_bytes()
+               for path in output.rglob("*") if path.is_file()},
+        }
+
+
+FIXTURE_NOTICES = make_fixture_notices()
+
+
 def member_payload(name: str, platform: str = "linux-x64") -> bytes:
     if name == rac.CLI_UI_MODE_MEMBER:
         return cli_ui_mode_payload(False)
@@ -345,16 +363,8 @@ def member_payload(name: str, platform: str = "linux-x64") -> bytes:
         rac.CONTROL_STANDALONE_HOST_SDK_MEMBER,
     }:
         return standalone_host_payload()
-    if name == "pulp-sdk/share/pulp/notices/notices.json":
-        return json.dumps({"entries": [{
-            "name": "VST3 SDK", "license_text": "licenses/vst3-sdk.txt",
-            "license": "LicenseRef-PublicDomain", "sha256": hashlib.sha256(b"public domain").hexdigest(),
-            # The third-party libraries the fixtures put into an SDK.
-            "required_by": ["vst3-sdk", "ausdk", "webgpu", "optional", "vellum-runtime",
-                            *(f"static-{little}-{wide}" for little in (True, False) for wide in (True, False))],
-        }]}).encode()
-    if name == "pulp-sdk/share/pulp/notices/licenses/vst3-sdk.txt":
-        return b"public domain"
+    if name in FIXTURE_NOTICES:
+        return FIXTURE_NOTICES[name]
     if name == "pulp-sdk/version.txt":
         return f"{VERSION}\n".encode()
     if name == "pulp-sdk/sdk_build_type.txt":
@@ -459,6 +469,9 @@ def write_archive(
 ) -> None:
     mode_overrides = mode_overrides or {}
     payload_overrides = payload_overrides or {}
+    if "pulp-sdk/share/pulp/notices/notices.json" in members:
+        members = members | (FIXTURE_NOTICES.keys() - {"pulp-sdk/NOTICE.md",
+                                                         "pulp-sdk/share/pulp/notices/licenses/vst3-sdk.txt"})
     if as_zip:
         with zipfile.ZipFile(path, "w") as archive:
             for name in sorted(members):
@@ -723,25 +736,177 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 empty = {manifest: json.dumps({"entries": []}).encode()}
                 write_archive(path, sdk, as_zip=platform.startswith("windows-"),
                               platform=platform, payload_overrides=empty)
-                with self.assertRaisesRegex(rac.ContentError, "incomplete license texts: .*vst3-sdk"):
+                with self.assertRaisesRegex(rac.ContentError, "incomplete license texts: .*notices.json"):
                     rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
-                rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA,
-                                       replace(rac.DEFAULT_MATRIX, sdk_license_texts_floor="999999.0.0"))
         floor = rac.DEFAULT_MATRIX.sdk_license_texts_floor
         self.assertIn(manifest, rac.required_sdk_members("linux-x64", rac.DEFAULT_MATRIX, floor))
         self.assertNotIn(manifest, rac.required_sdk_members("linux-x64", rac.DEFAULT_MATRIX, "1.310.0"))
 
+    def test_current_matrix_must_declare_license_floor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "matrix.json"
+            doc = json.loads(rac.DEFAULT_MATRIX_PATH.read_bytes())
+            del doc["sdk_license_texts_floor"]
+            path.write_text(json.dumps(doc))
+            old = rac.ProductMatrix.load(path)
+            self.assertNotIn("pulp-sdk/share/pulp/notices/notices.json",
+                             rac.required_sdk_members("linux-x64", old, "1.310.0"))
+            with self.assertRaisesRegex(rac.ContentError, "missing sdk_license_texts_floor"):
+                rac.required_sdk_members("linux-x64", old, VERSION)
+
     def test_the_relocated_verifier_loads_license_texts_from_the_checkout(self) -> None:
-        with tempfile.TemporaryDirectory() as td, mock.patch.dict(sys.modules), mock.patch.object(
-            rac, "__file__", str(Path(td) / "a/b/release_artifact_contents.py")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_platform(root, "linux-x64")
+            sdk = root / rac.sdk_asset_name("linux-x64")
+            relative = root / "relocated/release_artifact_contents.py"
+            (root / "license_texts.py").write_text("sdk_problems = lambda *args: []\n")
+            rac.verify_sdk_archive(sdk, "linux-x64", VERSION, SOURCE_SHA)
+            for cached in (False, True):
+                with self.subTest(cached=cached), mock.patch.dict(sys.modules), mock.patch.object(
+                    rac, "__file__", str(relative)
+                ), mock.patch.object(sys, "path", [str(root), *sys.path]), mock.patch.dict(
+                    os.environ, {"GITHUB_WORKSPACE": td}
+                ):
+                    sys.modules.pop("license_texts", None)
+                    if cached:
+                        sys.modules["license_texts"] = mock.Mock(sdk_problems=lambda *args: [])
+                    with self.assertRaisesRegex(rac.ContentError, "could not load license_texts.py"):
+                        rac.verify_sdk_archive(sdk, "linux-x64", VERSION, SOURCE_SHA)
+                    os.environ["GITHUB_WORKSPACE"] = str(ROOT)
+                    rac.verify_sdk_archive(sdk, "linux-x64", VERSION, SOURCE_SHA)
+
+    def test_sdk_refuses_archive_supplied_notice_expectations(self) -> None:
+        prefix = "pulp-sdk/share/pulp/notices/"
+        manifest = prefix + "notices.json"
+        for mode in ("relabel", "substitute", "omit-vst3", "forge-skia"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
+                doc = json.loads(FIXTURE_NOTICES[manifest])
+                entries = {entry["name"]: entry for entry in doc["entries"]}
+                overrides = {}
+                if mode == "omit-vst3":
+                    doc["entries"].remove(entries["VST3 SDK"])
+                    entries["Yoga"]["required_by"].append("vst3-sdk")
+                else:
+                    entry = entries["Skia" if mode == "forge-skia" else "VST3 SDK"]
+                    path = prefix + entry["license_text"]
+                    if mode == "forge-skia":
+                        primary, _, block = FIXTURE_NOTICES[path].partition(b"License texts: Skia\n")
+                        header = block.splitlines(keepends=True)
+                        source_lines = b"".join(line for line in header if line.startswith(b"source "))
+                        body = b"An incomplete bundled notice.\n"
+                        payload = (primary + b"License texts: Skia\n" + source_lines + b"texts sha256 "
+                                   + hashlib.sha256(body).hexdigest().encode()
+                                   + b"\n" + body + b"End of license texts: Skia\n")
+                    elif mode == "relabel":
+                        entry["license"] = "LicenseRef-PublicDomain"
+                        payload = b"public domain"
+                    else:
+                        payload = FIXTURE_NOTICES[prefix + "licenses/yoga.txt"]
+                    entry["sha256"] = hashlib.sha256(payload).hexdigest()
+                    overrides[path] = payload
+                overrides[manifest] = json.dumps(doc).encode()
+                root = Path(td)
+                _, sdk = make_platform(root, "linux-x64")
+                path = root / rac.sdk_asset_name("linux-x64")
+                if mode == "forge-skia":
+                    sdk.add("pulp-sdk/external/skia-build/build/linux-gpu/lib/Release/libskia.a")
+                write_archive(path, sdk, as_zip=False, payload_overrides=overrides)
+                with self.assertRaisesRegex(rac.ContentError, "notices.json differs from the release checkout"):
+                    rac.verify_sdk_archive(path, "linux-x64", VERSION, SOURCE_SHA)
+
+    def test_sdk_refuses_unknown_libraries_anywhere_in_the_tree(self) -> None:
+        platform = "linux-x64"
+        for extra in ("pulp-sdk/bin/nested/new.DLL", "pulp-sdk/lib/libpulp-unlisted.so",
+                      "pulp-sdk/external/skia-build/build/linux-gpu/lib/Release/libnew.a"):
+            with self.subTest(member=extra), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                _, sdk = make_platform(root, platform)
+                path = root / rac.sdk_asset_name(platform)
+                write_archive(path, sdk | {extra}, as_zip=False)
+                with self.assertRaisesRegex(rac.ContentError, "no trusted license attribution"):
+                    rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA)
+
+    def test_sdk_refuses_ambiguous_or_oversize_manifest_before_reading_texts(self) -> None:
+        manifest = "pulp-sdk/share/pulp/notices/notices.json"
+        original = FIXTURE_NOTICES[manifest]
+        doc = json.loads(original)
+        doc["entries"] += [doc["entries"][0]]
+        for payload, message in (
+            (b'{"schema": "ignored", ' + original.lstrip()[1:], "duplicate key"),
+            (json.dumps(doc).encode(), "differs from the release checkout"),
+            (b" " * 65536 + original, "exceeds read limit"),
         ):
-            sys.modules.pop("license_texts", None)
-            with mock.patch.dict(os.environ, {"GITHUB_WORKSPACE": td}), self.assertRaisesRegex(
-                rac.ContentError, "could not load license_texts.py"
+            with self.subTest(problem=message), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                _, sdk = make_platform(root, "linux-x64")
+                path = root / rac.sdk_asset_name("linux-x64")
+                write_archive(path, sdk, as_zip=False, payload_overrides={manifest: payload})
+                original_read = rac.Archive.read
+                reads = []
+
+                def record_read(archive, member, **kwargs):
+                    if "/notices/licenses/" in member:
+                        reads.append(member)
+                    return original_read(archive, member, **kwargs)
+
+                with mock.patch.object(rac.Archive, "read", record_read):
+                    with self.assertRaisesRegex(rac.ContentError, message):
+                        rac.verify_sdk_archive(path, "linux-x64", VERSION, SOURCE_SHA)
+                self.assertEqual(reads, [])
+
+    def test_bundled_vellum_notices_and_libraries_use_the_pinned_inventory(self) -> None:
+        platform = "darwin-arm64"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _, sdk = make_platform(root, platform)
+            path = root / rac.sdk_asset_name(platform)
+            receipt = "pulp-sdk/share/pulp/vellum-sdk-manifest.txt"
+            namespace = "pulp-sdk/share/pulp/vellum-sdk/1.0.0/"
+            library = "sdk/lib/libvellum-runtime.a"
+            notice = "sdk/share/doc/Vellum/NOTICE.md"
+            text = b"Vellum notice fixture.\n"
+            saved_digest = "a" * 64
+            inventory = (f"pulp.vellum-sdk-manifest.v3\t{saved_digest}\n"
+                         f"file\t{hashlib.sha256(text).hexdigest()}\t{notice}\n"
+                         f"file\t{'b' * 64}\t{library}\n").encode()
+            (root / "pulp.lock").write_text(json.dumps({"vellum": {
+                "tag": "v1.0.0", "sdk": {platform: {
+                    "digest": saved_digest, "manifest_digest": hashlib.sha256(inventory).hexdigest(),
+                }},
+            }}))
+            (root / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
+            (root / "NOTICE.md").symlink_to(ROOT / "NOTICE.md")
+            payloads = {
+                receipt: inventory, namespace + notice: text, namespace + library: b"archive",
+                "pulp-sdk/NOTICE.md": FIXTURE_NOTICES["pulp-sdk/NOTICE.md"] + b"\n## Vellum SDK\n\n" + text,
+            }
+            sdk.update(payloads)
+            for member, changed, error in (
+                (None, None, None),
+                (receipt, inventory + b"\n", "differs from the release lock"),
+                (namespace + notice, b"altered", "differs from the pinned Vellum notice"),
+                (namespace + "sdk/lib/libunknown.a", b"archive", "no trusted license attribution"),
             ):
-                rac._license_texts()
-            with mock.patch.dict(os.environ, {"GITHUB_WORKSPACE": str(ROOT)}):
-                self.assertTrue(rac._license_texts().sdk_problems)
+                with self.subTest(member=member):
+                    overrides = payloads if member is None else {**payloads, member: changed}
+                    write_archive(path, sdk | overrides.keys(), as_zip=False, platform=platform,
+                                  payload_overrides=overrides)
+                    if error is None:
+                        rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA, source_root=root)
+                    else:
+                        with self.assertRaisesRegex(rac.ContentError, error):
+                            rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA, source_root=root)
+
+    def test_sdk_refuses_unreadable_third_party_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _, sdk = make_platform(root, "linux-x64")
+            path = root / rac.sdk_asset_name("linux-x64")
+            notice = "pulp-sdk/share/pulp/notices/licenses/yoga.txt"
+            write_archive(path, sdk, as_zip=False, mode_overrides={notice: 0o044})
+            with self.assertRaisesRegex(rac.ContentError, "owner read permission.*yoga.txt"):
+                rac.verify_sdk_archive(path, "linux-x64", VERSION, SOURCE_SHA)
 
     def test_control_broker_contract_is_darwin_only_and_version_floored(self) -> None:
         self.assertNotIn(
@@ -1311,7 +1476,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
 
     def test_platform_sdk_members_are_required_only_on_the_selected_leg(self) -> None:
         platform = "linux-x64"
-        runtime = "pulp-sdk/lib/libvellum-runtime.so"
+        runtime = "pulp-sdk/lib/libyogacore.so"
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             document = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
@@ -1323,7 +1488,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
             _, sdk = make_platform(root, platform)
             archive = root / rac.sdk_asset_name(platform)
             with self.assertRaisesRegex(
-                rac.ContentError, r"missing SDK product.*libvellum-runtime\.so"
+                rac.ContentError, r"missing SDK product.*libyogacore\.so"
             ):
                 rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA, matrix)
             write_archive(archive, sdk | {runtime}, as_zip=False, platform=platform)
@@ -2780,10 +2945,15 @@ class ArchiveEntriesAndFormat(unittest.TestCase):
         for sdk in (False, True):
             with self.subTest(sdk=sdk), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
-                make_platform(root, self.PLATFORM)
+                _, members = make_platform(root, self.PLATFORM)
                 self.verify(root)
                 asset = rac.sdk_asset_name if sdk else rac.cli_asset_name
                 path = root / asset(self.PLATFORM)
+                if sdk:
+                    # ZIP readers only search the last 64 KiB for the end record.
+                    # The polyglot must reach format detection before SDK member checks.
+                    write_archive(path, members - FIXTURE_NOTICES.keys(), as_zip=False,
+                                  platform=self.PLATFORM)
                 original = gzip.decompress(path.read_bytes())
                 buffer = io.BytesIO()
                 with zipfile.ZipFile(buffer, "w") as archive:
@@ -4674,7 +4844,7 @@ class SdkUiSourceDetection(unittest.TestCase):
 
     def test_native_signatures_cover_additional_sdk_native_payloads(self) -> None:
         matrix = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
-        cases = [("pulp-sdk/lib/optional.dylib", b"dylib fixture")]
+        cases = [("pulp-sdk/lib/libyogacore.dylib", b"dylib fixture")]
         for endian in (">", "<"):
             for wide in (False, True):
                 native = struct.pack(endian + "7I", 0xFEEDFACF if wide else 0xFEEDFACE, 0, 0, 2, 0, 0, 0)
@@ -4682,7 +4852,7 @@ class SdkUiSourceDetection(unittest.TestCase):
                     native += bytes(4)
                 # Neither a native-looking name nor an executable mode is needed.
                 cases.append(("pulp-sdk/share/optional.dat", native))
-                cases.append(("pulp-sdk/lib/optional.a", self._universal_payload([b"!<arch>\n", native], endian, wide)))
+                cases.append(("pulp-sdk/lib/libfastgltf.a", self._universal_payload([b"!<arch>\n", native], endian, wide)))
         # Incomplete fat records must reach codesign, never the static exception.
         for payload in (
             bytes.fromhex("cafebabe"),
@@ -4724,13 +4894,13 @@ class SdkUiSourceDetection(unittest.TestCase):
         matrix = replace(RULE_MATRIX, capability_handoff_floor="999999.0.0")
         extras = {
             "pulp-sdk/bin/optional.sh": b"#!/bin/sh\nexit 0\n",
-            "pulp-sdk/lib/optional.a": b"!<arch>\n",
+            "pulp-sdk/lib/libfastgltf.a": b"!<arch>\n",
         }
-        for endian in (">", "<"):
-            for wide in (False, True):
-                extras[f"pulp-sdk/lib/static-{endian == '<'}-{wide}.a"] = self._universal_payload(
-                    [b"!<arch>\n", b"!<arch>\n"], endian, wide,
-                )
+        for endian, wide, stem in ((">", False, "yogacore"), (">", True, "hwy"),
+                                   ("<", False, "yaml-cpp"), ("<", True, "SheenBidi")):
+            extras[f"pulp-sdk/lib/lib{stem}.a"] = self._universal_payload(
+                [b"!<arch>\n", b"!<arch>\n"], endian, wide,
+            )
 
         def codesign(args, **_kwargs):
             self.assertFalse(any(args[-1].endswith("/" + member) for member in extras))
