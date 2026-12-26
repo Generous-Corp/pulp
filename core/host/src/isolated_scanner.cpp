@@ -8,6 +8,7 @@
 // tools/scan-worker/scan_worker_main.cpp); each line is parsed as JSON so a
 // descriptor carries the same PluginInfo fields an in-process scan fills.
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/isolated_scanner.hpp>
 
 #include <pulp/platform/child_process.hpp>
@@ -201,13 +202,15 @@ std::string short_stderr(const std::string& s) {
 
 std::string find_scan_worker(std::string_view explicit_path) {
     if (!explicit_path.empty()) {
-        const fs::path candidate{std::string(explicit_path)};
-        return worker_candidate_qualifies(candidate) ? candidate.string() : std::string{};
+        const auto candidate = detail::plugin_path_from_utf8(explicit_path);
+        return worker_candidate_qualifies(candidate) ? detail::plugin_path_to_utf8(candidate)
+                                                     : std::string{};
     }
     if (const auto from_env = runtime::get_env("PULP_SCAN_WORKER");
         from_env && !from_env->empty()) {
-        const fs::path candidate{*from_env};
-        return worker_candidate_qualifies(candidate) ? candidate.string() : std::string{};
+        const auto candidate = detail::plugin_path_from_utf8(*from_env);
+        return worker_candidate_qualifies(candidate) ? detail::plugin_path_to_utf8(candidate)
+                                                     : std::string{};
     }
 #if defined(_WIN32)
     const char* worker_name = "pulp-scan-worker.exe";
@@ -223,7 +226,7 @@ std::string find_scan_worker(std::string_view explicit_path) {
         };
         for (const auto& candidate : candidates) {
             if (worker_candidate_qualifies(candidate))
-                return candidate.string();
+                return detail::plugin_path_to_utf8(candidate);
         }
         // An application bundle is the outermost directory an app may trust;
         // its parent is /Applications or a user folder full of other apps. A
@@ -249,8 +252,8 @@ ScanResult IsolatedPluginScanner::scan(const std::string& bundle_path,
     // exec failures via exit_code = -1 with empty stdout if we get past
     // this guard.
     std::error_code ec;
-    if (worker_path_.empty() || !fs::exists(worker_path_, ec) ||
-        !fs::is_regular_file(worker_path_, ec)) {
+    const auto worker = detail::plugin_path_from_utf8(worker_path_);
+    if (!fs::is_regular_file(worker, ec)) {
         result.status = ScanStatus::WorkerMissing;
         result.error_message = "pulp-scan-worker not found at: " + worker_path_;
         return result;

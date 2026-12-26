@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <limits>
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/plugin_identity.hpp>
 #include <pulp/runtime/crypto.hpp>
 
@@ -18,13 +19,14 @@ inline PluginIdentityEvidence ClapIdentityAccess::observed(PluginTypeIdentity ty
 
 inline std::optional<PluginArtifactProvenance> clap_artifact_provenance(const std::string& binary) {
     std::error_code error;
-    auto size = std::filesystem::file_size(binary, error);
+    const auto path = plugin_path_from_utf8(binary);
+    auto size = std::filesystem::file_size(path, error);
     if (error)
         return std::nullopt;
     // Bound work on an untrusted artifact; never use path/mtime as identity.
     constexpr std::uint64_t max_bytes = 1ULL << 30;
-    auto hash = runtime::sha256_file_hex(binary, max_bytes);
-    if (!hash || std::filesystem::file_size(binary, error) != size || error)
+    auto hash = runtime::sha256_file_hex(path, max_bytes);
+    if (!hash || std::filesystem::file_size(path, error) != size || error)
         return std::nullopt;
     return PluginArtifactProvenance{std::move(*hash), size, std::nullopt};
 }

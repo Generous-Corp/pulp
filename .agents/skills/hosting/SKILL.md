@@ -1944,7 +1944,9 @@ rate change.
   `%LOCALAPPDATA%\Programs\Common\<format>` and the shared
   `C:\Program Files\Common Files\<format>`. Installers that run without
   administrator rights use the first, so `PluginScanner::default_paths` must
-  return both.
+  return both. Scanner path strings use UTF-8. Decode them before filesystem
+  access and use the wide Windows loader so discovery and loading work
+  regardless of the active code page.
 - LV2 invalid-bundle tests deliberately use placeholder `.so` / `.dylib` files.
   Keep the loader's magic-byte preflight before `dlopen` / `LoadLibrary` so
   invalid modules fail quickly and consistently on Windows instead of waiting

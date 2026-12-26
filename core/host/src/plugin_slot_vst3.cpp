@@ -47,6 +47,7 @@
 #include "plugin_slot_vst3_internal.hpp"
 #include "plugin_slot_process_request.hpp"
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/dl_shim.hpp>
 #include <pulp/host/detail/vst3_connection.hpp>
 #include <pulp/host/detail/vst3_state_sync.hpp>
@@ -76,10 +77,10 @@ using namespace Steinberg;
 // Linux: <Name>.vst3/Contents/x86_64-linux/<Name>.so  or <Name>.vst3 (flat)
 // Windows: <Name>.vst3/Contents/<arch>-win/<Name>.vst3
 std::string resolve_vst3_binary(const std::string& path) {
-    fs::path p(path);
+    const auto p = detail::plugin_path_from_utf8(path);
     std::error_code ec;
     if (!fs::is_directory(p, ec)) return path;
-    auto stem = p.stem().string();
+    const auto stem = p.stem().native();
 #if defined(__APPLE__)
     auto inner = p / "Contents" / "MacOS" / stem;
 #elif defined(__linux__)
@@ -96,19 +97,19 @@ std::string resolve_vst3_binary(const std::string& path) {
         for (const auto& entry : fs::directory_iterator(contents, ec)) {
             if (ec || !entry.is_directory(ec))
                 continue;
-            const auto arch = entry.path().filename().string();
-            if (arch.size() < 4 || arch.substr(arch.size() - 4) != "-win")
+            const auto arch = entry.path().filename().native();
+            if (!arch.ends_with(L"-win"))
                 continue;
-            auto candidate = entry.path() / (stem + ".vst3");
+            auto candidate = entry.path() / (stem + L".vst3");
             if (fs::exists(candidate, ec))
-                return candidate.string();
+                return detail::plugin_path_to_utf8(candidate);
         }
     }
-    auto inner = p / (stem + ".dll");
+    auto inner = p / (stem + L".dll");
 #else
     auto inner = p;
 #endif
-    if (fs::exists(inner, ec)) return inner.string();
+    if (fs::exists(inner, ec)) return detail::plugin_path_to_utf8(inner);
     return path;
 }
 

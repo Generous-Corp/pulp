@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/scanner.hpp>
 #include <pulp/host/plugin_slot.hpp>
 #include <pulp/host/signal_graph.hpp>
@@ -14,7 +15,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
-#include <cwchar>
+#include <chrono>
+#include <memory>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -22,6 +24,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <pulp/runtime/system.hpp>
+#endif
 
 using namespace pulp::host;
 using Catch::Matchers::WithinAbs;
@@ -46,27 +52,77 @@ TEST_CASE("PluginScanner default paths", "[host][scanner]") {
     }
 }
 
-TEST_CASE("PluginScanner keeps non-ACP Windows user paths lossless", "[host][scanner][windows]") {
 #ifdef _WIN32
+TEST_CASE("PluginScanner discovers plugins under a Unicode Windows profile",
+          "[host][scanner][windows]") {
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    struct Fixture {
+        fs::path root;
+        std::unique_ptr<wchar_t, decltype(&std::free)> previous{nullptr, &std::free};
+
+        ~Fixture() {
+            _wputenv_s(L"LOCALAPPDATA", previous ? previous.get() : L"");
+            std::error_code error;
+            fs::remove_all(root, error);
+        }
+    };
     wchar_t* previous = nullptr;
-    size_t previous_size = 0;
+    std::size_t previous_size = 0;
     REQUIRE(_wdupenv_s(&previous, &previous_size, L"LOCALAPPDATA") == 0);
-    REQUIRE(_wputenv_s(L"LOCALAPPDATA", L"C:\\Users\\日本語") == 0);
+    Fixture fixture{fs::temp_directory_path() / ("pulp-profile-test-" + std::to_string(nonce))};
+    fixture.previous.reset(previous);
 
-    const auto paths = PluginScanner::default_paths(PluginFormat::VST3);
-    REQUIRE_FALSE(paths.empty());
-    REQUIRE(paths.front() == "C:\\Users\\日本語\\Programs\\Common\\VST3");
-
-    if (previous != nullptr) {
-        REQUIRE(_wputenv_s(L"LOCALAPPDATA", previous) == 0);
-        std::free(previous);
-    } else {
-        REQUIRE(_wputenv_s(L"LOCALAPPDATA", L"") == 0);
+    constexpr auto profile_name = L"\u65e5\u672c\u8a9e-\U0001f3b5";
+    const auto code_page = GetACP();
+    if (code_page != CP_UTF8 && code_page != 54936) {
+        BOOL used_default = FALSE;
+        REQUIRE(WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, profile_name, -1, nullptr, 0,
+                                    nullptr, &used_default) > 0);
+        REQUIRE(used_default);
     }
-#else
-    SUCCEED("Windows-only path encoding check");
+    const auto profile = fixture.root / profile_name;
+    REQUIRE(_wputenv_s(L"LOCALAPPDATA", profile.c_str()) == 0);
+
+    const auto common = profile / "Programs" / "Common";
+
+    SECTION("VST3 discovery reads the bundle metadata") {
+        const auto bundle = common / "VST3" / "PulpProfileFixture.vst3";
+        const auto resources = bundle / "Contents/Resources";
+        REQUIRE(fs::create_directories(resources));
+        constexpr auto cid = "00112233445566778899aabbccddeeff";
+        std::ofstream(resources / "moduleinfo.json")
+            << R"({"Classes":[{"Category":"Audio Module Class","CID":")" << cid << R"("}]})";
+        const auto plugins = PluginScanner{}.scan({.scan_au = false, .scan_clap = false,
+                                                    .scan_lv2 = false});
+        const auto path = detail::plugin_path_to_utf8(bundle);
+        const auto found = std::ranges::find(plugins, path, &PluginInfo::path);
+        REQUIRE(found != plugins.end());
+        REQUIRE(found->unique_id == cid);
+    }
+
+#ifdef PULP_TEST_CLAP_PATH
+    SECTION("CLAP discovery reads the descriptor and loads the plug-in") {
+        const auto bundle = common / "CLAP" / "PulpProfileFixture.clap";
+        REQUIRE(fs::create_directories(bundle.parent_path()));
+        REQUIRE(fs::copy_file(PULP_TEST_CLAP_PATH, bundle));
+        const auto paths = PluginScanner::default_paths(PluginFormat::CLAP);
+        REQUIRE_FALSE(paths.empty());
+        const auto plugins = PluginScanner{}.scan({.scan_vst3 = false, .scan_au = false,
+                                                    .scan_lv2 = false,
+                                                    .extra_paths = {paths.front()},
+                                                    .only_extra_paths = true,
+                                                    .in_process_clap = true});
+        REQUIRE(plugins.size() == 1);
+        REQUIRE(plugins.front().path == detail::plugin_path_to_utf8(bundle));
+        REQUIRE(plugins.front().unique_id == "com.pulp.gain");
+        const auto slot = PluginSlot::load(plugins.front());
+        REQUIRE(slot != nullptr);
+        REQUIRE(slot->is_loaded());
+    }
 #endif
 }
+#endif
 
 TEST_CASE("HostParamInfo defaults to control rate and can mark audio-rate params",
           "[host][params][rate]") {

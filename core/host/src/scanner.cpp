@@ -2,6 +2,7 @@
 // Scans standard system directories for plugin bundles.
 // Each format has platform-specific default paths.
 
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/scanner.hpp>
 #include <pulp/host/isolated_scanner.hpp>
 #include <pulp/host/scan_blacklist.hpp>
@@ -194,7 +195,7 @@ PluginInfo PluginScanner::scan_vst3_bundle(const std::string& path) {
     PluginInfo info;
     info.path = path;
     info.format = PluginFormat::VST3;
-    info.name = fs::path(path).stem().string();
+    info.name = detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
 
     // Prefer the real VST3 FUID (`PClassInfo::cid`) over the display name so
     // graph_serializer rehydration keys against a stable 32-char plugin
@@ -227,7 +228,7 @@ PluginInfo PluginScanner::scan_clap_bundle(const std::string& path) {
     PluginInfo info;
     info.path = path;
     info.format = PluginFormat::CLAP;
-    info.name = fs::path(path).stem().string();
+    info.name = detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
     info.unique_id = info.name;
     return info;
 }
@@ -236,7 +237,7 @@ PluginInfo PluginScanner::scan_lv2_bundle(const std::string& path) {
     PluginInfo info;
     info.path = path;
     info.format = PluginFormat::LV2;
-    info.name = fs::path(path).stem().string();
+    info.name = detail::plugin_path_to_utf8(detail::plugin_path_from_utf8(path).stem());
 
     // Prefer the plugin URI from manifest.ttl. The URI is what
     // plugin_slot_lv2.cpp uses at load time to select the correct descriptor,
@@ -258,7 +259,7 @@ std::vector<PluginInfo> PluginScanner::scan_bundle(const std::string& path, Plug
     // no descriptors, and the VST3/LV2 metadata scanners would otherwise
     // invent one from the file name.
     std::error_code ec;
-    if (!is_plugin_bundle(path, format) || !fs::exists(path, ec))
+    if (!is_plugin_bundle(path, format) || !fs::exists(detail::plugin_path_from_utf8(path), ec))
         return results;
     PluginScanner scanner;
     switch (format) {
@@ -298,10 +299,11 @@ std::vector<PluginInfo> PluginScanner::scan_directory(const std::string& dir, Pl
         return results;
 
     std::error_code ec;
-    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return results;
+    const auto directory = detail::plugin_path_from_utf8(dir);
+    if (!fs::is_directory(directory, ec)) return results;
 
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        auto path = entry.path().string();
+    for (const auto& entry : fs::directory_iterator(directory, ec)) {
+        auto path = detail::plugin_path_to_utf8(entry.path());
         if (!is_plugin_bundle(path, format)) continue;
 
         // Consult the blacklist before opening the bundle so an entry that

@@ -210,14 +210,6 @@ int run_cli(std::string command) {
 #endif
 }
 
-TEST_CASE("timeline command preparation preserves apostrophes in Windows paths",
-          "[timeline][windows]") {
-    const auto path = std::filesystem::path("O''Brien") / "fixture.json";
-    const auto command = prepare_cli_command("echo " + quote(path));
-    REQUIRE(command.find("O''Brien") != std::string::npos);
-    REQUIRE(command.find("\"\"") == std::string::npos);
-}
-
 std::string read_text(const std::filesystem::path& path) {
     std::ifstream stream(path, std::ios::binary);
     REQUIRE(stream);
@@ -321,8 +313,10 @@ TEST_CASE("timeline CLI validates edits and renders through the installed comman
         R"([{"data":{"clip_id":"4","expected":{"fade_in_duration":"0","fade_out_duration":"0","gain_linear_bits":"1065353216"},"replacement":{"fade_in_duration":"0","fade_out_duration":"0","gain_linear_bits":"1056964608"},"sequence_id":"2","track_id":"3"},"type_name":"pulp.timeline.command.set_clip_playback_properties","version":1}])");
 
     const auto cli = quote(PULP_CLI_BIN);
-    const auto braced_project_path = temp.path() / "{project.json";
-    const auto braced_validate_path = temp.path() / "braced-validate.json";
+    const auto quoted_dir = temp.path() / "O''Brien";
+    REQUIRE(std::filesystem::create_directory(quoted_dir));
+    const auto braced_project_path = quoted_dir / "{project.json";
+    const auto braced_validate_path = quoted_dir / "braced-validate.json";
     write_text(braced_project_path, project_json(source_path));
     REQUIRE(run_cli(cli + " seq validate " + quote(braced_project_path) + " > " +
                     quote(braced_validate_path)) == 0);

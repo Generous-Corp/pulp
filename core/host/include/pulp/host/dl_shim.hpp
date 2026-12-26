@@ -15,6 +15,8 @@
 
 #if defined(_WIN32)
 
+#include <pulp/host/detail/plugin_path.hpp>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -38,6 +40,9 @@
 namespace pulp::host::detail {
 
 inline void* dl_open(const char* path, int /*flags*/) {
+    const auto native_path = plugin_path_from_utf8(path);
+    if (native_path.empty()) return nullptr;
+
     // Invalid plugin probes are expected during scanning/tests. Suppress the
     // Windows loader's critical-error UI so failures return NULL promptly.
     DWORD old_error_mode = 0;
@@ -46,12 +51,11 @@ inline void* dl_open(const char* path, int /*flags*/) {
     const BOOL changed_error_mode =
         ::SetThreadErrorMode(kLoaderProbeMode, &old_error_mode);
 
-    HMODULE module = ::LoadLibraryA(path);
+    HMODULE module = ::LoadLibraryW(native_path.c_str());
 
     if (changed_error_mode) {
         ::SetThreadErrorMode(old_error_mode, nullptr);
     }
-    // LoadLibraryA returns NULL on failure. Caller inspects return value.
     return reinterpret_cast<void*>(module);
 }
 
