@@ -292,6 +292,9 @@ std::vector<DoctorCheck> run_doctor_checks(const fs::path& active_root, bool sta
     // 4. git-lfs
     if (doctor_check_matches_only_filter(only_filter, "git-lfs")) {
         DoctorCheck c{"git-lfs", false, {}, {}};
+        // Only a Pulp source checkout can hold LFS files. A project built from
+        // an installed SDK has none, so a missing git-lfs must not stop it.
+        c.optional = repo_root.empty();
         auto ver = first_line(exec_output("git lfs version 2>&1"));
 #if !defined(_WIN32)
         if (ver.empty() || ver.find("git-lfs") == std::string::npos) {
