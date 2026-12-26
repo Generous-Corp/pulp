@@ -955,6 +955,22 @@ class ArtifactUploadResilienceTest(unittest.TestCase):
         # Consumers rely on the artifact: a job that never published it fails.
         self.assertNotIn("continue-on-error", retry_step)
 
+    def test_who_publishes_the_sdk_when_a_pull_request_does_not_build(self) -> None:
+        # Most heads build nothing (tools/ci/macos_pr_lane.py), so the merge
+        # group must publish, and so must a dispatch of the branch, which is how
+        # a consumer gets an unmerged SDK. A `pr_number` dispatch publishes none.
+        full = {"runner.os": "macOS", "matrix.key": "macos", "matrix.lane": "full",
+                "needs.classify.outputs.agent_capability_installed_sdk_required": "true",
+                "inputs.pr_number": ""}
+        condition = self.steps[self.SDK]["if"]
+        for event in ("merge_group", "workflow_dispatch", "pull_request"):
+            with self.subTest(event=event):
+                self.assertTrue(_evaluate_if(condition, {**full, "github.event_name": event}))
+        for change in ({"github.event_name": "workflow_dispatch", "inputs.pr_number": "42"},
+                       {"github.event_name": "pull_request", "matrix.lane": "contract"}):
+            with self.subTest(change=change):
+                self.assertFalse(_evaluate_if(condition, {**full, **change}))
+
     def test_unread_uploads_never_red_the_gate(self) -> None:
         # Nothing gates on these: the plugin bundles are a human download and
         # a lost iOS marker only costs a later rebuild.

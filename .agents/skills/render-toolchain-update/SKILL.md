@@ -278,7 +278,11 @@ retain those fields in the PR/landing evidence.
    `pair.built_dawn`, and `pair.validated_skia_release`.
 6. Update the V8 entry, all asset URLs/hashes, `DEPENDENCIES.md`, V8 provider comments,
    `tools/cmake/FindV8.cmake`, `tools/cmake/PulpV8Windows.cmake`, test fixtures, and
-   `tools/deps/min_os.json` only from measured release facts.
+   `tools/deps/min_os.json` only from measured release facts. Then run
+   `python3 tools/deps/v8_notices.py --write`, which lists the third-party code in
+   the new V8 library in `NOTICE.md` from the release's legal manifests. The strict
+   audit fails until it has run. Read the terms of any component it stops on and
+   add them to the tool; do not drop the component.
 7. Update the Skia/Dawn mirrors: `external/skia-build/VERSION.md`, visual-harness pins,
    build-script defaults, docs/support matrix, and manifest fixtures.
 8. Run the manifest mirror/audit tests and both fetch-script suites. Fetch a real native
@@ -811,6 +815,11 @@ an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 --strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
 targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
+
+The updater does not check that a plug-in built with the new SDK can ship. The SDK's
+library is copied into every such plug-in. Before publishing the pin, run
+`pulp ship sign` and `pulp ship package` on a plug-in with a C++ editor and on one
+with `UI_SCRIPT`.
 
 The updater adds a lock entry for every platform the release publishes that
 `vellum_release.PLATFORMS` names, so a new platform needs only its name there and

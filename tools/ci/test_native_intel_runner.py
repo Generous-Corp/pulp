@@ -8,6 +8,7 @@ import pathlib
 import plistlib
 import re
 import subprocess
+import textwrap
 import unittest
 
 
@@ -284,6 +285,29 @@ class NativeIntelRunnerContractTests(unittest.TestCase):
         self.assertNotRegex(self.workflow, re.compile(r"(?m)^\s*timeout 75m "))
         self.assertNotIn("NATIVE_INTEL_RUNNER_NAME", self.workflow)
         self.assertIn("${RUNNER_NAME}", self.workflow)
+
+    def run_red_step(self, verdict: str) -> int:
+        """Run the watchdog's last step, as written, with a native verdict."""
+        name = "- name: A run that built nothing on native Intel is red"
+        step = self.workflow[self.workflow.index(name):]
+        self.assertIn("if: always()", step)
+        block = step[step.index("run: |\n") + len("run: |\n"):]
+        return subprocess.run(
+            ["/bin/bash", "-c", textwrap.dedent(block)],
+            env={"A_VERDICT": verdict, "A_INFRA": "true"}, capture_output=True, text=True, encoding="utf-8",
+        ).returncode
+
+    def test_a_build_stopped_by_its_time_limit_turns_the_run_red(self) -> None:
+        # The build step writes infra-timeout, which the job reports as failure.
+        self.assertIn('echo "status=infra-timeout"', self.workflow)
+        self.assertNotEqual(self.run_red_step("failure"), 0)
+        self.assertNotEqual(self.run_red_step(""), 0)
+        self.assertEqual(self.run_red_step("success"), 0)
+
+    def test_an_untested_run_does_not_close_the_tracker(self) -> None:
+        guard = self.workflow.index('if [ "$A_VERDICT" != "success" ]; then')
+        close = self.workflow.index('gh issue close "$existing" --repo "$repo" --reason completed')
+        self.assertLess(guard, close)
 
 
 if __name__ == "__main__":
