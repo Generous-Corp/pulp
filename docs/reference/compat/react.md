@@ -37,6 +37,7 @@ browser-backed React surfaces.
 A handler may close its editor. It runs to its end, but React updates that it
 commits after the close do not reach the native tree. With several editors
 open, a global key goes only to those that are still open when their turn comes.
+A receiver of native messages that sets state may close the editor in the same way.
 
 The renderer exposes a typed `<VirtualList>` intrinsic for large rich-row
 lists. It lowers to the native `VirtualList` widget, keeps a bounded recycled
