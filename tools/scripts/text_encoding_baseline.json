@@ -39,7 +39,6 @@
     "tools/audio/quality-lab/tests/test_compare.py": 3,
     "tools/audio/quality-lab/tests/test_fit.py": 1,
     "tools/audio/quality-lab/tests/test_loop.py": 1,
-    "tools/audio/quality-lab/tests/test_mir.py": 1,
     "tools/audio/quality-lab/tests/test_osc_wav_bridge.py": 3,
     "tools/audio/quality-lab/tests/test_perceptual_provenance.py": 6,
     "tools/audio/quality-lab/tests/test_real_engine.py": 2,
