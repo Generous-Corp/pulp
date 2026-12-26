@@ -9,10 +9,13 @@
 
 #include "cli_common.hpp"
 #include "fetchcontent_cache.hpp"
+#include "move_directory.hpp"
+#include "powershell_download.hpp"
 #include "private_temp_dir.hpp"
 #include "release_checksum.hpp"
 #include "upgrade_url.hpp"
 #include "release_floors_gen.h"
+#include "tar_program.hpp"
 #include "tartci_lease.hpp"
 #include "version_diag.hpp"
 #include "update_check.hpp"
@@ -33,6 +36,7 @@
 #include <sstream>
 #include <thread>
 
+#include <pulp/platform/child_process.hpp>
 #include <pulp/runtime/system.hpp>
 
 // SDK / Config
@@ -99,12 +103,23 @@ fs::path sdk_cache_path(const std::string& version) {
 }
 
 // Shell command that downloads `url` to `dest`; non-zero exit on any failure,
-// including an HTTP error status.
+// including an HTTP error status. Windows uses the direct process API below so
+// cmd.exe cannot expand percent signs in a user-controlled path.
+#ifndef _WIN32
 static std::string download_command(const std::string& url, const std::string& dest) {
-#ifdef _WIN32
-    return "powershell -Command \"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + dest + "'\"";
-#else
     return "curl -fsSL -o " + shell_quote(dest) + " " + shell_quote(url);
+}
+#endif
+
+static int download_file(const std::string& url, const fs::path& dest, const std::string& label) {
+#ifdef _WIN32
+    const auto result = pulp::platform::exec(
+        "powershell", pulp::cli::powershell_download_arguments(url, dest), 300000);
+    if (!result.stderr_output.empty())
+        std::cerr << result.stderr_output;
+    return result.exit_code;
+#else
+    return run_with_spinner(download_command(url, dest.string()), label);
 #endif
 }
 
@@ -306,11 +321,11 @@ fs::path ensure_sdk(const std::string& version) {
         fs::remove_all(sdk_dir);
         return {};
     }
-    const std::string tmp_dir = private_dir->string();
+    const auto& tmp_dir = *private_dir;
 
     // Download
-    const fs::path archive_path = fs::path(tmp_dir) / tarball;
-    int rc = run_with_spinner(download_command(url, archive_path.string()), "Downloading SDK");
+    const fs::path archive_path = tmp_dir / tarball;
+    int rc = download_file(url, archive_path, "Downloading SDK");
     if (rc != 0) {
         std::cerr << "Error: failed to download SDK from:\n  " << url << "\n";
         std::cerr << "Check your internet connection or download manually.\n";
@@ -323,11 +338,11 @@ fs::path ensure_sdk(const std::string& version) {
     {
         namespace relcheck = pulp::cli::release_checksum;
         const std::string sums_name(relcheck::kManifestAssetName);
-        const fs::path sums_path = fs::path(tmp_dir) / sums_name;
+        const fs::path sums_path = tmp_dir / sums_name;
         const std::string sums_url = "https://github.com/" + std::string(PULP_GITHUB_REPO) +
                                      "/releases/download/v" + version + "/" + sums_name;
         std::optional<std::string> sums;
-        if (run(download_command(sums_url, sums_path.string())) == 0)
+        if (download_file(sums_url, sums_path, "Downloading checksum manifest") == 0)
             sums = read_file_contents(sums_path);
         const auto verdict = relcheck::verify_release_archive(
             archive_path, tarball, version, PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR, sums);
@@ -345,15 +360,15 @@ fs::path ensure_sdk(const std::string& version) {
             std::cout << "  " << verdict.message << "\n";
     }
 
-    // Extract
-    std::string extract_cmd;
-#ifdef _WIN32
-    extract_cmd = "tar -xzf \"" + tmp_dir + "\\" + tarball + "\" -C \"" + tmp_dir + "\"";
-#else
-    extract_cmd = "tar -xzf " + tmp_dir + "/" + tarball + " -C " + tmp_dir;
-#endif
-
-    rc = run_with_spinner(extract_cmd, "Extracting SDK");
+    // Extract through the direct process API so a SystemRoot or temporary path
+    // containing shell metacharacters remains data rather than command syntax.
+    std::cout << "Extracting SDK...\n";
+    const auto extract_result =
+        pulp::platform::exec(pulp::cli::tar_executable(),
+                             pulp::cli::tar_extract_arguments(archive_path, tmp_dir), 120000);
+    rc = extract_result.exit_code;
+    if (rc != 0 && !extract_result.stderr_output.empty())
+        std::cerr << extract_result.stderr_output;
     if (rc != 0) {
         std::cerr << "Error: failed to extract SDK archive.\n";
         fs::remove_all(sdk_dir);
@@ -362,20 +377,13 @@ fs::path ensure_sdk(const std::string& version) {
     }
 
     // Move extracted SDK into cache location
-    auto extracted = fs::path(tmp_dir) / "pulp-sdk";
+    auto extracted = tmp_dir / "pulp-sdk";
     if (!fs::exists(extracted)) {
-        extracted = fs::path(tmp_dir);
+        extracted = tmp_dir;
     }
 
     try {
-        for (auto& entry : fs::directory_iterator(extracted)) {
-            auto dest = sdk_dir / entry.path().filename();
-            if (entry.is_directory()) {
-                fs::copy(entry.path(), dest, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-            } else {
-                fs::copy_file(entry.path(), dest, fs::copy_options::overwrite_existing);
-            }
-        }
+        pulp::cli::move_directory_contents(extracted, sdk_dir);
     } catch (const std::exception& e) {
         std::cerr << "Error installing SDK to cache: " << e.what() << "\n";
         fs::remove_all(sdk_dir);
