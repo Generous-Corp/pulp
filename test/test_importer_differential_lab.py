@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import math
@@ -1147,6 +1148,7 @@ class DifferentialLabTests(unittest.TestCase):
             def fake_run(argv: list[str], timeout_seconds: int) -> LAB.CommandResult:
                 if "--render" in argv:
                     if mutate_snapshot_during_render:
+                        (evidence / "platform-fonts.json").write_bytes(b'{}')
                         (evidence / "dom-snapshot.json").write_text(
                             '{"documents":[],"changedAfterVerification":true}', encoding="utf-8")
                         (evidence / "capture.json").write_text(
@@ -1237,6 +1239,9 @@ class DifferentialLabTests(unittest.TestCase):
                                      "snapshot_sha256": LAB.sha256_file(snapshot_path)}]
             (evidence / "capture.json").write_text(json.dumps(capture), encoding="utf-8")
             verified_capture_bytes = (evidence / "capture.json").read_bytes()
+            font_report = json.dumps({"snapshot_sha256": LAB.sha256_file(snapshot_path),
+                                      "runs": [{"layout_index": 1}]}).encode()
+            (evidence / "platform-fonts.json").write_bytes(font_report)
             mutate_snapshot_during_render = True
             with patch.object(LAB, "run_command", side_effect=fake_run), \
                     patch.object(LAB, "find_browser_evidence", return_value=evidence):
@@ -1245,6 +1250,11 @@ class DifferentialLabTests(unittest.TestCase):
                     "claude", Path("chrome"),
                     fixture_metadata={"viewport": {"width": 1, "height": 1},
                                       "browser_interactions": "plan.json"})
+            for lane, subdir in (("browser", "browser"), ("native", "candidate")):
+                retained = root / "out-bound" / subdir / "platform-fonts.json"
+                self.assertEqual(retained.read_bytes(), font_report)
+                self.assertEqual(bound_report["integrity"][lane + "_platform_fonts_raw_sha256"],
+                                 hashlib.sha256(font_report).hexdigest())
             self.assertEqual(bound_report["integrity"]["browser_snapshot_binding"]["status"], "producer-bound")
             self.assertEqual(bound_report["integrity"]["native_snapshot_binding"]["sha256"],
                              capture["documents"][0]["snapshot_sha256"])
@@ -1627,6 +1637,30 @@ class DifferentialLabTests(unittest.TestCase):
             self.assertNotEqual(baseline, digest(moved))
             path.unlink()
             self.assertIsNone(LAB.platform_fonts_semantic_sha256(path))
+
+    def test_platform_fonts_binding_survives_frame_churn_and_rejects_stale_bytes(self) -> None:
+        def snapshot(frame, text="Cello"):
+            return json.dumps({"strings": [frame, text], "documents": [{"frameId": 0}]}).encode()
+
+        def report(data, height=15):
+            return json.dumps({"snapshot_sha256": hashlib.sha256(data).hexdigest(),
+                               "runs": [{"line_metrics": {"height": height}}]}).encode()
+
+        a, b = snapshot("frame-A"), snapshot("frame-B")
+        digest = LAB.platform_fonts_semantic_sha256
+        self.assertNotEqual(report(a), report(b))
+        self.assertEqual(digest(report(a), a), digest(report(b), b))
+        changed = snapshot("frame-A", "Viola")
+        self.assertNotEqual(digest(report(a), a), digest(report(changed), changed))
+        self.assertNotEqual(digest(report(a), a), digest(report(a, 16), a))
+        with self.assertRaisesRegex(LAB.LabError, "does not match"):
+            digest(report(a), b)
+        with self.assertRaisesRegex(LAB.LabError, "does not match"):
+            digest(report(a))
+        for invalid in (None, False, 0, {}, [], "", "a" * 64):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(LAB.LabError, "does not match"):
+                digest(json.dumps({"snapshot_sha256": invalid}).encode(), a)
+        self.assertIn("native_platform_fonts_sha256", LAB_CLI.DETERMINISM_FIELDS)
 
     def test_semantic_dom_digests_are_determinism_fields(self) -> None:
         self.assertIn("browser_snapshot_semantic_sha256", LAB_CLI.DETERMINISM_FIELDS)

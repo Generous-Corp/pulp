@@ -209,6 +209,13 @@ Browser and native processes still run sequentially within a trial, so their
 timing difference remains diagnostic until a controlled, alternated protocol
 is used.
 
+The lab retains each lane's font report and its raw SHA-256. When a report
+declares a snapshot digest, the lab checks it against the exact captured DOM
+bytes before rendering. For repeated runs it uses the same normalized snapshot
+identity as the DOM comparison. A new browser frame ID can change the raw hash.
+A changed face, metric, layout or DOM still fails repeatability in either lane.
+A stale or malformed binding stops the comparison.
+
 Each benchmark now records a `determinism` receipt. It is `pass` only after at
 least three runs agree on the source, browser/native capture, browser PNG,
 native PNG, native layout, and native Skia render-receipt digests. One- or
