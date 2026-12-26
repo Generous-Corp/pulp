@@ -718,12 +718,15 @@ jobs:
         run: |
           set -euo pipefail
           APK=android/app/build/outputs/apk/debug/app-debug.apk
+          # Python, because windows-latest has no unzip. A list that cannot be
+          # read stops the step here instead of reporting a missing library.
+          python3 -m zipfile -l "$APK" > "$RUNNER_TEMP/apk-contents.txt"
           echo "--- APK full contents ---"
-          unzip -l "$APK" || echo "(APK unreadable)"
+          cat "$RUNNER_TEMP/apk-contents.txt"
           echo "---"
-          if unzip -l "$APK" | grep -q "libpulp.so"; then
+          if grep -q "libpulp.so" "$RUNNER_TEMP/apk-contents.txt"; then
             echo "libpulp.so found in APK"
-            unzip -l "$APK" | grep "\.so"
+            grep "\.so" "$RUNNER_TEMP/apk-contents.txt"
           else
             echo "libpulp.so NOT found in APK"
             exit 1
