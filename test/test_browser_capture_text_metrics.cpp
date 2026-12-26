@@ -17,8 +17,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "support/unique_temp_dir.hpp"
 #include "tools/import-design/browser_capture_ir.hpp"
 #include "tools/import-design/browser_capture_styles.hpp"
+#include "tools/import-design/browser_capture_tree.hpp"
 
 #include <pulp/canvas/text_shaper.hpp>
 #include <pulp/view/design_ir_io.hpp>
@@ -104,8 +106,7 @@ TEST_CASE("preserved whitespace modes coalesce geometry without erasing authored
 
 TEST_CASE("mismatched DOMSnapshot layout arrays fail closed",
           "[browser-capture][text-metrics][malformed]") {
-    const auto path = fs::temp_directory_path() /
-        ("pulp-mismatched-layout-" + std::to_string(std::rand()) + ".json");
+    const auto path = pulp::test::unique_temp_path("pulp-mismatched-layout", ".json");
     {
         std::ofstream out(path, std::ios::binary);
         REQUIRE(out);
@@ -952,9 +953,8 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     // than inventing a value. Same capture both times, differing ONLY in the
     // sidecar's `line_metrics`, so the difference is the signal.
     const auto source = fs::path(PULP_BROWSER_CAPTURE_FIXTURE_ROOT) / "browser-capture-text-wrap";
-    const auto copy =
-        fs::temp_directory_path() / ("pulp-line-metrics-" + std::to_string(std::rand()));
-    fs::create_directories(copy);
+    const pulp::test::ScopedTempDir fixture("pulp-line-metrics");
+    const auto& copy = fixture.path;
     for (const auto& entry : fs::directory_iterator(source))
         fs::copy(entry.path(), copy / entry.path().filename(), fs::copy_options::recursive);
     {
@@ -987,7 +987,45 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     options.native_panel_lowering = true;
     const auto measured = lower_browser_capture_to_ir(copy / "capture.json", options);
     const auto plain = lower_wrap_fixture();
-    fs::remove_all(copy);
+    // Supply the device-grid marker in memory so the original capture and
+    // its hashes stay frozen. Only text with verified metrics can opt in.
+    std::ifstream snapshot(wrap_snapshot(), std::ios::binary);
+    REQUIRE(snapshot);
+    std::string bytes((std::istreambuf_iterator<char>(snapshot)), std::istreambuf_iterator<char>());
+    bytes.insert(bytes.find('{') + 1, R"("paintDeviceScale":2.0,)");
+    const auto check_marker = [&](const fs::path& path, double dpr, bool measured_at_scale) {
+        const auto index = CapturedStyleIndex::load_bytes(bytes, path);
+        REQUIRE(index);
+        pulp::view::DesignIR ir;
+        lower_painted_tree(*index, 0, 0, dpr, ir.root);
+        const auto roundtrip =
+            pulp::view::parse_design_ir_json(pulp::view::serialize_design_ir(ir));
+        int runs = 0;
+        int marked = 0;
+        const auto visit = [&](const auto& self, const pulp::view::IRNode& node) -> void {
+            const auto marker = node.attributes.find("browser_text_metrics_dpr");
+            if (node.text_layout_basis)
+                ++runs;
+            if (measured_at_scale && node.text_layout_basis &&
+                node.text_layout_basis->line_metrics) {
+                REQUIRE(marker != node.attributes.end());
+                CHECK(node.type == "text");
+                CHECK(marker->second == "2.000000");
+                ++marked;
+            } else {
+                CHECK(marker == node.attributes.end());
+            }
+            for (const auto& child : node.children)
+                self(self, child);
+        };
+        visit(visit, roundtrip.root);
+        CHECK(runs > 0);
+        CHECK((marked > 0) == measured_at_scale);
+    };
+    check_marker(copy / "dom-snapshot.json", 2.0, true);
+    check_marker(copy / "dom-snapshot.json", 1.0, false);
+    check_marker(copy / "dom-snapshot.json", 0.0, false);
+    check_marker(wrap_snapshot(), 2.0, false);
     REQUIRE(measured.design_ir);
     REQUIRE(plain.design_ir);
 
@@ -1001,6 +1039,8 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
                 CHECK(m.text_layout_basis->line_metrics->ascent == 12.0f);
                 CHECK(m.text_layout_basis->line_metrics->descent == 3.0f);
                 CHECK_FALSE(p.text_layout_basis->line_metrics.has_value());
+                CHECK_FALSE(m.attributes.contains("browser_text_metrics_dpr"));
+                CHECK_FALSE(p.attributes.contains("browser_text_metrics_dpr"));
             }
             REQUIRE(m.children.size() == p.children.size());
             for (std::size_t i = 0; i < m.children.size(); ++i)

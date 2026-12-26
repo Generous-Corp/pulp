@@ -18,6 +18,47 @@ const fixture = fileURLToPath(new URL(
   "../../../test/fixtures/browser-capture-font-face-url/", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+test("captured face metrics match browser baselines at device scale",
+  { timeout: captureCaseTimeout(1) }, async (context) => {
+    const browser = await installedBrowser();
+    if (!browser) return context.skip("no compatible system browser is installed");
+    const root = await mkdtemp(path.join(os.tmpdir(), "pulp-font-baselines-"));
+    try {
+      // A zero-height inline block sits on the baseline. Its top and the
+      // text bounds measure both sides independently of the canvas API.
+      const input = path.join(root, "panel.html");
+      const output = path.join(root, "capture");
+      await writeFile(input, `<!doctype html><style>
+        body { margin: 0; color: #111; background: #fff; }
+        p { margin: 0; font: 16px/1.2 sans-serif; }
+        span { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+      </style>
+      <p>Regular text<span></span></p>
+      <p style="font: bold 33.5px/1.2 serif">Bold text<span></span></p>
+      <p style="font: italic 17px/1.2 serif">Italic text<span></span></p>
+      <p style="font: 25px/1.2 monospace">Mono text<span></span></p>`);
+      await runCapture(script, browser, input, root, output, 640, 320);
+      const read = async (name) => JSON.parse(await readFile(path.join(output, name), "utf8"));
+      const snapshot = await read("dom-snapshot.json");
+      const { nodes, layout } = snapshot.documents[0];
+      const { runs } = await read("platform-fonts.json");
+      assert.equal(runs.length, 4);
+      for (const run of runs) {
+        const marker = run.layout_index + 1;
+        const node = layout.nodeIndex[marker];
+        assert.equal(snapshot.strings[nodes.nodeName[node]], "SPAN");
+        assert.equal(nodes.parentIndex[node], run.owner_node_index);
+        const [, top, , height] = layout.bounds[run.layout_index];
+        const [, baseline] = layout.bounds[marker];
+        assert.deepEqual(run.line_metrics, {
+          ascent: baseline - top, descent: top + height - baseline,
+        }, run.requested.font_family);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 test("a plain page's url() @font-face files are carried with their descriptors",
   { timeout: captureCaseTimeout(1), skip: process.platform === "win32" },
   async (context) => {

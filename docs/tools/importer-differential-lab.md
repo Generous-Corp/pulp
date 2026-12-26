@@ -791,33 +791,37 @@ metadata shift, native `html` rect shift, +/-3 px on the farthest node, -10%
 width). This supersedes the earlier decision to keep raw page-space geometry
 canonical; raw remains reported in every receipt.
 
-**Paint-oracle ruling (2026-10-21).** Under
-`Emulation.setDeviceMetricsOverride` with a device scale factor of 2, which
-both the production capture and the lab's Chromium reference use, Chromium
-rounds font metrics and snaps text baselines to whole CSS pixels. Real Chrome
-launched with `--force-device-scale-factor=2` and no override rounds to device
-pixels and changes text layout itself: on a 364-case grid (13 families, 7
-sizes, two weights and styles) native DPR produced half-CSS-pixel fragment
-heights in 296 cases, while emulated DPR 2 and DPR 1 matched canvas font
-metrics in all 364. The import is CSS-pixel canonical by design, because that
-layout renders the same geometry at every display scale; a native-DPR capture
-would bake one display's half-pixel metrics into the IR. The emulated PNG is
-therefore the only Chromium reference whose layout matches what Pulp renders,
-and it remains the visual oracle. Reproducing the captured layout's whole-CSS-
-pixel baseline snap in captured text is the captured layout's own paint
-semantics, not instrument fitting. The documented product limitation is that
-on a HiDPI display imported text can sit up to one device pixel from where
-native Chrome would lay out the same source. A native-DPR pixel comparison was
-prototyped and abandoned, because it scores Pulp's render of one layout
-against Chromium's render of another.
+**Text and box placement at device scale.** The capture launches Chrome with
+`--force-device-scale-factor` and sets the same scale through
+`Emulation.setDeviceMetricsOverride`. Earlier emulation-only comparisons ran
+Chrome itself at scale 1. Their whole-CSS-pixel baseline rule applies only
+to those older captures.
 
-Captured text baselines come from metrics measured during capture: each text
-run's ascent and descent are read from an `OffscreenCanvas` in an isolated
-world under the capture's own emulation, recorded in `platform-fonts.json`,
-and used when the captured box is exactly ascent plus descent tall. Runs whose
-font the canvas cannot express exactly record no metrics, and lowering falls
-back to the rounded typographic-ascent rule, which is known to be approximate
-for faces Chromium adjusts (Times, Helvetica, Courier on macOS).
+After verifying the PNG dimensions, capture records the launch scale as
+`paintDeviceScale` in the hashed `dom-snapshot.json`. The importer uses the
+device grid when that positive number matches the envelope DPR. Box and
+overflow edges round in page space before cropping, preserving the fractional
+layout used for child placement and hit testing. A missing, invalid or
+mismatched scale preserves the prior CSS-pixel behavior. The browser paint
+integration test checks which pixels Chrome actually colors on both sides
+of each edge.
+
+Blink rounds primary font metrics in device pixels. The capture requests
+the computed font size multiplied by the device pixel ratio on an isolated
+`OffscreenCanvas`. It divides the measured ascent and descent by that ratio
+before recording them in `platform-fonts.json`. Layout, font sizes and
+`lineBoxBasis` still use CSS pixels, including fractional values. If the
+canvas cannot represent the font request, the capture leaves the metrics
+absent so the renderer can use its fallback. Text nodes with measured line
+metrics and a matching scale carry the `browser_text_metrics_dpr` attribute.
+Frozen captures without the scale and runs without line metrics omit it.
+
+A correct font family and matching text rectangles can still conceal a
+shift of one device pixel. The browser integration test in
+`tools/import-design/browser_capture/font_faces.integration.test.mjs`
+checks ascent and descent against an empty inline block aligned to the
+baseline on a separate test page. The production capture does not insert
+markers into the design.
 
 **Final adversarial review (2026-10-22).** Fable reran the controls against the
 final artifacts: the 02 calibration scores 0.999421, a planted 41x41 magenta

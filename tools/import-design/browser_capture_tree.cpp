@@ -949,6 +949,12 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     const auto painted = index.painted_nodes();
     counts.painted = static_cast<int>(painted.size());
 
+    // Emulating a DPR affected the screenshot size even when Blink painted
+    // on a whole CSS pixel grid. Only a matching launch scale proves that
+    // paint and line metrics came from the device grid.
+    const bool has_scale = device_scale > 0.0 && std::isfinite(device_scale);
+    const bool device_grid = has_scale && index.paint_device_scale() == device_scale;
+
     // Which layout row carries each painted node's computed style, and the box
     // Chrome reported for it. Ancestry questions have to reach a node's
     // declarations, not only its tag — and a rotation is answered from its box.
@@ -1587,6 +1593,9 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                     basis.resolved_face =
                         index.resolved_face_for_layout(node.layout_index);
                     basis.line_metrics = index.line_metrics_for_layout(node.layout_index);
+                    if (device_grid && basis.line_metrics)
+                        lowered.attributes["browser_text_metrics_dpr"] =
+                            std::to_string(device_scale);
                     // Boxes without the face they were broken against are
                     // boxes the renderer will refuse, so this run reflows and
                     // any mid-line resume it needed is lost. Counted here
@@ -1909,6 +1918,34 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // snapshot alone.
     CssClipChain css_chain(index);
 
+    // Snap once in the browser's paint space, then express that same edge
+    // both on the page (for overflow clips) and in the panel (for box ink).
+    // A crop moves the panel origin without changing Chrome's pixel grid.
+    // Preserve the panel-local CSS rounding of pre-device-scale captures.
+    // floor(x + 0.5) rounds negative ties toward positive infinity in both.
+    struct PaintEdge {
+        double page_css;
+        double panel_px;
+    };
+    const auto paint_edge = [device_grid, device_scale](double edge, double shift) -> PaintEdge {
+        if (device_grid) {
+            const double px = std::floor(edge * device_scale + 0.5);
+            return {px / device_scale, px + shift * device_scale};
+        }
+        const double css = std::floor(edge + shift + 0.5);
+        return {css - shift, css == 0.0 ? 0.0 : css * device_scale};
+    };
+    const auto paint_page_rect = [&](const ClipRect& input) {
+        if (!device_grid)
+            return input;
+        ClipRect output = input;
+        output.left = paint_edge(input.left, dx).page_css;
+        output.top = paint_edge(input.top, dy).page_css;
+        output.right = paint_edge(input.right, dx).page_css;
+        output.bottom = paint_edge(input.bottom, dy).page_css;
+        return output;
+    };
+
     // ── The clip each node carries ──────────────────────────────────────────
     // Stored ON the node, relative to the node, so it travels with the node
     // instead of with its position in the tree. That is what makes hoisting
@@ -1923,7 +1960,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         css_clip[i] = css_chain.resolve(slots[i].node_index);
         if (!css_clip[i].clipped) continue;
         // The clipper's own background and border are painted on the snapped
-        // CSS-edge rectangle (see `record_paint_rect`), and Chromium clips its
+        // edge rectangle (see `record_paint_rect`), and Chromium clips its
         // overflow on that same rectangle. Snapping the clip edges the same
         // way keeps a clipped child's rounded corners and last row on the
         // pixels where the clipper itself is drawn; an unsnapped clip at a
@@ -1932,16 +1969,12 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         // audit in `place()` compares the same rectangle the node carries.
         // A clipper whose box paint is not snapped (a transformed clipper or
         // one inside a transformed ancestor) leaves its clip unsnapped too.
-        if (device_scale > 0.0 && std::isfinite(device_scale) && !slots[i].rotated &&
-            css_clip[i].clippers_snap) {
-            const auto snap = [](double edge, double shift) {
-                return std::floor(edge + shift + 0.5) - shift;
-            };
+        if (has_scale && !slots[i].rotated && css_clip[i].clippers_snap) {
             auto& clip = css_clip[i].rect;
-            clip.left = snap(clip.left, dx);
-            clip.top = snap(clip.top, dy);
-            clip.right = snap(clip.right, dx);
-            clip.bottom = snap(clip.bottom, dy);
+            clip.left = paint_edge(clip.left, dx).page_css;
+            clip.top = paint_edge(clip.top, dy).page_css;
+            clip.right = paint_edge(clip.right, dx).page_css;
+            clip.bottom = paint_edge(clip.bottom, dy).page_css;
         }
         // The PAGE footprint, which for a recovered rotation is not the box the
         // node carries. A clip is a page-space rectangle; comparing it against
@@ -2125,32 +2158,24 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // asked for, so this is the window every lowered node is drawn through.
     const ClipRect root_clip = overflow_clip_of(root, -dx, -dy);
 
-    // Keep the browser-verified CSS-edge snap contract for native box paint.
-    // Chromium uses floor(page-space CSS edge + 0.5) before applying the
-    // capture DPR; this is intentionally not round(edge * DPR), nor C++
-    // std::round (whose negative ties go away from zero). The solved CSS layout
-    // remains fractional; this metadata is consumed only by View's
-    // background/border painter, so children and hit testing keep their
-    // original geometry. Transformed boxes are excluded because their capture
-    // rect is post-transform and cannot be applied as a local rect adjustment.
+    // Leave layout and hit testing fractional. Only background and border
+    // paint use these edges. A transformed box was measured after the
+    // transform and cannot supply a local paint adjustment.
     const auto record_paint_rect = [&](IRNode& node, const CapturedBox& box) {
-        if (!(device_scale > 0.0) || !std::isfinite(device_scale)) return;
+        if (!has_scale)
+            return;
         if (node.attributes.contains("browser_box_paint_rect_ineligible") ||
             (node.style.transform && !node.style.transform->empty() &&
              *node.style.transform != "none"))
             return;
-        const auto snapped_edge = [device_scale](double css_edge) {
-            const double css_pixel = std::floor(css_edge + 0.5);
-            return css_pixel == 0.0 ? 0.0 : css_pixel * device_scale;
-        };
         node.attributes["browser_box_paint_left_px"] =
-            std::to_string(snapped_edge(box.left + dx));
+            std::to_string(paint_edge(box.left, dx).panel_px);
         node.attributes["browser_box_paint_top_px"] =
-            std::to_string(snapped_edge(box.top + dy));
+            std::to_string(paint_edge(box.top, dy).panel_px);
         node.attributes["browser_box_paint_right_px"] =
-            std::to_string(snapped_edge(box.left + box.width + dx));
+            std::to_string(paint_edge(box.left + box.width, dx).panel_px);
         node.attributes["browser_box_paint_bottom_px"] =
-            std::to_string(snapped_edge(box.top + box.height + dy));
+            std::to_string(paint_edge(box.top + box.height, dy).panel_px);
         node.attributes["browser_box_paint_dpr"] = std::to_string(device_scale);
     };
 
@@ -2222,8 +2247,25 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 list.back() - static_cast<int>(group) != static_cast<int>(list.size()))
                 return "interleaved-paint-order";
             // The renderer's group layer is bounded by the root's box, so a
-            // descendant reaching past it would lose that ink.
-            const ClipRect layer = rect_of(owner.page_box);
+            // descendant reaching past it would lose that ink. Plain opacity
+            // is the one compositing path whose native materializer uses the
+            // captured device-grid paint rectangle. Masks, filters, blend,
+            // backdrop-filter and custom effects retain their logical layer
+            // bounds because those APIs use the layer rect as their coordinate
+            // space. Keeping this predicate identical to View's
+            // `captured_opacity_layer` avoids fixing opacity by changing mask
+            // geometry or filter extent.
+            const auto& owner_style = owner.node.style;
+            const bool plain_opacity_layer =
+                device_grid && owner_style.opacity && *owner_style.opacity < 1.0f &&
+                !set_and_not(owner_style.mix_blend_mode, "normal") &&
+                !set_and_not(owner_style.filter, "none") &&
+                !set_and_not(owner_style.backdrop_filter, "none") &&
+                !set_and_not(owner_style.mask_image, "none") &&
+                !set_and_not(owner_style.transform, "none") &&
+                !owner.node.attributes.contains("browser_box_paint_rect_ineligible");
+            const ClipRect layer = plain_opacity_layer ? paint_page_rect(rect_of(owner.page_box))
+                                                       : rect_of(owner.page_box);
             const bool root_clips = owner.node.style.overflow &&
                                     !owner.node.style.overflow->empty() &&
                                     *owner.node.style.overflow != "visible";
