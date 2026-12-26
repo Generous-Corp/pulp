@@ -2021,10 +2021,17 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     // Build one ProcessBusBufferView per routed output bus. Index 0 is the
     // main output (already wired into output_view above); each subsequent entry
     // wires the host's aux output channel pointers into per-bus storage.
+    // A processor that declares no output bus (a MIDI effect) still gets an
+    // active main output with no channels: the default ProcessBuffers process()
+    // returns when main_output() is null, so without it the processor would
+    // never run. Same shape as the AU v2 MIDI processor.
+    const bool no_declared_output = self->declared_output_bus_count == 0;
+    const bool main_output_active = process->audio_outputs_count > 0 || no_declared_output;
+    const uint32_t processor_output_buses = no_declared_output ? 1u : routed_output_buses;
     auto& output_buses = self->rt_output_buses;
     output_buses[0] = {
-        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                 out_channels, false, process->audio_outputs_count > 0},
+        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main, out_channels, false,
+                 main_output_active},
         .buffer = output_view,
     };
     for (uint32_t b = 1; b < routed_output_buses; ++b) {
@@ -2071,8 +2078,8 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     }
     ProcessBuffers process_buffers{
         .inputs = ProcessBusBufferSet<const float>(input_buses),
-        .outputs = ProcessBusBufferSet<float>(
-            std::span(output_buses.data(), routed_output_buses)),
+        .outputs =
+            ProcessBusBufferSet<float>(std::span(output_buses.data(), processor_output_buses)),
     };
     bool has_host_f64 = main_input_f64 || main_output_f64 || sidechain_f64;
     bool all_active_routed_buses_are_f64 = true;
@@ -2106,8 +2113,8 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     }};
     auto& output64_buses = self->rt_output64_buses;
     output64_buses[0] = {
-        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                 out_channels, false, process->audio_outputs_count > 0},
+        .info = {"Main Out", 0, BusDirection::Output, BusRole::Main, out_channels, false,
+                 main_output_active},
         .buffer = output64_view,
     };
     for (uint32_t b = 1; b < routed_output_buses; ++b) {
@@ -2138,8 +2145,8 @@ clap_process_status clap_process(const clap_plugin_t* plugin, const clap_process
     }
     ProcessBuffers64 process_buffers64{
         .inputs = ProcessBusBufferSet<const double>(input64_buses),
-        .outputs = ProcessBusBufferSet<double>(
-            std::span(output64_buses.data(), routed_output_buses)),
+        .outputs =
+            ProcessBusBufferSet<double>(std::span(output64_buses.data(), processor_output_buses)),
     };
     const bool native_f64 =
         self->native_f64_enabled && has_host_f64 && all_active_routed_buses_are_f64;
