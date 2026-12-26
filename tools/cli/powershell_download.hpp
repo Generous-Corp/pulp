@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,13 +33,14 @@ inline std::string base64_utf16le(std::string_view input) {
     return base64_encode(utf16le);
 }
 
-// Base64 payload for a fixed PowerShell downloader. URL and destination are
-// base64 encoded before being inserted into the script, so they remain data
-// even when they contain quotes or other PowerShell syntax. The encoded command
-// also keeps the Windows PowerShell 5 progress bar disabled for large downloads.
-inline std::string powershell_download(const std::string& url, const std::string& dest) {
+// Encode the inputs so PowerShell reads them as data. Convert the native
+// destination to UTF-8 to match the script's decoder. Suppress the progress
+// bar, which slows large downloads in Windows PowerShell 5.
+inline std::string powershell_download(const std::string& url, const std::filesystem::path& dest) {
     const auto url_data = base64_encode(url);
-    const auto dest_data = base64_encode(dest);
+    const auto dest_utf8 = dest.u8string();
+    const auto dest_data =
+        base64_encode({reinterpret_cast<const char*>(dest_utf8.data()), dest_utf8.size()});
     const std::string script =
         "$ProgressPreference='SilentlyContinue';"
         "$u=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
@@ -48,12 +50,12 @@ inline std::string powershell_download(const std::string& url, const std::string
 }
 
 inline std::vector<std::string> powershell_download_arguments(const std::string& url,
-                                                              const std::string& dest) {
+                                                              const std::filesystem::path& dest) {
     return {"-NoProfile", "-EncodedCommand", powershell_download(url, dest)};
 }
 
 inline std::string powershell_download_shell_command(const std::string& url,
-                                                     const std::string& dest) {
+                                                     const std::filesystem::path& dest) {
     const auto args = powershell_download_arguments(url, dest);
     return "powershell " + args[0] + " " + args[1] + " " + args[2];
 }

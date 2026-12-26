@@ -625,14 +625,14 @@ creates no targets, so link-graph assertions there are vacuous; a link-closure
 proof belongs in an in-tree fixture that calls the real `pulp_add_plugin` (see
 `test/fixtures/no_editor_link_floor`).
 
-### Unpack with `tar_program()`, never a bare `tar`
+### Unpack with the platform tar helper
 
-Git for Windows puts GNU tar first on `PATH` in Git Bash. GNU tar reads
-`C:\x.tar.gz` as a file on a remote host named C and fails with "Cannot connect
-to C: resolve failed", so `pulp create` could not unpack the SDK there. Call
-`pulp::cli::tar_program()` (`tools/cli/tar_program.hpp`) in the C++ CLI and
-`install::tar_program()` in the Rust CLI. Both name `System32\tar.exe` on Windows
-and `tar` elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
+Git Bash on Windows puts GNU tar first on `PATH`. GNU tar treats
+`C:\x.tar.gz` as a remote path. In C++, pass `pulp::cli::tar_executable()`
+from `tools/cli/tar_program.hpp` to the process API with arguments from
+`pulp::cli::tar_extract_arguments()`. In Rust, use `install::tar_program()`.
+These helpers select `System32\tar.exe` when available on Windows and `tar`
+elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
 
 ### `pulp graph` is split across `tools/cli/cmd_graph*.cpp`
 

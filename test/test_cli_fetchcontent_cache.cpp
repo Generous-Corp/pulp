@@ -1017,7 +1017,8 @@ TEST_CASE("a PowerShell download passes names as data, outside command text",
           "[cli][cache][windows]") {
     const auto url = "https://example.invalid/\xE2\x80\x99"
                      "a.zip";
-    const auto dest = "C:\\Users\\O'Neil\\a.zip";
+    constexpr auto dest_utf8 = u8"C:\\Users\\O'Neil\\caf\u00e9-\U0001f3b5.zip";
+    const fs::path dest(dest_utf8);
     const auto args = pulp::cli::powershell_download_arguments(url, dest);
     REQUIRE(args.size() == 3);
     CHECK(args[0] == "-NoProfile");
@@ -1051,13 +1052,13 @@ TEST_CASE("a PowerShell download passes names as data, outside command text",
     REQUIRE(decoded_url);
     REQUIRE(decoded_dest);
     CHECK(std::string(decoded_url->begin(), decoded_url->end()) == url);
-    CHECK(std::string(decoded_dest->begin(), decoded_dest->end()) == dest);
-    CHECK(script.find("Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $d") !=
-          std::string::npos);
-    CHECK(script.find(url) == std::string::npos);
-    CHECK(script.find(dest) == std::string::npos);
-    const auto command = pulp::cli::powershell_download_shell_command(url, dest);
-    CHECK(command.find(url) == std::string::npos);
-    CHECK(command.find(dest) == std::string::npos);
-    CHECK(command.find("powershell -NoProfile -EncodedCommand ") == 0);
+    CHECK(std::u8string(decoded_dest->begin(), decoded_dest->end()) == dest_utf8);
+
+    const std::string expected_script = "$ProgressPreference='SilentlyContinue';" +
+                                        std::string(url_marker) + encoded_url + "'));" +
+                                        std::string(dest_marker) + encoded_dest + "'));" +
+                                        "Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $d";
+    CHECK(script == expected_script);
+    CHECK(pulp::cli::powershell_download_shell_command(url, dest) ==
+          "powershell -NoProfile -EncodedCommand " + args[2]);
 }

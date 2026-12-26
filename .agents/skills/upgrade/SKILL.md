@@ -169,10 +169,11 @@ New projects created via `pulp create` default to floating mode
 automatically. `pulp create --pin` writes the exact version instead
 for users who want reproducibility from day one.
 
-On Windows the CLIs unpack with `System32\tar.exe` through `tar_program()`, because
-the first `tar` on Git Bash's `PATH` is GNU tar, which reads `C:\...` as a remote
-host. A CLI from before that change cannot upgrade itself from Git Bash; run
-`pulp upgrade` from PowerShell once.
+The CLIs select `System32\tar.exe` when available on Windows. Git Bash puts
+GNU tar first on `PATH`, and GNU tar treats `C:\...` as a remote path. In C++,
+pass `pulp::cli::tar_executable()` and `pulp::cli::tar_extract_arguments()`
+directly to the process API. In Rust, use `install::tar_program()`. To upgrade
+a CLI that predates this fix, run `pulp upgrade` from PowerShell.
 
 ## Discovery workflow (`pulp` on PATH is assumed)
 

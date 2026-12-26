@@ -1079,16 +1079,20 @@ TEST_CASE("release downloads are verified against SHA256SUMS before tar runs",
         INFO(file);
         const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / file);
         const auto verify = source.find("relcheck::verify_release_archive(");
-        const auto extract = source.find("const auto extract_result = pulp::platform::exec(");
+        std::smatch extract_call;
+        REQUIRE(std::regex_search(
+            source, extract_call,
+            std::regex{R"(const\s+auto\s+extract_result\s*=\s*pulp::platform::exec\s*\()"}));
+        const auto extract = static_cast<size_t>(extract_call.position());
         REQUIRE(verify != std::string::npos);
-        REQUIRE(extract != std::string::npos);
         REQUIRE(verify < extract);
         REQUIRE(source.find("pulp::cli::tar_extract_arguments(", extract) != std::string::npos);
         REQUIRE(source.find("if (!verdict.ok())", verify) < extract);
         REQUIRE(source.find("PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR", verify) < extract);
         if (std::string(file) == "cli_sdk.cpp")
-            REQUIRE(source.find("pulp::platform::exec(\n        \"powershell\"") !=
-                    std::string::npos);
+            REQUIRE(std::regex_search(
+                source, std::regex{R"(pulp::platform::exec\s*\(\s*"powershell"\s*,\s*)"
+                                   R"(pulp::cli::powershell_download_arguments\s*\()"}));
     }
 }
 

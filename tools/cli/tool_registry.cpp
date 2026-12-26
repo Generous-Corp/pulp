@@ -1379,7 +1379,7 @@ ToolInstallResult install_binary_tool(const ToolDescriptor& tool, bool force) {
     std::cout << "  Downloading " << tool.display_name << " " << version << "...\n";
 #ifdef _WIN32
     auto dl = pulp::platform::exec(
-        "powershell", pulp::cli::powershell_download_arguments(url, archive_path.string()), 300000);
+        "powershell", pulp::cli::powershell_download_arguments(url, archive_path), 300000);
 #else
     auto dl = pulp::platform::exec("curl", {"-sSfL", "-o", archive_path.string(), url}, 300000);
 #endif

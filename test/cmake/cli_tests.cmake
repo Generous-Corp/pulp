@@ -750,7 +750,7 @@ target_include_directories(pulp-test-cli-fetchcontent-cache PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/tools/cli)
 target_link_libraries(pulp-test-cli-fetchcontent-cache PRIVATE
-    Catch2::Catch2WithMain)
+    Catch2::Catch2WithMain pulp::runtime)
 catch_discover_tests(pulp-test-cli-fetchcontent-cache)
 
 # Version-pinned SDK tarball filename helper.
