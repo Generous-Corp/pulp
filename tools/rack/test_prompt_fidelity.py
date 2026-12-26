@@ -32,9 +32,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -167,8 +169,80 @@ def check_model_boundary() -> tuple:
               "here (this is a skip, not a pass)")
         return 0, 0
 
-    work = tempfile.mkdtemp(prefix="prompt-fidelity-model-")
-    cap = os.path.join(work, "prompt.txt")
+    # The stub leaves real retry evidence. Never mix it into app history.
+    with tempfile.TemporaryDirectory(prefix="prompt-fidelity-model-") as work, \
+            mock.patch.dict(os.environ, {
+                "FORGE_ATTEMPT_DIR": os.path.join(work, "attempts"),
+                "CAPTURE_TO": os.path.join(work, "prompt.txt")}):
+        os.environ.pop("FORGE_MODEL_PROMPT_RECORD", None)
+        return _check_model_requests(P, inv, work)
+
+
+def check_model_fixture_isolation() -> tuple:
+    """Exercise the production response writer even on hosts without Rack."""
+    import patch as P
+
+    failures = []
+
+    def probe(generator, inv, work):
+        if "FORGE_MODEL_PROMPT_RECORD" in os.environ:
+            failures.append("prompt recording enabled")
+        if Path(os.environ["CAPTURE_TO"]) != Path(work, "prompt.txt"):
+            failures.append("capture escaped fixture")
+        saved = Path(generator.keep_model_response("fixture reply", 1))
+        if (saved.parent != Path(work, "attempts") or
+                saved.read_bytes() != b"fixture reply"):
+            failures.append("response not retained in fixture")
+        return 0, 1
+
+    with tempfile.TemporaryDirectory(prefix="prompt-caller-") as caller:
+        attempts = Path(caller, "attempts")
+        attempts.mkdir()
+        sentinel = attempts / "existing"
+        sentinel.write_bytes(b"keep")
+        env = {"FORGE_ATTEMPT_DIR": str(attempts),
+               "FORGE_MODEL_PROMPT_RECORD": str(Path(caller, "record.txt")),
+               "CAPTURE_TO": str(Path(caller, "capture.txt"))}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(P, "inventory", return_value={"Core": {}, "Fundamental": {}}), \
+                mock.patch(__name__ + "._check_model_requests", side_effect=probe) as requests:
+            before = dict(os.environ)
+            check_model_boundary()
+            requests.assert_called_once()
+            if dict(os.environ) != before:
+                failures.append("caller environment changed")
+            if (list(Path(caller).iterdir()) != [attempts] or
+                    list(attempts.iterdir()) != [sentinel] or sentinel.read_bytes() != b"keep"):
+                failures.append("caller files changed")
+    if failures:
+        print(f"  WRONG  model fixture isolation: {failures}")
+        return 1, 1
+    print("  ok     model fixture keeps attempts private and restores the caller")
+    return 0, 1
+
+
+def check_patch_suite_fixture_isolation() -> tuple:
+    """The patch-suite entry point must isolate inherited prompt recording."""
+    suite = os.path.join(HERE, "test_patch.py")
+    with tempfile.TemporaryDirectory(prefix="prompt-suite-caller-") as caller:
+        record = Path(caller, "record.txt")
+        env = dict(os.environ, FORGE_MODEL_PROMPT_RECORD=str(record))
+        try:
+            subprocess.run([sys.executable, suite], cwd=ROOT, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=120, check=False)
+        except subprocess.TimeoutExpired:
+            print("  WRONG  the patch suite did not finish its fixture probe")
+            return 1, 1
+        if record.exists():
+            print("  WRONG  the patch suite wrote the caller's prompt record")
+            return 1, 1
+    print("  ok     the patch-suite entry point leaves inherited prompt recording untouched")
+    return 0, 1
+
+
+def _check_model_requests(P, inv: dict, work: str) -> tuple:
+    cap = os.environ["CAPTURE_TO"]
     stub = os.path.join(work, "claude")
     with open(stub, "w") as f:
         f.write("#!/usr/bin/env python3\n"
@@ -181,7 +255,6 @@ def check_model_boundary() -> tuple:
                 "'cables': [{'id': 1, 'outputModuleId': 1, 'outputId': 0,"
                 "'inputModuleId': 2, 'inputId': 0}]}) + '\\n```')\n")
     os.chmod(stub, 0o755)
-    os.environ["CAPTURE_TO"] = cap
 
     saved = (P.find_claude, P.audibility, P.lint, P.reflow, P.configure_audio)
     P.find_claude = lambda: stub
@@ -332,7 +405,9 @@ int main() {
 
 def main() -> int:
     bad, ran = 0, 0
-    for check in (check_prompt_file_boundary, check_model_boundary,
+    for check in (check_prompt_file_boundary, check_model_fixture_isolation,
+                  check_patch_suite_fixture_isolation,
+                  check_model_boundary,
                   check_echo_is_character_safe):
         b, r = check()
         bad += b
