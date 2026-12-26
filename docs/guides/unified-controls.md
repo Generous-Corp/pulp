@@ -60,3 +60,8 @@ authoritative CMake install lists and verifies the generated inspector bridge
 byte-for-byte. Vellum integration headers are admitted as an exact, hashed set
 from the enabled adapter targets. It still rejects unrelated staged headers or
 modified adapter contents.
+For a manual Vellum-mode receipt, pass the generated context explicitly with
+`python3 tools/scripts/sdk_public_surface_check.py --sdk-prefix <prefix>
+--staged-context <build>/PulpSdkPublicSurfaceContext.json`. The checker proves
+path membership and bytes. Semantic duplication review, control behavior, and
+consumer evidence remain required in the PR review and focused test lanes.

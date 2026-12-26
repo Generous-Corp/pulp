@@ -336,7 +336,7 @@ def _load_staged_context(path: Path | None) -> tuple[dict[str, Any], list[str]]:
     generated = document.get("generated_headers", {})
     adapters = document.get("adapter_headers", {})
     errors: list[str] = []
-    if mode not in {"source", "vellum-in-tree"}:
+    if not isinstance(mode, str) or mode not in {"source", "vellum-in-tree"}:
         errors.append(f"staged SDK context mode is invalid: {mode!r}")
     if not isinstance(dropped, list) or not all(isinstance(item, str) and _safe_relative(item) for item in dropped):
         errors.append("staged SDK context dropped_headers must be a list of safe relative paths")
@@ -513,6 +513,10 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
         }
         source_installed = {_installed_name(path) for path in source_headers}
         generated_installed = set(staged_context.get("generated_headers", {}))
+        if staged_context.get("mode") == "vellum-in-tree":
+            unknown_generated = generated_installed - {"pulp/view/script_inspector_bridge.hpp"}
+            for generated_header in sorted(unknown_generated):
+                errors.append(f"staged SDK context names an unsupported generated header: include/{generated_header}")
         for dropped_header in sorted(context_dropped - source_installed):
             errors.append(f"staged SDK context names a non-source header: include/{dropped_header}")
         if staged_context.get("mode") == "source" and (
@@ -533,11 +537,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
         include_root = prefix / "include"
         for source_path in sorted(source_headers):
             installed_name = _installed_name(source_path)
-            dropped = {
-                _normalise_path(path).removeprefix("include/")
-                for path in staged_context.get("dropped_headers", [])
-            }
-            if source_path in exceptions or installed_name in dropped or installed_name in generated_installed:
+            if source_path in exceptions or installed_name in context_dropped or installed_name in generated_installed:
                 continue
             installed = include_root / installed_name
             if installed.is_file() and hashlib.sha256(installed.read_bytes()).hexdigest() != digests[source_path]:

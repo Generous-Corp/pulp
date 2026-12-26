@@ -337,6 +337,21 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = policy.check(root, None, prefix, context)
         self.assertTrue(any("adapter header differs" in error for error in errors))
 
+    def test_staged_context_rejects_unhashable_mode(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        (prefix / "include").mkdir()
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": [],
+            "dropped_headers": [],
+            "generated_headers": {},
+            "adapter_headers": {},
+        }), encoding="utf-8")
+        errors = policy.check(root, None, prefix, context)
+        self.assertTrue(any("mode is invalid" in error for error in errors))
+
     def test_staged_prefix_hash_mismatch_fails(self) -> None:
         root = self.make_repo()
         prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
