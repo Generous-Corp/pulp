@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -91,6 +92,8 @@ class NightlyIntelWiringTests(unittest.TestCase):
 
     def test_an_unserved_native_job_fails_the_watchdog(self) -> None:
         step = self.watchdog.split("- name: Native Intel lane served", 1)[1]
+        # This step only: not the next one, nor the comment above it.
+        step = re.sub(r"(\n {6}#.*)+$", "", step.split("\n      - name:", 1)[0])
         self.assertIn("if: always()", step)
         ok, rest = step.split('if [ "$VERDICT" != "unserved" ]; then', 1)
         # Only served and skipped exit 0. Everything else, including an empty

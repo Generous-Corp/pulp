@@ -646,6 +646,14 @@ framework root is an unsealed-root codesign failure. `pulp_add_ios_auv3()`
 bypasses `pulp_add_plugin()`, so it attaches the record itself — keep that
 call when editing either entry point.
 
+`ThirdPartyNotices.{json,txt}` goes into the same bundles, and the plug-in's
+code is in none of their own link closures: the macOS `.appex` is a stub over
+the framework, and the container apps (macOS and iOS) only embed. The notices
+walk therefore follows a shared library's private links and the targets in the
+bundle's `PULP_NOTICES_EMBEDS` property. A new container target must set that
+property, or its list comes out empty without an error.
+`cmake-notices-embedded-bundles` checks both closure walks.
+
 On iOS the `.appex` and host `.app` are shallow bundles: the record goes at the
 bundle root, never under a `Resources/` directory. A top-level `Resources/` in a
 shallow bundle makes `codesign` reject the whole extension ("bundle format

@@ -459,8 +459,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "core/view/platform/mac/window_host_mac.mm",
           "state": "pulp-owned-retained",
-          "revision": "893aa2774d2e0d18a58881ef817fe43ce9d993e9",
-          "object_id": "c2229bda491f9a7c70f3f231523366ffc426a788",
+          "revision": "f27741112d0ac0c8884c4a05a16cbf78411fdbae",
+          "object_id": "e3fb3c11ed5ae29034f9994e9440e869a334eb95",
           "object_type": "blob"
         },
         {
@@ -475,8 +475,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "core/view/src/widget_bridge.cpp",
           "state": "pulp-owned-retained",
-          "revision": "36375eb0a0e22a90a018cbe39fe01de38db23ee0",
-          "object_id": "6fde86dc55333e64f2e2743b6d76f64bcb6cef9a",
+          "revision": "0c24069435ddaf2d5c3bc9c18e7bd43d8c3d3ffc",
+          "object_id": "1207bc8de3dd33b94161adb6522bb80168c643a7",
           "object_type": "blob"
         },
         {
@@ -718,8 +718,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "test/cmake/gpu_health_tests.cmake",
           "state": "pulp-owned-retained",
-          "revision": "90b26835e148ef1471704bbf9c768187d549ea67",
-          "object_id": "fd22fcc7d1c67e969836508b84bf185e7f1b725a",
+          "revision": "8a26661b286b1a1f028bff5889fab3afa6123b5f",
+          "object_id": "f953eeec5898a0ce7f1bc08d6ee175c1b955dfd0",
           "object_type": "blob"
         },
         {
@@ -894,8 +894,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_gpu_first_visible_a3_role_producers.py",
           "state": "pulp-owned-retained",
-          "revision": "a87eb2adb2a0a5ec234c5ec353f175a0216a012b",
-          "object_id": "9c4cbf2db070c2a1f3ec88ef474d139964aef683",
+          "revision": "111a68bad1238377930593f8625c1408b6cfe6c1",
+          "object_id": "89ec659f00e2ebe5c2bd9ec086f8d2d13c8c8d87",
           "object_type": "blob"
         }
       ],
@@ -2751,40 +2751,40 @@
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/skia-gpu-build/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "c33001706def7c2096c372485fa347f3b2965d84",
-          "object_id": "ba4a1434ee5e7766fbc109a9092ec556e1261202",
+          "revision": "9f8cb0e16011be4a29bc4a92bac35926ced7cc1a",
+          "object_id": "b8895c696ef1f2d7e6c02708e147eb800beb62d5",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/trace-analysis/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "b5bfc6a92f930af9c616d0bbbbf0f4e6f4228137",
-          "object_id": "71d31dd16ed199ad89b19aa44e02f41b7606a465",
+          "revision": "f0c5fd702bfa338b9d86f65fcc9060f2e1051f75",
+          "object_id": "7c784c8b0650e9ab67b94d38b515f19a780703c4",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/trace-sql/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "b5bfc6a92f930af9c616d0bbbbf0f4e6f4228137",
-          "object_id": "5a455e49922884add8c9bcf49e8eed7cedafc18e",
+          "revision": "f0c5fd702bfa338b9d86f65fcc9060f2e1051f75",
+          "object_id": "6fb1d36dba39bf8c06afc77666ead09420884ad5",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/view-bridge/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "becc1d22175015fd35db36e856779ec8f9c2cc10",
-          "object_id": "6dce16fdd47c00521b004cab64cecd578da3b40b",
+          "revision": "5a1acfac2510b8df99d1c8be5a209a6a5e391933",
+          "object_id": "45dda52c906d63e5fb9cc96ec60c3d067451287d",
           "object_type": "blob"
         },
         {
           "repo": "Generous-Corp/pulp",
           "path": ".agents/skills/web-plugins/SKILL.md",
           "state": "pulp-owned-retained",
-          "revision": "e71674dcabcf17c5e33858e4b09d3487fcb2c5f0",
-          "object_id": "470aa5bfb82d741b4002151b1016ceb34bec0a63",
+          "revision": "eed85040c5b9d1bd10f0e85613c14a2f945f9284",
+          "object_id": "d4e41dcd6c1422a8bd5f72ff2bca3360f5ecf330",
           "object_type": "blob"
         },
         {
@@ -3010,8 +3010,8 @@
           "repo": "Generous-Corp/pulp",
           "path": ".github/workflows/release-cli.yml",
           "state": "pulp-owned-retained",
-          "revision": "d52f7e978462e218669fcbf59dffcb06157afc20",
-          "object_id": "ade7d661afed83cf45b3dc6277c0076bff568590",
+          "revision": "6f5ce6612b2583fac22fd4e23f96c2b97343081d",
+          "object_id": "b1c74c9d99414b0bb04fd9c34183143ae6e188fa",
           "object_type": "blob"
         },
         {
@@ -3074,8 +3074,8 @@
           "repo": "Generous-Corp/pulp",
           "path": "tools/scripts/test_release_artifact_contents.py",
           "state": "pulp-owned-retained",
-          "revision": "7797f1f2748727a1d2c01f43b9cb15782d978348",
-          "object_id": "209a78b23c1cc2c514cdf2d21b4b3c936faa19f1",
+          "revision": "b06152ecce3a3494ca869ff9f2dd5e238c5a50b8",
+          "object_id": "4f9b88a281b3a6c7fcccb780b6edd33a1667524b",
           "object_type": "blob"
         }
       ],

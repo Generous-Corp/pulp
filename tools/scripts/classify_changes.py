@@ -91,7 +91,10 @@ import tomllib
 from pathlib import Path
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+# build.yml runs a copy of this file from a bare mktemp path, which on Linux
+# (/tmp/tmp.X) has only two directories above it.
+_SELF = Path(__file__).resolve()
+REPO_ROOT = _SELF.parents[min(2, len(_SELF.parents) - 1)]
 CHANGED_SURFACE_CONFIG = REPO_ROOT / ".shipyard" / "config.toml"
 
 # Prefixes whose files never feed the C++/Swift build.

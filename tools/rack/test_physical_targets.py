@@ -137,6 +137,8 @@ def test_inventory_tells_the_model_the_physical_form() -> int:
     contract = open(P.CONTRACT).read()
     bad += check('"physical": 40' in contract and '"unit": "Hz"' in contract,
                  "the model contract names the physical target shape")
+    bad += check("Never invent a `physical` or `unit` field" in contract,
+                 "the model contract forbids invented physical units")
     return bad
 
 

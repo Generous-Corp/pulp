@@ -49,6 +49,9 @@ opposite failure modes:
 - **`optional`** — advisory everywhere, including `pulp doctor`'s exit code. For
   things that are a speedup, not a requirement (e.g. the Google Android CLI
   accelerator).
+  `git-lfs` is optional only outside a source checkout: a project made from an
+  installed SDK has no LFS files, so `pulp create` must work without it. Before
+  adding a required check, ask whether such a project needs the tool.
 - **`release_only`** — still gates `pulp doctor`, but must NOT gate commands
   that merely build or scaffold. For credentials and capabilities needed to
   PUBLISH.
@@ -4611,6 +4614,18 @@ field is conditional or unconditionally appended everywhere, so it cannot tell
 you which one you shipped.
 
 ## `pulp audio render --in-channels/--out-channels` must reach the slot before prepare()
+
+For CLAP, preserve the difference between an omitted input width and an
+explicit `--in-channels 2`. After loading the slot in the worker, a silent
+source with no declared audio inputs can use zero inputs automatically.
+Verify that MIDI renders then match explicit `--in-channels 0` and that
+explicit stereo and non-silent sources still fail on a zero-input plug-in.
+
+When `plugin-inspect` disagrees with cached MIDI or sidechain flags, compare
+the loaded instance with a fresh scan of the same descriptor. Test a matching
+ID with absent port extensions as well as fallback to a different ID. The
+matching load preserves supplied channel widths but clears stale routing
+flags before reading the descriptor and the instance's extensions.
 
 These flags are not just buffer sizing. An AU negotiates its stream format when it is initialized,
 so the requested widths have to be handed to the slot via

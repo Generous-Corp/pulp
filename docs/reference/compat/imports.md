@@ -120,4 +120,5 @@ This does not change format detection, parser versions, or object-coverage
 classifications.
 
 An imported handler may close its editor; the shared rule in the
-[HTML page](html.md#a-listener-that-closes-its-editor) applies to it unchanged.
+[HTML page](html.md#a-listener-that-closes-its-editor) applies to it unchanged, also when
+the plug-in calls it with a native message.

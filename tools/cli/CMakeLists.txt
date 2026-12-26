@@ -796,6 +796,20 @@ if(PULP_BUILD_TESTS)
     set_tests_properties(cli-audio-formats-json PROPERTIES
         PASS_REGULAR_EXPRESSION "\"name\": \"AIFF\"")
 
+    if(TARGET pulp-test-fixture-clap-identity)
+        add_test(NAME cli-audio-render-clap-no-input
+            COMMAND "${CMAKE_COMMAND}"
+                "-DCLI=$<TARGET_FILE:pulp-cli>"
+                "-DFIXTURE=$<TARGET_FILE:pulp-test-fixture-clap-identity>"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/audio-render-clap-no-input"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/check_audio_render_clap_no_input.cmake")
+        set_tests_properties(cli-audio-render-clap-no-input PROPERTIES
+            LABELS "cli;clap;gui"
+            PULP_SELECT_WITH_TARGETS "pulp-cli;pulp-test-fixture-clap-identity"
+            REQUIRED_FILES "$<TARGET_FILE:pulp-cli>;$<TARGET_FILE:pulp-test-fixture-clap-identity>"
+            TIMEOUT 60)
+    endif()
+
     add_test(NAME cli-audio-sampler-mip-help
         COMMAND pulp-cli audio sampler-mip --help)
     set_tests_properties(cli-audio-sampler-mip-help PROPERTIES

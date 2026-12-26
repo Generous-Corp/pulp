@@ -1,28 +1,28 @@
 {
   "schema": "pulp.lock.v2",
   "vellum": {
-    "tag": "v0.2.12",
-    "sha": "55940e93598fe529a70da8b17015fce3d34944d4",
+    "tag": "v0.2.13",
+    "sha": "b3a316e926cab262e3c41890e8393b795f0bad4d",
     "sdk": {
       "darwin-arm64": {
-        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.12/vellum-sdk-0.2.12-darwin-arm64.tar.gz",
-        "digest": "3f872f077284de30f1003883d1fef3e91e3372d61d90386b5a5b52e09b200c15",
-        "manifest_digest": "207cd3e5c0c484340ee929d86ce22475766a9f3e606c052b527c45ae9c521958"
+        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.13/vellum-sdk-0.2.13-darwin-arm64.tar.gz",
+        "digest": "9a2816e76281687a830b39cf7e9b9bd8a585ea642b4aef70549f01b63054cd98",
+        "manifest_digest": "79860fa1d7b0374f761690a20fd4faad02076189cec6d501306adaafa72dc788"
       },
       "darwin-universal": {
-        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.12/vellum-sdk-0.2.12-darwin-universal.tar.gz",
-        "digest": "cd379a11def698fe5901b6842386b8b60feb90743b2acc8b85e2e6cc2187e491",
-        "manifest_digest": "c54be7d480adc9165ce24e5b94cab2722aca619b20c1768f35da363024acdbcb"
+        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.13/vellum-sdk-0.2.13-darwin-universal.tar.gz",
+        "digest": "26f609dc8a96a21eb97f90ea813ed9c3fdacc13f2a4cb324fc97753698901a6e",
+        "manifest_digest": "0f4479991fa683b57a5a8efb97924e682ee9cce3c23d6af4197c63eea3a317cf"
       },
       "darwin-x64": {
-        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.12/vellum-sdk-0.2.12-darwin-x64.tar.gz",
-        "digest": "eb7eb0bf1434feb5e55c35e05ac591960a6f6233ab034ae1d3a03592e389de8e",
-        "manifest_digest": "dfdb6573d615fe98e077f175b9c0b5a22601ee09e118e83a4e72654007b10421"
+        "url": "https://github.com/Generous-Corp/vellum/releases/download/v0.2.13/vellum-sdk-0.2.13-darwin-x64.tar.gz",
+        "digest": "5c2a311b4e87e6ca65607bef86b8b8117c2d6e8403e01b81a3958f3621ba1f7e",
+        "manifest_digest": "bf997a27903ec2620184a337c5614b5ebe8f11c2e0a518a39b1aaa01dacb2f66"
       }
     },
     "gpu_runtime": {
       "darwin-arm64": {
-        "digest": "fa3d9db253f9e8c3819a287bdd13ab0dfe5f1c4c18d053ca245508ec1521e24b"
+        "digest": "1d31ac0693963019e8878b907331e9c6512ac274c50cdc0ee36c6749c1aa6122"
       }
     }
   },

@@ -107,7 +107,10 @@ add_test(NAME project-package-compile-out
         -P "${CMAKE_CURRENT_LIST_DIR}/test_project_package_compile_out.cmake")
 set_tests_properties(project-package-compile-out PROPERTIES
     LABELS "timeline;cmake;sdk;slow"
-    TIMEOUT 1200)
+    TIMEOUT 1200
+    # The nested build's own job count (--parallel in the script); without
+    # this ctest runs other tests on the cores it is using.
+    PROCESSORS 4)
 
 # VST3 bundle layout: moduleinfo.json must live in Contents/Resources/.
 #
