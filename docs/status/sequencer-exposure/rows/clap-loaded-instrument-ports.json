@@ -1,0 +1,84 @@
+{
+  "id": "clap-loaded-instrument-ports",
+  "title": "Report the loaded CLAP descriptor and honor a missing input bus during MIDI rendering",
+  "classification": "engine_internal",
+  "delivery_state": "pending",
+  "claim_id": "clap-loaded-instrument-ports-20261226",
+  "owned_paths": [
+    "core/host/src/clap_descriptor_metadata.hpp",
+    "core/host/src/plugin_slot_clap.cpp",
+    "core/host/src/scanner_clap.cpp",
+    "tools/cli/cmd_audio_render.cpp",
+    "tools/cli/cmd_audio_render.hpp",
+    "tools/cli/cmd_audio_render_parse.cpp",
+    "test/fixtures/clap_identity/plugin.cpp",
+    "test/test_clap_identity.cpp",
+    "test/test_cmd_audio_render.cpp",
+    ".agents/skills/hosting/SKILL.md",
+    ".agents/skills/cli-maintenance/SKILL.md",
+    "docs/reference/cli.md",
+    "docs/status/sequencer-exposure/rows/clap-loaded-instrument-ports.json"
+  ],
+  "evidence": [
+    {
+      "path": "core/host/src/plugin_slot_clap.cpp",
+      "needles": [
+        "detail::apply_clap_descriptor(info_, *plugin_->desc)",
+        "info_.num_inputs = inputs",
+        "info_.supports_midi_in = has_note_port(true)"
+      ]
+    },
+    {
+      "path": "tools/cli/cmd_audio_render.cpp",
+      "needles": ["req.in_channels = req.clap_input_width(slot->declares_no_audio_inputs())"]
+    },
+    {
+      "path": "test/test_clap_identity.cpp",
+      "needles": ["CLAP loaded metadata follows the selected descriptor and its declared ports"]
+    },
+    {
+      "path": "test/test_cmd_audio_render.cpp",
+      "needles": ["audio render adapts only implicit silent CLAP input to a missing bus"]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "exposed",
+      "rationale": "Existing PluginSlot consumers read the selected instrument type, declared main audio widths and note capabilities from PluginInfo after loading. The change uses the installed host API without adding a new control or public header.",
+      "evidence": [
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/plugin_slot.hpp",
+          "needles": ["virtual const PluginInfo& info() const = 0"]
+        },
+        {
+          "kind": "sdk_header",
+          "path": "core/host/include/pulp/host/scanner.hpp",
+          "needles": ["struct PluginInfo", "bool is_instrument", "int num_inputs", "bool supports_midi_in"]
+        }
+      ],
+      "authority": {
+        "admission": "in_process",
+        "writer_profile": null,
+        "bounds": null,
+        "refusal_codes": []
+      }
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "The audio renderer resolves an implicit silent input width. The Timeline commands and their arguments are unchanged."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No Timeline MCP operation or schema changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "Plug-in metadata supports existing host routing. It grants no new transport, automation or parameter writes."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "The selected instance reports runtime capabilities through the existing host API. The design-time authoring manifest is unchanged."
+    }
+  }
+}

@@ -80,6 +80,185 @@ TEST_CASE("CLAP exact loading chooses the second same-name descriptor and owns e
               .evidence.verification() == PluginIdentityVerification::declared);
 }
 
+TEST_CASE("CLAP loaded metadata follows the selected descriptor and its declared ports",
+          "[host][clap][identity]") {
+    Fixture fixture;
+    const auto path = fixture.copy("metadata");
+    const auto scanned = PluginScanner::scan_bundle(path, PluginFormat::CLAP);
+    REQUIRE(scanned.size() == 2);
+    CHECK(scanned[0].category == "Analyzer");
+    CHECK(scanned[1].category == "Instrument");
+
+    auto check_instrument = [&](const PluginInfo& info) {
+        CHECK(info.unique_id == second_id);
+        CHECK(info.category == scanned[1].category);
+        CHECK(info.features == scanned[1].features);
+        CHECK(info.description == scanned[1].description);
+        CHECK(info.is_instrument);
+        CHECK_FALSE(info.is_effect);
+        CHECK(info.num_inputs == 0);
+        CHECK(info.num_outputs == 2);
+        CHECK(info.supports_midi_in);
+        CHECK_FALSE(info.supports_midi_out);
+        CHECK_FALSE(info.supports_sidechain);
+    };
+
+    SECTION("a minimal path and ID need no scanner cache") {
+        PluginInfo request;
+        request.format = PluginFormat::CLAP;
+        request.path = path;
+        request.unique_id = second_id;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        check_instrument(slot->info());
+    }
+    SECTION("exact selection validates the actual instance") {
+        auto result = PluginSlot::load_exact({path, {"clap", second_id}});
+        REQUIRE(std::holds_alternative<std::unique_ptr<PluginSlot>>(result.value));
+        const auto& slot = std::get<std::unique_ptr<PluginSlot>>(result.value);
+        REQUIRE(slot);
+        check_instrument(slot->info());
+    }
+    SECTION("fallback replaces stale instrument metadata with the first effect") {
+        auto request = scanned[1];
+        request.unique_id = "missing";
+        request.supports_midi_in = true;
+        request.supports_midi_out = true;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        const auto& info = slot->info();
+        CHECK(info.unique_id == scanned[0].unique_id);
+        CHECK(info.category == "Analyzer");
+        CHECK(info.features == scanned[0].features);
+        CHECK_FALSE(info.is_instrument);
+        CHECK(info.is_effect);
+        CHECK(info.num_inputs == 1);
+        CHECK(info.num_outputs == 1);
+        CHECK(info.supports_sidechain);
+        CHECK_FALSE(info.supports_midi_in);
+        CHECK_FALSE(info.supports_midi_out);
+    }
+    SECTION("fallback without ports drops the previous descriptor's cached capabilities") {
+        auto request = scanned[1];
+        request.path = fixture.copy("noports-fallback");
+        request.unique_id = "missing";
+        request.manufacturer = "Previous vendor";
+        request.name = "Removed";
+        request.version = "0.9";
+        request.supports_midi_in = true;
+        request.supports_midi_out = true;
+        request.supports_sidechain = true;
+        request.num_inputs = 0;
+        request.num_outputs = 6;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        const auto& info = slot->info();
+        CHECK(info.unique_id == scanned[0].unique_id);
+        CHECK(info.path == request.path);
+        CHECK(info.format == PluginFormat::CLAP);
+        CHECK(info.name == scanned[0].name);
+        CHECK(info.manufacturer == scanned[0].manufacturer);
+        CHECK(info.version == scanned[0].version);
+        CHECK(info.num_inputs == scanned[0].num_inputs);
+        CHECK(info.num_outputs == scanned[0].num_outputs);
+        CHECK_FALSE(info.supports_midi_in);
+        CHECK_FALSE(info.supports_midi_out);
+        CHECK_FALSE(info.supports_sidechain);
+    }
+    SECTION("an unreadable note port and an invalid audio width do not invent capabilities") {
+        auto request = scanned[1];
+        request.path = fixture.copy("badports");
+        request.num_outputs = 4;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        CHECK(slot->info().num_inputs == 0);
+        CHECK(slot->info().num_outputs == 4);
+        CHECK_FALSE(slot->info().supports_midi_in);
+        CHECK_FALSE(slot->prepare(48000, 64));
+    }
+    SECTION("no audio extension preserves caller widths") {
+        auto request = scanned[1];
+        request.path = fixture.copy("noports");
+        request.num_inputs = 4;
+        request.num_outputs = 6;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        CHECK(slot->info().num_inputs == 4);
+        CHECK(slot->info().num_outputs == 6);
+        CHECK(slot->info().features == scanned[1].features);
+    }
+}
+
+TEST_CASE("CLAP explicit zero widths must match the declared layout", "[host][clap][identity]") {
+    Fixture fixture;
+    PluginInfo request;
+    request.format = PluginFormat::CLAP;
+    request.path = fixture.copy("layout");
+    SECTION("zero input is rejected for an effect with input ports") {
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        slot->set_preferred_channel_layout(0, -1);
+        CHECK_FALSE(slot->prepare(48000, 64));
+        slot->set_preferred_channel_layout(-1, -1);
+        CHECK(slot->prepare(48000, 64));
+    }
+    SECTION("zero input matches an instrument but zero output does not") {
+        request.unique_id = second_id;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        slot->set_preferred_channel_layout(0, 0);
+        CHECK_FALSE(slot->prepare(48000, 64));
+        slot->set_preferred_channel_layout(0, 2);
+        CHECK(slot->prepare(48000, 64));
+    }
+}
+
+TEST_CASE("CLAP zero input inference requires a declaration of no ports",
+          "[host][clap][identity]") {
+    Fixture fixture;
+    PluginInfo request;
+    request.format = PluginFormat::CLAP;
+    request.unique_id = second_id;
+    request.num_inputs = 0;
+    bool no_input_ports = false;
+    SECTION("an unavailable audio extension preserves cached zero without proving absence") {
+        request.path = fixture.copy("noports");
+    }
+    SECTION("a declared port with zero channels is still a port") {
+        request.path = fixture.copy("emptybus");
+    }
+    SECTION("the instrument declares zero input ports") {
+        request.path = fixture.copy("instrument");
+        no_input_ports = true;
+    }
+    auto slot = PluginSlot::load(request);
+    REQUIRE(slot);
+    CHECK(slot->info().num_inputs == 0);
+    CHECK(slot->declares_no_audio_inputs() == no_input_ports);
+}
+
+TEST_CASE("CLAP MIDI 2.0-only ports are outside the host event bridge", "[host][clap][identity]") {
+    Fixture fixture;
+    PluginInfo request;
+    request.format = PluginFormat::CLAP;
+    request.path = fixture.copy("midi2");
+    request.unique_id = second_id;
+    auto slot = PluginSlot::load(request);
+    REQUIRE(slot);
+    CHECK_FALSE(slot->info().supports_midi_in);
+    CHECK_FALSE(slot->info().supports_midi_out);
+}
+
+TEST_CASE("CLAP legacy loading rejects an instance with a different descriptor ID",
+          "[host][clap][identity]") {
+    Fixture fixture;
+    PluginInfo request;
+    request.format = PluginFormat::CLAP;
+    request.path = fixture.copy("mismatch");
+    request.unique_id = second_id;
+    CHECK_FALSE(PluginSlot::load(request));
+}
+
 TEST_CASE("CLAP strict selection refuses invalid, ambiguous, incomplete and mismatched factories",
           "[host][clap][identity]") {
     Fixture fixture;
