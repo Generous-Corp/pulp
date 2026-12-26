@@ -221,7 +221,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         (prefix / "include").mkdir()
         context = prefix / "context.json"
         context.write_text(json.dumps({
-            "mode": "vellum-in-tree",
+            "mode": "framework-in-tree",
             "dropped_headers": ["pulp/audio/neutral.hpp"],
             "generated_headers": {},
         }), encoding="utf-8")
@@ -236,7 +236,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
         context = prefix / "context.json"
         context.write_text(json.dumps({
-            "mode": "vellum-in-tree",
+            "mode": "framework-in-tree",
             "dropped_headers": ["pulp/audio/neutral.hpp"],
             "generated_headers": {},
         }), encoding="utf-8")
@@ -252,7 +252,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         generated.write_text("generated\n", encoding="utf-8")
         context = prefix / "context.json"
         context.write_text(json.dumps({
-            "mode": "vellum-in-tree",
+            "mode": "framework-in-tree",
             "dropped_headers": [],
             "generated_headers": {
                 "pulp/vellum/generated.hpp": "0" * 64,
@@ -276,7 +276,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         adapter_source.write_bytes(framework_header.read_bytes())
         context = prefix / "context.json"
         context.write_text(json.dumps({
-            "mode": "vellum-in-tree",
+            "mode": "framework-in-tree",
             "dropped_headers": [],
             "generated_headers": {},
             "adapter_headers": {
@@ -302,7 +302,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         unknown.write_text("// unregistered\n", encoding="utf-8")
         context = prefix / "context.json"
         context.write_text(json.dumps({
-            "mode": "vellum-in-tree",
+            "mode": "framework-in-tree",
             "dropped_headers": [],
             "generated_headers": {},
             "adapter_headers": {
@@ -327,7 +327,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         adapter.write_text("// changed\n", encoding="utf-8")
         context = prefix / "context.json"
         context.write_text(json.dumps({
-            "mode": "vellum-in-tree",
+            "mode": "framework-in-tree",
             "dropped_headers": [],
             "generated_headers": {},
             "adapter_headers": {

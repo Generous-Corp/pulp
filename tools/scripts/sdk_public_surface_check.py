@@ -336,7 +336,7 @@ def _load_staged_context(path: Path | None) -> tuple[dict[str, Any], list[str]]:
     generated = document.get("generated_headers", {})
     adapters = document.get("adapter_headers", {})
     errors: list[str] = []
-    if not isinstance(mode, str) or mode not in {"source", "vellum-in-tree"}:
+    if not isinstance(mode, str) or mode not in {"source", "framework-in-tree"}:
         errors.append(f"staged SDK context mode is invalid: {mode!r}")
     if not isinstance(dropped, list) or not all(isinstance(item, str) and _safe_relative(item) for item in dropped):
         errors.append("staged SDK context dropped_headers must be a list of safe relative paths")
@@ -513,7 +513,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
         }
         source_installed = {_installed_name(path) for path in source_headers}
         generated_installed = set(staged_context.get("generated_headers", {}))
-        if staged_context.get("mode") == "vellum-in-tree":
+        if staged_context.get("mode") == "framework-in-tree":
             unknown_generated = generated_installed - {"pulp/view/script_inspector_bridge.hpp"}
             for generated_header in sorted(unknown_generated):
                 errors.append(f"staged SDK context names an unsupported generated header: include/{generated_header}")

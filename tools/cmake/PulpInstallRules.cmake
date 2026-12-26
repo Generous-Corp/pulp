@@ -1534,7 +1534,7 @@ function(_pulp_write_sdk_public_surface_context output)
     set(_generated "")
     set(_adapters "")
     if(PULP_SDK_UI_FROM_VELLUM)
-        set(_mode "vellum-in-tree")
+        set(_mode "framework-in-tree")
         # These are the install roots removed by the authoritative Vellum UI
         # mode. Keep the derivation here beside the install rules rather than
         # teaching the policy checker a second, hand-maintained inventory.
