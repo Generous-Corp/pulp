@@ -6137,6 +6137,9 @@ auto-release deliberately does not hold. Read it as:
   the current version. Do not tag by hand, and do not set
   `PULP_RELEASE_WINDOWS_PRECHECK=off` unless the lane itself is broken (that
   variable disables the check).
+- **A red run on main** (the push compile, or the daily `release-configure`)
+  opens `off-gate red: windows-cli-compile` or `off-gate red: release-configure`.
+  Neither check is required; the issue is how it is noticed.
 - **A red `Windows CLI compile (MSVC)` on your PR** — it cannot flake on code: it
   runs no tests. A failure in `Build CLI targets (MSVC)` is a real MSVC error; a
   failure in an earlier step (bootstrap, toolchain) is runner trouble: the verdict
@@ -10493,6 +10496,10 @@ outgrew the reaper's 240-minute cutoff):
   from those only after looking at them.
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
+- The summary names every skipped test with a reason read from the shard's JUnit
+  file (`summarize --junit`). A test that cannot measure something on the hosted
+  runner should print `SKIP: ...` or `NOT MEASURED: ...` last, so the report can
+  say why.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
@@ -13299,7 +13306,8 @@ full design in `docs/guides/intel-support.md`). CI-relevant facts:
 - **Tier 2** is `nightly-intel.yml` — job A on the flaky native `macos-15-intel`
   (quarantined here, `timeout-minutes: 120`, infra-vs-product watchdog), job B a
   universal cross-check on `macos-15`. Opens/auto-closes one dedup watchdog
-  issue.
+  issue. The run is red whenever job A built nothing, a build time limit
+  included; that alone files no tracker and closes none.
 - **Tier 3** is the `universal-crosscheck` job in `nightly-intel.yml` (nightly, advisory). It is deliberately NOT on the release path: an advisory gate must never compete with the release for the hosted macOS pool.
 
 Hard rule: **no Intel work ever routes to the self-hosted Studios** (they host
