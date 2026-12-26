@@ -186,6 +186,16 @@ TEST_CASE("CPU provider A2 fallback refuses sequence gaps and preserves state",
     REQUIRE(first_output);
     REQUIRE(session.release_output({first_output->token}));
 
+    // Advance an independent scalar oracle through the accepted first block
+    // and the expected continuation.  Comparing the continuation against this
+    // stateful reference proves that refusing the gap did not mutate causal
+    // history or silently reset the provider.
+    A2CpuReference expected_reference(spec);
+    REQUIRE(expected_reference.valid());
+    std::vector<float> expected(spec.block_size);
+    REQUIRE(expected_reference.process(input, expected));
+    REQUIRE(expected_reference.process(input, expected));
+
     auto gap = session.acquire_input(2, 0);
     REQUIRE(gap);
     std::memcpy(gap->bytes.data(), input.data(), bytes);
@@ -204,6 +214,9 @@ TEST_CASE("CPU provider A2 fallback refuses sequence gaps and preserves state",
     REQUIRE(completion);
     auto output = session.acquire_output(*completion);
     REQUIRE(output);
+    std::vector<float> actual(spec.block_size);
+    std::memcpy(actual.data(), output->bytes.data(), bytes);
+    CHECK(actual == expected);
     REQUIRE(session.release_output({output->token}));
     REQUIRE(session.release());
 }
