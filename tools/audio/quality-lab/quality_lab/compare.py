@@ -919,19 +919,23 @@ def compare_files(
     if reference_role not in ("peer", "golden"):
         raise ValueError(f"unknown reference_role {reference_role!r} (expected 'peer' or 'golden')")
     alignment.parse(align)  # validate the mode up front, before any file I/O
+    provenance = {
+        "quality_lab_version": __version__,
+        "reference": reference_wav,
+        "candidate": candidate_wav,
+        "profile": profile,
+    }
     try:
         ref_raw, sr_ref, ref_ch = audio_io.load_wav_multichannel(reference_wav)
         cand_raw, sr_cand, cand_ch = audio_io.load_wav_multichannel(candidate_wav)
     except Exception as exc:  # decode/open failure → structured invalid, not a crash
         return _invalid_report(profile, reference_role, f"could not read inputs: {exc}",
-                               provenance={"reference": reference_wav, "candidate": candidate_wav,
-                                           "error": "decode_error"})
+                               provenance={**provenance, "error": "decode_error"})
     if sr_ref != sr_cand:
         return _invalid_report(
             profile, reference_role, f"sample-rate mismatch: {sr_ref} vs {sr_cand} Hz",
-            provenance={"reference": reference_wav, "candidate": candidate_wav,
-                        "error": "sample_rate_mismatch", "ref_sample_rate": sr_ref,
-                        "cand_sample_rate": sr_cand})
+            provenance={**provenance, "error": "sample_rate_mismatch",
+                        "ref_sample_rate": sr_ref, "cand_sample_rate": sr_cand})
 
     # Mono downmix (mean, matching load_wav_info) is what every axis but stereo-width measures, plus
     # the advisory + length/silence gates. The original 2-channel arrays feed the stereo-width axis,
@@ -945,15 +949,12 @@ def compare_files(
         input_channels=(ref_ch, cand_ch), stereo=stereo, align=align,
     )
     report["provenance"] = {
-        "quality_lab_version": __version__,
-        "reference": reference_wav,
-        "candidate": candidate_wav,
+        **provenance,
         "ref_sha256": _sha256(reference_wav),
         "cand_sha256": _sha256(candidate_wav),
         "sample_rate": sr_ref,
         "ref_channels": ref_ch,
         "cand_channels": cand_ch,
-        "profile": profile,
     }
     return report
 
