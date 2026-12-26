@@ -189,7 +189,10 @@ def check(root: Path, base: str, candidate: str) -> list[str]:
     revision = Revision(root, candidate)
     base_sha = _git(root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip()
     common = _git(root, "merge-base", base_sha.decode("ascii"), revision.name).decode("ascii").strip()
-    before = Revision(root, common)
+    return _compare(revision, Revision(root, common))
+
+
+def _compare(revision: Revision, before: Revision) -> list[str]:
     policy = revision.document(POLICY)
     errors = _validate_policy(policy)
     if errors:
