@@ -5102,3 +5102,25 @@ TEST_CASE("a scaled translucent group still nests, at its scaled page box",
     REQUIRE(group->children.size() == 1);
     CHECK(*group->children[0].style.left == Catch::Approx(10.0f));
 }
+
+TEST_CASE("a device-grid translucent group uses snapped layer containment",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
+    // The browser paints the group's left edge at 10.5 CSS px at DPR 2. Its
+    // layout snapshot remains fractional at 10.625, while the child begins at
+    // 10.5. Comparing the child against the unsnapped layer incorrectly
+    // rejects the group and drops its opacity in the flat fallback.
+    auto spec =
+        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow, "[10.625,10,100,60]",
+                   "[10.5,20,40,20]", "[150,10,40,40]", "[0,1,1,2,3,4]");
+    spec.extra_top = R"(,"paintDeviceScale":2)";
+    const auto lowered = lower_snapshot(spec, "group-opacity-device-grid", {},
+                                        /*flatten_to_paint_order=*/true,
+                                        /*device_scale=*/2.0);
+
+    CHECK(lowered.counts.isolating_groups_nested == 1);
+    CHECK(lowered.counts.isolating_groups_refused == 0);
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    REQUIRE(group->children.size() == 1);
+    CHECK_FALSE(group->children[0].style.opacity.has_value());
+}

@@ -1935,6 +1935,16 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         const double css = std::floor(edge + shift + 0.5);
         return {css - shift, css == 0.0 ? 0.0 : css * device_scale};
     };
+    const auto paint_page_rect = [&](const ClipRect& input) {
+        if (!device_grid)
+            return input;
+        ClipRect output = input;
+        output.left = paint_edge(input.left, dx).page_css;
+        output.top = paint_edge(input.top, dy).page_css;
+        output.right = paint_edge(input.right, dx).page_css;
+        output.bottom = paint_edge(input.bottom, dy).page_css;
+        return output;
+    };
 
     // ── The clip each node carries ──────────────────────────────────────────
     // Stored ON the node, relative to the node, so it travels with the node
@@ -2238,7 +2248,14 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 return "interleaved-paint-order";
             // The renderer's group layer is bounded by the root's box, so a
             // descendant reaching past it would lose that ink.
-            const ClipRect layer = rect_of(owner.page_box);
+            // The renderer bounds a compositing layer by the same device-grid
+            // edges used for the owner's background and its descendants' clips.
+            // Comparing a snapped child against the fractional layout box can
+            // falsely reject a valid group at DPR 2 (for example, an owner at
+            // x=10.625 and a child at x=10.5). Keep the legacy CSS-grid path
+            // unchanged and snap only captures whose launch scale matches the
+            // recorded paint scale.
+            const ClipRect layer = paint_page_rect(rect_of(owner.page_box));
             const bool root_clips = owner.node.style.overflow &&
                                     !owner.node.style.overflow->empty() &&
                                     *owner.node.style.overflow != "visible";
