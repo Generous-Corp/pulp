@@ -1525,12 +1525,17 @@ endif()
 # Enforce the same reusable-SDK boundary against the actual staged prefix that
 # `cmake --install` produced. The source-selftest cannot catch an install rule
 # that copies a product tree or drops an inventoried header after checkout.
-if(EXISTS "${PULP_ROOT_DIR}/tools/scripts/sdk_public_surface_check.py")
-    if(NOT Python3_EXECUTABLE)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+#
+# This is a function rather than an immediate install(SCRIPT) call so the top
+# level can register it after late metadata installs such as forge-catalog.json.
+function(pulp_install_sdk_public_surface_check)
+    if(EXISTS "${PULP_ROOT_DIR}/tools/scripts/sdk_public_surface_check.py")
+        if(NOT Python3_EXECUTABLE)
+            find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        endif()
+        configure_file(
+            "${PULP_ROOT_DIR}/tools/cmake/PulpSdkPublicSurfaceInstallCheck.cmake.in"
+            "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake" @ONLY)
+        install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake")
     endif()
-    configure_file(
-        "${PULP_ROOT_DIR}/tools/cmake/PulpSdkPublicSurfaceInstallCheck.cmake.in"
-        "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake" @ONLY)
-    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/PulpSdkPublicSurfaceInstallCheck.cmake")
-endif()
+endfunction()

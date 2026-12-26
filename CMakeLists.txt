@@ -1659,6 +1659,7 @@ endforeach()
 # header install surface. The catalog module installs only share/pulp JSON.
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpForgeCatalogInstall.cmake)
 pulp_install_forge_catalog()
+pulp_install_sdk_public_surface_check()
 
 # ── Linux fontconfig post-pass ──────────────────────────────────────────
 # GNU ld processes static archives left-to-right and won't re-scan.

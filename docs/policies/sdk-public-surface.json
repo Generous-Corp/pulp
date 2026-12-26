@@ -32,7 +32,8 @@
       "external/lv2/include/lv2/atom/forge.h",
       "include/pulp/host/detail/forge_*.hpp",
       "include/pulp/host/forge_*.hpp",
-      "share/pulp/forge-catalog.schema.json"
+      "share/pulp/forge-catalog.schema.json",
+      "share/pulp/forge-catalog.json"
     ]
   },
   "inventory_exceptions": [
