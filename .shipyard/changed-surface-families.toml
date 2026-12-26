@@ -12807,6 +12807,7 @@ tests = [
   "sample-region-compat-baseline-selftest",
   "script-argv-selftest",
   "script-inputs-offline-selftest",
+  "sdk-public-surface-selftest",
   "sequencer-control-skill-coverage",
   "sequencer-control-skill-coverage-selftest",
   "skills-doc-check-selftest",
