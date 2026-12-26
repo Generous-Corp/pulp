@@ -9,6 +9,31 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13120"></a>
+## [1.312.0] - 2026-12-25
+
+- lane/pulp heartbeat kill0 pr ([#14235](https://github.com/Generous-Corp/pulp/pull/14235))
+- release/version bump ([#14258](https://github.com/Generous-Corp/pulp/pull/14258))
+- lane/pulp tier record off pr ([#14238](https://github.com/Generous-Corp/pulp/pull/14238))
+- lane/pulp wclap port counts pr ([#14233](https://github.com/Generous-Corp/pulp/pull/14233))
+- lane/pulp standalone audio contract pr ([#14249](https://github.com/Generous-Corp/pulp/pull/14249))
+- lane/pulp editor core close pr ([#14222](https://github.com/Generous-Corp/pulp/pull/14222))
+- lane/pulp sdk licence texts 1 pr ([#14243](https://github.com/Generous-Corp/pulp/pull/14243))
+- lane/pulp own dev switches pr ([#14247](https://github.com/Generous-Corp/pulp/pull/14247))
+- lane/pulp group fleet reports pr ([#14239](https://github.com/Generous-Corp/pulp/pull/14239))
+- lane/pulp vellum editor pointer phases pr ([#14232](https://github.com/Generous-Corp/pulp/pull/14232))
+- lane/pulp group slow tests pr ([#14245](https://github.com/Generous-Corp/pulp/pull/14245))
+- lane/pulp group gates nightly pr ([#14244](https://github.com/Generous-Corp/pulp/pull/14244))
+- lane/pulp slice limit pr ([#14240](https://github.com/Generous-Corp/pulp/pull/14240))
+- lane/pulp auv2 container limits pr ([#14221](https://github.com/Generous-Corp/pulp/pull/14221))
+- lane/pulp root script input pr ([#14228](https://github.com/Generous-Corp/pulp/pull/14228))
+- lane/pulp batch vellum 4 pr ([#14224](https://github.com/Generous-Corp/pulp/pull/14224))
+- lane/pulp windows links dialogs pr ([#14227](https://github.com/Generous-Corp/pulp/pull/14227))
+- lane/pulp batch web pr ([#14229](https://github.com/Generous-Corp/pulp/pull/14229))
+- lane/pulp installer checksums 2 pr ([#14208](https://github.com/Generous-Corp/pulp/pull/14208))
+- lane/pulp json parse bounds pr ([#14220](https://github.com/Generous-Corp/pulp/pull/14220))
+- lane/pulp linux links dialogs pr ([#14219](https://github.com/Generous-Corp/pulp/pull/14219))
+
 <a id="v13110"></a>
 ## [1.311.0] - 2026-12-25
 
@@ -15198,6 +15223,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.312.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.312.0
 [1.311.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.311.0
 [1.310.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.310.0
 [1.309.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.309.0
