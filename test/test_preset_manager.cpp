@@ -2608,6 +2608,39 @@ TEST_CASE("content copy reads each file from the descriptor it checked",
 }
 #endif
 
+#ifdef _WIN32
+TEST_CASE("content copy refuses a redirected Windows export directory",
+          "[state][content][links][security]") {
+    pulp::test::PresetTestSandbox sandbox("pulp-content-copy-windows-reparse");
+    const auto source =
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.reparse", "0.1.0");
+    const auto decoy = sandbox.root / "outside" / "presets";
+    fs::create_directories(decoy);
+    write_text_file(decoy / "DropInit.json", R"json({"name":"OUTSIDE-SECRET"})json");
+    const auto dest = sandbox.root / "installed";
+    const std::vector<std::string> exports = {"presets", "themes"};
+
+    std::string error;
+    REQUIRE(copy_content_pack_files(source, dest, exports, error));
+    REQUIRE(read_text_file(dest / "presets" / "DropInit.json").find("Drop Init") !=
+            std::string::npos);
+
+    std::error_code link_ec;
+    fs::remove_all(source / "presets");
+    fs::create_directory_symlink(decoy, source / "presets", link_ec);
+    if (link_ec == std::errc::operation_not_permitted ||
+        link_ec == std::errc::function_not_supported)
+        SKIP("creating a Windows directory reparse point requires host support: " +
+             link_ec.message());
+    REQUIRE_FALSE(link_ec);
+
+    error.clear();
+    REQUIRE_FALSE(copy_content_pack_files(source, sandbox.root / "rejected", exports, error));
+    REQUIRE(error.find("Symlinks are not allowed") != std::string::npos);
+    REQUIRE_FALSE(fs::exists(sandbox.root / "rejected" / "presets" / "DropInit.json"));
+}
+#endif
+
 TEST_CASE("runtime content installer refuses a missing or unsupported input without reading it",
           "[state][preset][content][security]") {
     pulp::test::PresetTestSandbox sandbox("pulp-content-runtime-pinned-refusal");

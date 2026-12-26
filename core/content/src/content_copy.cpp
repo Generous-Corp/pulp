@@ -671,18 +671,24 @@ bool copy_from_fd(NativeFd fd, const fs::path& dest, const fs::path& rel, std::s
 // Opens the pack input `canonical`, already resolved, without following a link
 // put in its place since: its parent directory first, then the name beneath it.
 bool open_input(const fs::path& canonical, Fd& out, std::error_code& ec) {
-    const bool is_root = !canonical.has_filename();
-    const auto start = is_root ? canonical : canonical.parent_path();
-    Fd dir(::CreateFileW(start.c_str(), is_root ? FILE_GENERIC_READ : FILE_READ_ATTRIBUTES,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    if (!dir.valid()) {
+    // Open every component from the volume root with OBJ_DONT_REPARSE. Opening
+    // canonical.parent_path() by name would follow a replacement junction
+    // before the handle-relative walk had a chance to reject it.
+    const auto root = canonical.root_path();
+    Fd current(::CreateFileW(root.c_str(), FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!current.valid()) {
         ec = windows_error(::GetLastError());
         return false;
     }
-    if (!is_root)
-        return open_entry_at(dir.get(), canonical.filename().native(), out, ec);
-    out = std::move(dir);
+    for (const auto& part : components(canonical.relative_path())) {
+        Fd next;
+        if (!open_entry_at(current.get(), part.native(), next, ec))
+            return false;
+        current = std::move(next);
+    }
+    out = std::move(current);
     return true;
 }
 
@@ -849,6 +855,11 @@ ContentSource::~ContentSource() {
 
 bool ContentSource::open(const fs::path& input, std::string& error) {
     input_ = input;
+#ifdef _WIN32
+    if (fd_ != -1)
+        ::CloseHandle(as_handle(fd_));
+    fd_ = -1;
+#endif
     std::error_code ec;
     auto canonical = fs::canonical(input, ec);
     if (ec) {
