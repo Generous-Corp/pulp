@@ -5219,3 +5219,43 @@ TEST_CASE("device-grid opacity under a logical ancestor keeps logical layer boun
     REQUIRE(group->children.size() == 1);
     CHECK_FALSE(group->children.front().style.opacity.has_value());
 }
+
+TEST_CASE("device-grid clipping respects the coordinate space of each layer",
+          "[browser-capture][native-lowering][opacity][device-grid]") {
+    auto spec =
+        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow, "[10.375,10,100,60]",
+                   "[10.375,20,40,20]", "[150,10,40,40]", "[0,1,1,2,3,4]");
+    const auto lower = [&] {
+        spec.extra_top = R"(,"paintDeviceScale":2)";
+        spec.computed_names.pop_back();
+        spec.computed_names += R"(,"mix-blend-mode","mask-image"])";
+        spec.strings += R"J(,"hidden","screen","linear-gradient(black, transparent)")J";
+        return lower_snapshot(spec, "layer-coordinate-spaces", {}, true, 2.0);
+    };
+    SECTION("the clipper owns the overflow edge even when its child blends") {
+        for (const bool masked : {false, true}) {
+            CAPTURE(masked);
+            spec = group_spec("[-1,0,1,2,3,2]", masked ? "[4,6,12,7,9,7,14]" : "[4,6,12,7,9]",
+                              "[4,5,8,7,9,13]", kFilledRow, "[10.625,10,100,60]", "[9,20,40,20]",
+                              "[150,10,40,40]", "[0,1,1,2,3,4]");
+            const auto result = lower();
+            const auto* group = translucent_node(result.root);
+            REQUIRE(group != nullptr);
+            REQUIRE(group->children.size() == 1);
+            const auto& child = group->children[0];
+            REQUIRE(child.style.clip_rect);
+            CHECK(child.style.clip_rect->x == Catch::Approx(masked ? 1.625f : 1.5f));
+            CHECK(group->attributes.contains("browser_box_paint_dpr") == !masked);
+        }
+    }
+    SECTION("transformed and collapsed paint boxes cannot hide logical overhang") {
+        for (const bool transformed : {false, true}) {
+            CAPTURE(transformed);
+            spec = group_spec(
+                "[-1,0,1,2,3,2]", kGroupRow, transformed ? "[4,5,8,11,9]" : kFilledRow, kFilledRow,
+                "[10.5,10,100,60]", transformed ? "[10.25,20,40,20]" : "[9,20,40,0.125]",
+                "[150,10,40,40]", "[0,1,1,2,3,4]");
+            CHECK(lower().counts.isolating_groups_refused == 1);
+        }
+    }
+}
