@@ -77,7 +77,7 @@ finally:
     shutil.rmtree(test_patch._TEST_ATTEMPT_ROOT, ignore_errors=True)
 raise SystemExit(bool(failures))
 """], cwd=HERE, env=dict(self.env, RACK_PLUGIN_DIR=plugins),
-            capture_output=True, text=True, timeout=45)
+            capture_output=True, encoding="utf-8", timeout=45)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         with self.assertRaises(generation_lock.GenerationBusy):
             generation_lock.acquire(plugins)
