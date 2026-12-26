@@ -1587,6 +1587,38 @@ class CompiledDataTests(unittest.TestCase):
             self.assertEqual(seen[0]["detected_sources"], ["test/test_gen.cpp"])
             self.assertFalse(any(s.startswith("build-") for s in seen[0]["sources"]))
 
+    def test_a_generated_source_in_an_out_of_tree_build_records_the_same_token(self) -> None:
+        # CMake emits the binary-dir token for generated sources regardless of
+        # whether the build tree is inside the checkout. The scanner must keep
+        # the same record and resolve the generated file for signal detection.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            write(repo.root, "test/test_gen.cpp", 'auto p = fs::path(PULP_SOURCE_DIR) / "test/fixtures/a";\n')
+            seen = []
+            for name, build in (("build-gate", repo.root / "build-gate"),
+                                ("build-out", Path(tmp) / "build-out")):
+                generated_path = build / "tools" / "cli" / "generated" / "index.cpp"
+                generated_path.parent.mkdir(parents=True, exist_ok=True)
+                generated_path.write_text('auto p = fs::path(PULP_SOURCE_DIR);\n', encoding="utf-8")
+                evidence = build / "test" / "test-data"
+                evidence.mkdir(parents=True, exist_ok=True)
+                generated = (f"{name}/tools/cli/generated/index.cpp"
+                             if build.is_relative_to(repo.root)
+                             else "${CMAKE_BINARY_DIR}/tools/cli/generated/index.cpp")
+                (evidence / "executables.json").write_text(json.dumps({
+                    "schema": "pulp-test-executables/v1", "executables": {
+                        "pulp-gen": {"sources": ["test/test_gen.cpp", generated],
+                                     "tree_defines": ["PULP_SOURCE_DIR"]}}}), encoding="utf-8")
+                (evidence / "pulp-gen.inputs.json").write_text(json.dumps({
+                    "schema": "pulp-test-data-inputs/v1", "executable": "pulp-gen",
+                    "kind": "compiled", "whole_checkout": True,
+                    "sources": ["test/test_gen.cpp", generated], "inputs": []}), encoding="utf-8")
+                seen.append(sti.compiled_entries(repo.root, build)["pulp-gen"])
+            self.assertEqual(seen[0], seen[1])
+            self.assertIn("${CMAKE_BINARY_DIR}/tools/cli/generated/index.cpp", seen[1]["sources"])
+            self.assertEqual(seen[1]["detected_sources"], ["test/test_gen.cpp"])
+            self.assertFalse(any(s.startswith("build-") for s in seen[1]["sources"]))
+
     def test_an_undeclared_generated_reader_remains_detected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Repo(Path(tmp))
