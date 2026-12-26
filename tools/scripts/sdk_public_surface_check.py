@@ -121,13 +121,16 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
     if policy.get("schema_version") != 1:
         errors.append("policy schema_version must be 1")
     list_fields = (
-        "public_header_roots", "product_terms", "inventory_exceptions",
-        "control_markers", "control_header_patterns", "unified_control_seams",
+        "public_header_roots", "product_terms", "control_markers",
+        "control_header_patterns", "unified_control_seams",
     )
     for field in list_fields:
         value = policy.get(field)
         if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
             errors.append(f"policy {field} must be a non-empty list of strings")
+    exceptions = policy.get("inventory_exceptions")
+    if not isinstance(exceptions, list) or not all(isinstance(item, str) and item for item in exceptions):
+        errors.append("policy inventory_exceptions must be a list of strings")
     for field in ("inventory", "unified_control_manifest"):
         value = policy.get(field)
         if not isinstance(value, str) or not _safe_relative(value):
