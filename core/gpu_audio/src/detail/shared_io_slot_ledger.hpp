@@ -253,6 +253,14 @@ class SharedIoSlotLedger {
         return true;
     }
 
+    // Read-only preflight for callers that must run a program reset hook
+    // before exposing the next epoch. This keeps a refused reset from
+    // mutating stateful DSP history.
+    bool can_reset_when_quiescent() const noexcept {
+        return prepared_ && retiring_ && quiescent() &&
+               preparation_epoch_ != std::numeric_limits<std::uint64_t>::max();
+    }
+
   private:
     enum class SlotState {
         Free,

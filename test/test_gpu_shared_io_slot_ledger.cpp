@@ -740,6 +740,7 @@ TEST_CASE("shared IO arena refuses reprime for a non-resumable provider",
 TEST_CASE("shared IO arena retirement alone does not invalidate a CPU write lease",
           "[gpu_audio][shared_io][arena][retirement]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(1)));
     const auto lease = arena.grant_write(350);
@@ -759,6 +760,7 @@ TEST_CASE("shared IO arena retirement alone does not invalidate a CPU write leas
 TEST_CASE("shared IO arena retirement alone preserves a claimed output lease",
           "[gpu_audio][shared_io][arena][retirement]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(1)));
     const auto token = publish_and_submit(arena, 360);
@@ -1121,6 +1123,7 @@ TEST_CASE("terminal inbox stamp closes cancel and re-reserve ABA",
 TEST_CASE("prepared Pulp bookkeeping and fake shared IO provider allocate nothing",
           "[gpu_audio][shared_io][arena][allocation]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(2)));
 

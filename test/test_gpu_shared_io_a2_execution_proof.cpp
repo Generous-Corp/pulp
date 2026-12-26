@@ -4,6 +4,7 @@
 #include "detail/shared_io_program_session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include <algorithm>
 #include <array>
@@ -273,6 +274,61 @@ TEST_CASE("CPU provider A2 reprime resets sequence and causal history",
     CHECK(actual == expected);
     REQUIRE(session.release_output({reprime_output->token}));
     REQUIRE(session.release());
+}
+
+TEST_CASE("A2 arena refuses an unarmed reset without erasing causal state",
+          "[gpu_audio][a2][cpu-provider][reprime][negative]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    auto provider = std::make_unique<CpuSharedIoArenaProvider>();
+    auto program = provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoArena arena;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    REQUIRE(arena.prepare(*provider,
+                          {.slots = 2,
+                           .input_bytes_per_slot = bytes,
+                           .output_bytes_per_slot = bytes,
+                           .storage_kind = SharedIoArenaProvider::StorageKind::Staged},
+                          std::move(program)));
+
+    std::vector<float> input(spec.block_size), actual(spec.block_size), expected(spec.block_size);
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = std::sin(static_cast<float>(i) * 0.19f);
+    A2CpuReference reference(spec);
+    REQUIRE(reference.valid());
+    REQUIRE(reference.process(input, expected));
+
+    auto lease = arena.grant_write(0);
+    REQUIRE(lease);
+    std::memcpy(lease->bytes.data(), input.data(), bytes);
+    REQUIRE(arena.publish_written({lease->token}));
+    REQUIRE(arena.submit(lease->token));
+    REQUIRE(arena.drain_completions().accepted == 1);
+    auto output = arena.acquire_output(lease->token.preparation_epoch, lease->token.stream_sequence);
+    REQUIRE(output);
+    std::memcpy(actual.data(), output->bytes.data(), bytes);
+    CHECK(actual == expected);
+    REQUIRE(arena.release_output({output->token}));
+
+    // No retirement was armed. The common preflight must refuse before the
+    // program hook can clear its causal history or sequence admission.
+    CHECK_FALSE(arena.reset_when_quiescent());
+
+    REQUIRE(reference.process(input, expected));
+    lease = arena.grant_write(1);
+    REQUIRE(lease);
+    std::memcpy(lease->bytes.data(), input.data(), bytes);
+    REQUIRE(arena.publish_written({lease->token}));
+    REQUIRE(arena.submit(lease->token));
+    REQUIRE(arena.drain_completions().accepted == 1);
+    output = arena.acquire_output(lease->token.preparation_epoch, lease->token.stream_sequence);
+    REQUIRE(output);
+    std::memcpy(actual.data(), output->bytes.data(), bytes);
+    CHECK(actual == expected);
+    REQUIRE(arena.release_output({output->token}));
+    REQUIRE(arena.release());
 }
 
 TEST_CASE("CPU provider A2 fallback handles the sequence wrap boundary",

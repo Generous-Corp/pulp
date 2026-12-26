@@ -435,7 +435,7 @@ void SharedIoArena::begin_retirement() noexcept {
 
 bool SharedIoArena::reset_when_quiescent() noexcept {
     if (!prepared_ || !provider_ || !provider_->can_resume_after_drain() ||
-        !terminal_inbox_->quiescent())
+        !terminal_inbox_->quiescent() || !ledger_.can_reset_when_quiescent())
         return false;
     if (program_ && !program_->reprime_when_quiescent())
         return false;
