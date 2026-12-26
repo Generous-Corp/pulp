@@ -68,6 +68,16 @@ def main() -> int:
         bad += 1
     else:
         print("  ok     canonical claim edits require a new fingerprint")
+    # Long prose and qualified module names can occur in the same
+    # request. Only independent musical words should select a recipe.
+    recipe = {"id": "core", "kind": "settings", "names": ["core"]}
+    words = "a" * 100000 + " @Core/AudioInterface2 Core/Notes"
+    if (knowledge.for_prompt(words, {"core": recipe}) or
+            knowledge.for_prompt(words + " core", {"core": recipe}) != [recipe]):
+        print("  WRONG  a qualified Rack name affected recipe selection")
+        bad += 1
+    else:
+        print("  ok     only unqualified musical words select recipes")
     return 1 if bad else 0
 
 

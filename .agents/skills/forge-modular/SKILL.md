@@ -2139,6 +2139,14 @@ gone. Anything that embeds a snapshot of the library in the token — the count,
 the slug it happened to come from — silently stops resolving the first time the
 index is rebuilt.
 
+The catalogue contains a maker named T. Keep the suffix of `don't` and
+`doesn’t` out of the candidate list before interpreting sourcing verbs.
+“Make a drone that doesn’t clip” must leave T unselected, while “don’t use
+@T” must exclude it. Test both spellings with `test_maker_intent.py`.
+The model stub in `test_prompt_fidelity.py` writes actual attempt records.
+Keep them in the test's temporary directory even if a developer has enabled
+prompt recording in their shell.
+
 ## A window-root key hook cannot have the arrows while somebody is typing
 
 AppKit offers every key-down to `performKeyEquivalent:` before `keyDown:`, and

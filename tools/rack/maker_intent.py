@@ -167,6 +167,11 @@ def _identity_hits(prompt: str, catalogue: dict) -> list[dict]:
                 continue
             before = prompt[start - 1] if start else ""
             after = prompt[end] if end < len(prompt) else ""
+            # The catalogue includes the brand T. An English negative
+            # contraction cannot name it, even after a sourcing verb.
+            if (candidate.casefold() == "t" and before in ("'", "’")
+                    and start >= 2 and prompt[start - 2].casefold() == "n"):
+                continue
             if ((before.isalnum() and before != "@") or after.isalnum() or
                     any(start < used_end and used_start < end
                         for used_start, used_end in occupied)):

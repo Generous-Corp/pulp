@@ -35,6 +35,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -167,8 +168,17 @@ def check_model_boundary() -> tuple:
               "here (this is a skip, not a pass)")
         return 0, 0
 
-    work = tempfile.mkdtemp(prefix="prompt-fidelity-model-")
-    cap = os.path.join(work, "prompt.txt")
+    # The stub leaves real retry evidence. Never mix it into app history.
+    with tempfile.TemporaryDirectory(prefix="prompt-fidelity-model-") as work, \
+            mock.patch.dict(os.environ, {
+                "FORGE_ATTEMPT_DIR": os.path.join(work, "attempts"),
+                "CAPTURE_TO": os.path.join(work, "prompt.txt")}):
+        os.environ.pop("FORGE_MODEL_PROMPT_RECORD", None)
+        return _check_model_requests(P, inv, work)
+
+
+def _check_model_requests(P, inv: dict, work: str) -> tuple:
+    cap = os.environ["CAPTURE_TO"]
     stub = os.path.join(work, "claude")
     with open(stub, "w") as f:
         f.write("#!/usr/bin/env python3\n"
@@ -181,7 +191,6 @@ def check_model_boundary() -> tuple:
                 "'cables': [{'id': 1, 'outputModuleId': 1, 'outputId': 0,"
                 "'inputModuleId': 2, 'inputId': 0}]}) + '\\n```')\n")
     os.chmod(stub, 0o755)
-    os.environ["CAPTURE_TO"] = cap
 
     saved = (P.find_claude, P.audibility, P.lint, P.reflow, P.configure_audio)
     P.find_claude = lambda: stub
