@@ -9,16 +9,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER_PATH = ROOT / "tools/scripts/sdk_public_surface_check.py"
 sys.path.insert(0, str(CHECKER_PATH.parent))
+sys.path.insert(0, str(ROOT / "tools" / "ci"))
 import sdk_public_surface_check as gate
+import source_selftests as lane
 
 DECLARED_SCRIPT_INPUTS = (
     "docs/policies/sdk-public-surface.json", "docs/status/consumption-profiles.json",
@@ -239,9 +240,15 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
 
     def test_workflow_checks_the_event_and_the_whole_change(self):
         workflow = ROOT / ".github/workflows/version-skill-check.yml"
-        steps = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]["version-skill-check"]["steps"]
-        [step] = [item for item in steps if "python3 tools/scripts/sdk_public_surface_check.py" in item.get("run", "")]
-        script = step["run"].replace("$" + "{{ steps.base.outputs.ref }}", self.base)
+        # Reuse the required lane's standard-library workflow reader. The
+        # standalone source-test shards do not install third-party packages.
+        job = lane._job_lines(workflow.read_text(encoding="utf-8").splitlines(), lane.SYNC_JOB)
+        [index] = [i for i, line in enumerate(job)
+                   if line.lstrip().startswith("python3 tools/scripts/sdk_public_surface_check.py ")]
+        step = lane._step_lines(job, index)
+        self.assertEqual(step[1].strip(), "run: |")
+        self.assertTrue(all(not line.strip() or line.startswith("          ") for line in step[2:]))
+        script = textwrap.dedent("\n".join(step[2:])).replace("$" + "{{ steps.base.outputs.ref }}", self.base)
 
         def run(event):
             return subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=self.root, text=True,
