@@ -221,6 +221,26 @@ def check_model_fixture_isolation() -> tuple:
     return 0, 1
 
 
+def check_patch_suite_fixture_isolation() -> tuple:
+    """The patch-suite entry point must isolate inherited prompt recording."""
+    suite = os.path.join(HERE, "test_patch.py")
+    with tempfile.TemporaryDirectory(prefix="prompt-suite-caller-") as caller:
+        record = Path(caller, "record.txt")
+        env = dict(os.environ, FORGE_MODEL_PROMPT_RECORD=str(record))
+        try:
+            subprocess.run([sys.executable, suite], cwd=ROOT, env=env,
+                           capture_output=True, text=True, timeout=120,
+                           check=False)
+        except subprocess.TimeoutExpired:
+            print("  WRONG  the patch suite did not finish its fixture probe")
+            return 1, 1
+        if record.exists():
+            print("  WRONG  the patch suite wrote the caller's prompt record")
+            return 1, 1
+    print("  ok     the patch-suite entry point leaves inherited prompt recording untouched")
+    return 0, 1
+
+
 def _check_model_requests(P, inv: dict, work: str) -> tuple:
     cap = os.environ["CAPTURE_TO"]
     stub = os.path.join(work, "claude")
@@ -386,6 +406,7 @@ int main() {
 def main() -> int:
     bad, ran = 0, 0
     for check in (check_prompt_file_boundary, check_model_fixture_isolation,
+                  check_patch_suite_fixture_isolation,
                   check_model_boundary,
                   check_echo_is_character_safe):
         b, r = check()
