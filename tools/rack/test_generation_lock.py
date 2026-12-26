@@ -60,6 +60,28 @@ class Fixture(unittest.TestCase):
 
 
 class LockTest(Fixture):
+    def test_mock_builds_do_not_contend_with_a_running_generation(self) -> None:
+        # The app and a real CLI build must exclude each other. The two
+        # build simulations in the patch corpus never install a plugin.
+        plugins = os.path.join(self.root, "plugins")
+        self.hold(plugins)
+        run = subprocess.run(
+            [sys.executable, "-c", """
+import shutil
+import test_patch
+try:
+    failures = sum(check()[0] for check in (
+        test_patch.check_named_is_fetched,
+        test_patch.check_default_output_write_probe))
+finally:
+    shutil.rmtree(test_patch._TEST_ATTEMPT_ROOT, ignore_errors=True)
+raise SystemExit(bool(failures))
+"""], cwd=HERE, env=dict(self.env, RACK_PLUGIN_DIR=plugins),
+            capture_output=True, text=True, timeout=45)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with self.assertRaises(generation_lock.GenerationBusy):
+            generation_lock.acquire(plugins)
+
     def test_a_second_generation_on_the_same_directory_is_refused(self) -> None:
         plugins = os.path.join(self.root, "plugins")
         self.hold(plugins)
