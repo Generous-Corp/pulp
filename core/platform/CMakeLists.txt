@@ -76,6 +76,7 @@ elseif(WIN32)
     target_sources(pulp-platform PRIVATE
         platform/win/clipboard_win.cpp
         platform/win/file_dialog_win.cpp
+        platform/win/open_url_win.cpp
         platform/win/child_process_win.cpp
         platform/win/environment_win.cpp
     )
@@ -99,6 +100,7 @@ elseif(UNIX AND NOT APPLE)
         platform/linux/clipboard_linux.cpp
         platform/linux/environment_linux.cpp
         platform/linux/file_dialog_portal_linux.cpp
+        platform/linux/open_url_linux.cpp
         platform/posix/child_process_posix.cpp
     )
     # dbus.cpp dlopen's libdbus-1 at runtime — needs libdl for dlopen/dlsym.

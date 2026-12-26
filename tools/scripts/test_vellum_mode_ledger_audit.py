@@ -14,6 +14,9 @@ import vellum_mode_ledger_audit
 from vellum_mode_ledger_audit import (LEDGER, ROOT, assert_projection_closed, audit, graph,
                                       registration_trace, render)
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 def checkout_with(directory, fixture):
     """A minimal checkout: the real ledger plus one PR-controlled test manifest."""

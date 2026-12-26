@@ -33,6 +33,10 @@ for the existing contract by configuring with `-DPULP_WEB_UI=ON`. That opt-in
 keeps the editor module and raster benchmark available until Vellum's host
 replaces them.
 
+Adding `-DPULP_WEB_UI_FROM_VELLUM=ON` builds the editor on a Vellum SDK that
+carries the web view library, instead of on Pulp's own views and browser host.
+See the [SuperConvolver README](../../examples/web-demos/super-convolver-ui/README.md#on-a-vellum-sdk).
+
 The [browser editor contract](../../examples/web-demos/super-convolver-ui/editor-contract.md)
 describes the parameter bridge and editor module exports.
 

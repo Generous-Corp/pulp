@@ -2080,6 +2080,17 @@ TEST_CASE("Design tool: file writes carry content as data, never as shell text",
         fs::remove_all(fs::path(b).parent_path());
     }
 
+    SECTION("without the shell bridge the chat answers and does not stay busy") {
+        REQUIRE_NOTHROW(engine.evaluate("var __exec = exec, __execAsync = execAsync;"));
+        for (const char* missing : {"exec = undefined; execAsync = __execAsync;",
+                                    "exec = __exec; execAsync = undefined;"}) {
+            REQUIRE_NOTHROW(engine.evaluate(std::string(missing) + "submitChat('make it blue');"));
+            REQUIRE_FALSE(engine.evaluate("chatRequestPending").getWithDefault<bool>(true));
+            REQUIRE(engine.evaluate("chatHistory[chatHistory.length - 1].text").toString() ==
+                    "AI chat is not available in this build.");
+        }
+    }
+
     SECTION("chat submission uses a private file, not a counter path under /tmp") {
         REQUIRE_NOTHROW(
             engine.evaluate("var __cmds = [];"

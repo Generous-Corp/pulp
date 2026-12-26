@@ -498,22 +498,20 @@ elseif(UNIX)
         src/window_host_stub.cpp
     )
     # The AT-SPI accessibility source is added by the legacy platform hosts package.
-    # Win/Linux parity. Same split as the WIN32 branch: when Skia is available
-    # add the built-in Skia raster screenshot backend to view-core and the
-    # native X11 PluginViewHost (which registers itself via
-    # register_platform_plugin_view_host()) to pulp-view-tooling. The X11 host
-    # links Xlib; missing X11 dev headers degrade to the headless-render-only
-    # path.
+    # With Skia, view-core gets the raster screenshot backend and, when the X11
+    # headers are present, pulp-view-tooling gets the X11 PluginViewHost.
     if(PULP_HAS_SKIA)
         target_sources(pulp-view-core PRIVATE src/screenshot_skia.cpp)
         find_package(X11)
         if(X11_FOUND)
             # The XDND file-drag backend and the X11 PluginViewHost sources are
             # added by the legacy platform hosts package when PULP_HAS_X11 is set.
-            target_link_libraries(pulp-view-core PRIVATE ${X11_LIBRARIES})
+            # By name: ${X11_LIBRARIES} is full paths (and SM, ICE and Xext, which
+            # nothing uses), and the installed SDK would pass them to consumers.
+            target_link_libraries(pulp-view-core PRIVATE X11)
             target_include_directories(pulp-view-core PRIVATE ${X11_INCLUDE_DIR})
             target_compile_definitions(pulp-view-core PRIVATE PULP_HAS_X11=1)
-            target_link_libraries(pulp-view-tooling PRIVATE ${X11_LIBRARIES})
+            target_link_libraries(pulp-view-tooling PRIVATE X11)
             target_include_directories(pulp-view-tooling PRIVATE ${X11_INCLUDE_DIR})
             # The native X11 host supplies register_platform_plugin_view_host();
             # tell the stub not to compile its no-op default (one definition).

@@ -30,9 +30,9 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <thread>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1198,6 +1198,41 @@ TEST_CASE("the queued end before a new gesture may close the editor", "[editor-h
         CHECK(store->open_gesture_count() == 0);
 }
 
+TEST_CASE("the end of a gesture may destroy the store that sends it", "[editor-host][param-port]") {
+    const int route = GENERATE(0, 1, 2);
+    CAPTURE(route);
+    auto store = std::make_unique<StateStore>();
+    add_unit_param(*store, kGain, "Gain");
+    add_unit_param(*store, kGain + 100, "Mix");
+    int begins = 0;
+    int ends = 0;
+    store->set_gesture_callbacks([&](ParamID) { ++begins; },
+                                 [&](ParamID) {
+                                     ++ends;
+                                     store.reset();
+                                 });
+    for (const ParamID id : {kGain, ParamID{kGain + 100}}) {
+        if (route == 1) {
+            store->begin_gesture(id);
+            continue;
+        }
+        store->acquire_gesture(id);
+        store->defer_gesture_release(id);
+    }
+    REQUIRE(begins == 2);
+    REQUIRE(ends == 0);
+
+    if (route == 0)
+        store->flush_deferred_gesture_releases();
+    else if (route == 1)
+        store->release_open_gestures();
+    else
+        store->begin_gesture(kGain);
+    CHECK(store == nullptr);
+    CHECK(ends == 1);
+    CHECK(begins == 2);
+}
+
 namespace {
 
 /// Hands out ticking editors and remembers the port of the last one.
@@ -1629,6 +1664,47 @@ TEST_CASE("the contract session's other extension ids stay null", "[editor-host]
     REQUIRE(factory.v2 == nullptr);
     REQUIRE(factory.near_miss == nullptr);
     REQUIRE(factory.other == nullptr);
+}
+
+TEST_CASE("a contract session asks its host for the extensions it does not have itself",
+          "[editor-host]") {
+    pulp::state::StateStore store;
+    SilentProcessor processor;
+    struct ContextGrab final : public EditorFactory {
+        bool supports(EditorRole role) const override {
+            return role == EditorRole::editor;
+        }
+        std::unique_ptr<Editor> create(Processor&, EditorContext& given, EditorRole) override {
+            context = &given;
+            return std::make_unique<ProbeEditor>(given);
+        }
+        EditorContext* context = nullptr;
+    } factory;
+    int host_object = 0;
+    std::vector<std::string> asked;
+    ContractEditorSession::HostHooks hooks;
+    hooks.extension = [&](std::string_view id) -> void* {
+        asked.emplace_back(id);
+        return id == "dev.pulp.test.example/1" ? &host_object : nullptr;
+    };
+    auto session = ContractEditorSession::create(processor, store, factory, std::move(hooks),
+                                                 ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(factory.context->query_extension("dev.pulp.test.example/1") == &host_object);
+    REQUIRE(factory.context->query_extension("dev.pulp.test.example/2") == nullptr);
+    REQUIRE(asked ==
+            std::vector<std::string>{"dev.pulp.test.example/1", "dev.pulp.test.example/2"});
+
+    // The session's own ids are never the hook's, not even one it declines.
+    REQUIRE(factory.context->query_extension(native_surface_extension_id) != nullptr);
+    REQUIRE(factory.context->query_extension(editor_offscreen_extension_id) == nullptr);
+    REQUIRE(factory.context->query_extension(editor_keys_after_native_pass_extension_id) ==
+            nullptr);
+    REQUIRE(asked.size() == 2);
+
+    session->disconnect_owner();
+    REQUIRE(factory.context->query_extension("dev.pulp.test.example/1") == nullptr);
+    REQUIRE(asked.size() == 2);
 }
 
 TEST_CASE("a contract session answers the offscreen extension only when its host asks",

@@ -214,7 +214,7 @@ jobs:
             $launcher = @('-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
             ccache --zero-stats | Out-Null
           }
-          cmake -S . -B build-win-cli -G Ninja `
+          cmake -S . -B build-win-cli -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja `
             -DCMAKE_C_COMPILER=cl `
             -DCMAKE_CXX_COMPILER=cl `
             -DCMAKE_BUILD_TYPE=Release `
@@ -307,3 +307,20 @@ jobs:
         run: |
           echo "MSVC build of the release CLI targets: ${BUILD_OUTCOME}"
           test "$BUILD_OUTCOME" = success
+
+  # One tracking issue for a red run on main (offgate-report.yml). Advisory:
+  # nothing requires this workflow, so this is how a red result gets noticed.
+  offgate-report:
+    name: Off-gate report
+    needs: [scope, compile]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: windows-cli-compile
+      severity: advisory
+      platform: windows
+      conclusion: ${{ needs.scope.result != 'success' && needs.scope.result || needs.compile.result }}

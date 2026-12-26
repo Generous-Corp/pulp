@@ -2,7 +2,48 @@
 
 #include <pulp/view/view.hpp>
 
+#include <memory>
+
 namespace pulp::view {
+
+namespace {
+
+// Whether a callback closed the editor that this frame runs on. Closing takes
+// the root off its clock, or destroys the clock with the host.
+class ClosedInFrame {
+  public:
+    ClosedInFrame(const View* root, const FrameClock& clock)
+        : root_(root), clock_(root ? root->frame_clock() : nullptr),
+          alive_(clock.liveness_token()) {}
+    bool operator()() const {
+        return alive_.expired() || (root_ && root_->frame_clock() != clock_);
+    }
+
+  private:
+    const View* root_;
+    const FrameClock* clock_;
+    std::weak_ptr<const void> alive_;
+};
+
+// False when `closed` said, after one view's step, that the editor is gone.
+template <typename Closed> bool advance_tree(View* view, float dt, const Closed& closed) {
+    if (!view)
+        return true;
+    // Per-widget non-CSS animation state (virtual; base is a no-op).
+    view->advance_animations(dt);
+    if (closed())
+        return false;
+    // CSS animations (animation-play-state: paused is handled inside).
+    view->tick_animations(dt);
+    if (closed())
+        return false;
+    for (std::size_t i = 0; i < view->child_count(); ++i)
+        if (!advance_tree(view->child_at(i), dt, closed))
+            return false;
+    return true;
+}
+
+} // namespace
 
 float HostFramePump::measure(double now_seconds) {
     // A vsync the host declined to dispatch (see should_dispatch_host_frame) is a
@@ -77,7 +118,12 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
     // Activity probes run every host tick, BEFORE the repaint decision, and never
     // imply a repaint themselves — a probe that flips a liveness flag right now
     // is reflected in this tick's decision.
+    const ClosedInFrame closed(root, clock);
     clock.pump_activity(tick.dt);
+    if (closed()) {
+        tick.closed = true;
+        return tick;
+    }
 
     // Two answers, because they drive two different things. `animating` (the
     // tree paints new pixels every frame on its own) decides whether the frame
@@ -92,21 +138,21 @@ HostFrameTick begin_host_frame(View* root, FrameClock& clock, HostFramePump& pum
     return tick;
 }
 
-void advance_host_frame(View* root, FrameClock& clock, float dt) {
+bool advance_host_frame(View* root, FrameClock& clock, float dt) {
+    const ClosedInFrame closed(root, clock);
     clock.tick(dt);
-    if (!root) return;
+    if (closed())
+        return false;
+    if (!root)
+        return true;
     root->advance_gesture_recognizers();
-    advance_widget_animations(root, dt);
+    if (closed())
+        return false;
+    return advance_tree(root, dt, closed);
 }
 
 void advance_widget_animations(View* view, float dt) {
-    if (!view) return;
-    // Per-widget non-CSS animation state (virtual; base is a no-op).
-    view->advance_animations(dt);
-    // CSS animation timeline (honors animation-play-state: paused internally).
-    view->tick_animations(dt);
-    for (std::size_t i = 0; i < view->child_count(); ++i)
-        advance_widget_animations(view->child_at(i), dt);
+    static_cast<void>(advance_tree(view, dt, [] { return false; }));
 }
 
 } // namespace pulp::view

@@ -20,12 +20,42 @@
 #include <pulp/audio/device.hpp>
 #include "../core/audio/platform/linux/jack_device.hpp"
 
+#include <link.h>
+
 #include <atomic>
 #include <chrono>
+#include <string_view>
 #include <thread>
 
 using namespace pulp::audio;
 using namespace pulp::audio::linux_platform;
+
+namespace {
+
+bool libjack_loaded() {
+    bool found = false;
+    dl_iterate_phdr(
+        [](dl_phdr_info* info, std::size_t, void* out) {
+            if (std::string_view(info->dlpi_name).find("libjack.so") != std::string_view::npos)
+                *static_cast<bool*>(out) = true;
+            return 0;
+        },
+        &found);
+    return found;
+}
+
+// Taken before main(), so before anything could load the library on purpose.
+const bool g_libjack_loaded_at_start = libjack_loaded();
+
+} // namespace
+
+TEST_CASE("JACK: a program that uses pulp::audio starts without libjack", "[audio][jack]") {
+    CHECK_FALSE(g_libjack_loaded_at_start);
+    // The same check sees the library once Pulp has loaded it, so it can fail.
+    if (!jack_api())
+        SKIP("libjack is not installed");
+    CHECK(libjack_loaded());
+}
 
 TEST_CASE("JACK: enumerate_devices reports a coherent single server device",
           "[audio][jack][issue-3327]") {

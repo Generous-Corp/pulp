@@ -210,7 +210,7 @@ jobs:
         # Catch discovery for GPU/display binaries off GitHub-hosted macOS
         # release runners.
         run: >
-          cmake -S . -B build
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
           -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}
           -DPULP_PROFILE=release
 

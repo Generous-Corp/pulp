@@ -39,7 +39,7 @@ ALLOWED_EVENTS = {
     "pull-request-ios-paths",
     "pull-request-react-paths",
     "push-main",
-    "schedule-8h",
+    "schedule-daily",
     "workflow-dispatch",
 }
 
@@ -89,7 +89,7 @@ class CoverageSurfaceContract(unittest.TestCase):
         self.assertEqual(policy["merge_behavior"], "advisory")
         self.assertEqual(policy["required_status_contexts"], [])
         self.assertIs(policy["carryforward"], True)
-        self.assertEqual(policy["canonical_refresh_cron"], "17 */8 * * *")
+        self.assertEqual(policy["canonical_refresh_cron"], "17 8 * * *")
 
     def test_exactly_seven_real_upload_flags_are_configured(self):
         producers = self.producers()
@@ -172,14 +172,25 @@ class CoverageSurfaceContract(unittest.TestCase):
     def test_producer_event_and_receipt_contract_is_complete(self):
         for producer in self.producers():
             with self.subTest(producer=producer["id"]):
+                dispatch_only = producer["id"] == "native-windows"
                 self.assertEqual(
                     producer.get("freshness_required", True),
                     producer["id"] != "native-windows",
                     "only the bounded best-effort Windows producer may be advisory",
                 )
                 self.assertTrue(producer["report"])
-                self.assertTrue(producer["cadence"])
-                self.assertTrue(producer["events"])
+                self.assertEqual(
+                    producer["cadence"],
+                    "dispatch-only Windows proof"
+                    if dispatch_only
+                    else "supersession-immune daily refresh",
+                )
+                self.assertEqual(
+                    producer["events"],
+                    ["workflow-dispatch"]
+                    if dispatch_only
+                    else ["schedule-daily", "workflow-dispatch"],
+                )
                 self.assertLessEqual(set(producer["events"]), ALLOWED_EVENTS)
                 self.assertTrue(producer["uploads"])
                 for upload in producer["uploads"]:

@@ -112,6 +112,10 @@ updated to the directories.
   The host sample clock contract in `pulp/playback/transport.hpp` uses this
   review path. Its public fields describe runtime timing. The header record
   tracks those declarations for review without advertising a design capability.
+  The loaded CLAP slot in `pulp/host/plugin_slot.hpp` also uses this path.
+  Use `declares_no_audio_inputs()` to confirm that a loaded instance reports
+  zero audio input ports. A zero in cached `PluginInfo::num_inputs` can
+  also mean port metadata was unavailable.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by
@@ -326,6 +330,12 @@ release, so they stay out of `release_product_matrix.json`.
 A library the export carries only because another target links it, such as
 `pulp-wgsl` (pulp-render links it), installs its archive but no headers:
 register the stem, and there is no public header to classify.
+
+In the same file, never pass `install(DIRECTORY)` a path that may come from an
+environment variable or a Python script without turning `\` into `/` first, as
+`pulp_install_skia_tree()` does. CMake writes the path into
+`cmake_install.cmake` unescaped, so on Windows `C:\Users` stops
+`cmake --install` with a syntax error, and no SDK is installed.
 
 Keep both separate from the unified runtime control platform. This contract may
 describe what an SDK can design or generate; it must never contain runtime
@@ -2340,6 +2350,9 @@ selection and runtime grants remain outside this capability.
 `pulp/midi/parameter_write.hpp`. The binding is the checked integer encoder.
 MPE helpers specialize it for zone setup and pitch range. Endpoint selection,
 delivery scheduling and hardware acceptance belong to the caller.
+`encode` is the only way to make a sequence: the public constructor takes a tag
+type that only the class can name. Keep it that way instead of a private
+constructor, which MSVC 14.52 refuses (C2248) in a `constexpr` call to `encode`.
 
 ## Held-pitch MIDI 1 transposition
 

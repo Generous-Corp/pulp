@@ -1071,6 +1071,7 @@ jobs:
           # and discarded them. The inspector is version-gated above and
           # stays a per-site choice.
           cmake -S . -B build \
+            -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_SKIA_AUTOFETCH=OFF \
             -DPULP_PROFILE=release \
@@ -1319,7 +1320,7 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          cmake -S . -B build-sdk \
+          cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release \
             -DPULP_ENABLE_SCENE3D=OFF \
@@ -1388,7 +1389,7 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          VELLUM_FLAGS=()
+          VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
             python3 -I - "${{ matrix.platform }}" <<'PY'
           import json
@@ -1439,14 +1440,15 @@ jobs:
             printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
           fi
           if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
-            # The pre-cutover recipe, unchanged: the extracted pinned archive
-            # is the prefix for the Vellum bridge integrations.
+            # The pre-cutover recipe: the extracted pinned archive is the prefix
+            # for the Vellum bridge integrations. It builds Pulp's own UI.
             VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
             rm -rf "$VELLUM_ROOT"
             mkdir -p "$VELLUM_ROOT"
             tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
             VELLUM_FLAGS=(
               "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
+              -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
               -DPULP_ENABLE_PULP_VELLUM=ON
               -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
               -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
@@ -2591,10 +2593,26 @@ jobs:
             fi
             control_registry_args+=(--control-registry-digest "$control_registry_digest")
           fi
+          notice_source=.
+          notice_required="$(PYTHONPATH=tools/scripts python3 - "$publication_matrix" "${TAG#v}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          from release_artifact_contents import ProductMatrix, sdk_license_texts_required
+
+          matrix, version = Path(sys.argv[1]), sys.argv[2]
+          print(int(sdk_license_texts_required(ProductMatrix.load(matrix, version), version)))
+          PY
+          )"
+          if [ "$notice_required" = 1 ]; then
+            notice_source="$(mktemp -d "$RUNNER_TEMP/release-notice-source.XXXXXX")"
+            git archive "$matrix_ref" NOTICE.md pulp.lock tools/deps tools/import-design \
+              | tar -xf - -C "$notice_source"
+          fi
           python3 tools/scripts/release_artifact_contents.py release-assets \
             --all-platforms --version "${TAG#v}" \
             --source-sha "$(git rev-parse "${TAG}^{commit}")" \
-            --source-dir . \
+            --source-dir "$notice_source" \
             --matrix "$publication_matrix" \
             "${control_registry_args[@]}"
 

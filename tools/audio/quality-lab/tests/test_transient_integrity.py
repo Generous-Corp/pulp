@@ -213,3 +213,24 @@ def test_periodic_identical_hits_read_no_change_at_any_delay():
         report = compare.compare_arrays(ref, cand, sr, profile="transient-integrity",
                                         reference_role="golden")
         assert report["verdict"] == compare.VERDICT_NO_CHANGE, (k, report["summary"])
+
+
+def test_local_attack_alignment_does_not_move_an_identical_tonal_window():
+    """A nonzero first sample is not an attack from silence. Two non-harmonic
+    oscillators give similar cycles but only one exact match in the search radius."""
+    from quality_lab import dsp
+
+    sr = 44100
+    t = np.arange(2 * sr) / sr
+    signal = 0.4 * np.sin(2 * np.pi * 97 * t) + 0.3 * np.sin(2 * np.pi * 292 * t)
+    ref = np.rint(32767 * signal) / 32767
+    onset = 34304 / sr
+    for shift in (0, 113, -173):
+        candidate = np.roll(ref, shift)
+        a, b, lag = dsp.local_align(ref, candidate, sr, onset, onset)
+        assert lag == shift
+        np.testing.assert_array_equal(a, b)
+
+    report = compare.compare_arrays(ref, ref.copy(), sr, profile="transient-integrity")
+    assert report["verdict"] == compare.VERDICT_NO_CHANGE, report["summary"]
+    assert report["measurements"][0]["materiality"]["delta"] == 0.0

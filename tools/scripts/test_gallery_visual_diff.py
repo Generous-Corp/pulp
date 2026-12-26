@@ -2,9 +2,30 @@
 """Unit tests for gallery_visual_diff.changed_fraction — pure Python, no PIL,
 so it runs on every CI lane (the end-to-end render+diff is a separate ctest that
 needs Pillow + a render backend)."""
+import os
+import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
+import gallery_regression
 from gallery_visual_diff import changed_fraction
+
+
+class KeepRenders(unittest.TestCase):
+    def test_both_renders_are_copied_only_when_a_directory_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for theme in ("light", "dark"):
+                (root / f"g-{theme}.png").write_bytes(theme.encode("ascii"))
+            keep = root / "keep"
+            with mock.patch.dict(os.environ, {}, clear=True):
+                gallery_regression.keep_renders(str(root / "g"))
+            self.assertFalse(keep.exists())
+            with mock.patch.dict(os.environ, {"PULP_GALLERY_RENDER_DIR": str(keep)}):
+                gallery_regression.keep_renders(str(root / "g"))
+            self.assertEqual({p.name: p.read_bytes() for p in keep.iterdir()},
+                             {"widget-gallery-light.png": b"light", "widget-gallery-dark.png": b"dark"})
 
 
 class ChangedFraction(unittest.TestCase):

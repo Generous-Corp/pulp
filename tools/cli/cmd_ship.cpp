@@ -1736,7 +1736,7 @@ static int ship_package_impl(const std::vector<std::string>& args,
         // first-party helper in ship/platform/linux/package_linux.cpp. The
         // macOS pkgbuild/dmg path below is Apple-only (`pkgbuild`/`hdiutil`
         // don't exist on Linux), so falling through to it previously yielded
-        // nothing usable. `.tar.gz` is the fallback when `dpkg-deb` is absent.
+        // nothing usable. `.tar.gz` is the fallback when that fails.
         {
             // AppImage path (`--format appimage`): wraps a standalone
             // executable, not the plugin bundles. The caller points at the
@@ -1782,14 +1782,17 @@ static int ship_package_impl(const std::vector<std::string>& args,
 
             auto deb_path = artifacts / (product_name + "-" + version + ".deb");
             std::cout << "Packaging " << product_name << " (Linux → .deb)...\n";
+            std::string deb_message;
             if (pulp::ship::create_deb(product_name, version, build_dir.string(), deb_path.string(),
-                                       "Pulp", linux_bundle_args)) {
+                                       "Pulp", linux_bundle_args, &deb_message)) {
+                if (!deb_message.empty())
+                    std::cerr << "  Warning: " << deb_message << "\n";
                 std::cout << "  Created " << deb_path.string() << "\n";
                 return 0;
             }
 
-            std::cerr << "  .deb creation failed (is dpkg-deb installed?) — "
-                         "writing .tar.gz fallback\n";
+            std::cerr << "  .deb creation failed: " << deb_message
+                      << "\n  Writing a .tar.gz instead\n";
             auto tar_path = artifacts / (product_name + "-" + version + ".tar.gz");
             if (pulp::ship::create_tar_gz(product_name, build_dir.string(), tar_path.string(),
                                           linux_bundle_args)) {

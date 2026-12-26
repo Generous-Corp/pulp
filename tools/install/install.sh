@@ -13,6 +13,8 @@
 #   PULP_NO_MODIFY_PATH — set to 1 to skip shell-profile modification
 #   PULP_INSTALL_ARCHIVE — install this local release archive instead of
 #     downloading one (used by the release smoke)
+#   PULP_ALLOW_UNVERIFIED: set to 1 to install a release that is too old to
+#     have a SHA256SUMS file
 #   PULP_ACCEPT_CONTROL_BROKER_CUSTOM_INSTALL_ROOT — set to 1 to allow the
 #     macOS health-only broker LaunchAgent when using a custom install root
 #
@@ -50,6 +52,8 @@ for arg in "$@"; do
             echo "  PULP_VERSION       Version to install"
             echo "  PULP_NO_MODIFY_PATH"
             echo "                       Don't modify the shell profile"
+            echo "  PULP_ALLOW_UNVERIFIED=1"
+            echo "                       Install an old release that has no SHA256SUMS file"
             echo "  PULP_ACCEPT_CONTROL_BROKER_CUSTOM_INSTALL_ROOT"
             echo "                       Allow macOS broker activation from a custom root"
             echo ""
@@ -106,6 +110,29 @@ echo "Installing Pulp CLI for $PLATFORM..."
 
 # ── Download ─────────────────────────────────────────────────────────────────
 
+# verify_archive ARCHIVE NAME SHA256SUMS: stops unless ARCHIVE has the checksum
+# that SHA256SUMS lists for NAME.
+verify_archive() {
+    EXPECTED_SHA=$(awk -v name="$2" '$2 == name || $2 == "*" name { print $1; exit }' "$3")
+    if [ -z "$EXPECTED_SHA" ]; then
+        echo "Error: SHA256SUMS does not list $2; nothing was installed." >&2
+        exit 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_SHA=$(sha256sum < "$1")
+    else
+        ACTUAL_SHA=$(shasum -a 256 < "$1")
+    fi
+    ACTUAL_SHA=${ACTUAL_SHA%% *}
+    if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+        echo "Error: the checksum of $2 is wrong; nothing was installed." >&2
+        echo "  expected $EXPECTED_SHA" >&2
+        echo "  got      ${ACTUAL_SHA:-none}" >&2
+        exit 1
+    fi
+    echo "Checksum verified."
+}
+
 # PULP_INSTALL_ARCHIVE installs an archive that is already on disk, with no
 # network: the release smoke uses it to install the artifact it is about to
 # publish through this same script, before any download URL exists.
@@ -156,6 +183,20 @@ else
                 ;;
         esac
         echo "  git clone https://github.com/$REPO.git && cd pulp && ./setup.sh"
+        exit 1
+    fi
+
+    SUMS_STATUS=$(curl -sSL -w '%{http_code}' -o "$TMP_DIR/SHA256SUMS" "${DOWNLOAD_URL%/*}/SHA256SUMS") || SUMS_STATUS=failed
+    if [ "$SUMS_STATUS" = "200" ]; then
+        verify_archive "$TMP_DIR/pulp.tar.gz" "${DOWNLOAD_URL##*/}" "$TMP_DIR/SHA256SUMS"
+    elif [ "$SUMS_STATUS" != "404" ]; then
+        echo "Error: could not download SHA256SUMS ($SUMS_STATUS); nothing was installed." >&2
+        exit 1
+    elif [ "${PULP_ALLOW_UNVERIFIED:-0}" = "1" ]; then
+        echo "Warning: this release has no SHA256SUMS file; installing it without a check." >&2
+    else
+        echo "Error: this release has no SHA256SUMS file, so its download cannot be checked." >&2
+        echo "Install a newer release, or set PULP_ALLOW_UNVERIFIED=1 to install it anyway." >&2
         exit 1
     fi
 fi

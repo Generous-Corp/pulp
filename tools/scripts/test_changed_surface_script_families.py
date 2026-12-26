@@ -22,6 +22,9 @@ import changed_surface_inventory as inventory
 import changed_surface_script_families as families
 import wide_non_native
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 BUILD = "/b"
 

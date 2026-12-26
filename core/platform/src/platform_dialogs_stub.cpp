@@ -1,4 +1,6 @@
-// Platforms without native asynchronous dialogs, alerts or a URL opener:
+// Platforms without native asynchronous dialogs, alerts or a URL opener.
+// Windows and Linux have their own file dialogs and URL opener (platform/win,
+// platform/linux) and take only the alert, menu and content-type stubs here:
 // every backend reports that it cannot show anything, and the common code
 // delivers the empty or "unavailable" result: posted on platforms with a
 // main-thread backend, inline on those without one.
@@ -20,6 +22,7 @@ std::function<void()> present_native_alert(NativeViewHandle, const AlertRequest&
     return {};
 }
 
+#if !defined(_WIN32) && (!defined(__linux__) || defined(__ANDROID__))
 std::function<void()> present_native_open(NativeViewHandle, const FileDialog::OpenRequest&,
                                           std::function<void(std::vector<std::string>)>) {
     return {};
@@ -31,14 +34,15 @@ present_native_save(NativeViewHandle, const FileDialog::SaveRequest&, std::optio
     return {};
 }
 
+bool native_open_url(const std::string&) {
+    return false;
+}
+#endif
+
 std::function<void()> present_native_menu(MainThreadScope&, const MenuAnchor&, MenuModel,
                                           MenuPlacement, std::function<void(std::optional<int>)>,
                                           std::shared_ptr<void>&) {
     return {};
-}
-
-bool native_open_url(const std::string&) {
-    return false;
 }
 
 std::vector<std::string> native_content_type_ids(const std::vector<FileFilter>&) {

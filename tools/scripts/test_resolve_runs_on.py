@@ -28,9 +28,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT = Path(__file__).parent / "resolve_runs_on.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BUILD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build.yml"
+# Each path is one literal: the script-input scanner records only those.
+SCRIPT = REPO_ROOT / "tools/scripts/resolve_runs_on.py"
+BUILD_WORKFLOW = REPO_ROOT / ".github/workflows/build.yml"
 
 _SPEC = importlib.util.spec_from_file_location("resolve_runs_on_under_test", SCRIPT)
 resolver = importlib.util.module_from_spec(_SPEC)
@@ -54,7 +55,8 @@ def _build_workflow_runner_provider_default() -> str:
 def _build_workflow_requested_provider_fallback() -> str:
     text = BUILD_WORKFLOW.read_text(encoding="utf-8")
     match = re.search(
-        r"REQUESTED_PROVIDER:\s*\$\{\{\s*inputs\.runner_provider\s*\|\|\s*"
+        r"REQUESTED_PROVIDER:\s*\$\{\{\s*inputs\.pr_number\s*==\s*''\s*&&\s*"
+        r"inputs\.runner_provider\s*\|\|\s*"
         r"vars\.PULP_DEFAULT_RUNNER_PROVIDER\s*\|\|\s*'([^']+)'\s*\}\}",
         text,
     )
@@ -72,10 +74,13 @@ def _build_workflow_env_value(name: str) -> str:
 def _run(args: list[str], env_extra: dict[str, str] | None = None,
          expect_error: bool = False) -> tuple[int, str, str]:
     env = os.environ.copy()
-    # Clean any existing runner-resolver envs so parent env doesn't leak.
+    # Clean any existing runner-resolver envs so parent env doesn't leak. The
+    # event names matter too: inside a pull-request job the resolver would take
+    # these calls for a fork's and refuse every selector but a hosted one.
     for key in list(env):
         if key.startswith(("EXPLICIT_", "NAMESPACE_", "LOCAL_",
-                           "REQUESTED_PROVIDER")):
+                           "REQUESTED_PROVIDER", "GITHUB_EVENT_NAME",
+                           "GITHUB_REPOSITORY", "PR_HEAD_REPO")):
             env.pop(key, None)
     if env_extra:
         env.update(env_extra)
@@ -99,6 +104,37 @@ def _assert(condition: bool, msg: str) -> None:
 
 
 # ── build.yml parity cases ──────────────────────────────────────────────
+
+
+def test_run_ignores_the_event_of_the_job_around_it() -> None:
+    before = os.environ.get("GITHUB_EVENT_NAME")
+    os.environ["GITHUB_EVENT_NAME"] = "pull_request"
+    try:
+        _, out, _ = _run(
+            ["--target-name", "Linux (x64)", "--mode", "provider", "--github-hosted-label", "ubuntu-latest",
+             "--explicit-env", "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON"],
+            env_extra={"REQUESTED_PROVIDER": "github-hosted",
+                       "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON": '"own-label"'})
+    finally:
+        if before is None:
+            del os.environ["GITHUB_EVENT_NAME"]
+        else:
+            os.environ["GITHUB_EVENT_NAME"] = before
+    _assert(out.strip() == '"own-label"', f"the job's event changed the answer: {out!r}")
+
+
+def test_run_passes_the_scenario_event_to_the_resolver() -> None:
+    """A case that names its own event gets it: a fork's pull request is refused the selector."""
+    for head, expected in (("Generous-Corp/pulp", '"own-label"'), ("someone/pulp", '"ubuntu-latest"')):
+        _, out, _ = _run(
+            ["--target-name", "Linux (x64)", "--mode", "provider", "--github-hosted-label", "ubuntu-latest",
+             "--explicit-env", "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON"],
+            env_extra={"GITHUB_EVENT_NAME": "pull_request",
+                       "GITHUB_REPOSITORY": "Generous-Corp/pulp",
+                       "PR_HEAD_REPO": head,
+                       "REQUESTED_PROVIDER": "github-hosted",
+                       "EXPLICIT_LINUX_RUNNER_SELECTOR_JSON": '"own-label"'})
+        _assert(out.strip() == expected, f"head {head}: {out!r}")
 
 
 def test_provider_github_hosted_default() -> None:

@@ -56,7 +56,7 @@ jobs:
           # Examples OFF alongside PULP_BUILD_APP=OFF: this guard compiles two
           # core targets by name, so the examples tree is configure-only weight
           # here. Trims configure, not compile time.
-          cmake -S . -B build-noskia -G Ninja \
+          cmake -S . -B build-noskia -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DPULP_ENABLE_GPU=OFF \
             -DPULP_BUILD_APP=OFF \

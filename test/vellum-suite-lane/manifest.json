@@ -15,15 +15,15 @@
   "pulp-canvas-native-no-ganesh": {
    "disposition": "triage-pending"
   },
+  "pulp-editor-first-frame-ab-pulp": {
+   "disposition": "covered-elsewhere",
+   "note": "the Vellum-side counterpart remains pulp-editor-first-frame-ab-vellum; the Pulp editor stack is absent from the Vellum SDK"
+  },
   "pulp-motion-frame-stamp-decode-cpp-frames": {
    "disposition": "triage-pending"
   },
   "pulp-motion-frame-stamp-emit": {
    "disposition": "triage-pending"
-  },
-  "pulp-editor-first-frame-ab-pulp": {
-   "disposition": "covered-elsewhere",
-   "note": "the Vellum-side counterpart remains pulp-editor-first-frame-ab-vellum; the Pulp editor stack is absent from the Vellum SDK"
   },
   "pulp-test-ab-compare": {
    "disposition": "covered-elsewhere",
@@ -378,6 +378,10 @@
   },
   "pulp-test-document-window": {
    "disposition": "lane"
+  },
+  "pulp-test-editor-close-inside-call": {
+   "disposition": "split-pending",
+   "note": "mixes ViewBridge (Pulp's own editor bridge, not in Vellum) with view and script code that Vellum serves"
   },
   "pulp-test-face-identity-full": {
    "disposition": "triage-pending"

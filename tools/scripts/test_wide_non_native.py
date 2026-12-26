@@ -25,6 +25,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 THIS_DIR = Path(__file__).resolve().parent
 REPO = THIS_DIR.parents[1]
 
@@ -114,6 +117,38 @@ class ReferenceGraphTests(unittest.TestCase):
         })
         self.assertTrue(repo.decide("tools/scripts/ci_thing.py")[
             "tools/scripts/ci_thing.py"].admitted)
+
+    def test_a_long_list_of_names_reads_the_tree_and_finds_the_same(self) -> None:
+        files = {
+            "a/whole.txt": "x - thing-one y\nthing.two\n(three)\n",
+            "a/part.txt": "xthing-one thing-oned thing_two three_ 3three\n",
+            "a/words.txt": "one thing two\n",
+            "a/gone.txt": "three\n",
+        }
+        repo = self._repo(files)
+        (repo.root / "a/link.txt").symlink_to("whole.txt")
+        subprocess.run(["git", "add", "-A"], cwd=repo.root, check=True)
+        (repo.root / "a/gone.txt").unlink()
+        stems = {"thing-one", "thing.two", "three", "absent", "-"}
+        expected = {"thing-one": ["a/whole.txt"], "thing.two": ["a/whole.txt"],
+                    "three": ["a/whole.txt"], "absent": []}
+        for limit, command in ((len(stems), "grep"), (len(stems) - 1, "ls-files")):
+            ctx = wide._Context(repo.root, frozenset(), frozenset(), frozenset(), 1)
+            real, ran = subprocess.run, []
+            with mock.patch.object(wide, "GREP_STEMS", limit), mock.patch.object(
+                    wide.subprocess, "run",
+                    side_effect=lambda cmd, **kw: ran.append(cmd[1]) or real(cmd, **kw)):
+                self.assertTrue(wide._prefetch(ctx, stems))
+            self.assertEqual(ran, [command])
+            self.assertIn("a/whole.txt", ctx.referrer_cache.pop("-"))
+            self.assertEqual(ctx.referrer_cache, expected, command)
+
+    def test_a_failed_file_list_keeps_native(self) -> None:
+        failed = subprocess.CompletedProcess([], 128, "", "fatal")
+        with mock.patch.object(wide, "GREP_STEMS", 0), \
+                mock.patch.object(wide.subprocess, "run", return_value=failed):
+            d = wide.classify([LANE_TEST], repo=REPO)
+        self.assertFalse(d[LANE_TEST].admitted)
 
     def test_unreferenced_script_is_admitted(self) -> None:
         repo = self._repo({"tools/scripts/orphan_tool.py": "X = 1\n"})
@@ -516,6 +551,11 @@ class ReplayTests(unittest.TestCase):
         cls.prs = data["prs"]
         cache: dict[str, list[str]] = {}
         cls.verdicts = {}
+        # Search for the names of all pull requests together. The cache depends
+        # only on the tree, and one search for each cost a minute.
+        wide.classify(sorted({f for pr in cls.prs for f in pr["files"]
+                              if not classify.is_skip_safe(f)}),
+                      repo=REPO, referrer_cache=cache, budget=64)
         for pr in cls.prs:
             files = pr["files"]
             base = (classify.native_build_required(files)
