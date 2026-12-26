@@ -172,14 +172,25 @@ class CoverageSurfaceContract(unittest.TestCase):
     def test_producer_event_and_receipt_contract_is_complete(self):
         for producer in self.producers():
             with self.subTest(producer=producer["id"]):
+                dispatch_only = producer["id"] == "native-windows"
                 self.assertEqual(
                     producer.get("freshness_required", True),
                     producer["id"] != "native-windows",
                     "only the bounded best-effort Windows producer may be advisory",
                 )
                 self.assertTrue(producer["report"])
-                self.assertEqual(producer["cadence"], "supersession-immune daily refresh")
-                self.assertEqual(producer["events"], ["schedule-daily", "workflow-dispatch"])
+                self.assertEqual(
+                    producer["cadence"],
+                    "dispatch-only Windows proof"
+                    if dispatch_only
+                    else "supersession-immune daily refresh",
+                )
+                self.assertEqual(
+                    producer["events"],
+                    ["workflow-dispatch"]
+                    if dispatch_only
+                    else ["schedule-daily", "workflow-dispatch"],
+                )
                 self.assertLessEqual(set(producer["events"]), ALLOWED_EVENTS)
                 self.assertTrue(producer["uploads"])
                 for upload in producer["uploads"]:

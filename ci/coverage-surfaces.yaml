@@ -90,8 +90,8 @@ producers:
     freshness_required: false
     report: build-coverage/coverage.cobertura.xml
     expected_component_sets: [native-default, windows-platform]
-    events: [schedule-daily, workflow-dispatch]
-    cadence: supersession-immune daily refresh
+    events: [workflow-dispatch]
+    cadence: dispatch-only Windows proof
     uploads:
       - workflow: .github/workflows/coverage.yml
         job: coverage

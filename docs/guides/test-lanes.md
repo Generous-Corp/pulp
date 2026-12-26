@@ -1195,8 +1195,7 @@ path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
 so scheduled main runs are the interim signal until the Shipyard arm hook lands.
 The coverage refresh is scheduled once a day. Intel portability is scheduled on
 Tuesdays with a 240-minute limit: a cold build takes about 65 minutes and the
-Rosetta suite about 85 more. Coverage returns to every 8 hours, and Intel portability
-to daily, after their first complete run.
+Rosetta suite about 85 more.
 The sanitizer workflow runs ASan, TSan and UBSan from the nightly `schedule`
 and `workflow_dispatch`, RTSan from `workflow_dispatch` only, and nothing on a
 `pull_request`. A failed scheduled run opens (and a green one closes) the
