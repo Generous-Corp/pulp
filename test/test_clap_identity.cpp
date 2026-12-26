@@ -165,6 +165,18 @@ TEST_CASE("CLAP loaded metadata follows the selected descriptor and its declared
         CHECK_FALSE(info.supports_midi_out);
         CHECK_FALSE(info.supports_sidechain);
     }
+    SECTION("a valid non-fallback load drops stale capabilities when extensions are absent") {
+        auto request = scanned[1];
+        request.path = fixture.copy("noports");
+        request.supports_midi_in = true;
+        request.supports_midi_out = true;
+        request.supports_sidechain = true;
+        auto slot = PluginSlot::load(request);
+        REQUIRE(slot);
+        CHECK_FALSE(slot->info().supports_midi_in);
+        CHECK_FALSE(slot->info().supports_midi_out);
+        CHECK_FALSE(slot->info().supports_sidechain);
+    }
     SECTION("an unreadable note port and an invalid audio width do not invent capabilities") {
         auto request = scanned[1];
         request.path = fixture.copy("badports");
