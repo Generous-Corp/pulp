@@ -730,8 +730,12 @@ With the variable set to exactly `merge-queue`, a native pull request into
 `pr-guard`, no build) and is green in minutes; its merge group's `macos` is
 satisfied by a full run, a skip-safe result or a verified exact-tree receipt,
 and a failure there ejects the pull request. A
-pull request into another base, one whose files need the installed GPU-audio
-SDK artifact, or one whose file list cannot be read keeps the full lane.
+pull request into another base, one that changes what a consumer tries from an
+unmerged SDK (`UNMERGED_SDK_PATTERNS` in `tools/ci/macos_pr_lane.py`), or one
+whose file list cannot be read keeps the full lane. A `.cmake` or
+`CMakeLists.txt` edit alone does not: the merge group runs the installed-SDK
+proof for it. For an SDK artifact from any other branch, dispatch `build.yml` on
+it without `pr_number`; a `pr_number` dispatch publishes none.
 Skip-safe, clean-merge and exact-tree receipt paths are unchanged. No
 `macos-ci` label or full-lane dispatch is needed, and the approval workflows
 below stay off because they act only on exactly `true`. A green PR-head
@@ -1918,6 +1922,14 @@ covers only `simd_buffer.hpp`. `tools/scripts/test_android_premerge_probe.py`
 (run from `workflow-lint.yml`) fails if the probe step, its `affected` gate, or
 the dependency closure that reaches it is dropped, or if the job stops running
 on `pull_request`.
+
+## `windows-latest` has no `unzip`
+
+A bash step that also runs on Windows must read archives with Python
+(`python3 -m zipfile`). `android.yml` once reported `libpulp.so` as missing from
+the APK for two days because the listing tool was not there. The step now stops
+on a list it cannot read, and
+`tools/scripts/test_android_apk_contents_check.py` runs it without `unzip`.
 
 ## A green "Android Build" on a PR does not mean the APK compiles
 
@@ -3443,7 +3455,8 @@ Four things bite when touching this:
 ### Exact GPU-audio SDK artifacts
 
 When `agent-capability-installed-sdk` is required for an ARM64 macOS capability
-change, `build.yml` installs the tested Release build and publishes
+change, a run that builds (a merge group, a dispatch without `pr_number`, or a
+full-lane pull request) installs the tested Release build and publishes
 `pulp-gpu-audio-sdk-<sha>-macos`. The archive and adjacent JSON receipt contain
 the same checkout's `PulpConfig.cmake`, public headers, libraries, source SHA,
 and per-file hashes. Downstream validation must use that exact prefix and the
@@ -6128,6 +6141,9 @@ auto-release deliberately does not hold. Read it as:
   the current version. Do not tag by hand, and do not set
   `PULP_RELEASE_WINDOWS_PRECHECK=off` unless the lane itself is broken (that
   variable disables the check).
+- **A red run on main** (the push compile, or the daily `release-configure`)
+  opens `off-gate red: windows-cli-compile` or `off-gate red: release-configure`.
+  Neither check is required; the issue is how it is noticed.
 - **A red `Windows CLI compile (MSVC)` on your PR** — it cannot flake on code: it
   runs no tests. A failure in `Build CLI targets (MSVC)` is a real MSVC error; a
   failure in an earlier step (bootstrap, toolchain) is runner trouble: the verdict
@@ -10478,8 +10494,16 @@ outgrew the reaper's 240-minute cutoff):
   nothing at all, fails the run; individually failing tests stay
   informational (`tools/ci/nightly_ctest_report.py decide`, one
   `--build`/`--test` pair per shard).
+- The configure step creates the CMake file-api query first, so tests that read
+  the reply do not configure the tree again inside ctest. A failed gallery
+  comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference
+  from those only after looking at them.
 - `nightly-freshness-check.yml` files "Nightly full build has had no success in
   36 hours" when no run on `main` has succeeded in that time.
+- The summary names every skipped test with a reason read from the shard's JUnit
+  file (`summarize --junit`). A test that cannot measure something on the hosted
+  runner should print `SKIP: ...` or `NOT MEASURED: ...` last, so the report can
+  say why.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
@@ -13286,7 +13310,8 @@ full design in `docs/guides/intel-support.md`). CI-relevant facts:
 - **Tier 2** is `nightly-intel.yml` — job A on the flaky native `macos-15-intel`
   (quarantined here, `timeout-minutes: 120`, infra-vs-product watchdog), job B a
   universal cross-check on `macos-15`. Opens/auto-closes one dedup watchdog
-  issue.
+  issue. The run is red whenever job A built nothing, a build time limit
+  included; that alone files no tracker and closes none.
 - **Tier 3** is the `universal-crosscheck` job in `nightly-intel.yml` (nightly, advisory). It is deliberately NOT on the release path: an advisory gate must never compete with the release for the hosted macOS pool.
 
 Hard rule: **no Intel work ever routes to the self-hosted Studios** (they host

@@ -172,6 +172,7 @@ tools/ci/apt-install-retry.sh
 tools/install-shipyard.sh
 tools/scripts/install_shipyard_token_check.py
 tools/scripts/test_install_shipyard_token_check.py
+tools/scripts/test_android_apk_contents_check.py
 tools/scripts/test_android_premerge_probe.py
 tools/scripts/shell_portability_check.py
 tools/scripts/test_shell_portability_check.py

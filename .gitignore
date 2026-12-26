@@ -27,6 +27,14 @@
 # blocks it at pre-push too.
 /pulp.toml
 
+# Files the nightly writes into the checkout before or while its tests run;
+# untracked, they make the tree dirty for tests that require it clean.
+/build-nightly.log
+/ctest-nightly.log
+/ctest-junit-shard-*.xml
+/ctest-index.txt
+/ctest-inventory.json
+
 # Coverage profile leakage from interrupted ctest runs.
 /default.profraw
 **/*.profraw

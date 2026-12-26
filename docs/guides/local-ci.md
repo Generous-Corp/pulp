@@ -1322,6 +1322,17 @@ it, because the repository's 10 GB Actions cache is already full and a save from
 every dispatch would evict other workflows' entries. A self-hosted runner skips
 both steps and keeps its own storage.
 
+### Android APK contents verification
+
+The Android jobs in `android.yml` and `cross-platform-check.yml` build the
+debug APK for `arm64-v8a` and `x86_64`, then verify that it contains
+`libpulp.so`. The verification step uses Python's built-in `zipfile` module to
+list the archive because `windows-latest` does not provide `unzip`. An archive
+that cannot be read fails before the library-presence check, so an unreadable
+APK cannot be reported as a missing library. The workflow-lint job runs
+`tools/scripts/test_android_apk_contents_check.py` to exercise both steps with
+present, missing, and unreadable APK contents.
+
 ### Windows skips the source-selftest lane
 
 The Windows ctest in `cross-platform-check.yml` excludes the `source-selftest`
@@ -4564,15 +4575,31 @@ literally; a padded value is not this mode.
 
 Two kinds of pull request into `main` keep the full lane:
 
-- one whose changed files need the installed GPU-audio SDK
+- one whose installed SDK a downstream consumer may try before it lands. Its
+  files must select the installed-SDK proof
   (`AGENT_CAPABILITY_INSTALLED_SDK_PATTERNS` in
-  `tools/scripts/classify_changes.py`), because only a building pull-request
-  lane publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact
-  that downstream consumers validate against;
+  `tools/scripts/classify_changes.py`), and one of them must be in the shorter
+  `UNMERGED_SDK_PATTERNS` in `tools/ci/macos_pr_lane.py`: `core/gpu_audio/**`,
+  or the capability manifest and the scripts that write and prove it. That head
+  publishes the exact PR-tree `pulp-gpu-audio-sdk-<sha>-macos` artifact;
 - one whose changed-file list cannot be read in full.
 
 A pull request into any other base, such as `develop/**`, has no merge queue
 and keeps the full lane. `tools/ci/macos_pr_lane.py` holds the rule.
+
+Any other change that selects the proof, such as a test registered in a
+`.cmake` file, takes the contract lane. Its merge group still runs the proof in
+the full suite and publishes the artifact for the merge-group commit. To get the
+artifact from any other branch before it lands, dispatch `build.yml` on that
+branch without `pr_number`:
+
+```bash
+gh workflow run build.yml --ref <branch> -f run_windows=false
+```
+
+A dispatch always builds in full and publishes the SDK of the branch's head
+commit. With `pr_number` it tests the pull request's merge commit and publishes
+no SDK.
 
 Everything else about the `macos` check is unchanged. A skip-safe change still
 bypasses the macOS build on the pull request through the existing skip-safe
@@ -9672,6 +9699,8 @@ changed-surface families check.
 ## Off-gate lane failure reporting
 
 Checks that run nightly, postsubmit or by dispatch call `offgate-report.yml` from a last `if: always()` job. It keeps one open `off-gate red: <lane>` issue per lane (labels `ci-offgate`, `severity:<level>`, and `PARKED/<platform>` for Linux or Windows lanes), comments on every further red run, and closes it on the next green run. Only main writes: a fork pull request or a branch dispatch reports nothing. The job holds `issues: write`, `contents: read` and `actions: read` (to quote the failing log), every write is best effort, and it is never a required check. `tools/ci/offgate-lanes.json` lists each lane's severity, `area` label and expected cadence (a lane with `"job": null` is read by the heartbeat from its newest completed run instead of a report job), and `offgate-heartbeat.yml` opens the same lane issue when a lane has not run on main within its `max_hours`, which catches a disabled schedule or a workflow GitHub refused to start.
+
+`release-configure` (its daily run) and `windows-cli-compile` (pushes to main) report this way too. Neither is a required check, so the lane issue is how a red result there is noticed.
 
 ## Commit IDs are 40 or 64 hex
 

@@ -12,7 +12,9 @@
 #
 # pulp_add_plugin() writes ThirdPartyNotices.json and ThirdPartyNotices.txt into
 # every bundle it builds, next to pulp-build-info.json. The entries are those
-# whose `required_by` meets that format target's link closure. The closure is
+# whose `required_by` meets that format target's link closure, which includes
+# the code of shared libraries and extensions built here that the bundle
+# contains (_pulp_notices_bundle_closure). The closure is
 # measured at the end of the directory that called pulp_add_plugin(), so links
 # added there after it returns are counted; a link added to the plug-in from
 # another directory afterwards is not.
@@ -155,8 +157,7 @@ function(_pulp_notices_output out_var format_target format name file_name)
 endfunction()
 
 # Attach ThirdPartyNotices.{json,txt} to every bundle pulp_add_plugin(target)
-# produced. The files are computed at the end of the configure and copied into
-# the bundle after each link.
+# produced.
 function(_pulp_attach_third_party_notices target name)
     foreach(_format VST3 CLAP AU LV2 AAX AUv3 AUv3Host Standalone)
         set(_format_target ${target}_${_format})
@@ -164,38 +165,89 @@ function(_pulp_attach_third_party_notices target name)
             continue()
         endif()
         get_target_property(_is_framework ${_format_target} FRAMEWORK)
-        if(_is_framework)
+        if(NOT _is_framework)
+            _pulp_attach_target_notices(${_format_target} ${_format} "${name}" "${target}")
+        endif()
+    endforeach()
+endfunction()
+
+# Attach the notices of one bundle-producing target. `base` prefixes the names
+# of the product's own targets. The files are computed at the end of the
+# configure and copied into the bundle after each link.
+#
+# A bundle that contains another target's bundle without linking it (the AUv3
+# container apps) names that target in its PULP_NOTICES_EMBEDS property, and
+# its notices then cover both.
+function(_pulp_attach_target_notices format_target format name base)
+    set(_dir "${CMAKE_BINARY_DIR}/pulp-notices/${format_target}")
+    set_target_properties(${format_target} PROPERTIES
+        PULP_NOTICES_DIR "${_dir}"
+        PULP_NOTICES_PRODUCT "${name}"
+        PULP_NOTICES_BASE "${base}"
+        PULP_NOTICES_FORMAT "${format}")
+    # Exist before the first build even if the deferred write is skipped.
+    foreach(_ext json txt)
+        if(NOT EXISTS "${_dir}/ThirdPartyNotices.${_ext}")
+            file(WRITE "${_dir}/ThirdPartyNotices.${_ext}" "")
+        endif()
+    endforeach()
+    set_property(TARGET ${format_target} APPEND PROPERTY LINK_DEPENDS
+        "${_dir}/ThirdPartyNotices.json" "${_dir}/ThirdPartyNotices.txt")
+    _pulp_notices_output(_json_out ${format_target} ${format} "${name}" ThirdPartyNotices.json)
+    _pulp_notices_output(_txt_out ${format_target} ${format} "${name}" ThirdPartyNotices.txt)
+    add_custom_command(TARGET ${format_target} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_dir}/ThirdPartyNotices.json" "${_json_out}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_dir}/ThirdPartyNotices.txt" "${_txt_out}"
+        VERBATIM)
+    # Deferred to the end of the calling directory, not the top level:
+    # IMPORTED targets (an SDK's find_package() result) are visible only in
+    # the directory that created them and below. Arguments of a deferred
+    # call expand when it runs, so bake the target name in now.
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER CALL _pulp_write_third_party_notices [[${format_target}]])")
+endfunction()
+
+# Every target whose code is in the bundle `format_target` produces: its link
+# closure, the closures of the targets it embeds, and what each shared library
+# built here links for itself. pulp_link_closure() leaves the last one out
+# because it adds nothing to the consumer's link line, but the library ships
+# with the bundle. The macOS AUv3 extension is a stub that links the plug-in's
+# code as such a library (an embedded framework).
+function(_pulp_notices_bundle_closure out_var format_target)
+    get_target_property(_embeds ${format_target} PULP_NOTICES_EMBEDS)
+    set(_roots ${format_target})
+    if(_embeds)
+        list(APPEND _roots ${_embeds})
+    endif()
+    if(NOT COMMAND pulp_link_closure)
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpConsumerClosure.cmake")
+    endif()
+    set(_walked "")
+    set(_closure "")
+    while(_roots)
+        list(POP_FRONT _roots _root)
+        if(_root IN_LIST _walked)
             continue()
         endif()
-        set(_dir "${CMAKE_BINARY_DIR}/pulp-notices/${_format_target}")
-        set_target_properties(${_format_target} PROPERTIES
-            PULP_NOTICES_DIR "${_dir}"
-            PULP_NOTICES_PRODUCT "${name}"
-            PULP_NOTICES_BASE "${target}"
-            PULP_NOTICES_FORMAT "${_format}")
-        # Exist before the first build even if the deferred write is skipped.
-        foreach(_ext json txt)
-            if(NOT EXISTS "${_dir}/ThirdPartyNotices.${_ext}")
-                file(WRITE "${_dir}/ThirdPartyNotices.${_ext}" "")
+        list(APPEND _walked "${_root}")
+        if(COMMAND pulp_link_closure)
+            pulp_link_closure(${_root} TARGETS_OUT _reached)
+        else()
+            pulp_consumer_link_closure(_reached ${_root})
+        endif()
+        foreach(_t IN LISTS _reached)
+            get_target_property(_type "${_t}" TYPE)
+            get_target_property(_imported "${_t}" IMPORTED)
+            if(_type STREQUAL "SHARED_LIBRARY" AND NOT _imported)
+                list(APPEND _roots "${_t}")
             endif()
         endforeach()
-        set_property(TARGET ${_format_target} APPEND PROPERTY LINK_DEPENDS
-            "${_dir}/ThirdPartyNotices.json" "${_dir}/ThirdPartyNotices.txt")
-        _pulp_notices_output(_json_out ${_format_target} ${_format} "${name}" ThirdPartyNotices.json)
-        _pulp_notices_output(_txt_out ${_format_target} ${_format} "${name}" ThirdPartyNotices.txt)
-        add_custom_command(TARGET ${_format_target} POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${_dir}/ThirdPartyNotices.json" "${_json_out}"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${_dir}/ThirdPartyNotices.txt" "${_txt_out}"
-            VERBATIM)
-        # Deferred to the end of the calling directory, not the top level:
-        # IMPORTED targets (an SDK's find_package() result) are visible only in
-        # the directory that created them and below. Arguments of a deferred
-        # call expand when it runs, so bake the target name in now.
-        cmake_language(EVAL CODE
-            "cmake_language(DEFER CALL _pulp_write_third_party_notices [[${_format_target}]])")
-    endforeach()
+        list(APPEND _closure ${_reached})
+    endwhile()
+    list(REMOVE_DUPLICATES _closure)
+    set(${out_var} "${_closure}" PARENT_SCOPE)
 endfunction()
 
 # Every manifest known to this configure: Pulp's, registered ones, and one per
@@ -238,12 +290,7 @@ function(_pulp_write_third_party_notices format_target)
     get_target_property(_base ${format_target} PULP_NOTICES_BASE)
     _pulp_ensure_sdk_notices()
 
-    if(COMMAND pulp_link_closure)
-        pulp_link_closure(${format_target} TARGETS_OUT _closure)
-    else()
-        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PulpConsumerClosure.cmake")
-        pulp_consumer_link_closure(_closure ${format_target})
-    endif()
+    _pulp_notices_bundle_closure(_closure ${format_target})
 
     # Every spelling a manifest might use for a closure target.
     set(_names "")
@@ -387,10 +434,27 @@ function(_pulp_write_third_party_notices format_target)
     if(NOT _have_pulp)
         list(APPEND _missing_sdks Pulp)
     endif()
+    # The product's own targets, and those of a product it embeds.
+    set(_bases "${_base}")
+    get_target_property(_embeds ${format_target} PULP_NOTICES_EMBEDS)
+    if(_embeds)
+        foreach(_embed IN LISTS _embeds)
+            get_target_property(_embed_base ${_embed} PULP_NOTICES_BASE)
+            if(_embed_base)
+                list(APPEND _bases "${_embed_base}")
+            endif()
+        endforeach()
+    endif()
     set(_unattributed "")
     foreach(_t IN LISTS _closure)
-        string(FIND "${_t}" "${_base}_" _own_prefix)
-        if(_own_prefix EQUAL 0 OR _t IN_LIST _claimed_targets)
+        set(_own OFF)
+        foreach(_own_base IN LISTS _bases)
+            string(FIND "${_t}" "${_own_base}_" _own_prefix)
+            if(_own_prefix EQUAL 0)
+                set(_own ON)
+            endif()
+        endforeach()
+        if(_own OR _t STREQUAL format_target OR _t IN_LIST _claimed_targets)
             continue()
         endif()
         if(_t MATCHES "^([A-Za-z0-9_]+)::")
