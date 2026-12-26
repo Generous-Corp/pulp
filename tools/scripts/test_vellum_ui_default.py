@@ -17,7 +17,7 @@ import unittest.mock
 from pathlib import Path
 
 import release_build_matrix
-from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
+from release_artifact_contents import DEFAULT_MATRIX_PATH, ContentError, ProductMatrix
 
 DECLARED_SCRIPT_INPUTS = (
     "pulp.lock",
@@ -76,7 +76,8 @@ class DefaultCase(unittest.TestCase):
         matrix["ui_from_vellum_platforms"] = listed
         self.matrix.write_text(json.dumps(matrix), encoding="utf-8")
 
-    def cmake(self, *args: str, platform: str = "darwin-arm64") -> tuple[dict[str, str], str]:
+    def cmake(self, *args: str, platform: str = "darwin-arm64",
+              error: str | None = None) -> tuple[dict[str, str], str]:
         system, processor = TARGETS[platform]
         done = subprocess.run(
             [CMAKE, f"-DCMAKE_SYSTEM_NAME={system}", f"-DCMAKE_SYSTEM_PROCESSOR={processor}",
@@ -84,6 +85,10 @@ class DefaultCase(unittest.TestCase):
              *args, "-P", str(self.script)],
             capture_output=True, text=True, encoding="utf-8", timeout=120)
         output = done.stdout + done.stderr
+        if error is not None:
+            self.assertNotEqual(done.returncode, 0, output)
+            self.assertIn(error, " ".join(output.split()))
+            return {}, output
         self.assertEqual(done.returncode, 0, output)
         results = [line.split("RESULT ", 1)[1] for line in output.splitlines() if "RESULT " in line]
         return dict(result.split("=", 1) for result in results), output
@@ -124,6 +129,12 @@ class RuleAgreement(DefaultCase):
     def test_an_empty_policy_agrees_without_sdk_pins(self) -> None:
         self.write(listed=[], locked=[])
         self.assert_listed_platforms_are_on()
+
+    def test_malformed_list_element_is_rejected_before_enabling_ui(self) -> None:
+        self.write(listed=["darwin-arm64", "darwin-arm64;linux-x64"], locked=["darwin-arm64"])
+        with self.assertRaisesRegex(ContentError, "not in the platform inventory"):
+            ProductMatrix.load(self.matrix)
+        self.cmake(error="not in the platform inventory")
 
     def assert_listed_platforms_are_on(self) -> None:
         cmake, python = self.answers()

@@ -52,9 +52,8 @@ from release_path_changed import COMPARE_FILE_CAP, glob_regex  # noqa: E402
 RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "release-cli.yml"
 JOB = "build-cli"
 
-# Steps of release-cli.yml's build-cli job that this gate replays, in order.
-# The replay stops after the last one, so everything the release leg does to
-# reach its configure, and every configure it runs, is here.
+# Steps of release-cli.yml's build-cli job that this gate replays.
+# The workflow defines their order.
 REPLAYED_STEPS = (
     "Read the source's release UI contract",
     "Isolate the build from shared caches",
@@ -219,18 +218,17 @@ def _excluded(path: str) -> bool:
 
 
 def _tracked_cmake_files(root: Path) -> list[Path]:
-    """Tracked CMake files; untracked trees (nested worktrees, build dirs) are not
-    part of the change and only slow the scan."""
+    """Enumerate configure files from the checkout's Git index."""
     try:
         out = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--", "*CMakeLists.txt", "*.cmake",
              "*.cmake.in"],
-            check=True, capture_output=True, text=True, encoding="utf-8").stdout
-        return [root / name for name in out.split("\0") if name]
-    except (OSError, subprocess.CalledProcessError):
-        return [p for p in root.rglob("*")
-                if p.is_file() and (p.name == "CMakeLists.txt" or p.suffix == ".cmake"
-                                    or p.name.endswith(".cmake.in"))]
+            check=True, capture_output=True).stdout.decode("utf-8")
+    except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
+        raise PlanError(f"cannot enumerate tracked CMake files in {root}: {exc}") from exc
+    if not out:
+        raise PlanError(f"no tracked CMake files in {root}")
+    return [root / name for name in out.split("\0") if name]
 
 
 def configure_inputs(root: Path = REPO) -> set[str]:
@@ -248,8 +246,8 @@ def configure_inputs(root: Path = REPO) -> set[str]:
         if _excluded(rel) or rel.startswith("external/") or "/_deps/" in rel:
             continue
         try:
-            text = cmake.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+            text = cmake.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
             raise PlanError(f"cannot read configure input {cmake}: {exc}") from exc
         for var, tail in CMAKE_PATH_REF.findall(text):
             tail = tail.rstrip("/.")
@@ -294,7 +292,7 @@ def version_line_only(patch: str | None, project_version: str | None = None) -> 
     The added line must carry this checkout's project version, so another
     `VERSION x.y.z` line (a dependency floor) never qualifies.
     """
-    if not patch:
+    if not isinstance(patch, str) or not patch.startswith("@@ "):
         return False
     if project_version is None:
         try:
@@ -302,13 +300,13 @@ def version_line_only(patch: str | None, project_version: str | None = None) -> 
         except PlanError:
             return False
     removed, added = [], []
-    for line in patch.splitlines():
-        if line.startswith(("+++", "---")):
-            continue
+    for line in patch.removesuffix("\n").split("\n"):
         if line[:1] == "+":
             added.append(line[1:])
         elif line[:1] == "-":
             removed.append(line[1:])
+        elif not line.startswith(("@@ ", " ", "\\ No newline at end of file")):
+            return False
     if len(added) != 1 or len(removed) != 1:
         return False
     new, old = VERSION_LINE.match(added[0]), VERSION_LINE.match(removed[0])
@@ -319,8 +317,8 @@ def decide(files: list[dict], inputs: set[str] | None = None,
            project_version: str | None = None) -> tuple[bool, list[str]]:
     """Return (run, reasons) for compare-API entries {filename, patch, status,
     previous_filename}."""
-    if not files:
-        raise PlanError("compare returned no file records")
+    if not isinstance(files, list) or not files:
+        raise PlanError("compare did not return a nonempty file list")
     if len(files) >= COMPARE_FILE_CAP:
         return True, [f"{len(files)} changed files: the compare API stops listing at "
                       f"{COMPARE_FILE_CAP}, so nothing can be ruled out"]
@@ -331,13 +329,15 @@ def decide(files: list[dict], inputs: set[str] | None = None,
         if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str) \
                 or not entry["filename"]:
             raise PlanError(f"compare returned an incomplete file record: {entry!r}")
-        status = entry.get("status") or "modified"
-        if status not in {"added", "modified", "removed", "renamed", "copied"}:
+        status = entry.get("status")
+        if status not in ("added", "modified", "removed", "renamed", "copied"):
             raise PlanError(f"compare returned an unknown file status: {status!r}")
         previous_filename = entry.get("previous_filename")
         if status == "renamed" and (not isinstance(previous_filename, str) or not previous_filename):
             raise PlanError(f"rename record has no previous_filename: {entry!r}")
-        names = [entry.get("filename", "")]
+        if previous_filename is not None and not isinstance(previous_filename, str):
+            raise PlanError(f"compare returned an invalid previous_filename: {entry!r}")
+        names = [entry["filename"]]
         if previous_filename:
             names.append(previous_filename)
         for name in names:
@@ -390,7 +390,7 @@ def cmd_scope(args: argparse.Namespace) -> int:
             args.base, args.head = rng
         try:
             files = compare_files(args.repo, args.base, args.head)
-        except (PlanError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        except (PlanError, OSError, subprocess.CalledProcessError, UnicodeError, json.JSONDecodeError) as exc:
             # A scope that cannot be read runs the legs: a skipped required
             # check must never be the result of an unreadable diff.
             print(f"scope unreadable ({exc}); running every leg", file=sys.stderr)
@@ -626,8 +626,13 @@ def plan(platform: str, workflow: Path = RELEASE_WORKFLOW) -> dict:
         raise PlanError(f"release-cli.yml {JOB} has step(s) this gate does not classify: "
                         f"{unknown}. Add each to REPLAYED_STEPS (it can change a configure), "
                         "MIRRORED_STEPS or SKIPPED_STEPS in tools/ci/release_configure_matrix.py")
-    by_name = {step_key(s): s for s in steps}
-    missing = [name for name in REPLAYED_STEPS if name not in by_name]
+    seen = set()
+    for step in steps:
+        name = step_key(step)
+        if name in seen:
+            raise PlanError(f"release-cli.yml {JOB} has duplicate step name {name!r}")
+        seen.add(name)
+    missing = [name for name in REPLAYED_STEPS if name not in seen]
     if missing:
         raise PlanError(f"release-cli.yml {JOB} has no step named {missing}; "
                         "update REPLAYED_STEPS in tools/ci/release_configure_matrix.py")
@@ -635,8 +640,10 @@ def plan(platform: str, workflow: Path = RELEASE_WORKFLOW) -> dict:
     tag = release_tag()
     ctx = Context(platform, tag)
     planned = []
-    for name in REPLAYED_STEPS:
-        step = by_name[name]
+    for step in steps:
+        name = step_key(step)
+        if name not in REPLAYED_STEPS:
+            continue
         if "run" not in step:
             raise PlanError(f"replayed step {name!r} is not a run step")
         unmodelled = set(step) - REPLAYABLE_STEP_KEYS
@@ -700,35 +707,50 @@ def find_bash() -> str:
     return found
 
 
+def file_command_lines(path: Path) -> list[str]:
+    # Keep physical line endings for multiline values. The runner splits on
+    # LF on Unix and accepts CRLF on Windows.
+    with path.open(encoding="utf-8-sig", newline="\n") as handle:
+        return handle.readlines()
+
+
+def file_command_line_value(line: str) -> str:
+    if os.name == "nt" and line.endswith("\r\n"):
+        return line.removesuffix("\r\n")
+    return line.removesuffix("\n")
+
+
 def read_env_file(path: Path) -> dict[str, str]:
     """Parse GITHUB_ENV syntax: KEY=VALUE and KEY<<DELIM ... DELIM."""
     out: dict[str, str] = {}
     if not path.is_file():
         return out
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = file_command_lines(path)
     i = 0
     while i < len(lines):
-        line = lines[i]
+        line = file_command_line_value(lines[i])
         i += 1
-        if not line.strip():
+        if not line:
             continue
         if "<<" in line and ("=" not in line or line.index("<<") < line.index("=")):
             key, delim = line.split("<<", 1)
             if not key or not delim:
                 raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
             value = []
-            while i < len(lines) and lines[i] != delim:
+            while i < len(lines) and file_command_line_value(lines[i]) != delim:
                 value.append(lines[i])
                 i += 1
             if i == len(lines):
                 raise PlanError(f"unterminated GITHUB_ENV record for {key!r}")
             i += 1
-            out[key] = "\n".join(value)
+            value = file_command_line_value("".join(value))
         elif "=" in line:
             key, value = line.split("=", 1)
-            out[key] = value
         else:
             raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
+        if not key or "\0" in key or "\0" in value:
+            raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
+        out[key] = value
     return out
 
 
@@ -829,9 +851,10 @@ def run_plan(data: dict, workdir: Path) -> int:
             print(f"FAIL: {platform}: {name} exited {rc}", file=sys.stderr)
             return 1
         env.update(read_env_file(env_file))
-        for line in path_file.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                env["PATH"] = line.strip() + os.pathsep + env["PATH"]
+        for line in file_command_lines(path_file):
+            entry = file_command_line_value(line)
+            if entry:
+                env["PATH"] = entry + os.pathsep + env["PATH"]
     print(f"OK: {platform}: every release configure step passed "
           f"({len(data['steps'])} steps replayed from release-cli.yml)")
     return 0

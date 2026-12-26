@@ -4480,9 +4480,9 @@ than cache them. Replace the default window with
 
 ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set by
 `tools/cmake/PulpTestOffscreen.cmake`, honoring a value the caller already
-exported), and copies it to `VELLUM_TEST_OFFSCREEN`, the name Vellum's windows
-read. Under it the window hosts, popup panels and test
-fixtures order their window in through `pulp::platform::order_in_window`
+exported). CTest forwards the settings under Vellum's names for Vellum
+popup panels and test fixtures that read them. Pulp window hosts, popup panels
+and test fixtures order their windows in through `pulp::platform::order_in_window`
 (`core/platform/include/pulp/platform/test_visibility.hpp`): the window is
 fully transparent, click-through, ordered back and never activates the app, so
 compositing, occlusion and drawable acquisition stay real but nothing reaches

@@ -5,8 +5,8 @@
 # visible windows with PULP_TEST_SHOW_WINDOWS=1 (see
 # pulp/platform/test_visibility.hpp).
 #
-# Vellum's windows read the same two settings under Vellum's names, so each one
-# follows Pulp's unless the caller set it too.
+# Forward both settings for Vellum popup panels and test fixtures that read
+# them. A caller can override either Vellum setting directly.
 if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})
     set(ENV{PULP_TEST_OFFSCREEN} 1)
 endif()

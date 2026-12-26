@@ -243,6 +243,25 @@ class PlanTests(unittest.TestCase):
             with self.assertRaisesRegex(rcm.PlanError, "only bash"):
                 rcm.plan("windows-x64", wf)
 
+    def test_duplicate_workflow_step_name_is_rejected(self):
+        def mutate(job):
+            job["steps"].append(step(job, "Configure (CLI, no WebView on Linux)").copy())
+        with MutatedWorkflow(mutate) as wf:
+            with self.assertRaisesRegex(rcm.PlanError, "duplicate.*Configure"):
+                rcm.plan("darwin-x64", wf)
+
+    def test_replay_preserves_workflow_step_order(self):
+        earlier = "Fetch Skia binaries"
+        later = "Prepare pinned Node runtime for design import"
+
+        def mutate(job):
+            steps = job["steps"]
+            i, j = (steps.index(step(job, name)) for name in (earlier, later))
+            steps[i], steps[j] = steps[j], steps[i]
+        with MutatedWorkflow(mutate) as wf:
+            names = [s["name"] for s in rcm.plan("darwin-x64", wf)["steps"]]
+        self.assertLess(names.index(later), names.index(earlier))
+
 
 class ExpressionTests(unittest.TestCase):
     def test_ternary_and_conditions(self):
@@ -271,7 +290,7 @@ class ExpressionTests(unittest.TestCase):
 
 class ScopeTests(unittest.TestCase):
     def files(self, *names, patch=None):
-        return [{"filename": n, "patch": patch} for n in names]
+        return [{"filename": n, "status": "modified", "patch": patch} for n in names]
 
     def test_incident_change_is_in_scope(self):
         run, hits = rcm.decide(self.files(*INCIDENT_FILES))
@@ -324,6 +343,16 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(rcm.decide(self.files("docs/guides/local-ci.md"), inputs)[0])
         self.assertFalse(any(p.startswith(("test/", "examples/")) for p in inputs))
 
+    def test_version_bump_with_signed_hunk_content_is_in_scope(self):
+        patches = (
+            "@@ -8 +8,2 @@\n-  VERSION 1.96.0\n+  VERSION 1.97.0\n+++extra source\n",
+            "@@ -8,2 +8 @@\n-  VERSION 1.96.0\n---removed source\n+  VERSION 1.97.0\n",
+        )
+        for patch in patches:
+            with self.subTest(patch=patch):
+                self.assertTrue(rcm.decide(self.files("CMakeLists.txt", patch=patch),
+                                           set(), "1.97.0")[0])
+
     def test_deleted_configure_input_is_in_scope_on_the_post_change_tree(self):
         # The scope job reads the tree AFTER the change, so a deleted input is
         # absent there; the CMake reference alone must still scope it in.
@@ -334,6 +363,8 @@ class ScopeTests(unittest.TestCase):
                 'set(_catalog "${PROJECT_SOURCE_DIR}/docs/status/forge-catalog.json")\n'
                 'include("${PULP_ROOT_DIR}/docs/contracts/x.schema.json")\n'
                 'include_directories("${CMAKE_SOURCE_DIR}/tools")\n', encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "add", "--", "tools/cmake"], check=True)
             inputs = rcm.configure_inputs(root)
             self.assertIn("docs/status/forge-catalog.json", inputs)
             self.assertIn("docs/contracts/x.schema.json", inputs)
@@ -351,6 +382,12 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(rcm.decide([{"filename": source, "status": "removed"}], inputs)[0])
         moved = {"filename": "attic/x.cpp", "status": "renamed", "previous_filename": source}
         self.assertTrue(rcm.decide([moved], inputs)[0])
+
+    def test_configure_source_change_without_a_status_is_incomplete(self):
+        source = "core/foo.cpp"
+        for record in ({"filename": source}, {"filename": source, "status": ""}):
+            with self.subTest(record=record), self.assertRaises(rcm.PlanError):
+                rcm.decide([record], {source})
 
     def test_rename_out_of_scope_is_judged_by_its_old_path(self):
         moved = {"filename": "docs/attic/PulpGpuRuntime.cmake.txt", "status": "renamed",
@@ -423,8 +460,24 @@ class ScopeTests(unittest.TestCase):
             root = Path(tmp)
             path = root / "CMakeLists.txt"
             path.write_text('set(x "${CMAKE_SOURCE_DIR}/missing.txt")\n', encoding="utf-8")
-            with mock.patch.object(Path, "read_text", side_effect=OSError("blocked")):
+            with mock.patch.object(rcm, "_tracked_cmake_files", return_value=[path]), \
+                    mock.patch.object(Path, "read_text", side_effect=OSError("blocked")):
                 with self.assertRaises(rcm.PlanError):
+                    rcm.configure_inputs(root)
+
+    def test_failed_git_enumeration_is_not_replaced_with_a_filesystem_scan(self):
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(
+                128, ["git", "ls-files"])):
+            with self.assertRaisesRegex(rcm.PlanError, "enumerate"):
+                rcm.configure_inputs()
+
+    def test_invalid_utf8_in_tracked_cmake_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CMakeLists.txt").write_bytes(b"# invalid UTF-8: \xff\n")
+            with mock.patch.object(rcm, "_tracked_cmake_files",
+                                   return_value=[root / "CMakeLists.txt"]):
+                with self.assertRaisesRegex(rcm.PlanError, "cannot read configure input"):
                     rcm.configure_inputs(root)
 
 
@@ -435,6 +488,21 @@ class RunTests(unittest.TestCase):
             path.write_text("KEY<<EOF\nvalue\n", encoding="utf-8")
             with self.assertRaisesRegex(rcm.PlanError, "unterminated"):
                 rcm.read_env_file(path)
+
+    def test_malformed_final_step_env_fails_replay(self):
+        for record in ("=value", "<<EOF\\nvalue\\nEOF", "   "):
+            with self.subTest(record=record):
+                with self.assertRaisesRegex(rcm.PlanError, "unparseable GITHUB_ENV"):
+                    self.run_plan([{"name": "final", "script":
+                                    f'printf "%b\\n" "{record}" >> "$GITHUB_ENV"\n'}])
+
+    def test_unicode_separators_are_literal_in_env_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "env"
+            path.write_text("KEY=one\u2028two\nMULTI<<EOF\nx\u0085y\nz\nEOF\n",
+                            encoding="utf-8")
+            self.assertEqual(rcm.read_env_file(path), {"KEY": "one\u2028two", "MULTI": "x\u0085y\nz"})
+
     def run_plan(self, steps):
         data = {"platform": "darwin-x64", "runner_os": "macOS", "release_tag": "v1.0.0",
                 "job_env": {"CCACHE_DISABLE": "1"}, "steps": steps}
@@ -463,6 +531,14 @@ class RunTests(unittest.TestCase):
                 'test "$MULTI" = "$(printf "x\\ny")"\n'
                 'case "$PATH" in /opt/rcm-test-bin:*) ;; *) exit 3 ;; esac\n'
                 'test "$STEP" = 1\ntest "$CCACHE_DISABLE" = 1\n'},
+        ])
+        self.assertEqual(rc, 0)
+
+    def test_path_entries_keep_whitespace_and_unicode_separators(self):
+        entry = " /opt/rcm\u2028test-bin "
+        rc, _ = self.run_plan([
+            {"name": "set path", "script": f'printf "%s\\n" "{entry}" >> "$GITHUB_PATH"\n'},
+            {"name": "check path", "script": f'test "${{PATH%%:*}}" = "{entry}"\n'},
         ])
         self.assertEqual(rc, 0)
 
