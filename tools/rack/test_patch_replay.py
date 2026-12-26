@@ -111,6 +111,46 @@ class PatchResponseReplay(unittest.TestCase):
                                    for path in pathlib.Path(root).glob("*.txt"))
             self.assertIn("patch cables must be a JSON array", evidence)
 
+    def test_saved_response_discards_non_string_explanation_values(self):
+        document = {"version": "2.6.6", "modules": [], "cables": []}
+        response = self._response(document).replace(
+            "{}", json.dumps({"purpose": 7, "other": {"nested": True}}))
+        with tempfile.TemporaryDirectory() as root:
+            path = pathlib.Path(root) / "response.txt"
+            path.write_text(response, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                    mock.patch.object(patch, "find_claude",
+                                      side_effect=AssertionError("provider")), \
+                    mock.patch.object(
+                        patch, "prepare_and_lint",
+                        side_effect=lambda value, _inventory, **_: (value, [])), \
+                    mock.patch.object(patch, "configure_audio", return_value=None), \
+                    mock.patch.object(
+                        patch, "audibility", return_value=(patch.AUDIBLE, "audible")):
+                got, why, shortfall = patch.generate(
+                    "a simple utility patch", {}, None, retries=0,
+                    response_file=str(path))
+        self.assertEqual(got, document)
+        self.assertEqual(why, {})
+        self.assertIsNone(shortfall)
+
+    def test_lint_rejects_cables_on_measured_empty_side_but_not_unknown(self):
+        def inventory(destination):
+            return {"A": {"modules": {
+                "Source": {"outputs_xy": [(1.0, 1.0)]},
+                "Destination": destination,
+            }}}
+
+        document = {"version": "2.6.6", "modules": [
+            {"id": 1, "plugin": "A", "model": "Source", "pos": [0, 0]},
+            {"id": 2, "plugin": "A", "model": "Destination", "pos": [100, 0]},
+        ], "cables": [{"id": 1, "outputModuleId": 1, "outputId": 0,
+                       "inputModuleId": 2, "inputId": 0}]}
+        errors = patch.lint(document, inventory({"inputs_xy": []}))
+        self.assertTrue(any("measured empty" in error for error in errors))
+        unknown_errors = patch.lint(document, inventory({}))
+        self.assertFalse(any("measured empty" in error for error in unknown_errors))
+
     def test_cartog_fold_distinguishes_empty_sides_and_knobs_from_unknown(self):
         import portmap_seed
 

@@ -2642,6 +2642,12 @@ def lint(patch: dict, inv: dict) -> list[str]:
                     .get(module.get("model"), {}))
             coords = info.get(f"{direction}s_xy")
             port_id = c.get(f"{direction}Id")
+            if coords == []:
+                errs.append(
+                    f"{module.get('plugin')}/{module.get('model')} has no "
+                    f"physical {direction} jacks; this cable endpoint is "
+                    "measured empty")
+                continue
             if not isinstance(coords, list) or not any(row is not None for row in coords):
                 continue
             if (not isinstance(port_id, int) or port_id < 0
@@ -8342,7 +8348,10 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             try:
                 notes = json.loads(wj.group(1))
                 if isinstance(notes, dict):
-                    why = notes
+                    # Explanations are prose consumed by lint_why. Ignore
+                    # malformed values instead of letting them reach regexes.
+                    why = {key: value for key, value in notes.items()
+                           if isinstance(value, str)}
             except json.JSONDecodeError:
                 pass                       # prose is optional; the patch is not
         if base_patch is None:
