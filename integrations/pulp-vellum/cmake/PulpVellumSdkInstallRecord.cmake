@@ -7,3 +7,8 @@ pulp_vellum_sdk_provenance("${PULP_VELLUM_SDK_ROOT}" "${PULP_VELLUM_SDK_DEST}"
 file(WRITE "${PULP_VELLUM_SDK_DEST}/pulp-vellum-provenance.json" "${_pulp_vellum_record}\n")
 string(JSON _pulp_vellum_source GET "${_pulp_vellum_record}" source)
 message(STATUS "Vellum ${PULP_VELLUM_SDK_VERSION} provenance: ${_pulp_vellum_source}")
+if(_pulp_vellum_source STREQUAL "pinned-release")
+    file(INSTALL "${PULP_VELLUM_SDK_ROOT}/../pulp-sdk-manifest.txt"
+        DESTINATION "${PULP_VELLUM_SDK_DEST}/../.."
+        TYPE FILE RENAME "vellum-sdk-manifest.txt")
+endif()

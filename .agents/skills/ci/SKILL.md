@@ -246,6 +246,11 @@ on a real PR. Do them in order.
    `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
+
+   SDK notice verification reads `NOTICE.md`, `pulp.lock`, and the dependency
+   helpers from the exact release ref. Keep that source snapshot when changing
+   the release-content check so generated license text cannot come from a
+   different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
 4. **Read `mergeStateStatus` correctly:**
@@ -10431,7 +10436,9 @@ What it does:
 
 - Triggers on a nightly `schedule:` cron (`13 9 * * *`, off-peak UTC)
   plus `workflow_dispatch:` for manual runs.
-- Runs on GitHub-hosted `macos-15` — **deliberately not** the
+- Runs on GitHub-hosted `macos-26`, whose AppleClang matches the
+  generation the header-weight line budgets are measured on (`macos-15`
+  preprocesses the same headers to about 18% more lines), separate from the
   self-hosted M1 runners: a nightly must not compete with PR CI for the
   M1's 2 runners, and overnight latency is irrelevant for a sweep.
 - Configures the **full tree** (`examples ON`, tests ON — no
@@ -10443,20 +10450,25 @@ What it does:
   wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
   would fail. When a lock update adds that wheel, raise the version here and in
   `test_nightly_full_build_workflow.py` together.
-- **The run is gated on the BUILD step only.** ctest still runs but is
-  *informational*: the nightly runs on GitHub-hosted `macos-15`, which
-  lacks the M1's GPU, installed fonts, and registered AU components, so
-  ~15 golden / GPU / `auval` / platform-harness tests fail there though
-  they pass on the M1 in PR CI. Gating on ctest would make the nightly
-  red every night; instead ctest results land in the run's step summary
-  for eyeballing.
-- On a **build** failure, opens or updates a single de-duplicated
+- **A failing test fails the run** unless
+  `tools/ci/nightly_known_failures.json` lists it: the exact ctest name, a
+  `Generous-Corp/pulp` issue URL and an `until` date (inclusive). The hosted
+  `macos-26` runner lacks the M1's GPU, installed fonts and registered AU
+  components; a test that fails only for that reason needs an entry too. An
+  expired entry excuses nothing, so fix the test or renew the date in a PR
+  that says why. An entry runs 14 days at most (`added` to `until`). The
+  report lists entries due for removal (passed three scheduled nightlies in a
+  row, or absent from three in a row) and comments once on the entry's issue. Remove them,
+  and remove an entry when its fix lands. A shard in which every test skipped
+  is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles, or the ctest step did not finish. Download
+a test target PR CI never compiles, a test outside the known-failures list failed,
+or the ctest step did not finish. Download
 the `nightly-full-build-logs-shard-*` artifacts for the full failure list; the tracker
 body names the tests still running when an unfinished run stopped.
 
@@ -10496,9 +10508,9 @@ outgrew the reaper's 240-minute cutoff):
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
 - A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run; individually failing tests stay
-  informational (`tools/ci/nightly_ctest_report.py decide`, one
-  `--build`/`--test` pair per shard).
+  nothing at all, fails the run, as does a failing test outside the
+  known-failures list (`tools/ci/nightly_ctest_report.py known` per shard,
+  then `decide` with one `--build`/`--test` pair per shard).
 - The configure step creates the CMake file-api query first, so tests that read
   the reply do not configure the tree again inside ctest. A failed gallery
   comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference
@@ -10509,6 +10521,10 @@ outgrew the reaper's 240-minute cutoff):
   file (`summarize --junit`). A test that cannot measure something on the hosted
   runner should print `SKIP: ...` or `NOT MEASURED: ...` last, so the report can
   say why.
+- A dispatch on a branch checks out full history; runs on `main` stay at depth 1.
+  Several tests compare against `origin/main`, and with a shallow branch
+  checkout they fail on the missing ref alone, which reads as a regression in
+  the branch being proven.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
