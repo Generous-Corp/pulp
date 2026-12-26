@@ -2264,9 +2264,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 !set_and_not(owner_style.mask_image, "none") &&
                 !set_and_not(owner_style.transform, "none") &&
                 !owner.node.attributes.contains("browser_box_paint_rect_ineligible");
-            const ClipRect layer = plain_opacity_layer
-                                      ? paint_page_rect(rect_of(owner.page_box))
-                                      : rect_of(owner.page_box);
+            const ClipRect layer = plain_opacity_layer ? paint_page_rect(rect_of(owner.page_box))
+                                                       : rect_of(owner.page_box);
             const bool root_clips = owner.node.style.overflow &&
                                     !owner.node.style.overflow->empty() &&
                                     *owner.node.style.overflow != "visible";
