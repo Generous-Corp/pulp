@@ -13,14 +13,9 @@ import sdk_public_surface_check as policy
 
 
 class SdkPublicSurfaceCheckTests(unittest.TestCase):
-    def tearDown(self) -> None:
-        # Fixture repositories are intentionally disposable. Explicit cleanup
-        # keeps the source-selftest lane from accumulating worktrees and avoids
-        # inheriting a developer's signing or Git maintenance configuration.
-        root = getattr(self, "_fixture_root", None)
-        if root is not None:
-            import shutil
-            shutil.rmtree(root, ignore_errors=True)
+    def commit(self, root: Path, message: str) -> None:
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", message], cwd=root, check=True)
 
     def make_repo(self) -> Path:
         root = Path(tempfile.mkdtemp(prefix="pulp-sdk-surface-"))
@@ -61,8 +56,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.name", "SDK test"], cwd=root, check=True)
-        subprocess.run(["git", "add", "."], cwd=root, check=True)
-        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
+        self.commit(root, "fixture")
         return root
 
     def test_clean_source_passes(self) -> None:
@@ -73,8 +67,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         root = self.make_repo()
         header = root / "core/audio/include/pulp/audio/new.hpp"
         header.write_text("// private product\n", encoding="utf-8")
-        subprocess.run(["git", "add", "."], cwd=root, check=True)
-        subprocess.run(["git", "commit", "-qm", "bad public header"], cwd=root, check=True)
+        self.commit(root, "bad public header")
         errors = policy.check(root, "HEAD~1", None)
         self.assertTrue(any("product term" in error for error in errors))
 
@@ -82,10 +75,74 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         root = self.make_repo()
         header = root / "core/audio/include/pulp/audio/missing_control.hpp"
         header.write_text("// control contract\n", encoding="utf-8")
-        subprocess.run(["git", "add", "."], cwd=root, check=True)
-        subprocess.run(["git", "commit", "-qm", "bad control header"], cwd=root, check=True)
+        self.commit(root, "bad control header")
         errors = policy.check(root, "HEAD~1", None)
         self.assertTrue(any("unified-controls row" in error for error in errors))
+
+    def test_policy_reads_committed_revision_not_dirty_worktree(self) -> None:
+        root = self.make_repo()
+        (root / "core/audio/include/pulp/audio/neutral.hpp").write_text("// private product\n", encoding="utf-8")
+        self.assertEqual(policy.check(root, None, None), [])
+
+    def test_missing_policy_field_fails_closed(self) -> None:
+        root = self.make_repo()
+        document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text())
+        del document["control_header_patterns"]
+        (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(document), encoding="utf-8")
+        self.commit(root, "malformed policy")
+        errors = policy.check(root, None, None)
+        self.assertTrue(any("missing required fields" in error for error in errors))
+
+    def test_manifest_rejects_noncanonical_references(self) -> None:
+        root = self.make_repo()
+        document = json.loads((root / "docs/status/sdk-unified-controls.json").read_text())
+        row = document["controls"][0]
+        row["id"] = "bad-id"
+        row["headers"] = ["../neutral.hpp"]
+        row["unified_controls"] = ["made-up seam"]
+        row["docs"] = "missing.md"
+        (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps(document), encoding="utf-8")
+        self.commit(root, "malformed manifest")
+        errors = policy.check(root, None, None)
+        self.assertTrue(any("header path is not canonical" in error for error in errors))
+        self.assertTrue(any("non-canonical unified control seam" in error for error in errors))
+        self.assertTrue(any("existing docs/guides" in error for error in errors))
+
+    def test_new_copy_of_unchanged_header_fails_duplicate_guard(self) -> None:
+        root = self.make_repo()
+        duplicate = root / "core/audio/include/pulp/audio/copy.hpp"
+        duplicate.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text())
+        inventory["public_headers_by_root"]["core/audio/include"].append("pulp/audio/copy.hpp")
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
+        self.commit(root, "duplicate public header")
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("duplicates an existing public header" in error for error in errors))
+
+    def test_staged_prefix_uses_include_relative_destination(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        self.assertEqual(policy.check(root, None, prefix), [])
+        bad = prefix / "include/pulp/private_product.hpp"
+        bad.write_text("product\n", encoding="utf-8")
+        errors = policy.check(root, None, prefix)
+        self.assertTrue(any("product-specific path term" in error for error in errors))
+
+    def tearDown(self) -> None:
+        # Fixture repositories are intentionally disposable. Explicit cleanup
+        # keeps the source-selftest lane from accumulating worktrees and avoids
+        # inheriting a developer's signing or Git maintenance configuration.
+        import shutil
+        root = getattr(self, "_fixture_root", None)
+        if root is not None:
+            shutil.rmtree(root, ignore_errors=True)
+        extra = getattr(self, "_extra_cleanup", None)
+        if extra is not None:
+            shutil.rmtree(extra, ignore_errors=True)
 
 
 if __name__ == "__main__":
