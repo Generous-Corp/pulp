@@ -689,6 +689,8 @@ install`) rather than copying the script into the project.
 
 **Verify component payloads before signing the product archive.** The combined installer records each signed plugin's `CFBundleExecutable` SHA-256, expands the unsigned `productbuild` archive with `pkgutil --expand-full`, and refuses to run `productsign`, notarization, or stapling if the packaged executable is missing or does not match. This gate prevents a stale or metadata-only build directory from turning into an apparently successful release. The contract tests cover matching, stale, and missing payloads in `test_build_combined_installer.py`.
 
+**Stage the pinned Vellum SDK before packaging its UI provider.** The installer checks `Contents/Frameworks/libvellum-gpu.dylib` against the SDK manifest anchored in `pulp.lock` for the package architecture before it signs any bundle. Use the default Vellum staging root or point `PULP_VELLUM_SDK_ROOT` at the root used for configure.
+
 **macOS 27 `pkgbuild --analyze` omits `BundleIsRelocatable`.** `build_combined_installer.sh` pins every app component non-relocatable, so it must `Add :N:BundleIsRelocatable bool false` when `Set` finds no entry — a bare `Set` aborts with `Entry, ":0:BundleIsRelocatable", Does Not Exist` (covered by `test_build_combined_installer.py`).
 
 ### A packaging run that looks dead is almost always alive

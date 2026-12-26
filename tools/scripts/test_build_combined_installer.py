@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import os
 import concurrent.futures
+import hashlib
+import json
 from pathlib import Path
 import plistlib
 import re
@@ -16,10 +18,12 @@ import unittest
 from unittest import mock
 
 import combined_installer_payload as payload
+from bundle_vellum_sdk import MANIFEST_NAME, manifest_bytes, staged_sdk_root
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "tools" / "scripts" / "build_combined_installer.sh"
+SCRIPT = ROOT / "tools/scripts/build_combined_installer.sh"
+DECLARED_SCRIPT_INPUTS = ("tools/deps/pulp_lock.py", "tools/deps/vellum_release.py")
 
 
 class BundleManifestTest(unittest.TestCase):
@@ -453,6 +457,9 @@ class CombinedInstallerTest(unittest.TestCase):
                 "    return original_open(path, *args, **kwargs)\n"
                 "pathlib.Path.open = checked_open\n"
                 "sys.argv.pop(0)\n"
+                "sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and 'FIXTURE_LOCK' in os.environ:\n"
+                "    sys.argv[2] = os.environ['FIXTURE_LOCK']\n"
                 "runpy.run_path(sys.argv[0], run_name='__main__')\n",
                 encoding="utf-8",
             )
@@ -672,16 +679,20 @@ class CombinedInstallerTest(unittest.TestCase):
                         real_bundle = tmp / f"real-{bundle.name}"
                         bundle.rename(real_bundle)
                         bundle.symlink_to(real_bundle, target_is_directory=True)
-                    elif d15_fixture == "frameworks-provider":
-                        # The current Vellum UI provider uses the same
-                        # filename under Contents/Frameworks. This is valid
-                        # release content and must not trip the retired D15
-                        # Contents/MacOS guard.
-                        frameworks = bundle / "Contents" / "Frameworks"
-                        frameworks.mkdir(parents=True)
-                        (frameworks / "libvellum-gpu.dylib").write_bytes(
-                            b"Vellum provider fixture\n"
-                        )
+                    elif d15_fixture.startswith("frameworks-"):
+                        provider = bundle / "Contents" / "Frameworks" / "libvellum-gpu.dylib"
+                        provider.parent.mkdir(parents=True)
+                        provider.write_bytes(
+                            b"D15 fixture\n" if d15_fixture in
+                            ("frameworks-d15", "frameworks-forged") else b"Vellum provider fixture\n")
+                        if d15_fixture == "frameworks-symlink":
+                            target = tmp / "outside-provider.dylib"
+                            provider.rename(target)
+                            provider.symlink_to(target)
+                        if d15_fixture == "frameworks-extra":
+                            other = bundle / "Contents" / "lib" / provider.name
+                            other.parent.mkdir()
+                            other.write_bytes(b"D15 fixture\n")
                     else:
                         raise AssertionError(f"unknown D15 fixture: {d15_fixture}")
                 if dev_shared_fixture and not plugin_bundles:
@@ -811,6 +822,31 @@ class CombinedInstallerTest(unittest.TestCase):
                 "CAPTURE_SYMBOL_ORDER": str(symbol_order_capture),
                 "CAPTURE_PKG_COMPONENTS": str(pkg_components_capture),
             }
+            if d15_fixture and d15_fixture.startswith("frameworks-"):
+                tag = "v1.2.3"
+                archive_digest = "a" * 64
+                sdk_root = tmp / ".local/share/pulp/vellum"
+                staged = staged_sdk_root(sdk_root / tag, tag)
+                source = staged / "sdk/lib/libvellum-gpu.dylib"
+                source.parent.mkdir(parents=True)
+                source.write_bytes(b"Vellum provider fixture\n")
+                source.chmod(0o755)
+                manifest = manifest_bytes(staged, archive_digest)
+                lock = tmp / "pulp.lock"
+                lock.write_text(json.dumps({
+                    "schema": "pulp.lock.v2",
+                    "vellum": {"tag": tag, "sdk": {"darwin-arm64": {
+                        "digest": archive_digest,
+                        "manifest_digest": hashlib.sha256(manifest).hexdigest(),
+                    }}},
+                }), encoding="utf-8")
+                env["FIXTURE_LOCK"] = str(lock)
+                args.extend(("--architectures", "arm64"))
+                if d15_fixture == "frameworks-forged":
+                    source.write_bytes(b"D15 fixture\n")
+                    manifest = manifest_bytes(staged, archive_digest)
+                if d15_fixture != "frameworks-missing":
+                    (staged / MANIFEST_NAME).write_bytes(manifest)
             Path(env["PULP_SIGN_KEYCHAIN"]).touch()
             Path(env["PULP_SIGN_P12"]).touch()
             completed = subprocess.run(
@@ -924,6 +960,20 @@ class CombinedInstallerTest(unittest.TestCase):
             d15_fixture="frameworks-provider",
         )
         self.assertNotIn("development-only Vellum D15", output)
+
+    def test_unverified_vellum_ui_provider_is_rejected_before_signing(self) -> None:
+        for fixture, diagnostic in (
+            ("frameworks-d15", "does not match the pinned SDK"),
+            ("frameworks-missing", "missing pinned Vellum SDK manifest"),
+            ("frameworks-forged", "manifest does not match pulp.lock"),
+            ("frameworks-symlink", "unexpected Vellum UI provider path"),
+            ("frameworks-extra", "unexpected Vellum UI provider path"),
+        ):
+            with self.subTest(fixture=fixture):
+                output, _ = self._run_installer(
+                    [("VellumProvider", "clap")], d15_fixture=fixture, expect_success=False,
+                )
+                self.assertIn(diagnostic, output)
 
     def test_dev_shared_build_is_rejected_before_signing(self) -> None:
         for fixture in ("module", "runtime"):
