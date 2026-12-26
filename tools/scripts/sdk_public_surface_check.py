@@ -512,6 +512,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
             for path in staged_context.get("dropped_headers", [])
         }
         source_installed = {_installed_name(path) for path in source_headers}
+        generated_installed = set(staged_context.get("generated_headers", {}))
         for dropped_header in sorted(context_dropped - source_installed):
             errors.append(f"staged SDK context names a non-source header: include/{dropped_header}")
         if staged_context.get("mode") == "source" and (
@@ -536,7 +537,7 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
                 _normalise_path(path).removeprefix("include/")
                 for path in staged_context.get("dropped_headers", [])
             }
-            if source_path in exceptions or installed_name in dropped:
+            if source_path in exceptions or installed_name in dropped or installed_name in generated_installed:
                 continue
             installed = include_root / installed_name
             if installed.is_file() and hashlib.sha256(installed.read_bytes()).hexdigest() != digests[source_path]:
