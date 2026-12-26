@@ -507,8 +507,9 @@ static std::string archive_member_refusal(const fs::path& archive, const std::st
         // tar (bsdtar or GNU) escapes control characters in a name, so each
         // member is exactly one line in both listings.
         const std::string z = format == "tar.gz" ? "z" : format == "tar.xz" ? "J" : "";
-        auto short_list = list_members(tar_executable(), {"-t" + z + "f", archive.string()});
-        auto long_list = list_members(tar_executable(), {"-tv" + z + "f", archive.string()});
+        const auto arg = pulp::cli::process_path_argument(archive);
+        auto short_list = list_members(tar_executable(), {"-t" + z + "f", arg});
+        auto long_list = list_members(tar_executable(), {"-tv" + z + "f", arg});
         if (short_list.exit_code != 0 || long_list.exit_code != 0)
             return cannot_list();
         names = output_lines(short_list.stdout_output);
@@ -535,7 +536,9 @@ static bool run_extractor(const fs::path& archive, const fs::path& dest,
     // the Windows x64 build/test gate and cannot be exercised in this lane.
     if (format == "zip" || format == "tar.gz" || format == "tar.xz") {
         auto r = pulp::platform::exec(tar_executable(),
-                                      {"xf", archive.string(), "-C", dest.string()}, 120000);
+                                      {"xf", pulp::cli::process_path_argument(archive), "-C",
+                                       pulp::cli::process_path_argument(dest)},
+                                      120000);
         return r.exit_code == 0;
     }
     return false;

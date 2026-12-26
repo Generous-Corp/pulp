@@ -1089,10 +1089,9 @@ TEST_CASE("release downloads are verified against SHA256SUMS before tar runs",
         REQUIRE(source.find("pulp::cli::tar_extract_arguments(", extract) != std::string::npos);
         REQUIRE(source.find("if (!verdict.ok())", verify) < extract);
         REQUIRE(source.find("PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR", verify) < extract);
-        if (std::string(file) == "cli_sdk.cpp")
-            REQUIRE(std::regex_search(
-                source, std::regex{R"(pulp::platform::exec\s*\(\s*"powershell"\s*,\s*)"
-                                   R"(pulp::cli::powershell_download_arguments\s*\()"}));
+        REQUIRE(std::regex_search(source,
+                                  std::regex{R"(pulp::platform::exec\s*\(\s*"powershell"\s*,\s*)"
+                                             R"(pulp::cli::powershell_download_arguments\s*\()"}));
     }
 }
 

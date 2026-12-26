@@ -11,6 +11,7 @@
 #include "cli_common.hpp"
 #include "cli_sdk.hpp"
 #include "migration_index.hpp"
+#include "powershell_download.hpp"
 #include "private_temp_dir.hpp"
 #include "release_checksum.hpp"
 #include "release_floors_gen.h"
@@ -351,8 +352,20 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         std::error_code ec;
         fs::remove_all(*private_dir, ec);
     };
-    int rc =
-        run("curl -fSL -o " + shell_quote(fs::path(tmp_dir) / tarball) + " " + shell_quote(url));
+    // `curl_flags` applies where curl runs. On Windows the shell takes ANSI
+    // text, which cannot hold every path.
+    const auto download = [](const std::string& curl_flags, const std::string& from,
+                             const fs::path& to) {
+#ifdef _WIN32
+        (void)curl_flags;
+        const auto result = pulp::platform::exec(
+            "powershell", pulp::cli::powershell_download_arguments(from, to), 1800000);
+        return result.exit_code;
+#else
+        return run("curl " + curl_flags + " -o " + shell_quote(to) + " " + shell_quote(from));
+#endif
+    };
+    int rc = download("-fSL", url, fs::path(tmp_dir) / tarball);
     if (rc != 0) {
         std::cerr << "Download failed. Check: https://github.com/Generous-Corp/pulp/releases/tag/v" << version << "\n";
         discard_tmp();
@@ -364,8 +377,7 @@ int cmd_upgrade(const std::vector<std::string>& args) {
         const std::string sums_name(relcheck::kManifestAssetName);
         const fs::path sums_path = fs::path(tmp_dir) / sums_name;
         std::optional<std::string> sums;
-        if (run("curl -fsL -o " + shell_quote(sums_path) + " " +
-                shell_quote(pulp::cli::pulp_release_asset_url(version, sums_name))) == 0)
+        if (download("-fsL", pulp::cli::pulp_release_asset_url(version, sums_name), sums_path) == 0)
             sums = read_file_contents(sums_path);
         const auto verdict =
             relcheck::verify_release_archive(fs::path(tmp_dir) / tarball, tarball, version,
