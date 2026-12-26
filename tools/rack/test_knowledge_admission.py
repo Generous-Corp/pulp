@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -68,8 +69,30 @@ def main() -> int:
         bad += 1
     else:
         print("  ok     canonical claim edits require a new fingerprint")
+    # Run the long word out of process. A quadratic regexp can otherwise
+    # block the interpreter and still return the right answers eventually.
+    try:
+        result = subprocess.run([sys.executable, os.path.abspath(__file__),
+                                 "--long-token"], timeout=5)
+        bad += int(result.returncode != 0)
+    except subprocess.TimeoutExpired:
+        print("  WRONG  recipe lookup exceeded 5 seconds on one long word")
+        bad += 1
     return 1 if bad else 0
 
 
+def long_token_probe() -> int:
+    # Long prose and qualified module names can occur in the same
+    # request. Only independent musical words should select a recipe.
+    recipe = {"id": "core", "kind": "settings", "names": ["core"]}
+    words = "a" * 100000 + " @Core/AudioInterface2 Core/Notes"
+    if (knowledge.for_prompt(words, {"core": recipe}) or
+            knowledge.for_prompt(words + " core", {"core": recipe}) != [recipe]):
+        print("  WRONG  a qualified Rack name affected recipe selection")
+        return 1
+    print("  ok     only unqualified musical words select recipes")
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(long_token_probe() if sys.argv[1:] == ["--long-token"] else main())
