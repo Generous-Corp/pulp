@@ -113,6 +113,7 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
         "schema_version", "public_header_roots", "inventory", "product_terms",
         "compatibility_terms", "inventory_exceptions", "control_markers",
         "control_header_patterns", "unified_control_seams", "unified_control_manifest",
+        "staged_header_allowlist",
     }
     errors: list[str] = []
     missing = sorted(required - set(policy))
@@ -131,6 +132,11 @@ def _validate_policy(policy: dict[str, Any]) -> list[str]:
         value = policy.get(field)
         if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
             errors.append(f"policy {field} must be a non-empty list of strings")
+    allowlist = policy.get("staged_header_allowlist")
+    if not isinstance(allowlist, list) or not allowlist or not all(
+        isinstance(pattern, str) and _safe_pattern(pattern) for pattern in allowlist
+    ):
+        errors.append("policy staged_header_allowlist must be a non-empty list of safe patterns")
     exceptions = policy.get("inventory_exceptions")
     if not isinstance(exceptions, list) or not all(isinstance(item, str) and item for item in exceptions):
         errors.append("policy inventory_exceptions must be a list of strings")
@@ -293,12 +299,16 @@ def _check_staged_prefix(
     exceptions: set[str],
     product_terms: list[str],
     compatibility: dict[str, list[str]],
+    staged_header_allowlist: list[str],
 ) -> list[str]:
     errors: list[str] = []
     include_root = prefix / "include"
     if not include_root.is_dir():
         return [f"staged SDK is missing include directory: {include_root}"]
     expected = {_installed_name(path) for path in source_headers if path not in exceptions}
+    allowed_exception_headers = {
+        _installed_name(path) for path in source_headers if path in exceptions
+    }
     for header in sorted(inventory):
         installed = include_root / header
         if not installed.is_file():
@@ -313,6 +323,8 @@ def _check_staged_prefix(
     for header in sorted(expected - actual):
         errors.append(f"installed SDK is missing source public header: include/{header}")
     for extra in sorted(actual - expected):
+        if extra in allowed_exception_headers or _matches(extra, staged_header_allowlist):
+            continue
         errors.append(f"installed SDK contains a non-inventoried public header: include/{extra}")
     for path in prefix.rglob("*"):
         if not path.is_file():
@@ -386,7 +398,10 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
             errors.append(f"changed public header duplicates an existing public header: {duplicate} and {path}")
     if sdk_prefix is not None:
         prefix = sdk_prefix.resolve()
-        errors.extend(_check_staged_prefix(prefix, source_set, inventory, exceptions, product_terms, compatibility))
+        errors.extend(_check_staged_prefix(
+            prefix, source_set, inventory, exceptions, product_terms, compatibility,
+            policy["staged_header_allowlist"],
+        ))
         include_root = prefix / "include"
         for source_path in sorted(source_headers):
             if source_path in exceptions:

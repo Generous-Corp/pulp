@@ -56,6 +56,15 @@
     "core/audio/include/pulp/audio/performance_gesture.hpp",
     "core/audio/include/pulp/audio/performance_gesture_adapter.hpp"
   ],
+  "staged_header_allowlist": [
+    "pulp/runtime/build_info.hpp",
+    "pulp/vellum/**",
+    "pulp/vellum_audio/**",
+    "pulp/vellum_components/**",
+    "pulp/vellum_graph/**",
+    "pulp/vellum_renderer3d/**",
+    "pulp/vellum_scene/**"
+  ],
   "unified_control_seams": [
     "HostParamSurface",
     "Vellum GestureTracker",

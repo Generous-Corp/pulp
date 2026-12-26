@@ -41,6 +41,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
             "control_markers": ["control"],
             "control_header_patterns": ["core/audio/include/pulp/audio/*control.hpp"],
             "unified_control_seams": ["HostParamSurface"],
+            "staged_header_allowlist": ["pulp/vellum/**"],
             "unified_control_manifest": "docs/status/sdk-unified-controls.json",
         }), encoding="utf-8")
         (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps({
@@ -178,6 +179,18 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         (prefix / "include/pulp/audio").mkdir(parents=True)
         errors = policy.check(root, None, prefix)
         self.assertTrue(any("missing public header" in error for error in errors))
+
+    def test_staged_prefix_allows_declared_framework_header(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        framework_header = prefix / "include/pulp/vellum/editor.hpp"
+        framework_header.parent.mkdir(parents=True)
+        framework_header.write_text("// framework-owned header\n", encoding="utf-8")
+        self.assertEqual(policy.check(root, None, prefix), [])
 
     def test_staged_prefix_hash_mismatch_fails(self) -> None:
         root = self.make_repo()
