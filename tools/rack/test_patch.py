@@ -2058,12 +2058,12 @@ def check_bundled_pack_repair() -> tuple:
 #: An invented library for the fetch planner, kept apart from BRAND_CAT so
 #: that adding a plugin here to test a bound cannot quietly change what the
 #: expansion tests above are counting.
-_FETCH_TEST_ARCH = P.rack_arch()
 _FETCH_TEST_ARCHES = ["mac-arm64", "mac-x64"]
 FETCH_CAT = {
     "AcmeOne": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.1"},
     "AcmeTwo": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.2"},
     "AcmeThree": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.3"},
+    "AcmeIntel": {"brand": "Acme Audio", "arches": ["mac-x64"], "version": "2.4"},
     "AcmePaid": {"brand": "Acme Audio", "arches": _FETCH_TEST_ARCHES, "version": "2.4",
                  "premium": True},
     "AcmeOld": {"brand": "Acme Audio", "arches": ["win-x64"], "version": "1.0"},
@@ -2075,6 +2075,7 @@ FETCH_MIDX = {
     "AcmeTwo": {"Basin": {"name": "Basin", "tags": ["Reverb"],
                           "description": "A plate reverb"}},
     "AcmeThree": {"Wire": {"name": "Wire", "tags": ["Utility"], "description": ""}},
+    "AcmeIntel": {"Gain": {"name": "Gain", "tags": ["Amplifier"], "description": ""}},
     "AcmePaid": {"Gold": {"name": "Gold", "tags": ["Filter"], "description": ""}},
     "AcmeOld": {"Relic": {"name": "Relic", "tags": ["Mixer"], "description": ""}},
     # A module called exactly "Acme", published by somebody who is not Acme.
@@ -2129,38 +2130,24 @@ def check_named_is_fetched() -> tuple:
     # so the same case also has to fetch fewer than every plugin this maker
     # has that could be fetched — which is the behaviour, rather than its
     # current number.
-    ran += 1
-    obtainable = [s for s, e in FETCH_CAT.items()
-                  if e["brand"] == "Acme Audio" and P.rack_arch() in e["arches"]
-                  and not e.get("premium")]
-    got = plan("a drone from Acme Audio")
-    if not got["fetch"]:
-        bad += 1
-        print("  WRONG  naming a maker with nothing installed fetched nothing "
-              "— the mention is decoration again")
-    elif (len(got["fetch"]) > P.BRAND_FETCH_PLUGIN_LIMIT or
-          len(got["fetch"]) >= len(obtainable)):
-        bad += 1
-        print(f"  WRONG  naming a maker fetched {len(got['fetch'])} of this "
-              f"maker's {len(obtainable)} obtainable plugins. A preference is "
-              f"not a licence to download a catalogue: {slugs(got)}")
-    else:
-        print(f"  ok     a named maker is fetched, bounded to "
-              f"{len(got['fetch'])} of {len(obtainable)} plugin(s)")
-
-    # The catalogue bound must follow Rack's running architecture. Exercise
-    # both supported Mac slugs so this cannot regress to an arm64-only count.
-    for machine, expected_arch in (("x86_64", "mac-x64"), ("arm64", "mac-arm64")):
+    for machine, expected_count in (("x86_64", 4), ("arm64", 3)):
         ran += 1
         with mock.patch("platform.machine", return_value=machine):
-            eligible = [s for s, e in FETCH_CAT.items()
-                        if e["brand"] == "Acme Audio" and
-                        expected_arch in e["arches"] and not e.get("premium")]
-            if len(eligible) != 3:
-                bad += 1
-                print(f"  WRONG  {machine} counted {len(eligible)} eligible catalogue rows")
-            else:
-                print(f"  ok     {machine} counts its {len(eligible)} eligible catalogue rows")
+            obtainable = {s for s, e in FETCH_CAT.items()
+                          if e["brand"] == "Acme Audio" and P.rack_arch() in e["arches"]
+                          and not e.get("premium")}
+            fetched = slugs(plan("a drone from Acme Audio"))
+        if len(obtainable) != expected_count:
+            bad += 1
+            print(f"  WRONG  {machine} counted {len(obtainable)} eligible catalogue rows, "
+                  f"expected {expected_count}")
+        elif (not fetched or not obtainable.issuperset(fetched) or
+              len(fetched) > P.BRAND_FETCH_PLUGIN_LIMIT or len(fetched) >= len(obtainable)):
+            bad += 1
+            print(f"  WRONG  {machine} fetched {fetched} from {sorted(obtainable)} "
+                  "under the named-maker bound")
+        else:
+            print(f"  ok     {machine} fetched {len(fetched)} of {len(obtainable)} eligible plugins")
 
     # ── never_buy, and never a plugin this machine cannot load ───────────────
     #
@@ -2180,8 +2167,7 @@ def check_named_is_fetched() -> tuple:
               f"{paid['blocked']}")
     else:
         print("  ok     a paid, unowned plugin is named and never bought")
-    if "AcmeOld" in slugs(got) or "AcmeOld" in slugs(plan(
-            "a mixer from Acme Audio")):
+    if "AcmeOld" in slugs(plan("a mixer from Acme Audio")):
         bad += 1
         print("  WRONG  a plugin with no build for this machine was fetched")
     else:

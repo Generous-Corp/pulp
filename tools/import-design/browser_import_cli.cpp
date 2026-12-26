@@ -464,7 +464,6 @@ public:
     std::vector<std::pair<fs::path, fs::path>> primary_artifacts;
     std::vector<fs::path> protected_paths;
     std::vector<std::shared_ptr<BrowserCaptureWorkspace>> workspaces;
-    bool reference_cropped_to_authored_frame = false;
     bool committed = false;
 };
 
@@ -758,6 +757,7 @@ BrowserImportCliResult internal::run_browser_import_cli_with_operations(
     int render_width = request.initial_width;
     int render_height = request.initial_height;
     std::string reference_image = request.reference_image;
+    bool reference_cropped_to_authored_frame = false;
     const bool publish_validation_artifacts =
         request.validate || !request.reference_image.empty() ||
         !request.diff_output.empty();
