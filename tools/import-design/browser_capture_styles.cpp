@@ -592,11 +592,12 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
             const auto report = choc::json::parse(font_bytes.str());
             const auto bound_hash = member(report, "snapshot_sha256");
             const bool has_bound_hash = bound_hash.isString();
-            const auto actual_hash = has_bound_hash
-                ? pulp::runtime::sha256_file_hex(snapshot_path, std::uint64_t{1} << 32)
-                : std::optional<std::string>{};
-            const bool hash_matches = has_bound_hash && actual_hash &&
-                bound_hash.getString() == *actual_hash;
+            const auto actual_hash =
+                has_bound_hash
+                    ? pulp::runtime::sha256_file_hex(snapshot_path, std::uint64_t{1} << 32)
+                    : std::optional<std::string>{};
+            const bool hash_matches =
+                has_bound_hash && actual_hash && bound_hash.getString() == *actual_hash;
             // New captures bind metrics to the exact snapshot. A mismatched
             // sidecar contributes no metrics at all. Older sidecars remain
             // readable, but are explicitly unverified and cannot claim the

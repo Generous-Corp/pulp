@@ -900,8 +900,7 @@ TEST_CASE("a capture with no resolved face says so out loud",
 
 TEST_CASE("a mismatched font sidecar cannot verify captured metrics",
           "[browser-capture][native-lowering][text-metrics]") {
-    const auto source = fs::path(PULP_BROWSER_CAPTURE_FIXTURE_ROOT) /
-                        "browser-capture-text-wrap";
+    const auto source = fs::path(PULP_BROWSER_CAPTURE_FIXTURE_ROOT) / "browser-capture-text-wrap";
     const pulp::test::ScopedTempDir fixture("pulp-stale-metric-binding");
     fs::copy(source / "dom-snapshot.json", fixture.path() / "dom-snapshot.json");
     fs::copy(source / "platform-fonts.json", fixture.path() / "platform-fonts.json");
@@ -909,8 +908,9 @@ TEST_CASE("a mismatched font sidecar cannot verify captured metrics",
     REQUIRE(in);
     std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    json.insert(json.find('{') + 1,
-                R"("snapshot_sha256":"0000000000000000000000000000000000000000000000000000000000000000",)");
+    json.insert(
+        json.find('{') + 1,
+        R"("snapshot_sha256":"0000000000000000000000000000000000000000000000000000000000000000",)");
     std::ofstream out(fixture.path() / "platform-fonts.json", std::ios::binary);
     out << json;
     out.close();
@@ -1022,12 +1022,10 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     {
         std::ifstream in(copy / "platform-fonts.json", std::ios::binary);
         REQUIRE(in);
-        std::string report((std::istreambuf_iterator<char>(in)),
-                           std::istreambuf_iterator<char>());
+        std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         report.insert(report.find('{') + 1,
                       "\"snapshot_sha256\":\"" +
-                          pulp::runtime::sha256_hex(bytes.data(), bytes.size()) +
-                          "\",");
+                          pulp::runtime::sha256_hex(bytes.data(), bytes.size()) + "\",");
         std::ofstream out(copy / "platform-fonts.json", std::ios::binary);
         out << report;
     }
