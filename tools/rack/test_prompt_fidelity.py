@@ -229,8 +229,8 @@ def check_patch_suite_fixture_isolation() -> tuple:
         env = dict(os.environ, FORGE_MODEL_PROMPT_RECORD=str(record))
         try:
             subprocess.run([sys.executable, suite], cwd=ROOT, env=env,
-                           capture_output=True, text=True, timeout=120,
-                           check=False)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=120, check=False)
         except subprocess.TimeoutExpired:
             print("  WRONG  the patch suite did not finish its fixture probe")
             return 1, 1
