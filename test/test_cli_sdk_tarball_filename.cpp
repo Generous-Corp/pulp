@@ -8,6 +8,7 @@
 // stale-cache bug.
 
 #include "../tools/cli/sdk_cache_paths.hpp"
+#include "../tools/cli/shell_quote.hpp"
 #include "../tools/cli/tar_program.hpp"
 #include "support/unique_temp_dir.hpp"
 
@@ -109,7 +110,7 @@ TEST_CASE("sdk_tarball_filename: literal input is preserved for cache-key transp
             "pulp-sdk-linux x64.tar.gz");
 }
 
-TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on PATH",
+TEST_CASE("windows_tar_executable: Windows uses its own tar, not the first one on PATH",
           "[cli][cache]") {
     namespace fs = std::filesystem;
     const pulp::test::ScopedTempDir dir("pulp-tar-");
@@ -122,17 +123,44 @@ TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on P
     REQUIRE(fs::create_directory(parent, ec));
     const auto root = parent / "system-root";
     fs::create_directories(root / "System32");
-    CHECK(pulp::cli::windows_tar_program(root.string()) == "tar");
+    CHECK(pulp::cli::windows_tar_executable(root.string()) == "tar");
 
     const auto tar = root / "System32" / "tar.exe";
     std::ofstream(tar) << "";
-    CHECK(pulp::cli::windows_tar_program(root.string()) == tar.string());
+    CHECK(pulp::cli::windows_tar_executable(root.string()) == tar.string());
 
-    CHECK(pulp::cli::windows_tar_program("") == "tar");
+    CHECK(pulp::cli::windows_tar_executable("") == "tar");
     // Unquoted in a command line, a path with a space would split.
     const auto spaced = root / "with space";
     fs::create_directories(spaced / "System32");
     std::ofstream(spaced / "System32" / "tar.exe") << "";
-    CHECK(pulp::cli::windows_tar_program(spaced.string()) == "tar");
+    CHECK(pulp::cli::windows_tar_executable(spaced.string()) == "tar");
     fs::remove_all(parent);
+}
+
+TEST_CASE("windows_tar_program: shell command form quotes metacharacter paths",
+          "[cli][cache][shell-quote]") {
+    namespace fs = std::filesystem;
+    const pulp::test::ScopedTempDir dir("pulp-tar-shell-");
+    const auto parent = fs::path{"pulp-tar-shell-fixture-" + dir.path.filename().string()};
+    const auto root = parent / "system&root";
+    std::error_code ec;
+    REQUIRE(fs::create_directories(root / "System32", ec));
+    const auto tar = root / "System32" / "tar.exe";
+    std::ofstream(tar) << "";
+
+    CHECK(pulp::cli::windows_tar_program(root.string()) == shell_quote(tar.string()));
+    fs::remove_all(parent);
+}
+
+TEST_CASE("tar extraction arguments keep metacharacter paths atomic", "[cli][cache][process]") {
+    namespace fs = std::filesystem;
+    const auto archive = fs::path{"system&root"} / "sdk.tar.gz";
+    const auto destination = fs::path{"output&dir"};
+    const auto args = pulp::cli::tar_extract_arguments(archive, destination);
+    REQUIRE(args.size() == 4);
+    CHECK(args[0] == "-xzf");
+    CHECK(args[1] == archive.string());
+    CHECK(args[2] == "-C");
+    CHECK(args[3] == destination.string());
 }

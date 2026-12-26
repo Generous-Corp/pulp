@@ -19,6 +19,8 @@
 #include "upgrade_install.hpp"
 #include "upgrade_url.hpp"
 
+#include <pulp/platform/child_process.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -382,8 +384,12 @@ int cmd_upgrade(const std::vector<std::string>& args) {
             std::cout << "  " << verdict.message << "\n";
     }
 
-    rc = run(pulp::cli::tar_program() + " -xzf " + shell_quote(fs::path(tmp_dir) / tarball) +
-             " -C " + shell_quote(tmp_dir));
+    const auto extract_result = pulp::platform::exec(
+        pulp::cli::tar_executable(),
+        pulp::cli::tar_extract_arguments(fs::path(tmp_dir) / tarball, fs::path(tmp_dir)), 120000);
+    rc = extract_result.exit_code;
+    if (rc != 0 && !extract_result.stderr_output.empty())
+        std::cerr << extract_result.stderr_output;
     if (rc != 0) {
         std::cerr << "Extraction failed.\n";
         discard_tmp();

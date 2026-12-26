@@ -36,6 +36,7 @@
 #include <sstream>
 #include <thread>
 
+#include <pulp/platform/child_process.hpp>
 #include <pulp/runtime/system.hpp>
 
 // SDK / Config
@@ -348,16 +349,15 @@ fs::path ensure_sdk(const std::string& version) {
             std::cout << "  " << verdict.message << "\n";
     }
 
-    // Extract
-    std::string extract_cmd;
-#ifdef _WIN32
-    extract_cmd = pulp::cli::tar_program() + " -xzf \"" + tmp_dir + "\\" + tarball + "\" -C \"" +
-                  tmp_dir + "\"";
-#else
-    extract_cmd = "tar -xzf " + tmp_dir + "/" + tarball + " -C " + tmp_dir;
-#endif
-
-    rc = run_with_spinner(extract_cmd, "Extracting SDK");
+    // Extract through the direct process API so a SystemRoot or temporary path
+    // containing shell metacharacters remains data rather than command syntax.
+    std::cout << "Extracting SDK...\n";
+    const auto extract_result = pulp::platform::exec(
+        pulp::cli::tar_executable(),
+        pulp::cli::tar_extract_arguments(fs::path(tmp_dir) / tarball, fs::path(tmp_dir)), 120000);
+    rc = extract_result.exit_code;
+    if (rc != 0 && !extract_result.stderr_output.empty())
+        std::cerr << extract_result.stderr_output;
     if (rc != 0) {
         std::cerr << "Error: failed to extract SDK archive.\n";
         fs::remove_all(sdk_dir);

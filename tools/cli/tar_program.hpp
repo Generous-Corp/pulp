@@ -1,22 +1,24 @@
 // tar_program.hpp: which `tar` the CLI runs to unpack a release archive.
 //
-// Header-only and stdlib-only, so a test can pin the choice without a Windows
-// host.
+// Header-only, so a test can pin the choice without a Windows host.
 #pragma once
+
+#include "shell_quote.hpp"
 
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace pulp::cli {
 
 // The tar Windows ships, or plain "tar" when `system_root` has none. Git Bash
 // puts GNU tar first on PATH, and GNU tar reads `C:\x.tar.gz` as a file on a
-// remote host named C ("Cannot connect to C: resolve failed"). A path with a
-// space also falls back: the result goes unquoted into a command line, because
-// cmd.exe strips the outer quotes of a command that starts with one.
-inline std::string windows_tar_program(const std::string& system_root) {
+// remote host named C ("Cannot connect to C: resolve failed"). This returns a
+// raw executable path for direct process APIs; windows_tar_program() provides
+// the shell-quoted form.
+inline std::string windows_tar_executable(const std::string& system_root) {
     if (system_root.empty() || system_root.find(' ') != std::string::npos)
         return "tar";
     const auto candidate = std::filesystem::path(system_root) / "System32" / "tar.exe";
@@ -24,13 +26,30 @@ inline std::string windows_tar_program(const std::string& system_root) {
     return std::filesystem::is_regular_file(candidate, ec) ? candidate.string() : "tar";
 }
 
-inline std::string tar_program() {
+inline std::string windows_tar_program(const std::string& system_root) {
+    return shell_quote(windows_tar_executable(system_root));
+}
+
+// Raw executable path for direct process APIs. Shell command callers should
+// use tar_program(), which quotes this value for the active shell.
+inline std::string tar_executable() {
 #ifdef _WIN32
     const char* root = std::getenv("SystemRoot");
-    return windows_tar_program(root ? root : "");
+    return windows_tar_executable(root ? root : "");
 #else
     return "tar";
 #endif
+}
+
+inline std::string tar_program() {
+    return shell_quote(tar_executable());
+}
+
+// Keep archive extraction arguments separate from the executable. Callers use
+// these with pulp::platform::exec so paths cannot be reinterpreted by a shell.
+inline std::vector<std::string> tar_extract_arguments(const std::filesystem::path& archive,
+                                                      const std::filesystem::path& destination) {
+    return {"-xzf", archive.string(), "-C", destination.string()};
 }
 
 } // namespace pulp::cli
