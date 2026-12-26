@@ -123,6 +123,10 @@ updated to the directories.
   The host sample clock contract in `pulp/playback/transport.hpp` uses this
   review path. Its public fields describe runtime timing. The header record
   tracks those declarations for review without advertising a design capability.
+  The loaded CLAP slot in `pulp/host/plugin_slot.hpp` also uses this path.
+  Use `declares_no_audio_inputs()` to confirm that a loaded instance reports
+  zero audio input ports. A zero in cached `PluginInfo::num_inputs` can
+  also mean port metadata was unavailable.
 - **The history is a chain.** Order comes from each entry's `parent`, not from
   file names. An entry holds only the objects no earlier entry stores, so the
   directory holds the same bytes the single file did. A state is recorded by

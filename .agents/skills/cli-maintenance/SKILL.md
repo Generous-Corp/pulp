@@ -4616,6 +4616,12 @@ you which one you shipped.
 
 ## `pulp audio render --in-channels/--out-channels` must reach the slot before prepare()
 
+For CLAP, preserve the difference between an omitted input width and an
+explicit `--in-channels 2`. After loading the slot in the worker, a silent
+source with no declared audio inputs can use zero inputs automatically.
+Verify that MIDI renders then match explicit `--in-channels 0` and that
+explicit stereo and non-silent sources still fail on a zero-input plug-in.
+
 These flags are not just buffer sizing. An AU negotiates its stream format when it is initialized,
 so the requested widths have to be handed to the slot via
 `set_preferred_channel_layout(inputs, outputs)` *before* `slot->prepare(...)`. Without that the AU

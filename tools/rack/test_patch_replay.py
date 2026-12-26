@@ -89,6 +89,27 @@ class PatchResponseReplay(unittest.TestCase):
                                        response_file=str(response))
                 audio.assert_not_called()
 
+    def test_saved_response_invalid_identity_reports_contract_before_repair(self):
+        # A nonempty module and truthy invalid cables must fail before repair,
+        # even if a later lint check would have emitted the same diagnostic.
+        document = {"version": "2.6.6",
+                    "modules": [{"id": 1, "plugin": "Core", "model": "VCO"}],
+                    "cables": 1}
+        with tempfile.TemporaryDirectory() as root:
+            response = pathlib.Path(root) / "response.txt"
+            response.write_text(self._response(document), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                    mock.patch.object(patch, "repair_unique_installed_module_identities") as repair, \
+                    mock.patch.object(patch, "audibility") as audio:
+                with self.assertRaisesRegex(SystemExit, r"gave up after 1 attempts"):
+                    patch.generate("a simple utility patch", {}, None,
+                                   retries=0, response_file=str(response))
+            repair.assert_not_called()
+            audio.assert_not_called()
+            evidence = "\n".join(path.read_text(encoding="utf-8")
+                                   for path in pathlib.Path(root).glob("*.txt"))
+            self.assertIn("patch cables must be a JSON array", evidence)
+
     def test_retained_m5_response_repairs_silence_without_provider_call(self):
         final_patch = json.loads(
             (SILENT_OUTPUT_FIXTURE / "unfinished.vcv").read_text(encoding="utf-8"))
