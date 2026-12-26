@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -16,12 +17,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 class SdkPublicSurfaceCheckTests(unittest.TestCase):
     def commit(self, root: Path, message: str) -> None:
-        subprocess.run(["git", "add", "."], cwd=root, check=True)
-        subprocess.run(["git", "commit", "-qm", message], cwd=root, check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True, env=self._git_env)
+        subprocess.run(["git", "commit", "-qm", message], cwd=root, check=True, env=self._git_env)
 
     def make_repo(self) -> Path:
         root = Path(tempfile.mkdtemp(prefix="pulp-sdk-surface-"))
         self._fixture_root = root
+        self._git_env = os.environ.copy()
+        self._git_env["GIT_CONFIG_NOSYSTEM"] = "1"
+        self._git_env["GIT_CONFIG_GLOBAL"] = str(root / "empty-global-config")
         (root / "docs/policies").mkdir(parents=True)
         (root / "docs/status").mkdir(parents=True)
         (root / "docs/guides").mkdir(parents=True)
@@ -55,9 +59,9 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
             }
         }), encoding="utf-8")
         (root / "core/audio/include/pulp/audio/neutral.hpp").write_text("// neutral\n", encoding="utf-8")
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True)
-        subprocess.run(["git", "config", "user.name", "SDK test"], cwd=root, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=self._git_env)
+        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=root, check=True, env=self._git_env)
+        subprocess.run(["git", "config", "user.name", "SDK test"], cwd=root, check=True, env=self._git_env)
         self.commit(root, "fixture")
         return root
 
