@@ -26,6 +26,16 @@ def file_digest(path: Path) -> str:
 
 VELLUM_PROVIDER = "libvellum-gpu.dylib"
 
+# The optional signed-payload manifest is a JSON object with this wrapper:
+#   {"schema": "pulp.signed-payload-manifest.v1", "payload": {
+#       "Applications/Foo.app/Contents/Info.plist": ["file", "<sha256>"],
+#       "Library/.../Current": ["link", "Versions/A"]}}
+# `payload` uses the standard file/link identity values consumed by downstream
+# package verifiers. It is generated from the private signed component
+# roots, before productbuild, and is therefore independent of the source build
+# tree and of the later package extraction.
+SIGNED_PAYLOAD_MANIFEST_SCHEMA = "pulp.signed-payload-manifest.v1"
+
 
 def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
     from bundle_vellum_sdk import (
@@ -77,6 +87,7 @@ def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
 
 
 def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path]) -> None:
+    bundle_suffixes = {".app", ".component", ".vst3", ".clap", ".aaxplugin", ".bundle"}
     expected = None
     for bundle in bundles:
         if not bundle.exists():
@@ -90,14 +101,61 @@ def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path])
             if tuple(part.casefold() for part in provider.parts[-3:-1]) == ("contents", "macos"):
                 raise ValueError(f"development-only Vellum D15 GPU-audio runtime found in {bundle}")
             relative = provider.relative_to(bundle)
-            if (relative.parts[-3:] != ("Contents", "Frameworks", VELLUM_PROVIDER)
-                    or provider.resolve(strict=True) != bundle.resolve(strict=True) / relative
+            if relative.parts[-3:] != ("Contents", "Frameworks", VELLUM_PROVIDER):
+                raise ValueError(f"unexpected Vellum UI provider path: {provider}")
+            # The scan root may be a bundle or a generic content component.
+            # Derive the containing bundle from the literal Contents boundary
+            # so content roots receive the same policy as top-level bundles.
+            containing = bundle.joinpath(*relative.parts[:-3]) if len(relative.parts) > 3 else bundle
+            if (containing.suffix.casefold() not in bundle_suffixes
+                    or provider.resolve(strict=True) != containing.resolve(strict=True) / relative.parts[-3]
+                    / relative.parts[-2] / relative.parts[-1]
                     or not stat.S_ISREG(provider.lstat().st_mode)):
                 raise ValueError(f"unexpected Vellum UI provider path: {provider}")
             if expected is None:
                 expected = pinned_vellum_provider_digest(lock, architectures)
             if file_digest(provider) != expected:
                 raise ValueError(f"Vellum UI provider does not match the pinned SDK: {provider}")
+
+
+def signed_payload_manifest(roots: list[Path], filters: list[str]) -> dict[str, list[str]]:
+    """Return install-relative file/link identities from private component roots.
+
+    Empty directories are omitted, matching the consumer payload manifest. A
+    duplicate relative path is rejected even when both identities happen to
+    match, because overlapping package components are a release error.
+    """
+    patterns = [re.compile(pattern) for pattern in filters]
+    result: dict[str, list[str]] = {}
+    for root in roots:
+        root = root.absolute()
+        if not stat.S_ISDIR(root.lstat().st_mode):
+            raise ValueError(f"signed payload root must be a real directory: {root}")
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root).as_posix()
+            if any(pattern.search(relative) for pattern in patterns):
+                continue
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                identity = ["link", os.readlink(path)]
+            elif stat.S_ISREG(mode):
+                identity = ["file", file_digest(path)]
+            else:
+                continue
+            if relative in result:
+                raise ValueError(f"signed payload roots overlap at {relative}")
+            result[relative] = identity
+    return dict(sorted(result.items()))
+
+
+def write_signed_payload_manifest(output: Path, roots: list[Path], filters: list[str]) -> None:
+    payload = signed_payload_manifest(roots, filters)
+    document = {
+        "schema": SIGNED_PAYLOAD_MANIFEST_SCHEMA,
+        "payload": payload,
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def bundle_digest(bundle: Path, filters: list[str]) -> str:
@@ -202,6 +260,10 @@ def main() -> int:
     provider.add_argument("lock", type=Path)
     provider.add_argument("architectures")
     provider.add_argument("bundles", nargs="*", type=Path)
+    manifest = commands.add_parser("write-manifest")
+    manifest.add_argument("output", type=Path)
+    manifest.add_argument("roots", nargs="*", type=Path)
+    manifest.add_argument("--filter", action="append", default=[])
     args = parser.parse_args()
     if args.command == "verify-vellum-provider":
         try:
@@ -213,6 +275,8 @@ def main() -> int:
     try:
         if args.command == "digest":
             print(bundle_digest(args.bundle, args.filter))
+        elif args.command == "write-manifest":
+            write_signed_payload_manifest(args.output, args.roots, args.filter)
         else:
             verify_component(args.expanded, args.package, args.identifier, args.choice,
                              args.install_dir, args.bundle, args.executable)

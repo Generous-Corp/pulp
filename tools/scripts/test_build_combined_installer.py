@@ -85,6 +85,56 @@ class BundleManifestTest(unittest.TestCase):
             resource.write_bytes(b"changed")
             self.assertNotEqual(before, payload.bundle_digest(bundle, []))
 
+    def test_signed_payload_manifest_matches_consumer_identity_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            app = root / "Applications" / "Foo.app" / "Contents"
+            app.mkdir(parents=True)
+            (app / "Info.plist").write_bytes(b"signed plist")
+            (root / "Library").mkdir()
+            (root / "Library" / "Current").symlink_to("../Applications/Foo.app")
+            output = Path(directory) / "signed-payload.json"
+            payload.write_signed_payload_manifest(output, [root], [])
+            document = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(document["schema"], payload.SIGNED_PAYLOAD_MANIFEST_SCHEMA)
+            self.assertEqual(document["payload"]["Applications/Foo.app/Contents/Info.plist"],
+                             ["file", hashlib.sha256(b"signed plist").hexdigest()])
+            self.assertEqual(document["payload"]["Library/Current"],
+                             ["link", "../Applications/Foo.app"])
+
+    def test_signed_payload_manifest_rejects_overlapping_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first"
+            second = Path(directory) / "second"
+            (first / "Applications").mkdir(parents=True)
+            (second / "Applications").mkdir(parents=True)
+            (first / "Applications" / "Foo").write_bytes(b"one")
+            (second / "Applications" / "Foo").write_bytes(b"two")
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                payload.signed_payload_manifest([first, second], [])
+
+    def test_vellum_provider_in_content_bundle_uses_containing_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "content"
+            provider = (root / "Foo.component" / "Contents" / "Frameworks"
+                        / "libvellum-gpu.dylib")
+            provider.parent.mkdir(parents=True)
+            provider.write_bytes(b"provider")
+            digest = hashlib.sha256(b"provider").hexdigest()
+            with mock.patch.object(payload, "pinned_vellum_provider_digest", return_value=digest):
+                payload.verify_vellum_providers(Path("pulp.lock"), "arm64", [root])
+
+    def test_vellum_provider_outside_a_bundle_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "content"
+            provider = root / "Contents" / "Frameworks" / "libvellum-gpu.dylib"
+            provider.parent.mkdir(parents=True)
+            provider.write_bytes(b"provider")
+            digest = hashlib.sha256(b"provider").hexdigest()
+            with mock.patch.object(payload, "pinned_vellum_provider_digest", return_value=digest), \
+                 self.assertRaisesRegex(ValueError, "unexpected Vellum UI provider path"):
+                payload.verify_vellum_providers(Path("pulp.lock"), "arm64", [root])
+
 
 # Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
 # Apple tools by absolute path; there is nothing to run elsewhere.
@@ -385,6 +435,15 @@ class CombinedInstallerTest(unittest.TestCase):
         self.assertNotIn('cp -R "$p" "$r/Applications/"', script)
         self.assertNotIn('cp -R "$src/." "$r$dest/"', script)
 
+    def test_release_inputs_are_frozen_before_provider_verification(self) -> None:
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertLess(script.index("stage_distribution_inputs\n\n# Verify"),
+                        script.index("verify-vellum-provider"))
+        self.assertIn('${C_SRC[@]+"${C_SRC[@]}"}', script)
+        self.assertIn('SIGNED_PAYLOAD_ROOTS+=("$plugin_root")', script)
+        self.assertIn('SIGNED_PAYLOAD_ROOTS+=("$r")', script)
+        self.assertIn('write-manifest', script)
+
     def _write_tool(self, directory: Path, name: str, body: str) -> None:
         path = directory / name
         path.write_text("#!/bin/bash\nset -euo pipefail\n" + body, encoding="utf-8")
@@ -419,6 +478,7 @@ class CombinedInstallerTest(unittest.TestCase):
         provider_mutation: bool = False,
         signing_mutation: bool = False,
         content_provider: str = "",
+        signed_payload_manifest: bool = False,
     ) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -435,6 +495,7 @@ class CombinedInstallerTest(unittest.TestCase):
             symbol_order_capture = tmp / "symbol-order.txt"
             pkg_components_capture = tmp / "pkgbuild-components.txt"
             output = tmp / "out"
+            signed_manifest = tmp / "signed-payload.json"
             wraptool_path = tmp / "pace" / "wraptool"
             if wraptool != "absent":
                 wraptool_path.parent.mkdir()
@@ -509,9 +570,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 "    if error.code not in (None, 0): raise\n"
                 "if sys.argv[1] == 'verify-vellum-provider' and os.environ.get('PROVIDER_MUTATION') == '1':\n"
                 "    for root in sys.argv[5:]:\n"
-                "        if '/stage.' not in root:\n"
-                "            for provider in pathlib.Path(root).rglob('libvellum-gpu.dylib'):\n"
-                "                provider.write_bytes(b'changed after verification')\n",
+                "        for provider in pathlib.Path(root).rglob('libvellum-gpu.dylib'):\n"
+                "            provider.write_bytes(b'changed after verification')\n",
                 encoding="utf-8",
             )
             self._write_tool(
@@ -687,6 +747,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 args.append("--allow-unverified-aax-wrap")
             if keep_symbols:
                 args.append("--keep-symbols")
+            if signed_payload_manifest:
+                args.extend(("--signed-payload-manifest", str(signed_manifest)))
             if architectures:
                 args.extend(("--architectures", architectures))
             plugin_bundles: list[Path] = []
@@ -1024,6 +1086,10 @@ class CombinedInstallerTest(unittest.TestCase):
                 if symbol_order_capture.is_file() else ""
             )
             self._last_output_dir = output
+            self._last_signed_payload_manifest = (
+                json.loads(signed_manifest.read_text(encoding="utf-8"))
+                if signed_manifest.is_file() else None
+            )
             self._last_plugin_mains_unmodified = all(
                 not (bundle / "Contents" / "MacOS" / bundle.stem)
                 .read_bytes().endswith(b"stripped")
@@ -1140,6 +1206,15 @@ class CombinedInstallerTest(unittest.TestCase):
             "verified packaged payload: Kick.clap/Kick sha256=",
             self._last_installer_output,
         )
+
+    def test_optional_signed_payload_manifest_is_written_from_private_roots(self) -> None:
+        self._run_installer([("Kick", "clap")], signed_payload_manifest=True)
+        self.assertEqual(self._last_signed_payload_manifest["schema"],
+                         payload.SIGNED_PAYLOAD_MANIFEST_SCHEMA)
+        paths = self._last_signed_payload_manifest["payload"]
+        self.assertIn("Library/Audio/Plug-Ins/CLAP/Kick.clap/Contents/MacOS/Kick", paths)
+        self.assertEqual(paths["Library/Audio/Plug-Ins/CLAP/Kick.clap/Contents/MacOS/Kick"][0],
+                         "file")
 
     def test_component_identity_and_install_root_are_bound(self) -> None:
         for mode in ("wrong_component", "wrong_identifier", "wrong_location", "wrong_reference", "embedded_wrong_reference", "missing_outline"):
@@ -1322,7 +1397,10 @@ class CombinedInstallerTest(unittest.TestCase):
             # Made from the build output, which still has its symbols, and
             # before the staged copy is stripped.
             self.assertLess(dsym_at[0], strip_at[0], msg=self._last_symbol_order)
-            self.assertNotIn("/plugins/", order[dsym_at[0]].split(" -> ")[0])
+            # dSYM input is the frozen private copy, never the caller-owned
+            # build output. The copy is made before strip/sign so retries can
+            # safely reuse the original artifact.
+            self.assertIn("/input/plugins/", order[dsym_at[0]].split(" -> ")[0])
             dsym = self._last_output_dir / "symbols" / kind / f"{bundle}.dSYM"
             self.assertTrue(order[dsym_at[0]].endswith(str(dsym)), msg=order[dsym_at[0]])
 
