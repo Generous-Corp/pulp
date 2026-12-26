@@ -1242,22 +1242,49 @@ class DifferentialLabTests(unittest.TestCase):
             font_report = json.dumps({"snapshot_sha256": LAB.sha256_file(snapshot_path),
                                       "runs": [{"layout_index": 1}]}).encode()
             (evidence / "platform-fonts.json").write_bytes(font_report)
+            # Keep the two lane fixtures distinct so retention proves that
+            # native verification reads its own snapshot and font report.
+            native_evidence = root / "native-evidence"
+            native_evidence.mkdir()
+            native_snapshot_path = native_evidence / "dom-snapshot.json"
+            native_snapshot_path.write_text(
+                '{"documents":[],"nativeOnly":true}', encoding="utf-8")
+            native_capture = json.loads(json.dumps(capture))
+            native_capture["documents"] = [{
+                "snapshot_asset": "dom-snapshot.json",
+                "snapshot_sha256": LAB.sha256_file(native_snapshot_path),
+            }]
+            (native_evidence / "capture.json").write_text(
+                json.dumps(native_capture), encoding="utf-8")
+            (native_evidence / "browser.png").write_bytes(
+                (evidence / "browser.png").read_bytes())
+            native_font_report = json.dumps({
+                "snapshot_sha256": LAB.sha256_file(native_snapshot_path),
+                "runs": [{"layout_index": 2}],
+            }).encode()
+            (native_evidence / "platform-fonts.json").write_bytes(native_font_report)
+
+            def lane_evidence(ir: Path) -> Path:
+                return native_evidence if ir.parent.name == "candidate" else evidence
+
             mutate_snapshot_during_render = True
             with patch.object(LAB, "run_command", side_effect=fake_run), \
-                    patch.object(LAB, "find_browser_evidence", return_value=evidence):
+                    patch.object(LAB, "find_browser_evidence", side_effect=lane_evidence):
                 bound_report = LAB.compare_one(
                     Path("importer"), Path("observer"), source, root / "out-bound", 60,
                     "claude", Path("chrome"),
                     fixture_metadata={"viewport": {"width": 1, "height": 1},
                                       "browser_interactions": "plan.json"})
-            for lane, subdir in (("browser", "browser"), ("native", "candidate")):
+            for lane, subdir, expected_fonts in (
+                    ("browser", "browser", font_report),
+                    ("native", "candidate", native_font_report)):
                 retained = root / "out-bound" / subdir / "platform-fonts.json"
-                self.assertEqual(retained.read_bytes(), font_report)
+                self.assertEqual(retained.read_bytes(), expected_fonts)
                 self.assertEqual(bound_report["integrity"][lane + "_platform_fonts_raw_sha256"],
-                                 hashlib.sha256(font_report).hexdigest())
+                                 hashlib.sha256(expected_fonts).hexdigest())
             self.assertEqual(bound_report["integrity"]["browser_snapshot_binding"]["status"], "producer-bound")
             self.assertEqual(bound_report["integrity"]["native_snapshot_binding"]["sha256"],
-                             capture["documents"][0]["snapshot_sha256"])
+                             native_capture["documents"][0]["snapshot_sha256"])
             self.assertEqual(LAB.sha256_file(root / "out-bound/browser/dom-snapshot.json"),
                              capture["documents"][0]["snapshot_sha256"])
             self.assertNotEqual(LAB.sha256_file(snapshot_path), capture["documents"][0]["snapshot_sha256"])
@@ -1265,7 +1292,8 @@ class DifferentialLabTests(unittest.TestCase):
             self.assertEqual(bound_report["integrity"]["browser_capture_sha256"],
                              LAB.sha256_file(root / "out-bound/browser/capture.json"))
             self.assertEqual(bound_report["integrity"]["native_capture_canonical_sha256"],
-                             LAB.canonical_json_sha256(verified_capture_bytes))
+                             LAB.canonical_json_sha256(
+                                 (native_evidence / "capture.json").read_bytes()))
             mutate_snapshot_during_render = False
             (evidence / "capture.json").write_bytes(verified_capture_bytes)
             snapshot_path.write_text('{"documents":[],"changedStyle":"white"}', encoding="utf-8")

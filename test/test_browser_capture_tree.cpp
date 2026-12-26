@@ -3281,27 +3281,31 @@ TEST_CASE("a parentIndex cycle terminates instead of hanging the importer",
     //
     // Reaching this assertion at all is the result being asserted.
     //
-    // nodes: 0 #document, 1 HTML, 2 BODY, 3 DIV whose parent is itself
+    // nodes: 0 #document, 1 HTML, 2 BODY, 3 and 4 DIVs whose parents form a
+    // two-node cycle. This exercises the longer-cycle path in every slot
+    // ancestry walk, beyond the self-parent guard in parentage construction.
     const auto lowered = lower_snapshot(
         {
-            .node_names = "[0,1,2,3]",
-            .node_types = "[9,1,1,1]",
-            .parents = "[-1,0,1,3]",
-            .attributes = "[[],[],[],[]]",
-            .layout_nodes = "[0,1,2,3]",
-            .styles = "[[11,14],[11,14],[11,14],[11,14]]",
+            .node_names = "[0,1,2,3,3]",
+            .node_types = "[9,1,1,1,1]",
+            .parents = "[-1,0,1,4,3]",
+            .attributes = "[[],[],[],[],[]]",
+            .layout_nodes = "[0,1,2,3,4]",
+            .styles = "[[11,14],[11,14],[11,14],[11,14],[11,14]]",
             .bounds = "[[0,0,200,200],[0,0,200,200],[0,0,200,200],"
-                      "[10,10,50,50]]",
-            .paint_orders = "[0,1,1,2]",
+                      "[10,10,50,50],[70,10,40,40]]",
+            .paint_orders = "[0,1,1,2,3]",
         },
         "parent-cycle");
-    CHECK(lowered.counts.lowered == 3);
+    CHECK(lowered.counts.lowered == 4);
 
-    // The cyclic node is still emitted, and it is NOT inside itself.
-    const auto* cyclic = find_named(lowered.root, "div");
-    REQUIRE(cyclic != nullptr);
-    CHECK(cyclic->children.empty());
-    CHECK(cyclic->stable_anchor_id.has_value());
+    // The cyclic nodes are still emitted, and neither is nested under itself.
+    CHECK(count_nodes(lowered.root, [](const IRNode& node) {
+              return node.name == "div";
+          }) == 2);
+    CHECK(count_nodes(lowered.root, [](const IRNode& node) {
+              return node.name == "div" && node.children.empty();
+          }) == 2);
 }
 
 // ── The clip model ──────────────────────────────────────────────────────────
@@ -5131,10 +5135,11 @@ TEST_CASE("device-grid opacity groups contain ink on the same edge as the clip",
             CHECK(child.style.clip_rect->width == Catch::Approx(100.0f));
             CHECK_FALSE(group->style.overflow.has_value());
         } else {
-            // A mismatched scale cannot opt into the 2x layer correction.
+            // A mismatched launch scale uses the legacy CSS-edge snap for both
+            // the captured box paint and the opacity containment audit.
             const auto legacy = lower_snapshot(spec, "group-opacity-legacy", {}, true, 1.0);
-            CHECK(legacy.counts.isolating_groups_nested == 0);
-            CHECK(legacy.counts.isolating_groups_refused == 1);
+            CHECK(legacy.counts.isolating_groups_nested == 1);
+            CHECK(legacy.counts.isolating_groups_refused == 0);
         }
     }
 }
@@ -5145,11 +5150,12 @@ TEST_CASE("device-grid opacity groups use snapped descendant ink for containment
     // at 10.5. The containment audit must compare the snapped child ink with
     // the snapped opacity layer, or it incorrectly refuses the group and
     // emits the child at full opacity.
-    const auto lowered = lower_snapshot(
-        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow,
-                   "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
-                   "[0,1,1,2,3,4]"),
-        "group-opacity-device-grid-inward", {}, /*flatten_to_paint_order=*/true, 2.0);
+    auto spec = group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow,
+                           "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
+                           "[0,1,1,2,3,4]");
+    spec.extra_top = R"(,"paintDeviceScale":2)";
+    const auto lowered = lower_snapshot(spec, "group-opacity-device-grid-inward", {},
+                                        /*flatten_to_paint_order=*/true, 2.0);
 
     CHECK(lowered.counts.isolating_groups_nested == 1);
     CHECK(lowered.counts.isolating_groups_refused == 0);
@@ -5158,6 +5164,27 @@ TEST_CASE("device-grid opacity groups use snapped descendant ink for containment
     REQUIRE(group->children.size() == 1);
     CHECK(*group->style.opacity == Catch::Approx(0.5f));
     CHECK_FALSE(group->children.front().style.opacity.has_value());
+}
+
+TEST_CASE("device-grid opacity audit keeps transformed descendants on logical bounds",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
+    // A transformed descendant never receives browser_box_paint_* metadata:
+    // its captured box is already post-transform. The opacity audit must use
+    // that same fractional box, or it can accept a layer whose renderer clips
+    // the child on a different edge.
+    auto spec = group_spec("[-1,0,1,2,3,2]", kGroupRow, "[4,5,8,11,10]", kFilledRow,
+                           "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
+                           "[0,1,1,2,3,4]");
+    spec.extra_top = R"(,"paintDeviceScale":2)";
+    const auto lowered = lower_snapshot(spec, "group-opacity-transformed-child", {},
+                                        /*flatten_to_paint_order=*/true, 2.0);
+
+    CHECK(lowered.counts.isolating_groups_nested == 0);
+    CHECK(lowered.counts.isolating_groups_refused == 1);
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    CHECK(group->children.empty());
+    CHECK(attribute(*group, "isolating_group_refused") == "descendant-ink-outside-group");
 }
 
 TEST_CASE("device-grid opacity under a logical ancestor keeps logical layer bounds",

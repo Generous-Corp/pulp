@@ -1905,6 +1905,11 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
              parent > static_cast<int>(i) && step < slots.size(); ++step)
             parent = slots[static_cast<size_t>(parent)].dom_parent_slot;
         if (parent > static_cast<int>(i)) parent = -1;
+        // A longer parent cycle can return to this slot after passing through
+        // a later slot. Detach the current member before child lists are built;
+        // later members in the cycle then attach to this new root instead of
+        // leaving the whole cycle unreachable from the emitted tree.
+        if (parent == static_cast<int>(i)) parent = -1;
         slots[i].parent_slot = parent;
         if (!hoisted) continue;
         ++counts.hoisted_escapes;
@@ -1936,7 +1941,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         return {css - shift, css == 0.0 ? 0.0 : css * device_scale};
     };
     const auto paint_page_rect = [&](const ClipRect& input) {
-        if (!device_grid)
+        if (!has_scale)
             return input;
         ClipRect output = input;
         output.left = paint_edge(input.left, dx).page_css;
@@ -1970,14 +1975,28 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     };
     std::vector<bool> paint_snap_allowed(slots.size(), true);
     for (size_t i = 0; i < slots.size(); ++i) {
-        for (int ancestor = static_cast<int>(i); ancestor >= 0;
-             ancestor = slots[static_cast<size_t>(ancestor)].dom_parent_slot) {
+        for (int ancestor = static_cast<int>(i), step = 0;
+             ancestor >= 0 && static_cast<size_t>(ancestor) < slots.size() &&
+             static_cast<size_t>(step) < slots.size();
+             ancestor = slots[static_cast<size_t>(ancestor)].dom_parent_slot, ++step) {
             if (has_logical_compositing_layer(slots[static_cast<size_t>(ancestor)].node)) {
                 paint_snap_allowed[i] = false;
                 break;
             }
         }
     }
+
+    // This is the exact eligibility predicate used by record_paint_rect below.
+    // The containment audit and renderer must agree on whether a box has a
+    // captured paint rectangle. Transformed boxes and descendants of logical
+    // compositing ancestors retain their fractional geometry.
+    const auto paint_rect_eligible = [&](size_t slot) {
+        const auto& node = slots[slot].node;
+        return has_scale && paint_snap_allowed[slot] &&
+               !node.attributes.contains("browser_box_paint_rect_ineligible") &&
+               !(node.style.transform && !node.style.transform->empty() &&
+                 *node.style.transform != "none");
+    };
 
     // ── The clip each node carries ──────────────────────────────────────────
     // Stored ON the node, relative to the node, so it travels with the node
@@ -2002,7 +2021,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         // audit in `place()` compares the same rectangle the node carries.
         // A clipper whose box paint is not snapped (a transformed clipper or
         // one inside a transformed ancestor) leaves its clip unsnapped too.
-        if (has_scale && paint_snap_allowed[i] && !slots[i].rotated && css_clip[i].clippers_snap) {
+        if (has_scale && !slots[i].rotated && css_clip[i].clippers_snap) {
             auto& clip = css_clip[i].rect;
             clip.left = paint_edge(clip.left, dx).page_css;
             clip.top = paint_edge(clip.top, dy).page_css;
@@ -2195,11 +2214,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // paint use these edges. A transformed box was measured after the
     // transform and cannot supply a local paint adjustment.
     const auto record_paint_rect = [&](IRNode& node, const CapturedBox& box, int slot) {
-        if (!has_scale || !paint_snap_allowed[static_cast<size_t>(slot)])
-            return;
-        if (node.attributes.contains("browser_box_paint_rect_ineligible") ||
-            (node.style.transform && !node.style.transform->empty() &&
-             *node.style.transform != "none"))
+        if (!paint_rect_eligible(static_cast<size_t>(slot)))
             return;
         node.attributes["browser_box_paint_left_px"] =
             std::to_string(paint_edge(box.left, dx).panel_px);
@@ -2290,7 +2305,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
             // geometry or filter extent.
             const auto& owner_style = owner.node.style;
             const bool plain_opacity_layer =
-                device_grid && paint_snap_allowed[group] && owner_style.opacity &&
+                paint_rect_eligible(group) && owner_style.opacity &&
                 *owner_style.opacity < 1.0f &&
                 !set_and_not(owner_style.mix_blend_mode, "normal") &&
                 !set_and_not(owner_style.filter, "none") &&
@@ -2316,7 +2331,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 // opacity layer spuriously ejects the whole group to the flat
                 // path and loses the group alpha.
                 ClipRect ink = (plain_opacity_layer &&
-                                paint_snap_allowed[static_cast<size_t>(member)])
+                                paint_rect_eligible(static_cast<size_t>(member)))
                                    ? paint_page_rect(rect_of(entry.page_box))
                                    : rect_of(entry.page_box);
                 if (css.clipped)

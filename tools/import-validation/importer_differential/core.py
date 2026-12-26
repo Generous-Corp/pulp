@@ -1224,6 +1224,10 @@ def retain_evidence(lanes: LaneOutputs) -> None:
                              (lanes.native_dir, lanes.native_fonts)):
         if fonts is not None:
             (directory / "platform-fonts.json").write_bytes(fonts.data)
+        else:
+            # Reused comparison directories must not expose a report from an
+            # earlier run when this lane supplied no verified font evidence.
+            (directory / "platform-fonts.json").unlink(missing_ok=True)
     (lanes.browser_dir / "dom-snapshot.json").write_bytes(lanes.browser_snapshot_bytes)
     (lanes.browser_dir / "capture.json").write_bytes(lanes.capture_bytes)
     (lanes.native_dir / "dom-snapshot.json").write_bytes(lanes.native_snapshot_bytes)
