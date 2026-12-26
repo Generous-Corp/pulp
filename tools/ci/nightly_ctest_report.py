@@ -10,7 +10,7 @@ surface only as a run the stale-run reaper cancelled, which reads as
 step results plus the ctest log into one verdict and one summary that the
 tracking issue carries:
 
-* ``result`` — ``success`` or ``failure``. A failed build, a ctest step that
+* ``result`` is ``success`` or ``failure``. A failed build, a ctest step that
   produced no verdict (killed by a step timeout or a cancel), or a failing test
   that ``nightly_known_failures.json`` does not excuse is a failure. A listed
   test is excused until its entry's ``until`` date, inclusive; an entry lasts
@@ -26,7 +26,7 @@ Usage:
 
     nightly_ctest_report.py decide --build pass --test ''      # prints key=value
     nightly_ctest_report.py decide --build pass --test pass --build pass --test ''
-    nightly_ctest_report.py summarize ctest-nightly.log [--incomplete]
+    nightly_ctest_report.py summarize ctest-nightly.log [--incomplete] [--junit ctest-junit.xml]
     nightly_ctest_report.py classify ctest-nightly.log --exit-code N   # pass|fail|incomplete
     nightly_ctest_report.py known ctest-junit.xml --list nightly_known_failures.json   # fail|unlisted
     nightly_ctest_report.py removals --list L --state S --shards 2 ctest-junit-*.xml   # entries to delete
@@ -213,6 +213,53 @@ def retire_entries(junit_paths: list[str], known: dict[str, dict], previous: dic
 
 TOTALS_RE = re.compile(r"^\s*\d+% tests passed, (\d+) tests? failed out of (\d+)\s*$", re.MULTILINE)
 
+def announced_total(text: str) -> int:
+    """How many tests this ctest selected, from its first result line.
+
+    Captured output of a failing test is printed only after that test's own
+    result line, so the first result line in a log is always the outer ctest's.
+    """
+    for line in text.splitlines():
+        ended = RESULT_RE.match(line)
+        if ended:
+            return int(ended.group("total"))
+    return 0
+
+
+def outer_lines(text: str) -> list[str]:
+    """The log without the lines of a ctest that a failing test ran itself.
+
+    Such a test prints its inner ctest's Start and result lines as its output.
+    They follow a failing result of the outer run and count a different number
+    of tests. Anywhere else a line with another total is kept, so that a
+    concatenated or interleaved log still reads as incomplete.
+    """
+    total = announced_total(text)
+    lines = text.splitlines()
+    dropped: set[int] = set()
+    starts: dict[str, int] = {}
+    in_output = False
+    for index, line in enumerate(lines):
+        ended = RESULT_RE.match(line)
+        if ended:
+            if int(ended.group("total")) == total:
+                in_output = classify_status(ended.group("status")) in (OUTCOME_FAIL, OUTCOME_UNRUN)
+                starts.clear()
+            elif in_output:
+                dropped.add(index)
+                if ended.group("num") in starts:
+                    dropped.add(starts.pop(ended.group("num")))
+            continue
+        started = START_RE.match(line)
+        if started and in_output:
+            starts[started.group(1)] = index
+            continue
+        totals = TOTALS_RE.match(line)
+        if totals and int(totals.group(2)) == total:
+            in_output = False
+    return [line for index, line in enumerate(lines) if index not in dropped]
+
+
 OUTCOME_PASS = "pass"
 OUTCOME_FAIL = "fail"
 OUTCOME_SKIP = "skip"
@@ -258,10 +305,14 @@ def classify_ctest(text: str, exit_code: int) -> str:
       code agrees: 0 with no failing test is ``pass``, non-zero with failing
       tests is ``fail``. Any other combination is incomplete.
     """
-    totals = TOTALS_RE.search(text)
-    if totals is None:
+    # A failing test can print an inner ctest's totals, so only a totals line
+    # for as many tests as this run announced is this run's own.
+    announced = announced_total(text)
+    closing = [m for m in TOTALS_RE.finditer(text)
+               if not announced or int(m.group(2)) == announced]
+    if not closing:
         return INCOMPLETE
-    failed_total, selected = int(totals.group(1)), int(totals.group(2))
+    failed_total, selected = int(closing[-1].group(1)), int(closing[-1].group(2))
     if selected == 0:
         return INCOMPLETE
     results = parse_results(text)
@@ -302,9 +353,9 @@ class Result:
 
 
 def parse_results(text: str) -> list[Result]:
-    """Every result line in the log, in order, with duplicates kept."""
+    """Every result line of this run, in order, with duplicates kept."""
     found = []
-    for line in text.splitlines():
+    for line in outer_lines(text):
         ended = RESULT_RE.match(line)
         if ended:
             found.append(Result(int(ended.group("done")), int(ended.group("total")), ended.group("num"),
@@ -317,6 +368,7 @@ class CtestSummary:
     finished: int = 0
     total: int = 0
     failed: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
     timed_out: list[str] = field(default_factory=list)
     in_flight: list[str] = field(default_factory=list)
 
@@ -325,7 +377,7 @@ def parse_ctest_log(text: str) -> CtestSummary:
     summary = CtestSummary()
     running: dict[str, str] = {}
     seen: set[str] = set()
-    for line in text.splitlines():
+    for line in outer_lines(text):
         started = START_RE.match(line)
         if started:
             running[started.group(1)] = started.group(2)
@@ -345,11 +397,47 @@ def parse_ctest_log(text: str) -> CtestSummary:
             summary.timed_out.append(ended.group("name"))
         elif outcome in (OUTCOME_FAIL, OUTCOME_UNRUN):
             summary.failed.append(ended.group("name"))
+        elif outcome == OUTCOME_SKIP:
+            summary.skipped.append(ended.group("name"))
     summary.in_flight = [name for _, name in sorted(running.items(), key=lambda kv: int(kv[0]))]
     return summary
 
 
-def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) -> str:
+REASON_CHARS = 200
+
+
+def skip_reason(output: str, message: str) -> str:
+    """The most telling line of a skipped test's output, else ctest's own message."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for index in range(len(lines) - 2, -1, -1):
+        # Catch2 prints the SKIP() text on the line after this one.
+        if lines[index] == "explicitly with message:":
+            return lines[index + 1][:REASON_CHARS]
+    plain = [line for line in lines
+             if not line.startswith(("=", "-- Configuring", "test cases:", "assertions:"))]
+    said = [line for line in plain if re.match(r"(?:-- )?(?:skip|not measured)", line, re.IGNORECASE)]
+    return (said or plain or [message or "no reason recorded"])[-1][:REASON_CHARS]
+
+
+def skip_reasons(junit_path: str) -> dict[str, str]:
+    """Reasons by test name from ctest's JUnit file; empty when it cannot be read."""
+    try:
+        cases = list(ElementTree.parse(junit_path).getroot().iter("testcase"))
+    except (OSError, ElementTree.ParseError):
+        return {}
+    reasons = {}
+    for case in cases:
+        skipped = case.find("skipped")
+        if skipped is not None:
+            reasons[case.get("name", "")] = skip_reason(case.findtext("system-out") or "",
+                                                        skipped.get("message", ""))
+        elif case.get("status") == "disabled":
+            reasons[case.get("name", "")] = "disabled"
+    return reasons
+
+
+def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40,
+                   reasons: dict[str, str] | None = None) -> str:
     lines: list[str] = []
     if summary.total:
         lines.append(f"ctest finished {summary.finished} of {summary.total} tests.")
@@ -366,6 +454,11 @@ def render_summary(summary: CtestSummary, *, incomplete: bool, limit: int = 40) 
             lines.extend(f"- {name}" for name in names[:limit])
             if len(names) > limit:
                 lines.append(f"- ... and {len(names) - limit} more")
+    if summary.skipped:
+        # Named in full: a skipped test asserted nothing and must not read as a pass.
+        lines.append(f"Skipped, so not verified ({len(summary.skipped)}):")
+        lines.extend(f"- {name}: {(reasons or {}).get(name, 'no reason recorded')}"
+                     for name in summary.skipped)
     return "\n".join(lines) + "\n"
 
 
@@ -389,6 +482,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("summarize")
     s.add_argument("log")
     s.add_argument("--incomplete", action="store_true")
+    s.add_argument("--junit", help="ctest's JUnit file, for the reason of each skip")
     args = parser.parse_args(argv)
     if args.cmd == "decide":
         result, reason = decide_shards(args.build, args.test)
@@ -425,7 +519,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "classify":
         print(classify_ctest(text, args.exit_code))
         return 0
-    sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete))
+    reasons = skip_reasons(args.junit) if args.junit else None
+    sys.stdout.write(render_summary(parse_ctest_log(text), incomplete=args.incomplete, reasons=reasons))
     return 0
 
 

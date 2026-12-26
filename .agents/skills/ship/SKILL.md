@@ -689,6 +689,8 @@ install`) rather than copying the script into the project.
 
 **Verify component payloads before signing the product archive.** The combined installer records each signed plugin's `CFBundleExecutable` SHA-256, expands the unsigned `productbuild` archive with `pkgutil --expand-full`, and refuses to run `productsign`, notarization, or stapling if the packaged executable is missing or does not match. This gate prevents a stale or metadata-only build directory from turning into an apparently successful release. The contract tests cover matching, stale, and missing payloads in `test_build_combined_installer.py`.
 
+**Stage the pinned Vellum SDK before packaging its UI provider.** The installer checks `Contents/Frameworks/libvellum-gpu.dylib` against the SDK manifest anchored in `pulp.lock` for the package architecture before it signs any bundle. Use the default Vellum staging root or point `PULP_VELLUM_SDK_ROOT` at the root used for configure.
+
 **macOS 27 `pkgbuild --analyze` omits `BundleIsRelocatable`.** `build_combined_installer.sh` pins every app component non-relocatable, so it must `Add :N:BundleIsRelocatable bool false` when `Set` finds no entry — a bare `Set` aborts with `Entry, ":0:BundleIsRelocatable", Does Not Exist` (covered by `test_build_combined_installer.py`).
 
 ### A packaging run that looks dead is almost always alive
@@ -745,6 +747,10 @@ staple / validate / `OK → ` path. That is asserted in both directions by
 `test_a_failed_notarization_never_reaches_stapler_staple` and its success-path
 counterpart; breaking the status propagation makes the failure test go red with
 an `OK → ` line, which is exactly the incident shape.
+
+The heartbeat subshell's TERM trap kills its own jobs (`jobs -p`), never a pid
+saved in a variable. A TERM can land before the variable is set, and `kill 0`
+signals the whole process group, the recipe and its caller included.
 
 ### Multi-product installers: group by product, ship the uninstaller
 
@@ -897,7 +903,8 @@ Watch out for:
   file. `pulp ship release --entitlements` passes the file to both its sign and
   package stages.
 - **A dSYM is written before every strip.** `dsymutil` runs on the UNSTRIPPED
-  build-output executable, writing `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
+  executable (the private staging copy for the combined installer), writing
+  `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
   (`pulp ship package`) or `<out>/symbols/<kind>/<bundle>.dSYM` (the installer
   script). It carries the full symbol table under the UUID the stripped copy
   keeps, so a crash report from an installed plug-in symbolicates against it
@@ -2555,3 +2562,14 @@ asset is now a real gzip tar, so it extracts with the same `tar` as the others.
 ## A manual release retry must run from the exact tag ref
 
 `release-cli.yml`'s dispatch guard refuses unless `github.ref` is `refs/tags/<version>`, in addition to the tag commit matching `github.sha`. A branch dispatch that happens to sit at the tag commit would otherwise publish with branch-ref provenance. `test_release_workflow_test_step.py` runs the guard against a fake `gh` for both the reject and accept paths.
+
+**Freeze and re-verify installer providers.** Copy every plugin, app, and content
+input into private staging before provenance checks or signing. Verify the
+Vellum provider against `pulp.lock` after staging and run the same verification
+again immediately before signing. Emit the generic
+`pulp.signed-payload-manifest.v1` from the staged payload and validate its file
+hashes, link targets, and bundle identities after package extraction. Never
+reuse or mutate source artifacts during signing retries. Keep
+`tools/scripts/test_build_combined_installer.py` coverage for provider mutation,
+content providers, signing retries, manifest shape, overlap rejection, and
+private dSYM staging.

@@ -16,6 +16,7 @@ import datetime
 import json
 import pathlib
 import re
+import subprocess
 import unittest
 
 import yaml
@@ -42,6 +43,24 @@ class NightlyBudgetTests(unittest.TestCase):
         checkout = self.steps["actions/checkout@v7.0.1"]
         self.assertEqual(checkout["with"]["fetch-depth"],
                          "${{ github.ref == 'refs/heads/main' && 1 || 0 }}")
+
+    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
+        scripts = "\n".join(step.get("run", "") for step in self.steps.values())
+        for name in ("build-nightly.log", "ctest-nightly.log", "ctest-index.txt", "ctest-inventory.json",
+                     "ctest-junit-shard-1.xml"):
+            self.assertIn(name.replace("shard-1", "shard-${CTEST_SHARD}"), scripts)
+            ignored = subprocess.run(["git", "check-ignore", "--no-index", "-q", name], cwd=ROOT)
+            self.assertEqual(ignored.returncode, 0, f"{name} is not ignored")
+
+    def test_the_file_api_query_exists_before_the_first_configure(self) -> None:
+        run = next(s["run"] for n, s in self.steps.items() if n.startswith("Configure"))
+        self.assertLess(run.index(".cmake/api/v1/query/codemodel-v2"), run.index("cmake -S . -B"))
+
+    def test_a_failed_gallery_comparison_keeps_its_renders(self) -> None:
+        self.assertIn('PULP_GALLERY_RENDER_DIR="${RUNNER_TEMP}/gallery-renders"', self.steps["test"]["run"])
+        upload = self.steps["Upload gallery renders"]
+        self.assertEqual(upload["if"], "always()")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/gallery-renders/*.png")
 
     def test_picture_tests_get_their_python_packages_before_ctest(self) -> None:
         names = list(self.steps)
@@ -104,6 +123,11 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertEqual(upload["with"]["name"], "nightly-ctest-junit-shard-${{ matrix.shard }}")
         self.assertEqual(upload["with"]["path"], "ctest-junit-shard-${{ matrix.shard }}.xml")
+
+    def test_the_shard_summary_reports_skip_reasons_and_unlisted_failures(self):
+        summary = self.steps["Record shard result"]["run"]
+        self.assertIn('--junit "ctest-junit-shard-${CTEST_SHARD}.xml"', summary)
+        self.assertIn("cat ctest-unlisted.txt", summary)
 
     def test_ctest_is_parallel_governed_and_bounded_per_test(self):
         run = self.steps["test"]["run"]

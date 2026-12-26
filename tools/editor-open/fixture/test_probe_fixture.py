@@ -537,9 +537,16 @@ def midi_parameter_response_replays_at_the_reference_sample(ctx):
     if late:
         check(f, late.get("midi_complete") is False and late.get("midi_param_changes") == [],
               "a missed replay deadline silently changed the stimulus")
+    # The explicit replay frame acknowledges a set to the default the same way the recorded one does.
+    at_default = run(0, "--midi-param-frame", str(frame), value=0.5)
+    if at_default:
+        check(f, at_default.get("midi_complete") is True and
+              at_default.get("midi_param_changes") == [[frame, 1, 0.5]],
+              f"same-default set at the replay frame: {at_default.get('midi_param_changes')!r}")
+        check(f, at_default["midi_out"] == note_schedule(at_default["midi_frames"], at_default["block"]),
+              "a set to the default changed the note schedule")
     for mode, param, value in (("midi_param_undeclared", 3, 0.25),
-                               ("midi_param_ignored", 1, 0.25),
-                               ("midi_param_echo", 1, 0.5)):
+                               ("midi_param_ignored", 1, 0.25)):
         d = run(0, "--midi-param-frame", str(frame), mode=mode, param=param, value=value)
         if d:
             check(f, d.get("midi_complete") is False and d.get("midi_param_changes") == [],

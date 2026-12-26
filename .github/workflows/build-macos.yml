@@ -595,7 +595,8 @@ jobs:
           if [ ! -x "$chrome" ]; then
             archive="$PULP_EPHEMERAL_ROOT/chrome-mac-arm64.zip"
             mkdir -p "$PULP_EPHEMERAL_ROOT"
-            curl --fail --location --retry 3 --output "$archive" \
+            curl --fail --location --retry 3 --connect-timeout 30 \
+              --speed-limit 1 --speed-time 60 --output "$archive" \
               https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.47/mac-arm64/chrome-mac-arm64.zip
             expected=9529990b6afd9867a862c7a5bff2a4a8eef84614d910acac22e4c5fa5c24daee
             actual=$(shasum -a 256 "$archive" | awk '{print $1}')

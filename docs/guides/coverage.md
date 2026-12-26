@@ -714,8 +714,8 @@ an attempt-1 Linux/Python receipt with an attempt-2 macOS receipt, but it cannot
 reuse a receipt older than the latest attempt that actually ran that axis. A completed
 workflow with a missing, expired, prefix-only, or wrong-SHA receipt is not a
 fresh snapshot. Windows, Android/Kotlin, and React receipts remain advisory.
-The watchdog threshold is 14 hours: longer than the 8-hour refresh cadence plus
-a healthy multi-hour run, but short enough to page within the same day. Workflow
+The watchdog threshold is 34 hours: longer than the daily refresh cadence plus
+a healthy multi-hour run. Workflow
 conclusion is not used as a proxy because advisory side jobs may fail after the
 required uploads have succeeded.
 

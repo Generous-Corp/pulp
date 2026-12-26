@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import os
 import stat
+from pathlib import Path
 
-from quality_lab import perceptual, pipeline, provenance
+from quality_lab import __version__, perceptual, pipeline, provenance
 
 
 def test_visqol_skips_when_env_unset(monkeypatch):
@@ -99,6 +100,9 @@ def test_export_writes_provenance_sidecars_and_perceptual(tmp_path, monkeypatch)
     cand_sidecar = os.path.join(out, "candidate.wav.provenance.json")
     assert os.path.exists(cand_sidecar)
     block = json.load(open(cand_sidecar))
+    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    assert f'version = "{__version__}"' in project.read_text(encoding="utf-8").splitlines()
+    assert block["versions"]["quality_lab"] == __version__
     # round-trips the recipe and carries a content hash for the sample
     assert block["recipe"]["degradation"] == "smear"
     assert len(block["sample"]["content_sha256"]) == 64

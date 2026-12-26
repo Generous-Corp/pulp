@@ -528,6 +528,13 @@
       "timeout": 120.0
     },
     {
+      "name": "deps-license-texts-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_license_texts.py"
+      ],
+      "timeout": 120.0
+    },
+    {
       "name": "deps-notices-selftest",
       "argv": [
         "{repo}/tools/deps/test_notices.py"
@@ -1896,6 +1903,18 @@
         "{repo}/tools/scripts/test_resolve_classify_base.py"
       ],
       "timeout": 120.0
+    },
+    {
+      "name": "resolve-runs-on-extra-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_runs_on_extra.py"
+      ]
+    },
+    {
+      "name": "resolve-runs-on-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_runs_on.py"
+      ]
     },
     {
       "name": "review-verdict-workflow-sha-selftest",

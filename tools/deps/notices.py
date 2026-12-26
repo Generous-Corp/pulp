@@ -12,6 +12,9 @@ plug-in. ``pulp_add_plugin`` unions this manifest (and any other SDK's) over eac
 plug-in's closure into the bundle's ThirdPartyNotices files; see
 tools/cmake/PulpThirdPartyNotices.cmake.
 
+An entry's ``notice_texts`` names a repository file whose text follows its section,
+for license texts too long for NOTICE.md.
+
 Files are rewritten only when their content changes, so a reconfigure does not
 relink every plug-in. An entry with ``link_targets`` but no NOTICE.md section is
 an error: a linked dependency with no notice text is the gap this exists to close.
@@ -76,7 +79,7 @@ def source_url(dep: dict) -> str:
 
 
 def build_manifest(deps: list[dict], sections: dict[str, str],
-                   sdk_version: str) -> tuple[dict, dict[str, str], list[str]]:
+                   sdk_version: str, root: Path = ROOT) -> tuple[dict, dict[str, str], list[str]]:
     """Return (manifest, {relative text path: text}, errors)."""
     entries: list[dict] = []
     texts: dict[str, str] = {}
@@ -90,6 +93,12 @@ def build_manifest(deps: list[dict], sections: dict[str, str],
         if body is None:
             errors.append(f"{name}: has link_targets but no '## {name}' section in NOTICE.md")
             continue
+        if dep.get("notice_texts"):
+            full = root / dep["notice_texts"]
+            if not full.is_file():
+                errors.append(f"{name}: {dep['notice_texts']} is missing")
+                continue
+            body += "\n" + full.read_text(encoding="utf-8")
         rel = f"licenses/{slug(name)}.txt"
         texts[rel] = body
         entries.append({
@@ -116,10 +125,11 @@ def build_manifest(deps: list[dict], sections: dict[str, str],
 
 
 def write_if_changed(path: Path, content: str) -> bool:
-    if path.exists() and path.read_text(encoding="utf-8") == content:
+    if path.exists() and path.read_bytes() == content.encode():
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    # The manifest records the SHA-256 of these exact bytes, so no CRLF on Windows.
+    path.write_text(content, encoding="utf-8", newline="\n")
     return True
 
 

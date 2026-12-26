@@ -509,6 +509,7 @@
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["gpu-runtime-dawn", "skia::dawn", "skia::skia"],
+      "notice_texts": "tools/deps/NOTICE-Dawn.txt",
       "link_feature": "PULP_SKIA_PROVIDES_DAWN",
       "notes": "Bundled through the Skia chrome/m161 prebuilt toolchain (danielraffel/skia-builder fork). Exact Dawn revision tracks Skia's DEPS file at 140960a2cd66c39054175e602f777a818bc24432; the bundled build reports Dawn SHA1 34b40be8613254ef6e726db2c1f856707f9fbfb5 (include/dawn/dawn_version.h).",
       "source_files": [
@@ -599,6 +600,7 @@
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
+      "link_targets": ["fastgltf", "fastgltf::fastgltf"],
       "notes": "Optional native no-JS glTF/GLB parser, fetched only when PULP_ENABLE_SCENE3D=ON. Kept behind core/scene so fastgltf types do not leak into public Pulp APIs.",
       "source_files": [
         "tools/cmake/PulpDependencies.cmake",
@@ -1561,6 +1563,7 @@
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["SDL3-static", "SDL3-shared", "SDL3_Headers"],
+      "notice_texts": "tools/deps/NOTICE-SDL3.txt",
       "spdx": "Zlib",
       "source_files": [
         "CMakeLists.txt"
@@ -1621,6 +1624,7 @@
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
+      "link_targets": ["simdjson", "simdjson::simdjson"],
       "notes": "Optional JSON parser used by fastgltf. Registered explicitly when PULP_ENABLE_SCENE3D=ON so fastgltf does not use an unaudited nested file(DOWNLOAD) path.",
       "source_files": [
         "tools/cmake/PulpDependencies.cmake",
@@ -1642,6 +1646,7 @@
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
       "link_targets": ["skia::skia"],
+      "notice_texts": "tools/deps/NOTICE-Skia.txt",
       "notes": "Prebuilt via skia-builder (danielraffel fork: https://github.com/danielraffel/skia-builder) for Pulp rendering. Every selector uses chrome/m161-attested.3, matching the assets in gpu-runtime's renderer lock; the three macOS selectors share its universal archive. That archive includes a Dawn patch that selects the Metal shader language version from the running macOS so Graphite shaders compile in plug-in hosts built against old SDKs. Visual harness determinism also pins the bundled HarfBuzz and ICU DEPS revisions.",
       "vellum_mirror_renderer": {
         "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-mac-universal-gpu-release.zip",
@@ -1653,7 +1658,7 @@
       "vellum_renderer_drift_check": {
         "note": "tools/deps/audit.py --strict reads gpu-runtime's renderer lock at this commit, which must equal vellum-gpu-runtime's upstream.commit, and fails unless its macos-arm64 sha256 equals release_assets.mac-universal.sha256, every other mac-* release asset carries that same digest (an x86_64-only or arm64-only macOS build forwards to gpu-runtime too, and its lock pins one macOS asset), and its milestone equals this entry's version. PULP_VELLUM_CHECKOUT=<vellum checkout> reads the same commit from a local clone instead of raw.githubusercontent.com.",
         "repository": "https://github.com/Generous-Corp/vellum",
-        "commit": "55940e93598fe529a70da8b17015fce3d34944d4",
+        "commit": "b3a316e926cab262e3c41890e8393b795f0bad4d",
         "path": "gpu-runtime/renderer-lock.json",
         "lock_platform": "macos-arm64",
         "pulp_release_asset": "mac-universal"
@@ -1665,6 +1670,13 @@
         "skia_builder_ref": "df27b46b562fa60f758735ab9296f15c0045e056",
         "skia_builder_fork": "https://github.com/danielraffel/skia-builder",
         "skia_python_smoke_version": "144.0.post2",
+        "legal_manifests": {
+          "mac-universal": "c9bf1dedd80d79af45bfcfc2416ea8e66ec2419067c4f32889a8ba1477697c3d",
+          "linux-x64": "e9e9ca2ec9b2d601d833fddd5f36723af1a3e3e2b3dd05a7f3c556c338e4e94d",
+          "linux-arm64": "a3dd6669fca3006224ef822d0064219c50171299bb2af1dbcd303f76878ffe1f",
+          "win-x64": "a5c5791e9fcb85dfa4be94672a1a21e9b781e2317734f57949ce4357bed60732",
+          "win-arm64": "3caf5985a562ba678c6a135964eb7c7b76ffb2610d3938f22e8b9a411af8be52"
+        },
         "release_assets": {
           "android-arm64-v8a": {
             "url": "https://github.com/danielraffel/skia-builder/releases/download/chrome/m161-attested.3/skia-build-android-arm64-v8a-gpu-release.zip",
@@ -1994,13 +2006,13 @@
       "name": "vellum-gpu-runtime",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.12 (55940e93)",
+      "version": "0.2.13 (b3a316e9)",
       "source_kind": "fetchcontent",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {
         "kind": "git-commit",
-        "ref": "55940e93598fe529a70da8b17015fce3d34944d4",
-        "commit": "55940e93598fe529a70da8b17015fce3d34944d4"
+        "ref": "b3a316e926cab262e3c41890e8393b795f0bad4d",
+        "commit": "b3a316e926cab262e3c41890e8393b795f0bad4d"
       },
       "documented_in_dependencies_md": true,
       "documented_in_notice_md": true,
@@ -2035,7 +2047,7 @@
       "name": "vellum-sdk",
       "category": "render",
       "license": "MIT",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "source_kind": "prebuilt-toolchain",
       "repository": "https://github.com/Generous-Corp/vellum.git",
       "upstream": {

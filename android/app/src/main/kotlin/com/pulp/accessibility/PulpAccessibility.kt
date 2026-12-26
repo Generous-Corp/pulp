@@ -34,7 +34,7 @@ import com.pulp.PulpApplication
  * createAccessibilityNodeInfo(virtualViewId) fills that node's role/name/
  * value/bounds, findFocus/getVirtualViewAt route hit-testing, and
  * performAction(virtualViewId, ...) dispatches back through
- * nativePerformAction with the node index instead of the current -1. No CI lane
+ * nativePerformAction with the node index. No CI lane
  * compiles this file, so nothing here has been executed — do not represent the
  * Android accessibility surface as working until a device/emulator TalkBack
  * run says it does. See docs/guides/modules/view.md and the `android` skill.
@@ -129,25 +129,12 @@ class PulpAccessibilityDelegate : View.AccessibilityDelegate() {
         event.className = "com.pulp.render.PulpSurfaceView"
     }
 
-    override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-        if (!PulpApplication.nativeLoaded) return super.performAccessibilityAction(host, action, args)
-
-        return when (action) {
-            AccessibilityNodeInfo.ACTION_CLICK -> {
-                nativePerformAction(ACTION_CLICK, -1, 0f)
-                true
-            }
-            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
-                nativePerformAction(ACTION_INCREMENT, -1, 0f)
-                true
-            }
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
-                nativePerformAction(ACTION_DECREMENT, -1, 0f)
-                true
-            }
-            else -> super.performAccessibilityAction(host, action, args)
-        }
-    }
+    // Only the host view exists to TalkBack, so no action has a target node and
+    // nativePerformAction would do nothing with index -1. Returning the
+    // framework's answer avoids reporting success for an action that did not
+    // happen. Route actions to nativePerformAction once nodes are virtual views.
+    override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean =
+        super.performAccessibilityAction(host, action, args)
 
     // Native methods — query C++ view hierarchy
     private external fun nativeGetAccessibilityNodeCount(): Int
