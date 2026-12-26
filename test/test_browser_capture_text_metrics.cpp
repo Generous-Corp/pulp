@@ -17,10 +17,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "support/unique_temp_dir.hpp"
 #include "tools/import-design/browser_capture_ir.hpp"
 #include "tools/import-design/browser_capture_styles.hpp"
+#include "tools/import-design/browser_capture_tree.hpp"
 
 #include <pulp/canvas/text_shaper.hpp>
+#include <pulp/runtime/crypto.hpp>
 #include <pulp/view/design_ir_io.hpp>
 
 #include <cctype>
@@ -104,8 +107,7 @@ TEST_CASE("preserved whitespace modes coalesce geometry without erasing authored
 
 TEST_CASE("mismatched DOMSnapshot layout arrays fail closed",
           "[browser-capture][text-metrics][malformed]") {
-    const auto path = fs::temp_directory_path() /
-        ("pulp-mismatched-layout-" + std::to_string(std::rand()) + ".json");
+    const auto path = pulp::test::unique_temp_path("pulp-mismatched-layout", ".json");
     {
         std::ofstream out(path, std::ios::binary);
         REQUIRE(out);
@@ -896,6 +898,45 @@ TEST_CASE("a capture with no resolved face says so out loud",
     CHECK(warned);
 }
 
+TEST_CASE("font metrics are bound to the consumed snapshot bytes",
+          "[browser-capture][native-lowering][text-metrics]") {
+    const pulp::test::ScopedTempDir fixture("pulp-stale-metric-binding");
+    const auto path = fixture.path / "dom-snapshot.json";
+    fs::copy(wrap_snapshot(), path);
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto write_report = [&](const std::string& binding) {
+        std::ofstream out(fixture.path / "platform-fonts.json", std::ios::binary);
+        out << "{" << binding << R"("runs":[{"layout_index":4,)"
+            << R"("line_metrics":{"ascent":12,"descent":3},)"
+            << R"("resolved":[{"post_script_name":"Inter-Regular","glyph_count":5}]}]})";
+        out.close();
+        REQUIRE(out);
+    };
+    const auto check = [&](const std::string& consumed, bool verified, bool readable) {
+        const auto index = CapturedStyleIndex::load_bytes(consumed, path);
+        REQUIRE(index);
+        CHECK(index->line_metrics_capture_verified() == verified);
+        CHECK(index->line_metrics_for_layout(4).has_value() == readable);
+        CHECK((index->resolved_face_for_layout(4) == "Inter-Regular") == readable);
+    };
+
+    write_report("");
+    check(bytes, false, true);
+    write_report("\"snapshot_sha256\":\"" + pulp::runtime::sha256_hex(bytes) + "\",");
+    check(bytes, true, true);
+    // The file still matches the report, but the caller supplied different bytes.
+    check(bytes + "\n", false, false);
+    for (const auto* invalid :
+         {"null", "0", "false", "[]", "{}", R"("bad")",
+          R"("0000000000000000000000000000000000000000000000000000000000000000")"}) {
+        CAPTURE(invalid);
+        write_report(std::string("\"snapshot_sha256\":") + invalid + ",");
+        check(bytes, false, false);
+    }
+}
+
 TEST_CASE("the line-break basis is the face that shaped the text, not the first listed",
           "[browser-capture][native-lowering][text-metrics]") {
     // Chrome does not order `resolved` by primacy. Across the corpus, every run
@@ -952,9 +993,8 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     // than inventing a value. Same capture both times, differing ONLY in the
     // sidecar's `line_metrics`, so the difference is the signal.
     const auto source = fs::path(PULP_BROWSER_CAPTURE_FIXTURE_ROOT) / "browser-capture-text-wrap";
-    const auto copy =
-        fs::temp_directory_path() / ("pulp-line-metrics-" + std::to_string(std::rand()));
-    fs::create_directories(copy);
+    const pulp::test::ScopedTempDir fixture("pulp-line-metrics");
+    const auto& copy = fixture.path;
     for (const auto& entry : fs::directory_iterator(source))
         fs::copy(entry.path(), copy / entry.path().filename(), fs::copy_options::recursive);
     {
@@ -987,7 +1027,56 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
     options.native_panel_lowering = true;
     const auto measured = lower_browser_capture_to_ir(copy / "capture.json", options);
     const auto plain = lower_wrap_fixture();
-    fs::remove_all(copy);
+    // Supply the device-grid marker in memory so the original capture and
+    // its hashes stay frozen. Only text with verified metrics can opt in.
+    std::ifstream snapshot(wrap_snapshot(), std::ios::binary);
+    REQUIRE(snapshot);
+    std::string bytes((std::istreambuf_iterator<char>(snapshot)), std::istreambuf_iterator<char>());
+    bytes.insert(bytes.find('{') + 1, R"("paintDeviceScale":2.0,)");
+    // Bind the copied sidecar to the exact in-memory snapshot used by the
+    // marker check. The real fixture is intentionally left unbound below.
+    {
+        std::ifstream in(copy / "platform-fonts.json", std::ios::binary);
+        REQUIRE(in);
+        std::string report((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        report.insert(report.find('{') + 1,
+                      "\"snapshot_sha256\":\"" + pulp::runtime::sha256_hex(bytes) + "\",");
+        std::ofstream out(copy / "platform-fonts.json", std::ios::binary);
+        out << report;
+    }
+    const auto check_marker = [&](const fs::path& path, double dpr, bool measured_at_scale) {
+        const auto index = CapturedStyleIndex::load_bytes(bytes, path);
+        REQUIRE(index);
+        pulp::view::DesignIR ir;
+        lower_painted_tree(*index, 0, 0, dpr, ir.root);
+        const auto roundtrip =
+            pulp::view::parse_design_ir_json(pulp::view::serialize_design_ir(ir));
+        int runs = 0;
+        int marked = 0;
+        const auto visit = [&](const auto& self, const pulp::view::IRNode& node) -> void {
+            const auto marker = node.attributes.find("browser_text_metrics_dpr");
+            if (node.text_layout_basis)
+                ++runs;
+            if (measured_at_scale && node.text_layout_basis &&
+                node.text_layout_basis->line_metrics) {
+                REQUIRE(marker != node.attributes.end());
+                CHECK(node.type == "text");
+                CHECK(marker->second == "2.000000");
+                ++marked;
+            } else {
+                CHECK(marker == node.attributes.end());
+            }
+            for (const auto& child : node.children)
+                self(self, child);
+        };
+        visit(visit, roundtrip.root);
+        CHECK(runs > 0);
+        CHECK((marked > 0) == measured_at_scale);
+    };
+    check_marker(copy / "dom-snapshot.json", 2.0, true);
+    check_marker(copy / "dom-snapshot.json", 1.0, false);
+    check_marker(copy / "dom-snapshot.json", 0.0, false);
+    check_marker(wrap_snapshot(), 2.0, false);
     REQUIRE(measured.design_ir);
     REQUIRE(plain.design_ir);
 
@@ -1001,6 +1090,8 @@ TEST_CASE("measured line metrics reach the text basis and survive IR JSON",
                 CHECK(m.text_layout_basis->line_metrics->ascent == 12.0f);
                 CHECK(m.text_layout_basis->line_metrics->descent == 3.0f);
                 CHECK_FALSE(p.text_layout_basis->line_metrics.has_value());
+                CHECK_FALSE(m.attributes.contains("browser_text_metrics_dpr"));
+                CHECK_FALSE(p.attributes.contains("browser_text_metrics_dpr"));
             }
             REQUIRE(m.children.size() == p.children.size());
             for (std::size_t i = 0; i < m.children.size(); ++i)

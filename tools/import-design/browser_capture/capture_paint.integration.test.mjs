@@ -23,6 +23,41 @@ import {
   runCapture,
 } from "./capture_integration_support.mjs";
 
+test("device-scale capture keeps fractional CSS boxes and records the painted grid",
+  { timeout: captureCaseTimeout() }, async (context) => {
+    const browser = await installedBrowser();
+    if (!browser) return context.skip("no compatible system browser is installed");
+    const root = await mkdtemp(path.join(os.tmpdir(), "pulp-browser-paint-grid-"));
+    const input = path.join(root, "panel.html");
+    const output = path.join(root, "capture");
+    const script = fileURLToPath(new URL("./capture.mjs", import.meta.url));
+    try {
+      await writeFile(input, `<!doctype html><style>
+        html,body{margin:0;width:80px;height:60px;background:white}
+        main{width:80px;height:60px}
+        div{position:absolute;left:10.25px;top:12.5px;width:20.5px;height:8.25px;
+          overflow:hidden}
+        span{display:block;width:40px;height:20px;background:red}
+      </style><main><div><span></span></div></main>`);
+      await runCapture(script, browser, input, root, output, 80, 60);
+      const snapshot = JSON.parse(await readFile(path.join(output, "dom-snapshot.json"), "utf8"));
+      const box = laidOutNodes(snapshot).find((n) => n.tag === "div");
+      const layout = snapshot.documents[0].layout;
+      assert.deepEqual(layout.bounds[layout.nodeIndex.indexOf(box.node_index)],
+        [10.25, 12.5, 20.5, 8.25]);
+      const png = await readFile(path.join(output, "browser.png"));
+      // Read Chromium's actual overflow clip on all four sides. An emulated
+      // DPR over a CSS-pixel browser would put its top at 26 and left at 20.
+      for (const [x, y] of [[21, 30], [61, 30], [40, 25], [40, 41]])
+        assert.deepEqual(rgbaPixel(png, x, y), [255, 0, 0, 255], `inside ${x},${y}`);
+      for (const [x, y] of [[20, 30], [62, 30], [40, 24], [40, 42]])
+        assert.deepEqual(rgbaPixel(png, x, y), [255, 255, 255, 255], `outside ${x},${y}`);
+      assert.equal(snapshot.paintDeviceScale, 2);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 test("indicator-free capture removes only declared moving art",
   { timeout: captureCaseTimeout() }, async (context) => {
     const browser = await installedBrowser();
