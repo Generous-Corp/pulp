@@ -106,6 +106,12 @@ NativeRuntimeIdentity observe_native_metal_device_impl(id<MTLDevice> device,
     identity.backend = "Metal";
     identity.registry_id = device.registryID;
     identity.revision = registry_revision(identity.registry_id);
+    identity.vendor_id = selected_vendor_id;
+    identity.device_id = selected_device_id;
+    if (pci) {
+        identity.vendor_id = pci->vendor_id;
+        identity.device_id = pci->device_id;
+    }
     return identity;
 }
 

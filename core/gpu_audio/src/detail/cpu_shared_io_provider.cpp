@@ -1,5 +1,7 @@
 #include "cpu_shared_io_provider.hpp"
 
+#include "a2_cpu_reference.hpp"
+
 #include "nam_tcn_artifact.hpp"
 
 #include <pulp/gpu_audio/gpu_audio_capability.hpp>
@@ -341,6 +343,82 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
     bool prepared_ = false;
 };
 
+// CPU fallback for the provider-owned A2 program. The scalar reference owns
+// one persistent causal history, and all blocks are admitted in contiguous
+// stream order just like the Dawn plan.
+class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
+                                   public CpuSharedIoArenaProvider::Kernel {
+  public:
+    CpuSharedIoA2Program(CpuSharedIoArenaProvider& provider, const A2ProgramSpec& spec)
+        : provider_(&provider), block_size_(spec.block_size), reference_(spec) {}
+
+    bool prepare(SharedIoArenaProvider& provider,
+                 std::span<const SlotBufferHandle> slots) noexcept override {
+        if (prepared_ || &provider != provider_ || slots.empty() || !reference_.valid())
+            return false;
+        const auto bytes = std::size_t(block_size_) * sizeof(float);
+        for (const auto& handle : slots) {
+            std::size_t input_bytes = 0;
+            std::size_t output_bytes = 0;
+            if (!provider_->validate_slot_buffers(handle) ||
+                !provider_->slot_extent(handle, input_bytes, output_bytes) || input_bytes < bytes ||
+                output_bytes < bytes)
+                return false;
+        }
+        reference_.reset();
+        has_sequence_ = false;
+        prepared_ = true;
+        return true;
+    }
+
+    bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
+                std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
+        if (!prepared_ || &provider != provider_)
+            return false;
+        if (has_sequence_ && (last_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
+                              token.stream_sequence != last_sequence_ + 1u))
+            return false;
+        if (!provider_->submit_kernel(resources, token, std::move(terminal_inbox), *this))
+            return false;
+        last_sequence_ = token.stream_sequence;
+        has_sequence_ = true;
+        return true;
+    }
+
+    bool reprime_when_quiescent() noexcept override {
+        if (!prepared_ || (provider_ != nullptr && provider_->has_accepted_work()))
+            return false;
+        reference_.reset();
+        has_sequence_ = false;
+        last_sequence_ = 0;
+        return true;
+    }
+
+    bool release() noexcept override {
+        if (provider_ != nullptr && provider_->has_accepted_work())
+            return false;
+        prepared_ = false;
+        return true;
+    }
+
+    bool execute(SlotToken, std::span<const std::byte> input,
+                 std::span<std::byte> output) noexcept override {
+        const auto bytes = std::size_t(block_size_) * sizeof(float);
+        if (!prepared_ || input.size() < bytes || output.size() < bytes)
+            return false;
+        return reference_.process({reinterpret_cast<const float*>(input.data()), block_size_},
+                                  {reinterpret_cast<float*>(output.data()), block_size_});
+    }
+
+  private:
+    CpuSharedIoArenaProvider* provider_ = nullptr;
+    std::uint32_t block_size_ = 0;
+    A2CpuReference reference_;
+    std::uint64_t last_sequence_ = 0;
+    bool has_sequence_ = false;
+    bool prepared_ = false;
+};
+
 } // namespace
 
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider() : CpuSharedIoArenaProvider(Options{}) {}
@@ -372,6 +450,17 @@ CpuSharedIoArenaProvider::make_wavenet_program(const WavenetProgramSpec& spec) n
         if (!program->configure(spec))
             return {};
         return program;
+    } catch (...) {
+        return {};
+    }
+}
+
+std::unique_ptr<SharedIoPreparedProgram>
+CpuSharedIoArenaProvider::make_a2_program(const A2ProgramSpec& spec) noexcept {
+    if (!validate_a2_spec(spec).accepted())
+        return {};
+    try {
+        return std::make_unique<CpuSharedIoA2Program>(*this, spec);
     } catch (...) {
         return {};
     }

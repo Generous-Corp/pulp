@@ -291,6 +291,12 @@ class SharedIoPreparedProgram {
     virtual bool submit(SharedIoArenaProvider& provider, const SlotResources& resources,
                         SlotToken token,
                         std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept = 0;
+    // Reset stateful DSP history and stream admission before a fresh logical
+    // epoch is exposed. This runs only after provider and ledger quiescence.
+    // Stateless programs retain the default no-op implementation.
+    virtual bool reprime_when_quiescent() noexcept {
+        return true;
+    }
     // Called only after provider drain and ledger/inbox quiescence, before slot
     // buffers retire. False preserves the complete prepared transaction.
     virtual bool release() noexcept = 0;

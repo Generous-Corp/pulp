@@ -174,6 +174,7 @@ TEST_CASE("shared IO execution predictor is opt-in and conservative",
 TEST_CASE("shared IO plan prediction admits, refuses, and resets at lifecycle boundaries",
           "[gpu_audio][shared_io][prediction]") {
     FakeProvider provider;
+    provider.resume_supported = true;
     SharedIoComputePlan plan;
     REQUIRE(plan.prepare(provider,
                          {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
@@ -909,6 +910,7 @@ TEST_CASE("shared IO slot buffer capability lifetime expires with provider",
 TEST_CASE("shared IO compute plan reprimes persistent slots only after quiescence",
           "[gpu_audio][shared_io][p2]") {
     FakeProvider provider;
+    provider.resume_supported = true;
     SharedIoComputePlan plan;
     REQUIRE(plan.prepare(provider,
                          {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
