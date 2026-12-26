@@ -1271,9 +1271,18 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(WRITE "${_root}/elsewhere/core.hpp" "#pragma once\n")
     file(REMOVE_RECURSE "${_linked_copy}/sdk/include/vellum")
     file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
-    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
+    # Windows refuses the same copy one check later, because the link itself is
+    # not an entry of the release.
+    set(_linked_reason "resolves outside the installed tree")
+    if(CMAKE_HOST_WIN32)
+        set(_linked_reason "sdk/include/vellum is not part of the staged release")
+    endif()
+    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "${_linked_reason}")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
+    # Windows files have no such permission bits, so the policy and its cases
+    # apply to the other systems only.
+    if(NOT CMAKE_HOST_WIN32)
     # Modes: the manifest records none, so the copy's permissions are checked
     # against a policy.
     # Each forbidden bit on its own, on an entry whose owner-execute bit
@@ -1347,6 +1356,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: a group-writable file among bracket-named directories was not found (reason '${_bracket_reason}')")
     endif()
     message(STATUS "sdk-provenance: bracket-named directories do not hide a later entry's mode")
+    endif() # NOT CMAKE_HOST_WIN32
     # Every control character in a reason's path stays valid JSON.
     set(_ctl "")
     foreach(_code RANGE 1 31)
@@ -1361,6 +1371,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: control characters did not round-trip through JSON (${_ctl_error})")
     endif()
     message(STATUS "sdk-provenance: every control character round-trips through JSON")
+    if(NOT CMAKE_HOST_WIN32)
     _provenance_copy("${_staged}" exec-header _copy)
     file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
         OWNER_EXECUTE GROUP_READ WORLD_READ)
@@ -1405,6 +1416,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: the umask 002 install failed:\n${_out}${_err}")
     endif()
     _provenance_expect("an install under umask 002" "${_staged}" "${_umask_proj}/prefix/v/0.9.1" "${_root}/pulp.lock" pinned-release ON)
+    endif() # NOT CMAKE_HOST_WIN32
 
     _provenance_copy("${_staged}" dylib _copy)
     file(APPEND "${_copy}/sdk/lib/libvellum-core.1.dylib" "patched\n")
