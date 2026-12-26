@@ -2277,6 +2277,10 @@ async function runCapture(options) {
     const snapshotBytes = await progress.time("serialize:dom-snapshot", () =>
       Buffer.from(serializeJson({
         ...sanitizedSnapshot,
+        // Bounds have been normalized to CSS pixels. Record Chrome's launch
+        // scale separately so a reader knows which grid painted those bounds.
+        // An older, emulation-only capture could have this same PNG size.
+        paintDeviceScale: dpr,
         computedStyleNames: COMPUTED_STYLES,
         formControlTheme,
         documentCanvas,

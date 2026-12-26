@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261226-browser-capture-device-grid",
+  "created_at": "2026-12-26T06:21:04Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "chromium-authoring-frontend",
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "Pulp records Chrome's launch scale, normalized type metrics and device-grid box edges in its browser capture adapter. Frozen captures keep the CSS grid. The adapter uses existing IR attributes and leaves generic rendering, authority and packaging unchanged.",
+  "tests": [
+    "node --test tools/import-design/browser_capture/font_faces.integration.test.mjs",
+    "node --test tools/import-design/browser_capture/platform_fonts.test.mjs",
+    "node --test tools/import-design/browser_capture/capture_paint.integration.test.mjs",
+    "pulp-test-browser-capture-import",
+    "python3 tools/scripts/vellum_watch_preflight.py --base origin/main --enforce --inventories"
+  ],
+  "vellum_inherits": false,
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

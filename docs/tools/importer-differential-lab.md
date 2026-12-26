@@ -791,11 +791,20 @@ metadata shift, native `html` rect shift, +/-3 px on the farthest node, -10%
 width). This supersedes the earlier decision to keep raw page-space geometry
 canonical; raw remains reported in every receipt.
 
-**Text placement at device scale.** The capture launches Chrome with
+**Text and box placement at device scale.** The capture launches Chrome with
 `--force-device-scale-factor` and sets the same scale through
 `Emulation.setDeviceMetricsOverride`. Earlier emulation-only comparisons ran
 Chrome itself at scale 1. Their whole-CSS-pixel baseline rule applies only
 to those older captures.
+
+After verifying the PNG dimensions, capture records the launch scale as
+`paintDeviceScale` in the hashed `dom-snapshot.json`. The importer uses the
+device grid when that positive number matches the envelope DPR. Box and
+overflow edges round in page space before cropping, preserving the fractional
+layout used for child placement and hit testing. A missing, invalid or
+mismatched scale preserves the prior CSS-pixel behavior. The browser paint
+integration test checks which pixels Chrome actually colors on both sides
+of each edge.
 
 Blink rounds primary font metrics in device pixels. The capture requests
 the computed font size multiplied by the device pixel ratio on an isolated
@@ -803,7 +812,9 @@ the computed font size multiplied by the device pixel ratio on an isolated
 before recording them in `platform-fonts.json`. Layout, font sizes and
 `lineBoxBasis` still use CSS pixels, including fractional values. If the
 canvas cannot represent the font request, the capture leaves the metrics
-absent so the renderer can use its fallback.
+absent so the renderer can use its fallback. Text nodes with measured line
+metrics and a matching scale carry the `browser_text_metrics_dpr` attribute.
+Frozen captures without the scale and runs without line metrics omit it.
 
 A correct font family and matching text rectangles can still conceal a
 shift of one device pixel. The browser integration test in

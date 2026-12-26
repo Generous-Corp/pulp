@@ -89,6 +89,10 @@ class CapturedStyleIndex {
         return document_canvas_paint_;
     }
 
+    /// Positive launch scale written by device-scale captures. A screenshot's
+    /// DPR alone cannot distinguish these from older emulation-only captures.
+    std::optional<double> paint_device_scale() const noexcept { return paint_device_scale_; }
+
     /// Read a `dom-snapshot.json` sidecar. Returns nullopt when the file is
     /// absent, unreadable, or does not carry per-node computed styles — a
     /// capture without solved styles still lowers, it just gains no appearance.
@@ -295,6 +299,7 @@ class CapturedStyleIndex {
 
   private:
     std::optional<detail::DocumentCanvasPaint> document_canvas_paint_;
+    std::optional<double> paint_device_scale_;
     bool is_descendant(int node_index, int ancestor_index) const;
     std::string string_at(int index) const;
 

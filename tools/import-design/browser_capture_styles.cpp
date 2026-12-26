@@ -141,9 +141,12 @@ bool is_gradient(const std::string& value) {
     return false;
 }
 
+bool json_number(const choc::value::ValueView& value) {
+    return value.isInt32() || value.isInt64() || value.isFloat32() || value.isFloat64();
+}
+
 int json_int(const choc::value::ValueView& value, int fallback) {
-    if (value.isInt32() || value.isInt64() || value.isFloat() ||
-        value.isFloat32() || value.isFloat64()) {
+    if (json_number(value)) {
         return static_cast<int>(value.getWithDefault<double>(fallback));
     }
     return fallback;
@@ -311,6 +314,12 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
     if (!snapshot.isObject()) return std::nullopt;
 
     CapturedStyleIndex index;
+
+    const auto paint_scale = member(snapshot, "paintDeviceScale");
+    if (json_number(paint_scale)) {
+        const double value = paint_scale.getWithDefault<double>(0.0);
+        if (std::isfinite(value) && value > 0.0) index.paint_device_scale_ = value;
+    }
 
     // Without the request order the style rows cannot be read at all: entry N
     // is meaningless on its own. Refusing here is what keeps an older capture
@@ -590,10 +599,7 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
                     if (metrics.isObject()) {
                         const auto ascent = member(metrics, "ascent");
                         const auto descent = member(metrics, "descent");
-                        auto numeric = [](const choc::value::ValueView& v) {
-                            return v.isInt32() || v.isInt64() || v.isFloat32() || v.isFloat64();
-                        };
-                        if (numeric(ascent) && numeric(descent)) {
+                        if (json_number(ascent) && json_number(descent)) {
                             const pulp::view::LineMetrics m{
                                 static_cast<float>(ascent.getWithDefault<double>(0.0)),
                                 static_cast<float>(descent.getWithDefault<double>(0.0))};

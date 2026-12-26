@@ -685,8 +685,8 @@ TEST_CASE("native lowering places nodes at Chrome's solved boxes verbatim",
 
 TEST_CASE("native lowering records Chromium CSS-edge snap rects for box paint",
           "[browser-capture][native-lowering][raster-snap]") {
-    // This matrix is the capture-side half of the fractional-raster fixture:
-    // at DPR 2 Chrome paints page y=32.25 at device row 64, y=52.5 at 106,
+    // Frozen snapshots predate Chrome's device-scale launch. They emulated
+    // DPR 2 over a CSS grid and painted y=32.25 at row 64, y=52.5 at 106,
     // and y=72.75 at 146. That is floor(CSS edge + 0.5) * DPR, never
     // round(CSS edge * DPR). Both far edges are asserted because a box with an
     // integer origin and a fractional height still needs a different painted
@@ -752,6 +752,91 @@ TEST_CASE("native lowering records Chromium CSS-edge snap rects for box paint",
     CHECK(attribute(*transformed_descendant, "browser_box_paint_dpr").empty());
     CHECK(attribute(*transformed_descendant,
                     "browser_box_paint_rect_ineligible") == "transformed-ancestor");
+}
+
+TEST_CASE("device-scale box paint and overflow use the browser's page grid before cropping",
+          "[browser-capture][native-lowering][raster-snap][clip-model]") {
+    // The same box and oversized fill as capture_paint.integration.test.mjs.
+    // The additional negative edge exercises a tie towards positive infinity.
+    SnapshotSpec spec{
+        .node_names = "[0,1,2,3,3,3]",
+        .node_types = "[9,1,1,1,1,1]",
+        .parents = "[-1,0,1,2,3,2]",
+        .attributes = "[[],[],[],[23,24],[23,25],[23,26]]",
+        .layout_nodes = "[0,1,2,3,4,5]",
+        .styles = "[[50,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55],"
+                  "[51,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55]]",
+        .bounds = "[[0,0,80,60],[0,0,80,60],[0,0,80,60],"
+                  "[10.25,12.5,20.5,8.25],[10.25,12.5,40,20],[-0.25,40,15,5]]",
+        .paint_orders = "[0,1,1,2,3,4]",
+        .computed_names = std::string(kClipRadiusProperties),
+        .extra_top = R"(,"paintDeviceScale":2)",
+    };
+    const auto index = CapturedStyleIndex::load_bytes(build_snapshot(spec));
+    REQUIRE(index);
+    for (const bool flat : {false, true}) {
+        for (const double crop : {0.0, 3.125}) {
+            CAPTURE(flat, crop);
+            IRNode root;
+            const auto counts = lower_painted_tree(*index, -crop, -crop, 2.0, root, {}, flat);
+            CHECK(counts.clip_lost == 0);
+            CHECK(counts.clip_over_applied == 0);
+            const auto* box = find_named(root, "div.wrap");
+            REQUIRE(box);
+            CHECK(attribute(*box, "browser_box_paint_left_px") == std::to_string(21 - 2 * crop));
+            CHECK(attribute(*box, "browser_box_paint_top_px") == std::to_string(25 - 2 * crop));
+            CHECK(attribute(*box, "browser_box_paint_right_px") == std::to_string(62 - 2 * crop));
+            CHECK(attribute(*box, "browser_box_paint_bottom_px") == std::to_string(42 - 2 * crop));
+            CHECK(box->style.width == 20.5f);
+            CHECK(box->style.height == 8.25f);
+            const auto* fill = find_named(root, "div.inner");
+            REQUIRE(fill);
+            REQUIRE(fill->style.clip_rect);
+            CHECK(fill->style.clip_rect->x == 0.25f);
+            CHECK(fill->style.clip_rect->y == 0.0f);
+            CHECK(fill->style.clip_rect->width == 20.5f);
+            CHECK(fill->style.clip_rect->height == 8.5f);
+            const auto* negative = find_named(root, "div.leaf");
+            REQUIRE(negative);
+            CHECK(attribute(*negative, "browser_box_paint_left_px") == std::to_string(0 - 2 * crop));
+        }
+    }
+
+    auto transformed = spec;
+    const auto clipper_style = transformed.styles.find("[51,52,11");
+    REQUIRE(clipper_style != std::string::npos);
+    transformed.styles.replace(clipper_style, 9, "[51,52,48");
+    const auto scaled = lower_snapshot(transformed, "device-scale-transformed", {}, false, 2.0);
+    const auto* track = find_named(scaled.root, "div.wrap");
+    const auto* content = find_named(scaled.root, "div.inner");
+    REQUIRE(track);
+    REQUIRE(content);
+    CHECK(attribute(*track, "browser_box_paint_dpr").empty());
+    CHECK(attribute(*content, "browser_box_paint_dpr").empty());
+    REQUIRE(content->style.clip_rect);
+    CHECK(content->style.clip_rect->x == 0.0f);
+    CHECK(content->style.clip_rect->height == 8.25f);
+
+    // Invalid, mismatched or absent launch scales cannot opt a frozen
+    // emulation-only capture into the device grid, even with a DPR 2 image.
+    for (const auto* marker : {"", "3", "0", "-2", "true", R"("2")"}) {
+        CAPTURE(marker);
+        spec.extra_top = *marker ? std::string(R"(,"paintDeviceScale":)") + marker : "";
+        const auto legacy = lower_snapshot(spec, "legacy-paint-grid", {}, false, 2.0);
+        const auto* box = find_named(legacy.root, "div.wrap");
+        REQUIRE(box);
+        CHECK(attribute(*box, "browser_box_paint_left_px") == "20.000000");
+        CHECK(attribute(*box, "browser_box_paint_top_px") == "26.000000");
+        const auto* fill = find_named(legacy.root, "div.inner");
+        REQUIRE(fill);
+        REQUIRE(fill->style.clip_rect);
+        CHECK(fill->style.clip_rect->x == -0.25f);
+        CHECK(fill->style.clip_rect->y == 0.5f);
+    }
 }
 
 // A layout engine places an absolutely positioned child against its parent's
