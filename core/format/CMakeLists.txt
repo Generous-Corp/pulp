@@ -98,6 +98,54 @@ target_sources(pulp-format-core PRIVATE
     src/third_party_notices.cpp
 )
 
+# The reload shell header defaults its development watcher to enabled so that
+# standalone consumers get the useful developer behavior without extra flags.
+# A release profile must override that default on the core target itself.  The
+# profile, rather than PULP_DEV_BUILD, is the switch here: a checkout SDK is a
+# developer SDK even when it turns tests off, while a release profile must
+# remove the on-disk watcher.  The definition is public because the
+# watcher-controlled declarations live in a public header and every consumer
+# must compile the same shell contract.
+if(PULP_PROFILE STREQUAL "release")
+    set(_pulp_reload_dev_watcher 0)
+else()
+    set(_pulp_reload_dev_watcher 1)
+endif()
+target_compile_definitions(pulp-format-core PRIVATE
+    PULP_RELOAD_DEV_WATCHER=${_pulp_reload_dev_watcher})
+# A test-only consumer can deliberately compile the gate-off fixture in a
+# developer configure. Its marker suppresses this transitive definition so
+# the fixture has one, unambiguous value instead of contradictory -D flags.
+target_compile_definitions(pulp-format-core INTERFACE
+    "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:PULP_RELOAD_DEV_WATCHER_OVERRIDE>>>:PULP_RELOAD_DEV_WATCHER=${_pulp_reload_dev_watcher}>")
+foreach(_pulp_reload_definition_property COMPILE_DEFINITIONS INTERFACE_COMPILE_DEFINITIONS)
+    get_target_property(_pulp_reload_definitions
+        pulp-format-core ${_pulp_reload_definition_property})
+    set(_pulp_reload_values "")
+    foreach(_pulp_reload_definition IN LISTS _pulp_reload_definitions)
+        if(_pulp_reload_definition MATCHES "PULP_RELOAD_DEV_WATCHER=([01])")
+            list(APPEND _pulp_reload_values "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _pulp_reload_values)
+    list(LENGTH _pulp_reload_values _pulp_reload_value_count)
+    string(JOIN ";" _pulp_reload_definition_text ${_pulp_reload_definitions})
+    if(NOT _pulp_reload_value_count EQUAL 1 OR
+       NOT "${_pulp_reload_values}" STREQUAL "${_pulp_reload_dev_watcher}")
+        message(FATAL_ERROR
+            "pulp-format-core ${_pulp_reload_definition_property} must carry exactly "
+            "the profile watcher binding ${_pulp_reload_dev_watcher}; "
+            "got [${_pulp_reload_definition_text}]")
+    endif()
+endforeach()
+unset(_pulp_reload_definition_property)
+unset(_pulp_reload_definitions)
+unset(_pulp_reload_definition)
+unset(_pulp_reload_values)
+unset(_pulp_reload_value_count)
+unset(_pulp_reload_definition_text)
+unset(_pulp_reload_dev_watcher)
+
 # The view-free hot-reload editor shell. Its header is a small interface; the
 # reload stack it is built on (slot, controller, watcher, dlopen) stays in this
 # TU. Built on the desktop hosts where the reload shells run and are tested.
