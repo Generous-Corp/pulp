@@ -997,10 +997,10 @@ knowing before you touch that file:
   box is followed by a zero-size row for its generated content at the page
   origin; a reader that keeps the last row per node sees every `::before` as
   empty. Use the first positive-area row.
-- **Clips snap with the box paint.** A clipper's box paints on
-  `floor(edge + 0.5)` CSS edges, and so does Chromium's overflow clip; lowering
-  snaps the stored clip the same way (only when a device scale is known), or a
-  rounded track's clipped fill lands one device row off at half-pixel offsets.
+- **Clips snap with the box paint.** In the legacy path, a clipper's box paints on
+  `floor(edge + 0.5)` whole-CSS-pixel edges. With a matching capture device
+  scale, lower the clip and its compositing layer on the device grid instead,
+  or a rounded track's clipped fill lands one device row off at half-pixel offsets.
 - **Clipping travels with the node, NOT with its place in the tree — never put
   `overflow` back on a lowered node.** A tree that carries `overflow` clips by
   DOM parentage, because a renderer applies it to whatever the node's children

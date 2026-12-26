@@ -1593,7 +1593,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                     basis.resolved_face =
                         index.resolved_face_for_layout(node.layout_index);
                     basis.line_metrics = index.line_metrics_for_layout(node.layout_index);
-                    if (device_grid && basis.line_metrics)
+                    if (device_grid && basis.line_metrics &&
+                        index.line_metrics_capture_verified())
                         lowered.attributes["browser_text_metrics_dpr"] =
                             std::to_string(device_scale);
                     // Boxes without the face they were broken against are
@@ -2238,7 +2239,17 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 return "interleaved-paint-order";
             // The renderer's group layer is bounded by the root's box, so a
             // descendant reaching past it would lose that ink.
-            const ClipRect layer = rect_of(owner.page_box);
+            ClipRect layer = rect_of(owner.page_box);
+            // The compositing layer uses the same device-grid edge as the
+            // group's painted box and overflow clips. Comparing a snapped
+            // descendant clip against fractional layer bounds can refuse a
+            // valid group and strip its opacity in the flat fallback.
+            if (device_grid && !owner.rotated) {
+                layer.left = paint_edge(layer.left, dx).page_css;
+                layer.top = paint_edge(layer.top, dy).page_css;
+                layer.right = paint_edge(layer.right, dx).page_css;
+                layer.bottom = paint_edge(layer.bottom, dy).page_css;
+            }
             const bool root_clips = owner.node.style.overflow &&
                                     !owner.node.style.overflow->empty() &&
                                     *owner.node.style.overflow != "visible";

@@ -4,11 +4,13 @@
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/canvas/text_utf8.hpp>
+#include <pulp/runtime/crypto.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 
@@ -588,8 +590,22 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
         font_bytes << fonts_input.rdbuf();
         try {
             const auto report = choc::json::parse(font_bytes.str());
+            const auto bound_hash = member(report, "snapshot_sha256");
+            const bool has_bound_hash = bound_hash.isString();
+            const auto actual_hash = has_bound_hash
+                ? pulp::runtime::sha256_file_hex(snapshot_path, std::uint64_t{1} << 32)
+                : std::optional<std::string>{};
+            const bool hash_matches = has_bound_hash && actual_hash &&
+                bound_hash.getString() == *actual_hash;
+            // New captures bind metrics to the exact snapshot. A mismatched
+            // sidecar contributes no metrics at all. Older sidecars remain
+            // readable, but are explicitly unverified and cannot claim the
+            // device-scale marker downstream.
+            if (hash_matches)
+                index.line_metrics_capture_verified_ = true;
+            const bool accept_runs = !has_bound_hash || hash_matches;
             const auto runs = member(report, "runs");
-            if (runs.isArray()) {
+            if (accept_runs && runs.isArray()) {
                 for (uint32_t i = 0; i < runs.size(); ++i) {
                     const auto run = runs[static_cast<int>(i)];
                     if (!run.isObject()) continue;

@@ -2259,6 +2259,39 @@ TEST_CASE("captured canvas panel follows Chromium's flat paint order",
     CHECK(lowered.counts.root_children == 5);
 }
 
+TEST_CASE("device-grid compositing layers use snapped group bounds",
+          "[browser-capture][native-lowering][paint-order][raster-snap]") {
+    // At DPR 2 the group's left edge snaps to the same device pixel as its
+    // overflow clip. The child begins on that pixel and must stay inside the
+    // opacity layer instead of forcing a flat, alpha-less emission.
+    const auto lowered = lower_snapshot(
+        {
+            .node_names = "[0,1,2,3,3]",
+            .node_types = "[9,1,1,1,1]",
+            .parents = "[-1,0,1,2,3]",
+            .attributes = "[[],[],[],[],[]]",
+            .layout_nodes = "[0,1,2,3,4]",
+            .styles = "[[-1,-1,-1],[-1,-1,-1],[-1,-1,-1],[5,7,9],[-1,-1,9]]",
+            .bounds = "[[0,0,100,40],[0,0,100,40],[0,0,100,40],"
+                      "[10.625,0,10,20],[10.5,0,11,20]]",
+            .paint_orders = "[0,1,1,2,3]",
+            .computed_names = "[\"opacity\",\"overflow\",\"display\"]",
+            .strings = R"J("#document","HTML","BODY","DIV","opacity","0.5",)J"
+                       R"J("overflow","hidden","display","block")J",
+            .extra_top = R"(,"paintDeviceScale":2.0)",
+        },
+        "device-grid-opacity-layer", {}, true, 2.0);
+
+    CHECK(lowered.counts.isolating_groups_nested == 1);
+    CHECK(lowered.counts.isolating_groups_refused == 0);
+    REQUIRE(lowered.root.children.size() == 1);
+    const auto& html = lowered.root.children.front();
+    REQUIRE(html.children.size() == 1);
+    const auto& body = html.children.front();
+    REQUIRE(body.children.size() == 1);
+    CHECK(body.children.front().style.opacity == Catch::Approx(0.5f));
+}
+
 TEST_CASE("a fallback that carries no raster says it paints nothing",
           "[browser-capture][native-lowering]") {
     // The classification is honest and the RENDER is empty: nothing attaches a

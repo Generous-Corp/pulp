@@ -2044,7 +2044,7 @@ async function runCapture(options) {
       "design-tokens", () => evaluateDesignTokens(cdp));
     // Read before time resumes, like every other DOM-derived sidecar: the
     // faces reported have to be the ones the frozen frame was shaped with.
-    const platformFontReport = await progress.time("platform-fonts", () =>
+    let platformFontReport = await progress.time("platform-fonts", () =>
       evaluatePlatformFonts(cdp, snapshot, COMPUTED_STYLES));
     // Whether the native theme painted each form control is decided by who
     // styled it, which only matched-rule origins can say. Written INTO the
@@ -2285,6 +2285,9 @@ async function runCapture(options) {
         formControlTheme,
         documentCanvas,
       }), "utf8"));
+    // Bind measured font metrics to the exact snapshot whose layout they
+    // describe. Consumers can reject a stale sidecar before using its scale.
+    platformFontReport.snapshot_sha256 = sha256(snapshotBytes);
     const interactionReportBytes = interactionReport
       ? serializeJson(interactionReport)
       : "";
