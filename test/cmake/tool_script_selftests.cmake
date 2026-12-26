@@ -107,6 +107,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-gate-host-python-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_gate_host_python.py")
     set_tests_properties(gates-gate-host-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # require_no_skip.py and require_gpu_a2.py convert an owner-run physical
+    # GPU proof skip into a hard failure. Keep their unit tests in the CTest
+    # inventory so source-selftest and changed-surface selection can observe
+    # the fail-closed contract.
+    add_test(NAME require-no-skip-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_require_no_skip.py")
+    set_tests_properties(require-no-skip-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    add_test(NAME require-gpu-a2-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_require_gpu_a2.py")
+    set_tests_properties(require-gpu-a2-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME pick-yaml-python-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_pick_yaml_python.py")
     set_tests_properties(pick-yaml-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
