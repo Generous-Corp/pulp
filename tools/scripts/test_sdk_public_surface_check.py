@@ -77,6 +77,30 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = policy.check(root, "HEAD~1", None)
         self.assertTrue(any("product term" in error for error in errors))
 
+    def test_new_product_term_in_filename_fails(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/private_product.hpp"
+        header.write_text("// neutral implementation\n", encoding="utf-8")
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        inventory["public_headers_by_root"]["core/audio/include"].append("pulp/audio/private_product.hpp")
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
+        self.commit(root, "bad product filename")
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("product term" in error for error in errors))
+
+    def test_compatibility_does_not_allow_new_product_reference(self) -> None:
+        root = self.make_repo()
+        policy_document = json.loads((root / "docs/policies/sdk-public-surface.json").read_text(encoding="utf-8"))
+        policy_document["compatibility_terms"] = {"private product": ["core/audio/include/pulp/audio/neutral.hpp"]}
+        (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(policy_document), encoding="utf-8")
+        neutral = root / "core/audio/include/pulp/audio/neutral.hpp"
+        neutral.write_text("// historical private product reference\n", encoding="utf-8")
+        self.commit(root, "record historical compatibility reference")
+        neutral.write_text("// historical private product reference\n// new private product reference\n", encoding="utf-8")
+        self.commit(root, "add new compatibility reference")
+        errors = policy.check(root, "HEAD~1", None)
+        self.assertTrue(any("product term" in error for error in errors))
+
     def test_control_header_requires_manifest_row(self) -> None:
         root = self.make_repo()
         header = root / "core/audio/include/pulp/audio/missing_control.hpp"

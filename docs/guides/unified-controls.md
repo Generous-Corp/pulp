@@ -47,4 +47,5 @@ boundary explanation.
 Use `python3 tools/scripts/sdk_public_surface_check.py` before opening a PR.
 Use `--sdk-prefix <prefix>` on a staged SDK to verify that every inventoried
 public header is installed and that no example or product tree leaked into the
-prefix.
+prefix. The CMake install flow runs that staged-prefix check automatically, so
+the same boundary is enforced for local SDK installs and release packaging.

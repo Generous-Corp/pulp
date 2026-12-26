@@ -182,6 +182,17 @@ def _changed_paths(root: Path, base: str | None, revision_name: str) -> set[str]
     return {item for item in result.stdout.split("\0") if item}
 
 
+def _added_lines(root: Path, base: str | None, revision_name: str, path: str) -> list[str]:
+    """Return only candidate-side lines added to one path since base."""
+    if not base:
+        return []
+    result = _git(
+        root, "diff", "--no-ext-diff", "--unified=0", "--format=",
+        f"{base}...{revision_name}", "--", path,
+    )
+    return [line[1:] for line in result.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")]
+
+
 def _source_headers(revision: Revision, roots: list[str]) -> list[str]:
     return sorted(
         path for path in revision.files()
@@ -345,15 +356,19 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
     errors.extend(row_errors)
     changed = _changed_paths(root, base, revision.name)
     changed_headers = sorted(path for path in changed if path in source_set)
+    base_revision = Revision(root, base) if base else None
     product_terms = policy["product_terms"]
     compatibility = policy["compatibility_terms"]
     for path in changed_headers:
-        text = revision.text(path)
+        added_text = "\n".join(_added_lines(root, base, revision.name, path))
         for term in product_terms:
-            if _contains_term(path, term) or _contains_term(text, term):
-                allowed = term in compatibility and _matches(path, compatibility[term])
-                if not allowed:
-                    errors.append(f"changed public header introduces product term {term!r}: {path}")
+            new_path_reference = _contains_term(path, term) and (base_revision is None or not base_revision.exists(path))
+            new_content_reference = _contains_term(added_text, term)
+            if new_path_reference or new_content_reference:
+                # Compatibility paths cover historical product vocabulary that
+                # already exists in the candidate's base. They never authorize
+                # a newly added path or content reference.
+                errors.append(f"changed public header introduces product term {term!r}: {path}")
         if _matches(path, policy["control_header_patterns"]):
             referenced = [
                 identity for identity, row in rows.items()
