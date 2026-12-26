@@ -32,7 +32,8 @@ L4_PATHS = [
 class PrepushAffectedTests(unittest.TestCase):
     def setUp(self) -> None:
         clean_env = {k: v for k, v in os.environ.items()
-                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))}
+                     if not k.startswith(("LEASED_BUILD_", "PULP_TARTCI_LEASE_", "PULP_GATE_CALLER_LEASE"))
+                     and k != gate.selftests.GATES_BUILD_DIR_ENV}
         self.enterContext(patch.dict(os.environ, clean_env, clear=True))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -44,10 +45,17 @@ class PrepushAffectedTests(unittest.TestCase):
         (self.build / "build.ninja").touch()
 
     def test_finds_the_current_gate_tree_next_to_empty_build(self) -> None:
+        self.assertNotIn(gate.selftests.GATES_BUILD_DIR_ENV, os.environ)
         (self.root / "build").mkdir()
         self.assertEqual(gate.find_build(self.root, None), self.build)
         self.assertEqual(gate.find_build(self.root, "build-gate"), self.build)
         self.assertIsNone(gate.find_build(self.root, "build-empty"))
+
+    def test_explicit_requested_build_dir_still_selects_a_foreign_mock(self) -> None:
+        foreign = self.root / "foreign-build"
+        foreign.mkdir()
+        (foreign / "CTestTestfile.cmake").touch()
+        self.assertEqual(gate.find_build(self.root, str(foreign)), foreign)
 
     def test_no_configured_tree_is_not_checked(self) -> None:
         (self.build / "CTestTestfile.cmake").unlink()
