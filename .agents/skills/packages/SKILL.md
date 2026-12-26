@@ -586,6 +586,13 @@ project `packages.lock.json` dependencies.
 
 ## Managed tools must declare an update/override path
 
+For a managed Python tool, distinguish the selected version from the installed
+package. An older environment can still have a working launcher. After a pin
+change, verify the tool's own version receipt or distribution metadata in the
+environment behind `pulp tool path <id>`. For Audio Quality Lab, keep the registry
+pin, package version, lock and exported version in sync. File comparisons from
+0.1.3 onward report `provenance.quality_lab_version`.
+
 `tools/packages/validate_registry.py` also validates `tool-registry.json`: its
 `validate_tool_registry` rule fails if any `managed_by_pulp` tool ships without
 a non-empty `pinned_version`. That pin is the anchor for `pulp tool update` and
