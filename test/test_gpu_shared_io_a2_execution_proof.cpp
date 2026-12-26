@@ -221,6 +221,60 @@ TEST_CASE("CPU provider A2 fallback refuses sequence gaps and preserves state",
     REQUIRE(session.release());
 }
 
+TEST_CASE("CPU provider A2 reprime resets sequence and causal history",
+          "[gpu_audio][a2][cpu-provider][reprime]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    auto provider = std::make_unique<CpuSharedIoArenaProvider>();
+    auto program = provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoProgramSession session;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    REQUIRE(session.prepare({std::move(provider), std::move(program)},
+                            {.slots = 2,
+                             .input_bytes_per_slot = bytes,
+                             .output_bytes_per_slot = bytes,
+                             .storage_kind = SharedIoArenaProvider::StorageKind::Staged}));
+
+    std::vector<float> input(spec.block_size), actual(spec.block_size), expected(spec.block_size);
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = std::sin(static_cast<float>(i) * 0.13f);
+    A2CpuReference reference(spec);
+    REQUIRE(reference.valid());
+    REQUIRE(reference.process(input, expected));
+
+    auto lease = session.acquire_input(0, 0);
+    REQUIRE(lease);
+    std::memcpy(lease->bytes.data(), input.data(), bytes);
+    REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(lease->token)));
+    session.service(1);
+    const auto completion = session.pop_completion();
+    REQUIRE(completion);
+    const auto output = session.acquire_output(*completion);
+    REQUIRE(output);
+    std::memcpy(actual.data(), output->bytes.data(), bytes);
+    CHECK(actual == expected);
+    REQUIRE(session.release_output({output->token}));
+
+    REQUIRE(session.reprime_when_quiescent());
+    CHECK(session.preparation_epoch() > lease->token.preparation_epoch);
+
+    lease = session.acquire_input(0, 0);
+    REQUIRE(lease);
+    std::memcpy(lease->bytes.data(), input.data(), bytes);
+    REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(lease->token)));
+    session.service(2);
+    const auto reprime_completion = session.pop_completion();
+    REQUIRE(reprime_completion);
+    const auto reprime_output = session.acquire_output(*reprime_completion);
+    REQUIRE(reprime_output);
+    std::memcpy(actual.data(), reprime_output->bytes.data(), bytes);
+    CHECK(actual == expected);
+    REQUIRE(session.release_output({reprime_output->token}));
+    REQUIRE(session.release());
+}
+
 TEST_CASE("CPU provider A2 fallback handles the sequence wrap boundary",
           "[gpu_audio][a2][cpu-provider][negative]") {
     std::vector<float> weights;

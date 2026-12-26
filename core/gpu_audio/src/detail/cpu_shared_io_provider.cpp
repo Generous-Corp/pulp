@@ -385,6 +385,15 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
         return true;
     }
 
+    bool reprime_when_quiescent() noexcept override {
+        if (!prepared_ || (provider_ != nullptr && provider_->has_accepted_work()))
+            return false;
+        reference_.reset();
+        has_sequence_ = false;
+        last_sequence_ = 0;
+        return true;
+    }
+
     bool release() noexcept override {
         if (provider_ != nullptr && provider_->has_accepted_work())
             return false;

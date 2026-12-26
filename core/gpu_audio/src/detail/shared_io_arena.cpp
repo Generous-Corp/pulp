@@ -436,6 +436,8 @@ void SharedIoArena::begin_retirement() noexcept {
 bool SharedIoArena::reset_when_quiescent() noexcept {
     if (!prepared_ || !terminal_inbox_->quiescent())
         return false;
+    if (program_ && !program_->reprime_when_quiescent())
+        return false;
     return ledger_.reset_when_quiescent();
 }
 
