@@ -31,11 +31,14 @@ from pathlib import Path
 from typing import Callable
 
 # The test list selects this test on a change to the root file (script_test_inputs.py).
-DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt", "tools/deps/cmake_commands.py")
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "sanitizers.yml"
 LABEL = "gate-inventory"
+
+sys.path.insert(0, str(REPO / "tools" / "deps"))
+from cmake_commands import tokenize
 
 ADD_TEST = re.compile(r"add_test\(\s*NAME\s+([\w.\-]+)\s+COMMAND\b(.*?)\)\s*$", re.S | re.M)
 LABELLED = re.compile(
@@ -749,8 +752,19 @@ class SanitizerLaneScriptSelftestTests(unittest.TestCase):
 
 def unregistered_test_classes(cmake: str, module: str, source: str) -> set[str]:
     """Classes of a module that CTest runs class by class, but that no entry names."""
-    active_cmake = "\n".join(line.split("#", 1)[0] for line in cmake.splitlines())
-    named = set(re.findall(rf"\b{re.escape(module)}\.(\w+)", active_cmake))
+    class_arg = re.compile(rf"{re.escape(module)}\.(\w+)")
+    named = set()
+    for command in tokenize(cmake):
+        if command.name != "add_test":
+            continue
+        args = command.values()
+        if args[:1] != ["NAME"] or args[2:3] != ["COMMAND"]:
+            continue
+        for arg in args[3:]:
+            if arg in {"CONFIGURATIONS", "WORKING_DIRECTORY", "COMMAND_EXPAND_LISTS"}:
+                break
+            if match := class_arg.fullmatch(arg):
+                named.add(match[1])
     classes = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
 
     def has_tests(name: str, visiting: set[str] | None = None) -> bool:
@@ -765,7 +779,7 @@ def unregistered_test_classes(cmake: str, module: str, source: str) -> set[str]:
                        for base in node.bases)
 
     with_tests = {name for name in classes if has_tests(name)}
-    return with_tests - named if named else set()
+    return with_tests - named
 
 
 class SplitSelftestRegistrationTests(unittest.TestCase):
@@ -778,8 +792,12 @@ class SplitSelftestRegistrationTests(unittest.TestCase):
         self.source = (REPO / "tools/scripts/test_clean_lane_builds.py").read_text(encoding="utf-8")
 
     def test_every_class_with_tests_is_registered(self) -> None:
-        self.assertIn(f"{self.MODULE}.", self.cmake)
         self.assertEqual(unregistered_test_classes(self.cmake, self.MODULE, self.source), set())
+
+    def test_missing_registrations_are_reported(self) -> None:
+        cmake = 'message(STATUS "add_test(NAME ignored COMMAND python -m unittest test_clean_lane_builds.BuildGuards)")'
+        missing = unregistered_test_classes(cmake, self.MODULE, self.source)
+        self.assertIn("BuildGuards", missing)
 
     def test_control_a_new_class_is_reported(self) -> None:
         source = self.source + "\n\nclass Added(Removal):\n    def test_x(self):\n        pass\n"
@@ -787,7 +805,9 @@ class SplitSelftestRegistrationTests(unittest.TestCase):
 
     def test_inherited_tests_are_discovered_and_comments_do_not_register(self) -> None:
         source = "class Base:\n    def test_x(self):\n        pass\n\nclass Child(Base):\n    pass\n"
-        cmake = "# test_clean_lane_builds.Child\nset_tests_properties(test_clean_lane_builds.Base)"
+        cmake = ('add_test(NAME core COMMAND python -m unittest test_clean_lane_builds.Base)\n'
+                 '# add_test(NAME ignored COMMAND python -m unittest test_clean_lane_builds.Child)\n'
+                 'message(STATUS "test_clean_lane_builds.Child")\n')
         self.assertEqual(unregistered_test_classes(cmake, self.MODULE, source), {"Child"})
 
 

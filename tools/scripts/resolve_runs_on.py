@@ -248,7 +248,8 @@ def is_linux_selector(out: str) -> bool:
     selector = json.loads(out)
     if isinstance(selector, str):
         label = selector.lower()
-        return bool(re.fullmatch(r"ubuntu-(?:latest|[0-9][0-9.]*(?:-[a-z0-9-]+)?)", label)
+        return bool(label in {"ubuntu-latest", "ubuntu-slim", "ubuntu-22.04", "ubuntu-22.04-arm",
+                              "ubuntu-24.04", "ubuntu-24.04-arm"}
                     or re.fullmatch(r"namespace-profile-linux(?:-[a-z0-9-]+)?", label))
     if not isinstance(selector, list) or not selector or not all(isinstance(label, str) for label in selector):
         return False

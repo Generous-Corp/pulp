@@ -44,6 +44,7 @@ class LinuxOnly(unittest.TestCase):
     def test_any_other_selector_falls_back_and_names_the_variable(self):
         for raw in ('"macos-15"', "macos-15", '["self-hosted","macOS"]', '"windows-latest"',
                     '["self-hosted"]', '["self-hosted", 7, "linux"]', '"my-linuxish-runner"',
+                    "ubuntu-24.04.", "ubuntu-24.04-unknown", "ubuntu-99.99",
                     "{not json", "[\n"):
             with self.subTest(raw=raw):
                 selector, err = resolve(variable=raw)
@@ -59,19 +60,33 @@ class LinuxOnly(unittest.TestCase):
     def test_nothing_set_is_the_default(self):
         self.assertEqual(resolve(), ("ubuntu-24.04", ""))
 
-    def test_the_sanitizer_workflow_asks_for_linux(self):
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn('${6:+--require-linux "$6"}', text)
-        call = text[text.index("rtsan=$(resolve"):]
-        invocation = call[:call.index("else")]
-        normalized = " ".join(re.sub(r"\\\s*\n\s*", " ", invocation).split())
+    def assert_linux_resolver_call(self, text: str) -> None:
+        lines = re.sub(r"\\[ \t]*\n[ \t]*", " ", text).splitlines()
+        commands = [" ".join(re.split(r"(?<!\S)#", line, maxsplit=1)[0].split())
+                    for line in lines]
         self.assertIn(
             'rtsan=$(resolve "RealtimeSanitizer (Linux x86_64)" '
             'EXPLICIT_RTSAN_RUNNER_SELECTOR_JSON RTSAN_RUNS_ON_JSON '
             'ubuntu-24.04 "" PULP_SANITIZER_RTSAN_RUNS_ON_JSON)',
-            normalized,
+            commands,
         )
-        self.assertIn('${6:+--require-linux "$6"}', text[:text.index("rtsan=$(resolve")])
+        self.assertTrue(any(
+            line.startswith("python3 tools/scripts/resolve_runs_on.py ")
+            and line.endswith(' ${6:+--require-linux "$6"}')
+            for line in commands
+        ))
+
+    def test_the_sanitizer_workflow_asks_for_linux(self):
+        self.assert_linux_resolver_call(WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_a_commented_resolver_call_does_not_count(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        for executable in ('rtsan=$(resolve', '${6:+--require-linux "$6"}'):
+            with self.subTest(executable=executable):
+                commented = text.replace(executable, "# " + executable)
+                self.assertNotEqual(text, commented)
+                with self.assertRaises(AssertionError):
+                    self.assert_linux_resolver_call(commented)
 
 
 if __name__ == "__main__":
