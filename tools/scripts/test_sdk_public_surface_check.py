@@ -335,6 +335,14 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn("core/audio/include/pulp/audio/performance_gesture.hpp", headers)
 
+        # The directory marker tells changed-surface selection to include
+        # future integration packages, even when their layout is new.
+        roots = [*policy["public_header_roots"], *gate.ADAPTER_HEADER_ROOTS]
+        for include in (ROOT / "integrations/.").rglob("include/pulp"):
+            relative = include.relative_to(ROOT)
+            if {"examples", "tests"}.isdisjoint(relative.parts):
+                self.assertTrue(any(relative.match(pattern) for pattern in roots), relative)
+
     def test_sdk_help_references_public_surface_policy(self) -> None:
         cli = (ROOT / "docs/reference/cli.md").read_text(encoding="utf-8")
         policy = (ROOT / "docs/reference/sdk-public-surface.md").read_text(encoding="utf-8")
