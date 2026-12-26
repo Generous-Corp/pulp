@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -24,7 +25,40 @@ struct NativeRuntimeIdentity {
     std::string backend;
     std::string revision;
     std::uint64_t registry_id = 0;
+    std::uint64_t vendor_id = 0;
+    std::uint64_t device_id = 0;
 };
+
+inline bool same_backend(std::string_view lhs, std::string_view rhs) noexcept {
+    if (lhs.empty() || rhs.empty() || lhs.size() != rhs.size())
+        return false;
+    const auto lower_ascii = [](unsigned char value) constexpr {
+        return value >= 'A' && value <= 'Z' ? static_cast<unsigned char>(value + ('a' - 'A'))
+                                            : value;
+    };
+    for (std::size_t index = 0; index < lhs.size(); ++index) {
+        if (lower_ascii(static_cast<unsigned char>(lhs[index])) !=
+            lower_ascii(static_cast<unsigned char>(rhs[index])))
+            return false;
+    }
+    return true;
+}
+
+inline bool native_runtime_identity_matches_adapter(const NativeRuntimeIdentity& native,
+                                                    std::string_view adapter_name,
+                                                    std::string_view adapter_backend,
+                                                    std::uint64_t adapter_vendor_id,
+                                                    std::uint64_t adapter_device_id) noexcept {
+    if (!native.authenticated || native.registry_id == 0 || native.name.empty() ||
+        native.revision.empty() || native.name != adapter_name ||
+        !same_backend(native.backend, adapter_backend))
+        return false;
+    if (native.vendor_id != 0 && native.vendor_id != adapter_vendor_id)
+        return false;
+    if (native.device_id != 0 && adapter_device_id != 0 && native.device_id != adapter_device_id)
+        return false;
+    return true;
+}
 
 // The observer receives the selected Dawn adapter's observed identity and
 // must prove that the native device it reports is the same adapter. Platforms
@@ -56,6 +90,7 @@ struct SharedIoProviderIdentity {
     bool native_runtime_authenticated = false;
     std::string native_runtime_name;
     std::string native_runtime_backend;
+    std::uint64_t native_runtime_registry_id = 0;
 };
 
 // How far a provider identity reaches. A provider can authenticate itself and

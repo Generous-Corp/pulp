@@ -2,6 +2,7 @@
 #include "detail/a2_wgsl.hpp"
 #include "detail/cpu_shared_io_provider.hpp"
 #include "detail/shared_io_program_session.hpp"
+#include "detail/shared_io_provider_identity.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -43,6 +44,37 @@ A2ProgramSpec make_spec(A2Kind kind, std::vector<float>& weights,
             .offsets = {.layers = offsets, .head = offset, .scale = offset + 16 * c + 1}};
 }
 } // namespace
+
+TEST_CASE("A2 provider identity accepts a matched observer backend and device",
+          "[gpu_audio][a2][identity]") {
+    NativeRuntimeIdentity observer{.authenticated = true,
+                                   .name = "Apple GPU",
+                                   .backend = "Metal",
+                                   .revision = "metal-registry-1",
+                                   .registry_id = 1,
+                                   .vendor_id = 0x106b,
+                                   .device_id = 7};
+    CHECK(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+}
+
+TEST_CASE("A2 provider identity rejects mismatched observer backend or device",
+          "[gpu_audio][a2][identity][negative]") {
+    NativeRuntimeIdentity observer{.authenticated = true,
+                                   .name = "Apple GPU",
+                                   .backend = "Metal",
+                                   .revision = "metal-registry-1",
+                                   .registry_id = 1,
+                                   .vendor_id = 0x106b,
+                                   .device_id = 7};
+    observer.backend = "Vulkan";
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.backend = "Metal";
+    observer.device_id = 8;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.device_id = 7;
+    observer.registry_id = 0;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+}
 
 TEST_CASE("A2 private execution proof is deterministic and causal", "[gpu_audio][a2][execution]") {
     for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {

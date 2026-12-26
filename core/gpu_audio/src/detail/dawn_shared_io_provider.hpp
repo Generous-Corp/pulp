@@ -157,7 +157,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::string backend;
         // Native runtime identity is observed independently from AdapterInfo.
         std::string native_runtime_name;
+        std::string native_runtime_backend;
         std::string native_runtime_revision;
+        std::uint64_t native_runtime_registry_id = 0;
         std::uint32_t vendor_id = 0;
         std::uint32_t device_id = 0;
     };
