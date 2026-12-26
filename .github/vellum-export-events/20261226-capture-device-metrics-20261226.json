@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "event_id": "20261226-capture-device-metrics-20261226",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-26T08:45:58Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/view/src/view_paint.cpp"
+  ],
+  "vellum_inherits": true,
+  "rationale": "The renderer consumes captured device-grid paint metadata for plain opacity layers so imported compositing matches the importer bounds. Vellum should inherit this generic paint-layer correction on its next re-export.",
+  "covers_commits": [
+    "951ab4efe688be3bfdc05bb070632f47cf416710"
+  ]
+}

@@ -170,11 +170,10 @@ TEST_CASE("plain captured opacity layers use the snapped paint rectangle",
     pulp::canvas::RecordingCanvas canvas;
     v.paint_all(canvas);
 
-    const auto it = std::find_if(canvas.commands().begin(), canvas.commands().end(),
-                                 [](const auto& command) {
-                                     return command.type ==
-                                            pulp::canvas::DrawCommand::Type::save_layer;
-                                 });
+    const auto it =
+        std::find_if(canvas.commands().begin(), canvas.commands().end(), [](const auto& command) {
+            return command.type == pulp::canvas::DrawCommand::Type::save_layer;
+        });
     REQUIRE(it != canvas.commands().end());
     CHECK(it->f[0] == Catch::Approx(-0.125f));
     CHECK(it->f[1] == Catch::Approx(-0.25f));

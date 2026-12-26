@@ -520,8 +520,8 @@ View::EffectLayerState View::push_effect_layers(canvas::Canvas& canvas) {
     // geometry or filter extent rather than merely admitting the painted edge.
     const bool captured_opacity_layer =
         has_captured_box_paint_rect() && opacity_ < 1.0f && !needs_backdrop_layer &&
-        !needs_mask_layer && !needs_blend_layer && filter_blur_ <= 0.0f &&
-        filter_chain_.empty() && !(effect_ && effect_->needs_layer());
+        !needs_mask_layer && !needs_blend_layer && filter_blur_ <= 0.0f && filter_chain_.empty() &&
+        !(effect_ && effect_->needs_layer());
     const Rect layer_paint = captured_opacity_layer ? self_paint_bounds() : local_bounds();
     const float layer_x = layer_paint.x - pad_l;
     const float layer_y = layer_paint.y - pad_t;
@@ -595,8 +595,8 @@ View::EffectLayerState View::push_effect_layers(canvas::Canvas& canvas) {
             // So the blend layer is the outer one. `layers_pushed` is what the
             // restore below pops, so counting both keeps the stack balanced.
             if (needs_blend_layer) {
-                canvas.save_layer_with_blend(layer_x, layer_y, layer_w, layer_h,
-                                             1.0f, 0.0f, mix_blend_mode_);
+                canvas.save_layer_with_blend(layer_x, layer_y, layer_w, layer_h, 1.0f, 0.0f,
+                                             mix_blend_mode_);
                 ++layers_pushed;
             }
             // The INNER filter layer takes the same bounds. Growing only the
@@ -605,21 +605,19 @@ View::EffectLayerState View::push_effect_layers(canvas::Canvas& canvas) {
             // clip. A filter applies to the element's whole rendering, shadow
             // included, so admitting it here is also what CSS asks for.
             const auto chain = to_canvas_filter_chain(filter_chain_);
-            canvas.save_layer_with_filters(layer_x, layer_y, layer_w, layer_h,
-                                            opacity_, chain.data(),
-                                            static_cast<int>(chain.size()));
+            canvas.save_layer_with_filters(layer_x, layer_y, layer_w, layer_h, opacity_,
+                                           chain.data(), static_cast<int>(chain.size()));
             ++layers_pushed;
         } else if (needs_blend_layer) {
             // saveLayer with explicit blend mode for CSS / RN `mix-blend-mode`.
-            canvas.save_layer_with_blend(layer_x, layer_y, layer_w, layer_h,
-                                         opacity_, filter_blur_, mix_blend_mode_);
+            canvas.save_layer_with_blend(layer_x, layer_y, layer_w, layer_h, opacity_, filter_blur_,
+                                         mix_blend_mode_);
         } else {
             // Not blend-specific. An opacity or blur layer sized to the box
             // clipped its outset shadows the same way; blend is only where it
             // was noticed, because it is the one layer whose visual signature
             // makes a missing halo obvious.
-            canvas.save_layer(layer_x, layer_y, layer_w, layer_h,
-                              opacity_, filter_blur_);
+            canvas.save_layer(layer_x, layer_y, layer_w, layer_h, opacity_, filter_blur_);
         }
         // Every branch above except the effect chain and the filter branch
         // pushes exactly one layer, and those two count their own.
