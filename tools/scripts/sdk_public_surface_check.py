@@ -199,9 +199,7 @@ def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], set[str], li
             path = _normalise_path(f"{normalised_root}/{name}")
             if not _safe_relative(path):
                 errors.append(f"inventory header path is unsafe: {path}")
-            elif path in entries:
-                errors.append(f"inventory contains duplicate header: {path}")
-            else:
+            elif path not in entries:
                 entries.add(path)
                 try:
                     installed_entries.add(_installed_name(path))

@@ -2,11 +2,13 @@
   "schema_version": 1,
   "public_header_roots": [
     "core/*/include/pulp",
+    "core/view/audio/include/pulp",
     "integrations/legacy-platform-hosts/*/include/pulp",
     "integrations/pulp-native/include/pulp",
     "inspect/include/pulp",
     "tools/audio/analysis/include/pulp",
     "tools/cli/gpu_health/include/pulp",
+    "tools/cli/gpu_health/include/pulp_tooling",
     "tools/testing/rt_allocation_probe/include/pulp"
   ],
   "inventory": "docs/status/consumption-profiles.json",
@@ -38,6 +40,9 @@
     "core/scene/include/pulp/scene/scene_graph.hpp",
     "core/scene/include/pulp/scene/scene_stats.hpp",
     "core/scene/include/pulp/scene/sidecar.hpp"
+    ,"inspect/include/pulp/inspect/capability_definitions.inc",
+    "inspect/include/pulp/inspect/control_registry_digest.inc",
+    "inspect/include/pulp/inspect/protocol_methods.inc"
   ],
   "control_markers": [
     "control",
