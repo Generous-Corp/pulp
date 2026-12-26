@@ -1380,8 +1380,7 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
                                        std::size_t output_bytes,
                                        SlotResources& resources) noexcept {
     if (!impl_ || !impl_->accepting || input_bytes == 0 || output_bytes == 0 ||
-        input_bytes % sizeof(float) != 0 ||
-        output_bytes % sizeof(float) != 0) {
+        input_bytes % sizeof(float) != 0 || output_bytes % sizeof(float) != 0) {
         return false;
     }
     for (const auto* existing : impl_->slots)
@@ -2256,10 +2255,9 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
             for (const auto& prior : handles) {
                 if (&prior == &handle)
                     break;
-                if (prior.slot == handle.slot ||
-                    (prior.input_buffer == handle.input_buffer &&
-                     prior.output_buffer == handle.output_buffer &&
-                     prior.generation == handle.generation))
+                if (prior.slot == handle.slot || (prior.input_buffer == handle.input_buffer &&
+                                                  prior.output_buffer == handle.output_buffer &&
+                                                  prior.generation == handle.generation))
                     return false;
             }
         }
@@ -2434,13 +2432,11 @@ bool DawnSharedIoProvider::submit_a2_program(
     return submit_a2_program(resources, token, std::move(inbox), 0);
 }
 
-bool DawnSharedIoProvider::submit_a2_program(
-    const SlotResources& resources, SlotToken token,
-    std::shared_ptr<SharedIoTerminalInbox> inbox,
-    std::uint64_t preparation_generation) noexcept {
+bool DawnSharedIoProvider::submit_a2_program(const SlotResources& resources, SlotToken token,
+                                             std::shared_ptr<SharedIoTerminalInbox> inbox,
+                                             std::uint64_t preparation_generation) noexcept {
     if (a2_failed() || impl_->a2->timed_out_map ||
-        (preparation_generation != 0 &&
-         impl_->a2->generation != preparation_generation))
+        (preparation_generation != 0 && impl_->a2->generation != preparation_generation))
         return false;
     auto& plan = *impl_->a2;
     if (plan.has_submitted_sequence &&
@@ -2684,9 +2680,9 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
     auto* slot = static_cast<Impl::Slot*>(resources.opaque);
     if (!impl_ || !impl_->accepting || !terminal_inbox || !slot ||
         std::find(impl_->slots.begin(), impl_->slots.end(), slot) == impl_->slots.end() ||
-        slot->retired ||
-        token.slot != slot->index || slot->submission.accepted || resources.input != slot->input ||
-        resources.output != slot->output || resources.input_size != slot->input_logical_bytes ||
+        slot->retired || token.slot != slot->index || slot->submission.accepted ||
+        resources.input != slot->input || resources.output != slot->output ||
+        resources.input_size != slot->input_logical_bytes ||
         resources.output_size != slot->output_logical_bytes ||
         (impl_->options.fault == Fault::RejectBeforeSubmit &&
          impl_->options.fault_slot == slot->index)) {
@@ -2856,13 +2852,11 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         }
         auto pass = encoder.BeginComputePass(&descriptor);
         pass.SetPipeline(a2->pipeline);
-        const auto binding = std::find_if(a2->slots.begin(), a2->slots.end(),
-                                          [&](const auto& candidate) {
-                                              return candidate.physical_slot == slot &&
-                                                     candidate.index == slot->index &&
-                                                     candidate.generation == slot->handle_generation &&
-                                                     candidate.bind_group;
-                                          });
+        const auto binding =
+            std::find_if(a2->slots.begin(), a2->slots.end(), [&](const auto& candidate) {
+                return candidate.physical_slot == slot && candidate.index == slot->index &&
+                       candidate.generation == slot->handle_generation && candidate.bind_group;
+            });
         if (binding == a2->slots.end()) {
             pass.End();
             (void)impl_->pop_error_scopes();

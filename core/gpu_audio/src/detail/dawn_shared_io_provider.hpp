@@ -230,8 +230,7 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
                             std::span<const SlotBufferHandle> slots) noexcept;
     bool submit_a2_program(const SlotResources&, SlotToken,
                            std::shared_ptr<SharedIoTerminalInbox>) noexcept;
-    bool submit_a2_program(const SlotResources&, SlotToken,
-                           std::shared_ptr<SharedIoTerminalInbox>,
+    bool submit_a2_program(const SlotResources&, SlotToken, std::shared_ptr<SharedIoTerminalInbox>,
                            std::uint64_t preparation_generation) noexcept;
     bool release_a2_program() noexcept;
     // Generation-qualified lifecycle calls are used by a prepared wrapper.

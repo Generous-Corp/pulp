@@ -189,8 +189,7 @@ TEST_CASE("Dawn A2 bindings retain exact physical slots and compact large indice
                                   spec.block_size * sizeof(float), unprepared_resources));
     SharedIoArenaProvider::SlotBufferHandle prepared_handle;
     REQUIRE(provider->acquire_slot_buffers(prepared_resources, prepared_handle));
-    const std::array<SharedIoArenaProvider::SlotBufferHandle, 1> prepared_handles{
-        prepared_handle};
+    const std::array<SharedIoArenaProvider::SlotBufferHandle, 1> prepared_handles{prepared_handle};
     auto program = provider->make_a2_program(spec);
     REQUIRE(program);
     REQUIRE(program->prepare(*provider, prepared_handles));
