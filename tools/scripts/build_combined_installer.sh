@@ -495,6 +495,9 @@ PLUGIN_ENTRIES=""    # one "pluginIndex<TAB>pluginName<TAB>choiceId" line per fo
 # hashes are the guard against the failure mode where pkgbuild/productbuild
 # silently packages a different bundle than the signed source bundle.
 declare -a P_PAYLOAD_BUNDLE=() P_PAYLOAD_DIR=() P_PAYLOAD_EXECUTABLE=() P_PAYLOAD_SHA256=() P_PAYLOAD_DIGEST=() P_PAYLOAD_PACKAGE=() P_PAYLOAD_ID=() P_PAYLOAD_CHOICE=()
+# Every component, including generic content, is bound to its private staged
+# root and package receipt. The archive gate below compares all of them.
+declare -a P_COMPONENT_ROOT=() P_COMPONENT_PACKAGE=() P_COMPONENT_ID=()
 # Private component roots whose signed bytes will be packaged. The optional
 # manifest is generated from these roots rather than from caller-owned inputs.
 declare -a SIGNED_PAYLOAD_ROOTS=()
@@ -552,7 +555,7 @@ verify_product_payload_identities() {
   # well as the executable, so correct bytes in the wrong directory fail.
   local archive="$1" expanded="$STAGE/expanded-product" i bundle install_dir executable expected digest
   local component candidate match got packaged_digest
-  [[ "${#P_PAYLOAD_BUNDLE[@]}" -gt 0 ]] || return 0
+  [[ "${#P_COMPONENT_ROOT[@]}" -gt 0 ]] || return 0
   # pkgutil --expand-full requires a destination that does not already exist.
   # Do not pre-create it: the real macOS tool rejects an existing directory,
   # while a permissive test double would otherwise hide that release failure.
@@ -588,6 +591,19 @@ verify_product_payload_identities() {
       exit 2
     }
     echo "  verified packaged payload: $bundle/$executable sha256=$got bundle-digest=$packaged_digest"
+  done
+  # Generic components have no bundle executable to bind, so compare their
+  # complete extracted payload and PackageInfo after the bundle-specific gates.
+  # This keeps the established executable diagnostics while covering
+  # content-only and mixed installers.
+  for ((i=0; i<${#P_COMPONENT_ROOT[@]}; i++)); do
+    # Put option-like filter arguments before `--` so component package names
+    # beginning with `--` remain literal positional values.  argparse honors
+    # the terminator and passes the expanded archive identity through intact.
+    python3 "$HERE/combined_installer_payload.py" payload \
+      "${APPLEDOUBLE_FILTER_ARGS[@]}" -- "$expanded" \
+      "${P_COMPONENT_PACKAGE[$i]}" "${P_COMPONENT_ID[$i]}" \
+      "${P_COMPONENT_ROOT[$i]}" || exit 2
   done
 }
 # ── Installer panes ─────────────────────────────────────────────────────────
@@ -720,6 +736,8 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
   case "$k" in
     au|vst3|clap)
       p="$(stage_stripped_plugin "$k" "$p")" || exit 2
+      python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+        "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
       deep_sign "$p";;
     aax)
       verify_presigned_aax "$p"
@@ -763,6 +781,9 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     --identifier "com.pulp.$NAME.$cid.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+${SCRIPT_ARGS[@]}}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
+  P_COMPONENT_ROOT+=("$plugin_root")
+  P_COMPONENT_PACKAGE+=("$f")
+  P_COMPONENT_ID+=("com.pulp.$NAME.$cid.pkg")
   SIGNED_PAYLOAD_ROOTS+=("$plugin_root")
   case "$k" in au) d="Logic, GarageBand";; vst3) d="Most DAWs";; clap) d="REAPER, Bitwig";;
                aax) d="Pro Tools";; esac
@@ -792,6 +813,8 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     echo "  uninstaller → $app_base.app/Contents/Resources/uninstall.sh"
     UNINSTALL_PLACED=1
   fi
+  python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+    "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
   deep_sign "$p" "$ent"
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
   r="$STAGE/root-$id"; mkdir -p "$r/Applications"
@@ -846,6 +869,9 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     "${SCRIPT_ARGS[@]+"${SCRIPT_ARGS[@]}"}" \
     --install-location / "$STAGE/comp/$f" >/dev/null
+  P_COMPONENT_ROOT+=("$r")
+  P_COMPONENT_PACKAGE+=("$f")
+  P_COMPONENT_ID+=("com.pulp.$NAME.$id.pkg")
   SIGNED_PAYLOAD_ROOTS+=("$r")
   add_ref "$id" "$t" "$t" "$f"
   if [[ -n "${A_GROUP[$i]}" ]]; then
@@ -924,10 +950,15 @@ for ((i=0; i<${#C_TITLE[@]}; i++)); do
   r="$STAGE/root-$id"; mkdir -p "$r$dest"
   ditto --norsrc "$src/." "$r$dest/"
   if command -v xattr >/dev/null 2>&1; then xattr -rc "$r$dest"; fi
+  python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+    "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$r"
   f="$id.pkg"
   pkgbuild --root "$r" "${APPLEDOUBLE_FILTER_ARGS[@]}" \
     --identifier "com.pulp.$NAME.$id.pkg" --version "$VERSION" \
     --install-location / "$STAGE/comp/$f" >/dev/null
+  P_COMPONENT_ROOT+=("$r")
+  P_COMPONENT_PACKAGE+=("$f")
+  P_COMPONENT_ID+=("com.pulp.$NAME.$id.pkg")
   SIGNED_PAYLOAD_ROOTS+=("$r")
   add_ref "$id" "$t" "$desc" "$f"
   CHOICES="$CHOICES<line choice=\"$id\"/>"   # content sits at the top level
@@ -947,13 +978,28 @@ cat > "$STAGE/distribution.xml" <<XML
 </installer-gui-script>
 XML
 PKG="$OUT/$NAME-$VERSION.pkg"
+# Keep caller-visible artifacts untouched until the complete archive has
+# passed extraction and signing. A failed retry must not publish a new manifest
+# beside an older package, and the manifest path must not alias the package.
+if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
+  manifest_parent="$(cd "$(dirname "$SIGNED_PAYLOAD_MANIFEST")" && pwd)"
+  manifest_path="$manifest_parent/$(basename "$SIGNED_PAYLOAD_MANIFEST")"
+  pkg_path="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
+  [[ "$manifest_path" != "$pkg_path" ]] || {
+    echo "error: signed payload manifest must not alias the installer package" >&2
+    exit 2
+  }
+  SIGNED_PAYLOAD_MANIFEST_TMP="$STAGE/signed-payload-manifest.json"
+else
+  SIGNED_PAYLOAD_MANIFEST_TMP=""
+fi
 # Build the optional signed staging manifest before productbuild. It records
 # the exact private roots after all bundle signing and before product archive
 # assembly, so consumers can compare extracted bytes without trusting their
 # original build tree as both source and proof.
 if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
   python3 "$HERE/combined_installer_payload.py" write-manifest \
-    "$SIGNED_PAYLOAD_MANIFEST" "${SIGNED_PAYLOAD_ROOTS[@]}" \
+    "$SIGNED_PAYLOAD_MANIFEST_TMP" "${SIGNED_PAYLOAD_ROOTS[@]}" \
     "${APPLEDOUBLE_FILTER_ARGS[@]}"
 fi
 
@@ -968,6 +1014,7 @@ fi
 # routes the private-key use through productsign, which is authorized, and
 # yields a byte-equivalent signed archive.
 _unsigned_pkg="$STAGE/$NAME-$VERSION-unsigned.pkg"
+_signed_pkg="$STAGE/$NAME-$VERSION-signed.pkg"
 productbuild --distribution "$STAGE/distribution.xml" --package-path "$STAGE/comp" \
   ${RESOURCE_ARGS:+--resources "$STAGE/resources"} \
   "$_unsigned_pkg" >/dev/null
@@ -984,7 +1031,7 @@ verify_product_payload_identities "$_unsigned_pkg"
   exit 1
 }
 productsign --sign "$INST_ID" --keychain "$PULP_SIGN_KEYCHAIN" \
-  "$_unsigned_pkg" "$PKG" >/dev/null
+  "$_unsigned_pkg" "$_signed_pkg" >/dev/null
 rm -f "$_unsigned_pkg"
 if [[ "$NOTARIZE" == 1 ]]; then
   _notarized=0
@@ -1001,7 +1048,7 @@ if [[ "$NOTARIZE" == 1 ]]; then
     # a build that stopped. Falling through to notarytool is strictly better:
     # it needs no project, only the key.
     if pulp_run_with_heartbeat "notarization ($CLI)" "$NOTARIZE_HEARTBEAT_SECS" \
-         "$CLI" ship notarize --path "$PKG"; then
+         "$CLI" ship notarize --path "$_signed_pkg"; then
       _notarized=1
     else
       echo "  note: '$CLI ship notarize' declined here (it resolves a project" >&2
@@ -1023,12 +1070,17 @@ if [[ "$NOTARIZE" == 1 ]]; then
       exit 1
     fi
     pulp_run_with_heartbeat "notarization" "$NOTARIZE_HEARTBEAT_SECS" \
-      xcrun notarytool submit "$PKG" \
+    xcrun notarytool submit "$_signed_pkg" \
       --key "$PULP_NOTARY_KEY_PATH" --key-id "$PULP_NOTARY_KEY_ID" \
       --issuer "$PULP_NOTARY_ISSUER_ID" --wait
-    xcrun stapler staple "$PKG"
+    xcrun stapler staple "$_signed_pkg"
   fi
-  xcrun stapler validate "$PKG"
+  xcrun stapler validate "$_signed_pkg"
+fi
+mv -f "$_signed_pkg" "$PKG"
+if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
+  mkdir -p "$(dirname "$SIGNED_PAYLOAD_MANIFEST")"
+  mv -f "$SIGNED_PAYLOAD_MANIFEST_TMP" "$SIGNED_PAYLOAD_MANIFEST"
 fi
 echo "OK → $PKG"
 # staging tree removed by the EXIT trap

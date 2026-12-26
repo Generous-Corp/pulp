@@ -87,14 +87,21 @@ def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
 
 
 def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path]) -> None:
-    bundle_suffixes = {".app", ".component", ".vst3", ".clap", ".aaxplugin", ".bundle"}
+    bundle_suffixes = {".app", ".component", ".vst3", ".clap", ".aaxplugin",
+                       ".bundle", ".appex", ".xpc", ".plugin"}
     expected = None
     for bundle in bundles:
-        if not bundle.exists():
-            continue
         bundle = bundle.absolute()
+        if not bundle.exists():
+            raise ValueError(f"missing provider scan root: {bundle}")
+        # A provider is provenance evidence only when every path component from
+        # the scan root is literal. Resolve the root once, then compare each
+        # provider with that resolved root plus its *literal* relative path.
+        # This tolerates macOS's /var → /private/var alias while rejecting a
+        # linked containing bundle or parent that escapes private staging.
+        scan_root = bundle.resolve(strict=True)
         entries = subprocess.check_output(
-            ["find", "-L", bundle, "-iname", VELLUM_PROVIDER, "-print0"],
+            ["find", bundle, "-iname", VELLUM_PROVIDER, "-print0"],
         )
         for entry in entries.split(b"\0")[:-1]:
             provider = Path(os.fsdecode(entry))
@@ -107,9 +114,10 @@ def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path])
             # Derive the containing bundle from the literal Contents boundary
             # so content roots receive the same policy as top-level bundles.
             containing = bundle.joinpath(*relative.parts[:-3]) if len(relative.parts) > 3 else bundle
-            if (containing.suffix.casefold() not in bundle_suffixes
-                    or provider.resolve(strict=True) != containing.resolve(strict=True) / relative.parts[-3]
-                    / relative.parts[-2] / relative.parts[-1]
+            containing_is_bundle = containing.suffix.casefold() in bundle_suffixes
+            expected_provider = scan_root.joinpath(*relative.parts)
+            if (not containing_is_bundle
+                    or provider.resolve(strict=True) != expected_provider
                     or not stat.S_ISREG(provider.lstat().st_mode)):
                 raise ValueError(f"unexpected Vellum UI provider path: {provider}")
             if expected is None:
@@ -127,24 +135,44 @@ def signed_payload_manifest(roots: list[Path], filters: list[str]) -> dict[str, 
     """
     patterns = [re.compile(pattern) for pattern in filters]
     result: dict[str, list[str]] = {}
+    paths: dict[str, str] = {}
+
+    def add_entry(relative: str, identity: list[str]) -> None:
+        folded = relative.casefold()
+        if folded in paths:
+            raise ValueError(f"signed payload roots overlap at {relative}")
+        ancestors = folded.split("/")
+        for index in range(1, len(ancestors)):
+            if "/".join(ancestors[:index]) in paths:
+                raise ValueError(f"signed payload roots overlap at {relative}")
+        prefix = folded + "/"
+        if any(existing.startswith(prefix) for existing in paths):
+            raise ValueError(f"signed payload roots overlap at {relative}")
+        paths[folded] = relative
+        result[relative] = identity
+
+    def walk(root: Path, path: Path) -> None:
+        relative = path.relative_to(root).as_posix()
+        if relative != "." and any(pattern.search(relative) for pattern in patterns):
+            return
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            add_entry(relative, ["link", os.readlink(path)])
+        elif stat.S_ISREG(mode):
+            add_entry(relative, ["file", file_digest(path)])
+        elif stat.S_ISDIR(mode):
+            with os.scandir(path) as entries:
+                children = sorted(entry.name for entry in entries)
+            for name in children:
+                walk(root, path / name)
+        else:
+            raise ValueError(f"unsupported signed payload entry: {path}")
+
     for root in roots:
         root = root.absolute()
         if not stat.S_ISDIR(root.lstat().st_mode):
             raise ValueError(f"signed payload root must be a real directory: {root}")
-        for path in sorted(root.rglob("*")):
-            relative = path.relative_to(root).as_posix()
-            if any(pattern.search(relative) for pattern in patterns):
-                continue
-            mode = path.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                identity = ["link", os.readlink(path)]
-            elif stat.S_ISREG(mode):
-                identity = ["file", file_digest(path)]
-            else:
-                continue
-            if relative in result:
-                raise ValueError(f"signed payload roots overlap at {relative}")
-            result[relative] = identity
+        walk(root, root)
     return dict(sorted(result.items()))
 
 
@@ -156,6 +184,23 @@ def write_signed_payload_manifest(output: Path, roots: list[Path], filters: list
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def verify_component_payload(expanded: Path, package: str, identifier: str,
+                             staged_root: Path, filters: list[str]) -> None:
+    """Compare one extracted component's identity and every payload entry."""
+    component = expanded / package
+    info = ET.parse(component / "PackageInfo").getroot()
+    if (info.tag != "pkg-info" or info.get("identifier") != identifier
+            or info.get("install-location") != "/"):
+        raise ValueError(f"component identity/install-location mismatch: {package}")
+    payload = component / "Payload"
+    if not stat.S_ISDIR(payload.lstat().st_mode):
+        raise ValueError(f"component payload was not expanded: {package}")
+    expected = signed_payload_manifest([staged_root], filters)
+    actual = signed_payload_manifest([payload], filters)
+    if actual != expected:
+        raise ValueError(f"component payload differs from staged root: {package}")
 
 
 def bundle_digest(bundle: Path, filters: list[str]) -> str:
@@ -264,6 +309,12 @@ def main() -> int:
     manifest.add_argument("output", type=Path)
     manifest.add_argument("roots", nargs="*", type=Path)
     manifest.add_argument("--filter", action="append", default=[])
+    payload = commands.add_parser("payload")
+    payload.add_argument("expanded", type=Path)
+    payload.add_argument("package")
+    payload.add_argument("identifier")
+    payload.add_argument("staged_root", type=Path)
+    payload.add_argument("--filter", action="append", default=[])
     args = parser.parse_args()
     if args.command == "verify-vellum-provider":
         try:
@@ -277,6 +328,9 @@ def main() -> int:
             print(bundle_digest(args.bundle, args.filter))
         elif args.command == "write-manifest":
             write_signed_payload_manifest(args.output, args.roots, args.filter)
+        elif args.command == "payload":
+            verify_component_payload(args.expanded, args.package, args.identifier,
+                                     args.staged_root, args.filter)
         else:
             verify_component(args.expanded, args.package, args.identifier, args.choice,
                              args.install_dir, args.bundle, args.executable)
