@@ -89,6 +89,8 @@ jobs:
   android-build:
     needs: resolve-runners
     strategy:
+      # One ABI failing must not cancel the other's result.
+      fail-fast: false
       matrix: ${{ fromJSON(needs.resolve-runners.outputs.matrix) }}
     runs-on: ${{ fromJSON(matrix.runs_on_json) }}
     timeout-minutes: 30
