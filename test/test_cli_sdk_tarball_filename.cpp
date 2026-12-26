@@ -113,7 +113,11 @@ TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on P
           "[cli][cache]") {
     namespace fs = std::filesystem;
     const pulp::test::ScopedTempDir dir("pulp-tar-");
-    const auto& root = dir.path;
+    // Keep the positive fixture's input path space-free. The production helper
+    // intentionally falls back when a Windows path contains spaces, so using
+    // the absolute temporary path here would make this assertion depend on the
+    // user's profile directory.
+    const auto root = dir.path.filename();
     fs::create_directories(root / "System32");
     CHECK(pulp::cli::windows_tar_program(root.string()) == "tar");
 
@@ -127,4 +131,5 @@ TEST_CASE("windows_tar_program: Windows uses its own tar, not the first one on P
     fs::create_directories(spaced / "System32");
     std::ofstream(spaced / "System32" / "tar.exe") << "";
     CHECK(pulp::cli::windows_tar_program(spaced.string()) == "tar");
+    fs::remove_all(root);
 }
