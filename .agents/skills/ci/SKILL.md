@@ -1945,6 +1945,10 @@ nightly `schedule`, and on `workflow_dispatch`. Consequences worth holding:
   with nobody assigned to it. The API-floor probe now runs pre-merge in
   `android-run-fixtures`, which closes that specific class; a general Android
   compile break still has no pre-merge gate.
+- The app is built with `PULP_ANDROID_VELLUM_UI` off, so this workflow never
+  compiles `integrations/pulp-vellum-android/`. That path is in the push filter
+  for the change that turns the option on. Until then, build it with
+  `-Ppulp.android.vellumUi=true` and a local Vellum SDK.
 - To validate an Android fix BEFORE merging, dispatch the workflow on the branch
   (`workflow_dispatch`) and read `android-build` there. A PR run cannot tell you.
 - When reading history, filter runs by `event` — mixing `pull_request` runs into
