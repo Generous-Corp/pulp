@@ -8,6 +8,7 @@
 // latency, state, and restart needs.
 
 #include "plugin_slot_clap_internal.hpp"
+#include "clap_descriptor_metadata.hpp"
 #include "plugin_identity_internal.hpp"
 #include "plugin_slot_process_request.hpp"
 
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <thread>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -130,6 +132,27 @@ class ClapSlot final : public detail::RequestDrivenSlot {
     void attach_plugin(const clap_plugin_t* plugin, PluginInfo filled) {
         plugin_ = plugin;
         info_ = std::move(filled);
+        if (plugin_->desc)
+            detail::apply_clap_descriptor(info_, *plugin_->desc);
+        // The descriptor tells us the category. Only the initialized instance
+        // can distinguish a zero-input instrument from one with audio inputs.
+        const int inputs = declared_port_channels(true, &info_.supports_sidechain);
+        const int outputs = declared_port_channels(false);
+        if (inputs >= 0)
+            info_.num_inputs = inputs;
+        if (outputs >= 0)
+            info_.num_outputs = outputs;
+        auto* notes = static_cast<const clap_plugin_note_ports_t*>(
+            plugin_->get_extension(plugin_, CLAP_EXT_NOTE_PORTS));
+        if (notes && notes->count && notes->get) {
+            const auto has_note_port = [&](bool input) {
+                clap_note_port_info_t port{};
+                return notes->count(plugin_, input) > 0 && notes->get(plugin_, 0, input, &port) &&
+                       port.supported_dialects != 0;
+            };
+            info_.supports_midi_in = has_note_port(true);
+            info_.supports_midi_out = has_note_port(false);
+        }
         cache_params();
         cache_gui();
         // PluginInfo::has_editor is part of the scanned descriptor, so report
@@ -159,15 +182,21 @@ class ClapSlot final : public detail::RequestDrivenSlot {
     // Declared channel count of the plugin's first audio port, or -1 when the
     // plugin exposes no audio-ports extension (in which case nothing is known
     // and nothing is policed).
-    int declared_port_channels(bool is_input) const {
+    int declared_port_channels(bool is_input, bool* has_aux = nullptr) const {
         if (!plugin_) return -1;
         auto* ext = (const clap_plugin_audio_ports_t*)plugin_->get_extension(
             plugin_, CLAP_EXT_AUDIO_PORTS);
         if (!ext || !ext->count || !ext->get) return -1;
-        if (ext->count(plugin_, is_input) == 0) return 0;
+        const auto count = ext->count(plugin_, is_input);
+        if (has_aux)
+            *has_aux = count > 1;
+        if (count == 0)
+            return 0;
         clap_audio_port_info_t port{};
-        if (!ext->get(plugin_, 0, is_input, &port)) return -1;
-        return (int)port.channel_count;
+        if (!ext->get(plugin_, 0, is_input, &port) ||
+            port.channel_count > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+            return -1;
+        return static_cast<int>(port.channel_count);
     }
 
     bool prepare(double sample_rate, int max_block_size) override {
@@ -1504,8 +1533,9 @@ std::unique_ptr<PluginSlot> load_clap_plugin(const PluginInfo& info) {
         if (!wanted_id) { desc = d; break; }
         if (d->id && std::strcmp(d->id, wanted_id) == 0) { desc = d; break; }
     }
+    const bool fallback = !desc && wanted_id;
     if (!desc && count > 0) desc = factory->get_plugin_descriptor(factory, 0);
-    if (!desc) {
+    if (!desc || !desc->id || !*desc->id) {
         runtime::log_error("CLAP load: no plugin descriptor available in '{}'", info.path);
         entry->deinit();
         dlclose(handle);
@@ -1525,14 +1555,17 @@ std::unique_ptr<PluginSlot> load_clap_plugin(const PluginInfo& info) {
         return nullptr;
     }
 
-    PluginInfo filled = info;
+    // An ID fallback may land on a different instrument with no port extensions.
+    // Never attribute the missing descriptor's cached settings to that instance.
+    PluginInfo filled = fallback ? PluginInfo{} : info;
+    filled.format = PluginFormat::CLAP;
+    filled.path = info.path;
     if (filled.name.empty() && desc->name) filled.name = desc->name;
     if (filled.manufacturer.empty() && desc->vendor) filled.manufacturer = desc->vendor;
     if (filled.version.empty() && desc->version) filled.version = desc->version;
     // The slot reports the descriptor that actually loaded, which differs
     // from the requested id when the bundle no longer lists it.
-    if (desc->id)
-        filled.unique_id = desc->id;
+    filled.unique_id = desc->id;
     slot->attach_plugin(plugin, std::move(filled));
     return slot;
 }

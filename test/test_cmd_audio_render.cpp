@@ -229,6 +229,35 @@ TEST_CASE("audio render parser: minimal valid request", "[audio-render]") {
     REQUIRE(r.input_kind == AudioRenderInputKind::Silence);
 }
 
+TEST_CASE("audio render adapts only implicit silent CLAP input to a missing bus",
+          "[audio-render]") {
+    auto parse = [](std::vector<std::string> options) {
+        options.insert(options.begin(),
+                       {"--plugin", "p", "--out", "o", "--duration-frames", "128"});
+        return parse_audio_render_args(options);
+    };
+    const auto midi = parse({"--midi", "note:60,90,0,60"});
+    REQUIRE(midi.ok);
+    CHECK(midi.clap_input_width(0) == 0);
+    CHECK(midi.clap_input_width(1) == 2);
+    CHECK(midi.clap_input_width(2) == 2);
+    CHECK(midi.clap_input_width(-1) == 2);
+    const auto explicit_width = parse({"--in-channels=2"});
+    REQUIRE(explicit_width.ok);
+    CHECK(explicit_width.clap_input_width(0) == 2);
+    const auto explicit_zero = parse({"--in-channels", "0"});
+    REQUIRE(explicit_zero.ok);
+    CHECK(explicit_zero.clap_input_width(2) == 0);
+    for (const auto& signal : {"sine:440", "noise:17", "impulse:0"}) {
+        const auto stimulus = parse({"--input-signal", signal});
+        REQUIRE(stimulus.ok);
+        CHECK(stimulus.clap_input_width(0) == 2);
+    }
+    const auto wav = parse({"--input", "input.wav"});
+    REQUIRE(wav.ok);
+    CHECK(wav.clap_input_width(0) == 2);
+}
+
 TEST_CASE("audio render parser: zero input channels are instrument-only",
           "[audio-render]") {
     const auto instrument = parse_audio_render_args(

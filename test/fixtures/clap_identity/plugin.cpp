@@ -6,7 +6,8 @@
 
 namespace {
 std::string mode;
-const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
+const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_ANALYZER, nullptr};
+const char* instrument_features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
 const clap_plugin_descriptor_t first{CLAP_VERSION_INIT,
                                      "org.pulp.identity.first",
                                      "Same name",
@@ -17,16 +18,9 @@ const clap_plugin_descriptor_t first{CLAP_VERSION_INIT,
                                      "1.0",
                                      "Identity fixture",
                                      features};
-const clap_plugin_descriptor_t second{CLAP_VERSION_INIT,
-                                      "org.pulp.identity.second",
-                                      "Same name",
-                                      "Pulp",
-                                      "",
-                                      "",
-                                      "",
-                                      "1.0",
-                                      "Identity fixture",
-                                      features};
+const clap_plugin_descriptor_t second{
+    CLAP_VERSION_INIT,  "org.pulp.identity.second", "Same name", "Pulp", "", "", "", "1.0",
+    "Identity fixture", instrument_features};
 clap_plugin_descriptor_t faulty;
 bool CLAP_ABI init_entry(const char* path) {
     mode = path;
@@ -58,7 +52,43 @@ bool CLAP_ABI init_plugin(const clap_plugin_t*) {
 void CLAP_ABI destroy(const clap_plugin_t* plugin) {
     delete plugin;
 }
-const void* CLAP_ABI extension(const clap_plugin_t*, const char*) {
+uint32_t CLAP_ABI audio_count(const clap_plugin_t* plugin, bool input) {
+    if (input)
+        return plugin->desc == &second ? 0 : 2;
+    return 1;
+}
+bool CLAP_ABI audio_get(const clap_plugin_t* plugin, uint32_t index, bool input,
+                        clap_audio_port_info_t* port) {
+    if (!port || index >= audio_count(plugin, input))
+        return false;
+    *port = {};
+    port->id = index;
+    port->flags = index == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
+    port->channel_count =
+        mode.find("badports") != std::string::npos ? UINT32_MAX : (plugin->desc == &second ? 2 : 1);
+    return true;
+}
+uint32_t CLAP_ABI note_count(const clap_plugin_t* plugin, bool input) {
+    return plugin->desc == &second && input ? 1 : 0;
+}
+bool CLAP_ABI note_get(const clap_plugin_t* plugin, uint32_t index, bool input,
+                       clap_note_port_info_t* port) {
+    if (!port || index >= note_count(plugin, input) || mode.find("badports") != std::string::npos)
+        return false;
+    *port = {};
+    port->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+    port->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
+    return true;
+}
+const void* CLAP_ABI extension(const clap_plugin_t*, const char* id) {
+    if (mode.find("noports") != std::string::npos)
+        return nullptr;
+    static const clap_plugin_audio_ports_t audio{audio_count, audio_get};
+    static const clap_plugin_note_ports_t notes{note_count, note_get};
+    if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0)
+        return &audio;
+    if (std::strcmp(id, CLAP_EXT_NOTE_PORTS) == 0)
+        return &notes;
     return nullptr;
 }
 const clap_plugin_t* CLAP_ABI create(const clap_plugin_factory_t*, const clap_host_t*,
