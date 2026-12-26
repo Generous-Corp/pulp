@@ -150,31 +150,58 @@ function(_pulp_build_info_sdk_provenance out_sdk_archive out_vellum_version out_
             endif()
         endif()
 
-        file(GLOB _vellum_records LIST_DIRECTORIES FALSE
-            "${PULP_SDK_DIR}/share/pulp/vellum-sdk/*/pulp-vellum-provenance.json")
-        list(LENGTH _vellum_records _vellum_record_count)
-        if(_vellum_record_count EQUAL 1)
-            list(GET _vellum_records 0 _vellum_record)
-            file(READ "${_vellum_record}" _vellum_json)
-            string(JSON _candidate ERROR_VARIABLE _error
-                GET "${_vellum_json}" version)
-            string(JSON _type ERROR_VARIABLE _type_error
-                TYPE "${_vellum_json}" version)
-            if(NOT _error AND NOT _type_error AND _type STREQUAL "STRING"
-               AND _candidate MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-                set(_vellum_version "${_candidate}")
+        file(GLOB _vellum_entries LIST_DIRECTORIES TRUE
+            "${PULP_SDK_DIR}/share/pulp/vellum-sdk/*")
+        set(_vellum_versions "")
+        foreach(_vellum_entry IN LISTS _vellum_entries)
+            if(IS_DIRECTORY "${_vellum_entry}")
+                list(APPEND _vellum_versions "${_vellum_entry}")
             endif()
-            string(JSON _candidate ERROR_VARIABLE _error
-                GET "${_vellum_json}" archive_sha256)
-            string(JSON _type ERROR_VARIABLE _type_error
-                TYPE "${_vellum_json}" archive_sha256)
-            string(LENGTH "${_candidate}" _candidate_length)
-            if(NOT _error AND NOT _type_error AND _type STREQUAL "STRING"
-               AND _candidate_length EQUAL 64
-               AND _candidate MATCHES "^[0-9a-fA-F]+$")
-                string(TOLOWER "${_candidate}" _vellum_archive)
-            endif()
+        endforeach()
+        list(LENGTH _vellum_versions _vellum_version_count)
+        if(NOT _vellum_version_count EQUAL 1)
+            message(FATAL_ERROR
+                "installed Vellum SDK must contain exactly one version directory, "
+                "found ${_vellum_version_count}")
         endif()
+        list(GET _vellum_versions 0 _vellum_dir)
+        if(NOT IS_DIRECTORY "${_vellum_dir}")
+            message(FATAL_ERROR "installed Vellum SDK entry is not a directory: ${_vellum_dir}")
+        endif()
+        get_filename_component(_vellum_dir_version "${_vellum_dir}" NAME)
+        if(NOT _vellum_dir_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+            message(FATAL_ERROR "installed Vellum SDK directory has invalid version: ${_vellum_dir_version}")
+        endif()
+        set(_vellum_record "${_vellum_dir}/pulp-vellum-provenance.json")
+        if(IS_SYMLINK "${_vellum_record}" OR NOT EXISTS "${_vellum_record}")
+            message(FATAL_ERROR "installed Vellum provenance record is missing or not regular: ${_vellum_record}")
+        endif()
+        file(READ "${_vellum_record}" _vellum_json)
+        string(JSON _schema ERROR_VARIABLE _error GET "${_vellum_json}" schema)
+        string(JSON _source ERROR_VARIABLE _source_error GET "${_vellum_json}" source)
+        string(JSON _verified ERROR_VARIABLE _verified_error GET "${_vellum_json}" verified)
+        string(JSON _tag ERROR_VARIABLE _tag_error GET "${_vellum_json}" tag)
+        string(JSON _version ERROR_VARIABLE _version_error GET "${_vellum_json}" version)
+        string(JSON _candidate ERROR_VARIABLE _digest_error GET "${_vellum_json}" archive_sha256)
+        string(JSON _manifest ERROR_VARIABLE _manifest_error GET "${_vellum_json}" manifest_sha256)
+        if(_error OR _source_error OR _verified_error OR _tag_error OR _version_error
+           OR _digest_error OR _manifest_error
+           OR NOT _schema STREQUAL "pulp.vellum-sdk-provenance.v1"
+           OR NOT _source STREQUAL "pinned-release"
+           OR NOT _verified
+           OR NOT _version STREQUAL "${_vellum_dir_version}"
+           OR NOT _tag STREQUAL "v${_vellum_dir_version}")
+            message(FATAL_ERROR "installed Vellum provenance record is not a verified pinned release: ${_vellum_record}")
+        endif()
+        string(LENGTH "${_candidate}" _candidate_length)
+        string(LENGTH "${_manifest}" _manifest_length)
+        if(NOT _candidate_length EQUAL 64 OR NOT _manifest_length EQUAL 64
+           OR NOT _candidate MATCHES "^[0-9a-fA-F]+$"
+           OR NOT _manifest MATCHES "^[0-9a-fA-F]+$")
+            message(FATAL_ERROR "installed Vellum provenance record has invalid archive or manifest digest: ${_vellum_record}")
+        endif()
+        string(TOLOWER "${_candidate}" _vellum_archive)
+        set(_vellum_version "${_version}")
     endif()
 
     # A source build can know the Vellum ABI version even though it has no

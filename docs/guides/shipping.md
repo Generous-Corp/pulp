@@ -86,6 +86,8 @@ Schema `pulp.build-info.v1`:
 | `product.source_git_sha` / `source_git_dirty` | Product source commit and whether tracked files were modified. See below. |
 | `build.type` / `archs` / `min_os` / `compiler` | Build configuration, target architectures, deployment floor (`{platform, version}`), and C++ compiler id/version. |
 | `pulp_sdk.version` / `provenance_kind` / `source_git_sha` | The Pulp SDK the product was built against. `provenance_kind` is the installed SDK's `sdk-provenance.json` kind (`release`, `development`, `unmarked`) or `source-tree` for an in-tree build. |
+| `pulp_sdk.archive_sha256` | The SHA-256 from the approved SDK archive sidecar. It remains `null` when no trusted external archive identity was supplied. A release workflow must hash the final archive and attach that sidecar before admitting the SDK; the build-info producer must never invent a self-referential full-archive hash. |
+| `pulp_sdk.vellum_version` / `vellum_archive_sha256` | The version and archive SHA-256 from the one verified `pulp-vellum-provenance.json` record in a Vellum-mode SDK. Extra version directories, non-regular records, and records without the pinned-release schema are rejected. |
 | `runtime_pins` | The SDK's `runtime-pins.json` record, embedded verbatim (or `null` for an SDK that predates it). |
 | `bundled_runtime_libraries[]` | Runtime libraries staged beside the bundle's own binary (empty for the AUv3 extension and host app, whose libraries live in the embedded framework): `file`, `component`, and pinned `version` (for example `libwgpu_native.dylib`, `wgpu-native`, `v24.0.3.1`). |
 
