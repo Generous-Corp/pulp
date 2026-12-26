@@ -222,6 +222,20 @@ def _source_headers(revision: Revision, roots: list[str]) -> list[str]:
     )
 
 
+def _adapter_source_digests(root: Path) -> dict[str, str]:
+    """Digest the checked-in Vellum adapter roots that install rules may export."""
+    digests: dict[str, str] = {}
+    for include_root in sorted(root.glob("integrations/pulp-vellum*/include")):
+        pulp_root = include_root / "pulp"
+        if not pulp_root.is_dir():
+            continue
+        for path in pulp_root.rglob("*"):
+            if path.is_file() and path.suffix in HEADER_SUFFIXES:
+                installed = f"pulp/{path.relative_to(pulp_root).as_posix()}"
+                digests[installed] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return digests
+
+
 def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], set[str], list[str]]:
     errors: list[str] = []
     roots = document.get("public_headers_by_root")
@@ -320,6 +334,7 @@ def _load_staged_context(path: Path | None) -> tuple[dict[str, Any], list[str]]:
     mode = document.get("mode")
     dropped = document.get("dropped_headers", [])
     generated = document.get("generated_headers", {})
+    adapters = document.get("adapter_headers", {})
     errors: list[str] = []
     if mode not in {"source", "vellum-in-tree"}:
         errors.append(f"staged SDK context mode is invalid: {mode!r}")
@@ -331,6 +346,12 @@ def _load_staged_context(path: Path | None) -> tuple[dict[str, Any], list[str]]:
         for key, value in (generated.items() if isinstance(generated, dict) else [])
     ):
         errors.append("staged SDK context generated_headers must map safe paths to SHA-256 values")
+    if not isinstance(adapters, dict) or not all(
+        isinstance(key, str) and _safe_relative(key) and isinstance(value, str)
+        and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+        for key, value in (adapters.items() if isinstance(adapters, dict) else [])
+    ):
+        errors.append("staged SDK context adapter_headers must map safe paths to SHA-256 values")
     return document, errors
 
 
@@ -356,6 +377,7 @@ def _check_staged_prefix(
         path.removeprefix("include/") if path.startswith("include/") else path
         for path in dropped
     }
+    adapter_headers = staged_context.get("adapter_headers", {})
     expected = {
         _installed_name(path) for path in source_headers
         if path not in exceptions and _installed_name(path) not in dropped_installed
@@ -379,7 +401,7 @@ def _check_staged_prefix(
     for header in sorted(expected - actual):
         errors.append(f"installed SDK is missing source public header: include/{header}")
     for extra in sorted((actual - expected) - dropped_installed):
-        if extra in allowed_exception_headers or _matches(extra, staged_header_allowlist):
+        if extra in allowed_exception_headers or extra in adapter_headers or _matches(extra, staged_header_allowlist):
             continue
         errors.append(f"installed SDK contains a non-inventoried public header: include/{extra}")
     for dropped_header in sorted(dropped_installed & actual):
@@ -404,6 +426,12 @@ def _check_staged_prefix(
             errors.append(f"installed SDK is missing generated public header: include/{installed_name}")
         elif hashlib.sha256(generated.read_bytes()).hexdigest() != expected_digest:
             errors.append(f"installed generated public header differs from configure output: include/{installed_name}")
+    for installed_name, expected_digest in adapter_headers.items():
+        adapter = include_root / installed_name
+        if not adapter.is_file():
+            errors.append(f"installed SDK is missing configured Vellum adapter header: include/{installed_name}")
+        elif hashlib.sha256(adapter.read_bytes()).hexdigest() != expected_digest:
+            errors.append(f"installed Vellum adapter header differs from configure output: include/{installed_name}")
     return errors
 
 
@@ -477,6 +505,8 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
         prefix = sdk_prefix.resolve()
         staged_context, context_errors = _load_staged_context(staged_context_path)
         errors.extend(context_errors)
+        if context_errors:
+            return sorted(set(errors))
         context_dropped = {
             _normalise_path(path).removeprefix("include/")
             for path in staged_context.get("dropped_headers", [])
@@ -484,8 +514,17 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
         source_installed = {_installed_name(path) for path in source_headers}
         for dropped_header in sorted(context_dropped - source_installed):
             errors.append(f"staged SDK context names a non-source header: include/{dropped_header}")
-        if staged_context.get("mode") == "source" and (context_dropped or staged_context.get("generated_headers")):
+        if staged_context.get("mode") == "source" and (
+            context_dropped or staged_context.get("generated_headers") or staged_context.get("adapter_headers")
+        ):
             errors.append("source-mode SDK context cannot omit or synthesize public headers")
+        adapter_sources = _adapter_source_digests(root)
+        for adapter_path, expected_digest in staged_context.get("adapter_headers", {}).items():
+            source_digest = adapter_sources.get(adapter_path)
+            if source_digest is None:
+                errors.append(f"staged SDK context names a non-Pulp Vellum adapter: include/{adapter_path}")
+            elif source_digest != expected_digest:
+                errors.append(f"staged SDK context adapter digest is stale: include/{adapter_path}")
         errors.extend(_check_staged_prefix(
             prefix, source_set, inventory, exceptions, product_terms, compatibility,
             staged_path_compatibility, policy["staged_header_allowlist"], staged_context,

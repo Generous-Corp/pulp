@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -42,7 +43,10 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
             "control_markers": ["control"],
             "control_header_patterns": ["core/audio/include/pulp/audio/*control.hpp"],
             "unified_control_seams": ["HostParamSurface"],
-            "staged_header_allowlist": ["pulp/vellum/**"],
+            "staged_header_allowlist": [
+                "pulp/runtime/build_info.hpp",
+                "pulp/view/script_inspector_bridge.hpp",
+            ],
             "unified_control_manifest": "docs/status/sdk-unified-controls.json",
         }), encoding="utf-8")
         (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps({
@@ -267,7 +271,71 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         framework_header = prefix / "include/pulp/vellum/editor.hpp"
         framework_header.parent.mkdir(parents=True)
         framework_header.write_text("// framework-owned header\n", encoding="utf-8")
-        self.assertEqual(policy.check(root, None, prefix), [])
+        adapter_source = root / "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"
+        adapter_source.parent.mkdir(parents=True)
+        adapter_source.write_bytes(framework_header.read_bytes())
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": "vellum-in-tree",
+            "dropped_headers": [],
+            "generated_headers": {},
+            "adapter_headers": {
+                "pulp/vellum/editor.hpp": hashlib.sha256(adapter_source.read_bytes()).hexdigest(),
+            },
+        }), encoding="utf-8")
+        self.assertEqual(policy.check(root, None, prefix, context), [])
+
+    def test_staged_context_rejects_unknown_adapter_file(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        adapter_source = root / "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"
+        adapter_source.parent.mkdir(parents=True)
+        adapter_source.write_text("// adapter\n", encoding="utf-8")
+        adapter = prefix / "include/pulp/vellum/editor.hpp"
+        adapter.parent.mkdir(parents=True)
+        adapter.write_bytes(adapter_source.read_bytes())
+        unknown = prefix / "include/pulp/vellum/unknown.hpp"
+        unknown.write_text("// unregistered\n", encoding="utf-8")
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": "vellum-in-tree",
+            "dropped_headers": [],
+            "generated_headers": {},
+            "adapter_headers": {
+                "pulp/vellum/editor.hpp": hashlib.sha256(adapter_source.read_bytes()).hexdigest(),
+            },
+        }), encoding="utf-8")
+        errors = policy.check(root, None, prefix, context)
+        self.assertTrue(any("non-inventoried public header" in error and "unknown.hpp" in error for error in errors))
+
+    def test_staged_context_rejects_changed_adapter_contents(self) -> None:
+        root = self.make_repo()
+        prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
+        self._extra_cleanup = prefix
+        installed = prefix / "include/pulp/audio/neutral.hpp"
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes((root / "core/audio/include/pulp/audio/neutral.hpp").read_bytes())
+        adapter_source = root / "integrations/pulp-vellum/include/pulp/vellum/editor.hpp"
+        adapter_source.parent.mkdir(parents=True)
+        adapter_source.write_text("// adapter\n", encoding="utf-8")
+        adapter = prefix / "include/pulp/vellum/editor.hpp"
+        adapter.parent.mkdir(parents=True)
+        adapter.write_text("// changed\n", encoding="utf-8")
+        context = prefix / "context.json"
+        context.write_text(json.dumps({
+            "mode": "vellum-in-tree",
+            "dropped_headers": [],
+            "generated_headers": {},
+            "adapter_headers": {
+                "pulp/vellum/editor.hpp": hashlib.sha256(adapter_source.read_bytes()).hexdigest(),
+            },
+        }), encoding="utf-8")
+        errors = policy.check(root, None, prefix, context)
+        self.assertTrue(any("adapter header differs" in error for error in errors))
 
     def test_staged_prefix_hash_mismatch_fails(self) -> None:
         root = self.make_repo()

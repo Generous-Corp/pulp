@@ -57,4 +57,6 @@ the same boundary is enforced for local SDK installs and release packaging.
 When the SDK is configured with `PULP_UI_FROM_VELLUM_IN_TREE=ON`, the install
 flow derives the intentionally omitted UI and legacy-host headers from the
 authoritative CMake install lists and verifies the generated inspector bridge
-byte-for-byte. It still rejects unrelated staged headers.
+byte-for-byte. Vellum integration headers are admitted as an exact, hashed set
+from the enabled adapter targets. It still rejects unrelated staged headers or
+modified adapter contents.
