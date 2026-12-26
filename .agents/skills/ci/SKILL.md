@@ -611,6 +611,15 @@ connection timeout plus a wall-clock `timeout`) so a stalled mirror is retried
 instead of spending the job. Read the job's `runner_name`, step count and the
 step that was running before calling such a cancel a failure.
 
+**Every download needs a limit on silence, or its retries never start.** A
+server that accepts a connection and then sends nothing holds curl, git and
+CMake for as long as the job lasts. Give curl `--speed-limit 1 --speed-time 60`
+beside its `--retry` flags, and give `file(DOWNLOAD)` or a `URL` dependency
+`INACTIVITY_TIMEOUT 60`. Git dependencies get the limit from
+`tools/cmake/PulpFetchContent.cmake`, and `tools/ci/net-retry.sh` sets it for
+what it wraps. `tools/scripts/test_build_fetch_resilience.py` refuses a direct
+CMake download, or a curl in the build job, without one.
+
 A push-to-main run has no macOS leg at all (`resolve-provider` omits it; a
 static test in `tools/scripts/test_fork_pr_runner_routing.py` pins that no
 push-reachable job routes to a self-hosted runner). It used to carry one on the
@@ -798,6 +807,8 @@ macOS.
 - **`gate_suite_executed.py` reads both lanes as `tier-only`.** Use the
   `deferred` annotation, or the skipped `Build` step, to tell them apart.
 - **Shipyard's arm guard reads the tier record, not annotations.**
+  The publisher is off until Pulp names tiered checks: its job needs the
+  repository variable `PULP_MACOS_TIER_RECORD` to be `on`.
   `macos-tier-record.yml` publishes a `shipyard-test-tier/macos` check run per
   completed same-repository Build and Test run, bound to that run and attempt.
   It is created with a dedicated App's token from the main-only `tier-record`
@@ -1903,6 +1914,14 @@ covers only `simd_buffer.hpp`. `tools/scripts/test_android_premerge_probe.py`
 (run from `workflow-lint.yml`) fails if the probe step, its `affected` gate, or
 the dependency closure that reaches it is dropped, or if the job stops running
 on `pull_request`.
+
+## `windows-latest` has no `unzip`
+
+A bash step that also runs on Windows must read archives with Python
+(`python3 -m zipfile`). `android.yml` once reported `libpulp.so` as missing from
+the APK for two days because the listing tool was not there. The step now stops
+on a list it cannot read, and
+`tools/scripts/test_android_apk_contents_check.py` runs it without `unzip`.
 
 ## A green "Android Build" on a PR does not mean the APK compiles
 
@@ -5375,7 +5394,9 @@ contract's `overrides` array with an owner and an expiry; an expired override
 fails every mode. The snapshot names no host by hand: regenerate it with
 `tools/scripts/fleet_snapshot.py --tartci <checkout> --write` after any
 `profiles/*-macos-fleet.toml` change in tartci; the hourly topology sweep runs
-`--check` and files a stale snapshot on the same tracking issue. `--mode=report` also prints advisory observed-supply lines
+`--check` and files a removed or changed Pulp registration on the same tracking
+issue. Added supply and other repositories' lanes are only a warning there.
+`--mode=report` also prints advisory observed-supply lines
 (OBSERVED / NOT_OBSERVED / IDLE per registration, UNDECLARED_OBSERVED for an
 unknown runner prefix); jobs attach to a registration by runner-name prefix and
 labels, not by the registration's workflow list, because GitHub assigns by
@@ -6453,6 +6474,12 @@ bisectable.
   `clap.state` round-trip. The lane also runs the `@danielraffel/web-player` adapter unit
   tests (`packages/pulp-web-player` — `npm test`), which include an ABI-parity
   check that the worklet's inlined CLAP struct offsets match `wclap-abi.mjs`.
+  Those two pages host PulpGain, an effect, so they cannot see an instrument
+  that loads and stays silent. Two more steps do: `wclap-processor-sound.mjs`
+  drives the shipped worklet in Node with the in-repo `TestTone` and PulpGain,
+  and `validate-pages.mjs` starts every assembled page and checks its output.
+  The gallery repositories are not pinned, so on pull requests and merge groups
+  a failing gallery page only warns; a publishing run fails and does not deploy.
   Hard-won gotchas encoded there: posting a `WebAssembly.Module` INTO an
   AudioWorklet is silently dropped in Chrome (transfer the raw bytes and compile
   in-worklet), and transferring an `ArrayBuffer` OUT of an AudioWorklet is

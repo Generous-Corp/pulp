@@ -793,6 +793,17 @@ channel pointer are still refused by `clap_phase_validate_layout` (outputs
 zeroed, Processor not called). The padding is logged once per instance,
 from `clap_on_main_thread`, never from `process`.
 
+### A plugin with no output bus still needs an active main output
+
+`Processor::process(ProcessBuffers&)` returns early when `main_output()` is null,
+and `main_output()` is null for a bus that is inactive or absent. A MIDI effect
+declares `output_buses = {}`, so the host passes no output and a test of the
+adapter helper with an ordinary stereo plugin never sees that `process()` is not
+called at all: no MIDI, no error. The CLAP, VST3 and LV2 adapters therefore hand
+such a processor one active main output with zero channels, as the AU v2 MIDI
+processor does. Keep that when touching the bus wiring; `[clap]` and LV2/VST3
+tests named "declares no output bus" hold it.
+
 ### Sidechain `data32` can be null — guard before routing
 
 A host may report `audio_inputs_count > 1` but hand the adapter a null
@@ -954,6 +965,9 @@ advisory lane. Integer `from_chars` is fine everywhere. For the float value,
 parse through `pulp::format::detail::parse_double_c_locale`
 (`core/format/include/pulp/format/detail/locale_independent_float.hpp`), a
 C-locale `strtod` wrapper shared with the `.pulpset` parser.
+On Apple it includes `<xlocale.h>` as well as `<locale.h>`: the macOS 15.0
+SDK declares `locale_t`, `newlocale` and `uselocale` only there, and newer SDKs
+hide a missing include.
 
 ### GUI layout must match across CLAP TUs
 

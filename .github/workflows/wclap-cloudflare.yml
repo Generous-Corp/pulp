@@ -475,6 +475,28 @@ jobs:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: node validate-player.mjs --screenshot /tmp/wclap-shared-player.png
 
+      # The proofs above drive PulpGain only, an effect. These two cover the other
+      # shape: a plugin with no audio input, which must still be heard.
+      - name: "Prove the shipped worklet in Node: an instrument and an effect make sound"
+        if: steps.relevance.outputs.run == 'true'
+        run: |
+          node packages/pulp-web-player/test/wclap-processor-sound.mjs \
+            examples/web-demos/wclap-build/build/TestTone.wasm \
+            examples/web-demos/wclap-build/build/PulpGain.wasm
+
+      # Pages of Pulp's own plug-ins always fail the job. The gallery pages are
+      # built from external repositories at their default branch: on a pull
+      # request or merge group a broken one only warns, so it cannot block Pulp.
+      # On a publishing event it fails here, which skips the deploy below and
+      # leaves the live site as it was.
+      - name: "Prove locally: every demo page loads and makes sound"
+        if: steps.relevance.outputs.run == 'true'
+        working-directory: examples/web-demos/wclap-build/cloudflare
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          EXTERNAL_PAGES: ${{ contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'warn' || 'fail' }}
+        run: node validate-pages.mjs --external "$EXTERNAL_PAGES"
+
       - name: Upload proof screenshots
         if: always() && steps.relevance.outputs.run == 'true'
         uses: actions/upload-artifact@v7.0.2

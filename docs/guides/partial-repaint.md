@@ -18,10 +18,9 @@ whole window every frame exactly as before.
 PULP_PARTIAL_REPAINT=1 ./build/examples/…/YourApp
 ```
 
-The Windows and Linux plug-in hosts read the variable only when Pulp itself was
-built with `PULP_DEV_BUILD=ON`, the default for a source build with tests. A
-released SDK leaves it out, because `pulp ship` refuses a plug-in that carries
-a development switch.
+All three hosts read the variable only in a build with `PULP_DEV_BUILD=ON`, the
+default for a source build with tests. A released SDK leaves it out, because
+`pulp ship` refuses a plug-in that carries a development switch.
 
 ## What it does
 

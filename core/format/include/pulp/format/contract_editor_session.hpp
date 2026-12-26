@@ -45,6 +45,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace pulp::state {
@@ -115,6 +116,9 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// The host never shows the editor's window; the context then answers
         /// `editor_offscreen_extension_id`.
         bool offscreen = false;
+        /// Answers `query_extension()` ids the session itself does not. Null
+        /// answers null. Not asked once the owner is gone.
+        std::function<void*(std::string_view)> extension;
     };
 
     /// Who calls `tick()` while attached.

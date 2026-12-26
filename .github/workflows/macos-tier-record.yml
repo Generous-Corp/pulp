@@ -65,9 +65,13 @@ concurrency:
 jobs:
   tier-record:
     name: Publish the macos tier record
+    # Off until Pulp opts in: the only reader is Shipyard's arm guard, and it
+    # reads nothing while the config names no tiered check. Set the variable
+    # together with `[queue] tiered_required_checks`.
     # Same-repository pull-request and dispatch runs; the script checks again.
     if: >-
-      (github.event.workflow_run.event == 'pull_request'
+      vars.PULP_MACOS_TIER_RECORD == 'on'
+      && (github.event.workflow_run.event == 'pull_request'
        || github.event.workflow_run.event == 'workflow_dispatch')
       && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest

@@ -1,5 +1,7 @@
 #include <chrono>
 #include <optional>
+#include <thread>
+#include <utility>
 #include <pulp/format/editor_assets.hpp>
 #include <pulp/format/editor_idle_pump.hpp>
 #include <pulp/format/editor_prewarm.hpp>
@@ -8,12 +10,15 @@
 #include <pulp/format/editor_owner.hpp>
 #include <pulp/runtime/exceptions.hpp>
 #include <pulp/runtime/log.hpp>
+#include <pulp/runtime/scope_guard.hpp>
 #include <pulp/runtime/trace.hpp>
 #include <pulp/view/design_frame_view.hpp>
+#include <pulp/view/frame_clock.hpp>
 #include <pulp/view/host_param_surface.hpp>
 #include <pulp/view/scripted_ui.hpp>
 #include <pulp/view/scripted_ui_prewarm.hpp>
 #include <pulp/view/view.hpp>
+#include <pulp/view/view_lifecycle.hpp>
 #include <pulp/view/widget_bridge.hpp>
 #include <pulp/view/register_audio_widgets.hpp>
 
@@ -102,6 +107,77 @@ std::size_t sync_design_frames(view::View* v) {
         synced += sync_design_frames(v->child_at(i));
     return synced;
 }
+
+// Tells every EditorOwnerObserver in an editor's trees that its owner is gone.
+template <typename Secondaries>
+void tell_owner_released(view::View* root, const Secondaries& secondaries) noexcept {
+    // Collect first, then deliver: the callback contract forbids changing the
+    // tree, and a stable list keeps a careless callback from skipping views.
+    std::vector<view::View*> views;
+    PULP_TRY {
+        const auto collect = [&views](auto& self, view::View* v) -> void {
+            if (!v)
+                return;
+            views.push_back(v);
+            for (std::size_t i = 0; i < v->child_count(); ++i)
+                self(self, v->child_at(i));
+        };
+        collect(collect, root);
+        for (auto& s : secondaries)
+            collect(collect, s.view.get());
+    }
+    PULP_CATCH_ALL {}
+    for (auto* v : views) {
+        auto* observer = dynamic_cast<EditorOwnerObserver*>(v);
+        if (!observer)
+            continue;
+        PULP_TRY {
+            observer->on_owner_released();
+        }
+        PULP_CATCH_ALL {}
+    }
+}
+
+// The views of a closed editor until the call that it was closed in returns.
+// The owner may end before that. The bridge no longer knows these views then,
+// so they are told from here, while the owner still exists if it retires on
+// this thread, and otherwise before they are destroyed. A bridge without
+// a token uses its own, whose end is not the owner's unless that was announced.
+template <typename Secondaries> class ClosedViews {
+  public:
+    ClosedViews(std::unique_ptr<view::View>& root, Secondaries& secondaries,
+                runtime::AliveToken::Handle owner, bool bridge_token, bool told)
+        : owner_(std::move(owner)), told_(told) {
+        runtime::AliveToken::on_retire(
+            owner_, this, [this, bridge_token, thread = std::this_thread::get_id()] {
+                // Only the bridge ends: there is nothing to tell.
+                told_ |= bridge_token && runtime::AliveToken::is_alive(owner_);
+                if (std::this_thread::get_id() == thread)
+                    tell();
+            });
+        // Last, so that a failure above leaves the views where they are.
+        root_ = std::move(root);
+        secondaries_ = std::exchange(secondaries, {});
+    }
+    ~ClosedViews() {
+        runtime::AliveToken::cancel_on_retire(owner_, this);
+        if (!runtime::AliveToken::is_alive(owner_))
+            tell();
+    }
+    ClosedViews(const ClosedViews&) = delete;
+    ClosedViews& operator=(const ClosedViews&) = delete;
+
+  private:
+    void tell() noexcept {
+        if (!std::exchange(told_, true))
+            tell_owner_released(root_.get(), secondaries_);
+    }
+
+    Secondaries secondaries_;
+    std::unique_ptr<view::View> root_; // destroyed first
+    runtime::AliveToken::Handle owner_;
+    bool told_;
+};
 
 } // namespace
 
@@ -296,6 +372,8 @@ bool ViewBridge::poll_editor_reload() {
     // processor_ for the common non-reload case. This crashed the AU embedded in
     // Ableton Live: EXC_BAD_ACCESS in this call on a dangling processor_.
     if (!owner_is_alive() || !view_raw_ || !supports_editor_reload_) return false;
+    // False from the rebuild may also mean that the new script closed the
+    // editor, so nothing of this bridge is used after it.
     const uint64_t gen = processor_.editor_reload_generation();
     if (gen == last_reload_generation_) return false;
     // Consume the generation only on a SUCCESSFUL rebuild. If create_view()
@@ -310,6 +388,14 @@ bool ViewBridge::poll_editor_reload() {
 
 bool ViewBridge::rebuild_primary_view() {
     if (!owner_is_alive() || !view_raw_) return false;
+    // The new editor's script runs below. The host may close the editor from it,
+    // and may destroy this bridge and the instance too.
+    const view::EditorCallScope call;
+    const auto alive = alive_;
+    const auto* root = view_raw_;
+    const auto closed = [&] {
+        return !alive->load(std::memory_order_acquire) || view_raw_ != root || !owner_is_alive();
+    };
     // A custom processor-owned ScriptedUiSession already owns the live root,
     // inspector bridge, and GPU-surface attachment. Reload it in place instead
     // of calling create_view(), which would replace the session and strand raw
@@ -320,6 +406,8 @@ bool ViewBridge::rebuild_primary_view() {
         bool reloaded = false;
         PULP_TRY { reloaded = processor_.reload_active_scripted_ui_in_place(&reload_error); }
         PULP_CATCH_ALL { return false; }
+        if (closed())
+            return false;
         if (!reloaded) {
             last_error_ = reload_error;
             return false;
@@ -331,6 +419,10 @@ bool ViewBridge::rebuild_primary_view() {
     }
     // Re-run create_view() on the (hot-swapped) processor to get the new editor.
     auto fresh = safe_create_view(processor_);
+    if (closed()) {
+        view::EditorCallScope::release(std::move(fresh));
+        return false;
+    }
     if (!fresh) return false;
 
     // Transplant the fresh content into the SAME root View object the host holds
@@ -381,6 +473,10 @@ bool ViewBridge::prepare_first_frame(view::PluginViewHost& host) {
     if (!view_raw_ || !options_.content_first_open)
         return false;
     PULP_TRACE_SCOPE_NAMED("render", "editor_first_frame");
+    // The document may close the editor while it loads.
+    const view::EditorCallScope call;
+    const auto alive = alive_;
+    const auto closed = [&] { return !alive->load(std::memory_order_acquire) || !view_raw_; };
     {
         if (view::ScriptedEditorSession* session = scripted_ui();
             session && session->document_load_pending()) {
@@ -390,6 +486,8 @@ bool ViewBridge::prepare_first_frame(view::PluginViewHost& host) {
             if (!session->complete_pending_load(&load_error)) {
                 runtime::log_error("Editor document failed to load: {}", load_error);
             }
+            if (closed())
+                return false;
         }
         // The idle pump is what the display link runs per frame: store
         // listeners, a pending state restore, and the session's frame
@@ -406,6 +504,8 @@ bool ViewBridge::prepare_first_frame(view::PluginViewHost& host) {
                     .count() >= kFirstFrameSettleBudgetMs)
                 break;
             pump();
+            if (closed())
+                return false;
         }
     }
     return host.present_first_frame();
@@ -470,8 +570,11 @@ std::unique_ptr<view::View> ViewBridge::release_view() {
 void ViewBridge::pump_store_listeners() {
     if (!owner_is_alive()) return;
     PULP_TRACE_SCOPE_NAMED("state", "editor_pump_listeners");
+    // A listener may edit a parameter, and the host may close the editor then.
+    const auto alive = alive_;
     store_.pump_listeners();
-    sync_design_frames_from_host();
+    if (alive->load(std::memory_order_acquire))
+        sync_design_frames_from_host();
 }
 
 std::size_t ViewBridge::sync_design_frames_from_host() {
@@ -483,39 +586,22 @@ std::size_t ViewBridge::sync_design_frames_from_host() {
 }
 
 bool ViewBridge::notify_owner_released() noexcept {
-    if (owner_release_notified_ || !view_raw_ || owner_is_alive())
+    if (owner_is_alive() || owner_release_notified_ || !view_raw_)
         return false;
     owner_release_notified_ = true;
-    // Collect first, then deliver: the callback contract forbids changing the
-    // tree, and a stable list keeps a careless callback from skipping views.
-    std::vector<view::View*> views;
-    PULP_TRY {
-        const auto collect = [&views](auto& self, view::View* v) -> void {
-            if (!v)
-                return;
-            views.push_back(v);
-            for (std::size_t i = 0; i < v->child_count(); ++i)
-                self(self, v->child_at(i));
-        };
-        collect(collect, view_raw_);
-        for (auto& s : secondaries_)
-            collect(collect, s.view.get());
-    }
-    PULP_CATCH_ALL {}
-    for (auto* v : views) {
-        auto* observer = dynamic_cast<EditorOwnerObserver*>(v);
-        if (!observer)
-            continue;
-        PULP_TRY {
-            observer->on_owner_released();
-        }
-        PULP_CATCH_ALL {}
-    }
+    tell_owner_released(view_raw_, secondaries_);
     return true;
 }
 
 void ViewBridge::close() {
     close_impl(false);
+}
+
+void ViewBridge::close(std::unique_ptr<ViewBridge> bridge) {
+    if (!bridge)
+        return;
+    bridge->close();
+    view::EditorCallScope::release(std::move(bridge));
 }
 
 void ViewBridge::close_before_owner_destroyed() {
@@ -528,15 +614,46 @@ void ViewBridge::close_impl(bool retire_owner) {
             owner_alive_->store(false, std::memory_order_release);
         return;
     }
+    const bool inside_editor_call = view::EditorCallScope::active();
+    // Ending the open gestures calls the host, which may close the editor again,
+    // release this bridge or destroy the instance. The inner close then does
+    // what is left, this one stops, and the scope keeps the tree until here.
+    const view::EditorCallScope call;
+    const auto alive = alive_;
+    const bool destroying = !alive->load(std::memory_order_acquire);
+    const auto owner = owner_alive_;
+    runtime::AliveToken::on_retire(owner, &alive,
+                                   [this, alive, destroying, thread = std::this_thread::get_id()] {
+                                       if (std::this_thread::get_id() == thread &&
+                                           (destroying || alive->load(std::memory_order_acquire)))
+                                           close_impl(false);
+                                   });
+    const runtime::ScopeGuard cancel([&] { runtime::AliveToken::cancel_on_retire(owner, &alive); });
+    // The scope keeps this root, so an editor that the host opens on this bridge
+    // meanwhile has another address.
+    const auto* root = view_raw_;
+    const auto done_by_inner_close = [&] {
+        if ((destroying || alive->load(std::memory_order_acquire)) && view_raw_ == root)
+            return false;
+        if (retire_owner && owner)
+            owner->store(false, std::memory_order_release);
+        return true;
+    };
     // A tree that outlived its owner hears so before it is torn down.
     notify_owner_released();
-    if (attached_) {
-        if (owner_is_alive()) {
-            PULP_TRY { processor_.on_view_closed(*view_raw_); }
-            PULP_CATCH_ALL {}
+    if (std::exchange(attached_, false) && owner_is_alive()) {
+        PULP_TRY {
+            processor_.on_view_closed(*view_raw_);
         }
-        attached_ = false;
+        PULP_CATCH_ALL {}
+        if (done_by_inner_close())
+            return;
     }
+    // Closed from inside one of the editor's own calls, the tree stays until that
+    // call returns. The frame that is running on it, if any, ends here. A
+    // released view goes on living, on the clock of the window that has it now.
+    if (!released_ && inside_editor_call)
+        view_raw_->set_frame_clock(nullptr);
     // Detach the surfaces from the tree BEFORE dropping either. A released view
     // (release_view()) outlives this bridge's surface, so leaving the pointer in
     // place would dangle.
@@ -545,7 +662,12 @@ void ViewBridge::close_impl(bool retire_owner) {
     for (auto& s : secondaries_)
         if (s.view) { s.view->set_host_params(nullptr); s.view->set_host_actions(nullptr); }
 
-    scripted_ui_.reset();
+    if (auto session = std::move(scripted_ui_)) {
+        session->release_root();
+        view::EditorCallScope::release(std::move(session));
+        if (done_by_inner_close())
+            return;
+    }
     // A processor-built editor's session borrows this root, and the processor
     // only drops it in on_view_closed() -- which never ran for a view that was
     // opened but not attached (a failed host attach, a harness). Retire its
@@ -553,8 +675,11 @@ void ViewBridge::close_impl(bool retire_owner) {
     // Only while the processor lives: once it is gone, so is its session.
     if (!released_ && owner_is_alive()) {
         if (view::ScriptedEditorSession* session = safe_active_scripted_ui(processor_);
-            session && session->borrows_root(*view_raw_))
+            session && session->borrows_root(*view_raw_)) {
             session->release_root();
+            if (done_by_inner_close())
+                return;
+        }
     }
     // The owner is about to go and a released tree may outlive it: retire the
     // token, then tell the tree while view_raw_ still reaches it.
@@ -563,15 +688,23 @@ void ViewBridge::close_impl(bool retire_owner) {
             owner_alive_->store(false, std::memory_order_release);
         notify_owner_released();
     }
-    view_.reset();          // no-op if already released
-    host_param_surface_.reset();
+    PULP_TRY {
+        view::EditorCallScope::release(std::make_unique<ClosedViews<decltype(secondaries_)>>(
+            view_, secondaries_, owner_alive_, owner_alive_ == local_owner_alive_.capture(),
+            owner_release_notified_));
+    }
+    PULP_CATCH_ALL {
+        // Out of memory: destroyed at once.
+        view_.reset();
+        secondaries_.clear();
+    }
+    view::EditorCallScope::release(std::move(host_param_surface_));
     view_raw_ = nullptr;
     in_place_scripted_ui_reload_ = false;
     uses_script_ui_ = false;
     uses_auto_ui_ = false;
     released_ = false;
     owner_release_notified_ = false;
-    secondaries_.clear();
 }
 
 void ViewBridge::resize(uint32_t width, uint32_t height) {

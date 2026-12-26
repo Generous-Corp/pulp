@@ -518,6 +518,8 @@ not just the view-creation call:
 3. **Capture** with a traced SDK (`PULP_TRACING=ON`, kept under
    `~/.pulp/sdk-trace/`), `PULP_TRACE_PATH=… PULP_TRACE_RING_KB=524288
    PULP_TRACE_SECONDS=60`.
+   The first `PULP_TRACING=ON` configure downloads the Perfetto SDK; a
+   connection that is silent for 60 seconds is dropped and retried.
 4. **Rank the phases** of the Nth open (OFFSET picks the open):
 
 ```sql

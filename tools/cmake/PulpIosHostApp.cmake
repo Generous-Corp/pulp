@@ -46,6 +46,9 @@
 # a STATUS message and skip — keeps the same example CMakeLists.txt
 # usable on macOS without forcing a fork.
 
+include("${CMAKE_CURRENT_LIST_DIR}/PulpBuildInfo.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpThirdPartyNotices.cmake")
+
 function(pulp_add_ios_host_app target)
     if(NOT PULP_IOS)
         message(STATUS
@@ -297,6 +300,10 @@ function(pulp_add_ios_host_app target)
     add_custom_target(${target}_Embed ALL DEPENDS "${_embed_sentinel}")
 
     add_dependencies(${target} ${HOST_AUV3_EXTENSION})
+
+    # The app's notices cover its own links and the extension it contains.
+    set_property(TARGET ${target} PROPERTY PULP_NOTICES_EMBEDS ${HOST_AUV3_EXTENSION})
+    _pulp_attach_target_notices(${target} iOSHostApp "${HOST_NAME}" "${target}")
 
     message(STATUS
         "Pulp iOS HostApp: ${target} (bundle: ${HOST_BUNDLE_ID}, embeds: ${HOST_AUV3_EXTENSION})")

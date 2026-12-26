@@ -748,6 +748,10 @@ staple / validate / `OK → ` path. That is asserted in both directions by
 counterpart; breaking the status propagation makes the failure test go red with
 an `OK → ` line, which is exactly the incident shape.
 
+The heartbeat subshell's TERM trap kills its own jobs (`jobs -p`), never a pid
+saved in a variable. A TERM can land before the variable is set, and `kill 0`
+signals the whole process group, the recipe and its caller included.
+
 ### Multi-product installers: group by product, ship the uninstaller
 
 `build_combined_installer.sh` gained four things a multi-product installer
