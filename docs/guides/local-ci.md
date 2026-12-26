@@ -1238,7 +1238,9 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   shard runs both with `tools/ci/own_ui_reload_suites.py`, and the run fails
   when a case fails, is skipped or is missing. Remove the step when the last
   platform has moved to Vellum's UI.
-- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
+- **An unfinished ctest is a failure, and so is an unlisted failing test.** A
+  failing test fails the run unless `tools/ci/nightly_known_failures.json` lists
+  it with an issue and an unexpired date of at most 14 days. A shard's ctest
   killed by its timeout or a cancel writes no status, and the report job reads
   that, or a shard with no record, as an incomplete suite
   (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the

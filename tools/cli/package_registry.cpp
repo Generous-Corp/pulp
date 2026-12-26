@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "package_registry.hpp"
 #include "json_writer.hpp"
+#include "powershell_download.hpp"
 #include <pulp/platform/child_process.hpp>
 #include <pulp/runtime/crypto.hpp>
 
@@ -595,8 +596,8 @@ fs::path default_cache_dir() {
 static bool download_file(const std::string& url, const fs::path& dest) {
     fs::create_directories(dest.parent_path());
 #ifdef _WIN32
-    auto r = pulp::platform::exec("powershell", {"-Command",
-        "Invoke-WebRequest -Uri '" + url + "' -OutFile '" + dest.string() + "'"}, 60000);
+    auto r = pulp::platform::exec("powershell", pulp::cli::powershell_download_arguments(url, dest),
+                                  60000);
 #else
     auto r = pulp::platform::exec("curl", {"-sSfL", "-o", dest.string(), url}, 60000);
 #endif

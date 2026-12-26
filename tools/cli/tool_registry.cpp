@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "tool_registry.hpp"
+#include "powershell_download.hpp"
 #include "json_parser.hpp"
 #include "json_writer.hpp"
+#include "tar_program.hpp"
 #include <pulp/platform/child_process.hpp>
 
 #include <algorithm>
@@ -505,8 +507,9 @@ static std::string archive_member_refusal(const fs::path& archive, const std::st
         // tar (bsdtar or GNU) escapes control characters in a name, so each
         // member is exactly one line in both listings.
         const std::string z = format == "tar.gz" ? "z" : format == "tar.xz" ? "J" : "";
-        auto short_list = list_members("tar", {"-t" + z + "f", archive.string()});
-        auto long_list = list_members("tar", {"-tv" + z + "f", archive.string()});
+        const auto arg = pulp::cli::process_path_argument(archive);
+        auto short_list = list_members(tar_executable(), {"-t" + z + "f", arg});
+        auto long_list = list_members(tar_executable(), {"-tv" + z + "f", arg});
         if (short_list.exit_code != 0 || long_list.exit_code != 0)
             return cannot_list();
         names = output_lines(short_list.stdout_output);
@@ -532,7 +535,10 @@ static bool run_extractor(const fs::path& archive, const fs::path& dest,
     // PR diff coverage is macOS-only; Windows archive extraction is covered by
     // the Windows x64 build/test gate and cannot be exercised in this lane.
     if (format == "zip" || format == "tar.gz" || format == "tar.xz") {
-        auto r = pulp::platform::exec("tar", {"xf", archive.string(), "-C", dest.string()}, 120000);
+        auto r = pulp::platform::exec(tar_executable(),
+                                      {"xf", pulp::cli::process_path_argument(archive), "-C",
+                                       pulp::cli::process_path_argument(dest)},
+                                      120000);
         return r.exit_code == 0;
     }
     return false;
@@ -1375,8 +1381,8 @@ ToolInstallResult install_binary_tool(const ToolDescriptor& tool, bool force) {
     // Download
     std::cout << "  Downloading " << tool.display_name << " " << version << "...\n";
 #ifdef _WIN32
-    auto dl = pulp::platform::exec("powershell", {"-Command",
-        "Invoke-WebRequest -Uri '" + url + "' -OutFile '" + archive_path.string() + "'"}, 300000);
+    auto dl = pulp::platform::exec(
+        "powershell", pulp::cli::powershell_download_arguments(url, archive_path), 300000);
 #else
     auto dl = pulp::platform::exec("curl", {"-sSfL", "-o", archive_path.string(), url}, 300000);
 #endif

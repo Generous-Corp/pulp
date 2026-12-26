@@ -30,7 +30,7 @@ name: Nightly full build
 # (tools/scripts/test_nightly_full_build_workflow.py holds the invariant).
 # nightly-freshness-check.yml opens an issue when no run has succeeded for 36h.
 #
-# Runner: GitHub-hosted macos-15 — free for public repos and
+# Runner: GitHub-hosted macos-26, free for public repos and
 # deliberately NOT the self-hosted M1 runners. A nightly must not
 # compete with PR CI for the M1's 2 runners, and overnight latency is
 # irrelevant for a scheduled coverage sweep.
@@ -70,7 +70,10 @@ jobs:
   full-build:
     name: Full build + ctest shard ${{ matrix.shard }}
     if: github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO
-    runs-on: macos-15
+    # macos-26 carries the toolchain generation the PR gate builds with. The
+    # header-weight line budgets are measured there; the older SDK on macos-15
+    # preprocesses the same headers to about 18% more lines.
+    runs-on: macos-26
     # The reaper counts from the run's start, and the report job runs after
     # the slowest shard, so shard + report + queue slack stays under its
     # 240-minute cutoff; a caller's tier budget allows 229 for the longest
@@ -96,6 +99,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           lfs: false
+          # A dispatch on a branch needs origin/main and the merge base, or the
+          # tests that compare against main fail on the missing ref alone.
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
 
       - name: Hydrate bounded GPU provenance commits
         shell: bash
@@ -188,13 +194,17 @@ jobs:
         shell: bash
         run: python3 tools/ci/own_ui_reload_suites.py "${BUILD_DIR}"
 
-      - name: Run test suite (informational — does not gate the run)
+      - name: Run test suite
         id: test
         # The status output is written only when ctest returns. A step that is
         # killed by this timeout never writes it, and "Compute result" reads
         # that as an unfinished suite rather than a pass.
         timeout-minutes: 87
         shell: bash
+        env:
+          # A caller that turns the tracking issue off (postsubmit) is not the
+          # nightly; the known-failures gate is the nightly's alone.
+          KNOWN_GATE: ${{ format('{0}', inputs.report_issue) != 'false' }}
         run: |
           set -o pipefail
           # A failed gallery comparison leaves its renders here for the upload below.
@@ -240,13 +250,16 @@ jobs:
             ctest_status="$(python3 tools/ci/nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}")" || ctest_status=incomplete
             python3 tools/ci/nightly_shard.py ran --inventory ctest-inventory.json --log ctest-nightly.log || ctest_status=incomplete
           fi
+          : > ctest-unlisted.txt
+          if [ "${ctest_status}" = fail ] && [ "${KNOWN_GATE:-true}" != false ]; then
+            ctest_status="$(python3 tools/ci/nightly_ctest_report.py known "${GITHUB_WORKSPACE}/ctest-junit-shard-${CTEST_SHARD}.xml" --list tools/ci/nightly_known_failures.json 2> ctest-unlisted.txt)" || ctest_status=unlisted
+            cat ctest-unlisted.txt
+          fi
           echo "status=${ctest_status}" >> "$GITHUB_OUTPUT"
-          # ctest is INFORMATIONAL on the nightly. This job runs on
-          # GitHub-hosted macos-15, which lacks the self-hosted M1's GPU,
-          # installed fonts, and registered AU components — so a chunk of
-          # golden / GPU / auval / platform-harness tests fail here even
-          # though they pass on the M1 in PR CI. A failing TEST does not fail
-          # the run (see "Compute result"); a ctest that never FINISHES does.
+          # A failing test fails the run unless tools/ci/nightly_known_failures.json
+          # lists it with an issue and an unexpired date. The hosted macos-26 runner lacks
+          # the self-hosted M1's GPU, installed fonts and registered AU
+          # components; a test that fails only for that reason needs an entry too.
           {
             echo "## Nightly ctest shard ${CTEST_SHARD}/${CTEST_SHARDS} (-j${jobs})"
             grep -E 'tests passed|tests failed out of' ctest-nightly.log || true
@@ -269,12 +282,16 @@ jobs:
           # The report job reads a shard with no record the same way.
           printf 'build=%s\ntest=%s\nown_ui_reload=%s\n' "${BUILD_STATUS}" "${TEST_STATUS}" "${RELOAD_OUTCOME}" > shard-status.txt
           incomplete=""
-          case "${TEST_STATUS}" in pass|fail) ;; *) incomplete="--incomplete" ;; esac
+          case "${TEST_STATUS}" in pass|fail|unlisted) ;; *) incomplete="--incomplete" ;; esac
           {
             echo "#### Shard ${CTEST_SHARD} of ${CTEST_SHARDS}"
             echo
             python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete} \
                 --junit "ctest-junit-shard-${CTEST_SHARD}.xml"
+            if [ -s ctest-unlisted.txt ]; then
+              echo
+              cat ctest-unlisted.txt
+            fi
           } > ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -313,8 +330,8 @@ jobs:
 
       - name: Fail the shard on a broken build or an incomplete ctest
         # After the uploads, so the diagnostics exist. A completed ctest with
-        # failing tests stays informational; a failed build or a ctest that did
-        # not finish fails this job, so "Re-run failed jobs" rebuilds the shard
+        # only known failing tests passes; a failed build, an unlisted failing
+        # test or a ctest that did not finish fails this job, so "Re-run failed jobs" rebuilds the shard
         # instead of re-reading its failed record.
         if: always()
         shell: bash
@@ -326,6 +343,7 @@ jobs:
           [ "${BUILD_STATUS}" = "pass" ] || { echo "Shard ${CTEST_SHARD}: build ${BUILD_STATUS:-did not finish}."; exit 1; }
           case "${TEST_STATUS}" in
             pass|fail) ;;
+            unlisted) echo "Shard ${CTEST_SHARD}: a failing test is not on the known-failures list (see the summary)."; exit 1 ;;
             *) echo "Shard ${CTEST_SHARD}: ctest did not finish (${TEST_STATUS:-no status})."; exit 1 ;;
           esac
           # Only the first shard runs them; on the others the step is skipped.
@@ -370,10 +388,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Gate on the BUILD (#2462: test targets that do not COMPILE) and on
-          # every shard's ctest FINISHING. A failing test stays informational
-          # because the hosted runner lacks the self-hosted GPU, fonts and AU
-          # components; a shard whose ctest was killed by its step timeout or a
+          # Gate on the BUILD (#2462: test targets that do not COMPILE), on every
+          # shard's ctest FINISHING, and on no failing test outside
+          # tools/ci/nightly_known_failures.json. A shard whose ctest was killed by its step timeout or a
           # cancel, or that recorded nothing, fails the run, since part of the
           # full-suite net did not run.
           args=()
@@ -413,12 +430,63 @@ jobs:
           echo "${split}" | tee -a ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Download ctest JUnit
+        if: always()
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nightly-ctest-junit-shard-*
+          path: junit
+          merge-multiple: true
+
+      - name: Restore the known-failure pass streaks
+        if: always()
+        uses: actions/cache/restore@v6
+        with:
+          path: known-streaks.json
+          key: nightly-known-streaks-${{ github.run_id }}
+          restore-keys: nightly-known-streaks-
+
+      - name: List known-failure entries due for removal
+        id: removals
+        if: >-
+          always() && format('{0}', inputs.report_issue) != 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          python3 tools/ci/nightly_ctest_report.py removals --list tools/ci/nightly_known_failures.json \
+              --state known-streaks.json --shards "${CTEST_SHARDS}" junit/*.xml > known-removals.tsv
+          if [ -s known-removals.tsv ]; then
+            {
+              echo
+              echo "#### Known-failure entries to remove"
+              echo
+              cut -f2,3 known-removals.tsv | sed 's/\t/: /; s/^/- /'
+            } >> ctest-summary.md
+            cut -f2,3 known-removals.tsv | sed 's/\t/: /; s/^/- /' >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Known failures to remove::$(wc -l < known-removals.tsv | tr -d ' ') entries in tools/ci/nightly_known_failures.json are due for removal"
+          fi
+
+      # Only the nightly's own scheduled runs on main advance a streak; a dispatch
+      # reads it. A caller's schedule (postsubmit) is its event too, so the
+      # caller is told apart by `report_issue`.
+      - name: Save the pass streaks
+        if: >-
+          always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+          && format('{0}', inputs.report_issue) != 'false'
+        uses: actions/cache/save@v6
+        with:
+          path: known-streaks.json
+          key: nightly-known-streaks-${{ github.run_id }}
+
       - name: Keep the summary for the tracker
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: nightly-report
-          path: ctest-summary.md
+          path: |
+            ctest-summary.md
+            known-removals.tsv
           retention-days: 3
           if-no-files-found: ignore
 
@@ -461,6 +529,28 @@ jobs:
           name: nightly-report
           path: .
         continue-on-error: true
+
+      - name: Ask for retired known-failure entries to be removed
+        if: >-
+          always() && format('{0}', inputs.report_issue) != 'false'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [ -s known-removals.tsv ] || exit 0
+          while IFS=$'\t' read -r issue name why; do
+              marker="<!-- nightly-known-removal: ${name} -->"
+              number="${issue##*/}"
+              # One comment per entry, however many nightlies report it.
+              seen=$(gh issue view "$number" --repo "${{ github.repository }}" --json comments \
+                  --jq '.comments[].body' | grep -cF -- "$marker" || true)
+              [ "$seen" = 0 ] || continue
+              gh issue comment "$number" --repo "${{ github.repository }}" --body "${marker}
+          Remove \`${name}\` from \`tools/ci/nightly_known_failures.json\`: ${why} (${RUN_URL})."
+          done < known-removals.tsv
 
       - name: Maintain tracking issue
         # A caller can turn this off. Schedule and dispatch runs have no
