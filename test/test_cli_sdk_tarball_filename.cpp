@@ -18,15 +18,13 @@
 #include <fstream>
 #include <string>
 
-using pulp::cli::sdk_tarball_filename;
 using pulp::cli::legacy_unversioned_sdk_tarball_filename;
+using pulp::cli::sdk_tarball_filename;
 
-TEST_CASE("sdk_tarball_filename: encodes the SDK version + platform",
-          "[cli][cache][issue-1814]") {
+TEST_CASE("sdk_tarball_filename: encodes the SDK version + platform", "[cli][cache][issue-1814]") {
     REQUIRE(sdk_tarball_filename("0.92.0", "darwin-arm64") ==
             "pulp-sdk-v0.92.0-darwin-arm64.tar.gz");
-    REQUIRE(sdk_tarball_filename("1.0.0", "linux-x64") ==
-            "pulp-sdk-v1.0.0-linux-x64.tar.gz");
+    REQUIRE(sdk_tarball_filename("1.0.0", "linux-x64") == "pulp-sdk-v1.0.0-linux-x64.tar.gz");
     REQUIRE(sdk_tarball_filename("0.78.3", "windows-arm64") ==
             "pulp-sdk-v0.78.3-windows-arm64.tar.gz");
 }
@@ -50,8 +48,7 @@ TEST_CASE("legacy_unversioned_sdk_tarball_filename: matches the pre-#1814 shape"
     // a future rename from breaking the cleanup of stale tarballs.
     REQUIRE(legacy_unversioned_sdk_tarball_filename("darwin-arm64") ==
             "pulp-sdk-darwin-arm64.tar.gz");
-    REQUIRE(legacy_unversioned_sdk_tarball_filename("linux-x64") ==
-            "pulp-sdk-linux-x64.tar.gz");
+    REQUIRE(legacy_unversioned_sdk_tarball_filename("linux-x64") == "pulp-sdk-linux-x64.tar.gz");
     REQUIRE(legacy_unversioned_sdk_tarball_filename("windows-x64") ==
             "pulp-sdk-windows-x64.tar.gz");
 }
@@ -62,9 +59,8 @@ TEST_CASE("sdk_tarball_filename and legacy form disagree on every supported "
     // If the legacy file ever happens to equal a versioned file, the
     // cleanup pass would delete a fresh cache hit. Guard against
     // accidental shape convergence.
-    for (const auto& platform : {"darwin-arm64", "darwin-x64",
-                                  "linux-arm64", "linux-x64",
-                                  "windows-arm64", "windows-x64"}) {
+    for (const auto& platform : {"darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64",
+                                 "windows-arm64", "windows-x64"}) {
         const std::string legacy = legacy_unversioned_sdk_tarball_filename(platform);
         const std::string versioned = sdk_tarball_filename("0.92.0", platform);
         REQUIRE_FALSE(legacy == versioned);
@@ -77,8 +73,7 @@ TEST_CASE("sdk_tarball_filename: prerelease versions remain literal in cache key
             "pulp-sdk-v1.2.3-rc.1-darwin-arm64.tar.gz");
 }
 
-TEST_CASE("sdk_tarball_filename: platform strings are not normalized",
-          "[cli][cache]") {
+TEST_CASE("sdk_tarball_filename: platform strings are not normalized", "[cli][cache]") {
     REQUIRE(sdk_tarball_filename("0.92.0", "Darwin-ARM64") ==
             "pulp-sdk-v0.92.0-Darwin-ARM64.tar.gz");
 }
@@ -88,26 +83,19 @@ TEST_CASE("legacy_unversioned_sdk_tarball_filename: empty platform keeps legacy 
     REQUIRE(legacy_unversioned_sdk_tarball_filename("") == "pulp-sdk-.tar.gz");
 }
 
-TEST_CASE("sdk_tarball_filename: empty version keeps the version slot visible",
-          "[cli][cache]") {
-    REQUIRE(sdk_tarball_filename("", "linux-x64") ==
-            "pulp-sdk-v-linux-x64.tar.gz");
-    REQUIRE(sdk_tarball_filename("", "darwin-arm64") ==
-            "pulp-sdk-v-darwin-arm64.tar.gz");
+TEST_CASE("sdk_tarball_filename: empty version keeps the version slot visible", "[cli][cache]") {
+    REQUIRE(sdk_tarball_filename("", "linux-x64") == "pulp-sdk-v-linux-x64.tar.gz");
+    REQUIRE(sdk_tarball_filename("", "darwin-arm64") == "pulp-sdk-v-darwin-arm64.tar.gz");
 }
 
-TEST_CASE("sdk_tarball_filename: empty platform keeps the trailing platform slot",
-          "[cli][cache]") {
-    REQUIRE(sdk_tarball_filename("0.92.0", "") ==
-            "pulp-sdk-v0.92.0-.tar.gz");
+TEST_CASE("sdk_tarball_filename: empty platform keeps the trailing platform slot", "[cli][cache]") {
+    REQUIRE(sdk_tarball_filename("0.92.0", "") == "pulp-sdk-v0.92.0-.tar.gz");
 }
 
 TEST_CASE("sdk_tarball_filename: literal input is preserved for cache-key transparency",
           "[cli][cache]") {
-    REQUIRE(sdk_tarball_filename(" 0.92.0 ", "linux x64") ==
-            "pulp-sdk-v 0.92.0 -linux x64.tar.gz");
-    REQUIRE(legacy_unversioned_sdk_tarball_filename("linux x64") ==
-            "pulp-sdk-linux x64.tar.gz");
+    REQUIRE(sdk_tarball_filename(" 0.92.0 ", "linux x64") == "pulp-sdk-v 0.92.0 -linux x64.tar.gz");
+    REQUIRE(legacy_unversioned_sdk_tarball_filename("linux x64") == "pulp-sdk-linux x64.tar.gz");
 }
 
 TEST_CASE("windows_tar_executable: Windows uses its own tar, not the first one on PATH",
@@ -163,4 +151,14 @@ TEST_CASE("tar extraction arguments keep metacharacter paths atomic", "[cli][cac
     CHECK(args[1] == archive.string());
     CHECK(args[2] == "-C");
     CHECK(args[3] == destination.string());
+}
+
+TEST_CASE("tar extraction arguments are UTF-8", "[cli][cache][process]") {
+    // A Windows ANSI code page holds the first character at most.
+    const std::string home = "Zo\xC3\xAB\xF0\x9F\x98\x80";
+    const auto dir = std::filesystem::path{u8"Zo\u00EB\U0001F600"};
+    const auto args = pulp::cli::tar_extract_arguments(dir / "sdk.tar.gz", dir);
+    REQUIRE(args.size() == 4);
+    CHECK(args[1].substr(0, home.size()) == home);
+    CHECK(args[3] == home);
 }

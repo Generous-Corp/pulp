@@ -346,7 +346,7 @@ int cmd_upgrade(const std::vector<std::string>& args) {
                   << "\n";
         return 1;
     }
-    const std::string tmp_dir = private_dir->string();
+    const auto& tmp_dir = *private_dir;
     const auto discard_tmp = [&] {
         std::error_code ec;
         fs::remove_all(*private_dir, ec);

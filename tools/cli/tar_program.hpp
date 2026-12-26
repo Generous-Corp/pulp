@@ -45,11 +45,18 @@ inline std::string tar_program() {
     return shell_quote(tar_executable());
 }
 
+// The process API takes UTF-8. path.string() would give the Windows ANSI code
+// page, which loses characters it cannot hold.
+inline std::string process_path_argument(const std::filesystem::path& path) {
+    const auto text = path.u8string();
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
+
 // Keep archive extraction arguments separate from the executable. Callers use
 // these with pulp::platform::exec so paths cannot be reinterpreted by a shell.
 inline std::vector<std::string> tar_extract_arguments(const std::filesystem::path& archive,
                                                       const std::filesystem::path& destination) {
-    return {"-xzf", archive.string(), "-C", destination.string()};
+    return {"-xzf", process_path_argument(archive), "-C", process_path_argument(destination)};
 }
 
 } // namespace pulp::cli
