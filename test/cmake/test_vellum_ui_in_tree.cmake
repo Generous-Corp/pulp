@@ -2359,8 +2359,7 @@ elseif(SCENARIO STREQUAL "real")
 
     # The mode with the tests on and the GPU off: the GPU-only registrations
     # are compiled out, so their entries (those whose options, joined with "+",
-    # name PULP_ENABLE_GPU) are
-    # not in force and must neither be held stale nor be asked about, while
+    # name PULP_ENABLE_GPU) are not in force and must neither be held stale nor be asked about, while
     # every other entry still is.
     file(REMOVE_RECURSE "${FIXTURE_DIR}/real-on-tests-nogpu")
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"

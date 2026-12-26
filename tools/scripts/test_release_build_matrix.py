@@ -56,15 +56,23 @@ def matrix_with(active: list[str] | None, ui_from_vellum: object = _KEEP) -> Pro
         path.unlink()
 
 
+def lock_every_platform():
+    """Patch pulp.lock's answer: a pinned Vellum SDK for every platform."""
+    return mock.patch.object(
+        release_build_matrix, "locked_sdk_platforms", lambda _path=None: frozenset(FULL_PLATFORMS))
+
+
 class ActiveSubsetFiltering(unittest.TestCase):
     def test_arm_only_yields_exactly_one_leg(self) -> None:
-        matrix = matrix_with(["darwin-arm64"])
-        build = build_include(matrix)
+        matrix = matrix_with(["darwin-arm64"], ["darwin-arm64"])
+        with lock_every_platform():
+            build = build_include(matrix)
+            smoke = smoke_include(matrix)
         self.assertEqual(
             build, [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"}]
         )
         self.assertEqual(
-            smoke_include(matrix),
+            smoke,
             [{"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"}],
         )
 
@@ -144,7 +152,8 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
     def test_the_shipped_list_keeps_todays_legs(self) -> None:
         # Byte-for-byte what the hardcoded table produced: only darwin-arm64
         # is ON, and the key sits after the runner configuration.
-        build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
+        with lock_every_platform():
+            build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
         self.assertEqual(
             json.dumps(build),
             json.dumps(
@@ -178,9 +187,10 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
         with self.assertRaises(MatrixLegError):
             smoke_include(matrix)
 
-    def test_flipping_a_platform_with_a_recipe_is_one_list_entry(self) -> None:
+    def test_flipping_a_locked_platform_with_a_recipe_is_one_list_entry(self) -> None:
         recipes = release_build_matrix.VELLUM_UI_RECIPE_LEGS | {"windows-x64"}
-        with mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes):
+        with mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes), \
+                lock_every_platform():
             before = self.policies(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
             after = self.policies(matrix_with(FULL_PLATFORMS, ["darwin-arm64", "windows-x64"]))
         self.assertEqual(before["windows-x64"], "OFF")
@@ -193,6 +203,18 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
         for bad in (["freebsd-x64"], [7]):
             with self.subTest(bad=bad), self.assertRaises(ContentError):
                 matrix_with(FULL_PLATFORMS, bad)
+
+    def test_malformed_sdk_entry_is_rejected_before_membership(self) -> None:
+        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        matrix = matrix_with(FULL_PLATFORMS, ["darwin-arm64"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pulp.lock"
+            path.write_text(json.dumps(lock), encoding="utf-8")
+            self.assertEqual(release_build_matrix.vellum_ui_mode(matrix, "darwin-arm64", path), "ON")
+            lock["vellum"]["sdk"]["darwin-arm64"]["digest"] = "not-a-pin"
+            path.write_text(json.dumps(lock), encoding="utf-8")
+            with self.assertRaisesRegex(MatrixLegError, r"vellum\.sdk\.darwin-arm64\.digest"):
+                release_build_matrix.vellum_ui_mode(matrix, "darwin-arm64", path)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -238,7 +260,7 @@ def _build_mode_snippet() -> str:
 
 
 class ListFlipReachesEveryConsumer(unittest.TestCase):
-    """Adding a platform to ui_from_vellum_platforms flips that platform alone,
+    """Adding a platform pulp.lock pins to ui_from_vellum_platforms flips it alone,
     in every place that reads the list: the release legs, the configure replay
     of release-cli.yml, release-cli.yml's source-contract step and build.yml's
     gate configure."""
@@ -253,6 +275,9 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
         patcher = mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes)
         patcher.start()
         self.addCleanup(patcher.stop)
+        locked = lock_every_platform()
+        locked.start()
+        self.addCleanup(locked.stop)
 
     def fixture(self, root: Path, ui: list[str]) -> Path:
         scripts = root / "tools" / "scripts"
@@ -267,6 +292,15 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
                     'VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64", "windows-x64"})',
                 )
             (scripts / name).write_text(text, encoding="utf-8")
+        # build.yml's snippet runs the copy as its own process, on this lock.
+        (root / "tools" / "deps").mkdir(parents=True, exist_ok=True)
+        (root / "tools" / "deps" / "pulp_lock.py").write_bytes(
+            (REPO_ROOT / "tools" / "deps" / "pulp_lock.py").read_bytes())
+        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        entry = {"url": "https://example.invalid/sdk.tar.gz", "digest": "a" * 64,
+                 "manifest_digest": "b" * 64}
+        lock["vellum"]["sdk"] = {platform: entry for platform in FULL_PLATFORMS}
+        (root / "pulp.lock").write_text(json.dumps(lock), encoding="utf-8")
         doc = json.loads(DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
         doc["platforms"] = FULL_PLATFORMS
         doc.pop("active_platforms", None)

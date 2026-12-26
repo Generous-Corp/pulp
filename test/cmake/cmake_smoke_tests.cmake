@@ -9,6 +9,14 @@ add_test(NAME cmake-ios-hostapp-contract
 set_tests_properties(cmake-ios-hostapp-contract PROPERTIES
     LABELS "cmake;ios" TIMEOUT 60)
 
+# ctest hides test windows under both Pulp's and Vellum's names for the setting.
+add_test(NAME cmake-test-offscreen-environment
+    COMMAND ${CMAKE_COMMAND}
+        "-DINCLUDE_FILE=${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestOffscreen.cmake"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check_test_offscreen_environment.cmake")
+set_tests_properties(cmake-test-offscreen-environment PROPERTIES
+    LABELS "cmake" TIMEOUT 30)
+
 # iOS AUv3 helper configure smoke (macOS host only; skipped when iOS SDK absent).
 # A fresh checkout pays the FetchContent bootstrap cost (~5–7 min on CI macs).
 # Local self-hosted runners can exceed that during cache churn, so leave
