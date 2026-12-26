@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -34,8 +35,10 @@ class TruncationTests(unittest.TestCase):
         start, end = section.index("THIS SOFTWARE IS PROVIDED"), section.index(END) + len(END)
         cut = section[:start] + section[end:]
         self.assertIn(END, cut)  # libwebp's
-        self.assertEqual(license_texts.truncations(cut), [
-            "BSD-3-Clause text without 'this software is provided', 'possibility of such damage'"])
+        problems = license_texts.truncations(cut)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("BSD-3-Clause", problems[0])
+        self.assertIn("expected 'this software is provided by'", problems[0])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "NOTICE.md"
             path.write_text("## Skia\n" + cut, encoding="utf-8")
@@ -63,6 +66,15 @@ class TruncationTests(unittest.TestCase):
 class BundledTextTests(unittest.TestCase):
     def test_the_checked_in_files_are_whole_and_for_the_pinned_versions(self) -> None:
         self.assertEqual(bundled.problems(MANIFEST), [])
+
+    def test_bundled_bodies_match_except_the_pinned_icu4j_excerpt(self) -> None:
+        for name in bundled.PATHS:
+            with self.subTest(name=name):
+                problems = license_texts.truncations(generated(name))
+                if name != "SDL3":
+                    self.assertEqual(len(problems), 1)
+                    self.assertIn("expected 'above copyright notice and this'", problems.pop())
+                self.assertEqual(problems, [])
 
     def test_a_moved_pin_fails(self) -> None:
         moved = copy.deepcopy(MANIFEST)
@@ -123,7 +135,7 @@ class SdkLicenseExpressionTests(unittest.TestCase):
             end = whole.lower().index(last.lower())
             for size in range(0, end, max(1, end // 25)):
                 with self.subTest(name=name, size=size):
-                    self.assertEqual(license_texts.missing_licenses(declared, whole[:size], NOTICE), [declared])
+                    self.assertTrue(license_texts.missing_licenses(declared, whole[:size], NOTICE))
 
     def test_source_and_archive_with_a_truncated_bsd_notice_fail(self) -> None:
         source = notices.notice_sections(NOTICE)["V8"]
@@ -133,18 +145,47 @@ class SdkLicenseExpressionTests(unittest.TestCase):
             "     from this software without specific prior written permission.\n",
             "",
         )
-        self.assertEqual(
-            license_texts.missing_licenses("BSD-3-Clause", cut, cut),
-            ["BSD-3-Clause"],
-        )
+        self.assertTrue(license_texts.missing_licenses("BSD-3-Clause", cut, cut))
 
     def test_source_and_archive_with_a_cut_mit_disclaimer_fail(self) -> None:
         source = notices.notice_sections(NOTICE)["Yoga"]
         cut = source[:source.rfind("\nSOFTWARE.")]
-        self.assertEqual(
-            license_texts.missing_licenses("MIT", cut, cut),
-            ["MIT"],
+        self.assertTrue(license_texts.missing_licenses("MIT", cut, cut))
+
+    def test_every_sentence_of_each_template_is_required(self) -> None:
+        def check(family: str, body: str) -> list[str]:
+            if family == "Apache-2.0":
+                appendix = f"{license_texts.APACHE_APPENDIX}\n```\n{body}\n```\n"
+                return license_texts.missing_licenses(
+                    family, self.texts["licenses/audiounitsdk.txt"], appendix)
+            if family == "0BSD":
+                body = "0BSD License\n" + body
+            return license_texts.missing_licenses(family, body, "")
+
+        for family, forms in license_texts.templates().items():
+            for variant, body in enumerate(forms):
+                with self.subTest(family=family, variant=variant):
+                    self.assertEqual(check(family, body), [])
+                sentences = re.split(r"(?<=[.!?]) |(?<=conditions:) ", body)
+                for index, sentence in enumerate(sentences):
+                    with self.subTest(family=family, variant=variant, removed=sentence):
+                        shortened = " ".join(sentences[:index] + sentences[index + 1:])
+                        self.assertTrue(check(family, shortened))
+
+    def test_added_words_in_the_last_paragraph_are_refused(self) -> None:
+        mit = license_texts.templates()["MIT"][0]
+        self.assertTrue(license_texts.missing_licenses("MIT", mit + " Additional terms apply.", ""))
+        self.assertEqual(license_texts.missing_licenses("MIT", mit + "\n\nProject notes.", ""), [])
+
+    def test_unknown_mit_variant_reports_the_first_differing_words(self) -> None:
+        mit = self.texts["licenses/yoga.txt"].replace(
+            "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.",
+            "FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.",
         )
+        declared, detail = license_texts.missing_licenses("MIT", mit, "")
+        self.assertEqual(declared, "MIT")
+        self.assertIn("expected 'purpose and noninfringement. in no'", detail)
+        self.assertIn("found 'purpose, and noninfringement. in no'", detail)
 
     def test_spdx_grouping_precedence_and_malformed_expressions(self) -> None:
         isc = self.texts["licenses/serd.txt"]

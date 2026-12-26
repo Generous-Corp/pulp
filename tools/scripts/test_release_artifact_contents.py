@@ -328,16 +328,16 @@ def cli_ui_mode_payload(ui_from_vellum: bool) -> bytes:
                         "ui_from_vellum": ui_from_vellum}) + "\n").encode()
 
 
-def make_fixture_notices() -> dict[str, bytes]:
+def make_fixture_notices(checkout: Path = ROOT) -> dict[str, bytes]:
     with tempfile.TemporaryDirectory() as td:
         subprocess.run(
-            [sys.executable, str(ROOT / "tools/deps/notices.py"), "--out", td,
+            [sys.executable, str(checkout / "tools/deps/notices.py"), "--out", td,
              "--sdk-version", VERSION],
             check=True, capture_output=True,
         )
         output = Path(td)
         return {
-            "pulp-sdk/NOTICE.md": (ROOT / "NOTICE.md").read_bytes(),
+            "pulp-sdk/NOTICE.md": (checkout / "NOTICE.md").read_bytes(),
             **{f"pulp-sdk/share/pulp/notices/{path.relative_to(output).as_posix()}": path.read_bytes()
                for path in output.rglob("*") if path.is_file()},
         }
@@ -816,6 +816,43 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 write_archive(path, sdk, as_zip=False, payload_overrides=overrides)
                 with self.assertRaisesRegex(rac.ContentError, "notices.json differs from the release checkout"):
                     rac.verify_sdk_archive(path, "linux-x64", VERSION, SOURCE_SHA)
+
+    def test_sdk_rejects_missing_words_even_when_notices_match_source(self) -> None:
+        source = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        for name, removed, detail in (
+            ("V8", "     contributors may be used to endorse or promote products derived\n"
+                   "     from this software without specific prior written permission.\n",
+             "expected 'contributors may be used to'"),
+            ("Yoga", "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n"
+                     "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. ",
+             "expected 'implied, including but not limited'"),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                deps = root / "tools/deps"
+                deps.mkdir(parents=True)
+                for filename in (
+                    "license_texts.py", "license_templates.txt", "notices.py", "manifest.json",
+                    "NOTICE-Skia.txt", "NOTICE-Dawn.txt", "NOTICE-SDL3.txt",
+                ):
+                    (deps / filename).write_bytes((ROOT / "tools/deps" / filename).read_bytes())
+                platform = "linux-x64"
+                _, members = make_platform(root, platform)
+                path = root / rac.sdk_asset_name(platform)
+                (root / "NOTICE.md").write_text(source, encoding="utf-8")
+                rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA, source_root=root)
+
+                heading = f"## {name}\n"
+                start = source.index(heading) + len(heading)
+                end = source.index("\n## ", start)
+                body = source[start:end]
+                self.assertEqual(body.count(removed), 1)
+                cut = source[:start] + body.replace(removed, "") + source[end:]
+                (root / "NOTICE.md").write_text(cut, encoding="utf-8")
+                write_archive(path, members, as_zip=False, payload_overrides=make_fixture_notices(root))
+                message = rf"licenses/{name.lower()}\.txt lacks its declared .* text \([^\n]*{re.escape(detail)}"
+                with self.assertRaisesRegex(rac.ContentError, message):
+                    rac.verify_sdk_archive(path, platform, VERSION, SOURCE_SHA, source_root=root)
 
     def test_sdk_refuses_unknown_libraries_anywhere_in_the_tree(self) -> None:
         platform = "linux-x64"

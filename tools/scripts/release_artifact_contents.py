@@ -2322,8 +2322,10 @@ def verify_sdk_notices(archive: Archive, checkout: Path, platform: str, version:
             require_product_access(archive, platform, frozenset({member}), readable=True)
             if archive.read(member, limit=len(encoded)) != encoded:
                 raise ContentError(f"{member} differs from the release checkout")
-            if helper.missing_licenses(entry["license"], text, source_notice):
-                raise ContentError(f"{member} lacks its declared {entry['license']} text")
+            if problems := helper.missing_licenses(entry["license"], text, source_notice):
+                declared, *differences = problems
+                detail = f" ({'; '.join(differences)})" if differences else ""
+                raise ContentError(f"{member} lacks its declared {declared} text{detail}")
         unknown = next(helper.uncovered_libraries(
             archive.folded_names - covered, first_party, platform, entries
         ), None)

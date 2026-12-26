@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Tell a whole license text from a truncated one, offline.
 
-`truncations` checks each license in a text separately: a permission grant must be
-followed by its conditions and disclaimer before the next grant starts, so a complete
-license further down never hides a truncated one. `missing_licenses` finds a text that
-is empty or cut before its grant ends. `block_problems` checks a file that
-bundled_license_texts.py wrote, alone or inside a notices entry, against the digest
-it carries. `uncovered_libraries` checks SDK library attribution.
+`truncations` compares recognized bodies with complete templates.
+`missing_licenses` checks declared SPDX terms against the bodies in an SDK notice.
+`block_problems` verifies generated notice blocks against their recorded digests.
+`uncovered_libraries` checks SDK library attribution.
 """
 from __future__ import annotations
 
@@ -14,31 +12,92 @@ import hashlib
 import json
 import re
 from collections.abc import Iterator
-from pathlib import PurePosixPath
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
 
-# (license, pattern that opens the grant, patterns that must follow it before the next
-# license opens). They are compared without case, whitespace or comment marks.
-FAMILIES = (
-    ("BSD-3-Clause", "redistribution and use in source and binary forms",
-     ("redistributions of source code must retain", "redistributions in binary form must reproduce",
-      "this software is provided", "possibility of such damage")),
-    ("Zlib", "this software is provided 'as-is', without any express or implied",
-     ("must not claim that you wrote the original software",
-      "must not be misrepresented as being the original software",
-      "may not be removed or altered from any source")),
-    ("MIT", "permission is hereby granted, free of charge, to any person obtaining a copy of this software",
-     ("without restriction", r"permission notice (?:\(including the next paragraph\) )?shall be included in all copies"
-      "|permission notice appear in all copies", "dealings in|use or performance of this software")),
-    ("Unicode-3.0", "permission is hereby granted, free of charge, to any person obtaining a copy of data files",
-     ("without restriction", "permission notice appear with all copies", "use or performance of the data files")),
-    # 0BSD is ISC without its condition, so only its name tells it from a truncated ISC text.
-    ("ISC", r"(?:0bsd license (?:https:\S+ )?)?permission to use, copy, modify, and/or distribute this software",
-     ("permission notice appear in all copies|^0bsd", "use or performance of this software")),
-    ("Unlicense", "this is free and unencumbered software released into the public domain",
-     ("in perpetuity of all present and future rights", "dealings in the software")),
-    ("OFL-1.1", "sil open font license version 1.1 - 26 february 2007",
-     ("permission (?:&|and) conditions", "termination", "other dealings in the font software")),
+# Openers locate bodies in notices that also contain project descriptions or other licenses.
+OPENERS = re.compile(
+    r"\b(?:(?P<bsd>redistribution and use in source and binary forms)"
+    r"|(?P<zlib>this software is provided 'as-is', without any express or implied)"
+    r"|(?P<mit>permission is hereby granted, free of charge, to any person obtaining a copy of (?:this|the) software)"
+    r"|(?P<unicode>permission is hereby granted, free of charge, to any person obtaining a copy of data files)"
+    r"|(?P<zero>0bsd license (?:https:\S+ )?)?(?P<isc>permission to use, copy, modify, and/or distribute this software)"
+    r"|(?P<unlicense>this is free and unencumbered software)"
+    r"|(?P<ofl>sil open font license version 1\.1)"
+    r"|(?P<public_domain>public domain \(the tweetnacl authors))"
 )
+TEMPLATE_NAMES = {
+    "bsd": ("BSD-3-Clause", "BSD-2-Clause"),
+    "zlib": ("Zlib",),
+    "mit": ("MIT", "ICU"),
+    "unicode": ("Unicode-3.0",),
+    "isc": ("ISC",),
+    "unlicense": ("Unlicense",),
+    "ofl": ("OFL-1.1",),
+    "public_domain": ("LicenseRef-PublicDomain",),
+}
+APACHE_APPENDIX = "# Appendix: Apache License 2.0 (full text)"
+BSD_DISCLAIMER = {
+    "warranty_holder": "the copyright holders and contributors",
+    "warranty_comma": "",
+    "liability_holder": "the copyright owner or contributors",
+}
+MIT_STANDARD = {
+    "rights_proviso": "",
+    "sublicense": "sublicense",
+    "next_paragraph": "",
+    "noninfringement": "noninfringement",
+    "mit_liability_holder": "the authors or copyright holders",
+}
+KHRONOS_NOTE = (
+    "modifications to this file may mean it no longer accurately reflects khronos standards. "
+    "the unmodified, normative versions of khronos specifications and header information "
+    "are located at https://www.khronos.org/registry/ "
+)
+# Each row is an observed wording. Holder slots take literal names, so a change to
+# an adjacent condition cannot be swallowed by a wildcard.
+VARIANTS = {
+    "BSD-3-Clause": [
+        {**BSD_DISCLAIMER, "endorsement_holder": "the name of " + name, "liability_holder": liability}
+        for name, liability in (
+            ("the copyright holder", "the copyright owner or contributors"),
+            ("the copyright holder", "the copyright holder or contributors"),
+            ("google inc.", "the copyright owner or contributors"),
+            ("google", "the copyright holder or contributors"),
+            ("google llc", "the copyright owner or contributors"),
+            ("the tabe project", "the regents or contributors"),
+            ("the computer systems and communication lab", "the regents or contributors"),
+            ("signal 11 software", "the copyright holder or contributors"),
+            ("yuv2rgb", "the copyright holder or contributors"),
+        )
+    ] + [
+        {**BSD_DISCLAIMER, "endorsement_holder": "the name of the libjpeg-turbo project",
+         "warranty_comma": ",", "liability_holder": "the copyright holders or contributors"},
+        {**BSD_DISCLAIMER, "endorsement_holder": "the name myanmar karen word lists,",
+         "liability_holder": "the copyright holder or contributors"},
+    ],
+    "BSD-2-Clause": [
+        {**BSD_DISCLAIMER, "bsd2_proviso": "provided"},
+        {**BSD_DISCLAIMER, "bsd2_proviso": "provided",
+         "liability_holder": "the copyright holder or contributors"},
+        {**BSD_DISCLAIMER, "bsd2_proviso": "providing",
+         "warranty_holder": "the author", "liability_holder": "the author"},
+    ],
+    "MIT": [
+        MIT_STANDARD,
+        {**MIT_STANDARD, "noninfringement": "non-infringement"},
+        {**MIT_STANDARD, "mit_liability_holder": "the computing research lab or new mexico state university"},
+        {**MIT_STANDARD, "next_paragraph": " (including the next paragraph)"},
+        {**MIT_STANDARD, "rights_proviso": " on", "sublicense": "sub license",
+         "next_paragraph": " (including the next paragraph)", "noninfringement": "non-infringement",
+         "mit_liability_holder": "the authors"},
+    ],
+    "MIT (Khronos)": [
+        {"khronos_note": "", "khronos_comma_space": " "},
+        {"khronos_note": KHRONOS_NOTE, "khronos_comma_space": ""},
+        {"khronos_note": KHRONOS_NOTE, "khronos_comma_space": " "},
+    ],
+}
 SPDX_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+:-]*|[()]")
 BLOCK_START = "License texts: "
 LIBRARY = re.compile(
@@ -48,62 +107,107 @@ LIBRARY = re.compile(
 MAX_NOTICE_BYTES = 4 * 1024 * 1024
 
 
+def strip_layout(text: str) -> str:
+    text = re.sub(r"(?m)^[ \t]*(?:(?:/?\*+/?|//+|#+)[ \t]*)+", "", text)
+    return re.sub(r"(?im)^[ \t]*(?:[-*.]|[1-3]\.)[ \t]+(?=(?:Redistributions|Neither)\b)", "", text)
+
+
 def flatten(text: str) -> str:
-    text = re.sub(r"(?m)^[ \t]*(?:/?\*+/?|//+|#+)", " ", text)
-    return re.sub(r"\s+", " ", text).replace("\u2018", "'").replace("\u2019", "'").lower()
+    return " ".join(text.lower().translate(str.maketrans("‘’", "''"))
+                    .replace("``as is''", '"as is"').split())
 
 
-def licenses(text: str) -> list[tuple[str, list[str]]]:
-    """(license, missing phrases) for each license that opens in `text`."""
+@lru_cache(maxsize=1)
+def templates() -> dict[str, list[str]]:
+    path = Path(__file__).resolve().parents[2] / "tools/deps/license_templates.txt"
+    source = path.read_text(encoding="utf-8")
+    pairs = re.split(r"(?m)^\[([^\]\n]+)\]$", source)[1:]
+    forms = {name: [flatten(body.format(**row)) for row in VARIANTS.get(name, [{}])]
+             for name, body in zip(pairs[::2], pairs[1::2])}
+    forms["MIT"].extend(forms.pop("MIT (Khronos)"))
+    return forms
+
+
+def first_difference(text: str, expected: list[str], *,
+                     lengths: set[int] | None = None) -> str | None:
+    """Report the first differing words from the closest complete template."""
+    actual = text.split()
+    best = -1
+    message = ""
+    for body in expected:
+        words = body.split()
+        index = 0
+        for found, wanted in zip(actual, words):
+            if found != wanted:
+                break
+            index += 1
+        at_end = index == len(actual) if lengths is None else len(body) in lengths
+        if index == len(words) and at_end:
+            return None
+        if index > best:
+            best = index
+            wanted = " ".join(words[index:index + 5]) or "<end of license>"
+            found = " ".join(actual[index:index + 5])[:80] or "<end of text>"
+            message = f"expected {wanted!r}, found {found!r}"
+    return message
+
+
+def license_matches(text: str) -> Iterator[dict[str, str | None]]:
     if len(text.encode("utf-8")) > MAX_NOTICE_BYTES:
         raise ValueError("license text exceeds the notice size limit")
-    # The shared Apache appendix follows the primary notice in sections such as
-    # Yoga. It is checked separately by ``missing_licenses`` and must not supply
-    # the end of an earlier MIT notice.
-    text = re.split(
-        r"(?im)^# appendix: apache license 2\.0 \(full text\)\s*$", text, maxsplit=1
-    )[0]
-    flat = flatten(text)
-    opened = sorted((match.start(), family, phrases) for family, opener, phrases in FAMILIES
-                    for match in re.finditer(opener, flat))
-    ends = [start for start, _, _ in opened[1:]] + [len(flat)]
-    return [(family, [phrase for phrase in phrases if not re.search(phrase, flat[start:end])])
-            for (start, family, phrases), end in zip(opened, ends)]
+    # The shared Apache appendix cannot supply terms for an earlier license.
+    text = re.split(r"(?m)^" + re.escape(APACHE_APPENDIX) + r"\s*$", text, maxsplit=1)[0]
+    # Compiled-in notices can end at a fence or a divider without a blank line.
+    layout = strip_layout(text)
+    layout = re.sub(r"(?m)^[ \t]*(-{3,}|={3,}|```(?:text)?)[ \t]*$", r"\n\1\n", layout)
+    paragraphs = [part for paragraph in re.split(r"\n[ \t]*\n", layout) if (part := flatten(paragraph))]
+    paragraph_ends = set()
+    offset = 0
+    for paragraph in paragraphs:
+        offset += len(paragraph)
+        paragraph_ends.add(offset)
+        offset += 1
+    flat = " ".join(paragraphs)
+    openers = list(OPENERS.finditer(flat))
+    ends = [match.start() for match in openers[1:]] + [len(flat)]
+    for match, end in zip(openers, ends):
+        names = ("0BSD",) if match["zero"] else TEMPLATE_NAMES[match.lastgroup]
+        start = match.start("isc") if match["zero"] else match.start()
+        body = flat[start:end]
+        lengths = {len(variant) for name in names for variant in templates()[name]
+                   if start + len(variant) in paragraph_ends}
+        yield {name: first_difference(body, templates()[name], lengths=lengths) for name in names}
 
 
 def truncations(text: str) -> list[str]:
-    """One message for each license in `text` that stops before its end."""
-    return [f"{family} text without {', '.join(map(repr, missing))}" for family, missing in licenses(text) if missing]
+    """One message per recognized body with no matching template."""
+    return [f"{next(iter(matches))} text differs from its template ({next(iter(matches.values()))})"
+            for matches in license_matches(text) if None not in matches.values()]
 
 
 def missing_licenses(declared: str, text: str, notice: str) -> list[str]:
-    """Return unsatisfied terms of an SPDX expression. Invalid syntax raises ValueError."""
+    """Return an unsatisfied SPDX expression and any template differences."""
     primary = without_whole_blocks(text)
-    flat = flatten(primary)
-    whole = {family for family, missing in licenses(primary) if not missing}
-    if "BSD-3-Clause" in declared and "neither the name of" not in flat:
-        whole.discard("BSD-3-Clause")
-    if "MIT" in declared and "other dealings in the software." not in flat:
-        whole.discard("MIT")
-    _, apache, appendix = notice.partition("# Appendix: Apache License 2.0 (full text)\n")
-    appendix_flat = flatten(appendix)
-    if (
-        apache
-        and flat.count("apache license, version 2.0") >= 2
-        and "licensed under the apache license, version 2.0" in flat
-        and len(appendix_flat) >= 10_000
-        and "end of terms and conditions" in appendix_flat
-    ):
-        whole.add("Apache-2.0")
+    flat = flatten(strip_layout(primary))
+    matches = list(license_matches(primary))
+    whole = {family for choices in matches for family, error in choices.items() if error is None}
+    # A malformed body of a declared family cannot borrow a complete copy later in the notice.
+    whole.difference_update(family for choices in matches if None not in choices.values() for family in choices)
+    _, apache, appendix = notice.partition(APACHE_APPENDIX + "\n")
+    if (apache and flat.count("apache license, version 2.0") >= 2
+            and "licensed under the apache license, version 2.0" in flat):
+        fenced = re.search(r"(?ms)^```[ \t]*\n(.*?)^```[ \t]*$", appendix)
+        body = flatten(fenced[1]) if fenced else ""
+        error = first_difference(body, templates()["Apache-2.0"])
+        if error is None:
+            whole.add("Apache-2.0")
+        else:
+            matches.append({"Apache-2.0": error})
     _, inter, sections = notice.partition("## Inter\n")
     if (inter and "see the inter entry above for the full license text" in flat
-            and ("OFL-1.1", []) in licenses(sections.partition("\n## ")[0])):
+            and any(choices.get("OFL-1.1", "") is None
+                    for choices in license_matches(sections.partition("\n## ")[0]))):
         whole.add("OFL-1.1")
-    if re.search(
-        r"public domain \(the tweetnacl authors disclaim all copyright;",
-        flat,
-    ):
-        whole.add("LicenseRef-PublicDomain")
 
     tokens = list(SPDX_TOKEN.finditer(declared))
     if (not tokens or len(tokens) > 128
@@ -148,7 +252,15 @@ def missing_licenses(declared: str, text: str, notice: str) -> list[str]:
     found = expression("OR")
     if position != len(tokens):
         raise ValueError(f"unexpected SPDX token: {tokens[position][0]}")
-    return [] if found else [declared]
+    if found:
+        return []
+    terms = {token[0] for token in tokens}
+    differences = {}
+    for choices in matches:
+        for family, error in choices.items():
+            if family in terms and family not in whole and error:
+                differences.setdefault(family, error)
+    return [declared, *(f"{family} {error}" for family, error in differences.items())]
 
 
 def digest(body: str) -> str:
