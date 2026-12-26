@@ -2069,17 +2069,16 @@ def repair_unique_installed_module_identities(
             continue
         if model in (inv.get(plugin, {}).get("modules") or {}):
             continue
-        candidates = owners.get(model, [])
+        candidates = [candidate for candidate in owners.get(model, [])
+                      if candidate != plugin
+                      and (allowed_plugins is None or
+                           candidate in allowed_plugins)
+                      and (allowed_identities is None or
+                           (candidate, model) in allowed_identities)
+                      and (candidate, model) not in protected_destinations]
         if len(candidates) != 1 or candidates[0] == plugin:
             continue
         replacement = candidates[0]
-        if allowed_plugins is not None and replacement not in allowed_plugins:
-            continue
-        if (allowed_identities is not None
-                and (replacement, model) not in allowed_identities):
-            continue
-        if (replacement, model) in protected_destinations:
-            continue
         module["plugin"] = replacement
         repairs.append(f"{plugin}/{model} → {replacement}/{model}")
     return repairs
@@ -2154,7 +2153,13 @@ def _module_identity_candidate_errors(patch: dict, inv: dict,
                     f"{candidate}/{model} has no measured physical {direction} "
                     f"jack at index {port_id}")
 
-    errors = parameter_value_errors(probe, inv)
+    # Resolve physical parameter targets against this candidate before scoring
+    # it. parameter_value_errors skips the transient physical form during the
+    # normal pipeline because prepare_and_lint places those targets first;
+    # candidate scoring must perform the same normalization so a missing
+    # Cartog parameter cannot look compatible.
+    errors = place_physical_targets(probe, inv)
+    errors.extend(parameter_value_errors(probe, inv))
     errors.extend(physical_jack_errors(probe, inv))
     return endpoint_errors + errors
 
@@ -2197,14 +2202,16 @@ def repair_ambiguous_installed_module_identities(
             ) if model in (
                 inv.get(plugin, {}).get("modules") or {}) else [
                     f"{plugin}/{model} is not installed"]
+        # Filter legal destinations before deciding whether the model has a
+        # unique owner. Counting an inadmissible owner first makes a valid
+        # exact destination look ambiguous and suppresses repair.
         candidates = [candidate for candidate in owners.get(model, [])
-                      if candidate != plugin]
-        if allowed_plugins is not None:
-            candidates = [candidate for candidate in candidates
-                          if candidate in allowed_plugins]
-        if allowed_identities is not None:
-            candidates = [candidate for candidate in candidates
-                          if (candidate, model) in allowed_identities]
+                      if candidate != plugin
+                      and (allowed_plugins is None or
+                           candidate in allowed_plugins)
+                      and (allowed_identities is None or
+                           (candidate, model) in allowed_identities)
+                      and (candidate, model) not in protected_destinations]
         if not candidates or not current_errors:
             continue
         exact = [candidate for candidate in candidates
@@ -2214,8 +2221,6 @@ def repair_ambiguous_installed_module_identities(
         if len(exact) != 1:
             continue
         replacement = exact[0]
-        if (replacement, model) in protected_destinations:
-            continue
         module["plugin"] = replacement
         repairs.append(f"{plugin}/{model} → {replacement}/{model} "
                        "(exact Cartog parameter/jack fit)")
@@ -8234,6 +8239,17 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             inv, selected if selected else nonexcluded_allowed)
     else:
         model_inventory = inventory_subset(inv, selected) if selected else inv
+    # Identity repair must use the same exact owner/model set shown to the
+    # model.  In fresh generation, render_inventory removes modules whose
+    # persistent state cannot be authored safely; refinement keeps its
+    # baseline inventory because those modules already have validated state.
+    identity_allowed_pairs = {
+        (plugin, model)
+        for plugin, package in model_inventory.items()
+        for model in (package.get("modules") or {})
+        if base_patch is not None or
+        fresh_generation_refusal(plugin, model, inv) is None
+    }
     with open(CONTRACT, encoding="utf-8") as source:
         contract = source.read().replace(
             "<!--INVENTORY-->", render_inventory(
@@ -8431,19 +8447,18 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         # that happens to publish the same generic slug create a false tie
         # during identity repair.  Keep Core infrastructure admissible, and
         # leave the broad inventory unchanged when no plan narrowed it.
-        planned_plugins = {plugin for plugin, _ in selected
+        planned_plugins = {plugin for plugin, _ in identity_allowed_pairs
                            if isinstance(plugin, str) and plugin != "Core"}
         if planned_plugins and not exclusive_plugins:
             allowed_identity_plugins &= planned_plugins | {"Core"}
-        allowed_identity_pairs = set(selected) if selected else None
         identity_repairs = repair_unique_installed_module_identities(
             patch, inv, protected_identities, allowed_identity_plugins,
-            allowed_identity_pairs, protected_destinations)
+            identity_allowed_pairs, protected_destinations)
         for repair in identity_repairs:
             print(f"  identity repair: {repair}", flush=True)
         ambiguous_repairs = repair_ambiguous_installed_module_identities(
             patch, inv, protected_identities, allowed_identity_plugins,
-            allowed_identity_pairs, protected_destinations)
+            identity_allowed_pairs, protected_destinations)
         for repair in ambiguous_repairs:
             print(f"  identity repair: {repair}", flush=True)
         identity_repairs += ambiguous_repairs

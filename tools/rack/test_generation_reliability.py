@@ -102,6 +102,35 @@ class GenerationReliabilityTests(unittest.TestCase):
         self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
         self.assertEqual(len(repairs), 1)
 
+    def test_physical_target_missing_on_current_owner_does_not_hide_candidate(self):
+        inv = inventory()
+        inv["Fundamental"]["modules"]["VCO"]["params"] = []
+        inv["ForgeModular"]["modules"]["VCO"]["params"] = [
+            {"id": 2, "name": "Frequency", "unit": "V",
+             "min": -4.0, "max": 4.0}]
+        graph = {"modules": [{
+                    "id": 1, "plugin": "Fundamental", "model": "VCO",
+                    "params": [{"id": 2, "physical": 1.0, "unit": "V"}],
+                }], "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"})
+        self.assertEqual(graph["modules"][0]["plugin"], "ForgeModular")
+        self.assertEqual(len(repairs), 1)
+
+    def test_protected_exact_destination_is_removed_before_tie(self):
+        inv = inventory()
+        inv["ForgeModular"]["modules"]["VCO"]["params"] = [
+            {"id": 2, "name": "Frequency", "min": -4.0, "max": 4.0}]
+        graph = {"modules": [module(1, "Core", "VCO", [(2, 0.0)])],
+                 "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"},
+            allowed_identities={("Fundamental", "VCO"),
+                                ("ForgeModular", "VCO")},
+            protected_destinations={("Fundamental", "VCO")})
+        self.assertEqual(graph["modules"][0]["plugin"], "ForgeModular")
+        self.assertEqual(len(repairs), 1)
+
     def test_installed_module_with_wrong_schema_moves_to_exact_candidate(self):
         inv = inventory()
         graph = {"modules": [module(1, "ForgeModular", "VCO",

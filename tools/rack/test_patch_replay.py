@@ -90,7 +90,13 @@ class PatchResponseReplay(unittest.TestCase):
                 audio.assert_not_called()
 
     def test_saved_response_invalid_identity_reports_contract_before_repair(self):
-        document = {"version": "2.6.6", "modules": [], "cables": {}}
+        # The truthy scalar cables value reaches every repair loop if the
+        # identity contract is moved after repair; the module makes candidate
+        # scoring run before that loop fails. The saved response must instead
+        # produce the normal array diagnostic and never reach audio setup.
+        document = {"version": "2.6.6",
+                    "modules": [{"id": 1, "plugin": "Core", "model": "VCO"}],
+                    "cables": 1}
         with tempfile.TemporaryDirectory() as root:
             response = pathlib.Path(root) / "response.txt"
             response.write_text(self._response(document), encoding="utf-8")
