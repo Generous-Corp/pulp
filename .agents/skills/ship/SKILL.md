@@ -335,6 +335,8 @@ Release and SDK configures compile the JS `exec`/`execAsync` bridge body out of 
 
 `-DPULP_PROFILE=release` (`tools/cmake/PulpProfiles.cmake`) is the only security flag a release configure passes. The from-source checkout SDK that `pulp sdk install` builds from a checkout (`ensure_checkout_sdk`, `tools/cli/cli_sdk.cpp`) is the deliberate exception, not a drift: it is a developer SDK, so it passes `-DPULP_PROFILE=dev` (the dev profile keeps hot reload and the dev bridge working for a project built against it) plus the stripped flags explicitly, and its stamp records `build_profile: dev`; `pulp-test-cli-local-sdk-profile` reads that configure out of the source so a later "hardening" to `release` fails there. A release SDK comes only from `release-cli.yml`. It forces `PULP_BUILD_TESTS`, `PULP_BUILD_EXAMPLES`, `PULP_ENABLE_AUDIO_PROBES`, `PULP_DEV_BRIDGE_EXEC`, `PULP_DEV_BUILD` (the on-disk `UI_SCRIPT` hot-reload path), `PULP_TRACING`, `PULP_ENABLE_FUZZING`, `PULP_BENCHMARK` and `PULP_RT_WORK_COUNTERS` OFF and refuses a configure whose cache or command line says ON for any of them (`PULP_PROFILE_ALLOW_OVERRIDE=ON` is the loud, warn-per-option escape hatch for a development build and must never reach a release site; it publishes `PULP_PROFILE_OVERRIDDEN=ON` to the cache, which `sdk_provenance.py` refuses to mint from and which the source-install stamp and dev-experiment document record as `build_profile: dev`). `PULP_ENABLE_INSPECTOR` and `PULP_ENABLE_DESIGN_IMPORT` are profile-neutral and stay per site. Every `sdk-provenance.json` writer records the profile as top-level `build_profile` (`release` on the official marker, `dev` on forge-dev/trace, the configure's value on a source-install stamp or dev-experiment document); `sdk_provenance.py` refuses to mint a release marker from a cache whose `PULP_PROFILE` is not `release`, `PulpSdkProvenance.cmake` exports `PULP_SDK_BUILD_PROFILE` and fails a release marker that says anything else, and `release_artifact_contents.py` refuses a release archive whose marker carries a non-release profile. Markers minted before the key existed verify as before. Prove a build dir with `grep '^PULP_PROFILE' <dir>/CMakeCache.txt`.
 
+The profile does not decide where the UI comes from. `release-cli.yml` and `sign-and-release.yml` pass `-DPULP_UI_FROM_VELLUM_IN_TREE` themselves: the CLI and `sign-and-release.yml` are OFF, and the macOS SDK leg starts OFF and turns ON only for darwin-arm64. A changed CMake default therefore cannot change what a release ships; edit the workflow.
+
 ## Release-artifact forbidden-marker list
 
 Every "a shipped binary must not contain X" check reads ONE list:
@@ -373,6 +375,9 @@ is `PulpUiScriptVellumFixture` (a `UI_ENGINE vellum` plug-in), so the
 plug-in-bundle and standalone scans exist only in a build with the scripted
 Vellum bridge (`pulp-vellum-scripted`); a build without Vellum registers
 neither and says nothing, because the scan helper skips a missing target.
+When no gate holds (a `PULP_TRACING=ON` build) no class scan registers, but the
+SDK-library scan is still asked about: a Vellum-UI tree lists it as pending, and
+its configure fails on a listed test that nothing asked about.
 
 **The scan's cost is in CMake, not `nm`.** A sanitizer build's archives give
 hundreds of MB of `nm -C` output (983 MB `libpulp-timeline.a` gives 607 MB of
@@ -684,6 +689,8 @@ install`) rather than copying the script into the project.
 
 **Verify component payloads before signing the product archive.** The combined installer records each signed plugin's `CFBundleExecutable` SHA-256, expands the unsigned `productbuild` archive with `pkgutil --expand-full`, and refuses to run `productsign`, notarization, or stapling if the packaged executable is missing or does not match. This gate prevents a stale or metadata-only build directory from turning into an apparently successful release. The contract tests cover matching, stale, and missing payloads in `test_build_combined_installer.py`.
 
+**Stage the pinned Vellum SDK before packaging its UI provider.** The installer checks `Contents/Frameworks/libvellum-gpu.dylib` against the SDK manifest anchored in `pulp.lock` for the package architecture before it signs any bundle. Use the default Vellum staging root or point `PULP_VELLUM_SDK_ROOT` at the root used for configure.
+
 **macOS 27 `pkgbuild --analyze` omits `BundleIsRelocatable`.** `build_combined_installer.sh` pins every app component non-relocatable, so it must `Add :N:BundleIsRelocatable bool false` when `Set` finds no entry — a bare `Set` aborts with `Entry, ":0:BundleIsRelocatable", Does Not Exist` (covered by `test_build_combined_installer.py`).
 
 ### A packaging run that looks dead is almost always alive
@@ -740,6 +747,10 @@ staple / validate / `OK → ` path. That is asserted in both directions by
 `test_a_failed_notarization_never_reaches_stapler_staple` and its success-path
 counterpart; breaking the status propagation makes the failure test go red with
 an `OK → ` line, which is exactly the incident shape.
+
+The heartbeat subshell's TERM trap kills its own jobs (`jobs -p`), never a pid
+saved in a variable. A TERM can land before the variable is set, and `kill 0`
+signals the whole process group, the recipe and its caller included.
 
 ### Multi-product installers: group by product, ship the uninstaller
 

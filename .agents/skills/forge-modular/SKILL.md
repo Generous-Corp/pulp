@@ -2159,6 +2159,13 @@ Tab arrive with `is_down=true`. And the give-away symptom is that clicking a row
 makes the arrows start working, because that moves focus off the field — which
 reads as the arrows being intermittent rather than as the field eating them.
 
+## A wheel delta is pixels or lines, and the view must scale it
+
+A view that pans or scrolls by `scroll_delta_x` or `scroll_delta_y` has to read
+`MouseEvent::scroll_precise` first: a precise (trackpad) delta is pixels, and a
+classic mouse wheel's delta is lines of 40 pixels each, so using it unscaled
+moves the view a pixel per notch.
+
 ## Showing a view is a layout change, and render_to_png hides it
 
 `set_visible(true)` + `request_repaint()` draws the view at the size it last

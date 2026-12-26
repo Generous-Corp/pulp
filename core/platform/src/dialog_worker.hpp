@@ -8,6 +8,15 @@
 #include <thread>
 #include <utility>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <combaseapi.h>
+#endif
+
 namespace pulp::platform::detail {
 
 using DialogCancelFlag = std::atomic<bool>;
@@ -29,6 +38,9 @@ class DialogWorker {
             thread_.detach();
             return;
         }
+#if defined(_WIN32)
+        wait_answering_calls(thread_.native_handle());
+#endif
         thread_.join();
     }
 
@@ -47,6 +59,31 @@ class DialogWorker {
     }
 
   private:
+#if defined(_WIN32)
+    // The dialog re-enables and activates its owner as it closes, which sends
+    // messages to the thread waiting here, and a shell extension it loaded may
+    // call a COM object that lives on this thread. Answer both, or neither
+    // thread moves again.
+    static void wait_answering_calls(HANDLE thread) {
+        APTTYPE type{};
+        APTTYPEQUALIFIER qualifier{};
+        const bool apartment = SUCCEEDED(CoGetApartmentType(&type, &qualifier)) &&
+                               (type == APTTYPE_STA || type == APTTYPE_MAINSTA);
+        // COM calls to an apartment are posted messages that only COM's own wait
+        // serves; it answers sent messages too. The host's other posted messages
+        // stay queued, so it cannot re-enter an editor that is being destroyed.
+        DWORD index = 0;
+        if (apartment && SUCCEEDED(CoWaitForMultipleHandles(COWAIT_DISPATCH_CALLS, INFINITE, 1,
+                                                            &thread, &index)))
+            return;
+        while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) ==
+               WAIT_OBJECT_0 + 1) {
+            MSG message;
+            PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+    }
+#endif
+
     DialogCancelFlag cancelled_{false}; // before thread_, which reads it
     std::thread thread_;
 };

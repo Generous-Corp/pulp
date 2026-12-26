@@ -1,6 +1,6 @@
 // Asynchronous file dialogs: routing (async backend, then native panel) and
 // one-shot delivery through the caller's MainThreadScope. The panels
-// themselves live in platform/{mac,linux}.
+// themselves live in platform/{mac,win,linux}.
 
 #include <pulp/platform/file_dialog.hpp>
 

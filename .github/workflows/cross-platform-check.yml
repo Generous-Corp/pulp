@@ -2,9 +2,9 @@ name: Cross-platform check
 
 # X11 diagnoses are diagnostics, not nightlies: the title lets the tracking job
 # keep them out of its last-green baseline (the runs API has no inputs).
-run-name: ${{ (inputs.x11_ref_a || inputs.x11_ref_b) && 'X11 diagnosis (diagnostic, not a nightly)' || github.workflow }}
+run-name: ${{ (inputs.x11_ref_a || inputs.x11_ref_b) && 'X11 diagnosis (diagnostic, not a nightly)' || github.event.schedule == '17 7 * * 0,2-6' && 'Cross-platform check (without Linux ARM64)' || github.workflow }}
 
-# Nightly cross-platform safety net.
+# Scheduled cross-platform safety net.
 #
 # Pulp's team actively develops and tests on macOS; Linux, Windows, and
 # Android are "tell us if they break" signal. Per-PR CI is being slimmed
@@ -30,9 +30,13 @@ run-name: ${{ (inputs.x11_ref_a || inputs.x11_ref_b) && 'X11 diagnosis (diagnost
 
 on:
   schedule:
-    # 07:17 UTC — overnight in the Americas, off-peak. Odd minute (:17,
-    # not :00 / :30) avoids the top-of-hour GitHub scheduler stampede.
-    - cron: '17 7 * * *'
+    # 07:17 UTC, overnight in the Americas. Odd minute (:17, not :00 / :30)
+    # avoids the top-of-hour GitHub scheduler stampede. Linux x64, Android and
+    # Windows run every day. The Linux ARM64 leg cannot pass today, and a
+    # nightly run repeats the same failure, so it runs on Mondays only; the
+    # other six days skip it. Move it back to daily once it first passes.
+    - cron: '17 7 * * 1'
+    - cron: '17 7 * * 0,2-6'
   # Manual trigger retained for bisecting a regression or re-running
   # after a fix lands without waiting for the next nightly.
   workflow_dispatch:
@@ -134,7 +138,7 @@ jobs:
           ./setup.sh --ci --deps-only
           python3 tools/scripts/fetch_skia_for_release.py linux-x64 --dest external/skia-build \
             --cache-lock-timeout 300
-          cmake -S . -B build-x11 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build-x11 -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON -DSKIA_DIR="$PWD/external/skia-build"
           tools/ci/governed-build.sh cmake --build build-x11 --target \
             pulp-test-native-gl-surface-x11 pulp-test-plugin-view-host-factory
@@ -229,7 +233,7 @@ jobs:
           # cancelled build instead of the cross-platform signal it exists to
           # provide. Example compile coverage stays with nightly-full-build
           # (macOS, examples ON) and examples-validation.
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
             -DPULP_ENABLE_SCENE3D=ON -DSKIA_DIR="$GITHUB_WORKSPACE/external/skia-build"
 
@@ -288,7 +292,7 @@ jobs:
   # configure, same UTF-8-code-page-wrapped ctest.
   linux-arm64:
     name: Linux ARM64 build + test
-    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && !inputs.windows_only && !inputs.x11_ref_a && !inputs.x11_ref_b
+    if: (github.event_name != 'schedule' || github.repository == vars.PULP_PRIMARY_REPO) && github.event.schedule != '17 7 * * 0,2-6' && !inputs.windows_only && !inputs.x11_ref_a && !inputs.x11_ref_b
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -342,7 +346,7 @@ jobs:
           # cancelled build instead of the cross-platform signal it exists to
           # provide. Example compile coverage stays with nightly-full-build
           # (macOS, examples ON) and examples-validation.
-          cmake -S . -B "$PULP_BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
 
       - name: Build
         shell: bash
@@ -524,7 +528,7 @@ jobs:
           # cancelled build instead of the cross-platform signal it exists to
           # provide. Example compile coverage stays with nightly-full-build
           # (macOS, examples ON) and examples-validation.
-          cmake -S . -B "$PULP_BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B "$PULP_BUILD_DIR" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
             -DPULP_ENABLE_SCENE3D=ON -DSKIA_DIR="$PULP_WINDOWS_SKIA_DIR"
@@ -714,12 +718,15 @@ jobs:
         run: |
           set -euo pipefail
           APK=android/app/build/outputs/apk/debug/app-debug.apk
+          # Python, because windows-latest has no unzip. A list that cannot be
+          # read stops the step here instead of reporting a missing library.
+          python3 -m zipfile -l "$APK" > "$RUNNER_TEMP/apk-contents.txt"
           echo "--- APK full contents ---"
-          unzip -l "$APK" || echo "(APK unreadable)"
+          cat "$RUNNER_TEMP/apk-contents.txt"
           echo "---"
-          if unzip -l "$APK" | grep -q "libpulp.so"; then
+          if grep -q "libpulp.so" "$RUNNER_TEMP/apk-contents.txt"; then
             echo "libpulp.so found in APK"
-            unzip -l "$APK" | grep "\.so"
+            grep "\.so" "$RUNNER_TEMP/apk-contents.txt"
           else
             echo "libpulp.so NOT found in APK"
             exit 1
@@ -780,7 +787,7 @@ jobs:
 
           last_green_sha=$(
             gh api "repos/${repo}/actions/workflows/cross-platform-check.yml/runs?status=success&branch=main&per_page=20" \
-              --jq "[.workflow_runs[] | select((.id | tostring) != \"${run_id}\" and ((.display_title // \"\") | startswith(\"X11 diagnosis\") | not))] | first | .head_sha // \"\"" \
+              --jq "[.workflow_runs[] | select((.id | tostring) != \"${run_id}\" and ((.display_title // \"\") | test(\"^(X11 diagnosis|Cross-platform check [(]without)\") | not))] | first | .head_sha // \"\"" \
               2>/dev/null || echo ""
           )
 
@@ -829,6 +836,12 @@ jobs:
             )
             existing=$(echo "$existing_json" | python3 -c "import json, sys; d=json.load(sys.stdin); print(d.get('number','') or '')")
             existing_state=$(echo "$existing_json" | python3 -c "import json, sys; d=json.load(sys.stdin); print(d.get('state','') or '')")
+
+            # A leg that did not run today says nothing about the platform.
+            if [ "$result" = "skipped" ]; then
+              echo "${key}: not run this time, leaving its tracker as it is."
+              return 0
+            fi
 
             if [ "$result" = "success" ]; then
               if [ -n "${existing:-}" ] && [ "$existing_state" = "OPEN" ]; then

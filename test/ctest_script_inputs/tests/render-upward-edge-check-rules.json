@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_render_upward_edge_check.py",
   "inputs": [
+   "CMakeLists.txt",
    "core/render",
    "core/render/src/render_loop_android.cpp",
    "core/render/src/renderer3d.cpp",

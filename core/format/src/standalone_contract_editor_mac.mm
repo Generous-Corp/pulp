@@ -9,9 +9,10 @@
 
 #if TARGET_OS_OSX
 
+#include "standalone_contract_editor_rules.hpp"
+
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/detail/appkit_contract_key.hpp>
-#include <pulp/format/detail/editor_size_constraint.hpp>
 #include <pulp/format/detail/standalone_key_driver.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/format/standalone_panel.hpp>
@@ -274,12 +275,10 @@ bool main_menu_unowned() {
     return menu == nil || menu == g_menu_after_release;
 }
 
-// Open inside the screen: shrink an oversized editor, keeping its aspect and
-// limits, by the room left after the window chrome. Zero visible dimensions
-// read the main screen's visible frame. Returns the session's size after.
+// The shared screen-fit rule with AppKit's numbers: the room left after the
+// window chrome. Zero visible dimensions read the main screen's visible frame.
 EditorSize fit_session_to_screen(ContractEditorSession& session, NSWindowStyleMask style,
                                  double visible_width, double visible_height) {
-    auto size = session.size();
     if (visible_width <= 0.0 || visible_height <= 0.0) {
         const NSRect visible = [NSScreen mainScreen].visibleFrame;
         visible_width = visible.size.width;
@@ -287,18 +286,12 @@ EditorSize fit_session_to_screen(ContractEditorSession& session, NSWindowStyleMa
     }
     const NSRect chrome = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 100, 100)
                                                   styleMask:style];
-    const double room_width = visible_width - (chrome.size.width - 100.0);
-    const double room_height = visible_height - (chrome.size.height - 100.0);
-    if (room_width >= 1.0 && room_height >= 1.0) {
-        auto width = size.width;
-        auto height = size.height;
-        fit_size_to_area(session.size_hints(), width, height,
-                         static_cast<std::uint32_t>(room_width),
-                         static_cast<std::uint32_t>(room_height));
-        if (width != size.width || height != size.height) {
-            session.set_size(width, height);
-            size = session.size();
-        }
+    auto size = session.size();
+    if (fit_standalone_editor(session.size_hints(), size.width, size.height, visible_width,
+                              visible_height, chrome.size.width - 100.0,
+                              chrome.size.height - 100.0)) {
+        session.set_size(size.width, size.height);
+        size = session.size();
     }
     return size;
 }
@@ -311,37 +304,19 @@ void apply_content_limits(NSWindow* window, const ViewSize& hints) {
         window.contentMaxSize = NSMakeSize(hints.max_width, hints.max_height);
 }
 
-// The app menu as a model: "Check for Updates…" when the updater offers it,
-// "Audio/MIDI Settings…" (Cmd+,), "<name> Settings…" (Cmd+Option+,) for the
-// plug-in's settings editor, one item per panel on its shortcut, and a Quit
-// that closes the editor window, so the editor detaches in order. Built for
-// every run, headless included, so a test reads the same items the window
-// installs. The window and the settings opener are bound through `late` once
-// they exist, so this can run before the app finishes launching.
+// The shared menu model with this window's actions, bound through `late` once
+// the window and the settings opener exist, so this can run before the app
+// finishes launching.
 std::vector<StandaloneContractMenuItem>
 build_app_menu_model(const StandaloneContractEditorOptions& options, bool plugin_settings,
                      const std::string& name, std::shared_ptr<PulpStandaloneMenuLateBound> late) {
-    std::vector<StandaloneContractMenuItem> items;
-    if (options.on_check_for_updates)
-        items.push_back({StandaloneContractMenuItem::Role::updates, "Check for Updates\u2026", "",
-                         false, options.on_check_for_updates});
-    if (options.on_open_settings) {
-        auto open = options.on_open_settings;
-        items.push_back({StandaloneContractMenuItem::Role::audio_settings,
-                         "Audio/MIDI Settings\u2026", ",", false, [open] { open(); }});
-    }
-    if (plugin_settings)
-        items.push_back({StandaloneContractMenuItem::Role::plugin_settings,
-                         name + " Settings\u2026", ",", true, [late] {
-                             if (late->open_plugin_settings)
-                                 late->open_plugin_settings();
-                         }});
-    for (auto* panel : options.panels)
-        items.push_back({StandaloneContractMenuItem::Role::panel, panel->menu_title(),
-                         std::string(1, panel->shortcut()), false, [panel] { panel->toggle(); }});
-    items.push_back({StandaloneContractMenuItem::Role::quit, "Quit " + name, "q", false,
-                     [late] { [late->window performClose:nil]; }});
-    return items;
+    StandaloneWindowActions actions;
+    actions.open_plugin_settings = [late] {
+        if (late->open_plugin_settings)
+            late->open_plugin_settings();
+    };
+    actions.close_window = [late] { [late->window performClose:nil]; };
+    return build_standalone_menu(options, plugin_settings, name, std::move(actions));
 }
 
 SEL menu_selector(StandaloneContractMenuItem::Role role) {

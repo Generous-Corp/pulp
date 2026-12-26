@@ -485,17 +485,23 @@ class WindowsMergeQueueGatingTests(unittest.TestCase):
                         "pull_request", **mode, **gh, PR_EVENT_ACTION=action), ["contract"])
             self.assertIn("linux", self._matrix_keys(
                 "pull_request", **mode, **gh, PR_EVENT_ACTION="synchronize"))
-            # Another base, a missing base, or a change needing the installed
-            # SDK keeps the full lane.
+            # Another base or a missing base keeps the full lane, and so does a
+            # change whose SDK a consumer may try before it lands.
             for base in ("develop/next", ""):
                 with self.subTest(base=base):
                     self.assertEqual(self._macos_lanes(
                         "pull_request", **{**mode, "PR_BASE_REF": base}, **gh,
                         PR_EVENT_ACTION="synchronize"), ["full"])
         with tempfile.TemporaryDirectory() as tmp:
-            gh = self._fake_gh(tmp, ["core/audio/CMakeLists.txt"])
+            gh = self._fake_gh(tmp, ["core/gpu_audio/CMakeLists.txt"])
             self.assertEqual(self._macos_lanes(
                 "pull_request", **mode, **gh, PR_EVENT_ACTION="synchronize"), ["full"])
+        # Registering a test is not such a change; its merge group builds.
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = self._fake_gh(tmp, ["test/cmake/quality_tests.cmake"])
+            self.assertEqual(self._macos_lanes(
+                "pull_request", **mode, **gh, PR_EVENT_ACTION="synchronize"), ["contract"])
+            self.assertEqual(self._macos_lanes("merge_group", **mode, **gh), ["full"])
         # No readable file list: full.
         self.assertEqual(self._macos_lanes(
             "pull_request", **mode, PR_EVENT_ACTION="synchronize"), ["full"])

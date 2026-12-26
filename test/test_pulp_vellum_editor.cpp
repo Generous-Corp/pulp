@@ -2168,7 +2168,15 @@ TEST_CASE("Automation drags a CLAP Vellum editor's knob through one parameter ge
     CHECK(clap_param_value(fx.plugin, 1) == settled);
     CHECK(flushed_param_events(fx.plugin).empty());
 
+    // A press left open keeps the host's gesture open until the editor closes.
+    const auto press = requests->input_request(
+        "{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[" + std::to_string(cx) +
+        "," + std::to_string(cy) + "]}");
+    REQUIRE(press.status == pulp::format::AutomationStatus::ok);
+    CHECK(flushed_param_events(fx.plugin) == "B ");
+
     fx.gui->destroy(fx.plugin);
+    CHECK(flushed_param_events(fx.plugin) == "E ");
     CHECK(pulp::format::clap_adapter::contract_gui_session(fx.plugin) == nullptr);
 }
 
@@ -3589,8 +3597,15 @@ TEST_CASE("A view editor ticks every idle target in the hosted tree while attach
 namespace automation_cases {
 
 using pulp::format::AutomationStatus;
-using pulp::vellum::detail::inject_view_input;
+using pulp::vellum::detail::HeldPress;
 using pulp::vellum::detail::observe_view_tree;
+
+// A request that needs no press held from an earlier one.
+pulp::format::AutomationResult inject_view_input(::vellum::view::View& root,
+                                                 std::string_view request) {
+    HeldPress held;
+    return pulp::vellum::detail::inject_view_input(root, request, held);
+}
 
 // The tree node whose id is `id`; fails the case when there is none.
 choc::value::Value node_with_id(::vellum::view::View& root, std::string_view id) {
@@ -3740,6 +3755,193 @@ TEST_CASE("Vellum editor automation refuses malformed and out-of-range requests 
           AutomationStatus::bad_request);
     CHECK(observe_view_tree(root, "{\"what\":7}").status == AutomationStatus::bad_request);
     CHECK(observe_view_tree(root, "nope").status == AutomationStatus::bad_request);
+}
+
+TEST_CASE("Vellum editor automation holds a pointer press between requests",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    auto knob = make_knob("gain", {100, 50, 80, 80});
+    auto* gain = knob.get();
+    root.add_child(std::move(knob));
+    int began = 0, ended = 0, clicks = 0;
+    gain->on_gesture_begin = [&] { ++began; };
+    gain->on_gesture_end = [&] { ++ended; };
+    auto plain = std::make_unique<View>();
+    plain->set_id("button");
+    plain->set_bounds({10, 10, 40, 40});
+    plain->on_click = [&] { ++clicks; };
+    root.add_child(std::move(plain));
+
+    HeldPress held;
+    const auto send = [&](std::string_view request) {
+        return pulp::vellum::detail::inject_view_input(root, request, held);
+    };
+    const auto is_held = [](const pulp::format::AutomationResult& result) {
+        INFO(result.error);
+        REQUIRE(result.status == AutomationStatus::ok);
+        return choc::json::parse(result.reply_json)["held"].getWithDefault<bool>(false);
+    };
+    constexpr auto down_gain =
+        "{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[140,90]}";
+    constexpr auto move_up =
+        "{\"type\":\"pointer\",\"phase\":\"move\",\"id\":\"gain\",\"at\":[140,40]}";
+    constexpr auto cancel = "{\"type\":\"pointer\",\"phase\":\"cancel\"}";
+
+    SECTION("a move turns the knob, and only up ends its gesture") {
+        const float before = gain->value();
+        CHECK(is_held(send(down_gain)));
+        CHECK(is_held(send(move_up)));
+        CHECK(gain->value() > before);
+        CHECK(began == 1);
+        CHECK(ended == 0);
+        // Nothing else may press meanwhile.
+        CHECK(send(down_gain).status == AutomationStatus::refused);
+        CHECK(send("{\"type\":\"click\",\"at\":[30,30]}").status == AutomationStatus::refused);
+        CHECK(clicks == 0);
+        CHECK(
+            send("{\"type\":\"pointer\",\"phase\":\"up\",\"id\":\"button\",\"at\":[1,1]}").status ==
+            AutomationStatus::bad_request);
+        CHECK_FALSE(is_held(send("{\"type\":\"pointer\",\"phase\":\"up\",\"at\":[140,40]}")));
+        CHECK(ended == 1);
+        CHECK(send(move_up).status == AutomationStatus::refused);
+        CHECK(send(cancel).status == AutomationStatus::refused);
+    }
+    SECTION("up clicks the pressed view and cancel does not") {
+        constexpr auto down_button =
+            "{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"button\",\"at\":[30,30]}";
+        CHECK(is_held(send(down_button)));
+        CHECK_FALSE(is_held(send("{\"type\":\"pointer\",\"phase\":\"up\",\"at\":[30,30]}")));
+        CHECK(clicks == 1);
+        CHECK(is_held(send(down_button)));
+        CHECK_FALSE(is_held(send(cancel)));
+        CHECK(clicks == 1);
+    }
+    SECTION("closing the editor ends the gesture") {
+        CHECK(is_held(send(down_gain)));
+        pulp::vellum::detail::cancel_held_press(root, held);
+        CHECK(ended == 1);
+        pulp::vellum::detail::cancel_held_press(root, held);
+        CHECK(ended == 1);
+    }
+    SECTION("a pressed view that leaves the tree ends the press") {
+        CHECK(is_held(send(down_gain)));
+        auto removed = root.remove_child(gain);
+        CHECK(send(move_up).status == AutomationStatus::missed);
+        CHECK_FALSE(held.target.has_value());
+        CHECK(is_held(send("{\"type\":\"pointer\",\"phase\":\"down\",\"at\":[30,30]}")));
+    }
+    SECTION("down reaches exactly the named view or applies nothing") {
+        auto twin = make_knob("gain", {200, 50, 40, 40});
+        const auto miss = [&](const char* request, const char* says) {
+            const auto result = send(request);
+            CHECK(result.status == AutomationStatus::missed);
+            INFO(result.error);
+            CHECK(result.error.find(says) != std::string::npos);
+        };
+        miss("{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[30,30]}",
+             "does not reach");
+        miss("{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"nope\",\"at\":[30,30]}",
+             "no view has");
+        root.add_child(std::move(twin));
+        miss(down_gain, "2 views have");
+        CHECK(began == 0);
+        CHECK(clicks == 0);
+        CHECK_FALSE(held.target.has_value());
+    }
+    SECTION("malformed requests apply nothing") {
+        for (const char* request :
+             {"{\"type\":\"pointer\",\"at\":[140,90]}", "{\"type\":\"pointer\",\"phase\":\"down\"}",
+              "{\"type\":\"pointer\",\"phase\":\"down\",\"at\":[140,90],\"id\":7}",
+              "{\"type\":\"pointer\",\"phase\":\"down\",\"at\":[140,90],\"button\":\"side\"}",
+              "{\"type\":\"pointer\",\"phase\":\"move\",\"at\":[140,90],\"button\":\"left\"}",
+              "{\"type\":\"pointer\",\"phase\":\"cancel\",\"at\":[140,90]}"}) {
+            INFO(request);
+            CHECK(send(request).status == AutomationStatus::bad_request);
+        }
+        CHECK(send("{\"type\":\"pointer\",\"phase\":\"hover\",\"at\":[1,1]}").status ==
+              AutomationStatus::unknown_request);
+        CHECK(began == 0);
+    }
+}
+
+TEST_CASE("Vellum editor automation reads one view's subtree and the tree's generation",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_id("root");
+    root.set_bounds({0, 0, 300, 200});
+    auto panel = std::make_unique<View>();
+    panel->set_id("panel");
+    panel->set_bounds({20, 30, 200, 150});
+    panel->add_child(make_knob("gain", {10, 10, 80, 80}));
+    root.add_child(std::move(panel));
+    root.add_child(make_knob("mix", {230, 10, 40, 40}));
+
+    const auto read = [&](std::string_view query) {
+        const auto result = observe_view_tree(root, query);
+        REQUIRE(result.status == AutomationStatus::ok);
+        return choc::json::parse(result.reply_json);
+    };
+    const auto whole = read("");
+    REQUIRE(whole["nodes"].size() == 4);
+    CHECK(whole["nodes"][2]["id"].getWithDefault<std::string>("") == "gain");
+    CHECK(whole["nodes"][2]["depth"].getWithDefault<int>(-1) == 2);
+    CHECK(whole["nodes"][3]["depth"].getWithDefault<int>(-1) == 1);
+
+    const auto part = read("{\"what\":\"tree\",\"id\":\"panel\"}");
+    REQUIRE(part["nodes"].size() == 2);
+    CHECK(part["nodes"][0]["depth"].getWithDefault<int>(-1) == 0);
+    CHECK(part["nodes"][1]["id"].getWithDefault<std::string>("") == "gain");
+    CHECK(part["nodes"][1]["x"].getWithDefault<double>(0) == 30.0); // the root's space
+    CHECK(observe_view_tree(root, "{\"what\":\"tree\",\"id\":\"nope\"}").status ==
+          AutomationStatus::missed);
+    CHECK(observe_view_tree(root, "{\"what\":\"tree\",\"id\":3}").status ==
+          AutomationStatus::bad_request);
+
+    const auto generation = [&] { return read("")["generation"].getWithDefault<std::int64_t>(-1); };
+    const auto first = generation();
+    CHECK(first >= 0);
+    CHECK(generation() == first);
+    root.add_child(make_knob("late", {230, 60, 40, 40}));
+    CHECK(generation() != first);
+}
+
+TEST_CASE("Vellum editor automation takes a press while another view animates",
+          "[pulp-vellum][editor-automation]") {
+    using namespace ::vellum::view;
+    using namespace automation_cases;
+    View root;
+    root.set_bounds({0, 0, 300, 200});
+    root.add_child(make_knob("gain", {100, 50, 80, 80}));
+    auto moving = std::make_unique<View>();
+    auto* bar = moving.get();
+    bar->set_bounds({0, 180, 10, 10});
+    root.add_child(std::move(moving));
+
+    const auto generation = [&] {
+        const auto result = observe_view_tree(root, "");
+        REQUIRE(result.status == AutomationStatus::ok);
+        return choc::json::parse(result.reply_json)["generation"].getWithDefault<std::int64_t>(-1);
+    };
+    // Every request is made against a tree older than the one it is applied to.
+    HeldPress held;
+    float frame = 0;
+    for (const char* request :
+         {"{\"type\":\"pointer\",\"phase\":\"down\",\"id\":\"gain\",\"at\":[140,90]}",
+          "{\"type\":\"pointer\",\"phase\":\"move\",\"at\":[140,40]}",
+          "{\"type\":\"pointer\",\"phase\":\"up\",\"at\":[140,40]}"}) {
+        const auto seen = generation();
+        bar->set_bounds({++frame, 180, 10, 10});
+        CHECK(generation() != seen);
+        INFO(request);
+        CHECK(pulp::vellum::detail::inject_view_input(root, request, held).status ==
+              AutomationStatus::ok);
+    }
+    CHECK_FALSE(held.target.has_value());
 }
 
 TEST_CASE("Vellum editor automation skips hidden and disabled controls",

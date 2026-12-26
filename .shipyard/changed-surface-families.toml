@@ -75,6 +75,7 @@ paths = [
   "tools/scripts/test_a2t_structural_verification_ci.py",
   "tools/scripts/test_action_pin_lint.py",
   "tools/scripts/test_add_component.py",
+  "tools/scripts/test_android_apk_contents_check.py",
   "tools/scripts/test_android_premerge_probe.py",
   "tools/scripts/test_android_target.py",
   "tools/scripts/test_api_contracts_workflow.py",
@@ -1032,53 +1033,6 @@ tests = [
   "gpu-audio-header-vocabulary-guard",
   "gpu-audio-provider-identity-selftest",
   "gpu-dpr-runner-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
-name = "script-readers-gpu_fault_hooks_release_gate"
-paths = ["tools/scripts/gpu_fault_hooks_release_gate.py"]
-tests = [
-  "a2t-repin-selftest",
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-fault-hooks-release-gate",
   "gpu-first-visible-acceptance-selftest",
   "gpu-first-visible-campaign-selftest",
   "gpu-first-visible-external-adapter-selftest",
@@ -6393,101 +6347,6 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-test_gpu_fault_hooks_release_gate"
-paths = ["tools/scripts/test_gpu_fault_hooks_release_gate.py"]
-tests = [
-  "a2t-repin-selftest",
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-fault-hooks-release-gate-macos-selftest",
-  "gpu-fault-hooks-release-gate-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
-name = "script-readers-test_gpu_fault_hooks_release_gate_macos"
-paths = ["tools/scripts/test_gpu_fault_hooks_release_gate_macos.py"]
-tests = [
-  "a2t-repin-selftest",
-  "bench-report-schema-shellout",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-dpr-runner-selftest",
-  "gpu-fault-hooks-release-gate-macos-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
 name = "script-readers-test_gpu_first_visible_a3_acceptance_v2"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
@@ -7758,6 +7617,53 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_parallel_unittest"
+paths = ["tools/scripts/test_parallel_unittest.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "parallel-unittest-selftest",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_param_designator_order"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
@@ -8639,6 +8545,53 @@ tests = [
   "probe-guard-lint",
   "probe-guard-lint-selftest",
   "pulp-uninstaller-contract",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
+name = "script-readers-test_pulp_web_ui_vellum"
+paths = ["tools/scripts/test_pulp_web_ui_vellum.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "pulp-web-ui-vellum",
   "reuse-policy-replay-selftest",
   "sample-region-compat-baseline-selftest",
   "vellum-watch-preflight-selftest",
@@ -12617,6 +12570,7 @@ paths = [".agents/skills/*/SKILL.md"]
 tests = [
   "a2t-headroom-annotation-selftest",
   "a2t-repin-selftest",
+  "affected-targets-selftest",
   "affected-tests-shadow-selftest",
   "agent-hook-paths",
   "base-poison-detector-selftest",
@@ -12809,7 +12763,6 @@ paths = [
   "tools/scripts/gpu_audio_header_vocabulary_guard.py",
   "tools/scripts/gpu_audio_p4_lead_campaign.py",
   "tools/scripts/gpu_dpr_test_support.py",
-  "tools/scripts/gpu_fault_hooks_release_gate.py",
   "tools/scripts/host_quirks_staleness.py",
   "tools/scripts/inspect_control_include_check.py",
   "tools/scripts/install_shipyard_token_check.py",
@@ -12864,6 +12817,7 @@ paths = [
   "tools/scripts/test_affected_targets.py",
   "tools/scripts/test_agent_capability_store.py",
   "tools/scripts/test_agent_hook_paths.py",
+  "tools/scripts/test_android_apk_contents_check.py",
   "tools/scripts/test_android_premerge_probe.py",
   "tools/scripts/test_android_surface_runtime_contract.py",
   "tools/scripts/test_android_target.py",
@@ -13035,8 +12989,6 @@ paths = [
   "tools/scripts/test_gpu_dpr_runner.py",
   "tools/scripts/test_gpu_dpr_v2_evidence.py",
   "tools/scripts/test_gpu_dpr_web_adapter.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate_macos.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py",
   "tools/scripts/test_gpu_first_visible_a3_campaign.py",
@@ -13091,6 +13043,7 @@ paths = [
   "tools/scripts/test_node_build_deps_step.py",
   "tools/scripts/test_p0_layered_replay_receipt.py",
   "tools/scripts/test_package_cli_extra.py",
+  "tools/scripts/test_parallel_unittest.py",
   "tools/scripts/test_param_designator_order.py",
   "tools/scripts/test_patched_os_name_path_lint.py",
   "tools/scripts/test_pch_wiring_check.py",
@@ -13122,6 +13075,7 @@ paths = [
   "tools/scripts/test_pulp_test_group.py",
   "tools/scripts/test_pulp_tooling_disposition.py",
   "tools/scripts/test_pulp_uninstall.py",
+  "tools/scripts/test_pulp_web_ui_vellum.py",
   "tools/scripts/test_python_floor_syntax_check.py",
   "tools/scripts/test_python_test_entrypoint_lint.py",
   "tools/scripts/test_queue_admission_guard.py",
@@ -13501,7 +13455,6 @@ paths = [
   "tools/scripts/gpu_audio_header_vocabulary_guard.py",
   "tools/scripts/gpu_audio_p4_lead_campaign.py",
   "tools/scripts/gpu_dpr_test_support.py",
-  "tools/scripts/gpu_fault_hooks_release_gate.py",
   "tools/scripts/host_quirks_staleness.py",
   "tools/scripts/inspect_control_include_check.py",
   "tools/scripts/install_shipyard_token_check.py",
@@ -13556,6 +13509,7 @@ paths = [
   "tools/scripts/test_affected_targets.py",
   "tools/scripts/test_agent_capability_store.py",
   "tools/scripts/test_agent_hook_paths.py",
+  "tools/scripts/test_android_apk_contents_check.py",
   "tools/scripts/test_android_premerge_probe.py",
   "tools/scripts/test_android_surface_runtime_contract.py",
   "tools/scripts/test_android_target.py",
@@ -13727,8 +13681,6 @@ paths = [
   "tools/scripts/test_gpu_dpr_runner.py",
   "tools/scripts/test_gpu_dpr_v2_evidence.py",
   "tools/scripts/test_gpu_dpr_web_adapter.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate.py",
-  "tools/scripts/test_gpu_fault_hooks_release_gate_macos.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance.py",
   "tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py",
   "tools/scripts/test_gpu_first_visible_a3_campaign.py",
@@ -13783,6 +13735,7 @@ paths = [
   "tools/scripts/test_node_build_deps_step.py",
   "tools/scripts/test_p0_layered_replay_receipt.py",
   "tools/scripts/test_package_cli_extra.py",
+  "tools/scripts/test_parallel_unittest.py",
   "tools/scripts/test_param_designator_order.py",
   "tools/scripts/test_patched_os_name_path_lint.py",
   "tools/scripts/test_pch_wiring_check.py",
@@ -13814,6 +13767,7 @@ paths = [
   "tools/scripts/test_pulp_test_group.py",
   "tools/scripts/test_pulp_tooling_disposition.py",
   "tools/scripts/test_pulp_uninstall.py",
+  "tools/scripts/test_pulp_web_ui_vellum.py",
   "tools/scripts/test_python_floor_syntax_check.py",
   "tools/scripts/test_python_test_entrypoint_lint.py",
   "tools/scripts/test_queue_admission_guard.py",

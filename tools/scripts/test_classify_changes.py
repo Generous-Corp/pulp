@@ -25,6 +25,8 @@ from pathlib import Path
 from unittest import mock
 
 THIS_DIR = Path(__file__).parent
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 SCRIPT = THIS_DIR / "classify_changes.py"
 
 _spec = importlib.util.spec_from_file_location("classify_changes", SCRIPT)
@@ -976,6 +978,17 @@ IMPACT_TABLE = (
     ([], "code:unknown"),
     (None, "code:unknown"),
 )
+
+
+class CopiedScriptTests(unittest.TestCase):
+    def test_loads_from_a_shallow_path(self) -> None:
+        # The merge-queue docs skip runs a mktemp copy of this file; an import
+        # error there reads as classifier_failed and the build is always kept.
+        namespace = {"__name__": "classify_changes_copy", "__file__": "/tmp.copy"}
+        module = type(sys)("classify_changes_copy")
+        module.__dict__.update(namespace)
+        with mock.patch.dict(sys.modules, {module.__name__: module}):
+            exec(compile(SCRIPT.read_text(encoding="utf-8"), "/tmp.copy", "exec"), module.__dict__)
 
 
 class ImpactClassTests(unittest.TestCase):

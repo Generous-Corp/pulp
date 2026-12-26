@@ -13,6 +13,9 @@ import argparse
 from pathlib import Path
 import re
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 # Keep this set narrow and frozen: it catches provisional product/route names
 # without treating ordinary host terminology as a leak.

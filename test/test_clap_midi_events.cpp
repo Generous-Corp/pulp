@@ -358,6 +358,10 @@ public:
         Processor::process(audio, midi_in, midi_out, context);
     }
 
+    bool process_buffers_match_and_stored() const {
+        return process_buffer_layouts_match && process_buffer_storage_valid;
+    }
+
     int process_buffer_calls = 0;
     int captured_input_bus_count = 0;
     int captured_output_bus_count = 0;
@@ -366,6 +370,34 @@ public:
     bool saw_process_buffer_sidechain = false;
     bool process_buffer_layouts_match = false;
     bool process_buffer_storage_valid = false;
+};
+
+// The shape of a MIDI effect: no output bus. It forwards every note so a test
+// can see that process() ran and that its MIDI reaches the host.
+class NoOutputBusProcessor : public ProcessBuffersCapturingProcessor {
+  public:
+    bool declares_input = false;
+
+    PluginDescriptor descriptor() const override {
+        auto d = ProcessBuffersCapturingProcessor::descriptor();
+        d.category = PluginCategory::MidiEffect;
+        d.produces_midi = true;
+        d.input_buses.clear();
+        if (declares_input)
+            d.input_buses.push_back({"Sidechain", 2, true});
+        d.output_buses.clear();
+        return d;
+    }
+
+    using ProcessBuffersCapturingProcessor::process;
+
+    void process(audio::BufferView<float>& audio_output,
+                 const audio::BufferView<const float>& audio_input, midi::MidiBuffer& midi_in,
+                 midi::MidiBuffer& midi_out, const ProcessContext& context) override {
+        CapturingProcessor::process(audio_output, audio_input, midi_in, midi_out, context);
+        for (const auto& event : midi_in)
+            midi_out.add(event);
+    }
 };
 
 // Declares two output buses and writes a distinct constant to each via the
@@ -1008,6 +1040,20 @@ std::unique_ptr<Processor> make_capturing() {
     g_pending_capturing_bypass = false;
     g_pending_capturing_sidechain = false;
     g_pending_capturing_voice_count = 0;
+    return up;
+}
+
+NoOutputBusProcessor* g_no_output = nullptr;
+bool g_pending_no_output_input = false;
+
+std::unique_ptr<Processor> make_no_output_bus() {
+    auto up = std::make_unique<NoOutputBusProcessor>();
+    g_capturing = up.get();
+    g_no_output = up.get();
+    up->declares_input = g_pending_no_output_input;
+    up->declares_bypass = g_pending_capturing_bypass;
+    g_pending_no_output_input = false;
+    g_pending_capturing_bypass = false;
     return up;
 }
 
@@ -2050,6 +2096,73 @@ TEST_CASE("CLAP demotes mixed 32/64 buses to the f32 boundary path",
         REQUIRE(out_l[i] == static_cast<float>(in_l[i]));
         REQUIRE(out_r[i] == static_cast<float>(in_r[i]));
     }
+}
+
+TEST_CASE("CLAP processes a processor that declares no output bus",
+          "[clap][midi][process-buffers]") {
+    Harness h(make_no_output_bus);
+    InputEventList in;
+    clap_event_midi_t note{};
+    note.header = make_header(sizeof(note), CLAP_EVENT_MIDI, 7);
+    note.data[0] = 0x90;
+    note.data[1] = 60;
+    note.data[2] = 100;
+    in.push(note);
+    clap_event_param_value_t param{};
+    param.header = make_header(sizeof(param), CLAP_EVENT_PARAM_VALUE, 11);
+    param.param_id = CapturingProcessor::kParamId;
+    param.note_id = -1;
+    param.port_index = -1;
+    param.channel = -1;
+    param.key = -1;
+    param.value = 0.5;
+    in.push(param);
+    OutputEventList out;
+
+    REQUIRE(h.run_custom(&in, &out, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+
+    REQUIRE(g_no_output->process_count == 1);
+    REQUIRE(g_no_output->captured_output_channels == 0);
+    REQUIRE(g_no_output->captured_active_output_bus_count == 1);
+    REQUIRE(g_no_output->process_buffers_match_and_stored());
+    REQUIRE(g_no_output->captured_param_events.size() == 1);
+    REQUIRE(g_no_output->captured_param_events[0].sample_offset == 11);
+    const auto sent = out.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0]->header.time == 7);
+    REQUIRE(sent[0]->data[1] == 60);
+}
+
+TEST_CASE("CLAP gives a processor with an input and no output bus its input",
+          "[clap][audio][process-buffers]") {
+    g_pending_no_output_input = true;
+    Harness h(make_no_output_bus);
+
+    REQUIRE(h.run_custom(nullptr, nullptr, &h.audio_in, 1, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+
+    REQUIRE(g_no_output->process_count == 1);
+    REQUIRE(g_no_output->captured_input_channels == 2);
+    REQUIRE(g_no_output->captured_num_samples == static_cast<int>(Harness::kFrames));
+}
+
+TEST_CASE("CLAP bypass keeps a processor with no output bus silent", "[clap][midi][bypass]") {
+    g_pending_capturing_bypass = true;
+    Harness h(make_no_output_bus);
+    h.plugin.store.set_value(CapturingProcessor::kBypassParamId, 1.0f);
+    InputEventList in;
+    clap_event_midi_t note{};
+    note.header = make_header(sizeof(note), CLAP_EVENT_MIDI, 0);
+    note.data[0] = 0x90;
+    note.data[1] = 60;
+    note.data[2] = 100;
+    in.push(note);
+    OutputEventList out;
+
+    REQUIRE(h.run_custom(&in, &out, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+
+    REQUIRE(g_no_output->process_count == 0);
+    // The bypass write itself is echoed as a parameter event; no MIDI is sent.
+    REQUIRE(out.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI).empty());
 }
 
 TEST_CASE("CLAP supplies ProcessBuffers to processors that override the richer surface",

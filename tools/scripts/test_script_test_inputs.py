@@ -507,6 +507,15 @@ class ShellRootVariableTests(unittest.TestCase):
                              self.root, tracked=set())
         self.assertEqual(rec["inputs"], [page, "tools/scripts/test_lit.py"])
 
+    def test_a_declared_root_file_is_an_input_and_a_bare_name_is_not(self) -> None:
+        for name in ("CMakeLists.txt", "VERSION"):
+            write(self.root, name, "x\n")
+        entry = write(self.root, "tools/scripts/test_lit.py",
+                      'DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt", "absent.txt")\nFIXTURE_NAME = "VERSION"\n')
+        rec = sti.inputs_for({"name": "lit", "command": [sys.executable, str(entry)], "properties": []},
+                             self.root, tracked=set())
+        self.assertEqual(rec["inputs"], ["CMakeLists.txt", "tools/scripts/test_lit.py"])
+
     def test_prose_docs_are_not_inputs(self) -> None:
         got = self.inputs('R="$(cd "$(dirname "$0")/../.." && pwd)"\ncat "$R/docs/guides/planted.md"\n')
         self.assertEqual(got, [])

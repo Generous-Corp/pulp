@@ -167,6 +167,10 @@ add_test(NAME deps-notices-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_notices.py")
 set_tests_properties(deps-notices-selftest PROPERTIES TIMEOUT 120)
+add_test(NAME deps-license-texts-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_license_texts.py")
+set_tests_properties(deps-license-texts-selftest PROPERTIES TIMEOUT 120)
 add_test(NAME dead-test-guard
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/dead_test_guard.py")

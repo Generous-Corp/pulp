@@ -257,21 +257,36 @@ SOFTWARE.
 
 ## Dawn
 
-Copyright 2024 The Dawn & Tint Authors
+BSD 3-Clause License. Parts of Dawn are under the Apache License 2.0; the SDK's
+`share/pulp/notices/licenses/dawn.txt` has Dawn's whole license file and those of
+the libraries built into it.
 
-BSD 3-Clause License
+Copyright 2017-2026 The Dawn & Tint Authors
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
 
 1. Redistributions of source code must retain the above copyright notice, this
    list of conditions and the following disclaimer.
+
 2. Redistributions in binary form must reproduce the above copyright notice,
    this list of conditions and the following disclaimer in the documentation
    and/or other materials provided with the distribution.
-3. Neither the name of the copyright holder nor the names of its contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Tint's `src/tint/utils/math/hash.h` carries this additional notice:
 
@@ -333,7 +348,14 @@ at large and to the detriment of our heirs and successors. We intend this
 dedication to be an overt act of relinquishment in perpetuity of all
 present and future rights to this software under copyright law.
 
-For more information, please refer to <http://unlicense.org/>.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
 
 ---
 
@@ -1234,10 +1256,19 @@ modification, are permitted provided that the following conditions are met:
    this list of conditions and the following disclaimer in the documentation
    and/or other materials provided with the distribution.
 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
 
 Static site generator pulled in transitively via mkdocs-material. Built-in
 theme assets (search JS, sitemap generation) are redistributed in the
@@ -1447,21 +1478,37 @@ THE SOFTWARE.
 
 ## nanosvg
 
-Copyright (c) 2013-2021 Mikko Mononen
+zlib License. `nanosvg.h`:
 
-zlib License
+Copyright (c) 2013-14 Mikko Mononen memon@inside.org
 
 This software is provided 'as-is', without any express or implied
-warranty. In no event will the authors be held liable for any damages
+warranty.  In no event will the authors be held liable for any damages
 arising from the use of this software.
 
 Permission is granted to anyone to use this software for any purpose,
 including commercial applications, and to alter it and redistribute it
 freely, subject to the following restrictions:
 
-1. The origin of this software must not be misrepresented.
-2. Altered source versions must be plainly marked as such.
+1. The origin of this software must not be misrepresented; you must not
+claim that you wrote the original software. If you use this software
+in a product, an acknowledgment in the product documentation would be
+appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
+
+The SVG parser is based on Anti-Grain Geometry 2.4 SVG example
+Copyright (C) 2002-2004 Maxim Shemanarev (McSeem) (http://www.antigrain.com/)
+
+Arc calculation code based on canvg (https://code.google.com/p/canvg/)
+
+Bounding box calculation based on http://blog.hackers-cafe.net/2009/06/how-to-calculate-bezier-curves-bounding.html
+
+`nanosvgrast.h` is under the same license and adds:
+
+The polygon rasterization is heavily based on stb_truetype rasterizer
+by Sean Barrett - http://nothings.org/
 
 ---
 
@@ -1595,9 +1642,9 @@ SOFTWARE.
 
 ## pybind11
 
-Copyright (c) 2016 Wenzel Jakob
-
 BSD 3-Clause License
+
+Copyright (c) 2016 Wenzel Jakob <wenzel.jakob@epfl.ch>, All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
@@ -1612,6 +1659,17 @@ modification, are permitted provided that the following conditions are met:
 3. Neither the name of the copyright holder nor the names of its contributors
    may be used to endorse or promote products derived from this software
    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
@@ -1632,10 +1690,17 @@ modification, are permitted provided that the following conditions are met:
    this list of conditions and the following disclaimer in the documentation
    and/or other materials provided with the distribution.
 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Syntax highlighter used by mkdocs + pymdownx.highlight. Redistributed as
 inline HTML/CSS class output in the generated docs site.
@@ -1825,21 +1890,28 @@ SOFTWARE.
 
 ## SDL3
 
-Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
-
 zlib License
 
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+
 This software is provided 'as-is', without any express or implied
-warranty. In no event will the authors be held liable for any damages
+warranty.  In no event will the authors be held liable for any damages
 arising from the use of this software.
 
 Permission is granted to anyone to use this software for any purpose,
 including commercial applications, and to alter it and redistribute it
 freely, subject to the following restrictions:
 
-1. The origin of this software must not be misrepresented.
-2. Altered source versions must be plainly marked as such.
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
+
+SDL3 contains HIDAPI, used under its BSD-style license, yuv2rgb and other code with
+licenses of its own. The SDK's `share/pulp/notices/licenses/sdl3.txt` has their texts.
 
 ---
 
@@ -1925,21 +1997,37 @@ unrelated coefficient tables.
 
 ## Skia
 
-Copyright 2011 Google LLC
-
 BSD 3-Clause License
 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
+Copyright (c) 2011 Google Inc. All rights reserved.
 
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-3. Neither the name of the copyright holder nor the names of its contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Skia's m161 static libraries from `chrome/m161-attested.3`
 package the following third-party code,
@@ -1949,8 +2037,12 @@ builder's content-addressed legal manifest for the macOS universal artifact
 HarfBuzz sits in `libskshaper.a`. ICU is covered under ICU above and Abseil
 under the V8 entry below (Dawn bundles it too). Wuffs and Abseil are licensed
 under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
-Re-check this list against the builder's legal manifest whenever the Skia pin
-moves, and for the Linux and Android slices.
+The SDK's `share/pulp/notices/licenses/skia.txt` has the license files of all of
+these libraries, and of those that only the Linux or Windows build contains, such
+as FreeType, SPIRV-Cross and the memory allocators.
+`tools/deps/bundled_license_texts.py` writes them from the builder's legal
+manifests. Re-check the list below whenever the Skia pin moves, and for the Android
+slice, which those texts do not cover.
 
 ### Expat
 
@@ -1989,8 +2081,8 @@ The packaged `libskia.a` contains libjpeg API objects and zlib-licensed SIMD
 objects. No TurboJPEG API object was identified in its member table. Upstream
 states that the libjpeg API and modifications are covered by the IJG License
 and that the zlib terms for SIMD code are subsumed by the IJG terms in the
-overall libjpeg API library. The zlib license text is reproduced in the
-Chromium zlib section below.
+overall libjpeg API library. The SDK's `share/pulp/notices/licenses/skia.txt` has
+`LICENSE.md` and `README.ijg`.
 
 ### libpng
 
@@ -2178,9 +2270,10 @@ PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 Portions of this software are copyright © 2024 The FreeType Project
 (https://freetype.org). All rights reserved.
 
-Skia's Android slice bundles FreeType (`core/canvas/CMakeLists.txt`), used under
-the FreeType License (FTL), `docs/FTL.TXT` in the FreeType source distribution,
-not under the GPLv2 alternative.
+Skia's Linux and Android slices contain FreeType, used under the FreeType License
+(FTL), not under the GPLv2 alternative. The SDK's
+`share/pulp/notices/licenses/skia.txt` has the FTL text and those of the zlib,
+HarfBuzz and hash table code inside FreeType.
 
 ---
 
@@ -2539,12 +2632,6 @@ but it **statically bundles** several third-party libraries whose
 attribution obligations survive that sealing. Those bundled
 dependencies are reproduced below.
 
-> Note: this attribution is derived from the V8 source tree's
-> `third_party` licenses for the pinned `built_revision`. Re-verify
-> against the v8-builder artifact's own third-party manifest whenever the
-> V8 pin in `tools/deps/manifest.json` is bumped — bundled components may
-> change between V8 revisions.
-
 ### Bundled: ICU (International Components for Unicode)
 
 Copyright © 1991-2024 Unicode, Inc. All rights reserved.
@@ -2559,16 +2646,95 @@ https://github.com/unicode-org/icu/blob/main/icu4c/LICENSE
 
 Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
 
-zlib License — a permissive license. This software is provided 'as-is',
-without any express or implied warranty. Full text:
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+Source of the text:
 https://github.com/madler/zlib/blob/master/LICENSE
 
-### Bundled: Abseil
+### Bundled: every component
 
-Copyright 2017 The Abseil Authors.
+This list comes from the legal manifests published with the V8 release, for all
+its platforms. ICU and zlib above are listed again with their exact revisions.
+<!-- tools/deps/v8_notices.py --write writes the list; do not edit it by hand. -->
 
-Licensed under the Apache License, Version 2.0. Full text:
-https://www.apache.org/licenses/LICENSE-2.0
+<!-- v8-components v8-m161-16.1.169.2-5c08698e9a53 metadata=8d10846e0e661dd1668e85ee9f736f8a3bc4571ed4d8979167848789ada492da list=091f1df7b0603a3940869b8fe72302425f504e51f5d36d9a5d8730dd637261b7 -->
+- **abseil-cpp**: Apache-2.0. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/abseil-cpp/+/9f0c1996ba29bba89cb815a157e0a9165beb5065/LICENSE)
+- **boringssl**: Apache-2.0, BSD. Copyright (c) 2009 The Go Authors. All rights reserved. [LICENSE](https://boringssl.googlesource.com/boringssl/+/5ffa9e07eac0f3b9cd46f3fb629db7a803f5d553/LICENSE)
+- **boringssl/src/fiat**: Apache-2.0. Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file). [LICENSE](https://boringssl.googlesource.com/boringssl/+/5ffa9e07eac0f3b9cd46f3fb629db7a803f5d553/third_party/fiat/LICENSE)
+- **buildtools**: BSD. Copyright 2014 The Chromium Authors. [LICENSE](https://chromium.googlesource.com/chromium/src/buildtools/+/4713b9cdc3c300a3ce5aed3d490574901ea2fd7f/LICENSE) (android-arm64, win-arm64, win-x64 only)
+- **calendrical_calculations 0.2 (Rust)**: Apache-2.0. Copyright 2023 The Unicode Consortium. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/calendrical_calculations-v0_2/LICENSE)
+- **cfg-if 1.0.4 (in the Rust standard library)**: MIT OR Apache-2.0.
+- **compiler_builtins (in the Rust standard library)**: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0).
+- **core_maths 0.1 (Rust)**: MIT. Copyright (c) 2024 Robert Bastian. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/core_maths-v0_1/LICENSE)
+- **cpu_features**: Apache-2.0, BSD. Copyright (C) 2010 The Android Open Source Project. [LICENSE](https://chromium.googlesource.com/external/github.com/google/cpu_features/+/81d13c49649f0714dd41fb56bb246398b6584085/LICENSE) (android-arm64 only)
+- **diplomat-runtime 0.16 (Rust)**: Apache-2.0, MIT. Copyright 2022 The Diplomat Developers; Copyright (c) 2022 The Diplomat Developers. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/diplomat-runtime-v0_16/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/diplomat-runtime-v0_16/LICENSE-MIT)
+- **dragonbox**: Apache-2.0 WITH LLVM-exception, BSL-1.0. [LICENSE-Apache2-LLVM](https://chromium.googlesource.com/external/github.com/jk-jeon/dragonbox/+/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44/LICENSE-Apache2-LLVM) [LICENSE-Boost](https://chromium.googlesource.com/external/github.com/jk-jeon/dragonbox/+/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44/LICENSE-Boost)
+- **either 1 (Rust)**: Apache-2.0, MIT. Copyright (c) 2015. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/either-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/either-v1/LICENSE-MIT)
+- **fast_float**: Apache-2.0, BSL-1.0, MIT. Copyright 2021 The fast\_float authors; Copyright (c) 2021 The fast\_float authors. [LICENSE-APACHE](https://chromium.googlesource.com/external/github.com/fastfloat/fast_float/+/7b546290044a3ad1f44ca7a36f42356048cc4f57/LICENSE-APACHE) [LICENSE-BOOST](https://chromium.googlesource.com/external/github.com/fastfloat/fast_float/+/7b546290044a3ad1f44ca7a36f42356048cc4f57/LICENSE-BOOST) [LICENSE-MIT](https://chromium.googlesource.com/external/github.com/fastfloat/fast_float/+/7b546290044a3ad1f44ca7a36f42356048cc4f57/LICENSE-MIT)
+- **fdlibm**: SunPro. Copyright (C) 1993-2004 by Sun Microsystems, Inc. All rights reserved. [LICENSE.fdlibm](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/LICENSE.fdlibm)
+- **fp16**: MIT. Copyright (c) 2017 Facebook Inc.; Copyright (c) 2017 Georgia Institute of Technology; Copyright 2019 Google LLC. [LICENSE](https://chromium.googlesource.com/external/github.com/Maratyszcza/FP16/+/782eea126dc5c755827be751a099eb01826175cf/LICENSE)
+- **googletest**: BSD. Copyright 2008, Google Inc. [LICENSE](https://chromium.googlesource.com/external/github.com/google/googletest/+/fcf5529f043a9f445af921815a8013577a69ed75/LICENSE)
+- **hashbrown 0.17.1 (in the Rust standard library)**: MIT OR Apache-2.0.
+- **highway**: Apache-2.0, BSD, CC0-1.0. Copyright (c) The Highway Project Authors. All rights reserved. [LICENSE](https://chromium.googlesource.com/external/github.com/google/highway/+/2607d3b5b0113992fe84d3848859eae13b3b52c1/LICENSE)
+- **icu**: MIT, Unicode-3.0, BSD. Copyright © 2016-2025 Unicode, Inc.; Copyright (c) 1995-2016 International Business Machines Corporation and others; Copyright (C) 2006-2008, Google Inc; and others. [LICENSE](https://chromium.googlesource.com/chromium/deps/icu/+/d3c612f4414600bd06a68db89944df130b5bc248/LICENSE) [license.html](https://chromium.googlesource.com/chromium/deps/icu/+/d3c612f4414600bd06a68db89944df130b5bc248/license.html) (android-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64, win-arm64, win-x64 only)
+- **icu_calendar 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_calendar-v2/LICENSE)
+- **icu_locale_core 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_locale_core-v2/LICENSE)
+- **icu_locale_fallback 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_locale_fallback-v2/LICENSE)
+- **icu_provider 2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/icu_provider-v2/LICENSE)
+- **inspector_protocol**: BSD. Copyright 2016 The Chromium Authors. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/inspector_protocol/LICENSE)
+- **ixdtf 0.6 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/ixdtf-v0_6/LICENSE)
+- **libc 0.2.191 (in the Rust standard library)**: MIT OR Apache-2.0. (android-arm64, ios-simulator-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64 only)
+- **libc++**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT; Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx/+/9eef546d253af069690a233e59cb7951cbd1a181/LICENSE.TXT) (android-arm64, win-arm64, win-x64 only)
+- **libc++abi**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT; Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi/+/2c724179b05bf30cbde94b8220485d0b0912f977/LICENSE.TXT) (android-arm64 only)
+- **libm 0.2 (Rust)**: Apache-2.0, MIT. Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.; Copyright © 1993,2004 Sun Microsystems or; and others. [LICENSE.txt](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/libm-v0_2/LICENSE.txt)
+- **libunwind**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2009-2019 by the contributors listed in CREDITS.TXT; Copyright (c) 2009-2014 by the contributors listed in CREDITS.TXT. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libunwind/+/9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0/LICENSE.TXT) (android-arm64 only)
+- **litemap 0.8 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/litemap-v0_8/LICENSE)
+- **LLVM compiler-rt**: Apache-2.0 WITH LLVM-exception.
+- **llvm-libc**: Apache-2.0 WITH LLVM-exception, MIT, BSD. Copyright (c) 2007-2019 University of Illinois at Urbana-Champaign. [LICENSE.TXT](https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libc/+/a2c6266803b7208fa36f443bac0fd40279ea35c8/LICENSE.TXT)
+- **memchr 2.8.3 (in the Rust standard library)**: Unlicense OR MIT. (android-arm64, ios-simulator-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64 only)
+- **num-traits 0.2 (Rust)**: Apache-2.0, MIT. Copyright (c) 2014 The Rust Project Developers. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/num-traits-v0_2/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/num-traits-v0_2/LICENSE-MIT)
+- **object 0.39.1 (in the Rust standard library)**: MIT OR Apache-2.0. (android-arm64, ios-simulator-arm64, linux-arm64, linux-x64, mac-arm64, mac-x86_64 only)
+- **potential_utf 0.1 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/potential_utf-v0_1/LICENSE)
+- **rapidhash-v8**: BSD. Copyright (C) 2024 Nicolas De Carli. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/rapidhash-v8/LICENSE)
+- **resb 0.1 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/resb-v0_1/LICENSE)
+- **Rust standard library**: MIT OR Apache-2.0.
+- **rust/icu4x_data**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/icu4x_data/LICENSE)
+- **rustc-demangle 0.1.28 (in the Rust standard library)**: MIT OR Apache-2.0.
+- **serde 1 (Rust)**: Apache-2.0, MIT. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde-v1/LICENSE-MIT)
+- **serde_core 1 (Rust)**: Apache-2.0, MIT. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde_core-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/serde_core-v1/LICENSE-MIT)
+- **simdutf**: MIT. Copyright 2021 The simdutf authors. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/simdutf/+/f7356eed293f8208c40b3c1b344a50bd70971983/LICENSE)
+- **siphash**: CC0-1.0. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/siphash/LICENSE)
+- **stable_deref_trait 1 (Rust)**: Apache-2.0, MIT. Copyright (c) 2017 Robert Grosse. [LICENSE-APACHE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/stable_deref_trait-v1/LICENSE-APACHE) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/stable_deref_trait-v1/LICENSE-MIT)
+- **strongtalk**: BSD. Copyright (c) 1994-2006 Sun Microsystems Inc. [LICENSE.strongtalk](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/LICENSE.strongtalk)
+- **temporal_capi 0.2 (Rust)**: Apache-2.0, MIT. Copyright 2024 Boa; Copyright (c) 2024 Boa. [LICENSE-Apache](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_capi-v0_2/LICENSE-Apache) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_capi-v0_2/LICENSE-MIT)
+- **temporal_rs 0.2 (Rust)**: Apache-2.0, MIT. Copyright 2024 Boa; Copyright (c) 2024 Boa. [LICENSE-Apache](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_rs-v0_2/LICENSE-Apache) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/temporal_rs-v0_2/LICENSE-MIT)
+- **timezone_provider 0.2 (Rust)**: Apache-2.0, MIT. Copyright 2024 Boa; Copyright (c) 2024 Boa. [LICENSE-Apache](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/timezone_provider-v0_2/LICENSE-Apache) [LICENSE-MIT](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/timezone_provider-v0_2/LICENSE-MIT)
+- **tinystr 0.8 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/tinystr-v0_8/LICENSE)
+- **utf8-decoder**: MIT. Copyright (c) 2008-2009 Bjoern Hoehrmann &lt;bjoern@hoehrmann.de&gt;. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/utf8-decoder/LICENSE)
+- **v8/builtins**: PSF-2.0. Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/v8/builtins/LICENSE)
+- **valgrind**: BSD, Zlib. Copyright (C) 2000-2010 Julian Seward. All rights reserved. [LICENSE](https://chromium.googlesource.com/v8/v8/+/5c08698e9a53c4eb8817c2567ec1685316084e3c/third_party/valgrind/LICENSE) (linux-x64, mac-x86_64 only)
+- **writeable 0.6 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/writeable-v0_6/LICENSE)
+- **yoke 0.8 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/yoke-v0_8/LICENSE)
+- **zerofrom 0.1 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zerofrom-v0_1/LICENSE)
+- **zerotrie 0.2 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zerotrie-v0_2/LICENSE)
+- **zerovec 0.11 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zerovec-v0_11/LICENSE)
+- **zlib**: Zlib. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/zlib/+/bd830471b977da9da42215ca6b2ded1bf0a044a6/LICENSE)
+- **zoneinfo64 0.3 (Rust)**: Unicode-3.0. Copyright © 2020-2024 Unicode, Inc. [LICENSE](https://chromium.googlesource.com/chromium/src/third_party/rust/+/f58ff9ed336f619f584d6f3236b6558eb7d995f4/chromium_crates_io/vendor/zoneinfo64-v0_3/LICENSE)
+<!-- /v8-components -->
 
 ---
 
@@ -2576,7 +2742,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 
 gpu-runtime, the GPU device layer Pulp's macOS device targets forward to: a
 self-contained subproject of the Vellum repository (`gpu-runtime/`), pinned to
-commit `55940e93598fe529a70da8b17015fce3d34944d4`. It adds no third-party code to a Pulp build; its Dawn is
+commit `b3a316e926cab262e3c41890e8393b795f0bad4d`. It adds no third-party code to a Pulp build; its Dawn is
 the Skia toolchain's, covered under Dawn and Skia above.
 
 MIT License

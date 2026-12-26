@@ -57,6 +57,27 @@
       "area": "ci",
       "max_hours": 36,
       "event": "schedule"
+    },
+    {
+      "lane": "release-configure",
+      "workflow": "release-configure.yml",
+      "job": "offgate-report",
+      "severity": "release",
+      "platform": "any",
+      "area": "release",
+      "max_hours": 36,
+      "event": "schedule"
+    },
+    {
+      "lane": "windows-cli-compile",
+      "workflow": "windows-cli-compile.yml",
+      "job": "offgate-report",
+      "severity": "advisory",
+      "platform": "windows",
+      "area": "ci",
+      "max_hours": 192,
+      "event": "push",
+      "watch_job": "Windows CLI compile (MSVC)"
     }
   ]
 }

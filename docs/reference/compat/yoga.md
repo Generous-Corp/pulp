@@ -96,4 +96,5 @@ to pretend it is `noexcept`. Yoga layout values and direction semantics are
 unchanged.
 
 Once a handler has closed its editor, layout calls in the rest of that handler
-do nothing, and layout queries return `undefined`.
+do nothing, and layout queries return `undefined`. This includes a handler that
+the plug-in calls with a native message.

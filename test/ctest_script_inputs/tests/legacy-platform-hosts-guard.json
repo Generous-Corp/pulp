@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/legacy_platform_hosts_guard.py",
   "inputs": [
+   "CMakeLists.txt",
    "core",
    "core/gpu_audio/CMakeLists.txt",
    "core/platform",

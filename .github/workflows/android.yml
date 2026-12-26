@@ -15,6 +15,7 @@ on:
       - 'tools/cmake/PulpAndroid.cmake'
       # The Android UI host and app shell PulpAndroid.cmake and pulp-jni compile.
       - 'integrations/legacy-platform-hosts/android/**'
+      - 'integrations/pulp-vellum-android/**'
       - 'tools/cmake/PulpDependencies.cmake'
       - 'tools/scripts/test_android_aligned_buffer.py'
       - 'tools/scripts/check_android_jni_exports.py'
@@ -88,6 +89,8 @@ jobs:
   android-build:
     needs: resolve-runners
     strategy:
+      # One ABI failing must not cancel the other's result.
+      fail-fast: false
       matrix: ${{ fromJSON(needs.resolve-runners.outputs.matrix) }}
     runs-on: ${{ fromJSON(matrix.runs_on_json) }}
     timeout-minutes: 30
@@ -163,12 +166,15 @@ jobs:
         shell: bash
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
+          # Python, because windows-latest has no unzip. A list that cannot be
+          # read stops the step here instead of reporting a missing library.
+          python3 -m zipfile -l "$APK" > "$RUNNER_TEMP/apk-contents.txt"
           echo "--- APK full contents ---"
-          unzip -l "$APK" || echo "(APK unreadable)"
+          cat "$RUNNER_TEMP/apk-contents.txt"
           echo "---"
-          if unzip -l "$APK" | grep -q "libpulp.so"; then
+          if grep -q "libpulp.so" "$RUNNER_TEMP/apk-contents.txt"; then
             echo "✅ libpulp.so found in APK"
-            unzip -l "$APK" | grep "\.so"
+            grep "\.so" "$RUNNER_TEMP/apk-contents.txt"
           else
             echo "❌ libpulp.so NOT found in APK"
             exit 1
@@ -424,7 +430,7 @@ jobs:
       - name: Build headless x86_64 fixture runners
         if: steps.fixture-scope.outputs.affected == 'true'
         run: |
-          cmake -S . -B build-android-fixtures -GNinja \
+          cmake -S . -B build-android-fixtures -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -GNinja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/30.0.14904198/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=x86_64 \
             -DANDROID_PLATFORM=android-26 \

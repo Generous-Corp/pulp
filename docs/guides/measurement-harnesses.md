@@ -780,6 +780,8 @@ When you need the highest-fidelity input path, drive the real binary instead:
 `PULP_TEST_POINTER_DRAG` and `PULP_TEST_KEY_SEQUENCE` are environment variables
 that make a launched standalone perform a synthetic drag or press a sequence of
 keys on its own frame schedule, through the platform host rather than around it.
+`PULP_TEST_POINTER_DRAG` needs a build with `PULP_DEV_BUILD=ON`, the default for
+a source build with tests.
 
 ### Activating by selector is a different thing
 

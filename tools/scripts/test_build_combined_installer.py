@@ -5,21 +5,26 @@ from __future__ import annotations
 
 import os
 import concurrent.futures
+import hashlib
+import json
 from pathlib import Path
 import plistlib
 import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from unittest import mock
 
 import combined_installer_payload as payload
+from bundle_vellum_sdk import MANIFEST_NAME, manifest_bytes, staged_sdk_root
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "tools" / "scripts" / "build_combined_installer.sh"
+SCRIPT = ROOT / "tools/scripts/build_combined_installer.sh"
+DECLARED_SCRIPT_INPUTS = ("tools/deps/pulp_lock.py", "tools/deps/vellum_release.py")
 
 
 class BundleManifestTest(unittest.TestCase):
@@ -81,6 +86,9 @@ class BundleManifestTest(unittest.TestCase):
             self.assertNotEqual(before, payload.bundle_digest(bundle, []))
 
 
+# Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
+# Apple tools by absolute path; there is nothing to run elsewhere.
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS installer tools")
 class NotarizationHeartbeatTest(unittest.TestCase):
     """The liveness heartbeat around the notarization wait.
 
@@ -114,7 +122,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
         def tool(name: str, body: str) -> None:
             path = fake_bin / name
-            path.write_text("#!/bin/bash\n" + body)
+            path.write_text("#!/bin/bash\n" + body, encoding="utf-8")
             path.chmod(0o755)
 
         tool("mktemp", 'if [[ "$*" == -d ]]; then exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
@@ -183,10 +191,10 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<plist version="1.0"><dict>'
             "<key>CFBundleExecutable</key><string>Fixture</string>"
-            "</dict></plist>\n"
+            "</dict></plist>\n", encoding="utf-8"
         )
         executable = macos / "Fixture"
-        executable.write_text("#!/bin/bash\nexit 0\n")
+        executable.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
         executable.chmod(0o755)
 
         argv = [
@@ -226,7 +234,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
     def _run(self, fixture: dict) -> subprocess.CompletedProcess:
         return subprocess.run(
-            fixture["argv"], cwd=ROOT, env=fixture["env"], text=True,
+            fixture["argv"], cwd=ROOT, env=fixture["env"], text=True, encoding="utf-8",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
         )
 
@@ -240,9 +248,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             tmp = Path(raw)
             fixture = self._fixture(tmp, notary_rc=0, notary_delay="6")
             log = tmp / "run.log"
-            with log.open("w") as handle:
+            with log.open("w", encoding="utf-8") as handle:
                 proc = subprocess.Popen(
-                    fixture["argv"], cwd=ROOT, env=fixture["env"], text=True,
+                    fixture["argv"], cwd=ROOT, env=fixture["env"], text=True, encoding="utf-8",
                     stdout=handle, stderr=subprocess.STDOUT,
                 )
                 try:
@@ -250,7 +258,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     alive_when_seen = False
                     for _ in range(300):  # up to 30s, well inside the 6s wait
                         time.sleep(0.1)
-                        text = log.read_text(errors="replace")
+                        text = log.read_text(encoding="utf-8", errors="replace")
                         if "[heartbeat] notarization in progress" in text:
                             beats = text.count("[heartbeat] notarization in progress")
                             alive_when_seen = proc.poll() is None
@@ -260,12 +268,48 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     self.assertTrue(
                         alive_when_seen,
                         msg="no heartbeat observed while the run was still alive; "
-                            f"log so far:\n{log.read_text(errors='replace')}",
+                            f"log so far:\n{log.read_text(encoding='utf-8', errors='replace')}",
                     )
                     self.assertGreaterEqual(beats, 1)
                 finally:
                     proc.wait(timeout=120)
-            self.assertEqual(proc.returncode, 0, msg=log.read_text(errors="replace"))
+            self.assertEqual(proc.returncode, 0, msg=log.read_text(encoding="utf-8", errors="replace"))
+
+    def test_cancelling_before_the_sleep_pid_is_known_signals_only_the_sleep(self) -> None:
+        """A TERM can land between `sleep &` and recording its pid.
+
+        A DEBUG trap delivers it exactly there. The driver runs in its own
+        session, so a signal to "its process group" reaches nothing else.
+        """
+        driver = textwrap.dedent("""\
+            set -euo pipefail
+            . "$1"
+            sleep 30 >/dev/null 2>&1 &
+            bystander=$!
+            inject() {
+                [[ "$BASH_COMMAND" == '_hb_sleep_pid=$!' ]] || return 0
+                echo injected
+                kill -TERM "$(exec sh -c 'echo $PPID')"
+            }
+            set -T
+            trap inject DEBUG
+            pulp_run_with_heartbeat wait 30 sleep 2
+            trap - DEBUG
+            kill -0 "$bystander"
+            kill "$bystander"
+            echo survived
+            """)
+        result = subprocess.run(
+            ["/bin/bash", "-c", driver, "driver",
+             str(SCRIPT.parent / "lib" / "heartbeat_wait.sh")],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+            start_new_session=True, check=False,
+            # An orphaned 30s sleep would keep the pipe open past this.
+            timeout=15,
+        )
+        self.assertIn("injected", result.stdout)
+        self.assertIn("survived", result.stdout)
+        self.assertEqual(result.returncode, 0, msg=result.stdout)
 
     def test_a_wait_shorter_than_one_interval_emits_no_heartbeat(self) -> None:
         """Negative control for the test above.
@@ -295,7 +339,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, msg=result.stdout)
             self.assertIn("id: 00000000-0000-0000-0000-000000000000", result.stdout)
             self.assertIn("notarytool-stderr-marker", result.stdout)
-            self.assertIn("stapler staple", fixture["staple"].read_text())
+            self.assertIn("stapler staple", fixture["staple"].read_text(encoding="utf-8"))
             self.assertIn("OK \u2192", result.stdout)
 
     def test_a_failed_notarization_never_reaches_stapler_staple(self) -> None:
@@ -318,6 +362,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             self.assertNotIn("OK \u2192", result.stdout)
 
 
+# Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
+# Apple tools by absolute path; there is nothing to run elsewhere.
+@unittest.skipUnless(sys.platform == "darwin", "requires macOS installer tools")
 class CombinedInstallerTest(unittest.TestCase):
     def test_bundle_staging_excludes_appledouble_metadata(self) -> None:
         """All pkgbuild roots must omit resource forks and Finder sidecars.
@@ -340,7 +387,7 @@ class CombinedInstallerTest(unittest.TestCase):
 
     def _write_tool(self, directory: Path, name: str, body: str) -> None:
         path = directory / name
-        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
+        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
     def _run_installer(
@@ -369,6 +416,9 @@ class CombinedInstallerTest(unittest.TestCase):
         allow_unverified_aax_wrap: bool = False,
         macho_plugins: bool = False,
         keep_symbols: bool = False,
+        provider_mutation: bool = False,
+        signing_mutation: bool = False,
+        content_provider: str = "",
     ) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -411,6 +461,9 @@ class CombinedInstallerTest(unittest.TestCase):
                 '    [[ "$*" == *"/$leaf"* ]] && exit 1\n'
                 '  done\n'
                 'fi\n'
+                'if [[ ${SIGNING_MUTATION:-} == 1 && "$*" == *--force* && "${!#}" == */libvellum-gpu.dylib ]]; then\n'
+                '  printf signed >> "${!#}"\n'
+                'fi\n'
                 'exit 0\n',
             )
             self._write_tool(
@@ -447,7 +500,18 @@ class CombinedInstallerTest(unittest.TestCase):
                 "    return original_open(path, *args, **kwargs)\n"
                 "pathlib.Path.open = checked_open\n"
                 "sys.argv.pop(0)\n"
-                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                "sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and 'FIXTURE_LOCK' in os.environ:\n"
+                "    sys.argv[2] = os.environ['FIXTURE_LOCK']\n"
+                "try:\n"
+                "    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+                "except SystemExit as error:\n"
+                "    if error.code not in (None, 0): raise\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and os.environ.get('PROVIDER_MUTATION') == '1':\n"
+                "    for root in sys.argv[5:]:\n"
+                "        if '/stage.' not in root:\n"
+                "            for provider in pathlib.Path(root).rglob('libvellum-gpu.dylib'):\n"
+                "                provider.write_bytes(b'changed after verification')\n",
                 encoding="utf-8",
             )
             self._write_tool(
@@ -636,7 +700,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                     "<plist version=\"1.0\"><dict>"
                     f"<key>CFBundleExecutable</key><string>{plugin_name}</string>"
-                    "</dict></plist>\n"
+                    "</dict></plist>\n", encoding="utf-8"
                 )
                 executable = macos / plugin_name
                 if macho_plugins:
@@ -666,6 +730,20 @@ class CombinedInstallerTest(unittest.TestCase):
                         real_bundle = tmp / f"real-{bundle.name}"
                         bundle.rename(real_bundle)
                         bundle.symlink_to(real_bundle, target_is_directory=True)
+                    elif d15_fixture.startswith("frameworks-"):
+                        provider = bundle / "Contents" / "Frameworks" / "libvellum-gpu.dylib"
+                        provider.parent.mkdir(parents=True)
+                        provider.write_bytes(
+                            b"D15 fixture\n" if d15_fixture in
+                            ("frameworks-d15", "frameworks-forged") else b"Vellum provider fixture\n")
+                        if d15_fixture == "frameworks-symlink":
+                            target = tmp / "outside-provider.dylib"
+                            provider.rename(target)
+                            provider.symlink_to(target)
+                        if d15_fixture == "frameworks-extra":
+                            other = bundle / "Contents" / "lib" / provider.name
+                            other.parent.mkdir()
+                            other.write_bytes(b"D15 fixture\n")
                     else:
                         raise AssertionError(f"unknown D15 fixture: {d15_fixture}")
                 if dev_shared_fixture and not plugin_bundles:
@@ -702,7 +780,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{plugin_name}-{kind}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--plugin-scripts", kind, plugin_name, str(scripts)))
             def make_app(app_name: str) -> Path:
@@ -726,14 +804,14 @@ class CombinedInstallerTest(unittest.TestCase):
                     (vb / "XPCServices" / "Downloader.xpc" / "Contents").mkdir(parents=True)
                     (vb / "Updater.app" / "Contents" / "MacOS").mkdir(parents=True)
                     for exe in (vb / "Sparkle", vb / "Autoupdate"):
-                        exe.write_text("fixture\n")
+                        exe.write_text("fixture\n", encoding="utf-8")
                         exe.chmod(0o755)
                     (fw / "Versions" / "Current").symlink_to("B")
                 if embed_helper_in == app_name:
                     helper = bundle / "Contents" / "Helpers" / "Capture Helper.app" / "Contents" / "MacOS"
                     helper.mkdir(parents=True)
                     executable = helper / "Capture Helper"
-                    executable.write_text("fixture helper\n")
+                    executable.write_text("fixture helper\n", encoding="utf-8")
                     executable.chmod(0o755)
                     (helper / "libcapture.dylib").write_bytes(b"fixture dylib\n")
                 args.extend(("--app", title, str(bundle)))
@@ -741,7 +819,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{title}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--app-scripts", title, str(scripts)))
             # Apps nested under a product group, which are also forced on.
@@ -752,11 +830,26 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{title}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--app-scripts", title, str(scripts)))
             for bundle_name, title in product_titles or []:
                 args.extend(("--product-title", bundle_name, title))
+
+            if content_provider:
+                content = tmp / "content"
+                content.mkdir()
+                make_app("Payload").rename(content / "Payload.app")
+                provider = content / "Payload.app/Contents/Frameworks/libvellum-gpu.dylib"
+                provider.parent.mkdir(parents=True)
+                provider.write_bytes(b"Vellum provider fixture\n" if content_provider == "pinned"
+                                     else b"unpinned content provider")
+                args.extend(("--content", "Samples", "Samples", "/Library/Samples", str(content)))
+            if signing_mutation:
+                for app in tmp.glob("*.app"):
+                    provider = app / "Contents/Frameworks/libvellum-gpu.dylib"
+                    provider.parent.mkdir(parents=True, exist_ok=True)
+                    provider.write_bytes(b"Vellum provider fixture\n")
 
             for bundle in tmp.glob("*.*"):
                 if not (bundle / "Contents").is_dir():
@@ -785,6 +878,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 "ANALYZE_OMITS_RELOCATABLE": "1" if analyze_omits_relocatable else "0",
                 "UNSIGNED_BUNDLES": " ".join(sorted(unsigned_bundles or set())),
                 "PAYLOAD_MODE": payload_mode,
+                "PROVIDER_MUTATION": "1" if provider_mutation else "0",
+                "SIGNING_MUTATION": "1" if signing_mutation else "0",
                 "PAYLOAD_LAUNCHER": str(launcher),
                 # A fake PACE wraptool, so no test depends on PACE's tooling:
                 # "pass" verifies every bundle, "fail" rejects every bundle,
@@ -795,6 +890,41 @@ class CombinedInstallerTest(unittest.TestCase):
                 "CAPTURE_SYMBOL_ORDER": str(symbol_order_capture),
                 "CAPTURE_PKG_COMPONENTS": str(pkg_components_capture),
             }
+            if d15_fixture and d15_fixture.startswith("frameworks-"):
+                tag = "v1.2.3"
+                archive_digest = "a" * 64
+                sdk_root = tmp / ".local/share/pulp/vellum"
+                staged = staged_sdk_root(sdk_root / tag, tag)
+                source = staged / "sdk/lib/libvellum-gpu.dylib"
+                source.parent.mkdir(parents=True)
+                source.write_bytes(b"Vellum provider fixture\n")
+                source.chmod(0o755)
+                manifest = manifest_bytes(staged, archive_digest)
+                lock = tmp / "pulp.lock"
+                lock_data = {
+                    "schema": "pulp.lock.v2",
+                    "vellum": {
+                        "tag": tag,
+                        "sha": "b" * 40,
+                        "sdk": {"darwin-arm64": {
+                            "url": "https://example.invalid/vellum-sdk.tar.gz",
+                            "digest": archive_digest,
+                            "manifest_digest": hashlib.sha256(manifest).hexdigest(),
+                        }},
+                        "gpu_runtime": {"darwin-arm64": {"digest": "c" * 64}},
+                    },
+                    "render_toolchain": {"lock_digest": "d" * 64},
+                }
+                if d15_fixture == "frameworks-invalid-provenance":
+                    del lock_data["render_toolchain"]
+                lock.write_text(json.dumps(lock_data), encoding="utf-8")
+                env["FIXTURE_LOCK"] = str(lock)
+                args.extend(("--architectures", "arm64"))
+                if d15_fixture == "frameworks-forged":
+                    source.write_bytes(b"D15 fixture\n")
+                    manifest = manifest_bytes(staged, archive_digest)
+                if d15_fixture != "frameworks-missing":
+                    (staged / MANIFEST_NAME).write_bytes(manifest)
             Path(env["PULP_SIGN_KEYCHAIN"]).touch()
             Path(env["PULP_SIGN_P12"]).touch()
             completed = subprocess.run(
@@ -802,10 +932,19 @@ class CombinedInstallerTest(unittest.TestCase):
                 cwd=ROOT,
                 env=env,
                 text=True,
+                encoding="utf-8",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
             )
+            if signing_mutation:
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertIn("libvellum-gpu.dylib", codesign_argv_capture.read_text(encoding="utf-8"))
+                for provider in tmp.glob("*/Contents/Frameworks/libvellum-gpu.dylib"):
+                    self.assertEqual(provider.read_bytes(), b"Vellum provider fixture\n")
+                pkg_components_capture.unlink(missing_ok=True)
+                completed = subprocess.run(args, cwd=ROOT, env=env, text=True,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", check=False)
             self._last_returncode = completed.returncode
             self._last_installer_output = completed.stdout + completed.stderr
             self._last_wraptool_argv = (
@@ -846,25 +985,25 @@ class CombinedInstallerTest(unittest.TestCase):
                 msg=f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
             )
             relocation = (
-                relocation_capture.read_text()
+                relocation_capture.read_text(encoding="utf-8")
                 if relocation_capture.is_file()
                 else ""
             )
             self._last_pkgbuild_argv = (
-                pkg_argv_capture.read_text() if pkg_argv_capture.is_file() else ""
+                pkg_argv_capture.read_text(encoding="utf-8") if pkg_argv_capture.is_file() else ""
             )
             self._last_codesign_argv = (
-                codesign_argv_capture.read_text()
+                codesign_argv_capture.read_text(encoding="utf-8")
                 if codesign_argv_capture.is_file()
                 else ""
             )
             self._last_productbuild_argv = (
-                productbuild_argv_capture.read_text()
+                productbuild_argv_capture.read_text(encoding="utf-8")
                 if productbuild_argv_capture.is_file()
                 else ""
             )
             self._last_productsign_argv = (
-                productsign_argv_capture.read_text()
+                productsign_argv_capture.read_text(encoding="utf-8")
                 if productsign_argv_capture.is_file()
                 else ""
             )
@@ -890,7 +1029,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 .read_bytes().endswith(b"stripped")
                 for bundle in plugin_bundles
             )
-            return capture.read_text(), relocation
+            return capture.read_text(encoding="utf-8"), relocation
 
     def test_development_vellum_runtime_is_rejected_before_signing(self) -> None:
         for fixture in ("file", "sidecar-symlink", "bundle-symlink"):
@@ -901,6 +1040,56 @@ class CombinedInstallerTest(unittest.TestCase):
                     expect_success=False,
                 )
                 self.assertIn("development-only Vellum D15", output)
+
+    def test_provider_change_during_staging_is_rejected(self) -> None:
+        for kind in ("au", "vst3", "clap", "aax"):
+            with self.subTest(kind=kind):
+                output, _ = self._run_installer(
+                    [("Provider", kind)], d15_fixture="frameworks-provider",
+                    provider_mutation=True, expect_success=False,
+                )
+                self.assertIn("does not match the pinned SDK", output)
+
+    def test_content_provider_is_verified_before_signing(self) -> None:
+        self._run_installer(
+            [("Provider", "clap")], d15_fixture="frameworks-provider", content_provider="pinned",
+        )
+        output, _ = self._run_installer(
+            [("Provider", "clap")], d15_fixture="frameworks-provider",
+            content_provider="unpinned", expect_success=False,
+        )
+        self.assertIn("does not match the pinned SDK", output)
+
+    def test_signing_private_providers_allows_packaging_retry(self) -> None:
+        for keep_symbols in (False, True):
+            with self.subTest(keep_symbols=keep_symbols):
+                self._run_installer(
+                    [("Provider", "clap")], apps=[("Editor", "Editor")],
+                    d15_fixture="frameworks-provider", signing_mutation=True,
+                    keep_symbols=keep_symbols,
+                )
+
+    def test_vellum_ui_provider_in_frameworks_is_allowed(self) -> None:
+        output, _ = self._run_installer(
+            [("VellumProvider", "clap")],
+            d15_fixture="frameworks-provider",
+        )
+        self.assertNotIn("development-only Vellum D15", output)
+
+    def test_unverified_vellum_ui_provider_is_rejected_before_signing(self) -> None:
+        for fixture, diagnostic in (
+            ("frameworks-d15", "does not match the pinned SDK"),
+            ("frameworks-missing", "missing pinned Vellum SDK manifest"),
+            ("frameworks-forged", "manifest does not match pulp.lock"),
+            ("frameworks-invalid-provenance", "invalid Vellum release provenance"),
+            ("frameworks-symlink", "unexpected Vellum UI provider path"),
+            ("frameworks-extra", "unexpected Vellum UI provider path"),
+        ):
+            with self.subTest(fixture=fixture):
+                output, _ = self._run_installer(
+                    [("VellumProvider", "clap")], d15_fixture=fixture, expect_success=False,
+                )
+                self.assertIn(diagnostic, output)
 
     def test_dev_shared_build_is_rejected_before_signing(self) -> None:
         for fixture in ("module", "runtime"):

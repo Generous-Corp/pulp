@@ -25,7 +25,9 @@ permissions:
 
 on:
   schedule:
-    - cron: '41 3 * * *'
+    # Weekly, Tuesdays: a run takes hours of hosted macOS time. Back to daily
+    # after the first complete run.
+    - cron: '41 3 * * 2'
   pull_request:
     types: [auto_merge_enabled]
   workflow_dispatch:
@@ -44,7 +46,10 @@ jobs:
     # Fork PRs run on the same free GitHub-hosted runner; only skip scheduled
     # noise on forks. Scheduled refreshes run only in the primary repository.
     runs-on: macos-15
-    timeout-minutes: 90
+    # A cold build takes about 65 minutes and the Rosetta suite (26k tests)
+    # about 85 more; at 90 the job was cancelled a fifth of the way through
+    # the suite.
+    timeout-minutes: 240
     env:
       BUILD_DIR: build-intel-x86_64
 
@@ -76,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B "${BUILD_DIR}" -G Ninja \
+          cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
             -DPULP_ENABLE_GPU=OFF \

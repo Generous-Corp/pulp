@@ -30,6 +30,9 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALLOW_FILE = Path(__file__).with_name("dead_test_guard.json")
 SOURCE_SUFFIXES = (".cpp",)
