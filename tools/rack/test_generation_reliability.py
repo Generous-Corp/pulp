@@ -74,6 +74,33 @@ class GenerationReliabilityTests(unittest.TestCase):
         self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
         self.assertEqual(len(repairs), 1)
 
+    def test_malformed_sibling_does_not_poison_identity_candidate(self):
+        inv = inventory()
+        graph = {"modules": [
+                    module(1, "Core", "VCO", [(2, -12.0)]),
+                    module(2, "Fundamental", "VCO", [(999, 0.0)]),
+                ], "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"})
+        self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
+        self.assertEqual(len(repairs), 1)
+
+    def test_unmeasured_candidate_endpoint_is_not_an_exact_fit(self):
+        inv = inventory()
+        inv["Fundamental"]["modules"]["VCO"]["outputs_xy"] = []
+        inv["ForgeModular"]["modules"]["VCO"]["outputs_xy"] = []
+        graph = {"modules": [
+                    module(1, "Core", "VCO", [(2, -12.0)]),
+                    module(2, "Fundamental", "Delay"),
+                ], "cables": [{
+                    "id": 1, "outputModuleId": 1, "outputId": 99,
+                    "inputModuleId": 2, "inputId": 0,
+                }]}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"})
+        self.assertEqual(repairs, [])
+        self.assertEqual(graph["modules"][0]["plugin"], "Core")
+
     def test_parameter_cv_id_maps_to_unique_physical_input(self):
         inv = inventory()
         graph = {"modules": [module(1, "Fundamental", "Delay"),

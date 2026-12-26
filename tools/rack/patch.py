@@ -2089,15 +2089,51 @@ def _module_identity_candidate_errors(patch: dict, inv: dict,
     deliberately ignores topology and audio contracts.  Those remain the
     model's responsibility and are checked after identity repair.
     """
-    probe = copy.deepcopy(patch)
-    probe_module = next((item for item in probe.get("modules") or []
-                         if isinstance(item, dict)
-                         and item.get("id") == module.get("id")), None)
+    target_id = module.get("id")
+    source_modules = [item for item in patch.get("modules") or []
+                      if isinstance(item, dict)]
+    probe_module = next((item for item in source_modules
+                         if item.get("id") == target_id), None)
     if not isinstance(probe_module, dict):
         return ["module identity candidate is not present in the patch"]
-    probe_module["plugin"] = candidate
     model = probe_module.get("model")
-    prefix = f"{candidate}/{model}"
+    info = (inv.get(candidate, {}).get("modules", {}).get(model)
+            if isinstance(model, str) else None)
+    if not isinstance(info, dict):
+        return [f"{candidate}/{model} is not installed"]
+
+    # Evaluate only this module and the cables incident to it.  Validating the
+    # whole patch here lets a malformed sibling with the same model name make a
+    # good candidate look bad, or makes the result depend on module order.
+    incident_cables = [cable for cable in patch.get("cables") or []
+                       if isinstance(cable, dict)
+                       and (cable.get("outputModuleId") == target_id
+                            or cable.get("inputModuleId") == target_id)]
+    probe = {"modules": [copy.deepcopy(probe_module)],
+             "cables": copy.deepcopy(incident_cables)}
+    probe_module = probe["modules"][0]
+    probe_module["plugin"] = candidate
+
+    # A candidate is only exact when every endpoint touched by this module is
+    # backed by a measured Cartog coordinate.  An empty or absent map cannot
+    # prove that an authored port exists, so it must remain a retry error.
+    endpoint_errors: list[str] = []
+    for cable in incident_cables:
+        for direction, module_key, port_key in (
+                ("output", "outputModuleId", "outputId"),
+                ("input", "inputModuleId", "inputId")):
+            if cable.get(module_key) != target_id:
+                continue
+            coords = info.get(f"{direction}s_xy")
+            port_id = cable.get(port_key)
+            if (not isinstance(coords, list) or not coords
+                    or not isinstance(port_id, int)
+                    or port_id < 0 or port_id >= len(coords)
+                    or coords[port_id] is None):
+                endpoint_errors.append(
+                    f"{candidate}/{model} has no measured physical {direction} "
+                    f"jack at index {port_id}")
+
     # Evaluate the candidate after the same narrow parameter-to-jack repair
     # that the generation path applies.  This lets Fundamental/Delay's
     # measured Mix CV mapping disambiguate a generic ForgeModular/Delay
@@ -2105,7 +2141,7 @@ def _module_identity_candidate_errors(patch: dict, inv: dict,
     repair_cartog_parameter_jack_indices(probe, inv)
     errors = parameter_value_errors(probe, inv)
     errors.extend(physical_jack_errors(probe, inv))
-    return [error for error in errors if error.startswith(prefix)]
+    return endpoint_errors + errors
 
 
 def repair_ambiguous_installed_module_identities(
