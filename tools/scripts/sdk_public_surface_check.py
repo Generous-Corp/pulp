@@ -216,6 +216,9 @@ def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], set[str], li
             errors.append(f"inventory root must contain a list of names: {root_name}")
             continue
         for name in names:
+            if not _safe_relative(name):
+                errors.append(f"inventory header name is unsafe: {name}")
+                continue
             path = _normalise_path(f"{normalised_root}/{name}")
             if not _safe_relative(path):
                 errors.append(f"inventory header path is unsafe: {path}")

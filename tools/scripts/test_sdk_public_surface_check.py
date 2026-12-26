@@ -123,6 +123,15 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         errors = policy.check(root, None, None)
         self.assertTrue(any("missing required fields" in error for error in errors))
 
+    def test_inventory_rejects_traversal_name(self) -> None:
+        root = self.make_repo()
+        document = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        document["public_headers_by_root"]["core/audio/include"] = ["../../host/include/pulp/audio/neutral.hpp"]
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(document), encoding="utf-8")
+        self.commit(root, "malformed inventory")
+        errors = policy.check(root, None, None)
+        self.assertTrue(any("inventory header name is unsafe" in error for error in errors))
+
     def test_manifest_rejects_noncanonical_references(self) -> None:
         root = self.make_repo()
         document = json.loads((root / "docs/status/sdk-unified-controls.json").read_text(encoding="utf-8"))
