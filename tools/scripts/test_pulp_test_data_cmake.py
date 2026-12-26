@@ -87,8 +87,11 @@ class PulpTestDataCMakeTests(unittest.TestCase):
         write(src, "fixtures/other.json", "{}\n")
         return src
 
-    def configure(self, src: Path, build: Path) -> subprocess.CompletedProcess[str]:
-        proc = subprocess.run(["cmake", "-G", "Unix Makefiles", "-S", str(src), "-B", str(build)],
+    def configure(self, src: Path, build: Path, outside: Path | None = None) -> subprocess.CompletedProcess[str]:
+        command = ["cmake", "-G", "Unix Makefiles", "-S", str(src), "-B", str(build)]
+        if outside is not None:
+            command.append(f"-DOUTSIDE_SOURCE={outside}")
+        proc = subprocess.run(command,
                               capture_output=True, text=True, timeout=180)
         # CMake wraps messages at 80 columns; compare on single spaces.
         proc.stderr = " ".join(proc.stderr.split())
@@ -123,6 +126,27 @@ class PulpTestDataCMakeTests(unittest.TestCase):
             self.assertEqual(len(g1), 2, group_flags)
             self.assertIn("PULP_SOURCE_DIR=", g1[1].splitlines()[0])
             self.assertNotIn("g2.c.o_DEFINES", group_flags)  # the neighbour gets no definition
+
+    def test_generated_sources_use_a_stable_binary_token_in_tree_and_out_of_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            outside = tmp / "outside.c"
+            outside.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            extra = ("file(WRITE \"${CMAKE_BINARY_DIR}/generated.c\" "
+                     "\"int main(void) { return 0; }\\n\")\n"
+                     "add_executable(generated \"${CMAKE_BINARY_DIR}/generated.c\" "
+                     "\"${OUTSIDE_SOURCE}\")\n")
+            src = self.project(tmp, extra=extra)
+            for build in (src / "build" / "nested", tmp / "out-of-tree" / "nested"):
+                with self.subTest(build=build):
+                    proc = self.configure(src, build, outside)
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    index = json.loads(
+                        (build / "test" / "test-data" / "executables.json").read_text(encoding="utf-8")
+                    )["executables"]
+                    self.assertEqual(index["generated"]["sources"],
+                                     ["${CMAKE_BINARY_DIR}/generated.c"])
+                    self.assertNotIn(str(outside), index["generated"]["sources"])
 
     def test_whole_checkout_is_recorded_and_takes_no_paths(self) -> None:
         with tempfile.TemporaryDirectory() as t:
