@@ -3299,13 +3299,16 @@ TEST_CASE("a parentIndex cycle terminates instead of hanging the importer",
         "parent-cycle");
     CHECK(lowered.counts.lowered == 4);
 
-    // The cyclic nodes are still emitted, and neither is nested under itself.
-    CHECK(count_nodes(lowered.root, [](const IRNode& node) {
-              return node.name == "div";
-          }) == 2);
-    CHECK(count_nodes(lowered.root, [](const IRNode& node) {
-              return node.name == "div" && node.children.empty();
-          }) == 2);
+    // Detach the earlier slot and preserve the later slot as its only child.
+    CHECK(count_nodes(lowered.root, [](const IRNode& node) { return node.name == "div"; }) == 2);
+    const auto* first = find_named(lowered.root, "div");
+    REQUIRE(first);
+    REQUIRE(first->children.size() == 1);
+    CHECK(first->style.width == 50.0f);
+    const auto& last = first->children.front();
+    CHECK(last.name == "div");
+    CHECK(last.style.width == 40.0f);
+    CHECK(last.children.empty());
 }
 
 // ── The clip model ──────────────────────────────────────────────────────────
@@ -5150,9 +5153,9 @@ TEST_CASE("device-grid opacity groups use snapped descendant ink for containment
     // at 10.5. The containment audit must compare the snapped child ink with
     // the snapped opacity layer, or it incorrectly refuses the group and
     // emits the child at full opacity.
-    auto spec = group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow,
-                           "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
-                           "[0,1,1,2,3,4]");
+    auto spec =
+        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow, "[10.375,10,100,60]",
+                   "[10.375,20,40,20]", "[150,10,40,40]", "[0,1,1,2,3,4]");
     spec.extra_top = R"(,"paintDeviceScale":2)";
     const auto lowered = lower_snapshot(spec, "group-opacity-device-grid-inward", {},
                                         /*flatten_to_paint_order=*/true, 2.0);
@@ -5172,9 +5175,9 @@ TEST_CASE("device-grid opacity audit keeps transformed descendants on logical bo
     // its captured box is already post-transform. The opacity audit must use
     // that same fractional box, or it can accept a layer whose renderer clips
     // the child on a different edge.
-    auto spec = group_spec("[-1,0,1,2,3,2]", kGroupRow, "[4,5,8,11,10]", kFilledRow,
-                           "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
-                           "[0,1,1,2,3,4]");
+    auto spec =
+        group_spec("[-1,0,1,2,3,2]", kGroupRow, "[4,5,8,11,10]", kFilledRow, "[10.375,10,100,60]",
+                   "[10.375,20,40,20]", "[150,10,40,40]", "[0,1,1,2,3,4]");
     spec.extra_top = R"(,"paintDeviceScale":2)";
     const auto lowered = lower_snapshot(spec, "group-opacity-transformed-child", {},
                                         /*flatten_to_paint_order=*/true, 2.0);
@@ -5222,10 +5225,7 @@ TEST_CASE("device-grid opacity under a logical ancestor keeps logical layer boun
 
 TEST_CASE("device-grid clipping respects the coordinate space of each layer",
           "[browser-capture][native-lowering][opacity][device-grid]") {
-    auto spec =
-        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow, "[10.375,10,100,60]",
-                   "[10.375,20,40,20]", "[150,10,40,40]", "[0,1,1,2,3,4]");
-    const auto lower = [&] {
+    const auto lower = [](SnapshotSpec spec) {
         spec.extra_top = R"(,"paintDeviceScale":2)";
         spec.computed_names.pop_back();
         spec.computed_names += R"(,"mix-blend-mode","mask-image"])";
@@ -5235,10 +5235,11 @@ TEST_CASE("device-grid clipping respects the coordinate space of each layer",
     SECTION("the clipper owns the overflow edge even when its child blends") {
         for (const bool masked : {false, true}) {
             CAPTURE(masked);
-            spec = group_spec("[-1,0,1,2,3,2]", masked ? "[4,6,12,7,9,7,14]" : "[4,6,12,7,9]",
-                              "[4,5,8,7,9,13]", kFilledRow, "[10.625,10,100,60]", "[9,20,40,20]",
-                              "[150,10,40,40]", "[0,1,1,2,3,4]");
-            const auto result = lower();
+            const auto spec =
+                group_spec("[-1,0,1,2,3,2]", masked ? "[4,6,12,7,9,7,14]" : "[4,6,12,7,9]",
+                           "[4,5,8,7,9,13]", kFilledRow, "[10.625,10,100,60]", "[9,20,40,20]",
+                           "[150,10,40,40]", "[0,1,1,2,3,4]");
+            const auto result = lower(spec);
             const auto* group = translucent_node(result.root);
             REQUIRE(group != nullptr);
             REQUIRE(group->children.size() == 1);
@@ -5248,14 +5249,41 @@ TEST_CASE("device-grid clipping respects the coordinate space of each layer",
             CHECK(group->attributes.contains("browser_box_paint_dpr") == !masked);
         }
     }
+    SECTION("nested clippers intersect only after resolving their own edges") {
+        // An outer edge at 10.375 snaps to 10.5 while the mask starts at
+        // 10.625. Rounding after intersection would move both to 10.5.
+        auto spec = group_spec("[-1,0,1,2,3,4]", "[4,5,12,7,9]", "[4,6,12,7,9,7,14]", kFilledRow,
+                               "[10.375,10,110,70]", "[10.625,10,100,60]", "[9,20,120,20]",
+                               "[0,1,1,2,3,4]");
+        const auto result = lower(spec);
+        const auto* mask = translucent_node(result.root);
+        REQUIRE(mask);
+        REQUIRE(mask->children.size() == 1);
+        const auto& child = mask->children.front();
+        REQUIRE(child.style.clip_rect);
+        CHECK(child.style.clip_rect->x == Catch::Approx(1.625f));
+        CHECK(child.style.clip_rect->width == Catch::Approx(100.f));
+        CHECK(result.counts.isolating_groups_refused == 0);
+    }
+    SECTION("a sub-1x capture cannot move a layer beyond the native correction limit") {
+        auto spec =
+            group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow, "[10.75,10,100,60]",
+                       "[10,20,40,20]", "[150,10,40,20]", "[0,1,1,2,3,4]");
+        spec.extra_top = R"(,"paintDeviceScale":0.5)";
+        const auto result = lower_snapshot(spec, "sub-unit-grid", {}, true, 0.5);
+        CHECK(result.counts.isolating_groups_refused == 1);
+        const auto* group = translucent_node(result.root);
+        REQUIRE(group);
+        CHECK_FALSE(group->attributes.contains("browser_box_paint_dpr"));
+    }
     SECTION("transformed and collapsed paint boxes cannot hide logical overhang") {
         for (const bool transformed : {false, true}) {
             CAPTURE(transformed);
-            spec = group_spec(
+            const auto spec = group_spec(
                 "[-1,0,1,2,3,2]", kGroupRow, transformed ? "[4,5,8,11,9]" : kFilledRow, kFilledRow,
                 "[10.5,10,100,60]", transformed ? "[10.25,20,40,20]" : "[9,20,40,0.125]",
                 "[150,10,40,40]", "[0,1,1,2,3,4]");
-            CHECK(lower().counts.isolating_groups_refused == 1);
+            CHECK(lower(spec).counts.isolating_groups_refused == 1);
         }
     }
 }

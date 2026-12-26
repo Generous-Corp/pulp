@@ -1004,7 +1004,10 @@ knowing before you touch that file:
   scale, lower the clip and plain opacity layer on the same device grid.
   Otherwise a rounded track's clipped fill can shift a row or lose its opacity.
   Masks, filters, blends, effects and transformed boxes retain logical layer
-  bounds because the layer itself defines their coordinate space.
+  bounds because the layer itself defines their coordinate space. Resolve
+  each overflow edge in its clipper's space before intersecting nested clips.
+  When rounding collapses a box, keep its logical bounds in the containment
+  check just as the renderer does.
 - **Clipping travels with the node, NOT with its place in the tree — never put
   `overflow` back on a lowered node.** A tree that carries `overflow` clips by
   DOM parentage, because a renderer applies it to whatever the node's children

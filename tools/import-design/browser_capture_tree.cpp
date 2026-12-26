@@ -744,10 +744,6 @@ public:
         ClipRect rect;              ///< intersection of every rect clipper
         bool clipped = false;       ///< at least one rect clipper applies
         bool inexpressible = false; ///< a shape clipper this model cannot carry
-        /// Every rect clipper's own box paint is snapped to the CSS-pixel
-        /// grid (`transformed_ancestry` is empty for each), so the clip may be
-        /// snapped the same way.
-        bool clippers_snap = true;
     };
 
     explicit CssClipChain(const CapturedStyleIndex& index) : index_(index) {
@@ -757,7 +753,7 @@ public:
         }
     }
 
-    Result resolve(int node_index) {
+    Result resolve(int node_index, const auto& clip_bounds) {
         Result out;
         // The shape chain first: plain DOM ancestry, because a `clip-path`
         // applies to everything painted inside the element.
@@ -787,10 +783,8 @@ public:
             }
             if (ancestor < 0) break;
             if (facts_of(ancestor).clips) {
-                out.rect = intersect(out.rect, clip_box_of(ancestor));
+                out.rect = intersect(out.rect, clip_bounds(ancestor, clip_box_of(ancestor)));
                 out.clipped = true;
-                if (!transformed_ancestry(index_, ancestor).empty())
-                    out.clippers_snap = false;
             }
             current = ancestor;
         }
@@ -1909,7 +1903,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         // a later slot. Detach the current member before child lists are built;
         // later members in the cycle then attach to this new root instead of
         // leaving the whole cycle unreachable from the emitted tree.
-        if (parent == static_cast<int>(i)) parent = -1;
+        if (parent == static_cast<int>(i))
+            parent = -1;
         slots[i].parent_slot = parent;
         if (!hoisted) continue;
         ++counts.hoisted_escapes;
@@ -1940,62 +1935,66 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         const double css = std::floor(edge + shift + 0.5);
         return {css - shift, css == 0.0 ? 0.0 : css * device_scale};
     };
-    const auto paint_page_rect = [&](const ClipRect& input) {
-        if (!has_scale)
-            return input;
-        ClipRect output = input;
-        output.left = paint_edge(input.left, dx).page_css;
-        output.top = paint_edge(input.top, dy).page_css;
-        output.right = paint_edge(input.right, dx).page_css;
-        output.bottom = paint_edge(input.bottom, dy).page_css;
-        return output;
+    const auto paint_page_rect = [&](ClipRect rect) {
+        rect.left = paint_edge(rect.left, dx).page_css;
+        rect.top = paint_edge(rect.top, dy).page_css;
+        rect.right = paint_edge(rect.right, dx).page_css;
+        rect.bottom = paint_edge(rect.bottom, dy).page_css;
+        return rect;
     };
-
-    // A snapped box is safe only while every compositing layer between it and
-    // the panel uses the same paint rectangle. Masks, filters, blends and
-    // backdrop filters define their coordinate space from the logical border
-    // box; snapping a descendant underneath one of them would put the ink on
-    // a different edge than the layer that clips it. Plain opacity is the one
-    // layer whose native materializer consumes the captured paint rectangle.
-    const auto has_logical_compositing_layer = [](const IRNode& node) {
-        const auto set_and_not = [](const std::optional<std::string>& value,
-                                    std::string_view none) {
-            return value && !value->empty() && *value != none;
-        };
-        const auto& style = node.style;
-        return set_and_not(style.mask_image, "none") ||
-               set_and_not(style.filter, "none") ||
-               set_and_not(style.backdrop_filter, "none") ||
-               set_and_not(style.mix_blend_mode, "normal") ||
-               (style.opacity && *style.opacity < 1.0f &&
-                (set_and_not(style.mask_image, "none") ||
-                 set_and_not(style.filter, "none") ||
-                 set_and_not(style.backdrop_filter, "none") ||
-                 set_and_not(style.mix_blend_mode, "normal")));
+    const auto set_and_not = [](const std::optional<std::string>& value, std::string_view none) {
+        return value && !value->empty() && *value != none;
     };
-    std::vector<bool> paint_snap_allowed(slots.size(), true);
+    const auto logical_effect = [&](const pulp::view::IRStyle& s) {
+        return set_and_not(s.mask_image, "none") || set_and_not(s.filter, "none") ||
+               set_and_not(s.backdrop_filter, "none") || set_and_not(s.mix_blend_mode, "normal");
+    };
+    // A mask, blend or filter establishes a logical coordinate space for its
+    // entire subtree. Memoize the parent chain in paint order. A back edge
+    // sees the provisional false entry and cannot loop on malformed input.
+    std::vector<std::optional<bool>> grid(slots.size());
+    std::vector<size_t> path;
     for (size_t i = 0; i < slots.size(); ++i) {
-        for (int ancestor = static_cast<int>(i), step = 0;
-             ancestor >= 0 && static_cast<size_t>(ancestor) < slots.size() &&
-             static_cast<size_t>(step) < slots.size();
-             ancestor = slots[static_cast<size_t>(ancestor)].dom_parent_slot, ++step) {
-            if (has_logical_compositing_layer(slots[static_cast<size_t>(ancestor)].node)) {
-                paint_snap_allowed[i] = false;
+        int slot = static_cast<int>(i);
+        while (slot >= 0 && !grid[slot].has_value()) {
+            grid[slot] = false;
+            if (logical_effect(slots[slot].node.style))
                 break;
-            }
+            path.push_back(static_cast<size_t>(slot));
+            slot = slots[slot].dom_parent_slot;
         }
+        for (auto child : path)
+            grid[child] = slot < 0 || *grid[slot];
+        path.clear();
     }
-
-    // This is the exact eligibility predicate used by record_paint_rect below.
-    // The containment audit and renderer must agree on whether a box has a
-    // captured paint rectangle. Transformed boxes and descendants of logical
-    // compositing ancestors retain their fractional geometry.
-    const auto paint_rect_eligible = [&](size_t slot) {
-        const auto& node = slots[slot].node;
-        return has_scale && paint_snap_allowed[slot] &&
-               !node.attributes.contains("browser_box_paint_rect_ineligible") &&
-               !(node.style.transform && !node.style.transform->empty() &&
-                 *node.style.transform != "none");
+    // The audit, clip and emitted paint metadata must use the same fallback.
+    // View rejects an empty snapped box or an implausible correction at <1x.
+    std::vector<bool> snaps(slots.size(), false);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const auto& n = slots[i].node;
+        if (!has_scale || !*grid[i] || slots[i].rotated ||
+            n.attributes.contains("browser_box_paint_rect_ineligible") ||
+            set_and_not(n.style.transform, "none"))
+            continue;
+        const auto box = rect_of(slots[i].page_box);
+        const auto snapped = paint_page_rect(box);
+        const auto plausible = [](double a, double b) { return std::abs(a - b) <= 0.501; };
+        snaps[i] = !box.empty() && !snapped.empty() && plausible(box.left, snapped.left) &&
+                   plausible(box.top, snapped.top) && plausible(box.right, snapped.right) &&
+                   plausible(box.bottom, snapped.bottom);
+    }
+    const auto painted_box = [&](size_t i) {
+        const auto box = rect_of(slots[i].page_box);
+        return snaps[i] ? paint_page_rect(box) : box;
+    };
+    // Each overflow edge belongs to its clipper, even when the clipped
+    // descendant introduces a different compositing space.
+    const auto clip_bounds = [&](int index_id, ClipRect clip) {
+        const auto it = node_to_slot.find(index_id);
+        const bool snap = it != node_to_slot.end()
+                              ? snaps[static_cast<size_t>(it->second)]
+                              : has_scale && transformed_ancestry(index, index_id).empty();
+        return snap ? paint_page_rect(clip) : clip;
     };
 
     // ── The clip each node carries ──────────────────────────────────────────
@@ -2009,25 +2008,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // an inherited clip could not satisfy.
     std::vector<CssClipChain::Result> css_clip(slots.size());
     for (size_t i = 0; i < slots.size(); ++i) {
-        css_clip[i] = css_chain.resolve(slots[i].node_index);
+        css_clip[i] = css_chain.resolve(slots[i].node_index, clip_bounds);
         if (!css_clip[i].clipped) continue;
-        // The clipper's own background and border are painted on the snapped
-        // edge rectangle (see `record_paint_rect`), and Chromium clips its
-        // overflow on that same rectangle. Snapping the clip edges the same
-        // way keeps a clipped child's rounded corners and last row on the
-        // pixels where the clipper itself is drawn; an unsnapped clip at a
-        // half-pixel offset lands one device row away from its own track.
-        // Snapped here, before the clip is judged or stored, so the fidelity
-        // audit in `place()` compares the same rectangle the node carries.
-        // A clipper whose box paint is not snapped (a transformed clipper or
-        // one inside a transformed ancestor) leaves its clip unsnapped too.
-        if (has_scale && !slots[i].rotated && css_clip[i].clippers_snap) {
-            auto& clip = css_clip[i].rect;
-            clip.left = paint_edge(clip.left, dx).page_css;
-            clip.top = paint_edge(clip.top, dy).page_css;
-            clip.right = paint_edge(clip.right, dx).page_css;
-            clip.bottom = paint_edge(clip.bottom, dy).page_css;
-        }
         // The PAGE footprint, which for a recovered rotation is not the box the
         // node carries. A clip is a page-space rectangle; comparing it against
         // a rectangle written in the node's own turned frame compares two
@@ -2043,8 +2025,11 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         // A rounded clip still cuts a node that sits inside the rectangle but
         // reaches into a corner — which is exactly the card whose media area
         // fills the full width and must lose its top two corners to the card.
-        if (!draws_outside_box && contains(css_clip[i].rect, rect_of(box)) &&
-            !intrudes_on_rounded_corner(css_clip[i].rect, rect_of(box)))
+        const auto fits = [&](const ClipRect& ink) {
+            return contains(css_clip[i].rect, ink) &&
+                   !intrudes_on_rounded_corner(css_clip[i].rect, ink);
+        };
+        if (!draws_outside_box && fits(rect_of(box)) && fits(painted_box(i)))
             continue;
         // A rotated node's clip is UNWRITABLE, not merely awkward. The renderer
         // applies `clip_rect` inside the node's own transform, so a rectangle
@@ -2086,16 +2071,9 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                           slot.node.type == "vector" || slot.node.type == "text" ||
                           slot.node.type == "path" || has_side_border(s);
         slot.interactive = takes_input(index, slot.node_index, slot.node);
-        const auto set_and_not = [](const std::optional<std::string>& value,
-                                    std::string_view none) {
-            return value && !value->empty() && *value != none;
-        };
-        slot.reorderable =
-            !slot.paints_ink && !slot.interactive && !slot.rotated &&
-            !set_and_not(s.clip_path, "none") && !set_and_not(s.mask_image, "none") &&
-            !(s.opacity && *s.opacity < 1.0f) && !set_and_not(s.mix_blend_mode, "normal") &&
-            !set_and_not(s.filter, "none") && !set_and_not(s.backdrop_filter, "none") &&
-            !set_and_not(s.transform, "none");
+        slot.reorderable = !slot.paints_ink && !slot.interactive && !slot.rotated &&
+                           !set_and_not(s.clip_path, "none") && !logical_effect(s) &&
+                           !(s.opacity && *s.opacity < 1.0f) && !set_and_not(s.transform, "none");
         // A lowered node carries neither `overflow` (its descendants carry the
         // clip it imposes, see above) nor `transform` (only a recovered
         // rotation) nor `isolation`, so all three are read from the node's
@@ -2210,11 +2188,11 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // asked for, so this is the window every lowered node is drawn through.
     const ClipRect root_clip = overflow_clip_of(root, -dx, -dy);
 
-    // Leave layout and hit testing fractional. Only background and border
-    // paint use these edges. A transformed box was measured after the
+    // Leave layout and hit testing fractional. Background, border and plain
+    // opacity use these edges. A transformed box was measured after the
     // transform and cannot supply a local paint adjustment.
     const auto record_paint_rect = [&](IRNode& node, const CapturedBox& box, int slot) {
-        if (!paint_rect_eligible(static_cast<size_t>(slot)))
+        if (!snaps[static_cast<size_t>(slot)])
             return;
         node.attributes["browser_box_paint_left_px"] =
             std::to_string(paint_edge(box.left, dx).panel_px);
@@ -2250,15 +2228,9 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // reorders nothing. A group that cannot be nested exactly stays flat and
     // says why in `isolating_group_refused`.
     if (flatten_to_paint_order) {
-        const auto set_and_not = [](const std::optional<std::string>& value,
-                                    std::string_view none) {
-            return value && !value->empty() && *value != none;
-        };
         const auto composites_as_group = [&](const IRNode& node) {
             const auto& s = node.style;
-            return (s.opacity && *s.opacity < 1.0f) || set_and_not(s.mix_blend_mode, "normal") ||
-                   set_and_not(s.filter, "none") || set_and_not(s.backdrop_filter, "none") ||
-                   set_and_not(s.mask_image, "none");
+            return (s.opacity && *s.opacity < 1.0f) || logical_effect(s);
         };
 
         // Every emitted descendant of each group root, ascending. Slots are
@@ -2294,46 +2266,20 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
             if (list.front() < static_cast<int>(group) ||
                 list.back() - static_cast<int>(group) != static_cast<int>(list.size()))
                 return "interleaved-paint-order";
-            // The renderer's group layer is bounded by the root's box, so a
-            // descendant reaching past it would lose that ink. Plain opacity
-            // is the one compositing path whose native materializer uses the
-            // captured device-grid paint rectangle. Masks, filters, blend,
-            // backdrop-filter and custom effects retain their logical layer
-            // bounds because those APIs use the layer rect as their coordinate
-            // space. Keeping this predicate identical to View's
-            // `captured_opacity_layer` avoids fixing opacity by changing mask
-            // geometry or filter extent.
-            const auto& owner_style = owner.node.style;
-            const bool plain_opacity_layer =
-                paint_rect_eligible(group) && owner_style.opacity &&
-                *owner_style.opacity < 1.0f &&
-                !set_and_not(owner_style.mix_blend_mode, "normal") &&
-                !set_and_not(owner_style.filter, "none") &&
-                !set_and_not(owner_style.backdrop_filter, "none") &&
-                !set_and_not(owner_style.mask_image, "none") &&
-                !set_and_not(owner_style.transform, "none") &&
-                !owner.node.attributes.contains("browser_box_paint_rect_ineligible");
-            const ClipRect layer = plain_opacity_layer ? paint_page_rect(rect_of(owner.page_box))
-                                                       : rect_of(owner.page_box);
+            // Compare the same edges as the emitted metadata and native layer.
+            // Very small boxes can round to zero and fall back to logical ink.
+            const ClipRect layer = painted_box(group);
             const bool root_clips = owner.node.style.overflow &&
                                     !owner.node.style.overflow->empty() &&
                                     *owner.node.style.overflow != "visible";
-            const ClipRect overflow = css_chain.overflow_box(owner.node_index);
+            const ClipRect overflow =
+                clip_bounds(owner.node_index, css_chain.overflow_box(owner.node_index));
             for (const int member : list) {
                 const auto& entry = slots[static_cast<size_t>(member)];
                 const auto& css = css_clip[static_cast<size_t>(member)];
                 const bool spills =
                     !entry.node.style.box_shadow.empty() || entry.node.style.filter.has_value();
-                // The refusal check must use the same page-space artifact the
-                // renderer will paint. A device-grid child can retain
-                // fractional layout bounds while its box ink starts on the
-                // snapped edge; comparing that raw box with a snapped plain
-                // opacity layer spuriously ejects the whole group to the flat
-                // path and loses the group alpha.
-                ClipRect ink = (plain_opacity_layer &&
-                                paint_rect_eligible(static_cast<size_t>(member)))
-                                   ? paint_page_rect(rect_of(entry.page_box))
-                                   : rect_of(entry.page_box);
+                ClipRect ink = painted_box(static_cast<size_t>(member));
                 if (css.clipped)
                     ink = spills ? css.rect : intersect(ink, css.rect);
                 else if (spills)
