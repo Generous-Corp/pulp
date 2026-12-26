@@ -128,8 +128,17 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.assertIn("multiple sources", str(self._check_content()))
 
     def test_adapter_names_follow_product_policy_without_changing_census(self):
-        self._write("integrations/pulp-vellum/include/pulp/new.hpp", "class PhysicalStudio {};")
-        self.assertIn("introduces product term", str(self._check_content()))
+        for package in ("pulp-vellum", "pulp-vellum-graph", "future-adapter"):
+            with self.subTest(package=package):
+                path = f"integrations/{package}/include/pulp/new.hpp"
+                self._write(path, "struct SharedValue {};")
+                self.assertEqual(self._check_content(), [])
+                self._write(path, "class PhysicalStudio {};")
+                self.assertIn("introduces product term", str(self._check_content()))
+                (self.root / path).unlink()
+        reference = self.root / "fixture/audio/include/pulp/audio/one.hpp"
+        self._write("integrations/future-adapter/include/pulp/copy.hpp", reference.read_text(encoding="utf-8"))
+        self.assertIn("exact duplicates", str(self._check_content()))
 
     def test_existing_product_names_cannot_expand(self):
         filename = "fixture/audio/include/pulp/audio/forge_contract.hpp"

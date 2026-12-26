@@ -27,8 +27,9 @@ It uses the event commit and the resolved comparison base. The source check
 compares the public `.h`, `.hpp` and `.inc` roots in
 `docs/policies/sdk-public-surface.json` with the consumption census. It
 rejects missing entries, nonregular files and conflicting destinations.
-Framework adapter headers participate in the duplicate and product checks
-and keep their own inventory.
+Adapter headers under `integrations/*/include/pulp` participate in the
+duplicate and product checks automatically. Adapters listed in the core
+census must also match its inventory.
 
 A changed header fails if it duplicates another header byte for byte, adds
 a listed term in a new path or increases the number of occurrences in its

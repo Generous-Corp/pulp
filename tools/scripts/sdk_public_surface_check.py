@@ -13,11 +13,9 @@ from pathlib import Path
 from typing import Any
 
 POLICY = "docs/policies/sdk-public-surface.json"
-ADAPTER_HEADER_ROOTS = (
-    "integrations/pulp-vellum/include/pulp",
-    "integrations/pulp-vellum-components/include/pulp",
-    "integrations/pulp-vellum-audio/include/pulp",
-)
+# New framework adapters follow the same rules automatically. Inventory
+# checks still apply first to any adapter also listed in the core census.
+ADAPTER_HEADER_ROOTS = ("integrations/*/include/pulp",)
 
 
 def _git(root: Path, *args: str) -> bytes:
