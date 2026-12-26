@@ -249,19 +249,18 @@ if(UNIX)
     target_link_libraries(pulp-reload-profile-consumer PRIVATE
         pulp::format Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(pulp-reload-profile-consumer PRIVATE
-        PULP_RELOAD_PROFILE_EXPECTED=${_reload_profile_expected})
+        PULP_RELOAD_PROFILE_EXPECTED=${_reload_profile_expected}
+        PULP_RELOAD_ENV_EXPECTED=$<AND:${_reload_profile_expected},$<BOOL:${PULP_DEV_BUILD}>>)
     add_test(NAME pulp-reload-profile-consumer
         COMMAND $<TARGET_FILE:pulp-reload-profile-consumer>)
-    set_tests_properties(pulp-reload-profile-consumer PROPERTIES
-        LABELS "format;reload;profile")
 
     add_executable(pulp-reload-ship-fixture-dev fixtures/reload_ship_fixture.cpp)
     target_link_libraries(pulp-reload-ship-fixture-dev PRIVATE
         pulp::format Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(pulp-reload-ship-fixture-dev PRIVATE
-        PULP_RELOAD_DEV_WATCHER=1
+        PULP_RELOAD_DEV_WATCHER=1 PULP_RELOAD_DEV_ENV=1
         PULP_RELOAD_SHIP_FIXTURE_MARK=1
-        PULP_RELOAD_PROFILE_EXPECTED=1)
+        PULP_RELOAD_PROFILE_EXPECTED=1 PULP_RELOAD_ENV_EXPECTED=1)
     set_property(TARGET pulp-reload-ship-fixture-dev
         PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
 
@@ -269,18 +268,20 @@ if(UNIX)
     target_link_libraries(pulp-reload-ship-fixture-ship PRIVATE
         pulp::format Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(pulp-reload-ship-fixture-ship PRIVATE
-        PULP_RELOAD_DEV_WATCHER=0
-        PULP_RELOAD_PROFILE_EXPECTED=0)
+        PULP_RELOAD_DEV_WATCHER=0 PULP_RELOAD_DEV_ENV=0
+        PULP_RELOAD_PROFILE_EXPECTED=0 PULP_RELOAD_ENV_EXPECTED=0)
     set_property(TARGET pulp-reload-ship-fixture-ship
         PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
 
     add_test(NAME pulp-reload-profile-dev
         COMMAND $<TARGET_FILE:pulp-reload-ship-fixture-dev>)
-    set_tests_properties(pulp-reload-profile-dev PROPERTIES
-        LABELS "format;reload;profile")
     add_test(NAME pulp-reload-profile-ship
         COMMAND $<TARGET_FILE:pulp-reload-ship-fixture-ship>)
-    set_tests_properties(pulp-reload-profile-ship PROPERTIES
+    # Keep the forbidden variable name out of the fixture binaries. Neither
+    # test path can name a loadable image below the null device.
+    set_tests_properties(pulp-reload-profile-consumer pulp-reload-profile-dev
+        pulp-reload-profile-ship PROPERTIES
+        ENVIRONMENT "PULP_RELOAD_LOGIC_PATH=/dev/null/env-logic.dylib"
         LABELS "format;reload;profile")
 
     add_test(NAME pulp-reload-ship-symbol-absence
@@ -288,6 +289,10 @@ if(UNIX)
             -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
             -DDEV_BIN=$<TARGET_FILE:pulp-reload-ship-fixture-dev>
             -DSHIP_BIN=$<TARGET_FILE:pulp-reload-ship-fixture-ship>
+            -DCONSUMER_BIN=$<TARGET_FILE:pulp-reload-profile-consumer>
+            -DCORE_BIN=$<TARGET_FILE:pulp-format-core>
+            -DPROFILE=${PULP_PROFILE}
+            -DDEV_BUILD=$<BOOL:${PULP_DEV_BUILD}>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reload_ship_symbol_check.cmake)
 endif()
 
