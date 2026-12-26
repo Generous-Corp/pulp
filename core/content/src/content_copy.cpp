@@ -36,6 +36,8 @@
 #include <winternl.h>
 #endif
 
+#include "content_windows_path.hpp"
+
 namespace fs = std::filesystem;
 
 namespace pulp::state {
@@ -417,7 +419,8 @@ template <typename Function> Function ntdll_function(const char* name) {
 // instead of being followed; a cloud or deduplicated file still opens as the
 // file it stands for. The share mode lets others rename, write or delete the
 // entry meanwhile, as POSIX does.
-bool open_entry_at(NativeFd parent, const std::wstring& name, Fd& out, std::error_code& ec) {
+bool open_entry_at(NativeFd parent, const std::wstring& name, ACCESS_MASK access, Fd& out,
+                   std::error_code& ec) {
     constexpr ULONG kObjDontReparse = 0x00001000;
     constexpr NTSTATUS kReparsePointEncountered = static_cast<NTSTATUS>(0xC000050BL);
     static const auto nt_create_file = ntdll_function<NtCreateFileFunction>("NtCreateFile");
@@ -442,10 +445,9 @@ bool open_entry_at(NativeFd parent, const std::wstring& name, Fd& out, std::erro
     attributes.Attributes = OBJ_CASE_INSENSITIVE | kObjDontReparse;
     IO_STATUS_BLOCK status_block{};
     HANDLE handle = INVALID_HANDLE_VALUE;
-    const auto status =
-        nt_create_file(&handle, FILE_GENERIC_READ, &attributes, &status_block, nullptr, 0,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
-                       FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
+    const auto status = nt_create_file(&handle, access, &attributes, &status_block, nullptr, 0,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
     if (status < 0) {
         ec = status == kReparsePointEncountered
                  ? std::make_error_code(std::errc::too_many_symbolic_link_levels)
@@ -485,7 +487,8 @@ bool open_checked_file(NativeFd parent, const fs::path& name, const fs::path& re
     Fd file;
     std::error_code ec;
     BY_HANDLE_FILE_INFORMATION info{};
-    if (!open_entry_at(parent, name.native(), file, ec) || !read_info(file.get(), info, ec)) {
+    if (!open_entry_at(parent, name.native(), FILE_GENERIC_READ, file, ec) ||
+        !read_info(file.get(), info, ec)) {
         error = open_failure(rel, ec);
         return false;
     }
@@ -509,7 +512,9 @@ bool open_parent(NativeFd root, const std::vector<fs::path>& parts, Fd& dir, Nat
     for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
         Fd next;
         BY_HANDLE_FILE_INFORMATION info{};
-        if (!open_entry_at(parent, parts[i].native(), next, ec) || !read_info(next.get(), info, ec))
+        if (!open_entry_at(parent, parts[i].native(), detail::kContentDirectoryTraverse, next,
+                           ec) ||
+            !read_info(next.get(), info, ec))
             return false;
         if (!is_directory(info)) {
             ec = std::make_error_code(std::errc::not_a_directory);
@@ -578,7 +583,8 @@ bool scan_directory(NativeFd dir_fd, const fs::path& rel_dir, std::vector<fs::pa
         }
         Fd entry;
         BY_HANDLE_FILE_INFORMATION info{};
-        if (!open_entry_at(dir_fd, name, entry, ec) || !read_info(entry.get(), info, ec)) {
+        if (!open_entry_at(dir_fd, name, FILE_GENERIC_READ, entry, ec) ||
+            !read_info(entry.get(), info, ec)) {
             error = open_failure(rel, ec);
             return false;
         }
@@ -607,7 +613,7 @@ bool scan_declared(NativeFd root, const fs::path& rel_root, std::vector<fs::path
     std::error_code ec;
     BY_HANDLE_FILE_INFORMATION info{};
     if (!open_parent(root, parts, dir, parent, ec) ||
-        !open_entry_at(parent, parts.back().native(), leaf, ec) ||
+        !open_entry_at(parent, parts.back().native(), FILE_GENERIC_READ, leaf, ec) ||
         !read_info(leaf.get(), info, ec)) {
         if (is_missing(ec))
             return true;
@@ -668,25 +674,28 @@ bool copy_from_fd(NativeFd fd, const fs::path& dest, const fs::path& rel, std::s
     return true;
 }
 
-// Opens the pack input `canonical`, already resolved, without following a link
-// put in its place since: its parent directory first, then the name beneath it.
+// Opens the resolved input one component at a time from its drive or share root.
 bool open_input(const fs::path& canonical, Fd& out, std::error_code& ec) {
-    // Open every component from the volume root with OBJ_DONT_REPARSE. Opening
-    // canonical.parent_path() by name would follow a replacement junction
-    // before the handle-relative walk had a chance to reject it.
-    const auto root = canonical.root_path();
-    const bool is_root = !canonical.has_relative_path();
-    Fd current(::CreateFileW(root.c_str(), is_root ? FILE_GENERIC_READ : FILE_READ_ATTRIBUTES,
+    const auto [anchor, relative] = detail::split_windows_content_path(canonical.native());
+    if (anchor.empty()) {
+        ec = windows_error(ERROR_INVALID_NAME);
+        return false;
+    }
+    const auto parts = components(fs::path(relative));
+    const std::wstring root(anchor);
+    Fd current(::CreateFileW(root.c_str(), detail::content_input_access(parts.empty()),
                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
     if (!current.valid()) {
         ec = windows_error(::GetLastError());
         return false;
     }
-    for (const auto& part : components(canonical.relative_path())) {
+    for (std::size_t i = 0; i < parts.size(); ++i) {
         Fd next;
-        if (!open_entry_at(current.get(), part.native(), next, ec))
+        if (!open_entry_at(current.get(), parts[i].native(),
+                           detail::content_input_access(i + 1 == parts.size()), next, ec)) {
             return false;
+        }
         current = std::move(next);
     }
     out = std::move(current);

@@ -123,9 +123,11 @@ The pack root is canonicalised once and opened without following a link, each
 file is opened beneath it the same way, its type and link count are checked on
 that descriptor, and the bytes are copied from it into an exclusively created
 file. POSIX uses `openat` and keeps the permission bits (without setuid, setgid
-or sticky). Windows opens each name with `NtCreateFile` relative to its parent's
-handle and `OBJ_DONT_REPARSE`, which refuses symlinks and junctions but still
-opens cloud and deduplicated files, and keeps the read-only attribute. Both
+or sticky). Windows starts at the drive or network share root. Parent directories
+on the way to the pack open with traverse and attribute access. The pack itself
+opens with read access. Windows opens each name with `NtCreateFile` relative to
+its parent's handle and `OBJ_DONT_REPARSE`, which refuses symlinks and junctions
+but still opens cloud and deduplicated files, and keeps the read-only attribute. Both
 sides share `copy_pack_beneath`; never read a source by its path there. Hold only
 the root's handle while others may rename it: Windows refuses to rename a
 directory while a handle to something beneath it is open. Discovered file names must pass

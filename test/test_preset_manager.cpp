@@ -9,17 +9,31 @@
 #include "../external/miniz/miniz.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <vector>
 
 #ifndef _WIN32
 #include <sys/stat.h>
+#else
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winioctl.h>
+#endif
+
+#include "../core/content/src/content_windows_path.hpp"
 
 using namespace pulp::state;
 namespace fs = std::filesystem;
@@ -2608,15 +2622,87 @@ TEST_CASE("content copy reads each file from the descriptor it checked",
 }
 #endif
 
+TEST_CASE("Windows content paths retain their drive or share root", "[state][content]") {
+    const auto check = [](std::wstring_view path, std::wstring_view anchor,
+                          std::wstring_view relative = {}) {
+        const auto actual = pulp::state::detail::split_windows_content_path(path);
+        CHECK(actual.anchor == anchor);
+        CHECK(actual.relative == relative);
+    };
+    check(LR"(C:\)", LR"(C:\)");
+    check(LR"(d:\packs\one)", LR"(d:\)", LR"(packs\one)");
+    check(LR"(\\server\share)", LR"(\\server\share)");
+    check(LR"(\\server\share\)", LR"(\\server\share)");
+    check(LR"(\\server\share\one)", LR"(\\server\share)", L"one");
+    check(LR"(\\?\C:\)", LR"(\\?\C:\)");
+    check(LR"(\\?\C:\one)", LR"(\\?\C:\)", L"one");
+    check(LR"(\\?\UNC\server\share)", LR"(\\?\UNC\server\share)");
+    check(LR"(\\?\unc\server\share\one)", LR"(\\?\unc\server\share)", L"one");
+    check(LR"(C:one)", {});
+    check(LR"(\\server\)", {});
+    check(LR"(\\?\UNC\server)", {});
+    check(LR"(\\.\C:\one)", {});
+}
+
 #ifdef _WIN32
-TEST_CASE("content copy refuses a redirected Windows export directory",
+TEST_CASE("Windows content input opens parent directories for traversal", "[state][content]") {
+    using pulp::state::detail::content_input_access;
+    CHECK(content_input_access(false) == (FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE));
+    CHECK(content_input_access(true) == FILE_GENERIC_READ);
+}
+
+static void create_content_test_junction(const fs::path& junction, const fs::path& target) {
+    struct MountPointData {
+        DWORD tag;
+        WORD data_length;
+        WORD reserved;
+        WORD substitute_offset;
+        WORD substitute_length;
+        WORD print_offset;
+        WORD print_length;
+    };
+    static_assert(sizeof(MountPointData) == 16);
+
+    REQUIRE(fs::create_directory(junction));
+    const auto directory =
+        ::CreateFileW(junction.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (directory == INVALID_HANDLE_VALUE)
+        FAIL("Could not open the junction fixture. Win32 error " << ::GetLastError());
+    const std::unique_ptr<void, decltype(&::CloseHandle)> handle(directory, &::CloseHandle);
+
+    const auto print = fs::absolute(target).make_preferred().native();
+    const auto substitute = LR"(\??\)" + print;
+    const auto substitute_bytes = substitute.size() * sizeof(wchar_t);
+    const auto print_bytes = print.size() * sizeof(wchar_t);
+    const auto data_bytes = 4 * sizeof(WORD) + substitute_bytes + print_bytes + 2 * sizeof(wchar_t);
+    REQUIRE(data_bytes + 8 <= MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+    const MountPointData header{IO_REPARSE_TAG_MOUNT_POINT,
+                                static_cast<WORD>(data_bytes),
+                                0,
+                                0,
+                                static_cast<WORD>(substitute_bytes),
+                                static_cast<WORD>(substitute_bytes + sizeof(wchar_t)),
+                                static_cast<WORD>(print_bytes)};
+    std::vector<std::byte> buffer(data_bytes + 8);
+    std::memcpy(buffer.data(), &header, sizeof(header));
+    std::memcpy(buffer.data() + sizeof(header), substitute.c_str(), substitute_bytes);
+    std::memcpy(buffer.data() + sizeof(header) + header.print_offset, print.c_str(), print_bytes);
+
+    DWORD returned = 0;
+    const auto created =
+        ::DeviceIoControl(handle.get(), FSCTL_SET_REPARSE_POINT, buffer.data(),
+                          static_cast<DWORD>(buffer.size()), nullptr, 0, &returned, nullptr);
+    if (created == 0)
+        FAIL("Could not create the junction fixture. Win32 error " << ::GetLastError());
+}
+
+TEST_CASE("content copy accepts regular Windows export directories and refuses junctions",
           "[state][content][links][security]") {
-    pulp::test::PresetTestSandbox sandbox("pulp-content-copy-windows-reparse");
+    pulp::test::PresetTestSandbox sandbox("pulp-content-copy-windows-junction");
     const auto source =
-        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.reparse", "0.1.0");
-    const auto decoy = sandbox.root / "outside" / "presets";
-    fs::create_directories(decoy);
-    write_text_file(decoy / "DropInit.json", R"json({"name":"OUTSIDE-SECRET"})json");
+        write_source_content_pack(sandbox.root / "incoming", "dev.pulp.test.junction", "0.1.0");
+    const auto target = sandbox.root / "saved-presets";
     const auto dest = sandbox.root / "installed";
     const std::vector<std::string> exports = {"presets", "themes"};
 
@@ -2625,19 +2711,16 @@ TEST_CASE("content copy refuses a redirected Windows export directory",
     REQUIRE(read_text_file(dest / "presets" / "DropInit.json").find("Drop Init") !=
             std::string::npos);
 
-    std::error_code link_ec;
-    fs::remove_all(source / "presets");
-    fs::create_directory_symlink(decoy, source / "presets", link_ec);
-    if (link_ec == std::errc::operation_not_permitted ||
-        link_ec == std::errc::function_not_supported)
-        SKIP("creating a Windows directory reparse point requires host support: " +
-             link_ec.message());
-    REQUIRE_FALSE(link_ec);
+    const auto presets = source / "presets";
+    fs::rename(presets, target);
+    create_content_test_junction(presets, target);
 
     error.clear();
-    REQUIRE_FALSE(copy_content_pack_files(source, sandbox.root / "rejected", exports, error));
-    REQUIRE(error.find("Symlinks are not allowed") != std::string::npos);
-    REQUIRE_FALSE(fs::exists(sandbox.root / "rejected" / "presets" / "DropInit.json"));
+    const bool copied = copy_content_pack_files(source, sandbox.root / "rejected", exports, error);
+    REQUIRE(::RemoveDirectoryW(presets.c_str()) != 0);
+    CHECK_FALSE(copied);
+    CHECK(error.find("Symlinks are not allowed") != std::string::npos);
+    CHECK_FALSE(fs::exists(sandbox.root / "rejected" / "presets" / "DropInit.json"));
 }
 #endif
 
