@@ -73,8 +73,7 @@ TEST_CASE("distribution artifact scan finds the legacy D15 SDK runtime layout",
     REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
 }
 
-TEST_CASE("distribution artifact scan finds a nested legacy D15 SDK runtime",
-          "[cli][sdk][ship]") {
+TEST_CASE("distribution artifact scan finds a nested legacy D15 SDK runtime", "[cli][sdk][ship]") {
     TempDir tmp;
     const auto bundle = tmp.path / "NestedLegacySdk";
     const auto runtime = bundle / "pulp-sdk" / "lib" / "arm64" / "libvellum-gpu.dylib";

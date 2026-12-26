@@ -21,7 +21,7 @@ bool is_vellum_d15_runtime_path(const std::filesystem::path& path) {
     const auto parent = normalized.parent_path();
     if (parent.filename() == "MacOS" && parent.parent_path().filename() == "Contents")
         return true;
-    for (auto ancestor = parent; !ancestor.empty(); ancestor = ancestor.parent_path()) {
+    for (auto ancestor = parent; ancestor.has_relative_path(); ancestor = ancestor.parent_path()) {
         if (ancestor.filename() == "lib" && ancestor.parent_path().filename() == "pulp-sdk")
             return true;
     }
