@@ -19,7 +19,7 @@ namespace pulp::cli {
 // raw executable path for direct process APIs; windows_tar_program() provides
 // the shell-quoted form.
 inline std::string windows_tar_executable(const std::string& system_root) {
-    if (system_root.empty() || system_root.find(' ') != std::string::npos)
+    if (system_root.empty())
         return "tar";
     const auto candidate = std::filesystem::path(system_root) / "System32" / "tar.exe";
     std::error_code ec;

@@ -1079,10 +1079,11 @@ TEST_CASE("release downloads are verified against SHA256SUMS before tar runs",
         INFO(file);
         const auto source = read_file(fs::path{PULP_REPO_ROOT} / "tools" / "cli" / file);
         const auto verify = source.find("relcheck::verify_release_archive(");
-        const auto extract = source.find(" -xzf ");
+        const auto extract = source.find("const auto extract_result = pulp::platform::exec(");
         REQUIRE(verify != std::string::npos);
         REQUIRE(extract != std::string::npos);
         REQUIRE(verify < extract);
+        REQUIRE(source.find("pulp::cli::tar_extract_arguments(", extract) != std::string::npos);
         REQUIRE(source.find("if (!verdict.ok())", verify) < extract);
         REQUIRE(source.find("PULP_RELEASE_CHECKSUM_MANIFEST_FLOOR", verify) < extract);
     }

@@ -20,9 +20,23 @@ inline void move_directory_contents(const std::filesystem::path& from,
         const auto target = to / path.filename();
         std::error_code failed;
         fs::rename(path, target, failed);
-        if (failed)
-            fs::copy(path, target,
-                     fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        if (failed) {
+            if (fs::is_directory(path)) {
+                // Copy the directory's children into an existing target. Passing
+                // the directory itself to fs::copy would create target/<name>.
+                if (fs::exists(target) && !fs::is_directory(target))
+                    fs::remove_all(target);
+                fs::create_directories(target);
+                for (const auto& child : fs::directory_iterator(path))
+                    fs::copy(child.path(), target / child.path().filename(),
+                             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+            } else {
+                if (fs::exists(target) && fs::is_directory(target))
+                    fs::remove_all(target);
+                fs::copy_file(path, target, fs::copy_options::overwrite_existing);
+            }
+            fs::remove_all(path);
+        }
     }
 }
 

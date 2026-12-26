@@ -114,10 +114,8 @@ TEST_CASE("windows_tar_executable: Windows uses its own tar, not the first one o
           "[cli][cache]") {
     namespace fs = std::filesystem;
     const pulp::test::ScopedTempDir dir("pulp-tar-");
-    // Keep the positive fixture's input path space-free. The production helper
-    // intentionally falls back when a Windows path contains spaces, so create
-    // an exclusive relative parent rather than passing the absolute temporary
-    // path (which may include the user's profile directory).
+    // Keep the positive fixture's input path space-free so the fallback case
+    // remains independent of the user's profile directory.
     const auto parent = fs::path{"pulp-tar-fixture-" + dir.path.filename().string()};
     std::error_code ec;
     REQUIRE(fs::create_directory(parent, ec));
@@ -130,11 +128,13 @@ TEST_CASE("windows_tar_executable: Windows uses its own tar, not the first one o
     CHECK(pulp::cli::windows_tar_executable(root.string()) == tar.string());
 
     CHECK(pulp::cli::windows_tar_executable("") == "tar");
-    // Unquoted in a command line, a path with a space would split.
+    // A valid Windows installation commonly has a spaced SystemRoot.
     const auto spaced = root / "with space";
     fs::create_directories(spaced / "System32");
-    std::ofstream(spaced / "System32" / "tar.exe") << "";
-    CHECK(pulp::cli::windows_tar_executable(spaced.string()) == "tar");
+    const auto spaced_tar = spaced / "System32" / "tar.exe";
+    std::ofstream(spaced_tar) << "";
+    CHECK(pulp::cli::windows_tar_executable(spaced.string()) == spaced_tar.string());
+    CHECK(pulp::cli::windows_tar_program(spaced.string()) == shell_quote(spaced_tar.string()));
     fs::remove_all(parent);
 }
 

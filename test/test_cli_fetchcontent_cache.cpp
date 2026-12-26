@@ -963,6 +963,7 @@ TEST_CASE("an unpacked SDK is moved into its cache folder, not written twice", "
 
     CHECK(read(to / "version.txt") == "1.2.3");
     CHECK(read(to / "lib/cmake/Pulp.cmake") == "new");
+    CHECK_FALSE(fs::exists(to / "lib/lib"));
     CHECK(read(to / "include/a.hpp") == "a");
     // Moved, where that is possible.
     CHECK_FALSE(fs::exists(from / "include"));
@@ -975,6 +976,7 @@ TEST_CASE("a PowerShell download has no progress bar and takes names literally",
     const auto command =
         pulp::cli::powershell_download("https://example.invalid/a.zip", "C:\\Users\\O'Neil\\a.zip");
     CHECK(command.rfind("$ProgressPreference = 'SilentlyContinue'; ", 0) == 0);
+    CHECK(command.find("Invoke-WebRequest -UseBasicParsing") != std::string::npos);
     CHECK(command.find("-OutFile 'C:\\Users\\O''Neil\\a.zip'") != std::string::npos);
     // The callers put it in double quotes.
     CHECK(command.find('"') == std::string::npos);
