@@ -356,6 +356,10 @@ its ABI shape rather than as the only implemented backend. Patterns to mirror:
 - Pick factory descriptor by `info.unique_id` when set, else first
   available. Then fill the returned `PluginInfo` with any missing
   name / vendor / version / id fields from the descriptor.
+- Use the same descriptor classification for a scan, a path load and an
+  exact load. Inspect audio and note ports after initialization. Some
+  instruments accept external audio. Only a declared absence of audio input
+  ports establishes zero inputs. Discard stale capabilities on ID fallback.
 - The slot must own the `clap_host_t` it exposes to the plug-in; the
   plug-in stores the pointer and will deref it later.
 - After a successful `CLAP_EXT_STATE` restore, clear any cached host
