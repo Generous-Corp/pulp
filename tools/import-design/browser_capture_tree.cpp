@@ -1946,6 +1946,39 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         return output;
     };
 
+    // A snapped box is safe only while every compositing layer between it and
+    // the panel uses the same paint rectangle. Masks, filters, blends and
+    // backdrop filters define their coordinate space from the logical border
+    // box; snapping a descendant underneath one of them would put the ink on
+    // a different edge than the layer that clips it. Plain opacity is the one
+    // layer whose native materializer consumes the captured paint rectangle.
+    const auto has_logical_compositing_layer = [](const IRNode& node) {
+        const auto set_and_not = [](const std::optional<std::string>& value,
+                                    std::string_view none) {
+            return value && !value->empty() && *value != none;
+        };
+        const auto& style = node.style;
+        return set_and_not(style.mask_image, "none") ||
+               set_and_not(style.filter, "none") ||
+               set_and_not(style.backdrop_filter, "none") ||
+               set_and_not(style.mix_blend_mode, "normal") ||
+               (style.opacity && *style.opacity < 1.0f &&
+                (set_and_not(style.mask_image, "none") ||
+                 set_and_not(style.filter, "none") ||
+                 set_and_not(style.backdrop_filter, "none") ||
+                 set_and_not(style.mix_blend_mode, "normal")));
+    };
+    std::vector<bool> paint_snap_allowed(slots.size(), true);
+    for (size_t i = 0; i < slots.size(); ++i) {
+        for (int ancestor = static_cast<int>(i); ancestor >= 0;
+             ancestor = slots[static_cast<size_t>(ancestor)].dom_parent_slot) {
+            if (has_logical_compositing_layer(slots[static_cast<size_t>(ancestor)].node)) {
+                paint_snap_allowed[i] = false;
+                break;
+            }
+        }
+    }
+
     // ── The clip each node carries ──────────────────────────────────────────
     // Stored ON the node, relative to the node, so it travels with the node
     // instead of with its position in the tree. That is what makes hoisting
@@ -1969,7 +2002,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         // audit in `place()` compares the same rectangle the node carries.
         // A clipper whose box paint is not snapped (a transformed clipper or
         // one inside a transformed ancestor) leaves its clip unsnapped too.
-        if (has_scale && !slots[i].rotated && css_clip[i].clippers_snap) {
+        if (has_scale && paint_snap_allowed[i] && !slots[i].rotated && css_clip[i].clippers_snap) {
             auto& clip = css_clip[i].rect;
             clip.left = paint_edge(clip.left, dx).page_css;
             clip.top = paint_edge(clip.top, dy).page_css;
@@ -2161,8 +2194,8 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
     // Leave layout and hit testing fractional. Only background and border
     // paint use these edges. A transformed box was measured after the
     // transform and cannot supply a local paint adjustment.
-    const auto record_paint_rect = [&](IRNode& node, const CapturedBox& box) {
-        if (!has_scale)
+    const auto record_paint_rect = [&](IRNode& node, const CapturedBox& box, int slot) {
+        if (!has_scale || !paint_snap_allowed[static_cast<size_t>(slot)])
             return;
         if (node.attributes.contains("browser_box_paint_rect_ineligible") ||
             (node.style.transform && !node.style.transform->empty() &&
@@ -2275,7 +2308,16 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                 const auto& css = css_clip[static_cast<size_t>(member)];
                 const bool spills =
                     !entry.node.style.box_shadow.empty() || entry.node.style.filter.has_value();
-                ClipRect ink = rect_of(entry.page_box);
+                // The refusal check must use the same page-space artifact the
+                // renderer will paint. A device-grid child can retain
+                // fractional layout bounds while its box ink starts on the
+                // snapped edge; comparing that raw box with a snapped plain
+                // opacity layer spuriously ejects the whole group to the flat
+                // path and loses the group alpha.
+                ClipRect ink = (plain_opacity_layer &&
+                                paint_snap_allowed[static_cast<size_t>(member)])
+                                   ? paint_page_rect(rect_of(entry.page_box))
+                                   : rect_of(entry.page_box);
                 if (css.clipped)
                     ink = spills ? css.rect : intersect(ink, css.rect);
                 else if (spills)
@@ -2327,7 +2369,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
         const auto emit = [&](auto&& self, int slot, double frame_left, double frame_top, int depth,
                               int z, IRNode& parent) -> void {
             auto& entry = slots[static_cast<size_t>(slot)];
-            record_paint_rect(entry.node, entry.box);
+            record_paint_rect(entry.node, entry.box, slot);
             entry.node.style.left = static_cast<float>(entry.box.left - frame_left);
             entry.node.style.top = static_cast<float>(entry.box.top - frame_top);
             entry.node.style.width = static_cast<float>(entry.box.width);
@@ -2365,7 +2407,7 @@ lower_painted_tree(const CapturedStyleIndex& index, double dx, double dy, double
                            double frame_top, int depth, IRNode& parent,
                            ClipRect ancestor_clip) -> void {
         auto& entry = slots[static_cast<size_t>(slot)];
-        record_paint_rect(entry.node, entry.box);
+        record_paint_rect(entry.node, entry.box, slot);
         entry.node.style.left = static_cast<float>(entry.box.left - frame_left);
         entry.node.style.top = static_cast<float>(entry.box.top - frame_top);
         entry.node.style.width = static_cast<float>(entry.box.width);

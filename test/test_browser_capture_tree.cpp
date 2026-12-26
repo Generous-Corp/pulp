@@ -5138,3 +5138,24 @@ TEST_CASE("device-grid opacity groups contain ink on the same edge as the clip",
         }
     }
 }
+
+TEST_CASE("device-grid opacity groups use snapped descendant ink for containment",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
+    // Both boxes begin at 10.375 CSS px. At DPR 2 Chromium paints that edge
+    // at 10.5. The containment audit must compare the snapped child ink with
+    // the snapped opacity layer, or it incorrectly refuses the group and
+    // emits the child at full opacity.
+    const auto lowered = lower_snapshot(
+        group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow,
+                   "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
+                   "[0,1,1,2,3,4]"),
+        "group-opacity-device-grid-inward", {}, /*flatten_to_paint_order=*/true, 2.0);
+
+    CHECK(lowered.counts.isolating_groups_nested == 1);
+    CHECK(lowered.counts.isolating_groups_refused == 0);
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    REQUIRE(group->children.size() == 1);
+    CHECK(*group->style.opacity == Catch::Approx(0.5f));
+    CHECK_FALSE(group->children.front().style.opacity.has_value());
+}
