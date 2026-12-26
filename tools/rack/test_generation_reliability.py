@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Focused regression tests for deterministic Modular generation repairs."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import patch  # noqa: E402
+
+
+def module(module_id, plugin, model, params=()):
+    return {"id": module_id, "plugin": plugin, "model": model,
+            "pos": [module_id * 10, 0],
+            "params": [{"id": key, "value": value}
+                       for key, value in params]}
+
+
+def inventory():
+    def entry(params, inputs, outputs):
+        return {"params": params, "inputs": inputs, "outputs": outputs,
+                "inputs_xy": [(float(i), 0.0) for i in range(len(inputs))],
+                "outputs_xy": [(float(i), 1.0) for i in range(len(outputs))]}
+
+    return {
+        "Fundamental": {"modules": {
+            "VCO": entry([{"id": 2, "name": "Frequency", "min": -54.0,
+                            "max": 54.0}], ["1V/octave pitch"], ["Sawtooth"]),
+            "Delay": entry([
+                {"id": 3, "name": "Mix", "min": 0.0, "max": 1.0},
+                {"id": 7, "name": "Mix CV", "min": -1.0, "max": 1.0}],
+                ["Time", "Feedback", "Tone", "Mix", "Audio", "Clock"],
+                ["Mix", "Wet"]),
+        }},
+        "ForgeModular": {"modules": {
+            "VCO": entry([{ "id": 0, "name": "Frequency", "min": -4.0,
+                             "max": 4.0}], ["1V/oct pitch", "Frequency modulation"],
+                        ["Sawtooth"]),
+        }},
+    }
+
+
+class GenerationReliabilityTests(unittest.TestCase):
+    def test_ambiguous_identity_uses_only_exact_cartog_candidate(self):
+        inv = inventory()
+        graph = {"modules": [module(1, "Core", "VCO", [(2, -12.0)])],
+                 "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"})
+        self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
+        self.assertEqual(len(repairs), 1)
+
+    def test_ambiguous_identity_tie_is_left_for_retry(self):
+        inv = inventory()
+        inv["ForgeModular"]["modules"]["VCO"]["params"] = [
+            {"id": 2, "name": "Frequency", "min": -54.0, "max": 54.0}]
+        graph = {"modules": [module(1, "Core", "VCO", [(2, -12.0)])],
+                 "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"})
+        self.assertEqual(repairs, [])
+        self.assertEqual(graph["modules"][0]["plugin"], "Core")
+
+    def test_installed_module_with_wrong_schema_moves_to_exact_candidate(self):
+        inv = inventory()
+        graph = {"modules": [module(1, "ForgeModular", "VCO",
+                                    [(2, -12.0)])], "cables": []}
+        repairs = patch.repair_ambiguous_installed_module_identities(
+            graph, inv, set(), {"Core", "Fundamental", "ForgeModular"})
+        self.assertEqual(graph["modules"][0]["plugin"], "Fundamental")
+        self.assertEqual(len(repairs), 1)
+
+    def test_parameter_cv_id_maps_to_unique_physical_input(self):
+        inv = inventory()
+        graph = {"modules": [module(1, "Fundamental", "Delay"),
+                              module(2, "Fundamental", "VCO")],
+                 "cables": [{"id": 1, "outputModuleId": 2,
+                              "outputId": 0, "inputModuleId": 1,
+                              "inputId": 7}]}
+        repairs = patch.repair_cartog_parameter_jack_indices(graph, inv)
+        self.assertEqual(graph["cables"][0]["inputId"], 3)
+        self.assertEqual(len(repairs), 1)
+        self.assertEqual(patch.physical_jack_errors(graph, inv), [])
+
+    def test_unrelated_invalid_jack_is_not_guessed(self):
+        inv = inventory()
+        graph = {"modules": [module(1, "Fundamental", "Delay"),
+                              module(2, "Fundamental", "VCO")],
+                 "cables": [{"id": 1, "outputModuleId": 2,
+                              "outputId": 0, "inputModuleId": 1,
+                              "inputId": 99}]}
+        self.assertEqual(patch.repair_cartog_parameter_jack_indices(graph, inv), [])
+        self.assertTrue(patch.physical_jack_errors(graph, inv))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
