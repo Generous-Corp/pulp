@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -853,6 +854,22 @@ def command_owners(command: Iterable[str], index: dict[str, set[str]]) -> set[st
     for ref in command_path_refs(command):
         owners |= index.get(ref, set())
     return owners
+
+
+def expected_failure_targets(entry: "CTestEntry") -> set[str]:
+    """Targets that this test builds in order to watch the build fail.
+
+    It runs ``cmake --build ... --target X`` and passes on a marker in the
+    output or on failure, so X belongs in no list of targets to build. The
+    diff-cover selector (diff_cover_targets.py) applies the same rule.
+    """
+    command = entry.command
+    if "--build" not in command or "--target" not in command:
+        return set()
+    if not (entry.properties.get("PASS_REGULAR_EXPRESSION") or entry.properties.get("WILL_FAIL")):
+        return set()
+    names = command[command.index("--target") + 1:]
+    return set(itertools.takewhile(lambda name: not name.startswith("-"), names))
 
 
 _SCRIPT_INTERPRETER = re.compile(r"python(?:3(?:\.\d+)?)?|(?:ba|da|z|k)?sh|node")
@@ -1946,6 +1963,7 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
     direct_targets: set[str] = set()
     fixture_targets: set[str] = set()
     source_tests: set[str] = set()
+    must_fail: set[str] = set()
     selected = {t for t in selected if t in model.targets}
     if inventory is not None:
         index = artifact_index(model)
@@ -1965,6 +1983,12 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
                            | (fragment_selected_tests & known_names))
         for name in selected:
             tests |= by_test_target.get(name, set())
+        # The test builds such a target itself, so select the test in its place.
+        for entry in inventory:
+            failing = expected_failure_targets(entry)
+            if failing & selected:
+                tests.add(entry.name)
+            must_fail |= failing
         tests, fixture_targets = follow_fixtures(tests, inventory, index, include_cleanup=not hosted)
         selected |= fixture_targets
         if not hosted:
@@ -1989,6 +2013,7 @@ def project_affected(model: CodeModel, changed: list[str], deleted: list[str],
     else:
         tests = set()
 
+    selected -= must_fail
     unread_scripts = not hosted and inventory is not None and all(
         Path(path).suffix in _SCRIPT_SUFFIXES for path in changed + deleted
     )

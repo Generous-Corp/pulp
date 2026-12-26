@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "comment": "Per-file count of text I/O calls without encoding=. Only ever lowered; regenerate with text_encoding_lint.py --write.",
-  "total": 4021,
+  "total": 3996,
   "files": {
     "test/cmake/test_forge_catalog_install.py": 22,
     "test/harness/test_canvas2d_adapter.py": 1,
@@ -39,7 +39,6 @@
     "tools/audio/quality-lab/tests/test_compare.py": 3,
     "tools/audio/quality-lab/tests/test_fit.py": 1,
     "tools/audio/quality-lab/tests/test_loop.py": 1,
-    "tools/audio/quality-lab/tests/test_mir.py": 1,
     "tools/audio/quality-lab/tests/test_osc_wav_bridge.py": 3,
     "tools/audio/quality-lab/tests/test_perceptual_provenance.py": 6,
     "tools/audio/quality-lab/tests/test_real_engine.py": 2,
@@ -625,7 +624,6 @@
     "tools/scripts/test_android_aligned_buffer.py": 2,
     "tools/scripts/test_android_premerge_probe.py": 1,
     "tools/scripts/test_auto_release_decision_extra.py": 2,
-    "tools/scripts/test_build_combined_installer.py": 24,
     "tools/scripts/test_build_dir_sentinel.py": 5,
     "tools/scripts/test_build_fetch_resilience.py": 21,
     "tools/scripts/test_build_macos_workflow_dispatch.py": 6,
