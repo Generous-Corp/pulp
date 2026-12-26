@@ -7,6 +7,8 @@
    "pulp.lock",
    "tools/cmake/PulpVellumLock.cmake",
    "tools/cmake/PulpVellumUiDefault.cmake",
+   "tools/deps",
+   "tools/deps/manifest.json",
    "tools/deps/pulp_lock.py",
    "tools/scripts/json_schema_lite.py",
    "tools/scripts/release_artifact_contents.py",
