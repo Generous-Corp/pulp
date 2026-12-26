@@ -311,7 +311,7 @@ static int cmd_audio_render_impl(const std::vector<std::string>& args, bool work
     }
 
     if (format == host::PluginFormat::CLAP)
-        req.in_channels = req.clap_input_width(slot->info().num_inputs);
+        req.in_channels = req.clap_input_width(slot->declares_no_audio_inputs());
 
     // The requested widths must reach the slot BEFORE prepare(): an AU
     // negotiates its stream format at initialize time.

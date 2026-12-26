@@ -113,9 +113,9 @@ struct ParseAudioRenderResult {
 
     // Only replace the implicit silent stereo bus. Explicit layouts and
     // real input signals must still be validated against the plug-in.
-    std::uint32_t clap_input_width(int declared_inputs) const {
+    std::uint32_t clap_input_width(bool declares_no_audio_inputs) const {
         if (!in_channels_explicit && input_kind == AudioRenderInputKind::Silence &&
-            declared_inputs == 0)
+            declares_no_audio_inputs)
             return 0;
         return in_channels;
     }
