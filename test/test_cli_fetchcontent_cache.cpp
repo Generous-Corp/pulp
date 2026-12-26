@@ -14,6 +14,7 @@
 #include "tools/cli/fetchcontent_cache.hpp"
 #include "tools/cli/move_directory.hpp"
 #include "tools/cli/powershell_download.hpp"
+#include <pulp/runtime/base64.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -1021,11 +1022,40 @@ TEST_CASE("a PowerShell download passes names as data, outside command text",
     REQUIRE(args.size() == 3);
     CHECK(args[0] == "-NoProfile");
     CHECK(args[1] == "-EncodedCommand");
-    CHECK(args[2].find(url) == std::string::npos);
-    CHECK(args[2].find(dest) == std::string::npos);
-    CHECK(args[2].find("Invoke-WebRequest") == std::string::npos);
-    CHECK(pulp::cli::powershell_download(url, dest) !=
-          pulp::cli::powershell_download("https://example.invalid/other.zip", dest));
+    const auto command_bytes = pulp::runtime::base64_decode(args[2]);
+    REQUIRE(command_bytes);
+    REQUIRE(command_bytes->size() % 2 == 0);
+    std::string script;
+    script.reserve(command_bytes->size() / 2);
+    for (size_t i = 0; i < command_bytes->size(); i += 2) {
+        REQUIRE((*command_bytes)[i + 1] == 0);
+        script.push_back(static_cast<char>((*command_bytes)[i]));
+    }
+
+    constexpr std::string_view url_marker =
+        "$u=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('";
+    constexpr std::string_view dest_marker =
+        "$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('";
+    const auto read_field = [&script](std::string_view marker) {
+        const auto begin = script.find(marker);
+        REQUIRE(begin != std::string::npos);
+        const auto value_begin = begin + marker.size();
+        const auto value_end = script.find("'))", value_begin);
+        REQUIRE(value_end != std::string::npos);
+        return script.substr(value_begin, value_end - value_begin);
+    };
+    const auto encoded_url = read_field(url_marker);
+    const auto encoded_dest = read_field(dest_marker);
+    const auto decoded_url = pulp::runtime::base64_decode(encoded_url);
+    const auto decoded_dest = pulp::runtime::base64_decode(encoded_dest);
+    REQUIRE(decoded_url);
+    REQUIRE(decoded_dest);
+    CHECK(std::string(decoded_url->begin(), decoded_url->end()) == url);
+    CHECK(std::string(decoded_dest->begin(), decoded_dest->end()) == dest);
+    CHECK(script.find("Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $d") !=
+          std::string::npos);
+    CHECK(script.find(url) == std::string::npos);
+    CHECK(script.find(dest) == std::string::npos);
     const auto command = pulp::cli::powershell_download_shell_command(url, dest);
     CHECK(command.find(url) == std::string::npos);
     CHECK(command.find(dest) == std::string::npos);
