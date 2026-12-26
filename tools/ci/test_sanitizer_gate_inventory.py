@@ -775,7 +775,7 @@ class SplitSelftestRegistrationTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.cmake = "\n".join(cmake_texts().values())
-        self.source = (REPO / "tools" / "scripts" / f"{self.MODULE}.py").read_text(encoding="utf-8")
+        self.source = (REPO / "tools/scripts/test_clean_lane_builds.py").read_text(encoding="utf-8")
 
     def test_every_class_with_tests_is_registered(self) -> None:
         self.assertIn(f"{self.MODULE}.", self.cmake)
