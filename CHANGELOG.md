@@ -9,6 +9,26 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13130"></a>
+## [1.313.0] - 2026-12-26
+
+- release/version bump ([#14283](https://github.com/Generous-Corp/pulp/pull/14283))
+- chore/physmod release base 20261225 ([#14275](https://github.com/Generous-Corp/pulp/pull/14275))
+- lane/pulp pin vellum 0213 pr ([#14271](https://github.com/Generous-Corp/pulp/pull/14271))
+- lane/pulp hook failing targets pr ([#14266](https://github.com/Generous-Corp/pulp/pull/14266))
+- lane/pulp group notices docs pr ([#14252](https://github.com/Generous-Corp/pulp/pull/14252))
+- lane/pulp nightly workflows 2 pr ([#14236](https://github.com/Generous-Corp/pulp/pull/14236))
+- lane/pulp native message pr ([#14272](https://github.com/Generous-Corp/pulp/pull/14272))
+- bot/vellum pin v0.2.13 ([#14270](https://github.com/Generous-Corp/pulp/pull/14270))
+- lane/pulp android vellum 2 pr ([#14246](https://github.com/Generous-Corp/pulp/pull/14246))
+- lane/pulp group nightly reports pr ([#14248](https://github.com/Generous-Corp/pulp/pull/14248))
+- lane/pulp pr lane narrow pr ([#14261](https://github.com/Generous-Corp/pulp/pull/14261))
+- lane/pulp nightly closure timeout pr ([#14256](https://github.com/Generous-Corp/pulp/pull/14256))
+- lane/pulp group small cpp 1 pr ([#14253](https://github.com/Generous-Corp/pulp/pull/14253))
+- lane/pulp group nightly scripts pr ([#14255](https://github.com/Generous-Corp/pulp/pull/14255))
+- lane/pulp midi effect no output pr ([#14241](https://github.com/Generous-Corp/pulp/pull/14241))
+- lane/pulp standalone shared rules pr ([#14242](https://github.com/Generous-Corp/pulp/pull/14242))
+
 <a id="v13120"></a>
 ## [1.312.0] - 2026-12-25
 
@@ -15223,6 +15243,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.313.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.313.0
 [1.312.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.312.0
 [1.311.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.311.0
 [1.310.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.310.0
