@@ -10,8 +10,8 @@ import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
+import unicodedata
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
@@ -94,17 +94,42 @@ def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path])
         bundle = bundle.absolute()
         if not bundle.exists():
             raise ValueError(f"missing provider scan root: {bundle}")
-        # A provider is provenance evidence only when every path component from
-        # the scan root is literal. Resolve the root once, then compare each
-        # provider with that resolved root plus its *literal* relative path.
-        # This tolerates macOS's /var → /private/var alias while rejecting a
-        # linked containing bundle or parent that escapes private staging.
-        scan_root = bundle.resolve(strict=True)
-        entries = subprocess.check_output(
-            ["find", bundle, "-iname", VELLUM_PROVIDER, "-print0"],
-        )
-        for entry in entries.split(b"\0")[:-1]:
-            provider = Path(os.fsdecode(entry))
+        if not stat.S_ISDIR(bundle.lstat().st_mode):
+            raise ValueError(f"provider scan root must be a real directory: {bundle}")
+
+        def has_provider(path: Path) -> bool:
+            for current, _, names in os.walk(path, followlinks=False):
+                if any(name.casefold() == VELLUM_PROVIDER.casefold() for name in names):
+                    return True
+            return False
+
+        def walk(path: Path) -> list[Path]:
+            found: list[Path] = []
+            with os.scandir(path) as entries:
+                children = sorted(entries, key=lambda entry: entry.name.casefold())
+                for entry in children:
+                    child = Path(entry.path)
+                    mode = entry.stat(follow_symlinks=False).st_mode
+                    if stat.S_ISLNK(mode):
+                        # A linked ancestor can hide a provider outside the
+                        # private staging tree. Follow only to determine
+                        # whether it contains the provider; ordinary framework
+                        # links such as Versions/Current remain supported.
+                        if entry.is_dir(follow_symlinks=True):
+                            target = child.resolve(strict=True)
+                            if has_provider(target):
+                                raise ValueError(f"unexpected Vellum UI provider path: {child}")
+                            continue
+                        if entry.name.casefold() == VELLUM_PROVIDER.casefold():
+                            found.append(child)
+                        continue
+                    if stat.S_ISDIR(mode):
+                        found.extend(walk(child))
+                    elif entry.name.casefold() == VELLUM_PROVIDER.casefold():
+                        found.append(child)
+            return found
+
+        for provider in walk(bundle):
             if tuple(part.casefold() for part in provider.parts[-3:-1]) == ("contents", "macos"):
                 raise ValueError(f"development-only Vellum D15 GPU-audio runtime found in {bundle}")
             relative = provider.relative_to(bundle)
@@ -115,10 +140,7 @@ def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path])
             # so content roots receive the same policy as top-level bundles.
             containing = bundle.joinpath(*relative.parts[:-3]) if len(relative.parts) > 3 else bundle
             containing_is_bundle = containing.suffix.casefold() in bundle_suffixes
-            expected_provider = scan_root.joinpath(*relative.parts)
-            if (not containing_is_bundle
-                    or provider.resolve(strict=True) != expected_provider
-                    or not stat.S_ISREG(provider.lstat().st_mode)):
+            if not containing_is_bundle or not stat.S_ISREG(provider.lstat().st_mode):
                 raise ValueError(f"unexpected Vellum UI provider path: {provider}")
             if expected is None:
                 expected = pinned_vellum_provider_digest(lock, architectures)
@@ -129,26 +151,32 @@ def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path])
 def signed_payload_manifest(roots: list[Path], filters: list[str]) -> dict[str, list[str]]:
     """Return install-relative file/link identities from private component roots.
 
-    Empty directories are omitted, matching the consumer payload manifest. A
-    duplicate relative path is rejected even when both identities happen to
-    match, because overlapping package components are a release error.
+    Directory entries are retained so extracted payloads can be checked for
+    mode and install-path identity. Shared directories are allowed; any file,
+    link, or directory conflict is rejected across component roots.
     """
     patterns = [re.compile(pattern) for pattern in filters]
     result: dict[str, list[str]] = {}
-    paths: dict[str, str] = {}
+    paths: dict[str, tuple[str, str]] = {}
+
+    def key_for(relative: str) -> str:
+        return unicodedata.normalize("NFC", relative).casefold()
 
     def add_entry(relative: str, identity: list[str]) -> None:
-        folded = relative.casefold()
-        if folded in paths:
+        folded = key_for(relative)
+        kind = identity[0]
+        previous = paths.get(folded)
+        if previous is not None and not (kind == previous[0] == "dir"):
             raise ValueError(f"signed payload roots overlap at {relative}")
         ancestors = folded.split("/")
         for index in range(1, len(ancestors)):
-            if "/".join(ancestors[:index]) in paths:
+            ancestor = paths.get("/".join(ancestors[:index]))
+            if ancestor is not None and ancestor[0] != "dir":
                 raise ValueError(f"signed payload roots overlap at {relative}")
         prefix = folded + "/"
-        if any(existing.startswith(prefix) for existing in paths):
+        if kind != "dir" and any(existing.startswith(prefix) for existing in paths):
             raise ValueError(f"signed payload roots overlap at {relative}")
-        paths[folded] = relative
+        paths[folded] = (kind, relative)
         result[relative] = identity
 
     def walk(root: Path, path: Path) -> None:
@@ -161,6 +189,8 @@ def signed_payload_manifest(roots: list[Path], filters: list[str]) -> dict[str, 
         elif stat.S_ISREG(mode):
             add_entry(relative, ["file", file_digest(path)])
         elif stat.S_ISDIR(mode):
+            if relative != ".":
+                add_entry(relative, ["dir", str(stat.S_IMODE(mode))])
             with os.scandir(path) as entries:
                 children = sorted(entry.name for entry in entries)
             for name in children:
@@ -194,6 +224,14 @@ def verify_component_payload(expanded: Path, package: str, identifier: str,
     if (info.tag != "pkg-info" or info.get("identifier") != identifier
             or info.get("install-location") != "/"):
         raise ValueError(f"component identity/install-location mismatch: {package}")
+    distribution = ET.parse(expanded / "Distribution").getroot()
+    refs = [ref for ref in distribution.findall("pkg-ref") if ref.get("id") == identifier]
+    if len(refs) != 1 or (refs[0].text or "").strip() not in (package, "#" + package):
+        raise ValueError(f"component archive reference mismatch: {package}")
+    choices = [choice for choice in distribution.findall("choice")
+               if any(ref.get("id") == identifier for ref in choice.findall("pkg-ref"))]
+    if len(choices) != 1:
+        raise ValueError(f"component choice mapping mismatch: {package}")
     payload = component / "Payload"
     if not stat.S_ISDIR(payload.lstat().st_mode):
         raise ValueError(f"component payload was not expanded: {package}")
@@ -319,7 +357,7 @@ def main() -> int:
     if args.command == "verify-vellum-provider":
         try:
             verify_vellum_providers(args.lock, args.architectures, args.bundles)
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
             print(f"error: Vellum provider verification: {error}", file=sys.stderr)
             return 2
         return 0

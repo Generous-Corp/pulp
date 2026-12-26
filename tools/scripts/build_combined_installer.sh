@@ -79,6 +79,7 @@ declare -a A_TITLE=() A_PATH=() A_ENT=()  # apps: choice title + bundle path + e
 # variable, while macOS's /bin/bash 3.2 does not.
 declare -a C_TITLE=() C_DESC=() C_DEST=() C_SRC=()  # content: title + description + install dest + source dir
 declare -a A_GROUP=()                   # apps: plugin name to nest under ("" = top level)
+declare -a C_PROVIDER_ROOTS=()          # content roots laid out at final install paths for provider scans
 declare -a PT_NAME=() PT_TITLE=()       # product display titles: bundle name -> title
 declare -a S_TITLE=() S_DIR=()          # app script directories: title -> directory
 declare -a PS_KIND=() PS_TITLE=() PS_DIR=() PS_MATCHED=()  # plugin script directories
@@ -166,17 +167,43 @@ stage_distribution_inputs() {
     ditto --norsrc "$_src/." "$_dest/" || {
       echo "error: could not stage content input: $_src" >&2; exit 2; }
     C_SRC[$_i]="$_dest"
+    validate_install_destination "${C_DEST[$_i]}"
+    _provider_root="$STAGE/input/content-context/$_i"
+    mkdir -p "$_provider_root${C_DEST[$_i]}"
+    ditto --norsrc "$_dest/." "$_provider_root${C_DEST[$_i]}/" || {
+      echo "error: could not prepare content provider scan root: $_src" >&2; exit 2; }
+    C_PROVIDER_ROOTS+=("$_provider_root")
   done
 }
+validate_install_destination() {
+  local destination="$1" part
+  [[ "$destination" == /* && "$destination" != *$'\n'* ]] || {
+    echo "error: install destination must be an absolute path: $destination" >&2
+    exit 2
+  }
+  IFS='/' read -r -a _destination_parts <<< "$destination"
+  for (( _destination_index=0; _destination_index<${#_destination_parts[@]}; _destination_index++ )); do
+    part="${_destination_parts[$_destination_index]}"
+    [[ "$_destination_index" == 0 || ( -n "$part" && "$part" != "." && "$part" != ".." ) ]] || {
+      echo "error: install destination contains an unsafe path component: $destination" >&2
+      exit 2
+    }
+  done
+}
+
 stage_distribution_inputs
 
-# Verify the frozen provider bytes before codesign replaces their original
-# signatures.  Every input category is included, including generic content.
+# Verify frozen plug-in and app provider bytes before codesign replaces their
+# original signatures. Generic content is verified after it is copied to its
+# final install-relative component root, where bundle identity is known.
+# The original content inputs remain in ${C_SRC[@]+"${C_SRC[@]}"}; provider
+# scans use the parallel context roots so scratch-directory names cannot affect
+# bundle detection.
 python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
   "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- \
   ${P_PATH[@]+"${P_PATH[@]}"} \
   ${A_PATH[@]+"${A_PATH[@]}"} \
-  ${C_SRC[@]+"${C_SRC[@]}"}
+  ${C_PROVIDER_ROOTS[@]+"${C_PROVIDER_ROOTS[@]}"}
 
 for _distribution_input in \
     ${P_PATH[@]+"${P_PATH[@]}"} \
@@ -217,14 +244,14 @@ for _distribution_input in \
   fi
 done
 
-# Re-read the frozen providers after all pre-signing scans. This closes the
-# window where a staging-side mutation could otherwise occur between the first
-# provenance check and codesign.
+# Re-read the frozen providers after all pre-signing scans. This catches a
+# staging-side mutation before any release tool runs; final per-component scans
+# below bind the check again after signing and preparation.
 python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
   "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- \
   ${P_PATH[@]+"${P_PATH[@]}"} \
   ${A_PATH[@]+"${A_PATH[@]}"} \
-  ${C_SRC[@]+"${C_SRC[@]}"}
+  ${C_PROVIDER_ROOTS[@]+"${C_PROVIDER_ROOTS[@]}"}
 
 if [[ -f ~/.config/pulp/secrets/keychain.env ]]; then
   source ~/.config/pulp/secrets/keychain.env
@@ -563,6 +590,20 @@ verify_product_payload_identities() {
     echo "error: pkgutil could not expand product archive for payload verification" >&2
     exit 2
   }
+  actual_components=()
+  while IFS= read -r component_path; do
+    actual_components+=("$(basename "$component_path")")
+  done < <(find "$expanded" -mindepth 1 -maxdepth 1 -type d -name '*.pkg' -print | sort)
+  expected_components=()
+  while IFS= read -r component_path; do
+    expected_components+=("$component_path")
+  done < <(printf '%s\n' "${P_COMPONENT_PACKAGE[@]}" | sort)
+  [[ "${actual_components[*]}" == "${expected_components[*]}" ]] || {
+    echo "error: product archive component inventory mismatch" >&2
+    echo "  expected: ${expected_components[*]}" >&2
+    echo "  archive:  ${actual_components[*]}" >&2
+    exit 2
+  }
   for ((i=0; i<${#P_PAYLOAD_BUNDLE[@]}; i++)); do
     bundle="${P_PAYLOAD_BUNDLE[$i]}"; executable="${P_PAYLOAD_EXECUTABLE[$i]}"
     install_dir="${P_PAYLOAD_DIR[$i]}"
@@ -738,13 +779,17 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
       p="$(stage_stripped_plugin "$k" "$p")" || exit 2
       python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
         "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
-      deep_sign "$p";;
+      deep_sign "$p"
+      python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+        "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p";;
     aax)
       verify_presigned_aax "$p"
       # Apple signatures are embedded in the bundle. Remove Finder/provenance
       # metadata before pkgbuild serializes the payload, including for AAX
       # bundles that were signed outside this script.
       clear_bundle_xattrs "$p"
+      python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+        "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
       ;;
     *) echo "bad plugin kind: $k" >&2; exit 2;;
   esac
@@ -816,6 +861,8 @@ for ((i=0; i<${#A_TITLE[@]}; i++)); do
   python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
     "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
   deep_sign "$p" "$ent"
+  python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+    "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$p"
   id="$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
   r="$STAGE/root-$id"; mkdir -p "$r/Applications"
   # Keep the signed app while excluding resource forks and Finder metadata
@@ -946,8 +993,9 @@ echo "== content =="
 for ((i=0; i<${#C_TITLE[@]}; i++)); do
   t="${C_TITLE[$i]}"; desc="${C_DESC[$i]}"; dest="${C_DEST[$i]}"; src="${C_SRC[$i]}"
   [[ -d "$src" ]] || { echo "missing: $src" >&2; exit 2; }
+  validate_install_destination "$dest"
   id="content-$(echo "$t" | tr ' A-Z' '-a-z' | tr -cd 'a-z0-9-')"
-  r="$STAGE/root-$id"; mkdir -p "$r$dest"
+  r="$STAGE/root-$id"; mkdir -p "$r" "$r$dest"
   ditto --norsrc "$src/." "$r$dest/"
   if command -v xattr >/dev/null 2>&1; then xattr -rc "$r$dest"; fi
   python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
@@ -982,9 +1030,13 @@ PKG="$OUT/$NAME-$VERSION.pkg"
 # passed extraction and signing. A failed retry must not publish a new manifest
 # beside an older package, and the manifest path must not alias the package.
 if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
-  manifest_parent="$(cd "$(dirname "$SIGNED_PAYLOAD_MANIFEST")" && pwd)"
-  manifest_path="$manifest_parent/$(basename "$SIGNED_PAYLOAD_MANIFEST")"
-  pkg_path="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
+  manifest_parent="$(dirname "$SIGNED_PAYLOAD_MANIFEST")"
+  [[ -d "$manifest_parent" ]] || {
+    echo "error: signed payload manifest parent must already exist: $manifest_parent" >&2
+    exit 2
+  }
+  manifest_path="$(cd "$manifest_parent" && pwd -P)/$(basename "$SIGNED_PAYLOAD_MANIFEST")"
+  pkg_path="$(cd "$(dirname "$PKG")" && pwd -P)/$(basename "$PKG")"
   [[ "$manifest_path" != "$pkg_path" ]] || {
     echo "error: signed payload manifest must not alias the installer package" >&2
     exit 2
@@ -1077,10 +1129,28 @@ if [[ "$NOTARIZE" == 1 ]]; then
   fi
   xcrun stapler validate "$_signed_pkg"
 fi
-mv -f "$_signed_pkg" "$PKG"
-if [[ -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
-  mkdir -p "$(dirname "$SIGNED_PAYLOAD_MANIFEST")"
-  mv -f "$SIGNED_PAYLOAD_MANIFEST_TMP" "$SIGNED_PAYLOAD_MANIFEST"
+publish_backup="$STAGE/publish-backup"; mkdir -p "$publish_backup"
+had_old_pkg=0; had_old_manifest=0
+if [[ -e "$PKG" ]]; then
+  [[ ! -d "$PKG" ]] || { echo "error: package output is a directory: $PKG" >&2; exit 2; }
+  mv -f "$PKG" "$publish_backup/package"; had_old_pkg=1
+fi
+if [[ -n "$SIGNED_PAYLOAD_MANIFEST" && -e "$SIGNED_PAYLOAD_MANIFEST" ]]; then
+  [[ ! -d "$SIGNED_PAYLOAD_MANIFEST" ]] || {
+    echo "error: manifest output is a directory: $SIGNED_PAYLOAD_MANIFEST" >&2; exit 2; }
+  mv -f "$SIGNED_PAYLOAD_MANIFEST" "$publish_backup/manifest"; had_old_manifest=1
+fi
+publish_failed=0
+mv -f "$_signed_pkg" "$PKG" || publish_failed=1
+if [[ "$publish_failed" == 0 && -n "$SIGNED_PAYLOAD_MANIFEST" ]]; then
+  mv -f "$SIGNED_PAYLOAD_MANIFEST_TMP" "$SIGNED_PAYLOAD_MANIFEST" || publish_failed=1
+fi
+if [[ "$publish_failed" != 0 ]]; then
+  rm -f "$PKG" "$SIGNED_PAYLOAD_MANIFEST"
+  [[ "$had_old_pkg" == 1 ]] && mv -f "$publish_backup/package" "$PKG"
+  [[ "$had_old_manifest" == 1 ]] && mv -f "$publish_backup/manifest" "$SIGNED_PAYLOAD_MANIFEST"
+  echo "error: publishing package and manifest failed; previous outputs restored" >&2
+  exit 2
 fi
 echo "OK → $PKG"
 # staging tree removed by the EXIT trap

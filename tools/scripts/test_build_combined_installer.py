@@ -113,6 +113,43 @@ class BundleManifestTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "overlap"):
                 payload.signed_payload_manifest([first, second], [])
 
+    def test_signed_payload_manifest_prunes_filters_and_propagates_scan_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            (root / "keep").mkdir(parents=True)
+            (root / "keep" / "value").write_bytes(b"keep")
+            (root / "filtered").mkdir()
+            (root / "filtered" / "hidden").write_bytes(b"hidden")
+            manifest = Path(directory) / "manifest.json"
+            payload.write_signed_payload_manifest(manifest, [root], [r"^filtered$"])
+            document = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertNotIn("filtered/hidden", document["payload"])
+            manifest.unlink()
+            real_scandir = payload.os.scandir
+            def failing_scandir(path):
+                if Path(path) == root / "keep":
+                    raise OSError("injected scan failure")
+                return real_scandir(path)
+            with mock.patch.object(payload.os, "scandir", side_effect=failing_scandir), \
+                 self.assertRaises(OSError):
+                payload.write_signed_payload_manifest(manifest, [root], [])
+            self.assertFalse(manifest.exists())
+
+    def test_signed_payload_manifest_rejects_ancestor_and_unicode_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first"
+            second = Path(directory) / "second"
+            first.mkdir(); second.mkdir()
+            (first / "Foo").write_bytes(b"file")
+            (second / "foo").mkdir()
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                payload.signed_payload_manifest([first, second], [])
+            (first / "Foo").unlink()
+            (first / "Cafe\u0301").write_bytes(b"file")
+            (second / "Caf\u00e9").write_bytes(b"file")
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                payload.signed_payload_manifest([first, second], [])
+
     def test_vellum_provider_in_content_bundle_uses_containing_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "content"
@@ -132,6 +169,18 @@ class BundleManifestTest(unittest.TestCase):
             provider.write_bytes(b"provider")
             digest = hashlib.sha256(b"provider").hexdigest()
             with mock.patch.object(payload, "pinned_vellum_provider_digest", return_value=digest), \
+                 self.assertRaisesRegex(ValueError, "unexpected Vellum UI provider path"):
+                payload.verify_vellum_providers(Path("pulp.lock"), "arm64", [root])
+
+    def test_vellum_provider_linked_bundle_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "content"
+            outside = Path(directory) / "outside.component" / "Contents" / "Frameworks"
+            outside.mkdir(parents=True)
+            (outside / "libvellum-gpu.dylib").write_bytes(b"provider")
+            (root).mkdir()
+            (root / "Linked.component").symlink_to(outside.parent.parent)
+            with mock.patch.object(payload, "pinned_vellum_provider_digest", return_value=hashlib.sha256(b"provider").hexdigest()), \
                  self.assertRaisesRegex(ValueError, "unexpected Vellum UI provider path"):
                 payload.verify_vellum_providers(Path("pulp.lock"), "arm64", [root])
 
@@ -1000,13 +1049,12 @@ class CombinedInstallerTest(unittest.TestCase):
                 check=False,
             )
             if signing_mutation:
-                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-                self.assertIn("libvellum-gpu.dylib", codesign_argv_capture.read_text(encoding="utf-8"))
-                for provider in tmp.glob("*/Contents/Frameworks/libvellum-gpu.dylib"):
-                    self.assertEqual(provider.read_bytes(), b"Vellum provider fixture\n")
-                pkg_components_capture.unlink(missing_ok=True)
-                completed = subprocess.run(args, cwd=ROOT, env=env, text=True,
-                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", check=False)
+                # A provider changed by codesign must be rejected by the
+                # post-sign provenance gate before pkgbuild can publish it.
+                self.assertNotEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertIn("does not match the pinned SDK", completed.stdout + completed.stderr)
+                self.assertFalse(productbuild_argv_capture.exists())
+                return completed.stdout + completed.stderr, ""
             self._last_returncode = completed.returncode
             self._last_installer_output = completed.stdout + completed.stderr
             self._last_wraptool_argv = (
@@ -1126,7 +1174,7 @@ class CombinedInstallerTest(unittest.TestCase):
         )
         self.assertIn("does not match the pinned SDK", output)
 
-    def test_signing_private_providers_allows_packaging_retry(self) -> None:
+    def test_signing_provider_mutation_is_rejected_before_packaging(self) -> None:
         for keep_symbols in (False, True):
             with self.subTest(keep_symbols=keep_symbols):
                 self._run_installer(
