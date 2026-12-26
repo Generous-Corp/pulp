@@ -50,7 +50,8 @@ TEST_CASE("release tools reject a source build with Vellum D15", "[cli][sdk][shi
     REQUIRE(error.find("development-only Vellum D15") != std::string::npos);
 }
 
-TEST_CASE("distribution artifact scan rejects Vellum D15 under Contents/MacOS", "[cli][sdk][ship]") {
+TEST_CASE("distribution artifact scan rejects Vellum D15 under Contents/MacOS",
+          "[cli][sdk][ship]") {
     TempDir tmp;
     const auto bundle = tmp.path / "Stale.clap";
     const auto runtime = bundle / "Contents" / "MacOS" / "libvellum-gpu.dylib";
