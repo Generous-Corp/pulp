@@ -1124,6 +1124,20 @@
                 TIMEOUT 60)
 
             pulp_gpu_proof_end()
+
+            # The ordinary A2 probe remains an honest diagnostic and may skip
+            # when no adapter is present. A physical qualification receipt uses
+            # this separate owner-run entry point, which converts that skip to
+            # a failure so an unexecuted probe cannot count as proof.
+            add_test(NAME pulp-gpu-dawn-shared-io-a2-required
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${PROJECT_SOURCE_DIR}/tools/scripts/require_no_skip.py"
+                    -- "$<TARGET_FILE:pulp-gpu-dawn-shared-io-a2-probe>")
+            set_tests_properties(pulp-gpu-dawn-shared-io-a2-required PROPERTIES
+                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_a2_identity
+                LABELS "gpu-proof;gpu-proof-required"
+                RESOURCE_LOCK pulp_gpu
+                TIMEOUT 60)
         endif()
 
         unset(_pulp_gpu_audio_asset_sha256)
