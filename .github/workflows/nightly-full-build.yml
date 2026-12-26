@@ -144,6 +144,11 @@ jobs:
         run: |
           set -euo pipefail
           command -v ninja >/dev/null 2>&1 || brew install ninja
+          # Ask for the file-api reply before the first configure. CMakeLists.txt
+          # writes the query during configure, too late for that one, so the
+          # closure test would configure the whole tree again inside ctest.
+          mkdir -p "${BUILD_DIR}/.cmake/api/v1/query"
+          : > "${BUILD_DIR}/.cmake/api/v1/query/codemodel-v2"
           cmake -S . -B "${BUILD_DIR}" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build everything (keep-going)
@@ -192,6 +197,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # A failed gallery comparison leaves its renders here for the upload below.
+          export PULP_GALLERY_RENDER_DIR="${RUNNER_TEMP}/gallery-renders"
           # Parallelism is the governed share, never the whole machine: the
           # same tier-0 bound `pulp build` uses (min of cores and RAM / 1.5 GiB),
           # capped at 4 because several tests configure and build whole trees.
@@ -266,7 +273,8 @@ jobs:
           {
             echo "#### Shard ${CTEST_SHARD} of ${CTEST_SHARDS}"
             echo
-            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete}
+            python3 tools/ci/nightly_ctest_report.py summarize ctest-nightly.log ${incomplete} \
+                --junit "ctest-junit-shard-${CTEST_SHARD}.xml"
           } > ctest-summary.md
           cat ctest-summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -290,6 +298,16 @@ jobs:
         with:
           name: nightly-ctest-junit-shard-${{ matrix.shard }}
           path: ctest-junit-shard-${{ matrix.shard }}.xml
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload gallery renders
+        # Present only when the comparison failed: what a renewed reference would be.
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nightly-gallery-renders-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/gallery-renders/*.png
           retention-days: 14
           if-no-files-found: ignore
 
