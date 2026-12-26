@@ -97,9 +97,8 @@ def _matches(path: str, patterns: list[str]) -> bool:
 
 def _under_declared_root(path: str, pattern: str) -> bool:
     prefix = pattern.rstrip("/")
-    if "*" not in prefix:
-        return path.startswith(prefix + "/")
-    return fnmatch.fnmatch(path, prefix + "/*")
+    escaped = re.escape(prefix).replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+    return bool(re.fullmatch(escaped + r"/.*", path))
 
 
 def _installed_name(source_path: str) -> str:
@@ -189,14 +188,15 @@ def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], set[str], li
     entries: set[str] = set()
     installed_entries: set[str] = set()
     for root_name, names in roots.items():
-        if not isinstance(root_name, str) or not _safe_relative(root_name):
+        normalised_root = _normalise_path(root_name) if isinstance(root_name, str) else ""
+        if not isinstance(root_name, str) or not _safe_relative(normalised_root):
             errors.append(f"inventory root is not a safe relative path: {root_name!r}")
             continue
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             errors.append(f"inventory root must contain a list of names: {root_name}")
             continue
         for name in names:
-            path = _normalise_path(f"{root_name}/{name}")
+            path = _normalise_path(f"{normalised_root}/{name}")
             if not _safe_relative(path):
                 errors.append(f"inventory header path is unsafe: {path}")
             elif path in entries:
@@ -286,7 +286,8 @@ def _check_staged_prefix(
         path.relative_to(include_root).as_posix()
         for path in include_root.rglob("*")
         if path.is_file() and path.suffix in HEADER_SUFFIXES
-        and path.relative_to(include_root).as_posix().startswith("pulp/")
+        and (path.relative_to(include_root).as_posix().startswith("pulp/")
+             or path.relative_to(include_root).as_posix().startswith("pulp_tooling/"))
     }
     for header in sorted(expected - actual):
         errors.append(f"installed SDK is missing source public header: include/{header}")

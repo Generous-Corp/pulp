@@ -2,9 +2,12 @@
   "schema_version": 1,
   "public_header_roots": [
     "core/*/include/pulp",
-    "integrations/*/include/pulp",
-    "tools/*/include/pulp",
-    "inspect/include/pulp"
+    "integrations/legacy-platform-hosts/*/include/pulp",
+    "integrations/pulp-native/include/pulp",
+    "inspect/include/pulp",
+    "tools/audio/analysis/include/pulp",
+    "tools/cli/gpu_health/include/pulp",
+    "tools/testing/rt_allocation_probe/include/pulp"
   ],
   "inventory": "docs/status/consumption-profiles.json",
   "product_terms": [
