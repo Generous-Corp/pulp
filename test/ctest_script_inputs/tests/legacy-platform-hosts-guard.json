@@ -27,6 +27,7 @@
    "integrations/legacy-platform-hosts",
    "ship",
    "test",
+   "test/cmake/cli_tests.cmake",
    "test/cmake/motion_tests.cmake",
    "test/cmake/script_canvas_render_tests.cmake",
    "test/cmake/test_pulp_install_format_sources.cmake",
