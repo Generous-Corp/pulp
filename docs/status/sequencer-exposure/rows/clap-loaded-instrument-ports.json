@@ -30,7 +30,7 @@
     },
     {
       "path": "tools/cli/cmd_audio_render.cpp",
-      "needles": ["req.in_channels = req.clap_input_width(slot->info().num_inputs)"]
+      "needles": ["req.in_channels = req.clap_input_width(slot->declares_no_audio_inputs())"]
     },
     {
       "path": "test/test_clap_identity.cpp",
