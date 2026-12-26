@@ -144,6 +144,31 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.commit(root, "historical marker edit")
         self.assertEqual(policy.check(root, "HEAD~1", None), [])
 
+    def test_manifest_row_deletion_fails_for_unchanged_control_header(self) -> None:
+        root = self.make_repo()
+        header = root / "core/audio/include/pulp/audio/new_control.hpp"
+        header.write_text("struct NewControl {};\n", encoding="utf-8")
+        inventory = json.loads((root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        inventory["public_headers_by_root"]["core/audio/include"].append("pulp/audio/new_control.hpp")
+        (root / "docs/status/consumption-profiles.json").write_text(json.dumps(inventory), encoding="utf-8")
+        manifest = json.loads((root / "docs/status/sdk-unified-controls.json").read_text(encoding="utf-8"))
+        manifest["controls"].append({
+            "id": "new-control",
+            "headers": ["pulp/audio/new_control.hpp"],
+            "unified_controls": ["HostParamSurface"],
+            "consumers": ["consumer"],
+            "docs": "guides/unified-controls.md",
+        })
+        (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.commit(root, "register control header")
+        manifest["controls"] = [row for row in manifest["controls"] if row["id"] != "new-control"]
+        (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps(manifest), encoding="utf-8")
+        self.commit(root, "orphan control header")
+        for revision in ("HEAD~1", "HEAD"):
+            errors = policy.check(root, revision, None)
+            self.assertTrue(any("exactly one unified-controls row" in error and "new_control.hpp" in error
+                                for error in errors))
+
     def test_policy_reads_committed_revision_not_dirty_worktree(self) -> None:
         root = self.make_repo()
         (root / "core/audio/include/pulp/audio/neutral.hpp").write_text("// private product\n", encoding="utf-8")

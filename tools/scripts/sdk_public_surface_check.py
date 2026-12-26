@@ -463,6 +463,21 @@ def check(root: Path, base: str | None, sdk_prefix: Path | None, staged_context_
             errors.append(f"installed-SDK inventory references a missing public header: {source_path}")
     rows, row_errors = _control_rows(revision, manifest, policy, source_set, inventory)
     errors.extend(row_errors)
+    # The manifest is an inventory of every reusable control header, not only
+    # headers changed in this revision. Keep the invariant fail-closed when a
+    # row is deleted in a docs-only or install-rule change.
+    for source_path in sorted(source_headers):
+        if not _matches(source_path, policy["control_header_patterns"]):
+            continue
+        installed_name = _installed_name(source_path)
+        referenced = [
+            identity for identity, row in rows.items()
+            if installed_name in row.get("headers", [])
+        ]
+        if len(referenced) != 1:
+            errors.append(
+                f"reusable control header must have exactly one unified-controls row: {source_path}"
+            )
     changed = _changed_paths(root, base, revision.name)
     changed_headers = sorted(path for path in changed if path in source_set)
     base_revision = Revision(root, base) if base else None
