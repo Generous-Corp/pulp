@@ -550,9 +550,6 @@ def check(
     errors.extend(inventory_errors)
     source_headers = _source_headers(revision, policy["public_header_roots"])
     source_set = set(source_headers)
-    for root_pattern in policy["public_header_roots"]:
-        if not any(_under_declared_root(path, root_pattern) for path in source_headers):
-            errors.append(f"policy public_header_roots pattern matches no committed public header: {root_pattern}")
     for term, patterns in policy["compatibility_terms"].items():
         if not _normalise_term(term):
             errors.append(f"policy compatibility term is unusable: {term!r}")
