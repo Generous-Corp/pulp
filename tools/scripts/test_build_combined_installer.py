@@ -416,6 +416,9 @@ class CombinedInstallerTest(unittest.TestCase):
         allow_unverified_aax_wrap: bool = False,
         macho_plugins: bool = False,
         keep_symbols: bool = False,
+        provider_mutation: bool = False,
+        signing_mutation: bool = False,
+        content_provider: str = "",
     ) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -458,6 +461,9 @@ class CombinedInstallerTest(unittest.TestCase):
                 '    [[ "$*" == *"/$leaf"* ]] && exit 1\n'
                 '  done\n'
                 'fi\n'
+                'if [[ ${SIGNING_MUTATION:-} == 1 && "$*" == *--force* && "${!#}" == */libvellum-gpu.dylib ]]; then\n'
+                '  printf signed >> "${!#}"\n'
+                'fi\n'
                 'exit 0\n',
             )
             self._write_tool(
@@ -497,7 +503,15 @@ class CombinedInstallerTest(unittest.TestCase):
                 "sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))\n"
                 "if sys.argv[1] == 'verify-vellum-provider' and 'FIXTURE_LOCK' in os.environ:\n"
                 "    sys.argv[2] = os.environ['FIXTURE_LOCK']\n"
-                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                "try:\n"
+                "    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+                "except SystemExit as error:\n"
+                "    if error.code not in (None, 0): raise\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and os.environ.get('PROVIDER_MUTATION') == '1':\n"
+                "    for root in sys.argv[5:]:\n"
+                "        if '/stage.' not in root:\n"
+                "            for provider in pathlib.Path(root).rglob('libvellum-gpu.dylib'):\n"
+                "                provider.write_bytes(b'changed after verification')\n",
                 encoding="utf-8",
             )
             self._write_tool(
@@ -822,6 +836,21 @@ class CombinedInstallerTest(unittest.TestCase):
             for bundle_name, title in product_titles or []:
                 args.extend(("--product-title", bundle_name, title))
 
+            if content_provider:
+                content = tmp / "content"
+                content.mkdir()
+                make_app("Payload").rename(content / "Payload.app")
+                provider = content / "Payload.app/Contents/Frameworks/libvellum-gpu.dylib"
+                provider.parent.mkdir(parents=True)
+                provider.write_bytes(b"Vellum provider fixture\n" if content_provider == "pinned"
+                                     else b"unpinned content provider")
+                args.extend(("--content", "Samples", "Samples", "/Library/Samples", str(content)))
+            if signing_mutation:
+                for app in tmp.glob("*.app"):
+                    provider = app / "Contents/Frameworks/libvellum-gpu.dylib"
+                    provider.parent.mkdir(parents=True, exist_ok=True)
+                    provider.write_bytes(b"Vellum provider fixture\n")
+
             for bundle in tmp.glob("*.*"):
                 if not (bundle / "Contents").is_dir():
                     continue
@@ -849,6 +878,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 "ANALYZE_OMITS_RELOCATABLE": "1" if analyze_omits_relocatable else "0",
                 "UNSIGNED_BUNDLES": " ".join(sorted(unsigned_bundles or set())),
                 "PAYLOAD_MODE": payload_mode,
+                "PROVIDER_MUTATION": "1" if provider_mutation else "0",
+                "SIGNING_MUTATION": "1" if signing_mutation else "0",
                 "PAYLOAD_LAUNCHER": str(launcher),
                 # A fake PACE wraptool, so no test depends on PACE's tooling:
                 # "pass" verifies every bundle, "fail" rejects every bundle,
@@ -905,6 +936,14 @@ class CombinedInstallerTest(unittest.TestCase):
                 stderr=subprocess.PIPE,
                 check=False,
             )
+            if signing_mutation:
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertIn("libvellum-gpu.dylib", codesign_argv_capture.read_text())
+                for provider in tmp.glob("*/Contents/Frameworks/libvellum-gpu.dylib"):
+                    self.assertEqual(provider.read_bytes(), b"Vellum provider fixture\n")
+                pkg_components_capture.unlink(missing_ok=True)
+                completed = subprocess.run(args, cwd=ROOT, env=env, text=True,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
             self._last_returncode = completed.returncode
             self._last_installer_output = completed.stdout + completed.stderr
             self._last_wraptool_argv = (
@@ -1000,6 +1039,34 @@ class CombinedInstallerTest(unittest.TestCase):
                     expect_success=False,
                 )
                 self.assertIn("development-only Vellum D15", output)
+
+    def test_provider_change_during_staging_is_rejected(self) -> None:
+        for kind in ("au", "vst3", "clap", "aax"):
+            with self.subTest(kind=kind):
+                output, _ = self._run_installer(
+                    [("Provider", kind)], d15_fixture="frameworks-provider",
+                    provider_mutation=True, expect_success=False,
+                )
+                self.assertIn("does not match the pinned SDK", output)
+
+    def test_content_provider_is_verified_before_signing(self) -> None:
+        self._run_installer(
+            [("Provider", "clap")], d15_fixture="frameworks-provider", content_provider="pinned",
+        )
+        output, _ = self._run_installer(
+            [("Provider", "clap")], d15_fixture="frameworks-provider",
+            content_provider="unpinned", expect_success=False,
+        )
+        self.assertIn("does not match the pinned SDK", output)
+
+    def test_signing_private_providers_allows_packaging_retry(self) -> None:
+        for keep_symbols in (False, True):
+            with self.subTest(keep_symbols=keep_symbols):
+                self._run_installer(
+                    [("Provider", "clap")], apps=[("Editor", "Editor")],
+                    d15_fixture="frameworks-provider", signing_mutation=True,
+                    keep_symbols=keep_symbols,
+                )
 
     def test_vellum_ui_provider_in_frameworks_is_allowed(self) -> None:
         output, _ = self._run_installer(

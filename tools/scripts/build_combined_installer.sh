@@ -133,6 +133,38 @@ python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
   ${P_PATH[@]+"${P_PATH[@]}"} \
   ${A_PATH[@]+"${A_PATH[@]}"}
 
+STAGE="$(mktemp -d)"; mkdir -p "$OUT" "$STAGE/comp"
+trap 'rm -rf "$STAGE"' EXIT   # clean the staging tree on any exit (success, error, signal)
+
+# All later reads and signatures use private copies of the verified inputs.
+stage_input() {
+  local source="$1" destination="$2"
+  [[ -d "$source" ]] || { echo "missing: $source" >&2; return 2; }
+  mkdir -p "$(dirname "$destination")"
+  ditto --norsrc "$source" "$destination"
+}
+for ((i=0; i<${#P_PATH[@]}; i++)); do
+  staged="$STAGE/inputs/plugin-$i/$(basename "${P_PATH[$i]}")"
+  stage_input "${P_PATH[$i]}" "$staged"
+  P_PATH[$i]="$staged"
+done
+for ((i=0; i<${#A_PATH[@]}; i++)); do
+  staged="$STAGE/inputs/app-$i/$(basename "${A_PATH[$i]}")"
+  stage_input "${A_PATH[$i]}" "$staged"
+  A_PATH[$i]="$staged"
+done
+for ((i=0; i<${#C_SRC[@]}; i++)); do
+  staged="$STAGE/inputs/content-$i"
+  stage_input "${C_SRC[$i]}" "$staged"
+  C_SRC[$i]="$staged"
+done
+# Copying may race a rebuild. Verify the copies before any signing tool runs.
+python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
+  "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- \
+  ${P_PATH[@]+"${P_PATH[@]}"} \
+  ${A_PATH[@]+"${A_PATH[@]}"} \
+  ${C_SRC[@]+"${C_SRC[@]}"}
+
 for _distribution_input in \
     ${P_PATH[@]+"${P_PATH[@]}"} \
     ${A_PATH[@]+"${A_PATH[@]}"}; do
@@ -172,8 +204,6 @@ for _distribution_input in \
   fi
 done
 
-STAGE="$(mktemp -d)"; mkdir -p "$OUT" "$STAGE/comp"
-trap 'rm -rf "$STAGE"' EXIT   # clean the staging tree on any exit (success, error, signal)
 if [[ -f ~/.config/pulp/secrets/keychain.env ]]; then
   source ~/.config/pulp/secrets/keychain.env
 fi
