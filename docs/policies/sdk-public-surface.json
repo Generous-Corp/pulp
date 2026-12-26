@@ -1,12 +1,18 @@
 {
   "schema_version": 1,
-  "public_header_roots": ["core/*/include/pulp"],
+  "public_header_roots": [
+    "core/*/include/pulp",
+    "integrations/*/include/pulp",
+    "tools/*/include/pulp",
+    "inspect/include/pulp"
+  ],
   "inventory": "docs/status/consumption-profiles.json",
   "product_terms": [
     "physical studio",
     "swam",
     "pms",
-    "gesture chord jam"
+    "gesture chord jam",
+    "forge"
   ],
   "compatibility_terms": {
     "forge": [
@@ -19,7 +25,16 @@
   "inventory_exceptions": [
     "core/timeline_view/include/pulp/timeline_view/arranger_view.hpp",
     "core/timeline_view/include/pulp/timeline_view/piano_roll_view.hpp",
-    "core/scene/include/pulp/scene/*.hpp"
+    "core/scene/include/pulp/scene/bake_preflight.hpp",
+    "core/scene/include/pulp/scene/draco_scene_adapter.hpp",
+    "core/scene/include/pulp/scene/gltf_loader.hpp",
+    "core/scene/include/pulp/scene/material_key.hpp",
+    "core/scene/include/pulp/scene/render_packet.hpp",
+    "core/scene/include/pulp/scene/renderer3d_characterization.hpp",
+    "core/scene/include/pulp/scene/scene_data.hpp",
+    "core/scene/include/pulp/scene/scene_graph.hpp",
+    "core/scene/include/pulp/scene/scene_stats.hpp",
+    "core/scene/include/pulp/scene/sidecar.hpp"
   ],
   "control_markers": [
     "control",
@@ -28,6 +43,15 @@
     "note_event",
     "performance",
     "waveguide"
+  ],
+  "control_header_patterns": [
+    "core/audio/include/pulp/audio/performance_gesture.hpp",
+    "core/audio/include/pulp/audio/performance_gesture_adapter.hpp"
+  ],
+  "unified_control_seams": [
+    "HostParamSurface",
+    "Vellum GestureTracker",
+    "instrument-event queue"
   ],
   "unified_control_manifest": "docs/status/sdk-unified-controls.json"
 }

@@ -13,8 +13,18 @@ import sdk_public_surface_check as policy
 
 
 class SdkPublicSurfaceCheckTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        # Fixture repositories are intentionally disposable. Explicit cleanup
+        # keeps the source-selftest lane from accumulating worktrees and avoids
+        # inheriting a developer's signing or Git maintenance configuration.
+        root = getattr(self, "_fixture_root", None)
+        if root is not None:
+            import shutil
+            shutil.rmtree(root, ignore_errors=True)
+
     def make_repo(self) -> Path:
         root = Path(tempfile.mkdtemp(prefix="pulp-sdk-surface-"))
+        self._fixture_root = root
         (root / "docs/policies").mkdir(parents=True)
         (root / "docs/status").mkdir(parents=True)
         (root / "docs/guides").mkdir(parents=True)
@@ -22,11 +32,14 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         (root / "docs/guides/unified-controls.md").write_text("# controls\n", encoding="utf-8")
         (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps({
             "schema_version": 1,
+            "public_header_roots": ["core/*/include/pulp"],
             "inventory": "docs/status/consumption-profiles.json",
             "product_terms": ["private product"],
             "compatibility_terms": {"legacy": ["core/host/include/pulp/host/legacy.hpp"]},
             "inventory_exceptions": [],
             "control_markers": ["control"],
+            "control_header_patterns": ["core/audio/include/pulp/audio/*control.hpp"],
+            "unified_control_seams": ["HostParamSurface"],
             "unified_control_manifest": "docs/status/sdk-unified-controls.json",
         }), encoding="utf-8")
         (root / "docs/status/sdk-unified-controls.json").write_text(json.dumps({

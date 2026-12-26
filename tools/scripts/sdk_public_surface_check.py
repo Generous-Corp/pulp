@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Fail closed when a Pulp SDK public surface becomes product-specific.
 
-The source scan is intentionally narrow. It protects the shared SDK boundary
-without trying to infer product ownership from every word in the repository.
-Changed public headers may not introduce a product term, an exact duplicate
-public implementation, or a control contract that is absent from the unified
-controls manifest. The installed-prefix mode additionally checks inventory
-parity and rejects product/example directories in the shipped include tree.
+The checker reads the candidate Git revision, rather than mixing Git path
+selection with working-tree bytes. Its policy document declares the public
+roots, inventory and unified-control manifest, so a missing or malformed field
+cannot silently widen or narrow the protected surface.
 """
 
 from __future__ import annotations
@@ -15,175 +13,350 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 POLICY = Path("docs/policies/sdk-public-surface.json")
-CONTROL_MANIFEST = Path("docs/status/sdk-unified-controls.json")
-INVENTORY = Path("docs/status/consumption-profiles.json")
 HEADER_SUFFIXES = {".h", ".hpp", ".inc"}
-HEADER_RE = re.compile(r"^core/[^/]+/include/pulp/.*\.(?:h|hpp|inc)$")
+SAFE_RELATIVE = re.compile(r"^[A-Za-z0-9._/-]+$")
+CANONICAL_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+CANONICAL_HEADER = re.compile(r"^pulp/[A-Za-z0-9._/-]+\.(?:h|hpp|inc)$")
 
 
-def load_json(root: Path, relative: Path) -> dict:
-    value = json.loads((root / relative).read_text(encoding="utf-8"))
-    if not isinstance(value, dict):
-        raise ValueError(f"{relative} must contain an object")
-    return value
-
-
-def headers(root: Path) -> list[Path]:
-    return sorted(
-        path
-        for path in root.glob("core/*/include/pulp/**/*")
-        if path.is_file() and path.suffix in HEADER_SUFFIXES
-    )
-
-
-def relative(root: Path, path: Path) -> str:
-    return path.relative_to(root).as_posix()
-
-
-def changed_paths(root: Path, base: str | None) -> set[str]:
-    if not base:
-        return set()
+def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
-        cwd=root,
-        text=True,
-        encoding="utf-8",
-        capture_output=True,
-        check=False,
+        ["git", *args], cwd=root, text=True, encoding="utf-8", errors="replace",
+        capture_output=True, check=False,
     )
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or "git diff failed")
-    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    if check and result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"git {' '.join(args)} failed")
+    return result
 
 
-def source_inventory(root: Path, document: dict) -> set[str]:
-    inventory: set[str] = set()
-    for root_name, names in document.get("public_headers_by_root", {}).items():
-        for name in names:
-            inventory.add(f"{root_name}/{name}")
-    return inventory
+class Revision:
+    """Lossless file and path access to one committed Git tree."""
+
+    def __init__(self, root: Path, name: str = "HEAD") -> None:
+        self.root = root
+        self.name = _git(root, "rev-parse", "--verify", f"{name}^{{commit}}").stdout.strip()
+
+    def files(self) -> list[str]:
+        result = _git(self.root, "ls-tree", "-r", "-z", "--name-only", self.name)
+        return [item for item in result.stdout.split("\0") if item]
+
+    def exists(self, path: str) -> bool:
+        result = _git(self.root, "cat-file", "-e", f"{self.name}:{path}", check=False)
+        return result.returncode == 0
+
+    def bytes(self, path: str) -> bytes:
+        result = subprocess.run(
+            ["git", "show", f"{self.name}:{path}"], cwd=self.root,
+            capture_output=True, check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.decode("utf-8", "replace").strip() or f"cannot read {path}")
+        return result.stdout
+
+    def text(self, path: str) -> str:
+        return self.bytes(path).decode("utf-8", "replace")
 
 
-def matches_any(path: str, patterns: list[str]) -> bool:
+def _normalise_path(path: str) -> str:
+    return posixpath.normpath(path.replace("\\", "/")).lstrip("./")
+
+
+def _safe_relative(value: str) -> bool:
+    return bool(value) and bool(SAFE_RELATIVE.fullmatch(value)) and not value.startswith("/") and ".." not in PurePosixPath(value).parts
+
+
+def _normalise_term(value: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", value.lower()))
+
+
+def _contains_term(value: str, term: str) -> bool:
+    needle = _normalise_term(term)
+    haystack = _normalise_term(value)
+    if not needle:
+        return False
+    words = haystack.split()
+    target = needle.split()
+    return any(words[index:index + len(target)] == target for index in range(len(words) - len(target) + 1))
+
+
+def _matches(path: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
 
 
-def control_rows(root: Path, manifest: dict) -> tuple[dict[str, dict], list[str]]:
+def _under_declared_root(path: str, pattern: str) -> bool:
+    prefix = pattern.rstrip("/")
+    if "*" not in prefix:
+        return path.startswith(prefix + "/")
+    return fnmatch.fnmatch(path, prefix + "/*")
+
+
+def _installed_name(source_path: str) -> str:
+    marker = "/include/"
+    if marker not in source_path:
+        raise ValueError(f"public header root has no include segment: {source_path}")
+    return source_path.split(marker, 1)[1]
+
+
+def _validate_policy(policy: dict[str, Any]) -> list[str]:
+    required = {
+        "schema_version", "public_header_roots", "inventory", "product_terms",
+        "compatibility_terms", "inventory_exceptions", "control_markers",
+        "control_header_patterns", "unified_control_seams", "unified_control_manifest",
+    }
+    errors: list[str] = []
+    missing = sorted(required - set(policy))
+    if missing:
+        errors.append(f"policy is missing required fields: {', '.join(missing)}")
+    unknown = sorted(set(policy) - required)
+    if unknown:
+        errors.append(f"policy has unknown fields: {', '.join(unknown)}")
+    if policy.get("schema_version") != 1:
+        errors.append("policy schema_version must be 1")
+    list_fields = (
+        "public_header_roots", "product_terms", "inventory_exceptions",
+        "control_markers", "control_header_patterns", "unified_control_seams",
+    )
+    for field in list_fields:
+        value = policy.get(field)
+        if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
+            errors.append(f"policy {field} must be a non-empty list of strings")
+    for field in ("inventory", "unified_control_manifest"):
+        value = policy.get(field)
+        if not isinstance(value, str) or not _safe_relative(value):
+            errors.append(f"policy {field} must be a safe relative path")
+    compatibility = policy.get("compatibility_terms")
+    valid_compatibility = isinstance(compatibility, dict) and all(
+        isinstance(term, str) and bool(term) and isinstance(patterns, list) and bool(patterns)
+        and all(isinstance(pattern, str) and _safe_relative(pattern) for pattern in patterns)
+        for term, patterns in (compatibility.items() if isinstance(compatibility, dict) else [])
+    )
+    if not valid_compatibility:
+        errors.append("policy compatibility_terms must map terms to non-empty safe path lists")
+    for pattern in policy.get("inventory_exceptions", []) if isinstance(policy.get("inventory_exceptions"), list) else []:
+        if any(char in pattern for char in "*?["):
+            errors.append(f"policy inventory exception must be exact, not a wildcard: {pattern}")
+    if isinstance(policy.get("unified_control_seams"), list) and len(set(policy["unified_control_seams"])) != len(policy["unified_control_seams"]):
+        errors.append("policy unified_control_seams contains duplicates")
+    return errors
+
+
+def _load_json(revision: Revision, path: str) -> tuple[dict[str, Any] | None, list[str]]:
+    if not revision.exists(path):
+        return None, [f"declared file is missing: {path}"]
+    try:
+        value = json.loads(revision.text(path))
+    except (OSError, json.JSONDecodeError) as error:
+        return None, [f"{path} is not valid JSON: {error}"]
+    if not isinstance(value, dict):
+        return None, [f"{path} must contain an object"]
+    return value, []
+
+
+def _changed_paths(root: Path, base: str | None, revision: Revision) -> set[str]:
+    if not base:
+        return set()
+    result = _git(root, "diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", f"{base}...{revision.name}")
+    return {item for item in result.stdout.split("\0") if item}
+
+
+def _source_headers(revision: Revision, roots: list[str]) -> list[str]:
+    return sorted(
+        path for path in revision.files()
+        if Path(path).suffix in HEADER_SUFFIXES and any(_under_declared_root(path, root) for root in roots)
+    )
+
+
+def _inventory_entries(document: dict[str, Any]) -> tuple[set[str], list[str]]:
+    errors: list[str] = []
+    roots = document.get("public_headers_by_root")
+    if not isinstance(roots, dict):
+        return set(), ["inventory public_headers_by_root must be an object"]
+    entries: set[str] = set()
+    for root_name, names in roots.items():
+        if not isinstance(root_name, str) or not _safe_relative(root_name):
+            errors.append(f"inventory root is not a safe relative path: {root_name!r}")
+            continue
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            errors.append(f"inventory root must contain a list of names: {root_name}")
+            continue
+        for name in names:
+            path = _normalise_path(f"{root_name}/{name}")
+            if not _safe_relative(path):
+                errors.append(f"inventory header path is unsafe: {path}")
+            elif path in entries:
+                errors.append(f"inventory contains duplicate header: {path}")
+            else:
+                entries.add(path)
+    return entries, errors
+
+
+def _control_rows(
+    revision: Revision,
+    manifest: dict[str, Any],
+    policy: dict[str, Any],
+    source_headers: set[str],
+    inventory: set[str],
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
     errors: list[str] = []
     rows = manifest.get("controls")
+    if manifest.get("schema_version") != 1:
+        errors.append("unified-control manifest schema_version must be 1")
     if not isinstance(rows, list):
-        return {}, [f"{CONTROL_MANIFEST}: controls must be a list"]
-    found: dict[str, dict] = {}
+        return {}, errors + ["unified-control manifest controls must be a list"]
+    found: dict[str, dict[str, Any]] = {}
+    header_owner: dict[str, str] = {}
+    allowed_seams = set(policy["unified_control_seams"])
     for row in rows:
         if not isinstance(row, dict):
-            errors.append("unified control row must be an object")
+            errors.append("unified-control row must be an object")
             continue
         identity = row.get("id")
-        if not isinstance(identity, str) or not identity:
-            errors.append("unified control row has no id")
+        if not isinstance(identity, str) or not CANONICAL_ID.fullmatch(identity):
+            errors.append(f"unified-control row id is not canonical: {identity!r}")
             continue
         if identity in found:
             errors.append(f"duplicate unified control id: {identity}")
             continue
         found[identity] = row
         for field in ("headers", "unified_controls", "consumers"):
-            if not isinstance(row.get(field), list) or not row[field]:
-                errors.append(f"{identity}: {field} must be a non-empty list")
-        doc = row.get("docs")
-        if not isinstance(doc, str) or not (root / "docs" / doc).is_file():
-            errors.append(f"{identity}: docs path is missing or unreadable: {doc!r}")
-        for header in row.get("headers", []):
-            if not isinstance(header, str):
-                errors.append(f"{identity}: header path must be a string")
+            value = row.get(field)
+            if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
+                errors.append(f"{identity}: {field} must be a non-empty list of strings")
+        seams = row.get("unified_controls", [])
+        for seam in seams if isinstance(seams, list) else []:
+            if seam not in allowed_seams:
+                errors.append(f"{identity}: non-canonical unified control seam: {seam!r}")
+        docs = row.get("docs")
+        if not isinstance(docs, str) or not _safe_relative(docs) or not docs.startswith("guides/") or not docs.endswith(".md") or not revision.exists(f"docs/{docs}"):
+            errors.append(f"{identity}: docs must reference an existing docs/guides Markdown file: {docs!r}")
+        headers = row.get("headers", [])
+        for header in headers if isinstance(headers, list) else []:
+            if not isinstance(header, str) or not CANONICAL_HEADER.fullmatch(header) or ".." in PurePosixPath(header).parts:
+                errors.append(f"{identity}: header path is not canonical: {header!r}")
                 continue
-            if not any((root / f"core/{part}/include/{header}").is_file()
-                       for part in [p.name for p in (root / "core").iterdir() if p.is_dir()]):
+            if header not in inventory:
+                errors.append(f"{identity}: header is absent from the installed-SDK inventory: {header}")
+            if not any(_installed_name(path) == header for path in source_headers):
                 errors.append(f"{identity}: public header does not exist: {header}")
+            if header in header_owner:
+                errors.append(f"header is listed by multiple unified-control rows: {header}")
+            else:
+                header_owner[header] = identity
     return found, errors
 
 
-def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
-    policy = load_json(root, POLICY)
-    manifest = load_json(root, CONTROL_MANIFEST)
-    inventory_document = load_json(root, INVENTORY)
+def _check_staged_prefix(
+    prefix: Path,
+    source_headers: set[str],
+    inventory: set[str],
+    exceptions: set[str],
+    product_terms: list[str],
+    compatibility: dict[str, list[str]],
+) -> list[str]:
     errors: list[str] = []
-    if policy.get("schema_version") != 1:
-        errors.append(f"{POLICY}: unsupported schema_version")
-    if manifest.get("schema_version") != 1:
-        errors.append(f"{CONTROL_MANIFEST}: unsupported schema_version")
-
-    rows, row_errors = control_rows(root, manifest)
-    errors.extend(row_errors)
-    all_headers = headers(root)
-    all_relative = {relative(root, path): path for path in all_headers}
-    inventory = source_inventory(root, inventory_document)
-    exceptions = policy.get("inventory_exceptions", [])
-    for path in sorted(all_relative):
-        if path not in inventory and not matches_any(path, exceptions):
-            errors.append(f"public header is absent from the installed-SDK inventory: {path}")
-
-    changed = changed_paths(root, base)
-    changed_headers = sorted(path for path in changed if HEADER_RE.match(path))
-    product_terms = [str(term).lower() for term in policy.get("product_terms", [])]
-    compatibility = policy.get("compatibility_terms", {})
-    for path in changed_headers:
-        source = root / path
-        if not source.is_file():
+    include_root = prefix / "include"
+    if not include_root.is_dir():
+        return [f"staged SDK is missing include directory: {include_root}"]
+    expected = {_installed_name(path) for path in source_headers if path not in exceptions}
+    for header in sorted(inventory):
+        installed = include_root / header
+        if not installed.is_file():
+            errors.append(f"installed SDK is missing public header: include/{header}")
+    actual = {
+        path.relative_to(include_root).as_posix()
+        for path in include_root.rglob("*")
+        if path.is_file() and path.suffix in HEADER_SUFFIXES
+        and path.relative_to(include_root).as_posix().startswith("pulp/")
+    }
+    for header in sorted(expected - actual):
+        errors.append(f"installed SDK is missing source public header: include/{header}")
+    for extra in sorted(actual - expected):
+        errors.append(f"installed SDK contains a non-inventoried public header: include/{extra}")
+    for path in prefix.rglob("*"):
+        if not path.is_file():
             continue
-        text = source.read_text(encoding="utf-8", errors="replace").lower()
+        rel = path.relative_to(prefix).as_posix()
         for term in product_terms:
-            if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text):
-                errors.append(f"changed public header introduces product term {term!r}: {path}")
-        for term, allowed in compatibility.items():
-            if re.search(r"(?<![a-z0-9])" + re.escape(str(term).lower()) + r"(?![a-z0-9])", text):
-                if not matches_any(path, [str(item) for item in allowed]):
-                    errors.append(f"changed public header introduces compatibility term {term!r} outside its allowlist: {path}")
+            if not _contains_term(rel, term):
+                continue
+            installed_header = rel.removeprefix("include/") if rel.startswith("include/") else ""
+            source_path = next((source for source in source_headers if _installed_name(source) == installed_header), "")
+            if term in compatibility and _matches(source_path, compatibility[term]):
+                continue
+            errors.append(f"staged SDK contains product-specific path term {term!r}: {rel}")
+    return errors
 
-        marker_text = " ".join([path.lower(), text])
-        if any(marker in marker_text for marker in policy.get("control_markers", [])):
+
+def check(root: Path, base: str | None, sdk_prefix: Path | None) -> list[str]:
+    revision = Revision(root)
+    policy, errors = _load_json(revision, POLICY.as_posix())
+    if policy is None:
+        return errors
+    errors.extend(_validate_policy(policy))
+    if errors:
+        return errors
+    inventory_document, inventory_errors = _load_json(revision, policy["inventory"])
+    manifest, manifest_errors = _load_json(revision, policy["unified_control_manifest"])
+    errors.extend(inventory_errors)
+    errors.extend(manifest_errors)
+    if inventory_document is None or manifest is None:
+        return errors
+    inventory, inventory_errors = _inventory_entries(inventory_document)
+    errors.extend(inventory_errors)
+    source_headers = _source_headers(revision, policy["public_header_roots"])
+    source_set = set(source_headers)
+    exceptions = {_normalise_path(item) for item in policy["inventory_exceptions"]}
+    for path in source_headers:
+        installed = _installed_name(path)
+        if path not in exceptions and installed not in inventory:
+            errors.append(f"public header is absent from the installed-SDK inventory: {path}")
+    for header in sorted(inventory):
+        if not any(_installed_name(path) == header for path in source_headers):
+            errors.append(f"installed-SDK inventory references a missing public header: {header}")
+    rows, row_errors = _control_rows(revision, manifest, policy, source_set, inventory)
+    errors.extend(row_errors)
+    changed = _changed_paths(root, base, revision.name)
+    changed_headers = sorted(path for path in changed if path in source_set)
+    product_terms = policy["product_terms"]
+    compatibility = policy["compatibility_terms"]
+    for path in changed_headers:
+        text = revision.text(path)
+        for term in product_terms:
+            if _contains_term(path, term) or _contains_term(text, term):
+                allowed = term in compatibility and _matches(path, compatibility[term])
+                if not allowed:
+                    errors.append(f"changed public header introduces product term {term!r}: {path}")
+        if _matches(path, policy["control_header_patterns"]):
             referenced = [
                 identity for identity, row in rows.items()
-                if path.removeprefix("core/").split("/include/", 1)[-1] in row.get("headers", [])
+                if any(_installed_name(path) == header for header in row.get("headers", []))
             ]
             if len(referenced) != 1:
-                errors.append(
-                    f"changed reusable control header must have exactly one unified-controls row: {path}"
-                )
-
-    changed_bytes: dict[str, str] = {}
+                errors.append(f"changed reusable control header must have exactly one unified-controls row: {path}")
+    digests = {path: hashlib.sha256(revision.bytes(path)).hexdigest() for path in source_headers}
     for path in changed_headers:
-        source = root / path
-        if source.is_file():
-            digest = hashlib.sha256(source.read_bytes()).hexdigest()
-            if digest in changed_bytes.values():
-                other = next(name for name, value in changed_bytes.items() if value == digest)
-                errors.append(f"changed public headers are exact duplicates: {other} and {path}")
-            changed_bytes[path] = digest
-
+        duplicate = next((other for other, digest in digests.items() if other != path and digest == digests[path]), None)
+        if duplicate:
+            errors.append(f"changed public header duplicates an existing public header: {duplicate} and {path}")
     if sdk_prefix is not None:
         prefix = sdk_prefix.resolve()
-        for path in all_headers:
-            installed = prefix / "include" / path.relative_to(path.parents[2])
-            # core/<module>/include/pulp/... -> include/pulp/...
-            installed = prefix / "include" / Path(*path.parts[3:])
-            if not installed.is_file():
-                errors.append(f"installed SDK is missing public header: {installed.relative_to(prefix)}")
+        errors.extend(_check_staged_prefix(prefix, source_set, inventory, exceptions, product_terms, compatibility))
         include_root = prefix / "include"
-        if include_root.is_dir():
-            for path in include_root.rglob("*"):
-                if not path.is_file():
-                    continue
-                rel = path.relative_to(include_root).as_posix().lower()
-                if any(token in rel.split("/") for token in ("examples", "physical-studio", "swam", "pms")):
-                    errors.append(f"installed SDK include tree contains product/example content: {rel}")
-
-    return errors
+        for source_path in sorted(source_headers):
+            if source_path in exceptions:
+                continue
+            installed = include_root / _installed_name(source_path)
+            if installed.is_file() and hashlib.sha256(installed.read_bytes()).hexdigest() != digests[source_path]:
+                errors.append(f"installed SDK header differs from source revision: include/{_installed_name(source_path)}")
+    return sorted(set(errors))
 
 
 def main(argv: list[str]) -> int:
