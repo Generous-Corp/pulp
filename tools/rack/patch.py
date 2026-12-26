@@ -3270,6 +3270,29 @@ def _affirmatively_names_maker(prompt: str, maker: str) -> bool:
     return bool(result and result.decision == maker_intent.Decision.AFFIRMED)
 
 
+def identity_repair_allowed_pairs(
+        model_inventory: dict, base_patch: dict | None, inv: dict,
+        closed_named: set[tuple[str, str]] | None = None
+        ) -> set[tuple[str, str]]:
+    """Return the exact identities eligible for a generated identity repair.
+
+    Refinement prompts include baseline modules so the model can preserve
+    their state. A closed named request still limits identity repair to the
+    requested set, so a baseline-only module cannot become a legal repair
+    destination before the closed contract is checked.
+    """
+    pairs = {
+        (plugin, model)
+        for plugin, package in model_inventory.items()
+        for model in (package.get("modules") or {})
+        if base_patch is not None or
+        fresh_generation_refusal(plugin, model, inv) is None
+    }
+    if closed_named:
+        pairs &= closed_named
+    return pairs
+
+
 def intent_module_plan(prompt: str, inv: dict, idioms: dict | None = None,
                        selected: set[tuple[str, str]] | None = None,
                        allowed: set[tuple[str, str]] | None = None,
@@ -8243,13 +8266,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # model.  In fresh generation, render_inventory removes modules whose
     # persistent state cannot be authored safely; refinement keeps its
     # baseline inventory because those modules already have validated state.
-    identity_allowed_pairs = {
-        (plugin, model)
-        for plugin, package in model_inventory.items()
-        for model in (package.get("modules") or {})
-        if base_patch is not None or
-        fresh_generation_refusal(plugin, model, inv) is None
-    }
+    identity_allowed_pairs = identity_repair_allowed_pairs(
+        model_inventory, base_patch, inv, closed_named)
     with open(CONTRACT, encoding="utf-8") as source:
         contract = source.read().replace(
             "<!--INVENTORY-->", render_inventory(

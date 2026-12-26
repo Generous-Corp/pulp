@@ -45,6 +45,15 @@ def inventory():
 
 
 class GenerationReliabilityTests(unittest.TestCase):
+    def test_identity_repair_shortlist_respects_closed_refinement_set(self):
+        inventory_data = inventory()
+        inventory_data["Baseline"] = {"modules": {
+            "VCO": inventory_data["Fundamental"]["modules"]["VCO"]}}
+        allowed = patch.identity_repair_allowed_pairs(
+            inventory_data, {"modules": []}, inventory_data,
+            {("Fundamental", "VCO")})
+        self.assertEqual(allowed, {("Fundamental", "VCO")})
+
     def test_ambiguous_identity_uses_only_exact_cartog_candidate(self):
         inv = inventory()
         graph = {"modules": [module(1, "Core", "VCO", [(2, -12.0)])],
