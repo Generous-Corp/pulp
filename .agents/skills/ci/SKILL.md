@@ -14082,7 +14082,7 @@ selector that is not a Linux runner becomes `ubuntu-24.04` with a
 `::warning::` naming the variable or the dispatch input.
 
 Restoring the documented `ubuntu-24.04` default does not make the lane green. The
-job's own comment records that the `apt.llvm.org` Clang 18 package for
+job's own comment records that the `apt.llvm.org` Clang 20 package for
 ubuntu-24.04 ships without the compiler-rt realtime runtime, so
 `-fsanitize=realtime` is rejected at configure time. The lane is advisory and
 dispatch-only for that reason; fixing the variable moves the failure from the

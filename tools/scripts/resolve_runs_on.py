@@ -244,13 +244,17 @@ def resolve_default_mode(
 
 
 def is_linux_selector(out: str) -> bool:
-    """True when the `runs-on` JSON names a Linux runner: a label that is an
-    ubuntu image or says "linux", and no label that says macOS or Windows."""
+    """True only for supported hosted or exact self-hosted Linux selectors."""
     selector = json.loads(out)
-    labels = [str(s).lower() for s in (selector if isinstance(selector, list) else [selector])]
-    if any("macos" in label or "windows" in label for label in labels):
+    if isinstance(selector, str):
+        label = selector.lower()
+        return bool(re.fullmatch(r"ubuntu-(?:latest|[0-9][0-9.]*(?:-[a-z0-9-]+)?)", label)
+                    or re.fullmatch(r"namespace-profile-linux(?:-[a-z0-9-]+)?", label))
+    if not isinstance(selector, list) or not selector or not all(isinstance(label, str) for label in selector):
         return False
-    return any("linux" in label or label.startswith("ubuntu-") for label in labels)
+    labels = {label.strip().lower() for label in selector}
+    return "self-hosted" in labels and "linux" in labels \
+        and not labels & {"macos", "windows"}
 
 
 def resolve_linux_only(

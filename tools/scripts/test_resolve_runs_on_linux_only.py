@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -42,7 +43,8 @@ class LinuxOnly(unittest.TestCase):
 
     def test_any_other_selector_falls_back_and_names_the_variable(self):
         for raw in ('"macos-15"', "macos-15", '["self-hosted","macOS"]', '"windows-latest"',
-                    '["self-hosted"]', "{not json", "[\n"):
+                    '["self-hosted"]', '["self-hosted", 7, "linux"]', '"my-linuxish-runner"',
+                    "{not json", "[\n"):
             with self.subTest(raw=raw):
                 selector, err = resolve(variable=raw)
                 self.assertEqual(selector, "ubuntu-24.04")
@@ -61,7 +63,15 @@ class LinuxOnly(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('${6:+--require-linux "$6"}', text)
         call = text[text.index("rtsan=$(resolve"):]
-        self.assertIn(SETTING + ")", call[:call.index("else")])
+        invocation = call[:call.index("else")]
+        normalized = " ".join(re.sub(r"\\\s*\n\s*", " ", invocation).split())
+        self.assertIn(
+            'rtsan=$(resolve "RealtimeSanitizer (Linux x86_64)" '
+            'EXPLICIT_RTSAN_RUNNER_SELECTOR_JSON RTSAN_RUNS_ON_JSON '
+            'ubuntu-24.04 "" PULP_SANITIZER_RTSAN_RUNS_ON_JSON)',
+            normalized,
+        )
+        self.assertIn('${6:+--require-linux "$6"}', text[:text.index("rtsan=$(resolve")])
 
 
 if __name__ == "__main__":

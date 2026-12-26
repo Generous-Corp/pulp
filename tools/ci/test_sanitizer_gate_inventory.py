@@ -749,10 +749,22 @@ class SanitizerLaneScriptSelftestTests(unittest.TestCase):
 
 def unregistered_test_classes(cmake: str, module: str, source: str) -> set[str]:
     """Classes of a module that CTest runs class by class, but that no entry names."""
-    named = set(re.findall(rf"\b{re.escape(module)}\.(\w+)", cmake))
-    with_tests = {node.name for node in ast.parse(source).body if isinstance(node, ast.ClassDef)
-                  and any(isinstance(item, ast.FunctionDef) and item.name.startswith("test")
-                          for item in node.body)}
+    active_cmake = "\n".join(line.split("#", 1)[0] for line in cmake.splitlines())
+    named = set(re.findall(rf"\b{re.escape(module)}\.(\w+)", active_cmake))
+    classes = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
+
+    def has_tests(name: str, visiting: set[str] | None = None) -> bool:
+        visiting = set() if visiting is None else visiting
+        if name in visiting or name not in classes:
+            return False
+        visiting.add(name)
+        node = classes[name]
+        return any(isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and item.name.startswith("test") for item in node.body) or any(
+                       isinstance(base, ast.Name) and has_tests(base.id, visiting)
+                       for base in node.bases)
+
+    with_tests = {name for name in classes if has_tests(name)}
     return with_tests - named if named else set()
 
 
@@ -772,6 +784,11 @@ class SplitSelftestRegistrationTests(unittest.TestCase):
     def test_control_a_new_class_is_reported(self) -> None:
         source = self.source + "\n\nclass Added(Removal):\n    def test_x(self):\n        pass\n"
         self.assertEqual(unregistered_test_classes(self.cmake, self.MODULE, source), {"Added"})
+
+    def test_inherited_tests_are_discovered_and_comments_do_not_register(self) -> None:
+        source = "class Base:\n    def test_x(self):\n        pass\n\nclass Child(Base):\n    pass\n"
+        cmake = "# test_clean_lane_builds.Child\nset_tests_properties(test_clean_lane_builds.Base)"
+        self.assertEqual(unregistered_test_classes(cmake, self.MODULE, source), {"Child"})
 
 
 if __name__ == "__main__":

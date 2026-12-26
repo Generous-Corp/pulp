@@ -785,6 +785,14 @@ class DiffSelectionTests(unittest.TestCase):
     def test_an_unrelated_change_selects_nothing(self) -> None:
         self.assertEqual(self._names(["core/audio/src/buffer.cpp"]), [])
 
+    def test_git_path_reader_preserves_quoted_names(self) -> None:
+        merge_base = subprocess.CompletedProcess([], 0, stdout="base\n")
+        diff = subprocess.CompletedProcess([], 0, stdout=b'tools/strange"name.py\0')
+        with mock.patch.object(lane.subprocess, "run", side_effect=[merge_base, diff]) as run:
+            self.assertEqual(lane.changed_paths("origin/main", pathlib.Path("/tmp/repo")),
+                             ['tools/strange"name.py'])
+        self.assertIn("-z", run.call_args_list[1].args[0])
+
 
 class ScriptInputRuleSelectionTests(unittest.TestCase):
     """The version gate scans docs and skills it never names in its source."""

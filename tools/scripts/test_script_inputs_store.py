@@ -66,6 +66,15 @@ class Repo:
         self.git("commit", "-q", "-m", msg)
 
 
+
+class FixtureGitEnvironmentTests(unittest.TestCase):
+    def test_maintenance_is_disabled_in_fixture_repositories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(Path(tmp))
+            self.assertEqual(repo.git("config", "--get", "maintenance.auto").stdout.strip(), "false")
+            self.assertEqual(repo.git("config", "--get", "gc.auto").stdout.strip(), "0")
+
+
 class SlugTests(unittest.TestCase):
     def test_a_safe_lowercase_name_is_its_own_slug(self) -> None:
         self.assertEqual(store.slug("script-test-inputs-drift"), "script-test-inputs-drift")

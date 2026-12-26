@@ -679,10 +679,10 @@ def changed_paths(base: str, repo: pathlib.Path = REPO_ROOT) -> list[str]:
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     diff = subprocess.run(
-        ["git", "diff", "--name-only", merge_base], cwd=repo,
-        capture_output=True, text=True, check=True,
+        ["git", "diff", "--name-only", "-z", merge_base], cwd=repo,
+        capture_output=True, check=True,
     ).stdout
-    return [line for line in diff.splitlines() if line]
+    return [path.decode("utf-8") for path in diff.split(b"\0") if path]
 
 
 def change_tokens(path: str) -> set[str]:
@@ -1107,12 +1107,12 @@ def _load_classifier(repo: pathlib.Path = REPO_ROOT):
 def diff_names(base: str, repo: pathlib.Path = REPO_ROOT) -> list[str] | None:
     """Files changed between the exact ``base`` commit and HEAD; None on error."""
     proc = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-only", base, "HEAD"],
-        cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False,
+        ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"],
+        cwd=repo, capture_output=True, check=False,
     )
     if proc.returncode != 0:
         return None
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return [path.decode("utf-8") for path in proc.stdout.split(b"\0") if path]
 
 
 def impact_scope(
