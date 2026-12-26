@@ -510,8 +510,23 @@ View::EffectLayerState View::push_effect_layers(canvas::Canvas& canvas) {
     const float pad_t = blur_pad + shadow_pad.top;
     const float pad_r = blur_pad + shadow_pad.right;
     const float pad_b = blur_pad + shadow_pad.bottom;
-    const float layer_w = bounds_.width + pad_l + pad_r;
-    const float layer_h = bounds_.height + pad_t + pad_b;
+    // A browser capture records the final device-grid paint rectangle for each
+    // box while retaining fractional layout bounds for descendants and hit
+    // testing.  A plain opacity layer must use that same snapped rectangle or
+    // a child whose ink starts on the snapped edge is clipped by the stale
+    // fractional layer.  Keep masks, filters, blends, backdrops and custom
+    // effects on their logical bounds because those APIs use the layer rect as
+    // their coordinate space.  Resizing those layers would change mask
+    // geometry or filter extent rather than merely admitting the painted edge.
+    const bool captured_opacity_layer =
+        has_captured_box_paint_rect() && opacity_ < 1.0f && !needs_backdrop_layer &&
+        !needs_mask_layer && !needs_blend_layer && filter_blur_ <= 0.0f && filter_chain_.empty() &&
+        !(effect_ && effect_->needs_layer());
+    const Rect layer_paint = captured_opacity_layer ? self_paint_bounds() : local_bounds();
+    const float layer_x = layer_paint.x - pad_l;
+    const float layer_y = layer_paint.y - pad_t;
+    const float layer_w = layer_paint.width + pad_l + pad_r;
+    const float layer_h = layer_paint.height + pad_t + pad_b;
 
     // How many layers we pushed, so we pop exactly that many below. Only an
     // effect can push more than one (EffectChain pushes one per child); every
@@ -580,8 +595,8 @@ View::EffectLayerState View::push_effect_layers(canvas::Canvas& canvas) {
             // So the blend layer is the outer one. `layers_pushed` is what the
             // restore below pops, so counting both keeps the stack balanced.
             if (needs_blend_layer) {
-                canvas.save_layer_with_blend(-pad_l, -pad_t, layer_w, layer_h,
-                                             1.0f, 0.0f, mix_blend_mode_);
+                canvas.save_layer_with_blend(layer_x, layer_y, layer_w, layer_h, 1.0f, 0.0f,
+                                             mix_blend_mode_);
                 ++layers_pushed;
             }
             // The INNER filter layer takes the same bounds. Growing only the
@@ -590,21 +605,19 @@ View::EffectLayerState View::push_effect_layers(canvas::Canvas& canvas) {
             // clip. A filter applies to the element's whole rendering, shadow
             // included, so admitting it here is also what CSS asks for.
             const auto chain = to_canvas_filter_chain(filter_chain_);
-            canvas.save_layer_with_filters(-pad_l, -pad_t, layer_w, layer_h,
-                                            opacity_, chain.data(),
-                                            static_cast<int>(chain.size()));
+            canvas.save_layer_with_filters(layer_x, layer_y, layer_w, layer_h, opacity_,
+                                           chain.data(), static_cast<int>(chain.size()));
             ++layers_pushed;
         } else if (needs_blend_layer) {
             // saveLayer with explicit blend mode for CSS / RN `mix-blend-mode`.
-            canvas.save_layer_with_blend(-pad_l, -pad_t, layer_w, layer_h,
-                                         opacity_, filter_blur_, mix_blend_mode_);
+            canvas.save_layer_with_blend(layer_x, layer_y, layer_w, layer_h, opacity_, filter_blur_,
+                                         mix_blend_mode_);
         } else {
             // Not blend-specific. An opacity or blur layer sized to the box
             // clipped its outset shadows the same way; blend is only where it
             // was noticed, because it is the one layer whose visual signature
             // makes a missing halo obvious.
-            canvas.save_layer(-pad_l, -pad_t, layer_w, layer_h,
-                              opacity_, filter_blur_);
+            canvas.save_layer(layer_x, layer_y, layer_w, layer_h, opacity_, filter_blur_);
         }
         // Every branch above except the effect chain and the filter branch
         // pushes exactly one layer, and those two count their own.

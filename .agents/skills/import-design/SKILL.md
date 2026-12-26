@@ -211,6 +211,22 @@ fails when a literal is missing.
 
 ### Captured line metrics travel as one `LineMetrics`
 
+Measure the primary face at the browser's device pixel ratio in
+`platform_fonts.mjs` and divide its measured ascent and descent back into
+CSS pixels. A CSS-size canvas request rounds too early on scaled displays.
+A one-device-pixel shift can leave layout and font identity checks green.
+Compare a zero-height inline baseline marker with the text run's top and
+bottom in a separate test page. Keep the captured document unchanged.
+
+For box paint, clips and text, check the snapshot's `paintDeviceScale`
+against the capture DPR. A screenshot at 2× can come from an older browser
+that still rounded in whole CSS pixels. Preserve that behavior for unmarked
+captures. With a matching launch scale, round page edges in device pixels
+before cropping. Only mark `browser_text_metrics_dpr` for measured runs whose
+`platform-fonts.json` binds to the exact snapshot bytes consumed by the loader.
+A legacy report can supply unverified metrics. Ignore stale or malformed bindings.
+Keep transformed boxes and solved layout off the paint grid.
+
 The capture's measured ascent/descent ride the line-box basis as
 `std::optional<LineMetrics>` (`pulp/view/text_line_metrics.hpp`), and every
 producer and consumer gates on `LineMetrics::valid()`: the sidecar parse, the
@@ -983,10 +999,12 @@ knowing before you touch that file:
   box is followed by a zero-size row for its generated content at the page
   origin; a reader that keeps the last row per node sees every `::before` as
   empty. Use the first positive-area row.
-- **Clips snap with the box paint.** A clipper's box paints on
-  `floor(edge + 0.5)` CSS edges, and so does Chromium's overflow clip; lowering
-  snaps the stored clip the same way (only when a device scale is known), or a
-  rounded track's clipped fill lands one device row off at half-pixel offsets.
+- **Clips snap with the box paint.** In the legacy path, a clipper's box paints on
+  `floor(edge + 0.5)` whole-CSS-pixel edges. With a matching capture device
+  scale, lower the clip and plain opacity layer on the same device grid.
+  Otherwise a rounded track's clipped fill can shift a row or lose its opacity.
+  Masks, filters, blends, effects and transformed boxes retain logical layer
+  bounds because the layer itself defines their coordinate space.
 - **Clipping travels with the node, NOT with its place in the tree — never put
   `overflow` back on a lowered node.** A tree that carries `overflow` clips by
   DOM parentage, because a renderer applies it to whatever the node's children

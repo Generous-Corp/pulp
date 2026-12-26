@@ -298,7 +298,9 @@ def snapshot_semantic_sha256(snapshot_bytes: bytes) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
-def platform_fonts_semantic_sha256(path: Path) -> str | None:
+def platform_fonts_semantic_sha256(
+    source: Path | bytes, snapshot_bytes: bytes | None = None,
+) -> str | None:
     """Hash the platform-fonts report with its backend node ids fixed.
 
     Each text run names its owner by snapshot-local node and layout indices,
@@ -308,9 +310,19 @@ def platform_fonts_semantic_sha256(path: Path) -> str | None:
     that order alone. Every requested and resolved face, glyph count and line
     metric still enters the digest.
     """
-    if not path.is_file():
+    if isinstance(source, Path) and not source.is_file():
         return None
-    report = json.loads(path.read_text(encoding="utf-8"))
+    report = json.loads(source.read_bytes() if isinstance(source, Path) else source)
+    if not isinstance(report, dict):
+        raise LabError("platform font report is not a JSON object")
+    if "snapshot_sha256" in report:
+        # Check the link against the original bytes first. A raw digest also
+        # names a per-session frame ID, so compare validated reports using
+        # the same snapshot identity as the DOM comparison.
+        if (snapshot_bytes is None or
+                report["snapshot_sha256"] != hashlib.sha256(snapshot_bytes).hexdigest()):
+            raise LabError("platform font report does not match its DOM snapshot")
+        report["snapshot_sha256"] = snapshot_semantic_sha256(snapshot_bytes)
 
     def scrub(value: Any) -> Any:
         if isinstance(value, dict):
@@ -324,6 +336,23 @@ def platform_fonts_semantic_sha256(path: Path) -> str | None:
         scrub(report), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+@dataclass(frozen=True)
+class PlatformFontEvidence:
+    data: bytes
+    semantic_sha256: str
+
+    @classmethod
+    def read(cls, directory: Path, snapshot: bytes) -> PlatformFontEvidence | None:
+        path = directory / "platform-fonts.json"
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+        digest = platform_fonts_semantic_sha256(data, snapshot)
+        if not digest:
+            raise LabError("platform font report has no digest")
+        return cls(data, digest)
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -980,6 +1009,8 @@ class LaneOutputs:
     native_snapshot_binding: dict[str, Any]
     browser_snapshot_bytes: bytes
     native_snapshot_bytes: bytes
+    browser_fonts: PlatformFontEvidence | None
+    native_fonts: PlatformFontEvidence | None
     render_receipt: dict[str, Any]
     source_sha256: str
     capture_size: tuple[int, int]
@@ -1085,6 +1116,8 @@ def run_lanes(
     verify_capture_image_binding(native_capture, native_evidence / "browser.png")
     browser_snapshot_binding, browser_snapshot_bytes = verify_capture_snapshot_binding(capture, evidence)
     native_snapshot_binding, native_snapshot_bytes = verify_capture_snapshot_binding(native_capture, native_evidence)
+    browser_fonts = PlatformFontEvidence.read(evidence, browser_snapshot_bytes)
+    native_fonts = PlatformFontEvidence.read(native_evidence, native_snapshot_bytes)
     capture_width, capture_height = capture_logical_size(capture)
     authored_x, authored_y = authenticated_authored_origin(capture, native_capture)
     page_background = document_canvas_background(
@@ -1168,6 +1201,7 @@ def run_lanes(
         native_snapshot_binding=native_snapshot_binding,
         browser_snapshot_bytes=browser_snapshot_bytes,
         native_snapshot_bytes=native_snapshot_bytes,
+        browser_fonts=browser_fonts, native_fonts=native_fonts,
         render_receipt=render_receipt, source_sha256=source_sha256,
         capture_size=(capture_width, capture_height), viewport_dpr=viewport_dpr,
         placement_origin=(authored_x, authored_y), page_background=page_background,
@@ -1179,13 +1213,21 @@ def retain_evidence(lanes: LaneOutputs) -> None:
     for name in (
         ".pulp-browser-capture-v1", "browser.png",
         "semantic-report.json", "tokens.json",
-        "interaction-report.json", "platform-fonts.json",
+        "interaction-report.json",
     ):
         source_evidence = lanes.evidence / name
         if source_evidence.exists():
             shutil.copy2(source_evidence, lanes.browser_dir / name)
     # Parse and retain the exact buffer verified above, without reopening a
     # sidecar that could have changed after verification.
+    for directory, fonts in ((lanes.browser_dir, lanes.browser_fonts),
+                             (lanes.native_dir, lanes.native_fonts)):
+        if fonts is not None:
+            (directory / "platform-fonts.json").write_bytes(fonts.data)
+        else:
+            # Reused comparison directories must not expose a report from an
+            # earlier run when this lane supplied no verified font evidence.
+            (directory / "platform-fonts.json").unlink(missing_ok=True)
     (lanes.browser_dir / "dom-snapshot.json").write_bytes(lanes.browser_snapshot_bytes)
     (lanes.browser_dir / "capture.json").write_bytes(lanes.capture_bytes)
     (lanes.native_dir / "dom-snapshot.json").write_bytes(lanes.native_snapshot_bytes)
@@ -1450,8 +1492,12 @@ def integrity_record(
         "native_layout_sha256": sha256_file(lanes.native_layout),
         "native_render_receipt_sha256": sha256_file(lanes.native_receipt),
         "stage_provenance": stage_provenance(lanes),
-        "platform_fonts_sha256": platform_fonts_semantic_sha256(
-            lanes.evidence / "platform-fonts.json"),
+        "platform_fonts_sha256": lanes.browser_fonts.semantic_sha256 if lanes.browser_fonts else None,
+        "native_platform_fonts_sha256": lanes.native_fonts.semantic_sha256 if lanes.native_fonts else None,
+        "browser_platform_fonts_raw_sha256": (
+            hashlib.sha256(lanes.browser_fonts.data).hexdigest() if lanes.browser_fonts else None),
+        "native_platform_fonts_raw_sha256": (
+            hashlib.sha256(lanes.native_fonts.data).hexdigest() if lanes.native_fonts else None),
         "interaction_plan_sha256": (
             capture.get("provenance", {}).get("interactions", {}).get("plan_sha256")
             or "none"),

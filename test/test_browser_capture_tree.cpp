@@ -685,8 +685,8 @@ TEST_CASE("native lowering places nodes at Chrome's solved boxes verbatim",
 
 TEST_CASE("native lowering records Chromium CSS-edge snap rects for box paint",
           "[browser-capture][native-lowering][raster-snap]") {
-    // This matrix is the capture-side half of the fractional-raster fixture:
-    // at DPR 2 Chrome paints page y=32.25 at device row 64, y=52.5 at 106,
+    // Frozen snapshots predate Chrome's device-scale launch. They emulated
+    // DPR 2 over a CSS grid and painted y=32.25 at row 64, y=52.5 at 106,
     // and y=72.75 at 146. That is floor(CSS edge + 0.5) * DPR, never
     // round(CSS edge * DPR). Both far edges are asserted because a box with an
     // integer origin and a fractional height still needs a different painted
@@ -752,6 +752,92 @@ TEST_CASE("native lowering records Chromium CSS-edge snap rects for box paint",
     CHECK(attribute(*transformed_descendant, "browser_box_paint_dpr").empty());
     CHECK(attribute(*transformed_descendant,
                     "browser_box_paint_rect_ineligible") == "transformed-ancestor");
+}
+
+TEST_CASE("device-scale box paint and overflow use the browser's page grid before cropping",
+          "[browser-capture][native-lowering][raster-snap][clip-model]") {
+    // The same box and oversized fill as capture_paint.integration.test.mjs.
+    // The additional negative edge exercises a tie towards positive infinity.
+    SnapshotSpec spec{
+        .node_names = "[0,1,2,3,3,3]",
+        .node_types = "[9,1,1,1,1,1]",
+        .parents = "[-1,0,1,2,3,2]",
+        .attributes = "[[],[],[],[23,24],[23,25],[23,26]]",
+        .layout_nodes = "[0,1,2,3,4,5]",
+        .styles = "[[50,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55],"
+                  "[51,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55],"
+                  "[50,52,11,11,55,55,55,55,55]]",
+        .bounds = "[[0,0,80,60],[0,0,80,60],[0,0,80,60],"
+                  "[10.25,12.5,20.5,8.25],[10.25,12.5,40,20],[-0.25,40,15,5]]",
+        .paint_orders = "[0,1,1,2,3,4]",
+        .computed_names = std::string(kClipRadiusProperties),
+        .extra_top = R"(,"paintDeviceScale":2)",
+    };
+    const auto index = CapturedStyleIndex::load_bytes(build_snapshot(spec));
+    REQUIRE(index);
+    for (const bool flat : {false, true}) {
+        for (const double crop : {0.0, 3.125}) {
+            CAPTURE(flat, crop);
+            IRNode root;
+            const auto counts = lower_painted_tree(*index, -crop, -crop, 2.0, root, {}, flat);
+            CHECK(counts.clip_lost == 0);
+            CHECK(counts.clip_over_applied == 0);
+            const auto* box = find_named(root, "div.wrap");
+            REQUIRE(box);
+            CHECK(attribute(*box, "browser_box_paint_left_px") == std::to_string(21 - 2 * crop));
+            CHECK(attribute(*box, "browser_box_paint_top_px") == std::to_string(25 - 2 * crop));
+            CHECK(attribute(*box, "browser_box_paint_right_px") == std::to_string(62 - 2 * crop));
+            CHECK(attribute(*box, "browser_box_paint_bottom_px") == std::to_string(42 - 2 * crop));
+            CHECK(box->style.width == 20.5f);
+            CHECK(box->style.height == 8.25f);
+            const auto* fill = find_named(root, "div.inner");
+            REQUIRE(fill);
+            REQUIRE(fill->style.clip_rect);
+            CHECK(fill->style.clip_rect->x == 0.25f);
+            CHECK(fill->style.clip_rect->y == 0.0f);
+            CHECK(fill->style.clip_rect->width == 20.5f);
+            CHECK(fill->style.clip_rect->height == 8.5f);
+            const auto* negative = find_named(root, "div.leaf");
+            REQUIRE(negative);
+            CHECK(attribute(*negative, "browser_box_paint_left_px") ==
+                  std::to_string(0 - 2 * crop));
+        }
+    }
+
+    auto transformed = spec;
+    const auto clipper_style = transformed.styles.find("[51,52,11");
+    REQUIRE(clipper_style != std::string::npos);
+    transformed.styles.replace(clipper_style, 9, "[51,52,48");
+    const auto scaled = lower_snapshot(transformed, "device-scale-transformed", {}, false, 2.0);
+    const auto* track = find_named(scaled.root, "div.wrap");
+    const auto* content = find_named(scaled.root, "div.inner");
+    REQUIRE(track);
+    REQUIRE(content);
+    CHECK(attribute(*track, "browser_box_paint_dpr").empty());
+    CHECK(attribute(*content, "browser_box_paint_dpr").empty());
+    REQUIRE(content->style.clip_rect);
+    CHECK(content->style.clip_rect->x == 0.0f);
+    CHECK(content->style.clip_rect->height == 8.25f);
+
+    // Invalid, mismatched or absent launch scales cannot opt a frozen
+    // emulation-only capture into the device grid, even with a DPR 2 image.
+    for (const auto* marker : {"", "3", "0", "-2", "true", R"("2")"}) {
+        CAPTURE(marker);
+        spec.extra_top = *marker ? std::string(R"(,"paintDeviceScale":)") + marker : "";
+        const auto legacy = lower_snapshot(spec, "legacy-paint-grid", {}, false, 2.0);
+        const auto* box = find_named(legacy.root, "div.wrap");
+        REQUIRE(box);
+        CHECK(attribute(*box, "browser_box_paint_left_px") == "20.000000");
+        CHECK(attribute(*box, "browser_box_paint_top_px") == "26.000000");
+        const auto* fill = find_named(legacy.root, "div.inner");
+        REQUIRE(fill);
+        REQUIRE(fill->style.clip_rect);
+        CHECK(fill->style.clip_rect->x == -0.25f);
+        CHECK(fill->style.clip_rect->y == 0.5f);
+    }
 }
 
 // A layout engine places an absolutely positioned child against its parent's
@@ -3195,27 +3281,31 @@ TEST_CASE("a parentIndex cycle terminates instead of hanging the importer",
     //
     // Reaching this assertion at all is the result being asserted.
     //
-    // nodes: 0 #document, 1 HTML, 2 BODY, 3 DIV whose parent is itself
+    // nodes: 0 #document, 1 HTML, 2 BODY, 3 and 4 DIVs whose parents form a
+    // two-node cycle. This exercises the longer-cycle path in every slot
+    // ancestry walk, beyond the self-parent guard in parentage construction.
     const auto lowered = lower_snapshot(
         {
-            .node_names = "[0,1,2,3]",
-            .node_types = "[9,1,1,1]",
-            .parents = "[-1,0,1,3]",
-            .attributes = "[[],[],[],[]]",
-            .layout_nodes = "[0,1,2,3]",
-            .styles = "[[11,14],[11,14],[11,14],[11,14]]",
+            .node_names = "[0,1,2,3,3]",
+            .node_types = "[9,1,1,1,1]",
+            .parents = "[-1,0,1,4,3]",
+            .attributes = "[[],[],[],[],[]]",
+            .layout_nodes = "[0,1,2,3,4]",
+            .styles = "[[11,14],[11,14],[11,14],[11,14],[11,14]]",
             .bounds = "[[0,0,200,200],[0,0,200,200],[0,0,200,200],"
-                      "[10,10,50,50]]",
-            .paint_orders = "[0,1,1,2]",
+                      "[10,10,50,50],[70,10,40,40]]",
+            .paint_orders = "[0,1,1,2,3]",
         },
         "parent-cycle");
-    CHECK(lowered.counts.lowered == 3);
+    CHECK(lowered.counts.lowered == 4);
 
-    // The cyclic node is still emitted, and it is NOT inside itself.
-    const auto* cyclic = find_named(lowered.root, "div");
-    REQUIRE(cyclic != nullptr);
-    CHECK(cyclic->children.empty());
-    CHECK(cyclic->stable_anchor_id.has_value());
+    // The cyclic nodes are still emitted, and neither is nested under itself.
+    CHECK(count_nodes(lowered.root, [](const IRNode& node) {
+              return node.name == "div";
+          }) == 2);
+    CHECK(count_nodes(lowered.root, [](const IRNode& node) {
+              return node.name == "div" && node.children.empty();
+          }) == 2);
 }
 
 // ── The clip model ──────────────────────────────────────────────────────────
@@ -5015,4 +5105,117 @@ TEST_CASE("a scaled translucent group still nests, at its scaled page box",
     CHECK_FALSE(group->style.transform.has_value());
     REQUIRE(group->children.size() == 1);
     CHECK(*group->children[0].style.left == Catch::Approx(10.0f));
+}
+
+TEST_CASE("device-grid opacity groups contain ink on the same edge as the clip",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
+    // The group starts at 10.625 CSS px. At DPR 2 its first painted edge is
+    // 10.5. Preserve the group alpha while leaving solved layout fractional.
+    for (const bool clips : {false, true}) {
+        CAPTURE(clips);
+        auto spec = group_spec("[-1,0,1,2,3,2]", clips ? "[4,6,12,7,10]" : kGroupRow, kFilledRow,
+                               kFilledRow, "[10.625,10,100,60]",
+                               clips ? "[9,20,104,20]" : "[10.5,20,40,20]", "[150,10,40,40]",
+                               "[0,1,1,2,3,4]");
+        spec.strings += R"(,"hidden")";
+        spec.extra_top = R"(,"paintDeviceScale":2)";
+        const auto lowered = lower_snapshot(spec, "group-opacity-device-grid", {}, true, 2.0);
+        CHECK(lowered.counts.isolating_groups_nested == 1);
+        CHECK(lowered.counts.isolating_groups_refused == 0);
+        const auto* group = translucent_node(lowered.root);
+        REQUIRE(group != nullptr);
+        REQUIRE(group->children.size() == 1);
+        CHECK(*group->style.opacity == Catch::Approx(0.5f));
+        CHECK(*group->style.left == Catch::Approx(10.625f));
+        const auto& child = group->children.front();
+        CHECK_FALSE(child.style.opacity.has_value());
+        if (clips) {
+            REQUIRE(child.style.clip_rect);
+            CHECK(child.style.clip_rect->x == Catch::Approx(1.5f));
+            CHECK(child.style.clip_rect->width == Catch::Approx(100.0f));
+            CHECK_FALSE(group->style.overflow.has_value());
+        } else {
+            // A mismatched launch scale uses the legacy CSS-edge snap for both
+            // the captured box paint and the opacity containment audit.
+            const auto legacy = lower_snapshot(spec, "group-opacity-legacy", {}, true, 1.0);
+            CHECK(legacy.counts.isolating_groups_nested == 1);
+            CHECK(legacy.counts.isolating_groups_refused == 0);
+        }
+    }
+}
+
+TEST_CASE("device-grid opacity groups use snapped descendant ink for containment",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
+    // Both boxes begin at 10.375 CSS px. At DPR 2 Chromium paints that edge
+    // at 10.5. The containment audit must compare the snapped child ink with
+    // the snapped opacity layer, or it incorrectly refuses the group and
+    // emits the child at full opacity.
+    auto spec = group_spec("[-1,0,1,2,3,2]", kGroupRow, kFilledRow, kFilledRow,
+                           "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
+                           "[0,1,1,2,3,4]");
+    spec.extra_top = R"(,"paintDeviceScale":2)";
+    const auto lowered = lower_snapshot(spec, "group-opacity-device-grid-inward", {},
+                                        /*flatten_to_paint_order=*/true, 2.0);
+
+    CHECK(lowered.counts.isolating_groups_nested == 1);
+    CHECK(lowered.counts.isolating_groups_refused == 0);
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    REQUIRE(group->children.size() == 1);
+    CHECK(*group->style.opacity == Catch::Approx(0.5f));
+    CHECK_FALSE(group->children.front().style.opacity.has_value());
+}
+
+TEST_CASE("device-grid opacity audit keeps transformed descendants on logical bounds",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid]") {
+    // A transformed descendant never receives browser_box_paint_* metadata:
+    // its captured box is already post-transform. The opacity audit must use
+    // that same fractional box, or it can accept a layer whose renderer clips
+    // the child on a different edge.
+    auto spec = group_spec("[-1,0,1,2,3,2]", kGroupRow, "[4,5,8,11,10]", kFilledRow,
+                           "[10.375,10,100,60]", "[10.375,20,40,20]", "[150,10,40,40]",
+                           "[0,1,1,2,3,4]");
+    spec.extra_top = R"(,"paintDeviceScale":2)";
+    const auto lowered = lower_snapshot(spec, "group-opacity-transformed-child", {},
+                                        /*flatten_to_paint_order=*/true, 2.0);
+
+    CHECK(lowered.counts.isolating_groups_nested == 0);
+    CHECK(lowered.counts.isolating_groups_refused == 1);
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    CHECK(group->children.empty());
+    CHECK(attribute(*group, "isolating_group_refused") == "descendant-ink-outside-group");
+}
+
+TEST_CASE("device-grid opacity under a logical ancestor keeps logical layer bounds",
+          "[browser-capture][native-lowering][paint-order][opacity][device-grid][compositing]") {
+    // The mask ancestor disables captured paint rectangles for its subtree.
+    // The opacity group and its child retain the same fractional layout edge;
+    // using the group's snapped edge here would falsely reject the group.
+    const SnapshotSpec spec{
+        .node_names = "[0,1,2,3,3,3,3]",
+        .node_types = "[9,1,1,1,1,1,1]",
+        .parents = "[-1,0,1,2,3,2,4]",
+        .attributes = "[[],[],[],[],[],[],[]]",
+        .layout_nodes = "[0,1,2,3,4,5,6]",
+        .styles = "[[4,5,8,7,10,7],[4,5,8,7,10,7],[4,5,8,7,10,7],"
+                  "[4,5,8,7,10,12],[4,6,8,7,10,7],[4,5,8,7,9,7],[4,5,8,7,9,7]]",
+        .bounds = "[[0,0,200,100],[0,0,200,100],[0,0,200,100],[0,0,200,100],"
+                  "[10.375,10,100,60],[150,10,40,40],[10.375,20,40,20]]",
+        .paint_orders = "[0,1,2,3,4,5,6]",
+        .computed_names = R"(["display","opacity","overflow","transform",)"
+                          R"("background-color","mask-image"])",
+        .strings = R"J("#document","HTML","BODY","DIV","block","1","0.5",)J"
+                   R"J("none","visible","rgb(200, 200, 200)","rgba(0, 0, 0, 0)",)J"
+                   R"J("url(mask.png)")J",
+        .extra_top = R"(,"paintDeviceScale":2)",
+    };
+    const auto lowered = lower_snapshot(spec, "group-opacity-under-mask", {}, true, 2.0);
+
+    const auto* group = translucent_node(lowered.root);
+    REQUIRE(group != nullptr);
+    CHECK(lowered.counts.isolating_groups_refused >= 1);
+    CHECK_FALSE(group->attributes.contains("browser_box_paint_left_px"));
+    REQUIRE(group->children.size() == 1);
+    CHECK_FALSE(group->children.front().style.opacity.has_value());
 }

@@ -4,6 +4,7 @@
 
 #include <choc/text/choc_JSON.h>
 #include <pulp/canvas/text_utf8.hpp>
+#include <pulp/runtime/crypto.hpp>
 
 #include <algorithm>
 #include <array>
@@ -141,9 +142,12 @@ bool is_gradient(const std::string& value) {
     return false;
 }
 
+bool json_number(const choc::value::ValueView& value) {
+    return value.isInt32() || value.isInt64() || value.isFloat32() || value.isFloat64();
+}
+
 int json_int(const choc::value::ValueView& value, int fallback) {
-    if (value.isInt32() || value.isInt64() || value.isFloat() ||
-        value.isFloat32() || value.isFloat64()) {
+    if (json_number(value)) {
         return static_cast<int>(value.getWithDefault<double>(fallback));
     }
     return fallback;
@@ -311,6 +315,13 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
     if (!snapshot.isObject()) return std::nullopt;
 
     CapturedStyleIndex index;
+
+    const auto paint_scale = member(snapshot, "paintDeviceScale");
+    if (json_number(paint_scale)) {
+        const double value = paint_scale.getWithDefault<double>(0.0);
+        if (std::isfinite(value) && value > 0.0)
+            index.paint_device_scale_ = value;
+    }
 
     // Without the request order the style rows cannot be read at all: entry N
     // is meaningless on its own. Refusing here is what keeps an older capture
@@ -578,8 +589,18 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
         font_bytes << fonts_input.rdbuf();
         try {
             const auto report = choc::json::parse(font_bytes.str());
+            // Bind the report to the bytes parsed above. The path only locates
+            // the sidecar and may already contain a different snapshot.
+            const bool has_binding = report.isObject() && report.hasObjectMember("snapshot_sha256");
+            const auto bound_hash = member(report, "snapshot_sha256");
+            const bool matches =
+                bound_hash.isString() &&
+                bound_hash.getString() == pulp::runtime::sha256_hex(snapshot_bytes);
+            // Unbound legacy reports can supply metrics without a scale guarantee.
+            // A present but invalid binding disqualifies the whole report.
             const auto runs = member(report, "runs");
-            if (runs.isArray()) {
+            if ((!has_binding || matches) && runs.isArray()) {
+                index.line_metrics_capture_verified_ = matches;
                 for (uint32_t i = 0; i < runs.size(); ++i) {
                     const auto run = runs[static_cast<int>(i)];
                     if (!run.isObject()) continue;
@@ -590,10 +611,7 @@ std::optional<CapturedStyleIndex> CapturedStyleIndex::load_bytes(std::string_vie
                     if (metrics.isObject()) {
                         const auto ascent = member(metrics, "ascent");
                         const auto descent = member(metrics, "descent");
-                        auto numeric = [](const choc::value::ValueView& v) {
-                            return v.isInt32() || v.isInt64() || v.isFloat32() || v.isFloat64();
-                        };
-                        if (numeric(ascent) && numeric(descent)) {
+                        if (json_number(ascent) && json_number(descent)) {
                             const pulp::view::LineMetrics m{
                                 static_cast<float>(ascent.getWithDefault<double>(0.0)),
                                 static_cast<float>(descent.getWithDefault<double>(0.0))};

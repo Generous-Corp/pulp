@@ -249,6 +249,7 @@ DETERMINISM_FIELDS = (
     "native_layout_sha256",
     "native_render_receipt_sha256",
     "platform_fonts_sha256",
+    "native_platform_fonts_sha256",
     "interaction_plan_sha256",
 )
 
