@@ -23,7 +23,7 @@ set):
 | ViSQOL | Apache-2.0 | `PULP_VISQOL_BIN` | full-reference perceptual MOS-LQO (Layer B) |
 | PEAQ (GstPEAQ / PeaqB) | GPL | `PULP_PEAQ_BIN` | full-reference perceptual ODG (Layer B), copyleft-fenced |
 | AQUA-Tk | GPL-3.0 | `PULP_AQUATK_BIN` | full-reference perceptual ODG (Layer B), copyleft-fenced |
-| aubio | GPL-3.0 | `PULP_AUBIO_BIN` | MIR structural oracle (onset cross-check, advisory) — a feature extractor, NOT a perceptual metric; copyleft-fenced |
+| aubio | GPL-3.0 | `PULP_AUBIO_BIN` | MIR structural oracle (onset count, advisory) — a feature extractor, NOT a perceptual metric; copyleft-fenced |
 | Rubber Band R3 | GPL | — | benchmark reference only, developer-supplied |
 
 No GPL code is compiled or linked into any Pulp artifact, and no committed baseline

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
@@ -21,6 +22,82 @@ def file_digest(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+VELLUM_PROVIDER = "libvellum-gpu.dylib"
+
+
+def pinned_vellum_provider_digest(lock: Path, architectures: str) -> str:
+    from bundle_vellum_sdk import (
+        HEX64, MANIFEST_NAME, MANIFEST_SCHEMA, locked_sdk, staged_sdk_root,
+    )
+    import pulp_lock
+
+    lock_data = pulp_lock.load(lock)
+    provenance_errors = pulp_lock.validate(lock_data)
+    if provenance_errors:
+        raise ValueError(
+            f"invalid Vellum release provenance in {lock}: {'; '.join(provenance_errors)}"
+        )
+
+    platform = {
+        frozenset({"arm64"}): "darwin-arm64",
+        frozenset({"x86_64"}): "darwin-x64",
+        frozenset({"arm64", "x86_64"}): "darwin-universal",
+    }[frozenset(architectures.split(","))]
+    tag, sdk = locked_sdk(lock, platform)
+    if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("invalid pinned Vellum release tag")
+    archive_digest = sdk.get("digest")
+    anchor = sdk.get("manifest_digest")
+    if not all(isinstance(value, str) and HEX64.fullmatch(value)
+               for value in (archive_digest, anchor)):
+        raise ValueError(f"missing or invalid Vellum SDK provenance in {lock} for {platform}")
+    root = Path(os.environ.get("PULP_VELLUM_SDK_ROOT") or Path.home() / ".local/share/pulp/vellum")
+    if platform != "darwin-arm64":
+        root /= platform
+    manifest = staged_sdk_root(root / tag, tag) / MANIFEST_NAME
+    try:
+        data = manifest.read_bytes()
+    except FileNotFoundError as error:
+        raise ValueError(f"missing pinned Vellum SDK manifest at {manifest}; stage the pinned SDK") from error
+    if hashlib.sha256(data).hexdigest() != anchor:
+        raise ValueError(f"Vellum SDK manifest does not match pulp.lock: {manifest}")
+    header, _, records = data.decode("utf-8").partition("\n")
+    if header != f"{MANIFEST_SCHEMA}\t{archive_digest}":
+        raise ValueError(f"invalid pinned Vellum SDK manifest header: {manifest}")
+    member = f"sdk/lib/{VELLUM_PROVIDER}"
+    matches = [row.split("\t") for row in records.splitlines() if row.endswith(f"\t{member}")]
+    if len(matches) != 1 or len(matches[0]) != 3:
+        raise ValueError(f"expected one {member} record in {manifest}")
+    kind, digest, _ = matches[0]
+    if kind not in ("file", "exec") or not HEX64.fullmatch(digest):
+        raise ValueError(f"invalid {member} record in {manifest}")
+    return digest
+
+
+def verify_vellum_providers(lock: Path, architectures: str, bundles: list[Path]) -> None:
+    expected = None
+    for bundle in bundles:
+        if not bundle.exists():
+            continue
+        bundle = bundle.absolute()
+        entries = subprocess.check_output(
+            ["find", "-L", bundle, "-iname", VELLUM_PROVIDER, "-print0"],
+        )
+        for entry in entries.split(b"\0")[:-1]:
+            provider = Path(os.fsdecode(entry))
+            if tuple(part.casefold() for part in provider.parts[-3:-1]) == ("contents", "macos"):
+                raise ValueError(f"development-only Vellum D15 GPU-audio runtime found in {bundle}")
+            relative = provider.relative_to(bundle)
+            if (relative.parts[-3:] != ("Contents", "Frameworks", VELLUM_PROVIDER)
+                    or provider.resolve(strict=True) != bundle.resolve(strict=True) / relative
+                    or not stat.S_ISREG(provider.lstat().st_mode)):
+                raise ValueError(f"unexpected Vellum UI provider path: {provider}")
+            if expected is None:
+                expected = pinned_vellum_provider_digest(lock, architectures)
+            if file_digest(provider) != expected:
+                raise ValueError(f"Vellum UI provider does not match the pinned SDK: {provider}")
 
 
 def bundle_digest(bundle: Path, filters: list[str]) -> str:
@@ -121,7 +198,18 @@ def main() -> int:
     component.add_argument("expanded", type=Path)
     for name in ("package", "identifier", "choice", "install_dir", "bundle", "executable"):
         component.add_argument(name)
+    provider = commands.add_parser("verify-vellum-provider")
+    provider.add_argument("lock", type=Path)
+    provider.add_argument("architectures")
+    provider.add_argument("bundles", nargs="*", type=Path)
     args = parser.parse_args()
+    if args.command == "verify-vellum-provider":
+        try:
+            verify_vellum_providers(args.lock, args.architectures, args.bundles)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            print(f"error: Vellum provider verification: {error}", file=sys.stderr)
+            return 2
+        return 0
     try:
         if args.command == "digest":
             print(bundle_digest(args.bundle, args.filter))
