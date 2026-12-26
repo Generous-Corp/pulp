@@ -224,6 +224,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         policy_document["product_terms"] = ["private product"]
         policy_document["staged_path_compatibility"] = {"private product": ["compat/private-product.json"]}
         (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(policy_document), encoding="utf-8")
+        self.commit(root, "declare staged compatibility path")
         prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
         self._extra_cleanup = prefix
         installed = prefix / "include/pulp/audio/neutral.hpp"
@@ -240,6 +241,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         policy_document["product_terms"] = ["private product"]
         policy_document["staged_path_compatibility"] = {"private product": ["compat/private-product.json"]}
         (root / "docs/policies/sdk-public-surface.json").write_text(json.dumps(policy_document), encoding="utf-8")
+        self.commit(root, "declare staged compatibility path")
         prefix = Path(tempfile.mkdtemp(prefix="pulp-sdk-prefix-"))
         self._extra_cleanup = prefix
         installed = prefix / "include/pulp/audio/neutral.hpp"
