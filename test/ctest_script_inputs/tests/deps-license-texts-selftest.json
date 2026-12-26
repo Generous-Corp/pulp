@@ -29,8 +29,7 @@
    "tools/deps/v8_notices.py",
    "tools/deps/vellum_release.py",
    "tools/packages/test-stubs",
-   "tools/scripts/bundle_vellum_sdk.py",
-   "tools/scripts/release_product_matrix.json"
+   "tools/scripts/bundle_vellum_sdk.py"
   ],
   "kind": "python"
  }
