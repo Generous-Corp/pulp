@@ -56,6 +56,9 @@ class AuthenticatedProvider final : public pulp::test::FakeSharedIoProvider {
   public:
     AuthenticatedProvider() {
         identity = authenticated_fake_identity();
+        // provider_identity() copies this inside a noexcept call, so no string
+        // may allocate: libstdc++ keeps at most 15 characters inline.
+        identity.provider_revision = "fake-v1";
         complete_in_submit = true;
         drain_completes = true;
     }
