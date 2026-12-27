@@ -1,38 +1,17 @@
 #pragma once
 
+#include <pulp/gpu_audio/gpu_a2.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace pulp::gpu_audio::detail {
 
-// Why the A2 model does not run on the GPU. The first cause in this order is
-// the one reported.
-enum class A2Refusal : std::uint8_t {
-    None = 0,
-    NoRecord,
-    // Not readable, truncated, an unknown or missing field, or a summary that
-    // disagrees with the samples. Such a record is never repaired.
-    UnreadableRecord,
-    // A made-up record for tests and examples.
-    SyntheticRecord,
-    WrongSdkBuild,
-    WrongDawnRevision,
-    WrongHardwareModel,
-    WrongMacosBuild,
-    WrongGpu,
-    WrongModelOrSlots,
-    HostCellNotMeasured,
-    MoreInstancesThanMeasured,
-    TooFewSamples,
-    FailedCell,
-    // The host did not say when the result is due.
-    NoCallbackTiming,
-    DeadlineTooTight,
-    ProviderUnavailable,
-};
+using A2Refusal = GpuA2Refusal;
 
 // Least evidence for one cell, per instance, taken at the host's real callback
 // rate. One A2 quantum is 128 frames at 48 kHz, so 112,500 quanta are five
@@ -44,6 +23,14 @@ inline constexpr std::uint64_t kA2MinimumPacedQuanta = 112'500;
 inline constexpr std::uint64_t kA2MinimumPacedCallbacks = 10'000;
 // Time kept free on top of the slowest measured quantum.
 inline constexpr std::uint64_t kA2ReservePercent = 20;
+
+// Pulp cannot count the instances in other processes, so fewer than this many
+// are admitted only on evidence for this many.
+inline constexpr std::uint32_t kA2LeastInstances = 4;
+
+// The first blocks of a new session take several times as long as the rest. The
+// node and the measurement both run this many blocks of silence first.
+inline constexpr std::uint32_t kA2WarmUpBlocks = 8;
 
 enum class A2RecordKind : std::uint8_t { Lite, Full };
 
@@ -112,9 +99,20 @@ bool same_macos_for_a2(std::string_view measured, std::string_view running) noex
 // Host thread, before the first submission. `cell.instances` counts every A2
 // instance that will run at once, this one included. `time_available_ns` runs
 // from submission to the moment the host callback takes the result; zero means
-// that the host stated none.
+// that the host stated none. On None, `needed_ns` receives the time that every
+// block needs: the slowest measured one plus the reserve.
 A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
                                  const A2CalibrationTarget& running, const A2HostCell& cell,
-                                 std::uint64_t time_available_ns) noexcept;
+                                 std::uint64_t time_available_ns,
+                                 std::uint64_t* needed_ns = nullptr) noexcept;
 
 } // namespace pulp::gpu_audio::detail
+
+namespace pulp::gpu_audio {
+class GpuA2Calibration {
+  public:
+    explicit GpuA2Calibration(std::shared_ptr<const detail::A2CalibrationRecord> from) noexcept
+        : record(std::move(from)) {}
+    const std::shared_ptr<const detail::A2CalibrationRecord> record;
+};
+} // namespace pulp::gpu_audio

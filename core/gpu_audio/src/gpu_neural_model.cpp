@@ -161,6 +161,8 @@ GpuNeuralModelResult make_gpu_neural_model(const GpuNeuralModelRequest& request)
                 std::make_unique<detail::A2StreamingBackend>(detail::A2StreamingBackend::Config{
                     .session = *request.a2_gpu,
                     .max_inflight = request.gpu_max_inflight,
+                    .calibration = request.a2_calibration,
+                    .host = request.a2_host,
                     .model_id = std::string(m.model_id),
                     .architecture = std::string(m.architecture),
                     .model_version = std::string(m.model_version),

@@ -868,3 +868,5 @@ TEST_CASE("the A2 factory binds a live CPU oracle shadow to Lite and Full GPU to
         });
     }
 }
+
+#include "gpu_a2_calibrated_node_cases.inc"

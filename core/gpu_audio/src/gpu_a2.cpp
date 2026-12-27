@@ -1,6 +1,8 @@
 #include <pulp/gpu_audio/gpu_a2.hpp>
 
+#include "detail/a2_running_facts.hpp"
 #include "detail/gpu_a2_session_access.hpp"
+#include "detail/shared_io_a2_spec.hpp"
 
 #if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
 #include "detail/dawn_shared_io_a2_program.hpp"
@@ -18,6 +20,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef PULP_GPU_AUDIO_EXPECTED_DAWN_SHA
+#define PULP_GPU_AUDIO_EXPECTED_DAWN_SHA ""
+#endif
+
 namespace pulp::gpu_audio {
 
 namespace {
@@ -25,6 +31,24 @@ constexpr std::array<std::uint32_t, 23> kA2Kernels{6, 6, 6,  6,  6, 6, 6, 6, 6, 
                                                    6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6};
 constexpr std::array<std::uint32_t, 23> kA2Dilations{
     1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239};
+using A2Offsets = std::array<std::uint32_t, 23>;
+
+// `offsets` must outlive the returned spec, which refers to it.
+detail::A2ProgramSpec a2_spec(const GpuA2Session::Config& config, A2Offsets& offsets) noexcept {
+    const auto channels = config.kind == GpuA2Kind::Lite ? 3u : 8u;
+    std::uint32_t offset = channels;
+    for (std::size_t layer = 0; layer < offsets.size(); ++layer) {
+        offsets[layer] = offset;
+        offset += channels * channels * kA2Kernels[layer] + channels * channels + 3u * channels;
+    }
+    return {.kind = config.kind == GpuA2Kind::Lite ? detail::A2Kind::kLite : detail::A2Kind::kFull,
+            .sample_rate = config.sample_rate,
+            .block_size = config.block_size,
+            .kernels = kA2Kernels,
+            .dilations = kA2Dilations,
+            .weights = config.weights,
+            .offsets = {.layers = offsets, .head = offset, .scale = offset + 16u * channels + 1u}};
+}
 } // namespace
 
 struct GpuA2Session::Impl {
@@ -54,10 +78,11 @@ GpuA2Session::CreateResult GpuA2Session::create(const Config& config) noexcept {
                                               nullptr);
 }
 
-GpuA2Session::CreateResult detail::GpuA2SessionAccess::create(const GpuA2Session::Config& config,
-                                                              DawnSharedIoProvider::Fault fault,
-                                                              DawnSharedIoProvider** observer,
-                                                              bool probe_position) noexcept {
+GpuA2Session::CreateResult
+detail::GpuA2SessionAccess::create(const GpuA2Session::Config& config,
+                                   DawnSharedIoProvider::Fault fault,
+                                   DawnSharedIoProvider** observer, bool probe_position,
+                                   DawnSharedIoProvider::StorageKind storage) noexcept {
     if (observer)
         *observer = nullptr;
     GpuA2Session::CreateResult result;
@@ -84,28 +109,13 @@ GpuA2Session::CreateResult detail::GpuA2SessionAccess::create(const GpuA2Session
 #if !defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     (void)fault;
     (void)probe_position;
+    (void)storage;
     result.error = GpuA2SessionError::ProviderUnavailable;
     return result;
 #else
-#ifndef PULP_GPU_AUDIO_EXPECTED_DAWN_SHA
-#define PULP_GPU_AUDIO_EXPECTED_DAWN_SHA ""
-#endif
     try {
-        const auto channels = config.kind == GpuA2Kind::Lite ? 3u : 8u;
-        std::array<std::uint32_t, 23> offsets{};
-        std::uint32_t offset = channels;
-        for (std::size_t layer = 0; layer < offsets.size(); ++layer) {
-            offsets[layer] = offset;
-            offset += channels * channels * kA2Kernels[layer] + channels * channels + 3u * channels;
-        }
-        const detail::A2ProgramSpec spec{
-            .kind = config.kind == GpuA2Kind::Lite ? detail::A2Kind::kLite : detail::A2Kind::kFull,
-            .sample_rate = config.sample_rate,
-            .block_size = config.block_size,
-            .kernels = kA2Kernels,
-            .dilations = kA2Dilations,
-            .weights = config.weights,
-            .offsets = {.layers = offsets, .head = offset, .scale = offset + 16u * channels + 1u}};
+        A2Offsets offsets{};
+        const auto spec = a2_spec(config, offsets);
         if (!detail::validate_a2_spec(spec).accepted()) {
             result.error = GpuA2SessionError::InvalidConfig;
             return result;
@@ -114,6 +124,7 @@ GpuA2Session::CreateResult detail::GpuA2SessionAccess::create(const GpuA2Session
         auto created = detail::DawnSharedIoProvider::create(
             {.expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
              .fault = fault,
+             .storage_kind = storage,
              .enable_a2_position_probe_for_testing = probe_position});
         if (!created.provider) {
             result.error = GpuA2SessionError::ProviderUnavailable;
@@ -136,7 +147,8 @@ GpuA2Session::CreateResult detail::GpuA2SessionAccess::create(const GpuA2Session
         if (!impl->session->prepare({std::move(created.provider), std::move(program)},
                                     {.slots = config.slots,
                                      .input_bytes_per_slot = bytes,
-                                     .output_bytes_per_slot = bytes})) {
+                                     .output_bytes_per_slot = bytes,
+                                     .storage_kind = storage})) {
             impl->program = nullptr;
             impl->failed = true;
             result.error = GpuA2SessionError::PreparationFailed;
@@ -175,11 +187,22 @@ detail::GpuA2SessionAccess::provider_identity(const GpuA2Session& session) noexc
     return Identity{.provider = std::move(identity),
                     .device_owner_generation = owner->device_owner_generation(),
                     .epoch = session.epoch(),
-                    .configured_revision_verified = !expected.empty()};
+                    .configured_revision_verified = !expected.empty(),
+                    .imported_memory = owner->storage_kind() ==
+                                       DawnSharedIoProvider::StorageKind::ImportedHostPointer};
 #else
     (void)session;
     return std::nullopt;
 #endif
+}
+
+std::string detail::GpuA2SessionAccess::program_sha256(const GpuA2Session::Config& config) {
+    A2Offsets offsets{};
+    return a2_program_sha256(a2_spec(config, offsets));
+}
+
+std::string_view detail::GpuA2SessionAccess::expected_dawn_revision() noexcept {
+    return PULP_GPU_AUDIO_EXPECTED_DAWN_SHA;
 }
 
 bool detail::GpuA2SessionAccess::identity_current(const GpuA2Session& session,

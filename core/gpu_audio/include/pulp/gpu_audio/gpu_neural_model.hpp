@@ -79,10 +79,14 @@ struct GpuNeuralModelRequest {
     /// session has at least two slots, else one.
     std::uint32_t gpu_max_inflight = 0;
     /// Optional A2 model for the GPU: one stream, so one channel kernel, and
-    /// family Custom. DIAGNOSTIC AND UNCALIBRATED: Pulp cannot yet prove that
-    /// A2 meets a realtime deadline on this machine, so the node always runs
-    /// its CPU model, reported Degraded.
+    /// family Custom. The GPU runs it only when `a2_calibration` was measured
+    /// with this SDK, machine and host setup. Otherwise the node runs its CPU
+    /// model, reported Degraded, and a2_status() says why.
     const GpuA2Session::Config* a2_gpu = nullptr;
+    /// With `a2_gpu` only. Pass what read_gpu_a2_calibration() returned, also
+    /// when it refused the record: the node then reports that cause.
+    GpuA2CalibrationResult a2_calibration{};
+    GpuA2HostSetup a2_host{};
 };
 
 enum class GpuNeuralModelError : std::uint8_t {

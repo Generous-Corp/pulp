@@ -1,6 +1,8 @@
 #include "wavenet_streaming_backend.hpp"
 
+#include "a2_running_facts.hpp"
 #include "a2_streaming_backend.hpp"
+#include "callback_deadline.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -275,10 +277,11 @@ bool WaveNetStreamingBackend::release() noexcept {
 
 // The A2 backend lives here because this source already uses the streaming
 // interface and its audio buffer types.
-A2StreamingBackend::A2StreamingBackend(const Config& config) : config_(config) {
-    if (GpuA2SessionAccess::valid_weight_storage(config.session.kind, config.session.weights.data(),
-                                                 config.session.weights.size()))
-        weights_.assign(config.session.weights.begin(), config.session.weights.end());
+A2StreamingBackend::A2StreamingBackend(Config config) : config_(std::move(config)) {
+    const auto& source = config_.session.weights;
+    if (GpuA2SessionAccess::valid_weight_storage(config_.session.kind, source.data(),
+                                                 source.size()))
+        weights_.assign(source.begin(), source.end());
     config_.session.weights = weights_;
     if (config_.max_inflight == 0)
         config_.max_inflight = 2;
@@ -288,9 +291,77 @@ A2StreamingBackend::~A2StreamingBackend() {
     (void)release();
 }
 
+void A2StreamingBackend::refuse(A2Refusal cause) noexcept {
+    auto expected = A2Refusal::None;
+    (void)refusal_.compare_exchange_strong(expected, cause, std::memory_order_acq_rel);
+}
+
+void A2StreamingBackend::refuse_running(A2Refusal cause) noexcept {
+    refuse(cause);
+    close_delivery();
+}
+
+A2CalibrationTarget
+A2StreamingBackend::running_target(const GpuA2SessionAccess::Identity* gpu) const {
+    const auto stamp = a2_source_stamp();
+    const auto machine = a2_machine();
+    const auto& session = config_.session;
+    A2CalibrationTarget running{
+        .sdk_revision = std::string(stamp.revision),
+        .sdk_modified = stamp.modified,
+        .dawn_revision = std::string(GpuA2SessionAccess::expected_dawn_revision()),
+        .program_sha256 = GpuA2SessionAccess::program_sha256(session),
+        .hardware_model = machine.hardware_model,
+        .macos_build = machine.macos_build,
+        .kind = session.kind == GpuA2Kind::Lite ? A2RecordKind::Lite : A2RecordKind::Full,
+        .model_sample_rate = session.sample_rate,
+        .model_block_size = session.block_size,
+        .slots = session.slots};
+    if (gpu != nullptr) {
+        running.gpu_name = gpu->provider.adapter_name;
+        running.gpu_vendor_id = gpu->provider.adapter_vendor_id;
+        running.gpu_device_id = gpu->provider.adapter_device_id;
+        running.native_device_id = gpu->provider.native_runtime_device_id;
+        running.native_authenticated = gpu->provider.native_runtime_authenticated;
+    }
+    return running;
+}
+
+A2Refusal A2StreamingBackend::calibration_refusal(std::uint32_t lead_blocks,
+                                                  const GpuA2SessionAccess::Identity* gpu) {
+    const auto& [calibration, unread] = config_.calibration;
+    if (!calibration || !calibration->record || unread != A2Refusal::None)
+        return unread == A2Refusal::None ? A2Refusal::NoRecord : unread;
+    // A record describes shared memory only.
+    if (gpu != nullptr && !gpu->imported_memory)
+        return A2Refusal::ProviderUnavailable;
+    const auto& record = *calibration->record;
+    auto running = running_target(gpu);
+    if (gpu == nullptr) {
+        running.gpu_name = record.target.gpu_name;
+        running.gpu_vendor_id = record.target.gpu_vendor_id;
+        running.gpu_device_id = record.target.gpu_device_id;
+        running.native_device_id = record.target.native_device_id;
+        running.native_authenticated = record.target.native_authenticated;
+    }
+    const auto& host = config_.host;
+    const A2HostCell cell{
+        .sample_rate = host.host_sample_rate,
+        .block_size = host.host_block_size,
+        .instances = host.instances == 0 ? 0 : std::max(host.instances, kA2LeastInstances)};
+    return a2_calibration_refusal(
+        &record, running, cell,
+        least_delivery_time_ns(host.min_callback_gap_ns, host.max_blocks_per_callback, lead_blocks),
+        &needed_ns_);
+}
+
 bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcept {
-    if (!admitted() || prepared_ || session_ || !valid_streaming_prepare_context(context) ||
-        config_.model_id.empty() || config_.architecture.empty() || config_.model_version.empty() ||
+    if (prepared_ || session_)
+        return false;
+    refusal_.store(A2Refusal::None, std::memory_order_release);
+    needed_ns_ = 0;
+    if (!valid_streaming_prepare_context(context) || config_.model_id.empty() ||
+        config_.architecture.empty() || config_.model_version.empty() ||
         config_.artifact_sha256.empty() || context.spec->model_id != config_.model_id ||
         context.spec->architecture != config_.architecture ||
         context.spec->model_version != config_.model_version ||
@@ -301,14 +372,21 @@ bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcep
         config_.session.weights.size() != gpu_a2_weight_count(config_.session.kind) ||
         config_.session.slots < 2 || config_.session.slots > 64 || config_.max_inflight == 0 ||
         config_.max_inflight > config_.session.slots || context.spec->input_channels != 1 ||
-        context.spec->output_channels != 1)
+        context.spec->output_channels != 1) {
+        refuse(A2Refusal::WrongModelOrSlots);
         return false;
+    }
     try {
+        refuse(calibration_refusal(context.lead_blocks, nullptr));
+        if (refusal() != A2Refusal::None)
+            return false;
+        // Every way out from here, except the last one, is the provider's.
+        refuse(A2Refusal::ProviderUnavailable);
 #if !defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
-        (void)context;
         return false;
 #else
-        auto created = GpuA2SessionAccess::create(config_.session, config_.fault, nullptr);
+        auto created = GpuA2SessionAccess::create(config_.session, config_.fault, nullptr, false,
+                                                  config_.storage);
         const bool created_ok = static_cast<bool>(created);
         if (created.session)
             session_ = std::move(created.session);
@@ -316,6 +394,10 @@ bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcep
             return false;
         identity_ = GpuA2SessionAccess::provider_identity(*session_);
         if (!identity_ || !GpuA2SessionAccess::identity_current(*session_, *identity_))
+            return false;
+        const auto cause = calibration_refusal(context.lead_blocks, &*identity_);
+        refusal_.store(cause, std::memory_order_release);
+        if (cause != A2Refusal::None)
             return false;
         block_size_ = config_.session.block_size;
         scratch_.assign(block_size_, 0.0f);
@@ -328,9 +410,12 @@ bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcep
         device_lost_ = false;
         restore_provider_identity();
         prepared_ = session_->prepared() && session_epoch_ != 0;
+        refusal_.store(prepared_ ? A2Refusal::None : A2Refusal::ProviderUnavailable,
+                       std::memory_order_release);
         return prepared_;
 #endif
     } catch (...) {
+        refuse(A2Refusal::ProviderUnavailable);
         return false;
     }
 }
@@ -343,17 +428,24 @@ void A2StreamingBackend::observe_terminal_failure() noexcept {
         revoke_provider_identity();
 }
 
+std::uint64_t A2StreamingBackend::clock_ns() const noexcept {
+    return now_ns();
+}
+
 StreamingAdmission A2StreamingBackend::enqueue_validated(const StreamingBlock& block) noexcept {
     if (!prepared_ || provider_identity_revoked() || epoch_ == 0 || count_ == slots_.size() ||
         block.stamp.epoch != epoch_ || block.input_channels != 1 || block.output_channels != 1 ||
         block.frames != block_size_ || block.input_frame_stride != 1 ||
         block.output_frame_stride != 1)
         return StreamingAdmission::Rejected;
-    if (block.deadline_ns == 0) {
-        // Unknown, so nothing could tell whether the result is late.
-        close_delivery();
+    // The largest deadline is for silence run at prepare.
+    const auto now = clock_ns();
+    if (block.deadline_ns == 0)
+        refuse_running(A2Refusal::NoCallbackTiming);
+    else if (block.deadline_ns <= now || block.deadline_ns - now < needed_ns_)
+        refuse_running(A2Refusal::DeadlineMissed);
+    if (refusal() != A2Refusal::None)
         return StreamingAdmission::Rejected;
-    }
     auto& slot = slots_[(head_ + count_) % slots_.size()];
     slot.reset();
     slot.stamp = block.stamp;
@@ -368,13 +460,14 @@ StreamingAdmission A2StreamingBackend::enqueue_validated(const StreamingBlock& b
     }
     slot.occupied = true;
     ++count_;
+    ++submitted_;
     return StreamingAdmission::Accepted;
 }
 
 std::size_t A2StreamingBackend::service_until(std::uint64_t deadline_ns) noexcept {
     if (!prepared_ || !session_)
         return 0;
-    const auto start = now_ns();
+    const auto start = clock_ns();
     // A later physical completion can wait behind the oldest sequence.
     // Report progress once, when observed, regardless of ordered delivery.
     const auto progress = deadline_ns > start ? session_->service_until(start, deadline_ns)
@@ -406,11 +499,11 @@ std::size_t A2StreamingBackend::service_until(std::uint64_t deadline_ns) noexcep
             revoke_provider_identity();
             slot->disposition = device_lost_ ? StreamingBackendTerminalDisposition::DeviceLost
                                              : StreamingBackendTerminalDisposition::ProviderFailed;
-        } else if (result->late || now_ns() > slot->deadline_ns) {
+        } else if (result->late || clock_ns() > slot->deadline_ns) {
             // The session compares with the time this service began, so look at
             // the clock again. A2 needs every block in order, so one late block
             // ends GPU delivery, also of the blocks already on their way.
-            close_delivery();
+            refuse_running(A2Refusal::DeadlineMissed);
             slot->disposition = StreamingBackendTerminalDisposition::ProviderFailed;
         } else {
             std::copy_n(scratch_.data(), block_size_, slot->output.data());

@@ -249,10 +249,15 @@ bool same_macos_for_a2(std::string_view measured, std::string_view running) noex
 
 A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
                                  const A2CalibrationTarget& running, const A2HostCell& cell,
-                                 std::uint64_t time_available_ns) noexcept {
+                                 std::uint64_t time_available_ns,
+                                 std::uint64_t* needed_ns) noexcept {
     if (record == nullptr)
         return A2Refusal::NoRecord;
     const auto& measured = record->target;
+    // Before the build: another model also has another program hash.
+    if (measured.kind != running.kind || measured.model_sample_rate != running.model_sample_rate ||
+        measured.model_block_size != running.model_block_size || measured.slots != running.slots)
+        return A2Refusal::WrongModelOrSlots;
     if (measured.sdk_modified || running.sdk_modified || !lower_hex(running.sdk_revision, 40) ||
         measured.sdk_revision != running.sdk_revision ||
         measured.program_sha256 != running.program_sha256)
@@ -263,11 +268,6 @@ A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
         return A2Refusal::WrongHardwareModel;
     if (!same_macos_for_a2(measured.macos_build, running.macos_build))
         return A2Refusal::WrongMacosBuild;
-    if (!same_gpu(measured, running))
-        return A2Refusal::WrongGpu;
-    if (measured.kind != running.kind || measured.model_sample_rate != running.model_sample_rate ||
-        measured.model_block_size != running.model_block_size || measured.slots != running.slots)
-        return A2Refusal::WrongModelOrSlots;
 
     // The measured count that covers this one with the fewest extra instances.
     const A2CalibrationCell* match = nullptr;
@@ -296,7 +296,76 @@ A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
     constexpr auto kScale = 10 * (100 + kA2ReservePercent);
     if (match->worst_us > time_available_ns / kScale)
         return A2Refusal::DeadlineTooTight;
+    if (!same_gpu(measured, running))
+        return A2Refusal::WrongGpu;
+    if (needed_ns != nullptr)
+        *needed_ns = match->worst_us * kScale;
     return A2Refusal::None;
 }
 
 } // namespace pulp::gpu_audio::detail
+
+namespace pulp::gpu_audio {
+
+GpuA2CalibrationResult read_gpu_a2_calibration(std::span<const std::byte> json) noexcept {
+    auto read =
+        detail::read_a2_calibration({reinterpret_cast<const char*>(json.data()), json.size()});
+    if (!read.record)
+        return {.refusal = read.refusal};
+    try {
+        return {.calibration = std::make_shared<const GpuA2Calibration>(std::move(read.record)),
+                .refusal = GpuA2Refusal::None};
+    } catch (...) {
+        return {.refusal = GpuA2Refusal::UnreadableRecord};
+    }
+}
+
+const char* gpu_a2_refusal_name(GpuA2Refusal refusal) noexcept {
+    switch (refusal) {
+    case GpuA2Refusal::None:
+        return "none";
+    case GpuA2Refusal::NoRecord:
+        return "no_record";
+    case GpuA2Refusal::UnreadableRecord:
+        return "unreadable_record";
+    case GpuA2Refusal::SyntheticRecord:
+        return "synthetic_record";
+    case GpuA2Refusal::WrongModelOrSlots:
+        return "wrong_model_or_slots";
+    case GpuA2Refusal::WrongSdkBuild:
+        return "wrong_sdk_build";
+    case GpuA2Refusal::WrongDawnRevision:
+        return "wrong_dawn_revision";
+    case GpuA2Refusal::WrongHardwareModel:
+        return "wrong_hardware_model";
+    case GpuA2Refusal::WrongMacosBuild:
+        return "wrong_macos_build";
+    case GpuA2Refusal::HostCellNotMeasured:
+        return "host_cell_not_measured";
+    case GpuA2Refusal::MoreInstancesThanMeasured:
+        return "more_instances_than_measured";
+    case GpuA2Refusal::TooFewSamples:
+        return "too_few_samples";
+    case GpuA2Refusal::FailedCell:
+        return "failed_cell";
+    case GpuA2Refusal::NoCallbackTiming:
+        return "no_callback_timing";
+    case GpuA2Refusal::DeadlineTooTight:
+        return "deadline_too_tight";
+    case GpuA2Refusal::WrongGpu:
+        return "wrong_gpu";
+    case GpuA2Refusal::ProviderUnavailable:
+        return "provider_unavailable";
+    case GpuA2Refusal::ProviderDisabled:
+        return "provider_disabled";
+    case GpuA2Refusal::DeadlineMissed:
+        return "deadline_missed";
+    case GpuA2Refusal::DeliveryStopped:
+        return "delivery_stopped";
+    case GpuA2Refusal::NotPrepared:
+        return "not_prepared";
+    }
+    return "unknown";
+}
+
+} // namespace pulp::gpu_audio
