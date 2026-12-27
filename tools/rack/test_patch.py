@@ -4627,6 +4627,8 @@ def main():
     repair_bad, repair_ran = \
         test_deterministic_repair.check_deterministic_repairs()
     identity_bad, identity_ran = check_identity_repair()
+    import test_lfo_offset_switch
+    lfo_bad, lfo_ran = test_lfo_offset_switch.check_lfo_offset_switch()
     # Lives in its own file (test_patch.py is far over the size ceiling), and
     # is called HERE as well as from its own main() -- before the skip below,
     # for the reason stated at the top of this function.
@@ -4655,11 +4657,11 @@ def main():
     # another lane's checks while the total still reads healthy.
     acq_bad += (vp_bad + mel_bad + domain_bad + beh_bad + aff_bad +
                 activation_bad + horizon_bad + repair_bad + intent_bad +
-                identity_bad +
+                identity_bad + lfo_bad +
                 ln_bad + rl_bad + ip_bad + rp_bad + sf_bad + hand_bad)
     acq_ran += (vp_ran + mel_ran + domain_ran + beh_ran + aff_ran +
                 activation_ran + horizon_ran + repair_ran + intent_ran +
-                identity_ran +
+                identity_ran + lfo_ran +
                 ln_ran + rl_ran + ip_ran + rp_ran + sf_ran + hand_ran)
     layout_bad += parts_bad + acq_bad; layout_ran += parts_ran + acq_ran
 

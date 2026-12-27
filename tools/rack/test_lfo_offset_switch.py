@@ -158,5 +158,12 @@ class LfoOffsetSwitchTests(unittest.TestCase):
         self.assertEqual(base, original_base)
 
 
+def check_lfo_offset_switch() -> tuple[int, int]:
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+        LfoOffsetSwitchTests)
+    result = unittest.TextTestRunner(verbosity=0).run(suite)
+    return int(not result.wasSuccessful()), result.testsRun
+
+
 if __name__ == "__main__":
     unittest.main()
