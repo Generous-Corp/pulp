@@ -171,7 +171,7 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
     def test_the_repo_list_drives_the_repo_legs(self) -> None:
         matrix = ProductMatrix.load(DEFAULT_MATRIX_PATH)
         on = {p for p, v in self.policies(matrix).items() if v == "ON"}
-        locked = json.loads((REPO_ROOT / "pulp.lock").read_text())["vellum"]["sdk"]
+        locked = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))["vellum"]["sdk"]
         self.assertEqual(on, set(matrix.ui_from_vellum_platforms) & set(matrix.active_platforms) & set(locked))
 
     def test_an_empty_or_absent_list_turns_every_leg_off(self) -> None:
@@ -396,7 +396,7 @@ class RunnerUiMode(unittest.TestCase):
         matrix = ProductMatrix.load(DEFAULT_MATRIX_PATH)
         for platform, runner in RUNNERS.items():
             with self.subTest(platform=platform):
-                locked = json.loads((REPO_ROOT / "pulp.lock").read_text())["vellum"]["sdk"]
+                locked = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))["vellum"]["sdk"]
                 expected = "ON" if platform in matrix.ui_from_vellum_platforms and platform in locked else "OFF"
                 self.assertEqual(self.run_main("--runner-ui-mode", *runner), (0, expected))
 

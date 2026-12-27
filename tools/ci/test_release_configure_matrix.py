@@ -357,8 +357,8 @@ class ScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cmake = root / "CMakeLists.txt"
-            cmake.write_text('file(READ "${PROJECT_SOURCE_DIR}/input.json" data)\n')
-            (root / "actual.json").write_text("{}")
+            cmake.write_text('file(READ "${PROJECT_SOURCE_DIR}/input.json" data)\n', encoding="utf-8")
+            (root / "actual.json").write_text("{}", encoding="utf-8")
             (root / "input.json").symlink_to("actual.json")
             with mock.patch.object(rcm, "_tracked_cmake_files", return_value=[cmake]):
                 self.assertEqual(rcm.configure_inputs(root), {"input.json", "actual.json"})
@@ -535,7 +535,7 @@ class RunTests(unittest.TestCase):
         for key in ("NODE_OPTIONS", "node_options", "GITHUB_WORKSPACE", "RUNNER_TEMP"):
             with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "env"
-                path.write_text(f"{key}=value\n")
+                path.write_text(f"{key}=value\n", encoding="utf-8")
                 with self.assertRaisesRegex(rcm.PlanError, "unsupported GITHUB_ENV"):
                     rcm.read_env_file(path)
 

@@ -140,7 +140,7 @@ class RuleAgreement(DefaultCase):
         cmake, python = self.answers()
         self.assertEqual(cmake, python)
         listed = set(ProductMatrix.load(self.matrix).ui_from_vellum_platforms)
-        locked = set(json.loads(self.lock.read_text())["vellum"]["sdk"])
+        locked = set(json.loads(self.lock.read_text(encoding="utf-8"))["vellum"]["sdk"])
         self.assertEqual({p for p, mode in python.items() if mode == "ON"}, listed & locked)
 
     def test_a_listed_platform_without_a_pin_agrees(self) -> None:
@@ -148,7 +148,7 @@ class RuleAgreement(DefaultCase):
         self.assert_listed_platforms_are_on()
 
     def test_invalid_matrix_json_is_refused(self) -> None:
-        self.matrix.write_text("{invalid")
+        self.matrix.write_text("{invalid", encoding="utf-8")
         self.cmake(error="Invalid release matrix JSON")
 
     def test_an_unreadable_file_is_refused(self) -> None:
