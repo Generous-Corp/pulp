@@ -71,6 +71,7 @@ class SharedIoComputePlan {
         std::uint64_t predicted_ns = 0;
         SharedIoCalibrationIdentity calibration_identity;
         SharedIoCalibrationProvenance provenance;
+        const SharedIoCalibrationProvenance* provenance_ref = nullptr;
         bool provider_authenticated = false;
         bool synchronized = false;
         bool predictor_underestimate = false;
@@ -159,6 +160,14 @@ class SharedIoComputePlan {
             return {};
         std::vector<LifecycleReceipt> result(lifecycle_receipts_.begin(),
                                              lifecycle_receipts_.end());
+        // The caller may keep these receipts longer than this plan. Any copy
+        // here can throw, so only the caller's records change until all are
+        // done; a failed call leaves every receipt for the next one.
+        for (auto& receipt : result) {
+            if (receipt.provenance_ref != nullptr)
+                receipt.provenance = *receipt.provenance_ref;
+            receipt.provenance_ref = nullptr;
+        }
         lifecycle_receipts_.clear();
         return result;
     }
@@ -170,7 +179,8 @@ class SharedIoComputePlan {
         for (const auto& receipt : lifecycle_receipts_) {
             SharedIoCalibrationObservation observation;
             observation.identity = receipt.calibration_identity;
-            observation.provenance = receipt.provenance;
+            observation.provenance =
+                receipt.provenance_ref != nullptr ? *receipt.provenance_ref : receipt.provenance;
             observation.generation = receipt.generation;
             observation.sequence = receipt.sequence;
             observation.worker_ns =
@@ -236,6 +246,8 @@ class SharedIoComputePlan {
     void record_terminal(const SharedIoSlotLedger::SlotToken& token,
                          SharedIoArena::CompletionStatus status) noexcept;
     void record_calibration(LifecycleReceipt&) noexcept;
+    bool service_identity_matches() const noexcept;
+    void invalidate_calibration() noexcept;
     LifecycleReceipt* receipt_for(const SharedIoSlotLedger::SlotToken&) noexcept;
 
     SharedIoArena arena_;
@@ -244,10 +256,12 @@ class SharedIoComputePlan {
     SharedIoCalibrationIdentity calibration_identity_;
     SharedIoCalibrationProvenance calibration_provenance_;
     SharedIoProviderIdentity provider_identity_snapshot_;
+    SharedIoProviderIdentity service_identity_snapshot_;
     bool authenticated_calibration_ = false;
     std::uint64_t calibration_max_age_ns_ = 0;
     bool provider_authenticated_ = false;
     std::uint64_t last_calibration_ns_ = 0;
+    bool service_identity_bound_ = false;
     std::vector<Pending> pending_;
     std::vector<Completion> completions_;
     std::vector<LifecycleReceipt> lifecycle_receipts_;

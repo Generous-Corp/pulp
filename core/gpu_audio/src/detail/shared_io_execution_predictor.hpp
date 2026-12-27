@@ -38,13 +38,20 @@ struct SharedIoCalibrationProvenance {
     std::uint64_t adapter_device_id = 0;
     std::string native_runtime_name;
     std::string native_runtime_backend;
+    std::uint64_t native_runtime_registry_id = 0;
+    std::uint64_t native_runtime_device_id = 0;
     bool native_runtime_authenticated = false;
 
+    // Both sides must report the same PCI device ID, or both none, as Apple
+    // Silicon does. The live registry ID tells devices apart either way.
+    bool device_id_consistent() const noexcept {
+        return native_runtime_device_id == adapter_device_id;
+    }
     bool valid() const noexcept {
         return !source_revision.empty() && !provider_revision.empty() && !adapter_name.empty() &&
-               !adapter_backend.empty() && adapter_vendor_id != 0 && adapter_device_id != 0 &&
+               !adapter_backend.empty() && adapter_vendor_id != 0 && device_id_consistent() &&
                !native_runtime_name.empty() && !native_runtime_backend.empty() &&
-               native_runtime_authenticated;
+               native_runtime_registry_id != 0 && native_runtime_authenticated;
     }
     friend bool operator==(const SharedIoCalibrationProvenance&,
                            const SharedIoCalibrationProvenance&) = default;
@@ -62,6 +69,9 @@ enum class SharedIoPredictionRefusal : std::uint8_t {
 struct SharedIoCalibrationObservation {
     SharedIoCalibrationIdentity identity;
     SharedIoCalibrationProvenance provenance;
+    // Service-time records borrow the plan-owned immutable provenance. Quiescent
+    // extraction materializes provenance into the owning field above.
+    const SharedIoCalibrationProvenance* provenance_ref = nullptr;
     std::uint64_t generation = 0;
     std::uint64_t sequence = 0;
     std::uint64_t worker_ns = 0;
@@ -83,8 +93,11 @@ struct SharedIoCalibrationObservation {
         return worker_ns != 0 && submitted_ns >= worker_ns && terminal_ns >= submitted_ns &&
                visible_ns >= terminal_ns;
     }
+    constexpr const SharedIoCalibrationProvenance& effective_provenance() const noexcept {
+        return provenance_ref != nullptr ? *provenance_ref : provenance;
+    }
     constexpr bool valid() const noexcept {
-        return identity.valid() && provenance.valid() && generation != 0 &&
+        return identity.valid() && effective_provenance().valid() && generation != 0 &&
                provider_authenticated && terminal_success && !late && !stale && !discarded &&
                !device_lost && output_acquired && output_released && lifecycle_valid &&
                timestamps_synchronized();
@@ -127,8 +140,11 @@ class SharedIoExecutionPredictor final {
             config_.minimum_samples = 1;
     }
 
-    void bind_identity(SharedIoCalibrationIdentity identity) noexcept {
+    void bind_identity(SharedIoCalibrationIdentity identity, std::uint64_t registry_id) noexcept {
+        if (identity != expected_identity_ || registry_id != expected_registry_id_)
+            reset();
         expected_identity_ = identity;
+        expected_registry_id_ = registry_id;
     }
 
     void reset() noexcept {
@@ -169,7 +185,10 @@ class SharedIoExecutionPredictor final {
 
     bool observe(const SharedIoCalibrationObservation& observation) noexcept {
         if (!config_.enabled || !expected_identity_.valid() ||
-            observation.identity != expected_identity_ || !observation.valid()) {
+            observation.identity != expected_identity_ ||
+            observation.effective_provenance().native_runtime_registry_id !=
+                expected_registry_id_ ||
+            !observation.valid()) {
             if (rejected_observations_ != UINT64_MAX)
                 ++rejected_observations_;
             return false;
@@ -241,6 +260,7 @@ class SharedIoExecutionPredictor final {
     std::uint64_t underestimates_ = 0;
     std::uint64_t rejected_observations_ = 0;
     SharedIoCalibrationIdentity expected_identity_;
+    std::uint64_t expected_registry_id_ = 0;
 };
 
 } // namespace pulp::gpu_audio::detail

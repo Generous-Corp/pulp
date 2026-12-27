@@ -262,6 +262,10 @@ on a real PR. Do them in order.
    different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |
@@ -499,7 +503,11 @@ build in the mode is not written in `build.yml`: its Configure step asks
 `release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
 reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
 that also sets each release leg's mode, and exports the answer as
-`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. Do not reintroduce a
+`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. A platform is ON only when
+it is in that list and `pulp.lock` pins a Vellum SDK for it. Adding a platform to
+the lock alone turns nothing on; list it once Pulp has been built in the mode
+there. `tools/cmake/PulpVellumUiDefault.cmake` applies the same rule in CMake, and
+`tools/scripts/test_vellum_ui_default.py` checks that the two agree. Do not reintroduce a
 `RUNNER_ARCH` test for the mode; a runner OS or architecture with no release
 platform fails the configure. The mode refuses
 the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn

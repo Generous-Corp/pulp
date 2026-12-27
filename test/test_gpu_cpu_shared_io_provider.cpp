@@ -1,6 +1,7 @@
 #include "detail/cpu_shared_io_provider.hpp"
 #include "detail/nam_tcn_artifact.hpp"
 #include "detail/shared_io_program_session.hpp"
+#include "detail/shared_io_provider_identity.hpp"
 #include "detail/shared_io_stamped_bridge.hpp"
 
 #include <pulp/gpu_audio/gpu_audio_capability.hpp>
@@ -23,6 +24,11 @@ using pulp::gpu_audio::GpuAudioProvider;
 using pulp::gpu_audio::detail::CpuSharedIoArenaProvider;
 using pulp::gpu_audio::detail::CpuSharedIoConvolutionSessionCreateResult;
 using pulp::gpu_audio::detail::create_cpu_shared_io_convolution_session;
+using pulp::gpu_audio::detail::identify_native_metal;
+using pulp::gpu_audio::detail::native_runtime_allows_adapter;
+using pulp::gpu_audio::detail::native_runtime_identity_matches_adapter;
+using pulp::gpu_audio::detail::NativeRuntimeIdentity;
+using pulp::gpu_audio::detail::ObservedMetalDevice;
 using pulp::gpu_audio::detail::SharedIoArena;
 using pulp::gpu_audio::detail::SharedIoArenaProvider;
 using pulp::gpu_audio::detail::SharedIoConvolutionSession;
@@ -120,6 +126,99 @@ TEST_CASE("CPU shared-I/O provider reports its own authenticated identity",
     CHECK_FALSE(provider.device_lost());
     std::uint64_t elapsed = 0;
     CHECK_FALSE(provider.gpu_elapsed_ns({}, elapsed));
+}
+
+TEST_CASE("A2 provider identity accepts a matched observer with valid PCI",
+          "[gpu_audio][a2][identity]") {
+    NativeRuntimeIdentity observer{.authenticated = true,
+                                   .name = "Apple GPU",
+                                   .backend = "Metal",
+                                   .revision = "metal-registry-1",
+                                   .registry_id = 1,
+                                   .vendor_id = 0x106b,
+                                   .device_id = 7};
+    CHECK(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+}
+
+TEST_CASE("Native Metal observation separates contradicted from unavailable",
+          "[gpu_audio][shared_io][identity][negative]") {
+    enum class Result { Authenticated, Unavailable, Contradicted };
+    const ObservedMetalDevice base{.name = "Apple GPU", .registry_id = 1, .vendor_id = 0x106b};
+    const auto judge = [](const ObservedMetalDevice& seen, std::uint64_t adapter_device,
+                          std::uint64_t adapter_vendor = 0x106b) {
+        const auto native =
+            identify_native_metal(seen, "Apple GPU", adapter_vendor, adapter_device);
+        CHECK_FALSE((native.authenticated && native.contradicted));
+        CHECK(native_runtime_allows_adapter(native, "Apple GPU", "metal", adapter_vendor,
+                                            adapter_device) == !native.contradicted);
+        return native.contradicted    ? Result::Contradicted
+               : native.authenticated ? Result::Authenticated
+                                      : Result::Unavailable;
+    };
+    CHECK(judge(base, 0) == Result::Authenticated);
+    auto seen = base;
+    seen.device_id = 7;
+    CHECK(judge(seen, 7) == Result::Authenticated);
+    seen.device_id = 8;
+    CHECK(judge(seen, 7) == Result::Contradicted);
+    // The adapter reports an ID the IORegistry did not give.
+    CHECK(judge(base, 7) == Result::Unavailable);
+    seen = base;
+    seen.vendor_id = 0;
+    CHECK(judge(seen, 0) == Result::Authenticated);
+    CHECK(judge(seen, 7) == Result::Unavailable);
+    // A device ID counts without a vendor ID.
+    seen.device_id = 8;
+    CHECK(judge(seen, 7) == Result::Contradicted);
+    CHECK(judge(seen, 0) == Result::Unavailable);
+    seen = base;
+    seen.device_id = 8;
+    CHECK(judge(seen, 0) == Result::Unavailable);
+    seen = base;
+    seen.vendor_id = 0x1002;
+    CHECK(judge(seen, 0) == Result::Contradicted);
+    seen = base;
+    seen.name = "Another GPU";
+    CHECK(judge(seen, 0) == Result::Contradicted);
+    // What is missing does not hide what differs.
+    for (const bool nameless : {true, false}) {
+        CAPTURE(nameless);
+        seen = base;
+        if (nameless)
+            seen.name.clear();
+        else
+            seen.registry_id = 0;
+        CHECK(judge(seen, 0) == Result::Unavailable);
+        seen.device_id = 8;
+        CHECK(judge(seen, 7) == Result::Contradicted);
+    }
+    // This observer authenticates only Apple devices.
+    seen = base;
+    seen.vendor_id = 0x1002;
+    CHECK(judge(seen, 0, 0x1002) == Result::Unavailable);
+    CHECK(judge(base, 0, 0x1002) == Result::Contradicted);
+}
+
+TEST_CASE("A2 provider identity rejects contradictory nonzero PCI",
+          "[gpu_audio][a2][identity][negative]") {
+    NativeRuntimeIdentity observer{.authenticated = true,
+                                   .name = "Apple GPU",
+                                   .backend = "Metal",
+                                   .revision = "metal-registry-1",
+                                   .registry_id = 1,
+                                   .vendor_id = 0x106b,
+                                   .device_id = 7};
+    observer.backend = "Vulkan";
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.backend = "Metal";
+    observer.device_id = 8;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.device_id = 0;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.device_id = 7;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 0));
+    observer.registry_id = 0;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
 }
 
 TEST_CASE("CPU provider slots are host memory with a retire-then-destroy lifecycle",
