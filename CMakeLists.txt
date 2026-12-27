@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.314.1
+    VERSION 1.316.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -402,6 +402,9 @@ if(MSVC)
     # target-locally after this directory option and remain exception-free.
     add_compile_options(
         "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:/EHsc>"
+        # Read sources, and store string literals, as UTF-8. Otherwise MSVC uses
+        # the machine's code page, and "\u2014" is not the text Pulp expects.
+        "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/utf-8>"
         "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/W4>"
         "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/wd4100>")
 else()

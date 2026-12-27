@@ -2392,3 +2392,9 @@ holder frees it.
 ## Commit IDs are 40 or 64 hex
 
 `release-package.sh`, `release_inputs.py` and `qualify_scenes.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a Pulp ref.
+
+## Rack catalogue bounds follow the running architecture
+
+Catalogue-bound tests must count only non-premium rows whose architecture
+matches `rack_arch()`. Exercise both mocked `x86_64` and `arm64` hosts so an
+arm64-only fixture cannot hide an x86_64 eligibility regression.
