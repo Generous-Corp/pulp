@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <string_view>
 
 namespace pulp::gpu_audio::detail {
 
@@ -43,8 +42,9 @@ struct GpuA2SessionAccess {
     // Hash of the shader and layout this session would run; see
     // a2_program_sha256(). Opens no device. Empty for a refused config.
     static std::string program_sha256(const GpuA2Session::Config&);
-    // The Dawn revision this build was pinned to. Empty without a pin.
-    static std::string_view expected_dawn_revision() noexcept;
+    // The revision of the Dawn library linked here, for a calibration to match.
+    // Opens no device. Empty in a build without Dawn.
+    static std::string dawn_revision();
 };
 
 } // namespace pulp::gpu_audio::detail

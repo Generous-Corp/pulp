@@ -284,18 +284,21 @@ A2CalibrationTarget a2_running_target(const GpuA2Session::Config& session,
                                       const GpuA2SessionAccess::Identity* gpu) {
     const auto stamp = a2_source_stamp();
     auto machine = a2_machine();
-    A2CalibrationTarget running{
-        .sdk_revision = std::string(stamp.revision),
-        .sdk_modified = stamp.modified,
-        .dawn_revision = std::string(GpuA2SessionAccess::expected_dawn_revision()),
-        .program_sha256 = GpuA2SessionAccess::program_sha256(session),
-        .hardware_model = std::move(machine.hardware_model),
-        .macos_build = std::move(machine.macos_build),
-        .kind = session.kind == GpuA2Kind::Lite ? A2RecordKind::Lite : A2RecordKind::Full,
-        .model_sample_rate = session.sample_rate,
-        .model_block_size = session.block_size,
-        .slots = session.slots};
+    A2CalibrationTarget running{.sdk_revision = std::string(stamp.revision),
+                                .sdk_modified = stamp.modified,
+                                .dawn_revision = GpuA2SessionAccess::dawn_revision(),
+                                .program_sha256 = GpuA2SessionAccess::program_sha256(session),
+                                .hardware_model = std::move(machine.hardware_model),
+                                .macos_build = std::move(machine.macos_build),
+                                .kind = session.kind == GpuA2Kind::Lite ? A2RecordKind::Lite
+                                                                        : A2RecordKind::Full,
+                                .model_sample_rate = session.sample_rate,
+                                .model_block_size = session.block_size,
+                                .slots = session.slots};
     if (gpu != nullptr) {
+        // Two answers about one Dawn count as none.
+        if (gpu->provider.provider_revision != running.dawn_revision)
+            running.dawn_revision.clear();
         running.gpu_name = gpu->provider.adapter_name;
         running.gpu_vendor_id = gpu->provider.adapter_vendor_id;
         running.gpu_device_id = gpu->provider.adapter_device_id;

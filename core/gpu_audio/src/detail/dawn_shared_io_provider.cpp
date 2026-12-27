@@ -3841,6 +3841,14 @@ GpuAdapterFacts probe_adapter_facts() {
     return facts;
 }
 
+std::string DawnSharedIoProvider::linked_dawn_revision() {
+#if defined(PULP_GPU_RUNTIME)
+    return gpu_runtime::native_dawn_revision();
+#else
+    return revision(dawn::native::GetProcs().version);
+#endif
+}
+
 std::string DawnSharedIoProvider::dawn_revision() const {
     return revision(dawn::kDawnVersion.data());
 }

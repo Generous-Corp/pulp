@@ -201,8 +201,12 @@ std::string detail::GpuA2SessionAccess::program_sha256(const GpuA2Session::Confi
     return a2_program_sha256(a2_spec(config, offsets));
 }
 
-std::string_view detail::GpuA2SessionAccess::expected_dawn_revision() noexcept {
-    return PULP_GPU_AUDIO_EXPECTED_DAWN_SHA;
+std::string detail::GpuA2SessionAccess::dawn_revision() {
+#if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    return DawnSharedIoProvider::linked_dawn_revision();
+#else
+    return {};
+#endif
 }
 
 bool detail::GpuA2SessionAccess::identity_current(const GpuA2Session& session,

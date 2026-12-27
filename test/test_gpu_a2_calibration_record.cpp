@@ -149,6 +149,16 @@ TEST_CASE("An A2 record from another build, machine or model is refused with its
     CHECK(refusal([](Target& t) { t.sdk_modified = true; }) == A2Refusal::WrongSdkBuild);
     CHECK(refusal([](Target& t) { t.program_sha256[0] = '4'; }) == A2Refusal::WrongSdkBuild);
     CHECK(refusal([](Target& t) { t.dawn_revision[0] = '3'; }) == A2Refusal::WrongDawnRevision);
+    // An unknown Dawn matches nothing, not even a record that has the same value.
+    for (const auto& unknown : {std::string(), std::string(40, '0'), std::string(39, '2'),
+                                std::string(41, '2'), std::string(40, 'G')}) {
+        CAPTURE(unknown);
+        auto same = *record;
+        auto running = synthetic_machine();
+        same.target.dawn_revision = running.dawn_revision = unknown;
+        CHECK(a2_calibration_refusal(&same, running, kCell, kAmpleNs) ==
+              A2Refusal::WrongDawnRevision);
+    }
     CHECK(refusal([](Target& t) { t.hardware_model = "Synthetic1,2"; }) ==
           A2Refusal::WrongHardwareModel);
     CHECK(refusal([](Target& t) { t.macos_build = "00A001"; }) == A2Refusal::WrongMacosBuild);

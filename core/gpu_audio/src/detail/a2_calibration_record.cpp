@@ -262,7 +262,11 @@ A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
         measured.sdk_revision != running.sdk_revision ||
         measured.program_sha256 != running.program_sha256)
         return A2Refusal::WrongSdkBuild;
-    if (measured.dawn_revision != running.dawn_revision)
+    // A Dawn that does not know its revision reports nothing or zeros. That
+    // matches no record, not even one with the same value.
+    if (!lower_hex(running.dawn_revision, 40) ||
+        running.dawn_revision.find_first_not_of('0') == std::string::npos ||
+        measured.dawn_revision != running.dawn_revision)
         return A2Refusal::WrongDawnRevision;
     if (measured.hardware_model != running.hardware_model)
         return A2Refusal::WrongHardwareModel;
