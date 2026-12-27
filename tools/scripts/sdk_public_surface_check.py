@@ -13,9 +13,6 @@ from pathlib import Path
 from typing import Any
 
 POLICY = "docs/policies/sdk-public-surface.json"
-# New framework adapters follow the same rules automatically. Inventory
-# checks still apply first to any adapter also listed in the core census.
-ADAPTER_HEADER_ROOTS = ("integrations/*/include/pulp",)
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -190,7 +187,19 @@ def check(root: Path, base: str, candidate: str) -> list[str]:
     return _compare(revision, Revision(root, common))
 
 
+def _conventional_headers(revision: Revision) -> set[str]:
+    """Recognize the public include layout without relying on policy data."""
+    return {p for p in revision.entries()
+            if p.endswith((".h", ".hpp", ".inc"))
+            and re.search(r"(?:^|/)include/(?:pulp|pulp_tooling)/", p)}
+
+
 def _compare(revision: Revision, before: Revision) -> list[str]:
+    if not revision.entry(POLICY):
+        if before.entry(POLICY):
+            return [f"cannot remove SDK policy: {POLICY}"]
+        return _header_changes(revision, before, set(), set(), [])
+
     policy = revision.document(POLICY)
     errors = _validate_policy(policy)
     if errors:
@@ -215,12 +224,20 @@ def _compare(revision: Revision, before: Revision) -> list[str]:
     for path in exceptions - (headers - sources):
         errors.append(f"unused inventory exception: {path}")
 
-    # Adapters share the SDK checks but have a separate framework census.
-    headers.update(_headers(revision, ADAPTER_HEADER_ROOTS, errors, optional=True))
     # Classifying a previously private directory as public exposes its existing
     # files too, even if none of the blobs changed in this PR.
-    previous_roots = [*previous["public_header_roots"], *ADAPTER_HEADER_ROOTS]
-    original_headers = _headers(before, previous_roots, errors, optional=True)
+    original_headers = _headers(before, previous["public_header_roots"], errors, optional=True)
+    errors.extend(_header_changes(revision, before, headers, original_headers, policy["product_terms"]))
+    return sorted(errors)
+
+
+def _header_changes(revision: Revision, before: Revision, registered: set[str],
+                    previous: set[str], product_terms: list[str]) -> list[str]:
+    # Unregistered include trees keep the structural checks once a policy
+    # lands. A new registration also exposes previously private content.
+    headers = _conventional_headers(revision) | registered
+    original_headers = (_conventional_headers(before) - registered) | previous
+    errors = []
     groups: dict[str, list[str]] = {}
     changed = set()
     for path in sorted(headers):
@@ -233,9 +250,13 @@ def _compare(revision: Revision, before: Revision) -> list[str]:
         if prior == entry:
             continue
         changed.add(path)
+        if not prior and {"example", "examples", "test", "tests"}.intersection(path.casefold().split("/")[:-1]):
+            errors.append(f"new test or example directory: {path}")
+        if not product_terms:
+            continue
         old = before.text(path) if prior and prior.regular_blob else ""
         new = revision.text(path)
-        for term in policy["product_terms"]:
+        for term in product_terms:
             if ((not prior and _term_count(path, term))
                     or _term_count(new, term) > _term_count(old, term)):
                 errors.append(f"changed public header introduces product term {term!r}: {path}")

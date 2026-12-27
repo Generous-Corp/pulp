@@ -23,7 +23,6 @@ import sdk_public_surface_check as gate
 import source_selftests as lane
 
 DECLARED_SCRIPT_INPUTS = (
-    "docs/policies/sdk-public-surface.json", "docs/status/consumption-profiles.json",
     "docs/reference/cli.md", "docs/reference/sdk-public-surface.md",
     "docs/policies/agent-contribution-rules.md", ".github/workflows/version-skill-check.yml",
 )
@@ -79,16 +78,16 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write("fixture/audio/include/pulp/audio/forge_contract.hpp", "namespace pulp { struct NeutralForge {}; }\n")
         inventory = {"public_headers_by_root": {root: [name] for root, name in self.headers.items()}}
         inventory["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/forge_contract.hpp")
-        self._write("docs/status/consumption-profiles.json", json.dumps(inventory))
+        self._write("fixture/census.json", json.dumps(inventory))
         self.policy = {
             "schema_version": 1,
             "public_header_roots": [key + "/" + name.split("/")[0] for key, name in self.headers.items()],
-            "inventory": "docs/status/consumption-profiles.json",
+            "inventory": "fixture/census.json",
             "inventory_root_aliases": {},
             "inventory_exceptions": [],
             "product_terms": ["physical studio", "private product", "forge"],
         }
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write(gate.POLICY, json.dumps(self.policy))
         self._write("tools/scripts/sdk_public_surface_check.py", CHECKER_PATH.read_text(encoding="utf-8"))
         self._git("init", "--template=", "-q")
         self._git("config", "user.email", "test@example.invalid")
@@ -118,12 +117,12 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         return gate._compare(FixtureRevision(self.root), self.before)
 
     def _inventory(self) -> dict:
-        return json.loads((self.root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8"))
+        return json.loads((self.root / "fixture/census.json").read_text(encoding="utf-8"))
 
     def test_two_sources_cannot_own_one_destination(self):
         data = self._inventory()
         data["public_headers_by_root"]["fixture/view/audio/include"].append("pulp/audio/one.hpp")
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         self._write("fixture/view/audio/include/pulp/audio/one.hpp", "struct Other {};")
         self.assertIn("multiple sources", str(self._check_content()))
 
@@ -140,6 +139,62 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write("integrations/future-adapter/include/pulp/copy.hpp", reference.read_text(encoding="utf-8"))
         self.assertIn("exact duplicates", str(self._check_content()))
 
+    def test_new_test_and_example_directories_stay_private(self):
+        for i, name in enumerate(("test", "Tests", "example", "EXAMPLES")):
+            with self.subTest(name=name):
+                path = f"integrations/adapter-{i}/include/pulp/{name}/utility.hpp"
+                self._write(path, f"struct Utility{i} {{}};")
+                self.assertIn(f"new test or example directory: {path}", self._check_content())
+        data = self._inventory()
+        data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/eXaMpLeS/fixture.hpp")
+        self._write("fixture/census.json", json.dumps(data))
+        path = "fixture/audio/include/pulp/audio/eXaMpLeS/fixture.hpp"
+        self._write(path, "struct LocalFixture {};")
+        self.assertIn(f"new test or example directory: {path}", self._check_content())
+
+    def test_existing_test_api_and_similar_directory_names_remain_valid(self):
+        old = "integrations/probe/include/pulp/test/probe.hpp"
+        self._write(old, "struct Probe {};")
+        before = FixtureRevision(self.root)
+        self._write(old, "struct Probe { int count; };")
+        self._write("integrations/probe/include/pulp/testing/example.hpp", "struct PublicUtility {};")
+        self.assertEqual(gate._compare(FixtureRevision(self.root), before), [])
+
+    def test_conventional_headers_are_checked_before_policy_registration(self):
+        (self.root / gate.POLICY).unlink()
+        before = FixtureRevision(self.root)
+        self.assertEqual(gate._compare(before, before), [])
+        self._write("core/examplelib/include/pulp/api.hpp", "struct Neutral {};")
+        self._write("tools/export/include/pulp_tooling/TEST/probe.inc", "struct Neutral {};")
+        errors = gate._compare(FixtureRevision(self.root), before)
+        self.assertIn("new test or example directory: tools/export/include/pulp_tooling/TEST/probe.inc", errors)
+        self.assertIn("exact duplicates", str(errors))
+        self._write("integrations/shared/include/pulp/Examples/knob.h", "struct Knob {};")
+        self.assertIn("new test or example directory: integrations/shared/include/pulp/Examples/knob.h",
+                      gate._compare(FixtureRevision(self.root), before))
+
+    def test_first_policy_checks_inventory_and_changes_immediately(self):
+        (self.root / gate.POLICY).unlink()
+        before = FixtureRevision(self.root)
+        self._write(gate.POLICY, json.dumps(self.policy))
+        self.assertEqual(gate._compare(FixtureRevision(self.root), before), [])
+        self._write("fixture/audio/include/pulp/new.hpp", "struct PrivateProduct {};")
+        errors = gate._compare(FixtureRevision(self.root), before)
+        self.assertIn("absent from the installed-SDK inventory", str(errors))
+        self.assertIn("introduces product term", str(errors))
+
+    def test_deleting_the_policy_cannot_return_to_conventional_checks(self):
+        (self.root / gate.POLICY).unlink()
+        self.assertIn("cannot remove SDK policy", str(self._check_content()))
+
+    def test_policy_cannot_disable_conventional_directory_or_duplicate_checks(self):
+        self._write("new/package/include/pulp_tooling/api.hpp", "struct PrivateProduct {};")
+        self._write("new/package/include/pulp_tooling/Tests/api.hpp", "struct PrivateProduct {};")
+        errors = self._check_content()
+        self.assertIn("new test or example directory: new/package/include/pulp_tooling/Tests/api.hpp", errors)
+        self.assertIn("exact duplicates", str(errors))
+        self.assertIn("introduces product term", str(errors))
+
     def test_existing_product_names_cannot_expand(self):
         filename = "fixture/audio/include/pulp/audio/forge_contract.hpp"
         self._write(filename, "struct NeutralForge {}; // edit")
@@ -154,9 +209,9 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.base = self._git("rev-parse", "HEAD").strip()
         data = self._inventory()
         data["public_headers_by_root"]["extra/include"] = ["pulp/thing.hpp"]
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         self.policy["public_header_roots"].append("extra/include/pulp")
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write(gate.POLICY, json.dumps(self.policy))
         self._commit("expose as public header")
         self.assertIn("introduces product term", str(self._check()))
 
@@ -171,7 +226,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
     def test_stale_inventory_entry_fails(self) -> None:
         data = self._inventory()
         data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/missing.hpp")
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         errors = self._check_content()
         self.assertTrue(any("references a missing public header" in e for e in errors), errors)
 
@@ -180,7 +235,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write(f"fixture/audio/include/pulp/audio/{name}.hpp", source.read_text(encoding="utf-8"))
         data = self._inventory()
         data["public_headers_by_root"]["fixture/audio/include"].append(f"pulp/audio/{name}.hpp")
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         self._commit(f"duplicate {name}")
         return self._check()
 
@@ -201,7 +256,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write("fixture/audio/include/pulp/audio/physical_studio.hpp", "struct Product {};\n")
         data = self._inventory()
         data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/physical_studio.hpp")
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         errors = self._check_content()
         self.assertTrue(any("product term" in e for e in errors), errors)
 
@@ -209,7 +264,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         path = "fixture/audio/include/pulp/audio/link.hpp"
         data = self._inventory()
         data["public_headers_by_root"]["fixture/audio/include"].append("pulp/audio/link.hpp")
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         # Git's index represents both file modes on filesystems without symlinks
         # or executable bits. These must fail even with core.filemode=false.
         self._write(path, "one.hpp")
@@ -229,7 +284,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         policy = dict(self.policy)
         policy["public_header_roots"] = policy["public_header_roots"][1:]
         policy["product_terms"] = policy["product_terms"][1:]
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(policy))
+        self._write(gate.POLICY, json.dumps(policy))
         errors = self._check_content()
         self.assertTrue(any("removed required public root" in e for e in errors), errors)
         self.assertTrue(any("removed required product term" in e for e in errors), errors)
@@ -238,12 +293,12 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         policy = dict(self.policy)
         policy["inventory"] = "docs/status/other.json"
         self._write("docs/status/other.json", self._inventory_json())
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(policy))
+        self._write(gate.POLICY, json.dumps(policy))
         errors = self._check_content()
         self.assertTrue(any("inventory path cannot change" in e for e in errors), errors)
 
     def _inventory_json(self) -> str:
-        return (self.root / "docs/status/consumption-profiles.json").read_text(encoding="utf-8")
+        return (self.root / "fixture/census.json").read_text(encoding="utf-8")
 
     def test_dirty_worktree_is_ignored(self) -> None:
         self._write("fixture/audio/include/pulp/audio/one.hpp", "PhysicalStudio dirty worktree\n")
@@ -252,7 +307,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
     def test_missing_policy_field_fails_closed(self) -> None:
         policy = dict(self.policy)
         policy.pop("inventory_root_aliases")
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(policy))
+        self._write(gate.POLICY, json.dumps(policy))
         errors = self._check_content()
         self.assertTrue(any("missing field" in e for e in errors), errors)
 
@@ -286,28 +341,28 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
 
     def test_product_policy_cannot_disable_itself(self):
         self.policy["product_terms"].remove("private product")
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write(gate.POLICY, json.dumps(self.policy))
         self._write("fixture/audio/include/pulp/audio/one.hpp", "struct PrivateProduct {};")
         self.assertIn("removed required product term", str(self._check_content()))
 
     def test_alias_or_exception_cannot_hide_a_header(self):
         data = self._inventory()
         data["public_headers_by_root"]["fixture/audio/../audio/include"] = ["pulp/audio/one.hpp"]
-        self._write("docs/status/consumption-profiles.json", json.dumps(data))
+        self._write("fixture/census.json", json.dumps(data))
         self.assertIn("inventory root", str(self._check_content()))
         self.policy["inventory_exceptions"].append("fixture/audio/include/pulp/audio/secret.hpp")
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write(gate.POLICY, json.dumps(self.policy))
         self._write("fixture/audio/include/pulp/audio/secret.hpp", "struct Neutral {};")
         self.assertIn("new inventory exception", str(self._check_content()))
 
     def test_effective_canonical_roots_and_vocabulary(self):
         self.policy["public_header_roots"].extend(["fixture/missing/include/pulp", "fixture//audio/include/pulp"])
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write(gate.POLICY, json.dumps(self.policy))
         errors = str(self._check_content())
         for part in ("missing", "fixture//audio"):
             self.assertIn(part, errors)
         self.policy["product_terms"].append(".!/")
-        self._write("docs/policies/sdk-public-surface.json", json.dumps(self.policy))
+        self._write(gate.POLICY, json.dumps(self.policy))
         self.assertIn("invalid product term", str(self._check_content()))
 
     def test_merge_base_and_complete_blobs_are_used(self):
@@ -325,23 +380,6 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write(filename, "// physical\n// unrelated\n// studio")
         self._commit("two disjoint words")
         self.assertEqual(self._check(), [])
-
-    def test_repository_policy_declares_the_real_census(self):
-        policy = json.loads((ROOT / gate.POLICY).read_text(encoding="utf-8"))
-        self.assertEqual(gate._validate_policy(policy), [])
-        self.assertEqual(policy["inventory"], "docs/status/consumption-profiles.json")
-        census = json.loads((ROOT / policy["inventory"]).read_text(encoding="utf-8"))
-        headers, _, errors = gate._inventory_entries(census, policy["inventory_root_aliases"])
-        self.assertEqual(errors, [])
-        self.assertIn("core/audio/include/pulp/audio/performance_gesture.hpp", headers)
-
-        # The directory marker tells changed-surface selection to include
-        # future integration packages, even when their layout is new.
-        roots = [*policy["public_header_roots"], *gate.ADAPTER_HEADER_ROOTS]
-        for include in (ROOT / "integrations/.").rglob("include/pulp"):
-            relative = include.relative_to(ROOT)
-            if {"examples", "tests"}.isdisjoint(relative.parts):
-                self.assertTrue(any(relative.match(pattern) for pattern in roots), relative)
 
     def test_sdk_help_references_public_surface_policy(self) -> None:
         cli = (ROOT / "docs/reference/cli.md").read_text(encoding="utf-8")

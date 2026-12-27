@@ -23,19 +23,20 @@ pointer capture, keyboard focus, accessibility and imported controls.
 ## What the required check covers
 
 The version and skill sync workflow checks pull requests and merge groups.
-It uses the event commit and the resolved comparison base. The source check
-compares the public `.h`, `.hpp` and `.inc` roots in
-`docs/policies/sdk-public-surface.json` with the consumption census. It
-rejects missing entries, nonregular files and conflicting destinations.
-Adapter headers under `integrations/*/include/pulp` participate in the
-duplicate and product checks automatically. Adapters listed in the core
-census must also match its inventory.
+It compares the event commit with the merge base. The check recognizes
+`.h`, `.hpp` and `.inc` files under `include/pulp` and
+`include/pulp_tooling` throughout the repository. It rejects nonregular
+files and changes that duplicate another public header byte for byte.
 
-A changed header fails if it duplicates another header byte for byte, adds
-a listed term in a new path or increases the number of occurrences in its
-contents since the merge base. The check separates words in mixed-case
-identifiers and reads entire files. Existing terms may be removed. A change
-cannot remove protected terms, narrow roots or add census exceptions.
+New public headers must stay out of test and example directories. This
+includes singular and plural directory names in any letter case. Existing
+public test APIs remain supported.
+
+A separately reviewed policy can also register roots for comparison with
+the consumption census and identify product terms to protect. The first
+change that adds a policy must pass its checks. Later changes cannot
+remove the policy, narrow its roots, weaken the vocabulary or add census
+exceptions.
 
 Reviewers still check for semantic overlap, unlisted product details, useful
 control mappings and evidence from each consumer. Installed files, generated

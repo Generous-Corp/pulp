@@ -11,7 +11,7 @@
 # so a green gates.sh is a superset of the hook's fast half, never a
 # subset of it:
 #   - skill-sync (catches missing SKILL.md updates for mapped paths)
-#   - SDK public-header inventory, exact copies and protected product vocabulary
+#   - SDK public headers, exact copies, test directories and registered policy
 #   - skill-path-map lint (the map's own rules match real files, validate
 #     against its schema, and don't quietly widen a subsystem claim)
 #   - version-bump (catches feat:/fix: PRs without a chore: bump versions commit)
