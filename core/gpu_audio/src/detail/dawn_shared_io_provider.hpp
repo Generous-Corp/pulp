@@ -100,6 +100,7 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         ForceLossAfterCompletionRegistration,
         HoldTerminalBusy,
         HostAllocationFailure,
+        RefuseA2PositionStorage,
         NativeInputOom,
         NativeOutputOom,
         ConvolutionPrepareAfterScopesFailure,
@@ -107,6 +108,14 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         CancelReadbackMapping,
         RetireAfterReadbackSuccess,
         FirstDrainFailure,
+        FailFirstA2HistoryFence,
+        FailA2ResetHistoryFence,
+        DestroyA2HistoryBeforeResetSubmit,
+        ObserveDeviceLossDuringA2Reset,
+        ObserveUncapturedErrorDuringA2Reset,
+        DelayLastA2ResetScope,
+        FailA2ResetEncoder,
+        FailA2ResetFinish,
     };
 
     struct Options {
@@ -140,6 +149,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
             std::uint32_t adapter_device_id = 0;
         };
         std::optional<NativeDeviceOverride> native_device_for_testing;
+        // Opt-in quiescent readback for the A2 counter wrap test only.
+        bool enable_a2_position_probe_for_testing = false;
     };
 
     struct CreateResult {
@@ -165,6 +176,7 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::uint64_t failed_drains = 0;
         std::uint64_t wavenet_resets_completed = 0;
         std::uint64_t a2_history_fences = 0;
+        std::uint64_t a2_position_submissions = 0;
         std::uint64_t a2_history_completions = 0;
         std::uint64_t terminal_busy_retries = 0;
         std::uint64_t fault_injections = 0;
@@ -306,6 +318,13 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     std::shared_ptr<const bool> alive() const noexcept;
     // Includes failures still quarantined until the physical drain.
     bool a2_failed() const noexcept;
+    // Host-only diagnostic. Requires explicit opt-in and zero pending submissions.
+    // The budget is capped at two seconds. Zero tests timeout without pumping callbacks.
+    std::optional<std::uint32_t>
+    read_a2_position_for_testing(std::uint64_t timeout_ns = 2'000'000'000) noexcept;
+    // True while slots or late callbacks still use provider storage, so the
+    // destructor must cross the physical drain before it frees anything.
+    bool teardown_needs_drain() const noexcept;
 
   private:
     friend class DawnSharedIoConvolutionProgram;
