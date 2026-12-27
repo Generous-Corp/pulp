@@ -301,7 +301,8 @@ bool GpuWaveNetSession::recycle(std::uint64_t budget_ns) noexcept {
     (void)session.service(now);
     while (const auto completion = session.pop_completion())
         (void)session.discard_completion(*completion);
-    if (!provider->can_resume_after_drain() || !session.reprime_when_quiescent())
+    if (!provider->can_resume_after_drain() ||
+        !session.reprime_when_quiescent(detail::SharedIoHistoryPolicy::KeepForPool))
         return false;
     impl_->outstanding = 0;
     return true;

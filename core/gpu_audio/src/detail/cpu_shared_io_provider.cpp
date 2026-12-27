@@ -62,7 +62,8 @@ struct CpuSharedIoArenaProvider::Impl {
         std::unique_ptr<float[]> output;
         std::size_t input_bytes = 0;
         std::size_t output_bytes = 0;
-        std::uint64_t handle_generation = 1;
+        std::uint64_t handle_generation = 0;
+        std::uint64_t allocation_identity = 0;
         bool retired = false;
         Submission submission;
     };
@@ -70,12 +71,21 @@ struct CpuSharedIoArenaProvider::Impl {
     explicit Impl(const Options& value) : options(value), lifetime(std::make_shared<int>(0)) {}
 
     Slot* find(const SlotResources& resources) const noexcept {
-        auto* slot = static_cast<Slot*>(resources.opaque);
-        if (slot == nullptr)
+        auto* candidate = static_cast<Slot*>(resources.opaque);
+        if (candidate == nullptr || resources.allocation_identity == 0)
             return nullptr;
-        for (const auto& owned : slots)
-            if (owned.get() == slot)
-                return slot;
+        for (const auto& owned : slots) {
+            if (owned.get() != candidate ||
+                owned->allocation_identity != resources.allocation_identity)
+                continue;
+            if (resources.storage_kind != StorageKind::Staged ||
+                resources.input != reinterpret_cast<std::byte*>(owned->input.get()) ||
+                resources.output != reinterpret_cast<std::byte*>(owned->output.get()) ||
+                resources.input_size != owned->input_bytes ||
+                resources.output_size != owned->output_bytes)
+                return nullptr;
+            return candidate;
+        }
         return nullptr;
     }
 
@@ -149,6 +159,9 @@ struct CpuSharedIoArenaProvider::Impl {
     Options options;
     Stats stats;
     std::vector<std::unique_ptr<Slot>> slots;
+    // A same-index replacement can reuse the old allocation addresses. Its
+    // capability must still be distinct for the lifetime of this provider.
+    std::uint64_t last_slot_generation = 0;
     std::shared_ptr<int> lifetime;
     bool accepting = true;
     bool reusable = true;
@@ -314,6 +327,15 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
         return true;
     }
 
+    bool reprime_when_quiescent() noexcept override {
+        if (!prepared_ || !provider_->can_resume_after_drain())
+            return false;
+        model_.reset();
+        has_sequence_ = false;
+        last_sequence_ = 0;
+        return true;
+    }
+
     bool release() noexcept override {
         if (provider_ != nullptr && provider_->has_accepted_work())
             return false;
@@ -397,6 +419,12 @@ bool CpuSharedIoArenaProvider::create_slot(std::uint32_t slot_index, std::size_t
     auto slot = std::unique_ptr<Impl::Slot>(new (std::nothrow) Impl::Slot);
     if (!slot)
         return false;
+    if (impl_->last_slot_generation == std::numeric_limits<std::uint64_t>::max())
+        return false;
+    slot->handle_generation = ++impl_->last_slot_generation;
+    slot->allocation_identity = next_shared_io_allocation_identity();
+    if (slot->allocation_identity == 0)
+        return false;
     slot->index = slot_index;
     slot->input_bytes = input_bytes;
     slot->output_bytes = output_bytes;
@@ -421,6 +449,7 @@ bool CpuSharedIoArenaProvider::create_slot(std::uint32_t slot_index, std::size_t
     resources.input_lifecycle = {.allocated = true};
     resources.output_lifecycle = {.allocated = true};
     resources.storage_kind = StorageKind::Staged;
+    resources.allocation_identity = created.allocation_identity;
     ++impl_->stats.slots_created;
     return true;
 }
@@ -432,7 +461,7 @@ void CpuSharedIoArenaProvider::retire_slot(SlotResources& resources) noexcept {
     // Host memory has no device handle to dispose; retirement only revokes
     // every buffer capability issued for this slot.
     slot->retired = true;
-    ++slot->handle_generation;
+    slot->handle_generation = 0;
 }
 
 void CpuSharedIoArenaProvider::destroy_slot(SlotResources& resources) noexcept {
@@ -444,6 +473,7 @@ void CpuSharedIoArenaProvider::destroy_slot(SlotResources& resources) noexcept {
     resources.input = nullptr;
     resources.output = nullptr;
     resources.opaque = nullptr;
+    resources.allocation_identity = 0;
     resources.input_lifecycle.host_freed = true;
     resources.output_lifecycle.host_freed = true;
     if (impl_->slots.empty() && impl_->reusable)
@@ -453,9 +483,7 @@ void CpuSharedIoArenaProvider::destroy_slot(SlotResources& resources) noexcept {
 bool CpuSharedIoArenaProvider::acquire_slot_buffers(const SlotResources& resources,
                                                     SlotBufferHandle& handle) const noexcept {
     auto* slot = impl_ ? impl_->find(resources) : nullptr;
-    if (slot == nullptr || slot->retired ||
-        resources.input != reinterpret_cast<std::byte*>(slot->input.get()) ||
-        resources.output != reinterpret_cast<std::byte*>(slot->output.get()))
+    if (slot == nullptr || slot->retired)
         return false;
     handle = {};
     handle.provider = this;
@@ -510,10 +538,6 @@ bool CpuSharedIoArenaProvider::submit_kernel(const SlotResources& resources, Slo
         impl_->lose(Fault::ForceLossBeforeSubmit);
     const bool refused = slot == nullptr || !impl_->accepting || !terminal_inbox || slot->retired ||
                          slot->submission.accepted || token.slot != slot->index ||
-                         resources.input != reinterpret_cast<std::byte*>(slot->input.get()) ||
-                         resources.output != reinterpret_cast<std::byte*>(slot->output.get()) ||
-                         resources.input_size != slot->input_bytes ||
-                         resources.output_size != slot->output_bytes ||
                          (impl_->options.fault == Fault::RejectBeforeSubmit &&
                           impl_->options.fault_slot == slot->index);
     if (refused) {

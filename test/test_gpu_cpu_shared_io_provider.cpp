@@ -160,6 +160,56 @@ TEST_CASE("CPU provider slots are host memory with a retire-then-destroy lifecyc
     CHECK(provider.stats().slots_destroyed == 1);
 }
 
+TEST_CASE("CPU provider rejects stale, tampered, and foreign slot records",
+          "[gpu-audio][shared-io][cpu-provider][ownership]") {
+    CpuSharedIoArenaProvider provider;
+    CpuSharedIoArenaProvider foreign;
+    SharedIoArenaProvider::SlotResources resources;
+    SharedIoArenaProvider::SlotResources foreign_resources;
+    REQUIRE(provider.create_slot(0, 64, 32, resources));
+    REQUIRE(foreign.create_slot(0, 64, 32, foreign_resources));
+    REQUIRE(resources.allocation_identity != 0);
+    CHECK(resources.allocation_identity != foreign_resources.allocation_identity);
+
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    CHECK_FALSE(foreign.acquire_slot_buffers(resources, handle));
+    auto wrong_backing = resources;
+    wrong_backing.input = resources.output;
+    CHECK_FALSE(provider.acquire_slot_buffers(wrong_backing, handle));
+    auto empty_backing = resources;
+    empty_backing.input = empty_backing.output = nullptr;
+    empty_backing.input_size = empty_backing.output_size = 0;
+    CHECK_FALSE(provider.acquire_slot_buffers(empty_backing, handle));
+    provider.retire_slot(empty_backing);
+    provider.destroy_slot(empty_backing);
+    REQUIRE(provider.acquire_slot_buffers(resources, handle));
+    auto wrong_identity = resources;
+    ++wrong_identity.allocation_identity;
+    CHECK_FALSE(provider.acquire_slot_buffers(wrong_identity, handle));
+
+    auto stale = resources;
+    provider.retire_slot(resources);
+    provider.destroy_slot(resources);
+    REQUIRE(provider.create_slot(0, 64, 32, resources));
+    CHECK_FALSE(provider.acquire_slot_buffers(stale, handle));
+    provider.retire_slot(stale);
+    provider.destroy_slot(stale);
+    REQUIRE(provider.acquire_slot_buffers(resources, handle));
+
+    provider.retire_slot(resources);
+    provider.destroy_slot(resources);
+    foreign.retire_slot(foreign_resources);
+    foreign.destroy_slot(foreign_resources);
+
+    auto recreated = std::make_unique<CpuSharedIoArenaProvider>();
+    SharedIoArenaProvider::SlotResources recreated_resources;
+    REQUIRE(recreated->create_slot(0, 64, 32, recreated_resources));
+    CHECK(recreated_resources.allocation_identity != stale.allocation_identity);
+    CHECK_FALSE(recreated->acquire_slot_buffers(stale, handle));
+    recreated->retire_slot(recreated_resources);
+    recreated->destroy_slot(recreated_resources);
+}
+
 TEST_CASE("CPU provider refuses an imported-host-pointer arena",
           "[gpu-audio][shared-io][cpu-provider]") {
     CpuSharedIoArenaProvider provider;
@@ -633,8 +683,9 @@ float wavenet_input(std::size_t frame) {
 }
 
 // Streams `blocks` contiguous blocks through a CPU WaveNet program session.
-std::optional<std::vector<float>> run_cpu_wavenet(const WavenetProgramSpec& spec,
-                                                  std::uint32_t blocks) {
+std::optional<std::vector<float>>
+run_cpu_wavenet(const WavenetProgramSpec& spec, std::uint32_t blocks,
+                std::optional<std::uint32_t> restart_at = std::nullopt) {
     auto provider = std::make_unique<CpuSharedIoArenaProvider>();
     auto program = provider->make_wavenet_program(spec);
     if (!program)
@@ -648,8 +699,14 @@ std::optional<std::vector<float>> run_cpu_wavenet(const WavenetProgramSpec& spec
                           .storage_kind = StorageKind::Staged}))
         return std::nullopt;
     std::vector<float> output;
+    std::uint64_t sequence = 0;
     for (std::uint32_t block = 0; block < blocks; ++block) {
-        auto lease = session.acquire_input(block, 0);
+        if (restart_at == block) {
+            if (!session.reprime_when_quiescent())
+                return std::nullopt;
+            sequence = 0;
+        }
+        auto lease = session.acquire_input(sequence++, 0);
         if (!lease || lease->bytes.size() != bytes)
             return std::nullopt;
         for (std::uint32_t frame = 0; frame < spec.block_size; ++frame) {
@@ -755,10 +812,18 @@ TEST_CASE("CPU provider WaveNet program reproduces a hand-computed causal model"
                                   .stream_instances = 1,
                                   .arrays = {&layer, 1},
                                   .weights = weights};
-    const auto actual = run_cpu_wavenet(spec, 4);
+    std::optional<std::uint32_t> restart;
+    SECTION("contiguous submission") {}
+    SECTION("a fresh epoch starts with zero history and accepts sequence zero") {
+        restart = 2;
+        REQUIRE(std::abs(wavenet_input(3)) > 0.1);
+    }
+    const auto actual = run_cpu_wavenet(spec, 4, restart);
     REQUIRE(actual);
+    REQUIRE(actual->size() == 8);
     for (std::size_t frame = 0; frame < actual->size(); ++frame) {
-        const double previous = frame == 0 ? 0.0 : wavenet_input(frame - 1);
+        const bool cold = frame == 0 || (restart && frame == *restart * spec.block_size);
+        const double previous = cold ? 0.0 : wavenet_input(frame - 1);
         CHECK(std::abs((*actual)[frame] - std::tanh(0.5 * previous)) <= 1.0e-6);
     }
 }
