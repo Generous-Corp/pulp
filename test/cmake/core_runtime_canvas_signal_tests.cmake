@@ -1442,7 +1442,9 @@ if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
     set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
     pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
         SOURCES test_standalone_contract_editor_sdl_events.cpp
+            test_standalone_contract_editor_sdl_window.cpp
             ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
+            ${_pulp_sdl_standalone}_window.cpp
         LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
 endif()

@@ -9,6 +9,25 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13180"></a>
+## [1.318.0] - 2026-12-27
+
+- release/version bump ([#14361](https://github.com/Generous-Corp/pulp/pull/14361))
+- lane/pulp a2 cpu program ([#14358](https://github.com/Generous-Corp/pulp/pull/14358))
+- fix/sdk source policy 20261226 ([#14319](https://github.com/Generous-Corp/pulp/pull/14319))
+- lane/pulp wavenet output check ([#14352](https://github.com/Generous-Corp/pulp/pull/14352))
+- lane/pulp a2 running facts ([#14347](https://github.com/Generous-Corp/pulp/pull/14347))
+- descope/14278 module identity cartog ([#14286](https://github.com/Generous-Corp/pulp/pull/14286))
+- lane/pulp a2 shared io ownership ([#14350](https://github.com/Generous-Corp/pulp/pull/14350))
+- lane/pulp convolver staged clock ([#14349](https://github.com/Generous-Corp/pulp/pull/14349))
+- lane/pulp gpu audio fake clock ([#14345](https://github.com/Generous-Corp/pulp/pull/14345))
+- lane/pulp a2 calibration recording ([#14346](https://github.com/Generous-Corp/pulp/pull/14346))
+- lane/pulp group selftest lanes 2 pr ([#14269](https://github.com/Generous-Corp/pulp/pull/14269))
+- lane/pulp a2 calibration fixtures ([#14344](https://github.com/Generous-Corp/pulp/pull/14344))
+- lane/pulp sdk header checker ([#14343](https://github.com/Generous-Corp/pulp/pull/14343))
+- lane/pulp aax no fusion ([#14341](https://github.com/Generous-Corp/pulp/pull/14341))
+- lane/pulp gpu audio types header ([#14339](https://github.com/Generous-Corp/pulp/pull/14339))
+
 <a id="v13170"></a>
 ## [1.317.0] - 2026-12-27
 
@@ -15300,6 +15319,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.318.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.318.0
 [1.317.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.317.0
 [1.316.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.316.0
 [1.315.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.315.0
