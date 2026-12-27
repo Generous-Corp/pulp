@@ -80,7 +80,135 @@ void require_storage(const DawnSharedIoProvider& provider, StorageKind kind, std
     REQUIRE(provider.stats().import_attempts == imports);
     REQUIRE(provider.stats().import_successes == imports);
 }
+
+struct Block {
+    std::array<float, 64> input{};
+    std::array<float, 64> expected{};
+};
 } // namespace
+
+TEST_CASE("Dawn A2 provider executes parallel blocks with ordered causal history",
+          "[gpu_audio][shared_io][a2][dawn]") {
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    CAPTURE(static_cast<int>(storage));
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .storage_kind = storage,
+        .enable_a2_position_probe_for_testing = true,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto* provider = created.provider.get();
+    auto program = provider->make_a2_program(spec);
+    REQUIRE(program);
+
+    SharedIoArena arena;
+    REQUIRE(arena.prepare(*created.provider,
+                          {.slots = 2,
+                           .input_bytes_per_slot = spec.block_size * sizeof(float),
+                           .output_bytes_per_slot = spec.block_size * sizeof(float),
+                           .storage_kind = storage},
+                          std::move(program)));
+    require_storage(*provider, storage, 2);
+
+    A2CpuReference reference(spec);
+    REQUIRE(reference.valid());
+    std::array<Block, 3> blocks{};
+    for (std::size_t block = 0; block < blocks.size(); ++block) {
+        for (std::size_t frame = 0; frame < blocks[block].input.size(); ++frame)
+            blocks[block].input[frame] = std::sin(static_cast<float>(block * 64 + frame) * 0.031f);
+        REQUIRE(reference.process(blocks[block].input, blocks[block].expected));
+    }
+
+    const auto submit = [&](std::uint64_t sequence, const Block& block) {
+        auto write = arena.grant_write(sequence);
+        REQUIRE(write);
+        std::memcpy(write->bytes.data(), block.input.data(), sizeof(block.input));
+        REQUIRE(arena.publish_written({write->token}));
+        REQUIRE(arena.submit(write->token));
+    };
+    const auto collect = [&](std::uint64_t sequence, const Block& block) {
+        std::optional<SharedIoArena::OutputLease> output;
+        for (int attempt = 0; attempt < 400 && !output; ++attempt) {
+            provider->poll();
+            arena.drain_completions();
+            output = arena.acquire_output(arena.preparation_epoch(), sequence);
+            if (!output)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(output);
+        std::array<float, 64> actual{};
+        std::memcpy(actual.data(), output->bytes.data(), sizeof(actual));
+        for (std::size_t frame = 0; frame < actual.size(); ++frame)
+            CHECK(actual[frame] == Catch::Approx(block.expected[frame]).margin(2.0e-5));
+        const auto token = output->token;
+        output.reset();
+        REQUIRE(arena.release_output({token}));
+    };
+
+    // Two physical slots overlap in flight, proving slot isolation and ordered
+    // publication while the provider-owned history remains one causal stream.
+    submit(1, blocks[0]);
+    submit(2, blocks[1]);
+    collect(1, blocks[0]);
+    collect(2, blocks[1]);
+    CHECK_FALSE(arena.submit({}));
+
+    // A sequence gap is rejected before dispatch and does not poison the stream.
+    auto skipped = arena.grant_write(4);
+    REQUIRE(skipped);
+    std::memcpy(skipped->bytes.data(), blocks[2].input.data(), sizeof(blocks[2].input));
+    REQUIRE(arena.publish_written({skipped->token}));
+    CHECK_FALSE(arena.submit(skipped->token));
+    submit(3, blocks[2]);
+    collect(3, blocks[2]);
+
+    REQUIRE(provider->drain());
+    const auto position = provider->read_a2_position_for_testing();
+    REQUIRE(position);
+    CHECK(*position == 192u);
+
+    // The arena reprime crosses the same queue-ordered clear and resets its
+    // logical epoch before a fresh stream can reuse either physical slot.
+    arena.begin_retirement();
+    CHECK(provider->can_resume_after_drain());
+    REQUIRE(arena.reset_when_quiescent());
+    REQUIRE(provider->drain());
+    const auto reprime_position = provider->read_a2_position_for_testing();
+    REQUIRE(reprime_position);
+    CHECK(*reprime_position == 0u);
+
+    // Queue-ordered clear plus counter seed resets both history and admission.
+    for (const auto seed : {1000u, 2000u}) {
+        CAPTURE(seed);
+        // Preparation has its own fence. Count each reset independently after
+        // the previous drain so a missing callback cannot borrow that proof.
+        const auto before = provider->stats();
+        REQUIRE(provider->reset_a2_history(seed));
+        // The reset itself must provide proof before the epoch is exposed.
+        const auto after = provider->stats();
+        CHECK(after.a2_history_fences == before.a2_history_fences + 1);
+        CHECK(after.a2_history_completions == before.a2_history_completions + 1);
+        REQUIRE(provider->drain());
+        CHECK(provider->stats().a2_history_fences == after.a2_history_fences);
+        const auto reset_position = provider->read_a2_position_for_testing();
+        REQUIRE(reset_position);
+        CHECK(*reset_position == seed);
+    }
+    reference.reset();
+    Block reset_block{};
+    for (std::size_t frame = 0; frame < reset_block.input.size(); ++frame)
+        reset_block.input[frame] = std::cos(static_cast<float>(frame) * 0.047f);
+    REQUIRE(reference.process(reset_block.input, reset_block.expected));
+    submit(1, reset_block);
+    collect(1, reset_block);
+    REQUIRE(arena.release());
+}
 
 namespace {
 void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
@@ -213,6 +341,93 @@ TEST_CASE("Dawn pops all reset scopes before waiting and caps sleep at the deadl
     STATIC_REQUIRE(late_success.pumps == 1);
 }
 
+namespace {
+struct A2ResetFixture {
+    DawnSharedIoProvider::CreateResult created;
+    SharedIoArena arena;
+
+    explicit A2ResetFixture(DawnSharedIoProvider::Fault fault) {
+        created = DawnSharedIoProvider::create({
+            .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+            .fault = fault,
+            .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+            .enable_a2_position_probe_for_testing = true,
+        });
+        if (!created.provider)
+            pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+        REQUIRE(created.provider);
+        auto& provider = *created.provider;
+        require_native_identity(provider);
+        std::vector<float> weights;
+        std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+        const auto spec = make_spec(weights, kernels, dilations, offsets);
+        auto program = provider.make_a2_program(spec);
+        REQUIRE(program);
+        REQUIRE(arena.prepare(provider,
+                              {.slots = 1,
+                               .input_bytes_per_slot = spec.block_size * sizeof(float),
+                               .output_bytes_per_slot = spec.block_size * sizeof(float),
+                               .storage_kind = SharedIoArenaProvider::StorageKind::Staged},
+                              std::move(program)));
+        REQUIRE(provider.drain());
+    }
+};
+} // namespace
+
+TEST_CASE("Dawn A2 encoder failures pop every scope within the original reset budget",
+          "[gpu_audio][shared_io][a2][dawn][a2-reset-wait]") {
+    using Fault = DawnSharedIoProvider::Fault;
+    for (const auto fault : {Fault::FailA2ResetEncoder, Fault::FailA2ResetFinish}) {
+        for (const bool expired : {false, true}) {
+            CAPTURE(static_cast<unsigned>(fault), expired);
+            A2ResetFixture fixture(fault);
+            auto& provider = *fixture.created.provider;
+            // Establish a real queue-ordered audio submission before the reset
+            // fault. The reset must still keep its own deadline and callbacks.
+            auto write = fixture.arena.grant_write(1);
+            REQUIRE(write);
+            std::array<float, 64> input{};
+            std::memcpy(write->bytes.data(), input.data(), sizeof(input));
+            REQUIRE(fixture.arena.publish_written({write->token}));
+            REQUIRE(fixture.arena.submit(write->token));
+            REQUIRE(provider.drain());
+            REQUIRE(fixture.arena.drain_completions().accepted == 1);
+            auto output = fixture.arena.acquire_output(fixture.arena.preparation_epoch(), 1);
+            REQUIRE(output);
+            const auto output_token = output->token;
+            output.reset();
+            REQUIRE(fixture.arena.release_output({output_token}));
+            const auto before = provider.stats();
+            REQUIRE(before.captured_validation_errors == 0);
+            // A one-nanosecond budget expires during encoding. Cleanup must
+            // still pop all scopes without starting a fresh wait.
+            provider.set_drain_budget_ns(expired ? 1 : 0);
+            const bool reset = provider.reset_a2_history();
+            provider.set_drain_budget_ns(0);
+            REQUIRE_FALSE(reset);
+            const auto after = provider.stats();
+            CHECK(after.fault_injections == 1);
+            CHECK(after.a2_history_fences == before.a2_history_fences);
+            CHECK(after.pending_error_scopes == (expired ? 3u : 0u));
+            const auto validation_errors = fault == Fault::FailA2ResetFinish ? 1u : 0u;
+            CHECK(after.captured_validation_errors == (expired ? 0u : validation_errors));
+            CHECK(provider.a2_failed());
+            if (expired) {
+                CHECK(after.process_events_calls == before.process_events_calls);
+                CHECK_FALSE(provider.release_a2_program());
+            } else {
+                CHECK(after.process_events_calls > before.process_events_calls);
+            }
+            REQUIRE(provider.drain());
+            CHECK(provider.stats().pending_error_scopes == 0);
+            CHECK(provider.stats().captured_validation_errors == validation_errors);
+            CHECK(provider.stats().uncaptured_error_generation == 0);
+            CHECK(provider.a2_failed());
+            REQUIRE(fixture.arena.release());
+        }
+    }
+}
+
 TEST_CASE("Dawn A2 host scope-storage failure is separate from device OOM",
           "[gpu_audio][shared_io][a2][dawn][a2-reset-wait]") {
     const auto created = DawnSharedIoProvider::create({
@@ -221,6 +436,47 @@ TEST_CASE("Dawn A2 host scope-storage failure is separate from device OOM",
     });
     CHECK_FALSE(created.provider);
     CHECK(created.availability == DawnSharedIoProvider::Availability::Failed);
+    // Refusal precedes all work. A fresh provider can still prepare and reset.
+    A2ResetFixture fixture(DawnSharedIoProvider::Fault::None);
+    auto& provider = *fixture.created.provider;
+    REQUIRE(provider.reset_a2_history(11));
+    CHECK(provider.stats().pending_error_scopes == 0);
+    CHECK(provider.stats().captured_validation_errors == 0);
+    REQUIRE(fixture.arena.release());
+}
+
+TEST_CASE("Dawn A2 refuses unavailable map storage before enqueuing a diagnostic copy",
+          "[gpu_audio][shared_io][a2][dawn][a2-expired-drain]") {
+    A2ResetFixture fixture(DawnSharedIoProvider::Fault::RefuseA2PositionStorage);
+    auto& provider = *fixture.created.provider;
+    REQUIRE_FALSE(provider.read_a2_position_for_testing());
+    CHECK(provider.stats().fault_injections == 1);
+    CHECK(provider.stats().a2_position_submissions == 0);
+    CHECK(provider.can_resume_after_drain());
+    REQUIRE(provider.reset_a2_history(17));
+    REQUIRE(fixture.arena.release());
+}
+
+TEST_CASE("Dawn A2 zero-budget position map stays pinned until drain",
+          "[gpu_audio][shared_io][a2][dawn][a2-reset-wait]") {
+    A2ResetFixture fixture(DawnSharedIoProvider::Fault::None);
+    auto& provider = *fixture.created.provider;
+    REQUIRE(provider.reset_a2_history(37));
+    REQUIRE(provider.read_a2_position_for_testing() == 37u);
+    const auto before = provider.stats();
+    CHECK(before.a2_position_submissions == 1);
+    CHECK_FALSE(provider.read_a2_position_for_testing(0));
+    CHECK(provider.stats().process_events_calls == before.process_events_calls);
+    CHECK_FALSE(provider.can_resume_after_drain());
+    CHECK_FALSE(provider.read_a2_position_for_testing());
+    CHECK_FALSE(provider.reset_a2_history(99));
+    CHECK_FALSE(provider.release_a2_program());
+    REQUIRE(provider.drain());
+    REQUIRE(provider.can_resume_after_drain());
+    CHECK(provider.read_a2_position_for_testing() == 37u);
+    REQUIRE(provider.reset_a2_history(99));
+    CHECK(provider.read_a2_position_for_testing() == 99u);
+    REQUIRE(fixture.arena.release());
 }
 
 } // namespace
@@ -347,6 +603,108 @@ TEST_CASE("Dawn A2 fresh epoch clears history and restarts the stream",
     REQUIRE(arena.release());
 }
 
+TEST_CASE("Dawn A2 reset submit errors cannot publish a fresh epoch",
+          "[gpu_audio][shared_io][a2][dawn][a2-reset-submit]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    using Fault = DawnSharedIoProvider::Fault;
+    for (const auto fault :
+         {Fault::None, Fault::DestroyA2HistoryBeforeResetSubmit,
+          Fault::ObserveDeviceLossDuringA2Reset, Fault::ObserveUncapturedErrorDuringA2Reset,
+          Fault::FailA2ResetHistoryFence, Fault::DelayLastA2ResetScope}) {
+        CAPTURE(static_cast<unsigned>(fault));
+        auto created = DawnSharedIoProvider::create({
+            .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+            .fault = fault,
+            .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+        });
+        if (!created.provider)
+            pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+        REQUIRE(created.provider);
+        require_native_identity(*created.provider);
+        auto& provider = *created.provider;
+        auto program = provider.make_a2_program(spec);
+        REQUIRE(program);
+        SharedIoArena arena;
+        REQUIRE(arena.prepare(provider,
+                              {.slots = 1,
+                               .input_bytes_per_slot = spec.block_size * sizeof(float),
+                               .output_bytes_per_slot = spec.block_size * sizeof(float),
+                               .storage_kind = SharedIoArenaProvider::StorageKind::Staged},
+                              std::move(program)));
+        REQUIRE(provider.drain());
+        REQUIRE_FALSE(provider.a2_failed());
+        REQUIRE(provider.stats().captured_validation_errors == 0);
+        const auto epoch = arena.preparation_epoch();
+        const bool broken = fault != Fault::None;
+        arena.begin_retirement();
+        REQUIRE(arena.reset_when_quiescent() == !broken);
+        if (fault == Fault::FailA2ResetHistoryFence) {
+            CHECK(provider.stats().a2_history_fences == 2);
+            CHECK(provider.stats().a2_history_completions == 1);
+            CHECK_FALSE(provider.can_resume_after_drain());
+            CHECK_FALSE(arena.grant_write(1));
+        }
+        // A poisoned drain may intentionally destroy the device. Inspect the
+        // original reset result first, while the error scopes are attributable.
+        CHECK(provider.device_lost() == (fault == Fault::ObserveDeviceLossDuringA2Reset));
+        CHECK(provider.stats().uncaptured_error_generation ==
+              (fault == Fault::ObserveUncapturedErrorDuringA2Reset ? 1u : 0u));
+        CHECK(provider.stats().captured_validation_errors ==
+              (fault == Fault::DestroyA2HistoryBeforeResetSubmit ? 1u : 0u));
+        CHECK(provider.stats().fault_injections == (broken ? 1u : 0u));
+        if (fault == Fault::DelayLastA2ResetScope) {
+            CHECK(provider.stats().a2_history_completions == 2);
+            CHECK(provider.stats().pending_error_scopes == 1);
+        }
+        CHECK(provider.a2_failed() == broken);
+        CHECK(arena.retiring() == broken);
+        CHECK(arena.preparation_epoch() == epoch + (broken ? 0u : 1u));
+        CHECK(arena.available_slots() == (broken ? 0u : 1u));
+        REQUIRE(provider.drain());
+        CHECK(provider.stats().pending_error_scopes == 0);
+        CHECK(provider.can_resume_after_drain() == !broken);
+        if (broken) {
+            CHECK_FALSE(arena.grant_write(1));
+            CHECK_FALSE(arena.reset_when_quiescent());
+            CHECK(provider.stats().fault_injections == 1);
+        }
+        REQUIRE(arena.release());
+        CHECK(provider.stats().slots_destroyed == 1);
+    }
+}
+
+TEST_CASE("Dawn A2 history fence failure is exercised and fails closed",
+          "[gpu_audio][shared_io][a2][dawn][fault]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .fault = DawnSharedIoProvider::Fault::FailFirstA2HistoryFence,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 history-fence fault unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto program = created.provider->make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoArenaProvider::SlotResources resources;
+    REQUIRE(created.provider->create_slot(0, spec.block_size * sizeof(float),
+                                          spec.block_size * sizeof(float), resources));
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    REQUIRE(created.provider->acquire_slot_buffers(resources, handle));
+    REQUIRE(program->prepare(*created.provider,
+                             std::span<const SharedIoArenaProvider::SlotBufferHandle>(&handle, 1)));
+    // Fence the preparation clear itself. The arena reset test separately
+    // covers a failed fence before publishing the next epoch.
+    CHECK_FALSE(created.provider->drain());
+    CHECK(created.provider->stats().a2_history_fences >= 1);
+    CHECK(created.provider->stats().fault_injections >= 1);
+}
+
 TEST_CASE("An ordinary staged terminal cannot publish cached success after device loss",
           "[gpu_audio][shared_io][dawn][fault][a2-expired-drain]") {
     auto created = DawnSharedIoProvider::create({
@@ -394,4 +752,347 @@ TEST_CASE("An ordinary staged terminal cannot publish cached success after devic
     REQUIRE(provider.drain());
     provider.destroy_slot(resources);
     CHECK_FALSE(resources.opaque);
+}
+
+TEST_CASE("Dawn A2 bindings retain exact physical slots and compact large indices",
+          "[gpu_audio][shared_io][a2][dawn][ownership]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto* provider = created.provider.get();
+
+    SharedIoArenaProvider::SlotResources prepared_resources;
+    SharedIoArenaProvider::SlotResources unprepared_resources;
+    REQUIRE(provider->create_slot(0, spec.block_size * sizeof(float),
+                                  spec.block_size * sizeof(float), prepared_resources));
+    REQUIRE(provider->create_slot(1, spec.block_size * sizeof(float),
+                                  spec.block_size * sizeof(float), unprepared_resources));
+    SharedIoArenaProvider::SlotBufferHandle prepared_handle;
+    REQUIRE(provider->acquire_slot_buffers(prepared_resources, prepared_handle));
+    const std::array<SharedIoArenaProvider::SlotBufferHandle, 1> prepared_handles{prepared_handle};
+    auto program = DawnSharedIoA2Program::create(*provider, spec);
+    REQUIRE(program);
+    REQUIRE(program->prepare(*provider, prepared_handles));
+    REQUIRE(provider->drain());
+
+    auto inbox = std::make_shared<SharedIoTerminalInbox>();
+    REQUIRE(inbox->prepare(2));
+    const SharedIoSlotLedger::SlotToken foreign_slot_token{
+        .slot = 1, .preparation_epoch = 1, .stream_sequence = 1, .slot_generation = 1};
+    CHECK_FALSE(program->submit(*provider, unprepared_resources, foreign_slot_token, inbox));
+
+    SharedIoArenaProvider::SlotResources invalid_resources;
+    invalid_resources.opaque = reinterpret_cast<void*>(static_cast<std::uintptr_t>(1));
+    const SharedIoSlotLedger::SlotToken invalid_token{
+        .slot = 0, .preparation_epoch = 1, .stream_sequence = 2, .slot_generation = 1};
+    CHECK_FALSE(provider->submit_a2_program(invalid_resources, invalid_token, inbox));
+
+    CHECK_FALSE(provider->create_slot(0, spec.block_size * sizeof(float),
+                                      spec.block_size * sizeof(float), invalid_resources));
+    REQUIRE(program->release());
+
+    SharedIoArenaProvider::SlotResources large_resources;
+    constexpr auto large_index = std::numeric_limits<std::uint32_t>::max();
+    REQUIRE(provider->create_slot(large_index, spec.block_size * sizeof(float),
+                                  spec.block_size * sizeof(float), large_resources));
+    SharedIoArenaProvider::SlotBufferHandle large_handle;
+    REQUIRE(provider->acquire_slot_buffers(large_resources, large_handle));
+    const std::array<SharedIoArenaProvider::SlotBufferHandle, 1> large_handles{large_handle};
+    auto compact_program = DawnSharedIoA2Program::create(*provider, spec);
+    REQUIRE(compact_program);
+    REQUIRE(compact_program->prepare(*provider, large_handles));
+    REQUIRE(provider->drain());
+    REQUIRE(compact_program->release());
+}
+
+TEST_CASE("Dawn A2 wrappers cannot operate on a replacement model",
+          "[gpu_audio][shared_io][a2][dawn][ownership]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto* provider = created.provider.get();
+
+    SharedIoArenaProvider::SlotResources resources;
+    REQUIRE(provider->create_slot(0, spec.block_size * sizeof(float),
+                                  spec.block_size * sizeof(float), resources));
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    REQUIRE(provider->acquire_slot_buffers(resources, handle));
+
+    auto stale = DawnSharedIoA2Program::create(*provider, spec);
+    auto replacement = DawnSharedIoA2Program::create(*provider, spec);
+    REQUIRE(stale);
+    REQUIRE(replacement);
+    const std::array<SharedIoArenaProvider::SlotBufferHandle, 1> handles{handle};
+    REQUIRE(stale->prepare(*provider, handles));
+    REQUIRE(provider->drain());
+    REQUIRE(provider->release_a2_program());
+
+    REQUIRE(replacement->prepare(*provider, handles));
+    REQUIRE(provider->drain());
+    auto inbox = std::make_shared<SharedIoTerminalInbox>();
+    REQUIRE(inbox->prepare(1));
+    const SharedIoSlotLedger::SlotToken token{
+        .slot = 0, .preparation_epoch = 1, .stream_sequence = 1, .slot_generation = 1};
+    CHECK_FALSE(stale->submit(*provider, resources, token, inbox));
+    CHECK_FALSE(stale->reprime_when_quiescent());
+    CHECK_FALSE(stale->release());
+    CHECK(provider->a2_program_generation() != 0);
+
+    REQUIRE(replacement->reprime_when_quiescent());
+    REQUIRE(provider->drain());
+    REQUIRE(replacement->release());
+}
+
+TEST_CASE("Dawn A2 rejects mismatched logical bytes and revoked slot generations",
+          "[gpu_audio][shared_io][a2][dawn][a2-extents]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto& provider = *created.provider;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    std::uint64_t last_generation = 0;
+    for (const auto& [input_bytes, output_bytes] :
+         {std::pair{bytes - sizeof(float), bytes}, std::pair{bytes, bytes - sizeof(float)},
+          std::pair{bytes + sizeof(float), bytes}, std::pair{bytes, bytes + sizeof(float)},
+          std::pair{bytes, bytes}}) {
+        CAPTURE(input_bytes, output_bytes);
+        SharedIoArenaProvider::SlotResources slot;
+        SharedIoArenaProvider::SlotBufferHandle handle;
+        REQUIRE(provider.create_slot(0, input_bytes, output_bytes, slot));
+        REQUIRE(provider.acquire_slot_buffers(slot, handle));
+        REQUIRE(provider.validate_slot_buffers(handle));
+        if (last_generation != 0) {
+            auto stale = handle;
+            stale.generation = last_generation;
+            CHECK_FALSE(provider.validate_slot_buffers(stale));
+        }
+        last_generation = handle.generation;
+        std::memset(slot.output, 0x5a, slot.output_size);
+        auto program = DawnSharedIoA2Program::create(provider, spec);
+        REQUIRE(program);
+        CHECK(program->prepare(provider, std::array{handle}) ==
+              (input_bytes == bytes && output_bytes == bytes));
+        CHECK(slot.output[slot.output_size - 1] == std::byte{0x5a});
+        REQUIRE(provider.drain());
+        REQUIRE(program->release());
+        provider.retire_slot(slot);
+        REQUIRE(provider.drain());
+        provider.destroy_slot(slot);
+    }
+}
+
+TEST_CASE("Dawn A2 rejects a replaced physical slot without advancing sequence or history",
+          "[gpu_audio][shared_io][a2][dawn][a2-replaced-slot]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+        .enable_a2_position_probe_for_testing = true,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto& provider = *created.provider;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    std::array<SharedIoArenaProvider::SlotResources, 2> slots{};
+    std::array<SharedIoArenaProvider::SlotBufferHandle, 2> handles{};
+    for (std::uint32_t i = 0; i < slots.size(); ++i) {
+        REQUIRE(provider.create_slot(i, bytes, bytes, slots[i]));
+        REQUIRE(provider.acquire_slot_buffers(slots[i], handles[i]));
+    }
+    auto program = DawnSharedIoA2Program::create(provider, spec);
+    REQUIRE(program);
+    REQUIRE(program->prepare(provider, handles));
+    REQUIRE(provider.drain());
+    auto inbox = std::make_shared<SharedIoTerminalInbox>();
+    REQUIRE(inbox->prepare(2));
+    SharedIoSlotLedger::SlotToken token{
+        .slot = 0, .preparation_epoch = 1, .stream_sequence = 1, .slot_generation = 1};
+    auto submit = [&] {
+        auto& resources = slots[token.slot];
+        std::memset(resources.input, 0, bytes);
+        REQUIRE(inbox->reserve(token));
+        REQUIRE(program->submit(provider, resources, token, inbox));
+        REQUIRE(provider.drain());
+        SharedIoTerminalInbox::Record completion;
+        REQUIRE(inbox->try_pop(completion));
+        CHECK(completion.token == token);
+        REQUIRE(completion.status == SharedIoTerminalStatus::RetiredSuccess);
+        REQUIRE(inbox->quiescent());
+    };
+    submit();
+    REQUIRE(provider.read_a2_position_for_testing() == spec.block_size);
+    provider.retire_slot(slots[0]);
+    REQUIRE(provider.drain());
+    provider.destroy_slot(slots[0]);
+    REQUIRE(provider.create_slot(0, bytes, bytes, slots[0]));
+    SharedIoArenaProvider::SlotBufferHandle replacement;
+    REQUIRE(provider.acquire_slot_buffers(slots[0], replacement));
+    REQUIRE(provider.validate_slot_buffers(replacement));
+    REQUIRE(replacement.generation != handles[0].generation);
+
+    // Same index and valid new handles, but this plan bound the previous slot.
+    token.stream_sequence = 2;
+    REQUIRE(inbox->reserve(token));
+    REQUIRE_FALSE(program->submit(provider, slots[0], token, inbox));
+    REQUIRE(inbox->cancel(token));
+    REQUIRE(inbox->quiescent());
+    REQUIRE(provider.drain());
+    REQUIRE(provider.read_a2_position_for_testing() == spec.block_size);
+    token.slot = 1;
+    submit();
+    CHECK(provider.read_a2_position_for_testing() == 2 * spec.block_size);
+    REQUIRE(program->release());
+    for (auto& slot : slots)
+        provider.retire_slot(slot);
+    REQUIRE(provider.drain());
+    for (auto& slot : slots)
+        provider.destroy_slot(slot);
+    CHECK(provider.stats().slots_destroyed == 3);
+}
+
+TEST_CASE("Dawn A2 teardown waits for a position map after the last slot is gone",
+          "[gpu_audio][shared_io][a2][dawn][a2-reset-wait]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .storage_kind = StorageKind::Staged,
+        .enable_a2_position_probe_for_testing = true,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto& provider = *created.provider;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    std::array<SharedIoArenaProvider::SlotResources, 1> slots{};
+    std::array<SharedIoArenaProvider::SlotBufferHandle, 1> handles{};
+    REQUIRE(provider.create_slot(0, bytes, bytes, slots[0]));
+    REQUIRE(provider.acquire_slot_buffers(slots[0], handles[0]));
+    auto program = DawnSharedIoA2Program::create(provider, spec);
+    REQUIRE(program);
+    REQUIRE(program->prepare(provider, handles));
+    REQUIRE(provider.drain());
+    provider.retire_slot(slots[0]);
+    REQUIRE(provider.drain());
+    provider.destroy_slot(slots[0]);
+    REQUIRE(provider.stats().slots_destroyed == 1);
+    REQUIRE_FALSE(provider.teardown_needs_drain());
+
+    // The plan outlives its slots, and so can the callback of a late read.
+    // Without any slot, the provider must still wait before it frees the map.
+    REQUIRE_FALSE(provider.read_a2_position_for_testing(0));
+    REQUIRE(provider.stats().a2_position_submissions == 1);
+    CHECK(provider.teardown_needs_drain());
+    REQUIRE(provider.drain());
+    CHECK_FALSE(provider.teardown_needs_drain());
+
+    // Destroy the provider itself with a second read still in flight.
+    REQUIRE_FALSE(provider.read_a2_position_for_testing(0));
+    CHECK(provider.teardown_needs_drain());
+    created.provider.reset();
+}
+
+TEST_CASE("Dawn A2 accepted leases survive duplicate submission and late cancellation",
+          "[gpu_audio][shared_io][a2][dawn][session_lease]") {
+    for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
+        CAPTURE(static_cast<int>(kind));
+        std::vector<float> weights;
+        std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+        const auto spec = make_spec(weights, kernels, dilations, offsets, kind);
+        auto created = DawnSharedIoProvider::create({
+            .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+            .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+        });
+        if (!created.provider)
+            pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+        REQUIRE(created.provider);
+        require_native_identity(*created.provider);
+        auto program = created.provider->make_a2_program(spec);
+        REQUIRE(program);
+        SharedIoProgramSession session;
+        REQUIRE(session.prepare({std::move(created.provider), std::move(program)},
+                                {.slots = 1,
+                                 .input_bytes_per_slot = spec.block_size * sizeof(float),
+                                 .output_bytes_per_slot = spec.block_size * sizeof(float),
+                                 .storage_kind = SharedIoArenaProvider::StorageKind::Staged}));
+        A2CpuReference reference(spec);
+        REQUIRE(reference.valid());
+        const auto exercise = [&](std::uint64_t sequence, bool duplicate, bool cancel) {
+            CAPTURE(sequence, duplicate, cancel);
+            Block block;
+            block.input[sequence] = 0.25f;
+            REQUIRE(reference.process(block.input, block.expected));
+            auto lease = session.acquire_input(sequence, 0);
+            REQUIRE(lease);
+            std::memcpy(lease->bytes.data(), block.input.data(), sizeof(block.input));
+            const auto token = SharedIoProgramSession::SubmitToken::admit(lease->token);
+            REQUIRE(session.submit(token));
+            if (duplicate)
+                CHECK_FALSE(session.submit(token));
+            if (cancel)
+                CHECK_FALSE(session.cancel(token));
+            CHECK_FALSE(session.reprime_when_quiescent());
+            // Poll on the service side. No validation-only readback or
+            // synchronous drain may manufacture a missing terminal.
+            std::optional<SharedIoProgramSession::Completion> completed;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            do {
+                session.service(1);
+                completed = session.pop_completion();
+                if (!completed)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (!completed && std::chrono::steady_clock::now() < end);
+            REQUIRE(completed);
+            CHECK(completed->token.slot == token.slot);
+            REQUIRE(completed->status == SharedIoArena::CompletionStatus::RetiredSuccess);
+            auto output = session.acquire_output(*completed);
+            REQUIRE(output);
+            std::array<float, 64> actual{};
+            std::memcpy(actual.data(), output->bytes.data(), sizeof(actual));
+            for (std::size_t i = 0; i < actual.size(); ++i)
+                CHECK(actual[i] == Catch::Approx(block.expected[i]).margin(2.0e-5));
+            const auto read = output->token;
+            output.reset();
+            REQUIRE(session.release_output({read}));
+            CHECK(session.service(2) == 0);
+            CHECK_FALSE(session.pop_completion());
+        };
+        exercise(1, true, false);
+        exercise(2, false, true);
+        exercise(3, true, true);
+        REQUIRE(session.reprime_when_quiescent());
+        reference.reset();
+        exercise(1, false, false);
+        REQUIRE(session.release());
+    }
 }
