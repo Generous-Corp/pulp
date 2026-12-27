@@ -1,6 +1,7 @@
 #include <pulp/gpu_audio/gpu_wavenet.hpp>
 
 #include "detail/gpu_audio_provider_pool_test_access.hpp"
+#include "detail/neural_input_sanitizer.hpp"
 #include "detail/provider_pool_key.hpp"
 #include "detail/wavenet_realtime_channel.hpp"
 
@@ -235,7 +236,10 @@ std::optional<GpuWaveNetBlockResult> GpuWaveNetSession::receive(std::span<float>
 
     auto lease = impl_->session->acquire_output(*completion);
     const auto output_bytes = static_cast<std::size_t>(block_size()) * sizeof(float);
-    if (!lease || lease->bytes.size() < output_bytes) {
+    // Finite weights can still overflow; such a block is a provider failure.
+    if (!lease || !lease->bytes.data() || lease->bytes.size() < output_bytes ||
+        detail::count_nonfinite(reinterpret_cast<const float*>(lease->bytes.data()),
+                                block_size()) != 0) {
         if (lease)
             (void)impl_->session->release_output({lease->token});
         return result;
