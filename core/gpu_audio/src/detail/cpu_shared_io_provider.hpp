@@ -3,6 +3,7 @@
 // SharedIoConvolutionProgramSpec lives in the Dawn provider header, which
 // declares no Dawn type and so compiles on every platform.
 #include "dawn_shared_io_provider.hpp"
+#include "shared_io_a2_spec.hpp"
 #include "shared_io_arena.hpp"
 #include "shared_io_convolution_session.hpp"
 #include "shared_io_wavenet_spec.hpp"
@@ -108,6 +109,10 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     // causal history resident in the program, contiguous submit sequences.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
+    // Build the CPU A2 fallback with the same validated model contract as the
+    // GPU provider. This path is a host fallback and does not establish GPU or
+    // realtime support.
+    std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     // Diagnostic: the CPU kernel a WaveNet program from this provider runs
     // (block SIMD where the engine covers the topology, else the reference);
     // nullopt for any other program.

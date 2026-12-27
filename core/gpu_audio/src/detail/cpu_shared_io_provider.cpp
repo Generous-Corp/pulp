@@ -474,7 +474,7 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider() : CpuSharedIoArenaProvider(Options{}) {}
 
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider(const Options& options)
-    : impl_(std::make_unique<Impl>(options)) {}
+    : impl_(std::make_unique<Impl>(options)), calibration_identity_(provider_identity()) {}
 
 CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() = default;
 

@@ -67,6 +67,20 @@ A2ProgramSpec make_spec(A2Kind kind, std::vector<float>& weights,
 }
 } // namespace
 
+TEST_CASE("CPU A2 provider exposes the same authenticated calibration identity",
+          "[gpu_audio][a2][cpu-provider][identity]") {
+    CpuSharedIoArenaProvider provider;
+    const auto reported = provider.provider_identity();
+    const auto* calibration = provider.calibration_identity_view();
+    REQUIRE(calibration != nullptr);
+    CHECK(reported.authenticated);
+    CHECK(calibration->authenticated);
+    CHECK(calibration->provider == reported.provider);
+    CHECK(calibration->provider_revision == reported.provider_revision);
+    CHECK(calibration->adapter_name == reported.adapter_name);
+    CHECK(calibration->adapter_backend == reported.adapter_backend);
+}
+
 TEST_CASE("A2 CPU instances produce repeatable output after reset", "[gpu_audio][a2][execution]") {
     for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
         std::vector<float> weights;
