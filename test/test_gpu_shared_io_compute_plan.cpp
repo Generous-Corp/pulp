@@ -13,8 +13,9 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
-#include <thread>
+#include <string>
 #include <string_view>
+#include <thread>
 
 using namespace pulp::gpu_audio::detail;
 
@@ -596,11 +597,15 @@ TEST_CASE("G3 admission uses only the service-safe identity after preparation",
     REQUIRE(plan.release());
 }
 
-TEST_CASE("G3 service identity validation stays allocation-free after preparation",
+TEST_CASE("G3 admission and calibration recording stay allocation-free after preparation",
           "[gpu_audio][shared_io][prediction][g3][allocation]") {
     REQUIRE(pulp::test::RtAllocationProbe::self_check());
     FakeProvider provider;
-    provider.authenticated_identity = true;
+    // Longer than any small-string buffer, so every copy of them allocates.
+    provider.identity = pulp::test::FakeSharedIoProvider::authenticated_fake_identity();
+    provider.identity.provider_revision.assign(96, 'p');
+    provider.identity.adapter_name.assign(96, 'a');
+    provider.identity.native_runtime_name.assign(96, 'n');
     SharedIoComputePlan plan;
     const SharedIoCalibrationIdentity identity{.model = 6,
                                                .block_frames = 64,
@@ -614,32 +619,44 @@ TEST_CASE("G3 service identity validation stays allocation-free after preparatio
                                     .output_bytes_per_slot = 16,
                                     .calibration_identity = identity,
                                     .authenticated_calibration = true,
-                                    .calibration_source_revision = "test-g3-allocation"}));
+                                    .calibration_source_revision = std::string(96, 'r')}));
     plan.set_prediction_policy({.enabled = true, .minimum_samples = 1});
 
-    // Warm the predictor and all provider-owned strings before measuring the
-    // service-path identity checks.
-    auto warmup = plan.acquire_input(1, 0);
-    REQUIRE(warmup);
-    REQUIRE(plan.submit({warmup->token, 0}));
-    REQUIRE(plan.drain(0) == 1);
-    auto completion = plan.pop_completion();
-    REQUIRE(completion);
-    auto output = plan.acquire_output(*completion);
-    REQUIRE(output);
-    REQUIRE(plan.release_output({output->token}));
-    REQUIRE(plan.prediction_estimate().samples == 1);
+    // The first round warms the predictor. Both must record one row for free.
+    for (std::uint64_t sequence = 1; sequence <= 2; ++sequence) {
+        CAPTURE(sequence);
+        const auto input = plan.acquire_input(sequence, 0);
+        REQUIRE(input);
+        REQUIRE(plan.submit({input->token, 0}));
+        REQUIRE(plan.drain(0) == 1);
+        const auto completion = plan.pop_completion();
+        REQUIRE(completion);
+        const auto output = plan.acquire_output(*completion);
+        REQUIRE(output);
+        bool released = false;
+        std::size_t release_allocations = 1;
+        {
+            pulp::test::RtAllocationProbe probe;
+            released = plan.release_output({output->token});
+            release_allocations = probe.allocation_count();
+        }
+        REQUIRE(released);
+        CHECK(release_allocations == 0);
+        CHECK(plan.prediction_estimate().samples == sequence);
+        CHECK(plan.telemetry().calibration_rows == sequence);
+    }
     const auto receipts = plan.take_lifecycle_receipts();
-    REQUIRE(receipts.size() == 1);
-    CHECK(receipts[0].provenance.valid());
-    CHECK(receipts[0].provenance_ref == nullptr);
+    REQUIRE(receipts.size() == 2);
+    CHECK(receipts[1].provenance.valid());
+    CHECK(receipts[1].provenance.adapter_name == provider.identity.adapter_name);
+    CHECK(receipts[1].provenance_ref == nullptr);
 
     bool ok = false;
     std::size_t allocations = 1;
     std::size_t allocated_bytes = 1;
     {
         pulp::test::RtAllocationProbe probe;
-        auto input = plan.acquire_input(2, 0);
+        auto input = plan.acquire_input(3, 0);
         ok = input.has_value();
         if (input)
             ok = plan.cancel({input->token, 0}) && ok;

@@ -49,41 +49,48 @@ bool SharedIoComputePlan::prepare(SharedIoArenaProvider& provider, const Config&
 
 bool SharedIoComputePlan::prepare(SharedIoArenaProvider& provider, const Config& config,
                                   std::unique_ptr<SharedIoPreparedProgram> program) {
-    if (config.slots == 0 || config.input_bytes_per_slot == 0 ||
-        config.output_bytes_per_slot == 0 ||
-        !arena_.prepare(provider,
+    if (config.slots == 0 || config.input_bytes_per_slot == 0 || config.output_bytes_per_slot == 0)
+        return false;
+    // Receipts from an earlier preparation may still wait to be taken, and they
+    // borrow its provenance. Everything that can throw therefore happens before
+    // the arena or any of that state changes.
+    auto identity = provider.provider_identity();
+    const auto* service_view = provider.calibration_identity_view();
+    auto service_identity = service_view != nullptr ? *service_view : SharedIoProviderIdentity{};
+    auto provenance = make_provenance(identity, config.calibration_source_revision);
+    std::vector<Pending> pending(config.slots);
+    std::vector<Completion> completions(static_cast<std::size_t>(config.slots) * 2 + 1);
+    std::vector<std::size_t> receipt_index(config.slots, kLifecycleReceiptCapacity);
+    lifecycle_receipts_.reserve(kLifecycleReceiptCapacity);
+    if (!arena_.prepare(provider,
                         {.slots = config.slots,
                          .input_bytes_per_slot = config.input_bytes_per_slot,
                          .output_bytes_per_slot = config.output_bytes_per_slot,
                          .storage_kind = config.storage_kind},
                         std::move(program)))
         return false;
+    // From here on nothing throws. The new provenance takes effect together
+    // with the end of the receipts that borrowed the old one.
+    lifecycle_receipts_.clear();
+    calibration_provenance_ = std::move(provenance);
     provider_ = &provider;
     calibration_identity_ = config.calibration_identity;
     authenticated_calibration_ = config.authenticated_calibration;
     calibration_max_age_ns_ = config.calibration_max_age_ns;
-    provider_identity_snapshot_ = provider.provider_identity();
-    service_identity_snapshot_ = {};
-    service_identity_bound_ = false;
-    if (const auto* service_identity = provider.calibration_identity_view()) {
-        service_identity_snapshot_ = *service_identity;
-        service_identity_bound_ = true;
-    }
-    calibration_provenance_ =
-        make_provenance(provider_identity_snapshot_, config.calibration_source_revision);
+    provider_identity_snapshot_ = std::move(identity);
+    service_identity_snapshot_ = std::move(service_identity);
+    service_identity_bound_ = service_view != nullptr;
     provider_authenticated_ = gate_shared_io_provider_identity(provider_identity_snapshot_) ==
                               SharedIoProviderIdentityGate::Authenticated;
     last_calibration_ns_ = 0;
-    pending_.assign(config.slots, {});
-    completions_.assign(static_cast<std::size_t>(config.slots) * 2 + 1, {});
+    pending_ = std::move(pending);
+    completions_ = std::move(completions);
+    receipt_index_by_slot_ = std::move(receipt_index);
     completion_read_ = completion_write_ = 0;
     predictor_.reset();
     predictor_.bind_identity(calibration_identity_,
                              provider_identity_snapshot_.native_runtime_registry_id);
     telemetry_ = {};
-    lifecycle_receipts_.clear();
-    lifecycle_receipts_.reserve(kLifecycleReceiptCapacity);
-    receipt_index_by_slot_.assign(config.slots, kLifecycleReceiptCapacity);
     lifecycle_receipt_overflow_ = false;
     completion_receipt_overflow_ = false;
     telemetry_.prediction_enabled = predictor_.config().enabled;
