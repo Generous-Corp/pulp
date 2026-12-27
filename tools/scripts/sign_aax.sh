@@ -54,7 +54,59 @@ work_root="$(mktemp -d "$parent/.aax-sign.XXXXXX")"
 work="$work_root/$(basename "$INPUT")"
 cleanup() { rm -R "$work_root" 2>/dev/null || true; }
 trap cleanup EXIT
-cp -R "$INPUT" "$work"
+# Keep this helper self-contained for downstream release jobs. Check the
+# private copy before signing. Signatures can change bytes and add files,
+# but must not make existing directories or resources inaccessible.
+check_bundle_copy() {
+  python3 -I -B - "$INPUT" "$1" "$2" <<'PY'
+import hashlib
+import os
+from pathlib import Path
+import stat
+import sys
+
+source, destination = map(Path, sys.argv[1:3])
+before_signing = sys.argv[3] == "unsigned"
+
+
+def entries(root, path):
+    mode = path.lstat().st_mode
+    content = None
+    if stat.S_ISDIR(mode):
+        for child in path.iterdir():
+            yield from entries(root, child)
+    elif stat.S_ISLNK(mode):
+        content = os.readlink(path)
+    elif stat.S_ISREG(mode):
+        if before_signing:
+            digest = hashlib.sha256()
+            with path.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            content = digest.digest()
+    else:
+        raise SystemExit("error: unexpected file type in AAX bundle")
+    yield path.relative_to(root), (mode, content)
+
+
+for root in (source, destination):
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise SystemExit("error: expected an AAX bundle directory")
+original = dict(entries(source, source))
+copied = dict(entries(destination, destination))
+if before_signing and original.keys() != copied.keys():
+    raise SystemExit("error: AAX working copy has a different file list")
+for name, expected in original.items():
+    if copied.get(name) != expected:
+        raise SystemExit(f"error: AAX copy mismatch at {name}")
+PY
+}
+
+cp -Rp "$INPUT" "$work"
+check_bundle_copy "$work" unsigned
+# mktemp made a private parent. Allow the signers to create readable
+# signatures and preserve ordinary directory traversal on the output.
+umask 022
 
 sign_code() {
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$1" >/dev/null
@@ -79,13 +131,61 @@ if ! sign_output="$("$wraptool" sign -V -i "$work" -o "$signed" -C "$customer_nu
   exit 1
 fi
 work="$signed"
-if ! verify_output="$("$wraptool" verify -i "$work" 2>&1)"; then
-  echo "error: wraptool verify refused the signed AAX" >&2
-  exit 1
-fi
-if ! grep -Fq 'signed, but not wrapped' <<<"$verify_output"; then
-  echo "error: wraptool verify did not report a signed, unwrapped AAX" >&2
+# Parse the vendor's stream directly. Bash command substitution would
+# silently discard embedded NULs. Never print account or signer metadata.
+verify_sign_only() {
+  python3 -I -B - 3<&0 <<'PY'
+import os
+import re
+
+verdict = "The binary was signed, but not wrapped."
+messages = {
+    'Performing a "verify" operation...',
+    'Checking the "PACE Tools" license to run this tool...',
+    "  License Verified.",
+    "The digital signature was verified:",
+    "Verify operation completed.",
+    verdict,
+}
+fields = {
+    "Signature version", "Signer name", "Signer GUID", "Signer PublisherId",
+    "Product name", "Product GUID", "Product AuthId", "Platform",
+    "Signing system name", "Signing system release", "Signing system version",
+    "Signing tool", "Date signed GMT", "Date Signed local",
+}
+seen = set()
+with os.fdopen(3, "rb") as output:
+    for data in output:
+        try:
+            line = data.removesuffix(b"\n").decode("utf-8")
+        except UnicodeDecodeError:
+            raise SystemExit(1)
+        if not line:
+            continue
+        if not line.isprintable():
+            raise SystemExit(1)
+        if line in messages:
+            key = line
+        elif re.fullmatch(r"Using the default wraptool account for this operation: \S+", line):
+            key = "account"
+        elif re.fullmatch(r'  using the installed wrapper binaries located here: "/[^"]+"', line):
+            key = "location"
+        else:
+            key, sep, value = line.partition(":")
+            if not sep or not key.startswith("  ") or key[2:] not in fields:
+                raise SystemExit(1)
+        if key in seen:
+            raise SystemExit(1)
+        seen.add(key)
+if verdict not in seen:
+    raise SystemExit(1)
+PY
+}
+
+if ! "$wraptool" verify -i "$work" 2>&1 | verify_sign_only; then
+  echo "error: wraptool verify did not confirm a signed, unwrapped AAX" >&2
   exit 1
 fi
 codesign --verify --deep --strict "$work" >/dev/null
+check_bundle_copy "$work" signed
 mv "$work" "$OUTPUT"
