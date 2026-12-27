@@ -78,14 +78,15 @@ class WaveNetStreamingBackend final : public StreamingBackend {
         return lost_;
     }
     SharedIoProviderIdentity provider_identity() const noexcept override {
-        return channels_.empty() ? SharedIoProviderIdentity{}
-                                 : channels_.front()->provider_identity();
+        if (provider_identity_revoked() || channels_.empty())
+            return {};
+        return channels_.front()->provider_identity();
     }
 
     /// True when the channels are authenticated GpuWaveNetSession providers
     /// rather than an injected test seam.
-    bool production_provider() const noexcept {
-        return production_ && prepared_;
+    bool production_provider() const noexcept override {
+        return production_ && prepared_ && !provider_identity_revoked();
     }
     bool prepared() const noexcept {
         return prepared_;
@@ -94,7 +95,7 @@ class WaveNetStreamingBackend final : public StreamingBackend {
     std::size_t channel_count() const noexcept {
         return channels_.size();
     }
-    std::uint32_t max_inflight() const noexcept {
+    std::uint32_t max_inflight() const noexcept override {
         return config_.max_inflight;
     }
     std::uint32_t slots() const noexcept {

@@ -77,15 +77,17 @@ bool WaveNetStreamingBackend::prepare(const StreamingPrepareContext& context) no
     head_ = count_ = 0;
     epoch_ = 0;
     lost_ = false;
+    restore_provider_identity();
     prepared_ = true;
     return true;
 }
 
 StreamingAdmission
 WaveNetStreamingBackend::enqueue_validated(const StreamingBlock& block) noexcept {
-    if (!prepared_ || count_ == slots_.size() || block.stamp.epoch == 0 ||
-        block.stamp.epoch != epoch_ || block.input_channels != config_.channels ||
-        block.output_channels != config_.channels || block.frames != block_size_)
+    if (!prepared_ || provider_identity_revoked() || count_ == slots_.size() ||
+        block.stamp.epoch == 0 || block.stamp.epoch != epoch_ ||
+        block.input_channels != config_.channels || block.output_channels != config_.channels ||
+        block.frames != block_size_)
         return StreamingAdmission::Rejected;
     auto& slot = slots_[(head_ + count_) % slots_.size()];
     slot = {};
@@ -111,6 +113,8 @@ WaveNetStreamingBackend::enqueue_validated(const StreamingBlock& block) noexcept
             ++submitted;
         } else {
             lost_ = lost_ || channels_[ch]->lost();
+            if (lost_)
+                revoke_provider_identity();
             // The channel holds no work for this sequence; account for it now
             // so the remaining channels still retire the block as a failure.
             slot.completed_mask |= UINT64_C(1) << ch;
@@ -159,6 +163,8 @@ std::size_t WaveNetStreamingBackend::service_until(std::uint64_t deadline_ns) no
     // Device loss outranks the failed completions it causes, so it is
     // latched before any of this pass's results are attributed.
     lost_ = lost_ || any_channel_lost();
+    if (lost_)
+        revoke_provider_identity();
     std::size_t completions = 0;
     for (std::uint32_t ch = 0; ch < channels_.size(); ++ch) {
         for (std::size_t received = 0; received < count_; ++received) {
@@ -204,7 +210,7 @@ std::size_t WaveNetStreamingBackend::service_until(std::uint64_t deadline_ns) no
 }
 
 bool WaveNetStreamingBackend::receive(StreamingTerminal& terminal) noexcept {
-    if (count_ == 0)
+    if (!prepared_ || count_ == 0)
         return false;
     auto& slot = slots_[head_];
     if (slot.completed_mask != all_channels_mask_)
@@ -244,9 +250,10 @@ bool WaveNetStreamingBackend::release_channels() noexcept {
 bool WaveNetStreamingBackend::quiesce() noexcept {
     // Physical drain: the provider retires or abandons all submitted slots.
     // A failed drain keeps the channel owners for a later retry.
+    revoke_provider_identity();
+    prepared_ = false;
     if (!release_channels())
         return false;
-    prepared_ = false;
     for (auto& slot : slots_)
         slot = {};
     head_ = count_ = 0;
