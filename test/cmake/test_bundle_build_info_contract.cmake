@@ -346,6 +346,14 @@ _pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
 _expect("source SDK archive identity is empty" "${_sdk_archive}" "")
 _expect("source Vellum archive identity is empty" "${_vellum_archive}" "")
 
+# An external Vellum installation can set an ABI version even though no
+# bundled and verified Vellum release is involved.
+set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION "9.8.7")
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("external Vellum is not a bundled SDK version" "${_vellum_version}" "")
+_expect("external Vellum has no bundled archive identity" "${_vellum_archive}" "")
+set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+
 # 10. Retiring an earlier layout's Resources/ in a shallow bundle: Pulp's own
 #     records are deleted, the directory goes once that leaves it empty, and
 #     anything else the bundle put there is kept.

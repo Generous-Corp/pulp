@@ -195,12 +195,6 @@ function(_pulp_build_info_sdk_provenance out_sdk_archive out_vellum_version out_
         endforeach()
         set(_vellum_version "${_version}")
         set(_vellum_archive "${_archive_sha256}")
-    elseif(NOT DEFINED PULP_SDK_DIR)
-        # Source builds may know the ABI version without an archive identity.
-        get_property(_version GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
-        if(DEFINED _version AND _version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-            set(_vellum_version "${_version}")
-        endif()
     endif()
     set(${out_sdk_archive} "" PARENT_SCOPE)
     set(${out_vellum_version} "${_vellum_version}" PARENT_SCOPE)
