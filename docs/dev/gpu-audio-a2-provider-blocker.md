@@ -36,6 +36,8 @@ staged map cancellation, history-fence failure, and expired or failed drains.
 A block whose predecessor failed never publishes, also on imported memory.
 Most of the other fault cases use staged memory only.
 
-The provider remains private. There is no public A2 session or dispatcher, no
-realtime qualification, and no product selects this program. The CPU model
-stays the default everywhere.
+`GpuA2Session` runs one A2 stream over this provider. It is a diagnostic,
+uncalibrated interface: it accepts work without knowing whether the GPU can
+meet a realtime deadline. There is no dispatcher, no realtime qualification,
+and no product selects this program. The CPU model stays the default
+everywhere.

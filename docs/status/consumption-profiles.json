@@ -469,6 +469,7 @@
     "core/gpu_audio/include": [
       "pulp/gpu_audio/detail/gpu_ola.hpp",
       "pulp/gpu_audio/flow_pans.hpp",
+      "pulp/gpu_audio/gpu_a2.hpp",
       "pulp/gpu_audio/gpu_audio_availability.hpp",
       "pulp/gpu_audio/gpu_audio_capability.hpp",
       "pulp/gpu_audio/gpu_audio_node.hpp",
