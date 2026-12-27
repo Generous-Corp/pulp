@@ -1,8 +1,10 @@
 #include "dawn_shared_io_provider.hpp"
+#include "dawn_shared_io_a2_program.hpp"
 #include "dawn_shared_io_convolution_session.hpp"
 #include "dawn_shared_io_wavenet_program.hpp"
 #include "wavenet_layer_wgsl.hpp"
 
+#include "a2_wgsl.hpp"
 #include "dawn_submission_tracker.hpp"
 #include "gpu_compute_acquisition.hpp"
 #include "provider_dawn_bootstrap.hpp"
@@ -427,6 +429,7 @@ struct DawnSharedIoProvider::Impl {
         bool readback_consumed = false;
         bool timestamp_consumed = false;
         bool accepted = false;
+        bool a2_block = false;
         int forced_queue_result = 0;
         std::optional<SharedIoTerminalInbox::CompletionClaim> held_busy_claim;
         bool held_busy_released = false;
@@ -530,10 +533,92 @@ struct DawnSharedIoProvider::Impl {
     bool reset_pending() const noexcept {
         return reset_status.load(std::memory_order_acquire) == ResetStatus::Pending;
     }
+
+    // Provider-owned A2 state. The history and parameter position are shared
+    // by every slot because queue submission is ordered for one stream.
+    struct A2Plan {
+        struct SlotBinding {
+            std::uint32_t index = 0;
+            std::uint64_t generation = 0;
+            Slot* physical_slot = nullptr;
+            wgpu::BindGroup bind_group;
+        };
+        std::uint32_t block_size = 0;
+        std::uint32_t channels = 0;
+        std::uint32_t weight_count = 0;
+        wgpu::ComputePipeline pipeline;
+        wgpu::Buffer weights;
+        wgpu::Buffer params;
+        wgpu::Buffer history;
+        std::vector<std::uint32_t> params_data;
+        std::vector<SlotBinding> slots;
+        std::uint64_t generation = 0;
+        std::uint64_t last_submitted_sequence = 0;
+        bool has_submitted_sequence = false;
+        // A later block may finish first on the host, but its output depends
+        // on every earlier history write. Only the oldest accepted sequence
+        // can publish a terminal. Stop admission on any observed error while
+        // still honoring healthy predecessors of a rejected command.
+        std::optional<std::uint64_t> next_retirement;
+        bool failed_predecessor = false;
+        bool poisoned = false;
+    };
+    std::unique_ptr<A2Plan> a2;
+
+    // Writes and clears have no slot token. The quiescent reset must finish
+    // its own fence before publishing a fresh epoch. Keep the state on the
+    // provider so drain can also cover preparation rollback or a timeout.
+    enum class HistoryFence { Idle, Submitted, Waiting, Complete, Failed };
+    std::atomic<HistoryFence> a2_history{HistoryFence::Idle};
     // One serialized synchronous batch is reserved at initialization. Normal
     // submissions use their own slot callbacks. Neither path allocates host
     // callback storage after submitting work.
     std::shared_ptr<ErrorScopeBatch> error_scopes;
+
+    bool a2_history_blocked() const noexcept {
+        // A preparation clear may precede work on the same ordered queue.
+        // A registered fence, however, must retire successfully first.
+        const auto state = a2_history.load(std::memory_order_acquire);
+        return state != HistoryFence::Idle && state != HistoryFence::Submitted;
+    }
+
+    void submit_a2_history(const wgpu::CommandBuffer& commands) noexcept {
+        queue.Submit(1, &commands);
+        // Only the dispatcher submits work, with no fence in flight.
+        a2_history.store(HistoryFence::Submitted, std::memory_order_relaxed);
+    }
+
+    void fence_a2_history() noexcept {
+        // Reuse a pending callback across timeouts. Only a terminal error
+        // needs a new fence to prove that the queue is clear.
+        const auto state = a2_history.load(std::memory_order_acquire);
+        if (state != HistoryFence::Submitted && state != HistoryFence::Failed)
+            return;
+        a2_history.store(HistoryFence::Waiting, std::memory_order_relaxed);
+        ++stats.a2_history_fences;
+        queue.OnSubmittedWorkDone(
+            callback_mode(),
+            [](wgpu::QueueWorkDoneStatus status, wgpu::StringView, Impl* owner) {
+                // Publish the terminal queue status to the drain predicate.
+                owner->a2_history.store(status == wgpu::QueueWorkDoneStatus::Success
+                                            ? HistoryFence::Complete
+                                            : HistoryFence::Failed,
+                                        std::memory_order_release);
+            },
+            this);
+    }
+
+    bool a2_history_settled() noexcept {
+        // Acquire the callback result before releasing any provider resources.
+        const auto state = a2_history.load(std::memory_order_acquire);
+        if (state == HistoryFence::Idle || state == HistoryFence::Failed)
+            return true;
+        if (state != HistoryFence::Complete)
+            return false;
+        ++stats.a2_history_completions;
+        a2_history.store(HistoryFence::Idle, std::memory_order_relaxed);
+        return true;
+    }
 
     CompletionPolicy completion_policy = CompletionPolicy::ProcessEvents;
     bool timestamps_enabled = false;
@@ -543,6 +628,7 @@ struct DawnSharedIoProvider::Impl {
     bool wait_any_fault_consumed = false;
     bool drain_fault_consumed = false;
     std::uint64_t device_owner_generation = 0;
+    std::uint64_t next_a2_generation = 1;
 
     explicit Impl(Options value) : options(std::move(value)) {
         completion_policy = options.completion_policy;
@@ -1025,6 +1111,18 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 future = {};
         }
         const auto readback = submission.readback.load(std::memory_order_acquire);
+        auto* stream = submission.a2_block ? a2.get() : nullptr;
+        if (stream) {
+            // Observe errors immediately even on out-of-order callback
+            // delivery. Readback cancellation can precede queue registration.
+            if (queue_value > 1 || scope_value > 1 || readback > 1 ||
+                submission.scope_error.load(std::memory_order_acquire))
+                stream->poisoned = true;
+            if (stream->next_retirement != submission.token.stream_sequence ||
+                (stream->failed_predecessor && !physically_drained))
+                return;
+        }
+        const bool invalid_history = stream && stream->failed_predecessor;
         if (options.storage_kind == StorageKind::Staged && !submission.readback_consumed) {
             if (readback == 0 || queue_value == 0 || scope_value == 0)
                 return;
@@ -1036,7 +1134,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
             if (readback == 1 && !slot.retired && slot.readback_buffer) {
                 const auto* mapped =
                     slot.readback_buffer.GetConstMappedRange(0, slot.output_logical_bytes);
-                if (mapped && queue_value == 1 && scope_value == 1 &&
+                if (mapped && !invalid_history && queue_value == 1 && scope_value == 1 &&
                     !device_lost.load(std::memory_order_acquire) && !native_device_lost(device)) {
                     std::memcpy(slot.output, mapped, slot.output_logical_bytes);
                     result = DawnSubmissionTracker::ReadbackResult::Success;
@@ -1044,6 +1142,9 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 slot.readback_buffer.Unmap();
             }
             submission.tracker.record_readback(submission.generation, result);
+            if (submission.a2_block && a2 &&
+                result != DawnSubmissionTracker::ReadbackResult::Success)
+                a2->poisoned = true;
             submission.readback_consumed = true;
             submission.readback_future = {};
         }
@@ -1087,7 +1188,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                  .physically_drained = physically_drained});
             if (terminal) {
                 submission.pending_terminal =
-                    *terminal == DawnSubmissionTracker::Terminal::RetiredSuccess
+                    !invalid_history && *terminal == DawnSubmissionTracker::Terminal::RetiredSuccess
                         ? SharedIoTerminalStatus::RetiredSuccess
                         : SharedIoTerminalStatus::RetiredFailed;
             }
@@ -1099,6 +1200,8 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 (device_destroyed || device_lost.load(std::memory_order_acquire) ||
                  native_device_lost(device) ||
                  uncaptured_error_generation.load(std::memory_order_acquire) != 0)) {
+                if (stream)
+                    stream->poisoned = true;
                 if (!physically_drained)
                     return;
                 submission.pending_terminal = SharedIoTerminalStatus::RetiredFailed;
@@ -1129,6 +1232,17 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
             const auto result =
                 submission.inbox->push(submission.token, *submission.pending_terminal);
             if (result == SharedIoTerminalInbox::PushResult::Accepted) {
+                if (stream) {
+                    if (*submission.pending_terminal == SharedIoTerminalStatus::RetiredFailed)
+                        stream->failed_predecessor = stream->poisoned = true;
+                    // Advance only once the consumer owns this exact credit.
+                    // A busy or rejected inbox must retain the original cursor.
+                    const auto sequence = submission.token.stream_sequence;
+                    if (sequence == stream->last_submitted_sequence)
+                        stream->next_retirement.reset();
+                    else
+                        stream->next_retirement = sequence + 1;
+                }
                 if (*submission.pending_terminal == SharedIoTerminalStatus::RetiredSuccess)
                     ++stats.retired_success;
                 else {
@@ -1251,7 +1365,8 @@ DawnSharedIoProvider::DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept
 
 DawnSharedIoProvider::~DawnSharedIoProvider() {
     if (!impl_ || (impl_->slots.empty() && !impl_->reset_pending() &&
-                   impl_->error_scopes->remaining.load(std::memory_order_acquire) == 0))
+                   impl_->error_scopes->remaining.load(std::memory_order_acquire) == 0 &&
+                   impl_->a2_history.load(std::memory_order_acquire) == Impl::HistoryFence::Idle))
         return;
     if (!drain()) {
         // A failed terminal barrier cannot justify destroying callback userdata.
@@ -1266,6 +1381,10 @@ DawnSharedIoProvider::~DawnSharedIoProvider() {
         return;
     }
     if (!release_wavenet_program()) {
+        impl_.release();
+        return;
+    }
+    if (!release_a2_program()) {
         impl_.release();
         return;
     }
@@ -1357,6 +1476,15 @@ DawnSharedIoProvider::make_wavenet_program(const WavenetProgramSpec& spec) noexc
         return {};
     try {
         return DawnSharedIoWavenetProgram::create(*this, spec);
+    } catch (...) {
+        return {};
+    }
+}
+
+std::unique_ptr<SharedIoPreparedProgram>
+DawnSharedIoProvider::make_a2_program(const A2ProgramSpec& spec) noexcept {
+    try {
+        return DawnSharedIoA2Program::create(*this, spec);
     } catch (...) {
         return {};
     }
@@ -2277,6 +2405,176 @@ bool DawnSharedIoProvider::prepare_wavenet_program(
     }
 }
 
+bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
+                                              std::span<const SlotBufferHandle> handles) noexcept {
+    if (!impl_ || !impl_->accepting || impl_->a2 || handles.empty() || device_lost() ||
+        impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0 ||
+        !validate_a2_spec(spec).accepted())
+        return false;
+    try {
+        const auto shader_plan = make_a2_shader_plan(spec);
+        if (!shader_plan || shader_plan->params.empty() || shader_plan->state_samples == 0)
+            return false;
+        const auto block_bytes = static_cast<std::uint64_t>(spec.block_size) * sizeof(float);
+        if (block_bytes > std::numeric_limits<std::size_t>::max())
+            return false;
+        for (const auto& handle : handles) {
+            if (!validate_slot_buffers(handle))
+                return false;
+            const auto slot =
+                std::find_if(impl_->slots.begin(), impl_->slots.end(), [&](const auto* candidate) {
+                    return candidate != nullptr && candidate->index == handle.slot &&
+                           !candidate->retired && handle.input_buffer == &candidate->input_buffer &&
+                           handle.output_buffer == &candidate->output_buffer &&
+                           handle.generation == candidate->handle_generation;
+                });
+            if (slot == impl_->slots.end())
+                return false;
+            // The kernel writes one mono block. Allocation padding is private,
+            // but the arena exposes the entire logical extent to its consumer.
+            if ((*slot)->input_logical_bytes != block_bytes ||
+                (*slot)->output_logical_bytes != block_bytes)
+                return false;
+            for (const auto& prior : handles) {
+                if (&prior == &handle)
+                    break;
+                if (prior.slot == handle.slot || (prior.input_buffer == handle.input_buffer &&
+                                                  prior.output_buffer == handle.output_buffer &&
+                                                  prior.generation == handle.generation))
+                    return false;
+            }
+        }
+        const auto history_bytes =
+            static_cast<std::uint64_t>(shader_plan->state_samples) * sizeof(float);
+        const auto params_bytes =
+            static_cast<std::uint64_t>(shader_plan->params.size()) * sizeof(std::uint32_t);
+        const auto weights_bytes = static_cast<std::uint64_t>(spec.weights.size()) * sizeof(float);
+        if (history_bytes > std::numeric_limits<std::size_t>::max() ||
+            params_bytes > std::numeric_limits<std::size_t>::max() ||
+            weights_bytes > std::numeric_limits<std::size_t>::max())
+            return false;
+        wgpu::Limits limits{};
+        if (impl_->device.GetLimits(&limits) != wgpu::Status::Success)
+            return false;
+        const auto fits_device_buffer = [&](std::uint64_t bytes) {
+            return bytes <= limits.maxBufferSize && bytes <= limits.maxStorageBufferBindingSize;
+        };
+        if (!fits_device_buffer(history_bytes) || !fits_device_buffer(params_bytes) ||
+            !fits_device_buffer(weights_bytes) || block_bytes > limits.maxBufferSize ||
+            block_bytes > limits.maxStorageBufferBindingSize)
+            return false;
+
+        auto plan = std::make_unique<Impl::A2Plan>();
+        plan->block_size = spec.block_size;
+        plan->channels = a2_channels(spec.kind);
+        plan->weight_count = static_cast<std::uint32_t>(spec.weights.size());
+        plan->params_data = shader_plan->params;
+        if (impl_->next_a2_generation == std::numeric_limits<std::uint64_t>::max())
+            return false;
+        plan->generation = impl_->next_a2_generation++;
+
+        auto make_pipeline = [&](const char* source) {
+            wgpu::ShaderSourceWGSL wgsl{};
+            wgsl.code = source;
+            wgpu::ShaderModuleDescriptor descriptor{};
+            descriptor.nextInChain = &wgsl;
+            const auto module = impl_->device.CreateShaderModule(&descriptor);
+            wgpu::ComputePipelineDescriptor pipeline_descriptor{};
+            pipeline_descriptor.compute.module = module;
+            pipeline_descriptor.compute.entryPoint = "main";
+            return impl_->device.CreateComputePipeline(&pipeline_descriptor);
+        };
+        auto make_storage = [](const wgpu::Device& device, std::size_t bytes) {
+            wgpu::BufferDescriptor descriptor{};
+            descriptor.size = bytes;
+            descriptor.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst;
+            return device.CreateBuffer(&descriptor);
+        };
+        auto bind = [&](const wgpu::Buffer& input, const wgpu::Buffer& output) {
+            wgpu::BindGroupEntry entries[5]{};
+            entries[0] = {.binding = 0, .buffer = input, .size = input.GetSize()};
+            entries[1] = {.binding = 1, .buffer = output, .size = output.GetSize()};
+            entries[2] = {.binding = 2, .buffer = plan->weights, .size = plan->weights.GetSize()};
+            entries[3] = {.binding = 3, .buffer = plan->params, .size = plan->params.GetSize()};
+            entries[4] = {.binding = 4, .buffer = plan->history, .size = plan->history.GetSize()};
+            wgpu::BindGroupDescriptor descriptor{};
+            descriptor.layout = plan->pipeline.GetBindGroupLayout(0);
+            descriptor.entryCount = 5;
+            descriptor.entries = entries;
+            return impl_->device.CreateBindGroup(&descriptor);
+        };
+
+        if (!impl_->push_error_scopes())
+            return false;
+        struct ErrorScopeGuard {
+            Impl* impl;
+            bool active = true;
+            ~ErrorScopeGuard() {
+                if (active)
+                    (void)impl->pop_error_scopes();
+            }
+            bool close() noexcept {
+                if (!active)
+                    return true;
+                active = false;
+                return impl->pop_error_scopes();
+            }
+        } error_scope{impl_.get()};
+
+        plan->pipeline = make_pipeline(a2_shader_source(spec).c_str());
+        plan->weights = make_storage(impl_->device, static_cast<std::size_t>(weights_bytes));
+        plan->params = make_storage(impl_->device, static_cast<std::size_t>(params_bytes));
+        plan->history = make_storage(impl_->device, static_cast<std::size_t>(history_bytes));
+        if (!plan->pipeline || !plan->weights || !plan->params || !plan->history)
+            return false;
+
+        // Clear the persistent history in queue order before any future block
+        // can be submitted. No host readback or audio-thread operation is
+        // involved in this initialization.
+        auto clear_encoder = impl_->device.CreateCommandEncoder();
+        if (!clear_encoder)
+            return false;
+        clear_encoder.ClearBuffer(plan->history, 0, plan->history.GetSize());
+        auto clear_commands = clear_encoder.Finish();
+        if (!clear_commands)
+            return false;
+
+        plan->slots.reserve(handles.size());
+        for (const auto& handle : handles) {
+            const auto slot =
+                std::find_if(impl_->slots.begin(), impl_->slots.end(), [&](const auto* candidate) {
+                    return candidate != nullptr && candidate->index == handle.slot &&
+                           !candidate->retired && handle.input_buffer == &candidate->input_buffer &&
+                           handle.output_buffer == &candidate->output_buffer &&
+                           handle.generation == candidate->handle_generation;
+                });
+            if (slot == impl_->slots.end())
+                return false;
+            auto bind_group = bind((*slot)->input_buffer, (*slot)->output_buffer);
+            if (!bind_group)
+                return false;
+            plan->slots.push_back({.index = handle.slot,
+                                   .generation = handle.generation,
+                                   .physical_slot = *slot,
+                                   .bind_group = std::move(bind_group)});
+        }
+        impl_->queue.WriteBuffer(plan->weights, 0, spec.weights.data(),
+                                 static_cast<std::size_t>(weights_bytes));
+        impl_->queue.WriteBuffer(plan->params, 0, plan->params_data.data(),
+                                 static_cast<std::size_t>(params_bytes));
+        impl_->submit_a2_history(clear_commands);
+        // Scope collection pumps unrelated device callbacks. A clean scope
+        // cannot authorize a plan after a device health transition.
+        if (!error_scope.close() || device_lost() ||
+            impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0)
+            return false;
+        impl_->a2 = std::move(plan);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 bool DawnSharedIoProvider::submit_convolution_program(
     const SlotResources& resources, SlotToken token,
     std::shared_ptr<SharedIoTerminalInbox> inbox) noexcept {
@@ -2311,6 +2609,32 @@ bool DawnSharedIoProvider::submit_wavenet_program(
     return true;
 }
 
+bool DawnSharedIoProvider::submit_a2_program(
+    const SlotResources& resources, SlotToken token,
+    std::shared_ptr<SharedIoTerminalInbox> inbox) noexcept {
+    return submit_a2_program(resources, token, std::move(inbox), 0);
+}
+
+bool DawnSharedIoProvider::submit_a2_program(const SlotResources& resources, SlotToken token,
+                                             std::shared_ptr<SharedIoTerminalInbox> inbox,
+                                             std::uint64_t preparation_generation) noexcept {
+    if (a2_failed() ||
+        (preparation_generation != 0 && impl_->a2->generation != preparation_generation))
+        return false;
+    auto& plan = *impl_->a2;
+    if (plan.has_submitted_sequence &&
+        (plan.last_submitted_sequence == std::numeric_limits<std::uint64_t>::max() ||
+         token.stream_sequence != plan.last_submitted_sequence + 1u))
+        return false;
+    if (!submit_impl(resources, token, std::move(inbox), 3))
+        return false;
+    if (!plan.next_retirement)
+        plan.next_retirement = token.stream_sequence;
+    plan.last_submitted_sequence = token.stream_sequence;
+    plan.has_submitted_sequence = true;
+    return true;
+}
+
 bool DawnSharedIoProvider::submit(const SlotResources& resources, SlotToken token,
                                   std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept {
     return submit_impl(resources, token, std::move(terminal_inbox), 0);
@@ -2325,6 +2649,25 @@ bool DawnSharedIoProvider::release_wavenet_program() noexcept {
         if (slot->submission.accepted)
             return false;
     impl_->wavenet.reset();
+    return true;
+}
+
+bool DawnSharedIoProvider::release_a2_program() noexcept {
+    return release_a2_program(0);
+}
+
+bool DawnSharedIoProvider::release_a2_program(std::uint64_t preparation_generation) noexcept {
+    if (!impl_ || !impl_->a2)
+        return true;
+    if (preparation_generation != 0 && impl_->a2->generation != preparation_generation)
+        return false;
+    if (impl_->error_scopes->remaining.load(std::memory_order_acquire) != 0 ||
+        impl_->a2_history.load(std::memory_order_acquire) != Impl::HistoryFence::Idle)
+        return false;
+    for (const auto* slot : impl_->slots)
+        if (slot->submission.accepted)
+            return false;
+    impl_->a2.reset();
     return true;
 }
 
@@ -2379,6 +2722,83 @@ bool DawnSharedIoProvider::reset_wavenet_history(std::uint32_t next_position) no
         return false;
     }
     ++impl_->stats.wavenet_resets_completed;
+    return true;
+}
+
+bool DawnSharedIoProvider::a2_failed() const noexcept {
+    // Acquire errors published by the device callback before reporting health.
+    if (!impl_ || !impl_->reusable || !impl_->a2 || impl_->a2->poisoned ||
+        impl_->a2_history_blocked() || device_lost() ||
+        impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0)
+        return true;
+    // An individual callback can report a failure before refresh() consumes
+    // the aggregate result. Close admission immediately, without discarding
+    // callbacks or disqualifying an earlier block that still owns its credit.
+    for (const auto* slot : impl_->slots) {
+        if (!slot || !slot->submission.accepted || !slot->submission.a2_block)
+            continue;
+        const auto& submission = slot->submission;
+        if (submission.queue.load(std::memory_order_acquire) > 1 ||
+            submission.readback.load(std::memory_order_acquire) > 1 ||
+            submission.scope_error.load(std::memory_order_acquire))
+            return true;
+    }
+    return false;
+}
+
+bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position) noexcept {
+    return reset_a2_history(next_position, 0);
+}
+
+bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position,
+                                            std::uint64_t preparation_generation) noexcept {
+    if (a2_failed() || !can_resume_after_drain())
+        return false;
+    auto& plan = *impl_->a2;
+    if (preparation_generation != 0 && plan.generation != preparation_generation)
+        return false;
+    const auto deadline = impl_->drain_deadline();
+    if (!impl_->push_error_scopes()) {
+        plan.poisoned = true;
+        return false;
+    }
+    const auto encoding_failed = [&] {
+        (void)impl_->pop_error_scopes(deadline);
+        plan.poisoned = true;
+        return false;
+    };
+    auto encoder = impl_->device.CreateCommandEncoder();
+    if (!encoder)
+        return encoding_failed();
+    encoder.ClearBuffer(plan.history, 0, plan.history.GetSize());
+    auto commands = encoder.Finish();
+    if (!commands)
+        return encoding_failed();
+    // The parameter buffer is read/write in the A2 shader. Queue ordering
+    // makes this seed visible before the clear command's next submission.
+    plan.params_data[2] = next_position;
+    impl_->queue.WriteBuffer(plan.params, 0, plan.params_data.data(),
+                             plan.params_data.size() * sizeof(std::uint32_t));
+    // Submit before popping the scopes. Dawn validates queue submission
+    // asynchronously, so popping first would miss a reset command error and
+    // falsely leave the causal state resumable.
+    impl_->submit_a2_history(commands);
+    impl_->fence_a2_history();
+    // Reset is serialized off the audio thread. A clean validation scope
+    // alone does not prove that the clear reached the queue. Collect both
+    // under one deadline. A timeout pins the callback until a later drain.
+    const bool scopes_clean = impl_->pop_error_scopes(deadline);
+    const bool settled = impl_->pump_until([&] { return impl_->a2_history_settled(); }, deadline);
+    if (!scopes_clean || !settled ||
+        impl_->a2_history.load(std::memory_order_acquire) != Impl::HistoryFence::Idle ||
+        a2_failed() || std::chrono::steady_clock::now() >= deadline) {
+        plan.poisoned = true;
+        return false;
+    }
+    plan.has_submitted_sequence = false;
+    plan.last_submitted_sequence = 0;
+    plan.next_retirement.reset();
+    plan.failed_predecessor = false;
     return true;
 }
 
@@ -2441,8 +2861,10 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
 
     const bool use_convolution = kind == 1;
     const bool use_wavenet = kind == 2;
+    const bool use_a2 = kind == 3;
     const Impl::ConvolutionPlan* convolution = nullptr;
     const Impl::WavenetPlan* wavenet = nullptr;
+    const Impl::A2Plan* a2 = nullptr;
     if (use_convolution) {
         convolution = impl_->convolution.get();
         if (convolution == nullptr || slot->index >= convolution->slots.size())
@@ -2457,6 +2879,14 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         if (wavenet == nullptr || slot->index >= wavenet->slots.size() ||
             wavenet->slots[slot->index].arrays.size() != wavenet->arrays.size() ||
             wavenet->slots[slot->index].arrays.empty())
+            return false;
+    } else if (use_a2) {
+        a2 = impl_->a2.get();
+        if (a2 == nullptr ||
+            std::find_if(a2->slots.begin(), a2->slots.end(), [&](const auto& binding) {
+                return binding.physical_slot == slot && binding.index == slot->index &&
+                       binding.generation == slot->handle_generation && binding.bind_group;
+            }) == a2->slots.end())
             return false;
     } else if (!impl_->pipeline || !slot->bind_group) {
         return false;
@@ -2582,6 +3012,31 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         pass.SetBindGroup(0, plan.advance_group);
         pass.DispatchWorkgroups(1);
         pass.End();
+    } else if (a2 != nullptr) {
+        wgpu::ComputePassDescriptor descriptor{};
+        wgpu::PassTimestampWrites timestamp_writes{};
+        if (timestamping) {
+            timestamp_writes.querySet = slot->timestamp_queries;
+            timestamp_writes.beginningOfPassWriteIndex = 0;
+            timestamp_writes.endOfPassWriteIndex = 1;
+            descriptor.timestampWrites = &timestamp_writes;
+        }
+        auto pass = encoder.BeginComputePass(&descriptor);
+        pass.SetPipeline(a2->pipeline);
+        const auto binding =
+            std::find_if(a2->slots.begin(), a2->slots.end(), [&](const auto& candidate) {
+                return candidate.physical_slot == slot && candidate.index == slot->index &&
+                       candidate.generation == slot->handle_generation && candidate.bind_group;
+            });
+        if (binding == a2->slots.end()) {
+            pass.End();
+            (void)impl_->pop_error_scopes();
+            return false;
+        }
+        pass.SetBindGroup(0, binding->bind_group);
+        // All frames must share one barrier domain and one position update.
+        pass.DispatchWorkgroups(1);
+        pass.End();
     } else {
         wgpu::ComputePassDescriptor descriptor{};
         wgpu::PassTimestampWrites timestamp_writes{};
@@ -2647,6 +3102,7 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
     for (unsigned index = 0; index < submission.scope_callbacks.size(); ++index)
         submission.scope_callbacks[index] = {&submission, index};
     submission.token = token;
+    submission.a2_block = use_a2;
     submission.inbox = std::move(terminal_inbox);
     submission.pending_terminal.reset();
     submission.forced_queue_result = impl_->options.fault == Fault::SyntheticQueueError       ? 3
@@ -2784,9 +3240,10 @@ bool DawnSharedIoProvider::drain() noexcept {
         return false;
     }
     const auto deadline = impl_->drain_deadline();
-    const bool physically_drained = impl_->pump_until_completion(
+    impl_->fence_a2_history();
+    const bool callbacks_settled = impl_->pump_until_completion(
         [&] {
-            if (impl_->reset_pending())
+            if (impl_->reset_pending() || !impl_->a2_history_settled())
                 return false;
             for (const auto* slot : impl_->slots) {
                 if (slot->submission.accepted &&
@@ -2809,6 +3266,10 @@ bool DawnSharedIoProvider::drain() noexcept {
             return true;
         },
         deadline);
+    // A cancelled or failed callback is terminal, but cannot prove quiescence.
+    const bool physically_drained =
+        callbacks_settled &&
+        impl_->a2_history.load(std::memory_order_acquire) == Impl::HistoryFence::Idle;
     // On timeout even a clean, unconsumed readback must stay quarantined.
     // Only the bounded publication pass below can transfer any terminal.
     if (!physically_drained) {
@@ -2911,7 +3372,8 @@ bool DawnSharedIoProvider::device_lost() const noexcept {
 bool DawnSharedIoProvider::can_resume_after_drain() const noexcept {
     if (!impl_ || !impl_->reusable || !impl_->accepting || impl_->device_destroyed ||
         impl_->reset_pending() ||
-        impl_->error_scopes->remaining.load(std::memory_order_acquire) != 0 || device_lost())
+        impl_->error_scopes->remaining.load(std::memory_order_acquire) != 0 ||
+        (impl_->a2 && a2_failed()) || device_lost())
         return false;
     for (const auto* slot : impl_->slots) {
         if (slot == nullptr || slot->submission.accepted)
@@ -3002,7 +3464,7 @@ SharedIoProviderCapabilities DawnSharedIoProvider::provider_capabilities() const
 
 bool DawnSharedIoProvider::reconfigure_storage_kind(StorageKind kind) noexcept {
     if (!impl_ || !impl_->accepting || !impl_->reusable || !impl_->slots.empty() ||
-        impl_->convolution || impl_->wavenet || device_lost() ||
+        impl_->convolution || impl_->wavenet || impl_->a2 || device_lost() ||
         impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0 ||
         (kind != StorageKind::ImportedHostPointer && kind != StorageKind::Staged) ||
         (impl_->timestamps_enabled && kind == StorageKind::ImportedHostPointer))
@@ -3017,6 +3479,10 @@ DawnSharedIoProvider::StorageKind DawnSharedIoProvider::storage_kind() const noe
 
 std::uint64_t DawnSharedIoProvider::device_owner_generation() const noexcept {
     return impl_ ? impl_->device_owner_generation : 0;
+}
+
+std::uint64_t DawnSharedIoProvider::a2_program_generation() const noexcept {
+    return impl_ && impl_->a2 ? impl_->a2->generation : 0;
 }
 
 bool DawnSharedIoProvider::timestamps_enabled() const noexcept {

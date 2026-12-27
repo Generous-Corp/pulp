@@ -1,8 +1,9 @@
 #pragma once
 
-#include "shared_io_wavenet_spec.hpp"
+#include "shared_io_a2_spec.hpp"
 #include "shared_io_arena.hpp"
 #include "shared_io_provider_identity.hpp"
+#include "shared_io_wavenet_spec.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -163,6 +164,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::uint64_t drain_calls = 0;
         std::uint64_t failed_drains = 0;
         std::uint64_t wavenet_resets_completed = 0;
+        std::uint64_t a2_history_fences = 0;
+        std::uint64_t a2_history_completions = 0;
         std::uint64_t terminal_busy_retries = 0;
         std::uint64_t fault_injections = 0;
         // Distinguish captured validation failures from unrelated device errors.
@@ -219,6 +222,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // require an instance-qualified submit token before they can be enabled.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
+    // Factory for the provider-owned A2 causal neural program. Its weights,
+    // parameters, and history remain in provider-owned Dawn buffers.
+    std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     ~DawnSharedIoProvider() override;
 
     DawnSharedIoProvider(const DawnSharedIoProvider&) = delete;
@@ -278,6 +284,25 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // 2 s deadline passes; host-thread test and diagnostic use only, while the
     // provider is reusable and no submission is in flight.
     bool read_wavenet_stream_position(std::uint32_t& position) noexcept;
+
+    bool prepare_a2_program(const A2ProgramSpec& spec,
+                            std::span<const SlotBufferHandle> slots) noexcept;
+    bool submit_a2_program(const SlotResources&, SlotToken,
+                           std::shared_ptr<SharedIoTerminalInbox>) noexcept;
+    bool submit_a2_program(const SlotResources&, SlotToken, std::shared_ptr<SharedIoTerminalInbox>,
+                           std::uint64_t preparation_generation) noexcept;
+    bool release_a2_program() noexcept;
+    // Generation-qualified lifecycle calls are used by a prepared wrapper.
+    // A stale wrapper cannot submit, reset, or release a replacement model.
+    bool release_a2_program(std::uint64_t preparation_generation) noexcept;
+    // Serialized, non-realtime reset. Waits for validation and a bounded
+    // queue fence before the caller can publish a new epoch. No readback.
+    bool reset_a2_history(std::uint32_t next_position = 0) noexcept;
+    bool reset_a2_history(std::uint32_t next_position,
+                          std::uint64_t preparation_generation) noexcept;
+    std::uint64_t a2_program_generation() const noexcept;
+    // Includes failures still quarantined until the physical drain.
+    bool a2_failed() const noexcept;
 
   private:
     friend class DawnSharedIoConvolutionProgram;
