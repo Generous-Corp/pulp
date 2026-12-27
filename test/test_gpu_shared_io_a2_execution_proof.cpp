@@ -85,7 +85,7 @@ TEST_CASE("CPU A2 provider exposes the same authenticated calibration identity",
 TEST_CASE("CPU A2 provider is rejected by explicit realtime admission",
           "[gpu_audio][a2][cpu-provider][realtime]") {
     CpuSharedIoArenaProvider provider;
-    CHECK_FALSE(provider.provider_capabilities().realtime_safe);
+    CHECK_FALSE(provider.supports_realtime_execution());
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);

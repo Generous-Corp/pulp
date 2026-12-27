@@ -269,6 +269,12 @@ class SharedIoArenaProvider {
     virtual SharedIoProviderCapabilities provider_capabilities() const noexcept {
         return {};
     }
+    // Explicit admission bit for callers that require a realtime-safe
+    // execution provider. Host CPU fallbacks and diagnostic providers leave
+    // this false, even when they provide ordered completion service.
+    virtual bool supports_realtime_execution() const noexcept {
+        return false;
+    }
 
     // Optional diagnostic GPU execution duration for a retired submission.
     // Returning false means the backend cannot provide an authentic GPU
