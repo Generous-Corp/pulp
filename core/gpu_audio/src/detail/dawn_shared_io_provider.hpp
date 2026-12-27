@@ -4,6 +4,8 @@
 #include "shared_io_arena.hpp"
 #include "shared_io_provider_identity.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -13,6 +15,42 @@
 #include <vector>
 
 namespace pulp::gpu_audio::detail {
+
+inline constexpr unsigned kDawnErrorScopeCount = 3;
+
+template <class Pump, class Now, class SleepUntil> struct DawnCallbackWait {
+    std::chrono::steady_clock::time_point deadline;
+    Pump pump;
+    Now now;
+    SleepUntil sleep_until;
+
+    constexpr bool until(const auto& done) const noexcept {
+        while (true) {
+            if (now() >= deadline)
+                return false;
+            if (done())
+                return now() < deadline;
+            pump();
+            // Time spent dispatching callbacks counts against the budget.
+            const auto current = now();
+            if (current >= deadline)
+                return false;
+            if (done())
+                return now() < deadline;
+            sleep_until(std::min(deadline, current + std::chrono::milliseconds(1)));
+        }
+    }
+
+    constexpr bool collect_error_scopes(const auto& pop, const auto& pending,
+                                        bool hold_last) const noexcept {
+        // Balance the stack even on expiry. All callbacks can then share
+        // the first event pump. A held callback always prevents success.
+        for (unsigned i = 0; i < kDawnErrorScopeCount; ++i)
+            pop(hold_last && i + 1 == kDawnErrorScopeCount);
+        const unsigned held = hold_last ? 1u : 0u;
+        return until([&] { return pending() <= held; }) && pending() == 0;
+    }
+};
 
 class DawnSharedIoConvolutionProgram;
 
@@ -60,6 +98,7 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         ForceLossBetweenSubmitAndCompletionRegistration,
         ForceLossAfterCompletionRegistration,
         HoldTerminalBusy,
+        HostAllocationFailure,
         NativeInputOom,
         NativeOutputOom,
         ConvolutionPrepareAfterScopesFailure,
@@ -126,6 +165,10 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::uint64_t wavenet_resets_completed = 0;
         std::uint64_t terminal_busy_retries = 0;
         std::uint64_t fault_injections = 0;
+        // Distinguish captured validation failures from unrelated device errors.
+        std::uint64_t captured_validation_errors = 0;
+        unsigned pending_error_scopes = 0;
+        std::uint64_t uncaptured_error_generation = 0;
         std::uint64_t process_events_calls = 0;
         std::uint64_t wait_any_calls = 0;
         std::uint64_t wait_any_timed_calls = 0;
