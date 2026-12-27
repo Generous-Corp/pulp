@@ -192,9 +192,6 @@ struct ValidatorRunDirectory {
 std::string validator_result_error(const fs::path& run_dir, const std::string& test_id,
                                    const fs::path& plugin_path, fs::file_time_type started,
                                    int exit_code) {
-    if (exit_code != 0)
-        return "validator exited with code " + std::to_string(exit_code);
-
     std::error_code ec;
     const auto prefix = "test." + test_id + "__";
     fs::path match;

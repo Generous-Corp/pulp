@@ -1048,7 +1048,7 @@ if mode == "aborted" and test_id == "data_model":
 if mode == "status":
     result["result_status"] = "E_ABORTED"
 if mode == "no-summary":
-    del result["summary"]
+    result.update(result.pop("summary"))
 if mode == "zero":
     result["summary"] = {"total": 0, "successful": 0}
 if mode == "partial":
@@ -1108,6 +1108,7 @@ if mode == "nonzero":
         const auto result = run_aax_validator(tmp.path, bundle, false, 1500);
         REQUIRE(result.timed_out);
         REQUIRE_FALSE(result.passed);
+        REQUIRE(result.summary == "describe_validation: validator timed out");
     }
 }
 #endif
