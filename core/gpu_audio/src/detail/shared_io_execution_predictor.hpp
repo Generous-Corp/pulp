@@ -69,8 +69,8 @@ enum class SharedIoPredictionRefusal : std::uint8_t {
 struct SharedIoCalibrationObservation {
     SharedIoCalibrationIdentity identity;
     SharedIoCalibrationProvenance provenance;
-    // Set only while the plan records a release, so that nothing is copied
-    // there. An observation handed to a caller owns the field above.
+    // Service-time records borrow the plan-owned immutable provenance. Quiescent
+    // extraction materializes provenance into the owning field above.
     const SharedIoCalibrationProvenance* provenance_ref = nullptr;
     std::uint64_t generation = 0;
     std::uint64_t sequence = 0;
