@@ -9,7 +9,7 @@
     "render-assets-and-backends",
     "visual-proof-harness"
   ],
-  "rationale": "The fake shared-I/O provider reports a native registry ID so calibration tests can bind one device. The GPU build skill describes how GPU audio reads the Metal device behind the provider library. No design import, render or visual proof behavior changes, and no authority moves.",
+  "rationale": "The fake shared-I/O provider reports a native registry ID and a matching device ID so calibration tests can bind one device. The GPU build skill describes how GPU audio reads the Metal device behind the provider library. No design import, render or visual proof behavior changes, and no authority moves.",
   "tests": [
     "ctest --test-dir build -R pulp-test-gpu-shared-io-compute-plan",
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
