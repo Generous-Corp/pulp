@@ -295,7 +295,7 @@ TEST_CASE("validate_gpu_audio_program rejects descriptor enums outside their dom
     CHECK(validate_gpu_audio_program(shared_program()).accepted());
 
     auto program = shared_program();
-    program.kind = static_cast<GpuAudioProgramKind>(4);
+    program.kind = static_cast<GpuAudioProgramKind>(5);
     CHECK(validate_gpu_audio_program(program).error == GpuAudioProgramError::InvalidEnumValue);
     program.kind = GpuAudioProgramKind::Custom;
     CHECK(validate_gpu_audio_program(program).accepted());
