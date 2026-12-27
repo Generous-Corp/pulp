@@ -7,6 +7,7 @@ import contextlib
 import io
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
@@ -285,6 +286,44 @@ signal.pause()
             with self.assertRaises(subprocess.TimeoutExpired):
                 hydration.run_fetch([sys.executable, "-S", "-c", script], cwd=cwd, timeout=2)
             self.assertEqual((cwd / "state").read_text(encoding="utf-8"), "released")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_cancelling_supervisor_stops_fetch_and_transport(self) -> None:
+        # Cancel only the supervisor, after both descendants can handle TERM.
+        # An alarm bounds the fixture even if cancellation forwarding breaks.
+        fetch = """
+import os, signal
+from pathlib import Path
+supervisor = os.getppid()
+role = "fetch"
+def release(*_):
+    if role == "fetch":
+        os.wait()
+    Path(role).touch()
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, release)
+if os.fork() == 0:
+    role = "transport"
+    os.kill(supervisor, signal.SIGTERM)
+signal.alarm(5)
+signal.pause()
+"""
+        supervisor = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import hydrate_gpu_provenance_commits as hydration
+hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), timeout=10)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = str(pathlib.Path(__file__).resolve().parent)
+            result = subprocess.run(
+                [sys.executable, "-S", "-c", supervisor, scripts, fetch], cwd=tmp,
+                timeout=12, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 128 + signal.SIGTERM, result.stderr)
+            for role in ("fetch", "transport"):
+                self.assertTrue((pathlib.Path(tmp) / role).is_file(), role)
 
     def test_unreadable_trees_cannot_restart_a_spent_fetch_budget(self) -> None:
         def run(command, **kwargs):
