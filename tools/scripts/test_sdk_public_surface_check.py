@@ -545,23 +545,36 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
             self.assertNotEqual(self._trusted("queue", candidate).returncode, 0)
 
     def test_trusted_queue_fails_closed_when_tree_read_fails(self):
+        self._git("rm", gate.POLICY, "tools/scripts/sdk_public_surface_check.py")
         self._trust_base()
-        fake_bin = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, fake_bin, ignore_errors=True)
-        fake_git = fake_bin / "git"
-        fake_git.write_text(
-            "#!/bin/sh\n"
-            "if [ \"$1\" = ls-tree ]; then\n"
-            "  echo 'synthetic ls-tree failure' >&2\n"
-            "  exit 73\n"
-            "fi\n"
-            "exec /usr/bin/git \"$@\"\n",
-            encoding="utf-8",
-        )
-        fake_git.chmod(0o755)
-        result = self._trusted("queue", self.base, git_override=fake_git)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("synthetic ls-tree failure", result.stderr)
+        self._write("tools/scripts/sdk_public_surface_check.py", "raise SystemExit(5)\n")
+        self._commit("checker only")
+        inert = self._git("rev-parse", "HEAD").strip()
+        self._git("checkout", "--detach", "-q", self.base)
+        for fail_at in range(1, 5):
+            with self.subTest(ls_tree_call=fail_at):
+                fake_bin = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, fake_bin, ignore_errors=True)
+                fake_git = fake_bin / "git"
+                count = fake_bin / "count"
+                fake_git.write_text(
+                    "#!/bin/sh\n"
+                    f"count={count}\n"
+                    "if [ \"$1\" = ls-tree ]; then\n"
+                    "  n=0; test -f \"$count\" && n=$(cat \"$count\")\n"
+                    "  n=$((n + 1)); printf '%s' \"$n\" > \"$count\"\n"
+                    f"  if [ \"$n\" -eq {fail_at} ]; then\n"
+                    "    echo 'synthetic ls-tree failure' >&2\n"
+                    "    exit 73\n"
+                    "  fi\n"
+                    "fi\n"
+                    "exec /usr/bin/git \"$@\"\n",
+                    encoding="utf-8",
+                )
+                fake_git.chmod(0o755)
+                result = self._trusted("queue", inert, git_override=fake_git)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("synthetic ls-tree failure", result.stderr)
 
     def test_trusted_workflow_fails_if_candidate_removes_checker(self):
         self._trust_base()
