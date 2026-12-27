@@ -2489,6 +2489,27 @@ class SkiaLinkInputTests(unittest.TestCase):
             lib.unlink()  # the archive is missing
             self.assertIsNone(link())
 
+    def test_resolver_accepts_a_sealed_explicit_destination(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            gen = root / "external/skia-build"
+            asset = "f" * 64
+            lib = gen / "build/linux-x64-gpu/lib/Release/libskia.a"
+            (gen / "build/include").mkdir(parents=True)
+            lib.parent.mkdir(parents=True)
+            lib.write_bytes(b"archive")
+            digest = __import__("hashlib").sha256(b"archive").hexdigest()
+            (gen / ".skia-asset-sha256").write_text(asset + "\n", encoding="utf-8")
+            (gen / ".skia-generation-manifest.json").write_text(
+                json.dumps({"asset_sha256": asset, "files": [{
+                    "path": "build/linux-x64-gpu/lib/Release/libskia.a",
+                    "sha256": digest,
+                }]}), encoding="utf-8")
+            pins = {"skia": {"source": "https://skia.googlesource.com/skia.git",
+                             "pin": "b" * 40, "assets": [asset]}}
+            link = ExternalResolver(root, None, pins).external_link_input(gen / "build/include")
+            self.assertEqual(link["archive"]["sha256"], digest)
+
     def test_ios_archive_follows_the_slice_the_configure_selects(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()

@@ -787,6 +787,15 @@ class ExternalResolver:
             if SKIA_CACHE_RE.fullmatch(parent.name) and (parent / SKIA_RECEIPT).is_file():
                 rel = path.relative_to(parent).as_posix()
                 return parent, "" if rel == "." else rel
+            # Release workflows stage the same sealed generation at the fixed
+            # checkout path external/skia-build instead of the host cache name.
+            # The receipt and asset stamp are the identity in that mode.
+            if ((parent / SKIA_RECEIPT).is_file()
+                    and (parent / SKIA_ASSET_STAMP).is_file()
+                    and re.fullmatch(r"[0-9a-f]{64}",
+                                     (parent / SKIA_ASSET_STAMP).read_text(encoding="utf-8").strip())):
+                rel = path.relative_to(parent).as_posix()
+                return parent, "" if rel == "." else rel
         return None
 
     def _skia_receipt(self, root: Path) -> dict | None:
@@ -795,7 +804,9 @@ class ExternalResolver:
             try:
                 data = json.loads((root / SKIA_RECEIPT).read_text(encoding="utf-8"))
                 stamp = (root / SKIA_ASSET_STAMP).read_text(encoding="utf-8").strip()
-                asset = SKIA_CACHE_RE.fullmatch(root.name).group("asset")
+                match = SKIA_CACHE_RE.fullmatch(root.name)
+                asset = (match.group("asset") if match else
+                         (root / SKIA_ASSET_STAMP).read_text(encoding="utf-8").strip())
                 if data.get("asset_sha256") == asset == stamp:
                     receipt = {"asset": asset, "files": {row["path"]: row["sha256"] for row in data.get("files", []) if isinstance(row, dict)}}
             except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):

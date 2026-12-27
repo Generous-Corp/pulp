@@ -2255,7 +2255,7 @@ def check_named_is_fetched() -> tuple:
     # ── what is already here is not fetched again ────────────────────────────
     ran += 1
     have = {s: {"name": s, "modules": dict(FETCH_MIDX[s])}
-            for s in ("AcmeOne", "AcmeTwo", "AcmeThree")}
+            for s in ("AcmeOne", "AcmeTwo", "AcmeThree", "AcmeIntel")}
     quiet = plan("a drone from Acme Audio", inv=have)
     if slugs(quiet):
         bad += 1

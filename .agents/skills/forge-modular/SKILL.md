@@ -53,6 +53,11 @@ Change the engine in Forge, and test the app-to-generator boundary there
 against these tools. A stub generator in a Forge test must read
 `--prompt-file`, not `sys.argv[2]`, once the engine passes it.
 
+The `tools/rack/test_patch.py` corpus is part of the Forge Modular contract.
+When a fixture changes the installed-plugin inventory or fetch plan, update the
+corpus and this note together so the skill-sync gate records the behavioral
+assumption. Keep both accepting and rejecting cases for the changed rule.
+
 ## Automatic plugin downloads can be held for consent
 
 `ensure_named_installed()` (modules a prompt names) and the lint gap-fill both
