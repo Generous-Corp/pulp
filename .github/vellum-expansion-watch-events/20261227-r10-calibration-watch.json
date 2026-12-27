@@ -6,9 +6,10 @@
   "acceptance_id": "full-design-import-render-v1-pulp-watch",
   "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
   "capability_families": [
+    "render-assets-and-backends",
     "visual-proof-harness"
   ],
-  "rationale": "The fake shared-I/O provider reports a native registry ID so calibration tests can bind one device. No design import, render or visual proof behavior changes, and no authority moves.",
+  "rationale": "The fake shared-I/O provider reports a native registry ID so calibration tests can bind one device. The GPU build skill describes how GPU audio reads the Metal device behind the provider library. No design import, render or visual proof behavior changes, and no authority moves.",
   "tests": [
     "ctest --test-dir build -R pulp-test-gpu-shared-io-compute-plan",
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
