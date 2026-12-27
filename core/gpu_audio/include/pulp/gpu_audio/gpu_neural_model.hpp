@@ -4,6 +4,7 @@
 #include <span>
 #include <string_view>
 
+#include <pulp/gpu_audio/gpu_a2.hpp>
 #include <pulp/gpu_audio/gpu_neural_realtime_node.hpp>
 #include <pulp/gpu_audio/gpu_wavenet.hpp>
 
@@ -77,6 +78,11 @@ struct GpuNeuralModelRequest {
     /// model may not set a larger max_inflight. Zero selects two when the
     /// session has at least two slots, else one.
     std::uint32_t gpu_max_inflight = 0;
+    /// Optional A2 model for the GPU: one stream, so one channel kernel, and
+    /// family Custom. DIAGNOSTIC AND UNCALIBRATED: Pulp cannot yet prove that
+    /// A2 meets a realtime deadline on this machine, so the node always runs
+    /// its CPU model, reported Degraded.
+    const GpuA2Session::Config* a2_gpu = nullptr;
 };
 
 enum class GpuNeuralModelError : std::uint8_t {
