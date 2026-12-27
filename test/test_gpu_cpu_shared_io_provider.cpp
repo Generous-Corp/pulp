@@ -3,6 +3,7 @@
 #include "detail/shared_io_program_session.hpp"
 #include "detail/shared_io_provider_identity.hpp"
 #include "detail/shared_io_stamped_bridge.hpp"
+#include "support/destroyed_provider.hpp"
 
 #include <pulp/gpu_audio/gpu_audio_capability.hpp>
 
@@ -925,6 +926,72 @@ TEST_CASE("CPU provider WaveNet program reproduces a hand-computed causal model"
         const double previous = cold ? 0.0 : wavenet_input(frame - 1);
         CHECK(std::abs((*actual)[frame] - std::tanh(0.5 * previous)) <= 1.0e-6);
     }
+}
+
+TEST_CASE("CPU provider programs are released after their provider without using it",
+          "[gpu-audio][shared-io][cpu-provider][ownership]") {
+    auto provider = std::make_unique<CpuSharedIoArenaProvider>();
+    WavenetFixture fixture;
+    const std::vector<float> spectrum(std::size_t(kFft) * 2u, 0.0f);
+    std::unique_ptr<pulp::gpu_audio::detail::SharedIoPreparedProgram> program;
+    std::size_t bytes = 0;
+    SECTION("WaveNet") {
+        program = provider->make_wavenet_program(fixture.spec(8));
+        bytes = 8 * sizeof(float);
+    }
+    SECTION("convolution") {
+        program = provider->make_convolution_program({.fft_size = kFft,
+                                                      .channels = 1,
+                                                      .logical_frames = kBlock,
+                                                      .ir_length = kIrLength,
+                                                      .normalized_ir_spectrum = spectrum});
+        bytes = std::size_t(kFft) * 2u * sizeof(float);
+    }
+    REQUIRE(program);
+    SharedIoArenaProvider::SlotResources slot;
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    REQUIRE(provider->create_slot(0, bytes, bytes, slot));
+    REQUIRE(provider->acquire_slot_buffers(slot, handle));
+    REQUIRE(program->prepare(*provider, std::array{handle}));
+    // A handle can keep the slot token of a provider that is gone.
+    const auto token = handle.lifetime.lock();
+    REQUIRE(token);
+    provider->retire_slot(slot);
+    provider->destroy_slot(slot);
+    const pulp::test::DestroyedProvider gone(std::move(provider));
+
+    // Another provider refuses the program, and the rollback releases it.
+    CpuSharedIoArenaProvider other;
+    SharedIoArena arena;
+    CHECK_FALSE(arena.prepare(other,
+                              {.slots = 1,
+                               .input_bytes_per_slot = bytes,
+                               .output_bytes_per_slot = bytes,
+                               .storage_kind = StorageKind::Staged},
+                              std::move(program)));
+    CHECK_FALSE(arena.prepared());
+    CHECK_FALSE(arena.retiring());
+}
+
+TEST_CASE("CPU WaveNet does not reset for a new provider at its old provider's address",
+          "[gpu-audio][shared-io][cpu-provider][ownership]") {
+    WavenetFixture fixture;
+    std::optional<CpuSharedIoArenaProvider> provider(std::in_place);
+    const auto* address = &*provider;
+    SharedIoArena arena;
+    REQUIRE(arena.prepare(*provider,
+                          {.slots = 1,
+                           .input_bytes_per_slot = 8 * sizeof(float),
+                           .output_bytes_per_slot = 8 * sizeof(float),
+                           .storage_kind = StorageKind::Staged},
+                          provider->make_wavenet_program(fixture.spec(8))));
+    arena.begin_retirement();
+    REQUIRE(arena.reset_when_quiescent());
+    provider.reset();
+    provider.emplace();
+    REQUIRE(&*provider == address);
+    arena.begin_retirement();
+    CHECK_FALSE(arena.reset_when_quiescent());
 }
 
 TEST_CASE("CPU provider WaveNet program enforces contiguous stream order",

@@ -67,6 +67,20 @@ A2ProgramSpec make_spec(A2Kind kind, std::vector<float>& weights,
 }
 } // namespace
 
+TEST_CASE("the CPU provider calibrates with the identity it reports",
+          "[gpu_audio][a2][cpu-provider][identity]") {
+    CpuSharedIoArenaProvider provider;
+    const auto reported = provider.provider_identity();
+    const auto* calibration = provider.calibration_identity_view();
+    REQUIRE(calibration != nullptr);
+    CHECK(reported.authenticated);
+    CHECK(calibration->authenticated);
+    CHECK(calibration->provider == reported.provider);
+    CHECK(calibration->provider_revision == reported.provider_revision);
+    CHECK(calibration->adapter_name == reported.adapter_name);
+    CHECK(calibration->adapter_backend == reported.adapter_backend);
+}
+
 TEST_CASE("A2 CPU instances produce repeatable output after reset", "[gpu_audio][a2][execution]") {
     for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
         std::vector<float> weights;
@@ -752,6 +766,30 @@ TEST_CASE("CPU A2 refuses a program from a previous provider at the same address
     REQUIRE(arena.discard(input->token));
     REQUIRE(arena.release());
     CHECK(provider->stats().slots_destroyed == 2);
+}
+
+TEST_CASE("CPU A2 does not reset for a new provider at its old provider's address",
+          "[gpu_audio][a2][cpu-provider][ownership][a2-lifetime]") {
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    std::optional<CpuSharedIoArenaProvider> provider(std::in_place);
+    const auto* address = &*provider;
+    SharedIoArena arena;
+    REQUIRE(arena.prepare(*provider,
+                          {.slots = 1,
+                           .input_bytes_per_slot = bytes,
+                           .output_bytes_per_slot = bytes,
+                           .storage_kind = SharedIoArenaProvider::StorageKind::Staged},
+                          provider->make_a2_program(spec)));
+    arena.begin_retirement();
+    REQUIRE(arena.reset_when_quiescent());
+    provider.reset();
+    provider.emplace();
+    REQUIRE(&*provider == address);
+    arena.begin_retirement();
+    CHECK_FALSE(arena.reset_when_quiescent());
 }
 
 TEST_CASE("CPU A2 preserves cross-slot history through foreign preparation rollback",

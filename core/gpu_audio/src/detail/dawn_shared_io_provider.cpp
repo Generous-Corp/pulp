@@ -1323,15 +1323,16 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
   public:
     DawnSharedIoConvolutionProgram(DawnSharedIoProvider& provider,
                                    const SharedIoConvolutionProgramSpec& spec)
-        : provider_(&provider), fft_size_(spec.fft_size), channels_(spec.channels),
-          logical_frames_(spec.logical_frames), ir_length_(spec.ir_length),
-          spectral_hop_(spec.spectral_hop), spectral_per_hop_gains_(spec.spectral_per_hop_gains),
+        : provider_(&provider), alive_(provider.alive()), fft_size_(spec.fft_size),
+          channels_(spec.channels), logical_frames_(spec.logical_frames),
+          ir_length_(spec.ir_length), spectral_hop_(spec.spectral_hop),
+          spectral_per_hop_gains_(spec.spectral_per_hop_gains),
           normalized_ir_spectrum_(spec.normalized_ir_spectrum.begin(),
                                   spec.normalized_ir_spectrum.end()) {}
 
     bool prepare(SharedIoArenaProvider& provider,
                  std::span<const SlotBufferHandle> slots) noexcept override {
-        if (&provider != provider_ || prepared_ || slots.empty())
+        if (&provider != live_provider() || prepared_ || slots.empty())
             return false;
         for (const auto& slot : slots) {
             if (slot.provider != provider_ || !provider_->validate_slot_buffers(slot))
@@ -1352,7 +1353,7 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
 
     bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
                 std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
-        return prepared_ && &provider == provider_ &&
+        return prepared_ && &provider == live_provider() &&
                provider_->submit_convolution_program(resources, token, std::move(terminal_inbox));
     }
 
@@ -1366,14 +1367,20 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
     bool release() noexcept override {
         if (!prepared_)
             return true;
-        if (!provider_->release_convolution_program())
+        if (live_provider() != nullptr && !provider_->release_convolution_program())
             return false;
         prepared_ = false;
         return true;
     }
 
   private:
+    // Null once the provider that made this program is gone.
+    DawnSharedIoProvider* live_provider() const noexcept {
+        return alive_ && *alive_ ? provider_ : nullptr;
+    }
+
     DawnSharedIoProvider* provider_ = nullptr;
+    std::shared_ptr<const bool> alive_;
     std::uint32_t fft_size_ = 0;
     std::uint32_t channels_ = 0;
     std::uint32_t logical_frames_ = 0;
