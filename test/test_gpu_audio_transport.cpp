@@ -603,8 +603,13 @@ TEST_CASE("GpuAudioProgramDescriptor refuses A2 until the provider authenticates
     capability.fallback_available = true;
     capability.unavailable_reason = GpuAudioUnavailableReason::None;
 
+    REQUIRE(validate_gpu_audio_capability(capability).accepted());
     CHECK(validate_gpu_audio_program(program, capability).error ==
           GpuAudioProgramError::CapabilityProgramKindUnavailable);
+
+    capability.recovery_policy = static_cast<GpuAudioRecoveryPolicy>(255);
+    CHECK(validate_gpu_audio_program(program, capability).error ==
+          GpuAudioProgramError::CapabilityInvalid);
 }
 
 namespace pulp::gpu_audio::test_detail {
