@@ -200,6 +200,10 @@ struct SharedIoProviderCapabilities {
     bool completion_service = false;
     bool device_loss_recovery = false;
     bool gpu_timestamps = false;
+    // Explicit admission bit for callers that require a realtime-safe
+    // execution provider. Host CPU fallbacks and diagnostic providers leave
+    // this false, even when they provide ordered completion service.
+    bool realtime_safe = false;
 };
 
 } // namespace pulp::gpu_audio::detail

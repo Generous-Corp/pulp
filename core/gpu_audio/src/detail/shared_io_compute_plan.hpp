@@ -29,6 +29,10 @@ class SharedIoComputePlan {
         bool authenticated_calibration = false;
         std::uint64_t calibration_max_age_ns = 0;
         std::string calibration_source_revision;
+        // Realtime callers must opt in explicitly. Providers without an
+        // authenticated realtime-safe capability are rejected before arena
+        // ownership changes.
+        bool realtime_required = false;
     };
     // Stream tickets alone cannot distinguish two arenas or a repeated
     // sequence in the same epoch. Keep the extra identity local to the plan.

@@ -1,6 +1,7 @@
 #include "detail/a2_cpu_reference.hpp"
 #include "detail/a2_wgsl.hpp"
 #include "detail/cpu_shared_io_provider.hpp"
+#include "detail/shared_io_compute_plan.hpp"
 #include "detail/shared_io_program_session.hpp"
 #include "support/a2_golden_vectors.hpp"
 
@@ -79,6 +80,27 @@ TEST_CASE("CPU A2 provider exposes the same authenticated calibration identity",
     CHECK(calibration->provider_revision == reported.provider_revision);
     CHECK(calibration->adapter_name == reported.adapter_name);
     CHECK(calibration->adapter_backend == reported.adapter_backend);
+}
+
+TEST_CASE("CPU A2 provider is rejected by explicit realtime admission",
+          "[gpu_audio][a2][cpu-provider][realtime]") {
+    CpuSharedIoArenaProvider provider;
+    CHECK_FALSE(provider.provider_capabilities().realtime_safe);
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(A2Kind::kLite, weights, kernels, dilations, offsets);
+    auto program = provider.make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoComputePlan plan;
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    CHECK_FALSE(plan.prepare(provider,
+                             {.slots = 1,
+                              .input_bytes_per_slot = bytes,
+                              .output_bytes_per_slot = bytes,
+                              .storage_kind = SharedIoArenaProvider::StorageKind::Staged,
+                              .realtime_required = true},
+                             std::move(program)));
+    CHECK_FALSE(plan.prepared());
 }
 
 TEST_CASE("A2 CPU instances produce repeatable output after reset", "[gpu_audio][a2][execution]") {

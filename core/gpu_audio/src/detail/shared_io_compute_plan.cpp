@@ -51,6 +51,8 @@ bool SharedIoComputePlan::prepare(SharedIoArenaProvider& provider, const Config&
                                   std::unique_ptr<SharedIoPreparedProgram> program) {
     if (config.slots == 0 || config.input_bytes_per_slot == 0 || config.output_bytes_per_slot == 0)
         return false;
+    if (config.realtime_required && !provider.provider_capabilities().realtime_safe)
+        return false;
     // Receipts from an earlier preparation may still wait to be taken, and they
     // borrow its provenance. Everything that can throw therefore happens before
     // the arena or any of that state changes.
