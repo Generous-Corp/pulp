@@ -155,7 +155,11 @@ struct SharedIoProviderIdentity {
     bool native_runtime_authenticated = false;
     std::string native_runtime_name;
     std::string native_runtime_backend;
+    // Valid only until the machine reboots. It binds a live device and must
+    // never be used to match saved data.
     std::uint64_t native_runtime_registry_id = 0;
+    // Zero when the native runtime reports no PCI device ID.
+    std::uint64_t native_runtime_device_id = 0;
 };
 
 // How far a provider identity reaches. A provider can authenticate itself and

@@ -856,6 +856,7 @@ struct DawnSharedIoProvider::Impl {
             adapter_identity.native_runtime_backend = native.backend;
             adapter_identity.native_runtime_revision = native.revision;
             adapter_identity.native_runtime_registry_id = native.registry_id;
+            adapter_identity.native_runtime_device_id = native.device_id;
         }
         queue = device.GetQueue();
 
@@ -1117,7 +1118,7 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
 };
 
 DawnSharedIoProvider::DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept
-    : impl_(std::move(impl)) {}
+    : impl_(std::move(impl)), calibration_identity_(provider_identity()) {}
 
 DawnSharedIoProvider::~DawnSharedIoProvider() {
     if (!impl_ || impl_->slots.empty())
@@ -2761,6 +2762,7 @@ SharedIoProviderIdentity DawnSharedIoProvider::provider_identity() const noexcep
         identity.native_runtime_name = adapter.native_runtime_name;
         identity.native_runtime_backend = adapter.native_runtime_backend;
         identity.native_runtime_registry_id = adapter.native_runtime_registry_id;
+        identity.native_runtime_device_id = adapter.native_runtime_device_id;
         identity.authenticated =
             !identity.provider_revision.empty() && !identity.adapter_name.empty() &&
             !identity.adapter_backend.empty() && identity.adapter_vendor_id != 0;

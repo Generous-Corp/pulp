@@ -5,15 +5,21 @@
 // device is a Catch2 skip, never a pass.
 
 #include "detail/dawn_shared_io_provider.hpp"
+#include "detail/shared_io_compute_plan.hpp"
 #include "harness/fake_shared_io_provider.hpp"
 #include "harness/shared_io_provider_conformance.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <optional>
 #include <string>
 #include "support/gpu_device_expectation.hpp"
+#include "support/thread_progress.hpp"
 
 #ifndef PULP_GPU_AUDIO_EXPECTED_DAWN_SHA
 #define PULP_GPU_AUDIO_EXPECTED_DAWN_SHA ""
@@ -188,4 +194,78 @@ TEST_CASE("Provider creation refuses a native device that contradicts the adapte
     REQUIRE(confirmed.provider);
     CHECK(gate_shared_io_provider_identity(confirmed.provider->provider_identity()) ==
           SharedIoProviderIdentityGate::Authenticated);
+}
+
+TEST_CASE("Calibrated admission accepts the identity of the real device",
+          "[gpu_audio][shared_io][dawn][calibration]") {
+    using namespace pulp::gpu_audio::detail;
+    auto created =
+        DawnSharedIoProvider::create({.expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA});
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn shared-I/O provider unavailable: " + created.reason);
+    auto& provider = *created.provider;
+    const auto identity = provider.provider_identity();
+    if (gate_shared_io_provider_identity(identity) ==
+        SharedIoProviderIdentityGate::NativeRuntimeUnavailable)
+        SKIP("native runtime identity unavailable");
+    INFO("adapter=" << identity.adapter_name << " device_id=" << identity.adapter_device_id);
+
+    constexpr std::size_t kBytes = 64 * sizeof(float);
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider, {.slots = 1,
+                                    .input_bytes_per_slot = kBytes,
+                                    .output_bytes_per_slot = kBytes,
+                                    .calibration_identity = {.model = 1,
+                                                             .block_frames = 64,
+                                                             .lead_blocks = 1,
+                                                             .slots = 1,
+                                                             .batch_width = 1,
+                                                             .policy = 1,
+                                                             .load = 1},
+                                    .authenticated_calibration = true,
+                                    .calibration_source_revision = "real-device-test"}));
+    CHECK_FALSE(plan.telemetry().calibration_invalidated);
+    plan.set_prediction_policy({.enabled = true, .minimum_samples = 1});
+    const auto now_ns = [] {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch())
+                                              .count());
+    };
+    constexpr std::uint64_t kHourNs = 3'600'000'000'000;
+    // Nothing is learned yet, so even a generous deadline is refused.
+    REQUIRE_FALSE(plan.acquire_input(1, now_ns() + kHourNs));
+
+    auto input = plan.acquire_input(1, 0);
+    REQUIRE(input);
+    std::memset(input->bytes.data(), 0, kBytes);
+    REQUIRE(plan.submit(SharedIoComputePlan::SubmitToken::admit(input->token)));
+    std::optional<SharedIoComputePlan::Completion> done;
+    REQUIRE(pulp::test::wait_for_condition(
+        [&] {
+            (void)plan.drain(now_ns());
+            done = plan.pop_completion();
+            return done.has_value();
+        },
+        std::chrono::milliseconds(2000)));
+    const auto output = plan.acquire_output(*done);
+    REQUIRE(output);
+    REQUIRE(plan.release_output({output->token}));
+    const auto learned = plan.prediction_estimate();
+    REQUIRE(learned.samples == 1);
+    REQUIRE(learned.ready);
+
+    const auto receipts = plan.take_lifecycle_receipts();
+    REQUIRE(receipts.size() == 1);
+    const auto& real = receipts[0].provenance;
+    CHECK(real.valid());
+    CHECK(real.adapter_device_id == identity.adapter_device_id);
+    auto contradicted = real;
+    contradicted.native_runtime_device_id = real.adapter_device_id + 1;
+    CHECK_FALSE(contradicted.valid());
+
+    CHECK_FALSE(plan.acquire_input(2, now_ns() + 1));
+    const auto admitted = plan.acquire_input(2, now_ns() + kHourNs);
+    REQUIRE(admitted);
+    REQUIRE(plan.cancel(SharedIoComputePlan::SubmitToken::admit(admitted->token, 0)));
+    REQUIRE(plan.release());
 }
