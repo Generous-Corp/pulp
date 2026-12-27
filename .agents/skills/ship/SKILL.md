@@ -2223,7 +2223,6 @@ tools/scripts/build_combined_installer.sh \
   --plugin vst3 build/VST3/MyPlugin.vst3 \
   --plugin clap build/CLAP/MyPlugin.clap \
   --plugin aax  signed/MyPlugin.aaxplugin \
-  --allow-unverified-aax-wrap \
   --app "Standalone app" build/examples/myplugin/MyPlugin.app \
   --app "Diagnostics helper" "/path/MyPlugin Diagnostics.app" /path/Kit.entitlements \
   --content "Sample models" "Example .nam captures" \
@@ -2236,18 +2235,16 @@ bundle (inner dylibs first → `@loader_path`) and runs
 `check_bundle_relocatable.py --strict` on each, so a build that only works on
 the build machine never ships.
 
-Supply an AAX bundle signed with Apple Developer ID and pass
-`--allow-unverified-aax-wrap` by default. The recipe runs
-`codesign --verify --deep --strict` and the relocatability check without
-re-signing or running PACE tools. It installs AAX under
+Always supply an AAX bundle produced by `tools/scripts/sign_aax.sh`. The recipe
+runs `codesign --verify --deep --strict` and the relocatability check without
+re-signing it. It installs AAX under
 `/Library/Application Support/Avid/Audio/Plug-Ins` and refuses a missing or
 invalid Apple signature.
 
-When the product owner requests PACE wrapping and setup is available, supply
-the wrapped bundle and omit the flag to require `wraptool verify`.
-`PULP_AAX_WRAPTOOL` overrides the verifier path. If PACE setup is missing,
-continue with the Apple-signed bundle. Record in the release notes that retail
-Pro Tools loading is unsupported without a PACE AAX signature. See
+Never wrap unless the product owner asks for copy protection. A bundle signed
+with `sign_aax.sh` reports `signed, but not wrapped` from `wraptool verify` and
+passes without an option. `--allow-unverified-aax-wrap` is reserved for private
+test packages. `PULP_AAX_WRAPTOOL` overrides the verifier path. See
 [macOS release signing](../aax/SKILL.md#macos-release-signing).
 
 Use the hashes returned by `security find-identity` to select the signing
