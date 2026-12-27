@@ -50,7 +50,7 @@ class SignAaxTest(unittest.TestCase):
             [str(SCRIPT), str(self.input), str(output), "--company", "Test Company", *extra],
             env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
                  "PULP_AAX_WRAPTOOL": str(self.wraptool), "CALLS": str(self.log)},
-            text=True, capture_output=True, check=False,
+            text=True, encoding="utf-8", capture_output=True, check=False,
         )
 
     def test_success_signs_nested_code_then_outer_and_hides_number(self) -> None:
