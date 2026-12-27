@@ -910,6 +910,17 @@ pulp_add_test_suite(pulp-test-neural-model-manifest GROUP pulp-test-group-core-g
     SOURCES test_neural_model_manifest.cpp
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
+# This build and this machine, as a calibration record must name them.
+pulp_add_test_suite(pulp-test-gpu-a2-running-facts GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_running_facts.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+add_test(NAME pulp-source-stamp
+    COMMAND ${CMAKE_COMMAND}
+        "-DSTAMP=${CMAKE_SOURCE_DIR}/tools/cmake/PulpSourceStamp.cmake"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/source_stamp_test"
+        -P "${CMAKE_CURRENT_LIST_DIR}/test_source_stamp.cmake")
+
 pulp_add_test_suite(pulp-test-gpu-a2-calibration-record GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_a2_calibration_record.cpp
     LIBRARIES pulp::gpu-audio
