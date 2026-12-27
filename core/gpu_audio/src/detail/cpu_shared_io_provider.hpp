@@ -131,9 +131,6 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     bool device_lost() const noexcept override;
     bool can_resume_after_drain() const noexcept override;
     SharedIoProviderIdentity provider_identity() const noexcept override;
-    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
-        return &calibration_identity_;
-    }
     SharedIoProviderCapabilities provider_capabilities() const noexcept override;
     bool drain() noexcept override;
 
@@ -153,7 +150,6 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    const SharedIoProviderIdentity calibration_identity_;
 };
 
 struct CpuSharedIoConvolutionSessionOptions {

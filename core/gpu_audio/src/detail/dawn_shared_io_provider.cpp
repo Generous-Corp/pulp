@@ -1118,7 +1118,7 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
 };
 
 DawnSharedIoProvider::DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept
-    : impl_(std::move(impl)), calibration_identity_(provider_identity()) {}
+    : impl_(std::move(impl)) {}
 
 DawnSharedIoProvider::~DawnSharedIoProvider() {
     if (!impl_ || impl_->slots.empty())

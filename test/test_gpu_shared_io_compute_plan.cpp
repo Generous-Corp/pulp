@@ -3,7 +3,6 @@
 #include "detail/shared_io_transport_bridge.hpp"
 #include "detail/shared_spectral_result.hpp"
 #include "harness/fake_shared_io_provider.hpp"
-#include "harness/rt_allocation_probe.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -13,7 +12,6 @@
 #include <cstring>
 #include <memory>
 #include <thread>
-#include <string_view>
 
 using namespace pulp::gpu_audio::detail;
 
@@ -28,33 +26,10 @@ class FakeProvider final : public pulp::test::FakeSharedIoProvider {
         transform_at_submit = true;
         complete_in_submit = true;
         drain_completes = true;
-
-        // Build the service-safe identity before any realtime probe starts.
-        // The view is read repeatedly during admission and must not copy or
-        // grow its strings on that path.
-        calibration_identity_cache = authenticated_fake_identity();
-        calibration_identity_cache.provider_revision.reserve(64);
-        calibration_identity_cache.adapter_name.reserve(64);
-        calibration_identity_cache.adapter_backend.reserve(32);
-        calibration_identity_cache.native_runtime_name.reserve(64);
-        calibration_identity_cache.native_runtime_backend.reserve(32);
     }
 
     SharedIoProviderIdentity provider_identity() const noexcept override {
-        ++host_identity_calls;
         return authenticated_identity ? authenticated_fake_identity() : identity;
-    }
-
-    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
-        if (!service_identity_available)
-            return nullptr;
-        if (!authenticated_identity)
-            return &identity;
-        constexpr std::string_view kBaseRevision = "fake-provider-v1";
-        calibration_identity_cache.provider_revision.assign(kBaseRevision);
-        if (drift_service_identity)
-            calibration_identity_cache.provider_revision.append("-drift");
-        return &calibration_identity_cache;
     }
 
     bool drain() noexcept override {
@@ -64,10 +39,6 @@ class FakeProvider final : public pulp::test::FakeSharedIoProvider {
     }
 
     bool authenticated_identity = false;
-    bool service_identity_available = true;
-    bool drift_service_identity = false;
-    mutable unsigned host_identity_calls = 0;
-    mutable SharedIoProviderIdentity calibration_identity_cache;
 };
 
 class FakePreparedProgram final : public SharedIoPreparedProgram {
@@ -495,150 +466,7 @@ TEST_CASE("G3 provenance accepts a missing device ID only when the native runtim
     CHECK_FALSE(row.valid());
 }
 
-TEST_CASE("G3 calibration admission fails closed when service identity is absent or drifts",
-          "[gpu_audio][shared_io][prediction][g3][adversarial]") {
-    const SharedIoCalibrationIdentity identity{.model = 3,
-                                               .block_frames = 64,
-                                               .lead_blocks = 1,
-                                               .slots = 1,
-                                               .batch_width = 1,
-                                               .policy = 2,
-                                               .load = 1};
-    SECTION("missing service-safe identity") {
-        FakeProvider provider;
-        provider.authenticated_identity = true;
-        provider.service_identity_available = false;
-        SharedIoComputePlan plan;
-        REQUIRE(plan.prepare(provider, {.slots = 1,
-                                        .input_bytes_per_slot = 16,
-                                        .output_bytes_per_slot = 16,
-                                        .calibration_identity = identity,
-                                        .authenticated_calibration = true,
-                                        .calibration_source_revision = "test-g3-service-null"}));
-        CHECK(plan.telemetry().calibration_invalidated);
-        CHECK_FALSE(plan.acquire_input(1, 0));
-        CHECK(plan.telemetry().last_prediction_refusal ==
-              SharedIoPredictionRefusal::MissingCalibration);
-        CHECK(plan.telemetry().last_fallback_reason == SharedIoFallbackReason::CalibrationMissing);
-        CHECK(plan.telemetry().cpu_fallbacks == 1);
-        REQUIRE(plan.release());
-    }
-    SECTION("service-safe identity drifts after warmup") {
-        FakeProvider provider;
-        provider.authenticated_identity = true;
-        SharedIoComputePlan plan;
-        REQUIRE(plan.prepare(provider, {.slots = 1,
-                                        .input_bytes_per_slot = 16,
-                                        .output_bytes_per_slot = 16,
-                                        .calibration_identity = identity,
-                                        .authenticated_calibration = true,
-                                        .calibration_source_revision = "test-g3-service-drift"}));
-        plan.set_prediction_policy({.enabled = true, .minimum_samples = 1});
-        auto input = plan.acquire_input(1, 0);
-        REQUIRE(input);
-        REQUIRE(plan.submit({input->token, 0}));
-        REQUIRE(plan.drain(0) == 1);
-        auto completion = plan.pop_completion();
-        REQUIRE(completion);
-        auto output = plan.acquire_output(*completion);
-        REQUIRE(output);
-        REQUIRE(plan.release_output({output->token}));
-        REQUIRE(plan.prediction_estimate().samples == 1);
-        provider.drift_service_identity = true;
-        CHECK_FALSE(plan.acquire_input(2, 0));
-        CHECK(plan.telemetry().calibration_invalidated);
-        CHECK(plan.prediction_estimate().samples == 0);
-        CHECK(plan.telemetry().last_prediction_refusal ==
-              SharedIoPredictionRefusal::MissingCalibration);
-        CHECK(plan.telemetry().last_fallback_reason == SharedIoFallbackReason::CalibrationMissing);
-        CHECK(plan.telemetry().cpu_fallbacks == 1);
-        REQUIRE(plan.release());
-    }
-}
-
-TEST_CASE("G3 admission uses only the service-safe identity after preparation",
-          "[gpu_audio][shared_io][prediction][g3][adversarial]") {
-    FakeProvider provider;
-    provider.authenticated_identity = true;
-    SharedIoComputePlan plan;
-    const SharedIoCalibrationIdentity identity{.model = 4,
-                                               .block_frames = 64,
-                                               .lead_blocks = 1,
-                                               .slots = 1,
-                                               .batch_width = 1,
-                                               .policy = 2,
-                                               .load = 1};
-    REQUIRE(plan.prepare(provider, {.slots = 1,
-                                    .input_bytes_per_slot = 16,
-                                    .output_bytes_per_slot = 16,
-                                    .calibration_identity = identity,
-                                    .authenticated_calibration = true,
-                                    .calibration_source_revision = "test-g3-service-only"}));
-    provider.host_identity_calls = 0;
-    auto input = plan.acquire_input(1, 0);
-    REQUIRE(input);
-    CHECK(provider.host_identity_calls == 0);
-    REQUIRE(plan.cancel({input->token, 0}));
-    REQUIRE(plan.release());
-}
-
-TEST_CASE("G3 service identity validation stays allocation-free after preparation",
-          "[gpu_audio][shared_io][prediction][g3][allocation]") {
-    REQUIRE(pulp::test::RtAllocationProbe::self_check());
-    FakeProvider provider;
-    provider.authenticated_identity = true;
-    SharedIoComputePlan plan;
-    const SharedIoCalibrationIdentity identity{.model = 6,
-                                               .block_frames = 64,
-                                               .lead_blocks = 1,
-                                               .slots = 1,
-                                               .batch_width = 1,
-                                               .policy = 2,
-                                               .load = 1};
-    REQUIRE(plan.prepare(provider, {.slots = 1,
-                                    .input_bytes_per_slot = 16,
-                                    .output_bytes_per_slot = 16,
-                                    .calibration_identity = identity,
-                                    .authenticated_calibration = true,
-                                    .calibration_source_revision = "test-g3-allocation"}));
-    plan.set_prediction_policy({.enabled = true, .minimum_samples = 1});
-
-    // Warm the predictor and all provider-owned strings before measuring the
-    // service-path identity checks.
-    auto warmup = plan.acquire_input(1, 0);
-    REQUIRE(warmup);
-    REQUIRE(plan.submit({warmup->token, 0}));
-    REQUIRE(plan.drain(0) == 1);
-    auto completion = plan.pop_completion();
-    REQUIRE(completion);
-    auto output = plan.acquire_output(*completion);
-    REQUIRE(output);
-    REQUIRE(plan.release_output({output->token}));
-    REQUIRE(plan.prediction_estimate().samples == 1);
-    const auto receipts = plan.take_lifecycle_receipts();
-    REQUIRE(receipts.size() == 1);
-    CHECK(receipts[0].provenance.valid());
-    CHECK(receipts[0].provenance_ref == nullptr);
-
-    bool ok = false;
-    std::size_t allocations = 1;
-    std::size_t allocated_bytes = 1;
-    {
-        pulp::test::RtAllocationProbe probe;
-        auto input = plan.acquire_input(2, 0);
-        ok = input.has_value();
-        if (input)
-            ok = plan.cancel({input->token, 0}) && ok;
-        allocations = probe.allocation_count();
-        allocated_bytes = probe.allocated_bytes();
-    }
-    REQUIRE(ok);
-    CHECK(allocations == 0);
-    CHECK(allocated_bytes == 0);
-    REQUIRE(plan.release());
-}
-
-TEST_CASE("G3 device loss and service disappearance invalidate warmed calibration",
+TEST_CASE("G3 device loss invalidates warmed calibration",
           "[gpu_audio][shared_io][prediction][g3][adversarial]") {
     FakeProvider provider;
     provider.authenticated_identity = true;
@@ -679,23 +507,6 @@ TEST_CASE("G3 device loss and service disappearance invalidate warmed calibratio
               SharedIoPredictionRefusal::MissingCalibration);
         CHECK(plan.telemetry().last_fallback_reason == SharedIoFallbackReason::CalibrationMissing);
         CHECK(plan.telemetry().cpu_fallbacks == 1);
-    }
-
-    SECTION("service view disappears before release") {
-        auto second = plan.acquire_input(2, 0);
-        REQUIRE(second);
-        REQUIRE(plan.submit({second->token, 0}));
-        REQUIRE(plan.drain(0) == 1);
-        auto completion = plan.pop_completion();
-        REQUIRE(completion);
-        auto second_output = plan.acquire_output(*completion);
-        REQUIRE(second_output);
-        provider.service_identity_available = false;
-        REQUIRE(plan.release_output({second_output->token}));
-        CHECK(plan.prediction_estimate().samples == 0);
-        CHECK(plan.telemetry().calibration_invalidated);
-        CHECK(plan.telemetry().prediction_samples == 0);
-        CHECK(plan.reprime_when_quiescent());
     }
     REQUIRE(plan.release());
 }
