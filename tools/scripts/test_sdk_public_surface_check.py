@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -19,14 +20,9 @@ CHECKER_PATH = ROOT / "tools/scripts/sdk_public_surface_check.py"
 sys.path.insert(0, str(CHECKER_PATH.parent))
 sys.path.insert(0, str(ROOT / "tools" / "ci"))
 import sdk_public_surface_check as gate
+import source_selftests as lane
 
 CENSUS = "docs/status/consumption-profiles.json"
-DECLARED_SCRIPT_INPUTS = (
-    "docs/reference/sdk-public-surface.md",
-    "tools/scripts/resolve_classify_base.py",
-)
-
-
 class FixtureRevision(gate.Revision):
     """Freeze regular fixture files for policy cases independent of Git history."""
 
@@ -476,6 +472,13 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._commit("two disjoint words")
         self.assertEqual(self._check(), [])
 
+    def test_sdk_help_references_public_surface_policy(self) -> None:
+        cli = (ROOT / "docs/reference/cli.md").read_text(encoding="utf-8")
+        policy = (ROOT / "docs/reference/sdk-public-surface.md").read_text(encoding="utf-8")
+        rules = (ROOT / "docs/policies/agent-contribution-rules.md").read_text(encoding="utf-8")
+        self.assertIn("sdk-public-surface.md", cli)
+        self.assertIn("sdk_public_surface_check.py --base origin/main", policy)
+        self.assertIn("sdk_public_surface_check.py --base origin/main", rules)
 
 
 if __name__ == "__main__":

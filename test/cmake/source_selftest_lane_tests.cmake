@@ -86,7 +86,8 @@ add_test(NAME dsp-capability-registry-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_dsp_capability_registry.py")
 
-# The checker's own tests build small repositories, so they need only the checkout.
+# Structural checks run before registration. Registering the SDK policy
+# also enables inventory comparisons and product vocabulary checks.
 add_test(NAME sdk-public-surface-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_sdk_public_surface_check.py")

@@ -3,10 +3,22 @@
  "record": {
   "entry": "tools/scripts/test_sdk_public_surface_check.py",
   "inputs": [
-   "docs/reference/sdk-public-surface.md",
+   ".github/workflows/build.yml",
+   "docs/status",
    "docs/status/consumption-profiles.json",
-   "tools/scripts/resolve_classify_base.py",
+   "docs/status/consumption-profiles.schema.json",
+   "test/cmake/pr_fast_tests.cmake",
+   "tools/ci/ctest_gate_args.py",
+   "tools/ci/drift_fast.py",
+   "tools/ci/install_visual_python_deps.sh",
+   "tools/ci/source_selftests.json",
+   "tools/ci/source_selftests.py",
+   "tools/motion/visual/requirements.lock",
+   "tools/scripts/consumption_census.py",
+   "tools/scripts/gate_python_imports_check.py",
+   "tools/scripts/json_schema_lite.py",
    "tools/scripts/sdk_public_surface_check.py",
+   "tools/scripts/test_generated_version_bump_check.py",
    "tools/scripts/test_sdk_public_surface_check.py"
   ],
   "kind": "python"

@@ -1,26 +1,59 @@
 # Pulp SDK public surface
 
-Pulp ships reusable contracts, runtime primitives and format adapters. Product
-headers, presets, artwork and product-only tests belong in consuming projects.
-Before adding a public contract, search the SDK, its help and tests, explain why
-an existing primitive is insufficient, and name independent consumers.
+Pulp ships reusable contracts, runtime primitives and format adapters.
+Each application, plug-in or example builds its own headers against the SDK.
+Keep instrument profiles, presets, artwork, branding and product-only tests
+in the consuming repository. Vellum owns generic DesignIR, native interaction,
+pointer capture, keyboard focus, accessibility and imported controls.
 
-Register public headers in the consumption census. Describe shared control
-routing with the existing host, gesture and instrument-event contracts, update
-indexed help, and test consumers against an installed SDK. Check the committed
-range from the repository root:
+## Before adding a public contract
 
-```bash
-python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD
-```
+1. Search existing SDK headers, tests and help. Run `pulp authority list`.
+   Show why a shared primitive needs to change and name two independent uses.
+2. Register new public headers in the consumption census. For a shared control,
+   describe its parameter, gesture and event routing using `HostParamSurface`,
+   Vellum `GestureTracker` and the instrument-event queue where applicable.
+   Update indexed help and test the consumers against an installed SDK.
+3. Check the committed range locally from the repository root.
 
-The checker covers `.h`, `.hpp` and `.inc` files under public include roots. It
-rejects nonregular files, symlinks, byte-for-byte duplicate headers, and new
-headers in test or example directories. Registered roots are compared with the
-consumption census; names must be unique on case-insensitive volumes and a file
-cannot also be a parent directory.
+   ```bash
+   python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD
+   ```
 
-A reviewed policy may register roots and product terms. Later changes cannot
-remove the policy, narrow its roots, weaken its vocabulary or add census
-exceptions. Reviewers still check semantic overlap, product details, control
-mappings and installed package contents.
+## What the checker covers
+
+The repository-local checker compares the proposed range with its merge base.
+It recognizes `.h`, `.hpp` and `.inc` files under `include/pulp` and
+`include/pulp_tooling` throughout the repository. It rejects nonregular
+files, symlinks at or under public include roots and changes that duplicate
+another public header byte for byte.
+
+The required CI publisher is intentionally separate from this policy change.
+GitHub selects the workflow definition from the proposed merge group for a
+`merge_group` event, so a candidate PR cannot make that definition or its
+status publisher protected. Issue 14332 tracks the protected-workflow or
+independent-publisher work needed to make this checker a required merge
+status. Until that work lands, run the checker locally and review workflow
+changes with an exact-head verdict.
+
+New public headers must stay out of test and example directories. This
+includes singular and plural directory names in any letter case. Existing
+public test APIs remain supported.
+
+The baseline includes conventional and registered public paths at the
+merge base. Newly public files are checked even when their contents
+are unchanged. Before registration the checker applies the structural
+checks above. Registration enables the product vocabulary and the
+comparison with `docs/status/consumption-profiles.json` from the candidate
+commit. Names are relative to each include root. They must be unique on
+case-insensitive volumes and no file may also be a parent directory.
+
+A separately reviewed policy can also register roots for comparison with
+the consumption census and identify product terms to protect. The first
+change that adds a policy must pass its checks. Later changes cannot
+remove the policy, narrow its roots, weaken the vocabulary or add census
+exceptions.
+
+Reviewers still check for semantic overlap, unlisted product details, useful
+control mappings and evidence from each consumer. Installed files, generated
+content and resources require a separate package inspection.
