@@ -227,7 +227,7 @@ class SignAaxTest(unittest.TestCase):
         for path in [self.input, *self.input.rglob("*")]:
             copy = out / path.relative_to(self.input)
             self.assertEqual(copy.stat().st_mode, path.stat().st_mode, path)
-        self.assertEqual((out / "Contents/Resources/license").read_text(), "canonical")
+        self.assertEqual((out / "Contents/Resources/license").read_text(encoding="utf-8"), "canonical")
 
     def test_corrupt_copy_is_rejected_before_signing(self) -> None:
         # On macOS a symlink inherits the creating process's umask.
