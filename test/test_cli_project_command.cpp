@@ -996,8 +996,8 @@ TEST_CASE("cli common AAX helpers classify SDKs, bundles, and validator output",
                               "plugin_path":"/tmp/Plugin.aaxplugin",
                               "summary":{"total":2,"successful":2}})";
     REQUIRE(aax_validator_result_passes(evidence, 0, "data_model", "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(
-        evidence + std::string(" PASSED"), 0, "data_model", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(evidence + std::string(" PASSED"), 0, "data_model",
+                                              "/tmp/Plugin.aaxplugin"));
     REQUIRE_FALSE(aax_validator_result_passes(
         R"({"result_status":"E_ABORTED","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin","summary":{"total":2,"successful":0}})",
         0, "data_model", "/tmp/Plugin.aaxplugin"));
@@ -1011,6 +1011,106 @@ TEST_CASE("cli common AAX helpers classify SDKs, bundles, and validator output",
     REQUIRE_FALSE(aax_validator_result_passes(evidence, 0, "data_model", "/tmp/Other.aaxplugin"));
     REQUIRE_FALSE(aax_validator_result_passes(evidence, 1, "data_model", "/tmp/Plugin.aaxplugin"));
 }
+
+#ifndef _WIN32
+TEST_CASE("AAX validation requires a complete result from each process", "[cli][aax]") {
+    TempDir tmp;
+    ScopedCwd cwd(tmp.path);
+    const auto executable = tmp.path / "dsh";
+    write_file(executable, R"PY(#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+command = sys.stdin.read()
+match = re.fullmatch(r'load_dish aaxval\nruntest \[test\.([\w.]+), "([^"]+)"\]\nquit\n', command)
+assert match
+test_id, plugin_path = match.groups()
+assert Path(plugin_path).is_absolute()
+with Path(__file__).with_name("runs").open("a") as log:
+    log.write(test_id + "\n")
+
+mode = os.environ["PULP_TEST_VALIDATOR_RESULT"]
+if mode == "missing":
+    sys.exit(0)
+result = {
+    "result_status": "E_COMPLETED_PASS",
+    "test_id": "test." + test_id,
+    "plugin_path": plugin_path,
+    "summary": {"total": 2, "successful": 2},
+}
+if mode == "aborted" and test_id == "data_model":
+    result["result_status"] = "E_ABORTED"
+    del result["summary"]
+if mode == "status":
+    result["result_status"] = "E_ABORTED"
+if mode == "no-summary":
+    del result["summary"]
+if mode == "zero":
+    result["summary"] = {"total": 0, "successful": 0}
+if mode == "partial":
+    result["summary"]["successful"] = 1
+if mode == "wrong-id":
+    result["test_id"] = "test.parameters"
+if mode == "wrong-path":
+    result["plugin_path"] += ".other"
+
+folder = Path("run_all_tests_result")
+folder.mkdir()
+prefix = "test." + (test_id if mode != "wrong-filename" else "parameters")
+report = folder / (prefix + "__first.json")
+if mode == "unreadable":
+    report.mkdir()
+else:
+    report.write_text(json.dumps(result), encoding="utf-8")
+if mode == "stale":
+    os.utime(report, (1, 1))
+if mode == "duplicate":
+    stale = folder / (prefix + "__second.json")
+    stale.write_text(json.dumps(result), encoding="utf-8")
+    os.utime(stale, (1, 1))
+
+print("PASSED", flush=True)
+if mode == "timeout":
+    time.sleep(10)
+if mode == "nonzero":
+    sys.exit(1)
+)PY");
+    fs::permissions(executable, fs::perms::owner_exec, fs::perm_options::add);
+    const auto bundle = fs::path("Fixture Bundle.aaxplugin");
+
+    {
+        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "pass");
+        REQUIRE(run_aax_validator(tmp.path, bundle, true).passed);
+        REQUIRE(read_file_text(tmp.path / "runs") ==
+                "describe_validation\nload_unload\nparameters\ndata_model\n"
+                "parameter_traversal.random.fast\n");
+    }
+    {
+        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "aborted");
+        const auto result = run_aax_validator(tmp.path, bundle, true);
+        REQUIRE_FALSE(result.passed);
+        REQUIRE(result.summary.starts_with("data_model:"));
+        REQUIRE(result.exit_code == 0);
+    }
+    for (const auto* failure :
+         {"status", "no-summary", "zero", "partial", "wrong-id", "wrong-path", "missing",
+          "wrong-filename", "unreadable", "duplicate", "stale", "nonzero"}) {
+        CAPTURE(failure);
+        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", failure);
+        REQUIRE_FALSE(run_aax_validator(tmp.path, bundle, false).passed);
+    }
+    {
+        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "timeout");
+        const auto result = run_aax_validator(tmp.path, bundle, false, 1500);
+        REQUIRE(result.timed_out);
+        REQUIRE_FALSE(result.passed);
+    }
+}
+#endif
 
 TEST_CASE("cli common delegates fail cleanly before shelling out",
           "[cli][common][issue-643]") {

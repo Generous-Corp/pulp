@@ -14,7 +14,6 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
-#include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -22,12 +21,10 @@
 #include <fstream>
 #include <future>
 #include <iomanip>
-#include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <random>
-#include <regex>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -738,7 +735,7 @@ fs::path find_aax_sdk_root() {
     return {};
 }
 
-static fs::path aax_validator_commandline_dir(const fs::path& root) {
+fs::path aax_validator_commandline_dir(const fs::path& root) {
     if (root.empty()) return {};
     auto commandline = root / "CommandLineTools";
     if (fs::exists(platform_executable(commandline / "dsh"))) {
@@ -833,138 +830,6 @@ bool bundle_contains_payload(const fs::path& bundle_path) {
     }
 
     return false;
-}
-
-namespace {
-
-std::string json_string_value(const std::string& json,
-                              const std::initializer_list<const char*>& keys) {
-    for (const auto* key : keys) {
-        const std::regex pattern("\\\"" + std::string(key)
-                                 + R"(\"\s*:\s*\"([^\"]*)\")");
-        std::smatch match;
-        if (std::regex_search(json, match, pattern) && match.size() == 2)
-            return match[1].str();
-    }
-    return {};
-}
-
-std::optional<int> json_integer_value(const std::string& json,
-                                      const std::initializer_list<const char*>& keys) {
-    for (const auto* key : keys) {
-        const std::regex pattern("\\\"" + std::string(key) + R"(\"\s*:\s*(\d+))");
-        std::smatch match;
-        if (std::regex_search(json, match, pattern) && match.size() == 2)
-            return std::stoi(match[1].str());
-    }
-    return std::nullopt;
-}
-
-bool is_fresh_result(const fs::path& path, const fs::file_time_type& started) {
-    std::error_code ec;
-    return fs::is_regular_file(path, ec) && fs::last_write_time(path, ec) >= started;
-}
-
-} // namespace
-
-bool aax_validator_result_passes(const std::string& json, int exit_code,
-                                 const std::string& expected_test_id,
-                                 const std::string& expected_plugin_path) {
-    const auto status = json_string_value(json, {"result_status"});
-    const auto reported_test_id = json_string_value(json, {"test_id", "test", "test_name"});
-    const auto reported_path = json_string_value(json, {"plugin_path", "plugin", "path"});
-    const auto total = json_integer_value(json, {"total"});
-    const auto successful = json_integer_value(json, {"successful"});
-    return exit_code == 0 && status == "E_COMPLETED_PASS"
-        && (reported_test_id == expected_test_id
-            || reported_test_id == "test." + expected_test_id)
-        && reported_path == expected_plugin_path && total && successful
-        && *total > 0 && *successful == *total;
-}
-
-static AaxValidatorResult run_aax_validator_test(const fs::path& validator_root,
-                                                 const fs::path& plugin_path,
-                                                 const std::string& requested_test_id)
-{
-    AaxValidatorResult result;
-    auto tool_dir = aax_validator_commandline_dir(validator_root);
-    if (tool_dir.empty()) return result;
-
-    auto dsh = platform_executable(tool_dir / "dsh");
-    if (!fs::exists(dsh)) return result;
-
-    const auto run_dir = fs::temp_directory_path()
-        / ("pulp-aax-validator-" + std::to_string(getpid()) + "-"
-           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::error_code ec;
-    fs::create_directories(run_dir, ec);
-    if (ec) return result;
-    const auto started = fs::file_time_type::clock::now();
-    std::ostringstream script;
-    script << "load_dish aaxval\n";
-    script << "runtest [test." << requested_test_id << ", \""
-           << plugin_path.string() << "\"]\nquit\n";
-
-    pulp::platform::ProcessOptions options;
-    options.working_directory = run_dir.string();
-    options.timeout_ms = 120000;
-    const auto script_text = script.str();
-    const auto input = std::vector<std::uint8_t>(script_text.begin(), script_text.end());
-    pulp::platform::ChildProcess child;
-    if (!child.start_with_standard_input(dsh.string(), {}, input, options)) {
-        fs::remove_all(run_dir, ec);
-        return result;
-    }
-    const auto process = child.wait();
-    result.exit_code = process.exit_code;
-    result.timed_out = process.timed_out;
-    const auto output = sanitize_process_output(process.stdout_output + process.stderr_output);
-    std::ofstream(run_dir / "validator.log") << output;
-
-    if (!result.timed_out) {
-        const auto result_dir = run_dir / "run_all_tests_result";
-        std::vector<fs::path> files;
-        if (fs::is_directory(result_dir, ec)) {
-            for (const auto& entry : fs::directory_iterator(result_dir, ec)) {
-                if (!ec && entry.path().filename().string().rfind("test.", 0) == 0
-                    && entry.path().extension() == ".json"
-                    && is_fresh_result(entry.path(), started))
-                    files.push_back(entry.path());
-            }
-        }
-        if (files.size() == 1) {
-            const auto json = read_file_contents(files.front());
-            const auto expected_path = fs::absolute(plugin_path).string();
-            result.passed = aax_validator_result_passes(json, result.exit_code,
-                                                        requested_test_id, expected_path);
-            result.summary = "validator JSON did not satisfy the completion contract";
-        } else {
-            result.summary = files.empty() ? "missing validator result" : "multiple validator results";
-        }
-    } else {
-        result.summary = "validator timed out";
-    }
-    fs::remove_all(run_dir, ec);
-    return result;
-}
-
-AaxValidatorResult run_aax_validator(const fs::path& validator_root,
-                                     const fs::path& plugin_path,
-                                     bool run_all) {
-    const std::vector<std::string> tests = run_all
-        ? std::vector<std::string>{"describe_validation", "load_unload", "parameters",
-                                  "data_model", "parameter_traversal.random.fast"}
-        : std::vector<std::string>{"describe_validation"};
-    AaxValidatorResult aggregate;
-    aggregate.passed = true;
-    for (const auto& test : tests) {
-        const auto current = run_aax_validator_test(validator_root, plugin_path, test);
-        aggregate.exit_code = current.exit_code;
-        aggregate.timed_out = aggregate.timed_out || current.timed_out;
-        aggregate.passed = aggregate.passed && current.passed;
-        if (!current.passed) aggregate.summary = test + ": " + current.summary;
-    }
-    return aggregate;
 }
 
 // Interactive Prompts

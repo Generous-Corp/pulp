@@ -8,6 +8,7 @@
 #include "cli_common.hpp"
 
 #include <pulp/platform/child_process.hpp>
+#include "design_file_io.hpp"
 #include "git_lock_health.hpp"
 #include "package_registry.hpp"
 
@@ -154,6 +155,145 @@ DoctorCheck control_broker_check() {
     return check;
 }
 }  // namespace
+
+bool aax_validator_result_passes(const std::string& json, int exit_code,
+                                 const std::string& expected_test_id,
+                                 const std::string& expected_plugin_path) {
+    const auto result = pulp::cli::design::parse_json_document(json);
+    if (exit_code != 0 || !result || !result->isObject())
+        return false;
+
+    const auto status = (*result)["result_status"];
+    const auto test = (*result)["test_id"];
+    const auto path = (*result)["plugin_path"];
+    const auto summary = (*result)["summary"];
+    if (!status.isString() || status.getString() != "E_COMPLETED_PASS" || !test.isString() ||
+        (test.getString() != expected_test_id && test.getString() != "test." + expected_test_id) ||
+        !path.isString() || path.getString() != expected_plugin_path || !summary.isObject())
+        return false;
+
+    const auto total = summary["total"];
+    const auto successful = summary["successful"];
+    return (total.isInt32() || total.isInt64()) && (successful.isInt32() || successful.isInt64()) &&
+           total.getInt64() > 0 && successful.getInt64() == total.getInt64();
+}
+
+namespace {
+
+struct ValidatorRunDirectory {
+    fs::path path;
+
+    ~ValidatorRunDirectory() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+};
+
+std::string validator_result_error(const fs::path& run_dir, const std::string& test_id,
+                                   const fs::path& plugin_path, fs::file_time_type started,
+                                   int exit_code) {
+    if (exit_code != 0)
+        return "validator exited with code " + std::to_string(exit_code);
+
+    std::error_code ec;
+    const auto prefix = "test." + test_id + "__";
+    fs::path match;
+    for (fs::directory_iterator it(run_dir / "run_all_tests_result", ec), end; !ec && it != end;
+         it.increment(ec)) {
+        if (!it->path().filename().string().starts_with(prefix) ||
+            it->path().extension() != ".json")
+            continue;
+        if (!match.empty())
+            return "multiple validator results";
+        match = it->path();
+    }
+    if (ec || match.empty())
+        return "missing or unreadable validator result";
+    if (!fs::is_regular_file(fs::symlink_status(match, ec)) || ec)
+        return "unreadable validator result";
+    const auto written = fs::last_write_time(match, ec);
+    if (ec || written < started)
+        return "stale or unreadable validator result";
+
+    std::string contents;
+    if (!pulp::cli::design::read_text_file_checked(match, contents))
+        return "unreadable validator result";
+    if (!aax_validator_result_passes(contents, exit_code, test_id, plugin_path.string()))
+        return "validator JSON did not satisfy the completion contract";
+    return {};
+}
+
+AaxValidatorResult run_aax_validator_test(const fs::path& executable, const fs::path& plugin_path,
+                                          const std::string& test_id, int timeout_ms) {
+    AaxValidatorResult result;
+    std::error_code ec;
+    const auto temp = fs::temp_directory_path(ec);
+    if (ec) {
+        result.summary = "cannot locate temporary directory";
+        return result;
+    }
+    const auto run_dir =
+        temp / ("pulp-aax-validator-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!fs::create_directory(run_dir, ec)) {
+        result.summary = "cannot create validator result directory";
+        return result;
+    }
+    const ValidatorRunDirectory cleanup{run_dir};
+    const auto started = fs::file_time_type::clock::now();
+    const auto script = "load_dish aaxval\nruntest [test." + test_id + ", \"" +
+                        plugin_path.string() + "\"]\nquit\n";
+    pulp::platform::ProcessOptions options;
+    options.working_directory = run_dir.string();
+    options.timeout_ms = timeout_ms;
+    const auto input = std::vector<std::uint8_t>(script.begin(), script.end());
+    pulp::platform::ChildProcess child;
+    if (!child.start_with_standard_input(executable.string(), {}, input, options)) {
+        result.summary = "cannot start validator";
+        return result;
+    }
+
+    const auto process = child.wait();
+    result.exit_code = process.exit_code;
+    result.timed_out = process.timed_out;
+    std::ofstream(run_dir / "validator.log") << process.stdout_output << process.stderr_output;
+    result.summary = process.timed_out ? "validator timed out"
+                                       : validator_result_error(run_dir, test_id, plugin_path,
+                                                                started, process.exit_code);
+    result.passed = result.summary.empty();
+    return result;
+}
+
+} // namespace
+
+AaxValidatorResult run_aax_validator(const fs::path& validator_root, const fs::path& plugin_path,
+                                     bool run_all, int timeout_ms) {
+    std::error_code ec;
+    const auto tool_dir = aax_validator_commandline_dir(validator_root);
+    if (tool_dir.empty())
+        return {.summary = "validator executable not found"};
+    const auto executable = platform_executable(fs::absolute(tool_dir, ec) / "dsh");
+    if (ec || !fs::is_regular_file(executable, ec))
+        return {.summary = "validator executable not found"};
+    const auto absolute_plugin = fs::absolute(plugin_path, ec);
+    if (ec)
+        return {.summary = "cannot resolve bundle path"};
+
+    const std::vector<std::string> tests =
+        run_all ? std::vector<std::string>{"describe_validation", "load_unload", "parameters",
+                                           "data_model", "parameter_traversal.random.fast"}
+                : std::vector<std::string>{"describe_validation"};
+    AaxValidatorResult aggregate{.passed = true, .exit_code = 0, .summary = {}};
+    for (const auto& test : tests) {
+        const auto current = run_aax_validator_test(executable, absolute_plugin, test, timeout_ms);
+        if (!current.passed && aggregate.passed) {
+            aggregate = current;
+            aggregate.summary = test + ": " + current.summary;
+        }
+        aggregate.timed_out = aggregate.timed_out || current.timed_out;
+    }
+    return aggregate;
+}
 
 // -- Doctor checks -------------------------------------------------------------
 
