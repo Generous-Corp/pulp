@@ -992,31 +992,56 @@ TEST_CASE("cli common AAX helpers classify SDKs, bundles, and validator output",
     REQUIRE_FALSE(missing_validator.passed);
     REQUIRE(missing_validator.exit_code == -1);
 
-    const std::string evidence = R"({"result_status":"E_COMPLETED_PASS","test_id":"data_model",
-                              "plugin_path":"/tmp/Plugin.aaxplugin",
-                              "summary":{"total":2,"successful":2}})";
-    REQUIRE(aax_validator_result_passes(evidence, 0, "data_model", "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(evidence + std::string(" PASSED"), 0, "data_model",
-                                              "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(
-        R"({"result_status":"E_ABORTED","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin","summary":{"total":2,"successful":0}})",
-        0, "data_model", "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(
-        R"({"result_status":"E_COMPLETED_PASS","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin"})",
-        0, "data_model", "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(
-        R"({"result_status":"E_COMPLETED_PASS","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin","summary":{"total":0,"successful":0}})",
-        0, "data_model", "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(evidence, 0, "parameters", "/tmp/Plugin.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(evidence, 0, "data_model", "/tmp/Other.aaxplugin"));
-    REQUIRE_FALSE(aax_validator_result_passes(evidence, 1, "data_model", "/tmp/Plugin.aaxplugin"));
+}
+
+TEST_CASE("AAX saved results pass only as a completed pass with every test successful",
+          "[cli][aax]") {
+    const auto report = [](const std::string& counts) {
+        return R"({"result":{},"summary":{)" + counts +
+               R"(},"result_status":"E_COMPLETED_PASS","connection_id":"1"})";
+    };
+    REQUIRE(aax_validator_result_error(report(R"("total":"1","successful":"1")")).empty());
+    REQUIRE(aax_validator_result_error(report(R"("total":2,"successful":2)")).empty());
+
+    for (const auto* count : {R"("")", R"("2.0")", R"("+2")", R"(" 2")", R"("2 ")", R"("2x")",
+                              R"("-2")", R"("99999999999999999999")", "2.0", "true", "null"}) {
+        CAPTURE(count);
+        const std::string value = count;
+        REQUIRE(aax_validator_result_error(
+                    report("\"total\":" + value + ",\"successful\":" + value)) ==
+                "result counts are not whole numbers");
+    }
+    REQUIRE(aax_validator_result_error(report(R"("total":"2")")) ==
+            "result counts are not whole numbers");
+    REQUIRE(aax_validator_result_error(report(R"("total":"0","successful":"0")")) ==
+            "result reports no tests");
+    REQUIRE(aax_validator_result_error(report(R"("total":"2","successful":"1")")) ==
+            "not every test was successful");
+    REQUIRE(aax_validator_result_error(
+                R"({"result_status":"E_ABORTED","connection_id":"1"})") ==
+            "result status is E_ABORTED");
+    REQUIRE(aax_validator_result_error(
+                R"({"result_status":"E_ABORTED","summary":{"total":"1","successful":"1"}})") ==
+            "result status is E_ABORTED");
+    REQUIRE(aax_validator_result_error(R"({"result_status":"E_COMPLETED_PASS"})") ==
+            "result has no summary");
+    REQUIRE(aax_validator_result_error(R"({"summary":{"total":"1","successful":"1"}})") ==
+            "result has no status");
+    REQUIRE(aax_validator_result_error(report(R"("total":"1","successful":"1")") + " PASSED") ==
+            "result file is not a JSON object");
+    REQUIRE(aax_validator_result_error("[]") == "result file is not a JSON object");
 }
 
 #ifndef _WIN32
-TEST_CASE("AAX validation requires a complete result from each process", "[cli][aax]") {
+TEST_CASE("AAX validation requires a saved result from each process", "[cli][aax]") {
     TempDir tmp;
     ScopedCwd cwd(tmp.path);
-    const auto executable = tmp.path / "dsh";
+    const auto tool_dir = tmp.path / "CommandLineTools";
+    fs::create_directory(tool_dir);
+    const auto executable = tool_dir / "dsh";
+    // Like the real shell: a result is kept only for the braces form of
+    // `runtest`, written only by `saveresult`, the banner and exit code say
+    // nothing, and end of input without `quit` does not end the process.
     write_file(executable, R"PY(#!/usr/bin/env python3
 import json
 import os
@@ -1025,53 +1050,57 @@ import re
 import sys
 import time
 
-command = sys.stdin.read()
-match = re.fullmatch(r'load_dish aaxval\nruntest \[test\.([\w.]+), "([^"]+)"\]\nquit\n', command)
-assert match
-test_id, plugin_path = match.groups()
-assert Path(plugin_path).is_absolute()
-with Path(__file__).with_name("runs").open("a") as log:
-    log.write(test_id + "\n")
-
 mode = os.environ["PULP_TEST_VALIDATOR_RESULT"]
-if mode == "missing":
-    sys.exit(0)
-result = {
-    "result_status": "E_COMPLETED_PASS",
-    "test_id": "test." + test_id,
-    "plugin_path": plugin_path,
-    "summary": {"total": 2, "successful": 2},
-}
-if mode == "aborted" and test_id == "data_model":
-    result["result_status"] = "E_ABORTED"
-    del result["summary"]
-if mode == "status":
-    result["result_status"] = "E_ABORTED"
-if mode == "no-summary":
-    result.update(result.pop("summary"))
-if mode == "zero":
-    result["summary"] = {"total": 0, "successful": 0}
-if mode == "partial":
-    result["summary"]["successful"] = 1
-if mode == "wrong-id":
-    result["test_id"] = "test.parameters"
-if mode == "wrong-path":
-    result["plugin_path"] += ".other"
+runs = Path(__file__).parent.parent / "runs"
+loaded = False
+test = None
 
-folder = Path("run_all_tests_result")
-folder.mkdir()
-prefix = "test." + (test_id if mode != "wrong-filename" else "parameters")
-report = folder / (prefix + "__first.json")
-if mode == "unreadable":
-    report.mkdir()
+def report():
+    result = {
+        "result": {"logs": "PASSED"},
+        "summary": {"total": "2", "successful": "2"},
+        "result_status": "E_COMPLETED_PASS",
+        "connection_id": "1",
+    }
+    if mode == "aborted" or (mode == "aborted-one" and test == "data_model"):
+        return {"result_status": "E_ABORTED", "connection_id": "1"}
+    if mode == "no-summary":
+        del result["summary"]
+    if mode == "zero":
+        result["summary"] = {"total": "0", "successful": "0"}
+    if mode == "unequal":
+        result["summary"]["successful"] = "1"
+    return result
+
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    run = re.fullmatch(r"runtest \{test: test\.([\w.]+), path: ([^,{}]+/), "
+                       r"detail: all, stringformat: yaml, runmode: serial\}", line)
+    save = re.fullmatch(r"saveresult \{result_ref: r1, result_path: ([^,{}]+), "
+                        r"stringformat: json\}", line)
+    if line == "load_dish [aaxval]":
+        loaded = True
+    elif run and loaded:
+        test = run.group(1)
+        with runs.open("a") as log:
+            log.write(test + "|" + run.group(2) + "|" + os.getcwd() + "|")
+    elif save and test:
+        target = Path(save.group(1))
+        assert target.is_absolute() and not any(target.parent.iterdir())
+        with runs.open("a") as log:
+            log.write(str(target) + "\n")
+        if mode == "directory":
+            target.mkdir()
+        elif mode == "symlink":
+            real = runs.parent / "elsewhere.json"
+            real.write_text(json.dumps(report()), encoding="utf-8")
+            target.symlink_to(real)
+        elif mode != "missing":
+            target.write_text(json.dumps(report()), encoding="utf-8")
+    elif line == "quit":
+        break
 else:
-    report.write_text(json.dumps(result), encoding="utf-8")
-if mode == "stale":
-    os.utime(report, (1, 1))
-if mode == "duplicate":
-    stale = folder / (prefix + "__second.json")
-    stale.write_text(json.dumps(result), encoding="utf-8")
-    os.utime(stale, (1, 1))
+    time.sleep(60)
 
 print("PASSED", flush=True)
 if mode == "timeout":
@@ -1081,27 +1110,66 @@ if mode == "nonzero":
 )PY");
     fs::permissions(executable, fs::perms::owner_exec, fs::perm_options::add);
     const auto bundle = fs::path("Fixture Bundle.aaxplugin");
+    const auto runs = tmp.path / "runs";
 
     {
         ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "pass");
-        REQUIRE(run_aax_validator(tmp.path, bundle, true).passed);
-        REQUIRE(read_file_text(tmp.path / "runs") ==
-                "describe_validation\nload_unload\nparameters\ndata_model\n"
-                "parameter_traversal.random.fast\n");
+        // Shorter than the fake's wait at end of input, so a missing `quit` fails.
+        const auto result = run_aax_validator(tmp.path, bundle, true, 20000);
+        CAPTURE(result.summary);
+        REQUIRE(result.passed);
+
+        std::istringstream log(read_file_text(runs));
+        std::vector<std::string> ran;
+        std::vector<std::string> result_paths;
+        std::string line;
+        while (std::getline(log, line)) {
+            std::istringstream fields(line);
+            std::string test, path, directory, result_path;
+            std::getline(fields, test, '|');
+            std::getline(fields, path, '|');
+            std::getline(fields, directory, '|');
+            std::getline(fields, result_path, '|');
+            ran.push_back(test);
+            REQUIRE(path == fs::absolute(bundle).generic_string() + "/");
+            REQUIRE(fs::canonical(directory) == fs::canonical(tool_dir));
+            REQUIRE_FALSE(fs::exists(result_path));
+            REQUIRE(std::find(result_paths.begin(), result_paths.end(), result_path) ==
+                    result_paths.end());
+            result_paths.push_back(result_path);
+        }
+        REQUIRE(ran == std::vector<std::string>{"describe_validation", "load_unload",
+                                                "parameters", "data_model",
+                                                "parameter_traversal.random.fast"});
+
+        // A trailing separator on the input is not doubled.
+        fs::remove(runs);
+        REQUIRE(run_aax_validator(tmp.path, bundle / "", false).passed);
+        REQUIRE(read_file_text(runs).find("aaxplugin//") == std::string::npos);
     }
     {
-        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "aborted");
+        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "aborted-one");
         const auto result = run_aax_validator(tmp.path, bundle, true);
         REQUIRE_FALSE(result.passed);
-        REQUIRE(result.summary.starts_with("data_model:"));
+        REQUIRE(result.summary == "data_model: result status is E_ABORTED");
         REQUIRE(result.exit_code == 0);
     }
-    for (const auto* failure :
-         {"status", "no-summary", "zero", "partial", "wrong-id", "wrong-path", "missing",
-          "wrong-filename", "unreadable", "duplicate", "stale", "nonzero"}) {
+    const std::pair<const char*, const char*> failures[] = {
+        {"aborted", "result status is E_ABORTED"},
+        {"no-summary", "result has no summary"},
+        {"zero", "result reports no tests"},
+        {"unequal", "not every test was successful"},
+        {"missing", "validator wrote no result file"},
+        {"directory", "result is not a regular file"},
+        {"symlink", "result is not a regular file"},
+        {"nonzero", "validator exited with code 1"},
+    };
+    for (const auto& [failure, reason] : failures) {
         CAPTURE(failure);
         ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", failure);
-        REQUIRE_FALSE(run_aax_validator(tmp.path, bundle, false).passed);
+        const auto result = run_aax_validator(tmp.path, bundle, false);
+        REQUIRE_FALSE(result.passed);
+        REQUIRE(result.summary == std::string("describe_validation: ") + reason);
     }
     {
         ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "timeout");
@@ -1109,6 +1177,28 @@ if mode == "nonzero":
         REQUIRE(result.timed_out);
         REQUIRE_FALSE(result.passed);
         REQUIRE(result.summary == "describe_validation: validator timed out");
+    }
+    {
+        ScopedEnv mode("PULP_TEST_VALIDATOR_RESULT", "pass");
+        fs::remove(runs);
+        for (const auto* name :
+             {"a\nquit.aaxplugin", "a\rb.aaxplugin", "a{b.aaxplugin", "a}b.aaxplugin",
+              "a[b.aaxplugin", "a]b.aaxplugin", "a,b.aaxplugin", "a: b.aaxplugin",
+              "a #b.aaxplugin", "a\x7f" "b.aaxplugin", "a\tb.aaxplugin"}) {
+            CAPTURE(name);
+            const auto result = run_aax_validator(tmp.path, name, false);
+            REQUIRE_FALSE(result.passed);
+            REQUIRE(result.summary ==
+                    "bundle path has characters the validator command cannot carry");
+        }
+        const auto awkward = tmp.path / "temp, dir";
+        fs::create_directory(awkward);
+        ScopedEnv temp_dir("TMPDIR", awkward.string().c_str());
+        const auto result = run_aax_validator(tmp.path, bundle, false);
+        REQUIRE_FALSE(result.passed);
+        REQUIRE(result.summary == "describe_validation: temporary directory path cannot be sent "
+                                  "to the validator");
+        REQUIRE_FALSE(fs::exists(runs));
     }
 }
 #endif

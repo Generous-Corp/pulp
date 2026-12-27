@@ -607,7 +607,7 @@ int cmd_validate(const std::vector<std::string>& args) {
                 ++passed;
                 record("aax-validator", entry.path().string(), "aax", "pass", 0, "");
             } else {
-                std::cout << "FAILED\n";
+                std::cout << "FAILED (" << summary << ")\n";
                 ++failed;
                 record("aax-validator", entry.path().string(), "aax", "fail", 1, summary);
             }

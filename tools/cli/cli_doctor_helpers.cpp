@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -32,8 +33,10 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -156,26 +159,47 @@ DoctorCheck control_broker_check() {
 }
 }  // namespace
 
-bool aax_validator_result_passes(const std::string& json, int exit_code,
-                                 const std::string& expected_test_id,
-                                 const std::string& expected_plugin_path) {
+namespace {
+
+// The validator writes counts as strings of digits; integers are accepted too.
+std::optional<std::int64_t> validator_count(const choc::value::ValueView& value) {
+    if (value.isInt64())
+        return value.getInt64();
+    if (!value.isString())
+        return std::nullopt;
+    const auto text = value.getString();
+    if (text.empty() || text.find_first_not_of("0123456789") != std::string_view::npos)
+        return std::nullopt;
+    std::int64_t count = 0;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), count);
+    if (parsed.ec != std::errc{})
+        return std::nullopt;
+    return count;
+}
+
+} // namespace
+
+std::string aax_validator_result_error(const std::string& json) {
     const auto result = pulp::cli::design::parse_json_document(json);
-    if (exit_code != 0 || !result || !result->isObject())
-        return false;
-
+    if (!result || !result->isObject())
+        return "result file is not a JSON object";
     const auto status = (*result)["result_status"];
-    const auto test = (*result)["test_id"];
-    const auto path = (*result)["plugin_path"];
+    if (!status.isString())
+        return "result has no status";
+    if (status.getString() != "E_COMPLETED_PASS")
+        return "result status is " + std::string(status.getString());
     const auto summary = (*result)["summary"];
-    if (!status.isString() || status.getString() != "E_COMPLETED_PASS" || !test.isString() ||
-        (test.getString() != expected_test_id && test.getString() != "test." + expected_test_id) ||
-        !path.isString() || path.getString() != expected_plugin_path || !summary.isObject())
-        return false;
-
-    const auto total = summary["total"];
-    const auto successful = summary["successful"];
-    return (total.isInt32() || total.isInt64()) && (successful.isInt32() || successful.isInt64()) &&
-           total.getInt64() > 0 && successful.getInt64() == total.getInt64();
+    if (!summary.isObject())
+        return "result has no summary";
+    const auto total = validator_count(summary["total"]);
+    const auto successful = validator_count(summary["successful"]);
+    if (!total || !successful)
+        return "result counts are not whole numbers";
+    if (*total <= 0)
+        return "result reports no tests";
+    if (*successful != *total)
+        return "not every test was successful";
+    return {};
 }
 
 namespace {
@@ -189,38 +213,30 @@ struct ValidatorRunDirectory {
     }
 };
 
-std::string validator_result_error(const fs::path& run_dir, const std::string& test_id,
-                                   const fs::path& plugin_path, fs::file_time_type started,
-                                   int exit_code) {
-    std::error_code ec;
-    const auto prefix = "test." + test_id + "__";
-    fs::path match;
-    for (fs::directory_iterator it(run_dir / "run_all_tests_result", ec), end; !ec && it != end;
-         it.increment(ec)) {
-        if (!it->path().filename().string().starts_with(prefix) ||
-            it->path().extension() != ".json")
-            continue;
-        if (!match.empty())
-            return "multiple validator results";
-        match = it->path();
+// Paths are written unquoted into a `{key: value, ...}` command line, so a
+// character that ends the value or the line cannot be sent.
+bool safe_for_validator_command(const std::string& path) {
+    for (const unsigned char c : path) {
+        if (c < 0x20 || c == 0x7f || std::string_view("{}[],").find(c) != std::string_view::npos)
+            return false;
     }
-    if (ec || match.empty())
-        return "missing or unreadable validator result";
-    if (!fs::is_regular_file(fs::symlink_status(match, ec)) || ec)
-        return "unreadable validator result";
-    const auto written = fs::last_write_time(match, ec);
-    if (ec || written < started)
-        return "stale or unreadable validator result";
-
-    std::string contents;
-    if (!pulp::cli::design::read_text_file_checked(match, contents))
-        return "unreadable validator result";
-    if (!aax_validator_result_passes(contents, exit_code, test_id, plugin_path.string()))
-        return "validator JSON did not satisfy the completion contract";
-    return {};
+    return path.find(": ") == std::string::npos && path.find(" #") == std::string::npos;
 }
 
-AaxValidatorResult run_aax_validator_test(const fs::path& executable, const fs::path& plugin_path,
+std::string validator_result_file_error(const fs::path& result_file) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(result_file, ec);
+    if (status.type() == fs::file_type::not_found)
+        return "validator wrote no result file";
+    if (ec || !fs::is_regular_file(status))
+        return "result is not a regular file";
+    std::string contents;
+    if (!pulp::cli::design::read_text_file_checked(result_file, contents))
+        return "cannot read the result file";
+    return aax_validator_result_error(contents);
+}
+
+AaxValidatorResult run_aax_validator_test(const fs::path& executable, const std::string& bundle,
                                           const std::string& test_id, int timeout_ms) {
     AaxValidatorResult result;
     std::error_code ec;
@@ -232,16 +248,23 @@ AaxValidatorResult run_aax_validator_test(const fs::path& executable, const fs::
     const auto run_dir =
         temp / ("pulp-aax-validator-" +
                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto result_file = run_dir / "result.json";
+    if (!safe_for_validator_command(result_file.generic_string())) {
+        result.summary = "temporary directory path cannot be sent to the validator";
+        return result;
+    }
     if (!fs::create_directory(run_dir, ec)) {
         result.summary = "cannot create validator result directory";
         return result;
     }
     const ValidatorRunDirectory cleanup{run_dir};
-    const auto started = fs::file_time_type::clock::now();
-    const auto script = "load_dish aaxval\nruntest [test." + test_id + ", \"" +
-                        plugin_path.string() + "\"]\nquit\n";
+    // Without `quit` the validator shell does not exit at end of input.
+    const auto script = "load_dish [aaxval]\nruntest {test: test." + test_id + ", path: " + bundle +
+                        ", detail: all, stringformat: yaml, runmode: serial}\n"
+                        "saveresult {result_ref: r1, result_path: " +
+                        result_file.generic_string() + ", stringformat: json}\nquit\n";
     pulp::platform::ProcessOptions options;
-    options.working_directory = run_dir.string();
+    options.working_directory = executable.parent_path().string();
     options.timeout_ms = timeout_ms;
     const auto input = std::vector<std::uint8_t>(script.begin(), script.end());
     pulp::platform::ChildProcess child;
@@ -253,10 +276,12 @@ AaxValidatorResult run_aax_validator_test(const fs::path& executable, const fs::
     const auto process = child.wait();
     result.exit_code = process.exit_code;
     result.timed_out = process.timed_out;
-    std::ofstream(run_dir / "validator.log") << process.stdout_output << process.stderr_output;
-    result.summary = process.timed_out ? "validator timed out"
-                                       : validator_result_error(run_dir, test_id, plugin_path,
-                                                                started, process.exit_code);
+    if (process.timed_out)
+        result.summary = "validator timed out";
+    else if (process.exit_code != 0)
+        result.summary = "validator exited with code " + std::to_string(process.exit_code);
+    else
+        result.summary = validator_result_file_error(result_file);
     result.passed = result.summary.empty();
     return result;
 }
@@ -272,9 +297,13 @@ AaxValidatorResult run_aax_validator(const fs::path& validator_root, const fs::p
     const auto executable = platform_executable(fs::absolute(tool_dir, ec) / "dsh");
     if (ec || !fs::is_regular_file(executable, ec))
         return {.summary = "validator executable not found"};
-    const auto absolute_plugin = fs::absolute(plugin_path, ec);
+    auto bundle = fs::absolute(plugin_path, ec).lexically_normal().generic_string();
     if (ec)
         return {.summary = "cannot resolve bundle path"};
+    if (!bundle.ends_with('/'))
+        bundle += '/';
+    if (!safe_for_validator_command(bundle))
+        return {.summary = "bundle path has characters the validator command cannot carry"};
 
     const std::vector<std::string> tests =
         run_all ? std::vector<std::string>{"describe_validation", "load_unload", "parameters",
@@ -282,7 +311,7 @@ AaxValidatorResult run_aax_validator(const fs::path& validator_root, const fs::p
                 : std::vector<std::string>{"describe_validation"};
     AaxValidatorResult aggregate{.passed = true, .exit_code = 0, .summary = {}};
     for (const auto& test : tests) {
-        const auto current = run_aax_validator_test(executable, absolute_plugin, test, timeout_ms);
+        const auto current = run_aax_validator_test(executable, bundle, test, timeout_ms);
         if (!current.passed && aggregate.passed) {
             aggregate = current;
             aggregate.summary = test + ": " + current.summary;

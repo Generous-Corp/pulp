@@ -30,7 +30,6 @@ struct AaxValidatorResult {
 };
 
 AaxValidatorResult run_aax_validator(const fs::path& validator_root, const fs::path& plugin_path,
-                                     bool run_all, int timeout_ms = 120000);
-bool aax_validator_result_passes(const std::string& json, int exit_code,
-                                 const std::string& expected_test_id,
-                                 const std::string& expected_plugin_path);
+                                     bool run_all, int timeout_ms = 180000);
+// Empty when the saved result reports a completed pass, otherwise why it does not.
+std::string aax_validator_result_error(const std::string& json);

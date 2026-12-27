@@ -236,11 +236,18 @@ Behavior:
 - If the validator is missing, the CLI reports `SKIPPED` and prints the Avid
   download guidance
 
-Each test runs in its own result directory with its own log. A pass requires
-exit code zero and exactly one fresh, readable result JSON with
-`E_COMPLETED_PASS`, the requested test ID and absolute bundle path, and equal
-nonzero total and successful counts. A timeout or invalid result fails
-validation.
+Each test runs in its own `dsh` process, which is told to save the result to a
+new file in a fresh directory. A pass requires exit code zero, that result file,
+`E_COMPLETED_PASS`, and a successful count equal to a nonzero total. A missing
+or invalid result, or a run longer than 180 seconds, fails validation. The
+console banner is not used.
+
+A bundle path that contains a line break, braces, brackets, a comma, `: ` or
+` #` cannot be written into the validator command and is refused. Spaces are
+fine.
+
+On macOS, `test.data_model` can report `E_ABORTED` while an HFS+ volume, such
+as a disk image or RAM disk, is mounted. Eject it and run validation again.
 
 On macOS, you may need to remove quarantine attributes from the extracted
 validator tools if the shell refuses to execute them.
