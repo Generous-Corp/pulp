@@ -501,6 +501,17 @@ for presence and instance-count checks. Prove this offline with
 identity and an identity-only mutation control, before spending another model
 call.
 
+Repair a missing or invalid generic module identity only when exactly one
+allowed installed candidate fits the parameter values and has measured Cartog
+jacks for every connected endpoint. Keep explicitly requested identities
+intact. If zero or multiple candidates fit, leave the identity for lint and
+retry.
+
+Rack parameter IDs and physical jack indices are separate. If a cable targets
+an invalid input index and that index names a `<control> CV` parameter, remap
+it only when exactly one measured input jack has the matching control label.
+Keep valid jack indices and leave ambiguous endpoints for lint.
+
 Rack response replay accepts `patch` and `why` labels on the opening JSON
 fence or on the next line. The retained response remains byte-identical and
 the decoded patch still goes through normal lint and runtime checks. An
