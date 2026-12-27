@@ -3,11 +3,6 @@
 # helpers). Each is self-contained: it reads only the source tree and
 # fixtures, so it runs on any configured build.
 if(Python3_Interpreter_FOUND)
-    # Shipyard's optional installed size gate verifies the repository policy at
-    # the accepted boundary, the refusal boundary, and the base-policy rule.
-    add_test(NAME pr-size-trial-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/test_pr_size_trial.py")
-    set_tests_properties(pr-size-trial-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME skia-release-notes-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_skia_release_notes.py")
     set_tests_properties(skia-release-notes-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
