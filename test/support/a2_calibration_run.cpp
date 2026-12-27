@@ -1,5 +1,7 @@
 #include "a2_calibration_run.hpp"
 
+#include "a2_calibration_fixture.hpp"
+
 #include <choc/text/choc_JSON.h>
 
 #include <algorithm>
@@ -22,24 +24,6 @@ std::uint64_t to_us_rounded_up(std::uint64_t ns) {
     return std::max<std::uint64_t>(1, (ns + 999) / 1000);
 }
 
-// Different noise for every stream, so output from another stream is wrong.
-class Noise {
-  public:
-    explicit Noise(std::uint64_t stream) : state_(0x9e3779b97f4a7c15ull * (stream + 1)) {}
-    void fill(std::span<float> samples) {
-        for (auto& sample : samples) {
-            state_ ^= state_ << 13;
-            state_ ^= state_ >> 7;
-            state_ ^= state_ << 17;
-            sample = static_cast<float>(static_cast<std::int64_t>(state_ >> 40) - (1 << 23)) /
-                     static_cast<float>(1 << 24);
-        }
-    }
-
-  private:
-    std::uint64_t state_;
-};
-
 struct InFlight {
     std::uint64_t sequence = 0;
     std::uint64_t submitted_ns = 0;
@@ -49,8 +33,8 @@ struct InFlight {
 };
 
 struct StreamState {
-    explicit StreamState(std::uint64_t index) : noise(index) {}
-    Noise noise;
+    explicit StreamState(std::uint64_t index) : input(index) {}
+    StreamInput input;
     std::deque<InFlight> in_flight;
 };
 
@@ -185,7 +169,7 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
                 InFlight quantum{
                     .sequence = submitted, .due_ns = due, .due_on_submission = due <= start};
                 quantum.expected.resize(kQuantumFrames);
-                states[i].noise.fill(input);
+                states[i].input.fill(input);
                 streams[i].reference->process(input, quantum.expected);
                 quantum.submitted_ns = clock.now_ns();
                 result.worst_submit_delay_us = std::max(
@@ -248,7 +232,7 @@ ThroughputResult run_back_to_back(std::span<const Stream> streams, std::uint64_t
     for (std::size_t i = 0; i < streams.size(); ++i) {
         work[i].input.resize(frames);
         work[i].expected.resize(frames);
-        Noise(i).fill(work[i].input);
+        StreamInput(i).fill(work[i].input);
         for (std::uint64_t q = 0; q < quanta_per_stream; ++q)
             streams[i].reference->process(quantum(work[i].input, q), quantum(work[i].expected, q));
     }
@@ -364,6 +348,48 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
             .refusal != A2Refusal::None)
         return {.refusal = "the reader does not accept the record"};
     return {.json = std::move(json)};
+}
+
+std::string write_report(const ReportInput& report) {
+    constexpr std::uint64_t kHashedQuanta = 1024;
+    const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
+    std::uint32_t streams = 0;
+    auto cells = choc::value::createEmptyArray();
+    for (const auto& cell : report.cells) {
+        streams = std::max(streams, cell->host.instances);
+        const auto worst = cell->delivery_us.empty() ? 0 : cell->delivery_us.rbegin()->first;
+        cells.addArrayElement(choc::json::create(
+            "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
+            integer(cell->host.block_size), "instances", integer(cell->host.instances), "passed",
+            cell->passed(), "error", cell->error, "paced_callbacks", integer(cell->callbacks),
+            "quanta", integer(cell->quanta()), "worst_us", integer(worst), "p95_us",
+            integer(cell->percentile_us(95)), "p99_us", integer(cell->percentile_us(99)), "missed",
+            integer(cell->missed), "late", integer(cell->late), "invalid", integer(cell->invalid),
+            "cold_start_us", integer(cell->first_delivery_us), "warmup_worst_us",
+            integer(cell->warmup_worst_us), "worst_submit_delay_us",
+            integer(cell->worst_submit_delay_us), "worst_residual",
+            static_cast<double>(cell->worst_residual)));
+    }
+    auto back_to_back = choc::value::createEmptyArray();
+    for (const auto& [instances, result] : report.back_to_back) {
+        streams = std::max(streams, instances);
+        back_to_back.addArrayElement(choc::json::create(
+            "instances", integer(instances), "quanta", integer(result.quanta), "failed",
+            integer(result.failed), "elapsed_us", integer(result.elapsed_ns / 1000),
+            "times_realtime_per_stream", result.times_realtime(instances), "error", result.error));
+    }
+    auto inputs = choc::value::createEmptyArray();
+    for (std::uint32_t stream = 0; stream < streams; ++stream)
+        inputs.addArrayElement(input_sha256(stream, kHashedQuanta));
+    const auto& target = report.facts.target;
+    return choc::json::toString(
+        choc::json::create("kind", target.kind == A2RecordKind::Lite ? "lite" : "full", "gpu_name",
+                           target.gpu_name, "real_gpu", report.facts.real_gpu, "imported_memory",
+                           report.facts.imported_memory, "sdk_revision", target.sdk_revision,
+                           "sdk_modified", target.sdk_modified, "model_sha256", report.model_sha256,
+                           "input_quanta_hashed", integer(kHashedQuanta), "input_sha256", inputs,
+                           "cells", cells, "back_to_back", back_to_back),
+        true);
 }
 
 } // namespace pulp::test::a2
