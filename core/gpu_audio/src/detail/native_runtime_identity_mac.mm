@@ -10,10 +10,9 @@
 #endif
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <cstddef>
 #include <cstring>
-#include <iomanip>
 #include <optional>
-#include <sstream>
 #include <string>
 
 namespace pulp::gpu_audio::detail {
@@ -24,12 +23,6 @@ std::string utf8_name(NSString* value) {
         return {};
     const char* utf8 = value.UTF8String;
     return utf8 != nullptr ? std::string(utf8) : std::string{};
-}
-
-std::string registry_revision(std::uint64_t registry_id) {
-    std::ostringstream stream;
-    stream << "metal-registry-" << std::hex << std::nouppercase << registry_id;
-    return stream.str();
 }
 
 struct PciIdentity {
@@ -86,27 +79,14 @@ NativeRuntimeIdentity observe_native_metal_device_impl(id<MTLDevice> device,
                                                        std::string_view selected_name,
                                                        std::uint64_t selected_vendor_id,
                                                        std::uint64_t selected_device_id) noexcept {
-    NativeRuntimeIdentity identity;
-    if (device == nil || selected_vendor_id != 0x106b || selected_name.empty() ||
-        utf8_name(device.name) != selected_name || device.registryID == 0)
-        return identity;
-
-    // Dawn reports PCI IDs when the IORegistry exposes them. Require an exact
-    // match whenever it does; if Dawn has no device ID (common on Apple
-    // Silicon), the Dawn-selected native device pointer remains the authority.
+    if (device == nil)
+        return {};
     const auto pci = pci_identity(device);
-    if (selected_device_id != 0 &&
-        (!pci || pci->vendor_id != selected_vendor_id || pci->device_id != selected_device_id))
-        return identity;
-    if (pci && pci->vendor_id != selected_vendor_id)
-        return identity;
-
-    identity.authenticated = true;
-    identity.name = utf8_name(device.name);
-    identity.backend = "Metal";
-    identity.registry_id = device.registryID;
-    identity.revision = registry_revision(identity.registry_id);
-    return identity;
+    return identify_native_metal({.name = utf8_name(device.name),
+                                  .registry_id = device.registryID,
+                                  .vendor_id = pci ? pci->vendor_id : 0,
+                                  .device_id = pci ? pci->device_id : 0},
+                                 selected_name, selected_vendor_id, selected_device_id);
 }
 
 } // namespace
@@ -124,20 +104,27 @@ NativeRuntimeIdentity observe_native_metal(std::string_view selected_name,
         // remains fail-closed when names are ambiguous.
         NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
         id<MTLDevice> device = nil;
-        bool ambiguous = false;
+        id<MTLDevice> named = nil;
+        std::size_t matches = 0;
+        std::size_t names = 0;
         for (id<MTLDevice> candidate in devices) {
+            if (utf8_name(candidate.name) != selected_name)
+                continue;
+            ++names;
+            named = candidate;
             const auto pci = selected_device_id ? pci_identity(candidate) : std::nullopt;
-            if (utf8_name(candidate.name) == selected_name &&
-                (!selected_device_id || (pci && pci->device_id == selected_device_id))) {
-                if (device != nil)
-                    ambiguous = true;
-                else
-                    device = candidate;
-                if (ambiguous)
-                    break;
+            if (!selected_device_id || (pci && pci->device_id == selected_device_id)) {
+                ++matches;
+                device = candidate;
             }
         }
-        if (!ambiguous && device != nil)
+        // A single device of that name is still the one to judge when its
+        // device ID differs or cannot be read.
+        if (matches == 0 && names == 1) {
+            device = named;
+            matches = 1;
+        }
+        if (matches == 1)
             identity = observe_native_metal_device_impl(device, selected_name, selected_vendor_id,
                                                         selected_device_id);
 #if !__has_feature(objc_arc)

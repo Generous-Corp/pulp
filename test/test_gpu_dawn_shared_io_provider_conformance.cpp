@@ -139,3 +139,53 @@ TEST_CASE("Dawn shared IO provider passes the provider conformance kit",
     if (receipt_path && *receipt_path)
         REQUIRE(receipt.write(receipt_path));
 }
+
+TEST_CASE("Provider creation refuses a native device that contradicts the adapter",
+          "[gpu_audio][shared_io][dawn][identity][negative]") {
+    using namespace pulp::gpu_audio::detail;
+    DawnSharedIoProvider::Options options{.expected_dawn_revision =
+                                              PULP_GPU_AUDIO_EXPECTED_DAWN_SHA};
+    auto real = DawnSharedIoProvider::create(options);
+    if (!real.provider)
+        pulp::test::gpu_unavailable("Dawn shared-I/O provider unavailable: " + real.reason);
+    const auto adapter = real.provider->provider_identity();
+    if (adapter.adapter_vendor_id != 0x106b)
+        SKIP("not an Apple GPU");
+    real.provider.reset();
+
+    using Override = DawnSharedIoProvider::Options::NativeDeviceOverride;
+    const ObservedMetalDevice device{
+        .name = adapter.adapter_name, .registry_id = 1, .vendor_id = 0x106b};
+    const auto create = [&](ObservedMetalDevice observed, std::uint32_t adapter_device_id) {
+        options.native_device_for_testing = Override{std::move(observed), adapter_device_id};
+        return DawnSharedIoProvider::create(options);
+    };
+    const auto refused = [](const DawnSharedIoProvider::CreateResult& result) {
+        return !result.provider && result.reason == "native_runtime_identity_mismatch";
+    };
+
+    auto seen = device;
+    seen.device_id = 8;
+    CHECK(refused(create(seen, 7)));
+    seen = device;
+    seen.vendor_id = 0x1002;
+    CHECK(refused(create(seen, 0)));
+    seen = device;
+    seen.name += " (another)";
+    CHECK(refused(create(seen, 0)));
+
+    // The adapter reports an ID that the native side could not confirm: the
+    // provider runs, without a native identity.
+    const auto unconfirmed = create(device, 7);
+    INFO(unconfirmed.reason);
+    REQUIRE(unconfirmed.provider);
+    CHECK(gate_shared_io_provider_identity(unconfirmed.provider->provider_identity()) ==
+          SharedIoProviderIdentityGate::NativeRuntimeUnavailable);
+
+    seen = device;
+    seen.device_id = 7;
+    const auto confirmed = create(seen, 7);
+    REQUIRE(confirmed.provider);
+    CHECK(gate_shared_io_provider_identity(confirmed.provider->provider_identity()) ==
+          SharedIoProviderIdentityGate::Authenticated);
+}

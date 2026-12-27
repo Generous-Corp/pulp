@@ -836,12 +836,26 @@ struct DawnSharedIoProvider::Impl {
         // Resolve the native device from the Dawn device itself. Name/vendor
         // enumeration is only a fallback diagnostic; it cannot prove that a
         // similarly named adapter is the one Dawn selected.
+        const auto& planted = options.native_device_for_testing;
+        if (planted)
+            adapter_identity.device_id = planted->adapter_device_id;
         const auto native =
-            observe_native_metal_device(device.Get(), adapter_identity.name,
-                                        adapter_identity.vendor_id, adapter_identity.device_id);
+            planted ? identify_native_metal(planted->observed, adapter_identity.name,
+                                            adapter_identity.vendor_id, adapter_identity.device_id)
+                    : observe_native_metal_device(device.Get(), adapter_identity.name,
+                                                  adapter_identity.vendor_id,
+                                                  adapter_identity.device_id);
+        if (!native_runtime_allows_adapter(native, adapter_identity.name, adapter_identity.backend,
+                                           adapter_identity.vendor_id,
+                                           adapter_identity.device_id)) {
+            reason = "native_runtime_identity_mismatch";
+            return false;
+        }
         if (native.authenticated) {
             adapter_identity.native_runtime_name = native.name;
+            adapter_identity.native_runtime_backend = native.backend;
             adapter_identity.native_runtime_revision = native.revision;
+            adapter_identity.native_runtime_registry_id = native.registry_id;
         }
         queue = device.GetQueue();
 
@@ -2745,15 +2759,15 @@ SharedIoProviderIdentity DawnSharedIoProvider::provider_identity() const noexcep
         identity.adapter_vendor_id = adapter.vendor_id;
         identity.adapter_device_id = adapter.device_id;
         identity.native_runtime_name = adapter.native_runtime_name;
-        identity.native_runtime_backend =
-            adapter.native_runtime_name.empty() ? std::string{} : adapter.backend;
+        identity.native_runtime_backend = adapter.native_runtime_backend;
+        identity.native_runtime_registry_id = adapter.native_runtime_registry_id;
         identity.authenticated =
             !identity.provider_revision.empty() && !identity.adapter_name.empty() &&
             !identity.adapter_backend.empty() && identity.adapter_vendor_id != 0;
         identity.native_runtime_authenticated =
             identity.authenticated && !adapter.native_runtime_revision.empty() &&
-            !identity.native_runtime_name.empty() &&
-            identity.native_runtime_backend == identity.adapter_backend;
+            !identity.native_runtime_name.empty() && identity.native_runtime_registry_id != 0 &&
+            same_backend(identity.native_runtime_backend, identity.adapter_backend);
     } catch (...) {
         return {};
     }

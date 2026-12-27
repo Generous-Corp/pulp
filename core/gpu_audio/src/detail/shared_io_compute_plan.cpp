@@ -22,7 +22,8 @@ bool same_provider_identity(const SharedIoProviderIdentity& lhs,
            lhs.adapter_device_id == rhs.adapter_device_id &&
            lhs.native_runtime_authenticated == rhs.native_runtime_authenticated &&
            lhs.native_runtime_name == rhs.native_runtime_name &&
-           lhs.native_runtime_backend == rhs.native_runtime_backend;
+           lhs.native_runtime_backend == rhs.native_runtime_backend &&
+           lhs.native_runtime_registry_id == rhs.native_runtime_registry_id;
 }
 
 SharedIoCalibrationProvenance make_provenance(const SharedIoProviderIdentity& identity,
