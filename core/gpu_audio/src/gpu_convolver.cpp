@@ -126,8 +126,10 @@ struct GpuConvolver::StagedReadbackState {
     std::uint32_t probation_hits = 0;
     bool on_probation = false;
 
-    // One-block-lead fallback only: the worker's CPU-convolution cost (EWMA,
-    // ns), reserved out of the in-block wait so a miss still fits in a period.
+    // One-block-lead fallback only: when the current block started, and what a
+    // miss costs after the wait (measured by prepare(), then an EWMA, ns). The
+    // in-block wait reserves that cost so a miss still fits in a period.
+    std::chrono::steady_clock::time_point block_start{};
     std::uint64_t cpu_block_ns = 0;
     std::uint64_t pending_id = 0;
     bool done = false;
@@ -192,10 +194,20 @@ std::uint64_t completion_service_wait_ns(std::uint32_t block, std::uint32_t samp
 namespace {
 // Bounds of the staged readback wait. The provider's deadline is one block
 // period minus the worker's CPU-convolution cost and a margin, never below the
-// floor; the worker gives up a fixed slack after that deadline.
+// floor: with less room than that it does not wait. The worker gives up a fixed
+// slack after that deadline, counted from the start of the block.
 constexpr std::uint64_t kStagedWaitFloorNs = 100'000;
 constexpr std::uint64_t kStagedWaitMarginNs = 200'000;
 constexpr std::uint64_t kStagedGiveUpSlackNs = 100'000;
+// Runs that prepare() times to learn the CPU cost; the longest one counts.
+constexpr int kStagedCpuCostRuns = 4;
+
+// Emit the head of an overlap-add carry and advance it one block.
+void advance_carry(std::vector<float>& carry, float* out, std::uint32_t n) {
+    std::copy_n(carry.data(), n, out);
+    std::copy(carry.begin() + n, carry.end(), carry.begin());
+    std::fill(carry.end() - n, carry.end(), 0.0f);
+}
 
 constexpr std::uint8_t kTrialPathMask = 0x07;
 constexpr std::uint8_t kTrialSlotsShift = 3;
@@ -486,6 +498,8 @@ bool GpuConvolver::prepare() {
         auto fresh = std::make_unique<StagedReadbackState>();
         fresh->breaker = staged_readback_->breaker;
         fresh->transport_hosted = staged_readback_->transport_hosted;
+        fresh->clock = staged_readback_->clock;
+        fresh->clock_context = staged_readback_->clock_context;
         // The node's one link: a hosting transport keeps it across re-prepare.
         fresh->pipeline_link = std::move(staged_readback_->pipeline_link);
         staged_readback_ = std::move(fresh);
@@ -709,6 +723,7 @@ bool GpuConvolver::prepare() {
     configure_staged_pipeline();
 
     prepared_ = true;
+    measure_staged_cpu_cost();
     return true;
 }
 
@@ -1274,6 +1289,21 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
     if (lost)
         latch_staged_recovery(GpuAudioRecoveryReason::ProviderLost);
 
+    // Decide whether this block goes to the GPU. A lost device never does; a
+    // tripped breaker only for its periodic probe.
+    bool attempt = !lost;
+    if (attempt && staged.tripped) {
+        if (staged.probe_countdown > 0)
+            --staged.probe_countdown;
+        attempt = staged.probe_countdown == 0;
+        // One probe per interval: the next waits for this one's verdict.
+        if (attempt)
+            staged.probe_countdown = staged.breaker.probe_interval_blocks;
+    }
+    // The in-block wait is bounded from here, before the work that prepares it.
+    if (attempt && pipeline == 0 && provider_policy_ != ProviderPolicy::StagedBlocking)
+        staged.block_start = staged.now();
+
     // Keep this block's input: it is convolved on the CPU if its GPU result is
     // not in when the block is due. Non-finite samples are kept as zero, the
     // policy of every GPU path, so the GPU and the CPU continuation see the
@@ -1287,17 +1317,6 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
     if (replaced != 0)
         staged.sanitized_samples.fetch_add(replaced, std::memory_order_relaxed);
 
-    // Decide whether this block goes to the GPU. A lost device never does; a
-    // tripped breaker only for its periodic probe.
-    bool attempt = !lost;
-    if (attempt && staged.tripped) {
-        if (staged.probe_countdown > 0)
-            --staged.probe_countdown;
-        attempt = staged.probe_countdown == 0;
-        // One probe per interval: the next waits for this one's verdict.
-        if (attempt)
-            staged.probe_countdown = staged.breaker.probe_interval_blocks;
-    }
     submit_slot.id = 0;
     submit_slot.attempted = attempt;
     submit_slot.done = false;
@@ -1407,31 +1426,30 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
     // history replay is needed because nothing ever has to be moved from one
     // accumulator to the other.
     //
+    // The CPU convolution takes the due block's input when the GPU did not, and
+    // otherwise runs on silence only while it still owes the tail of earlier
+    // CPU blocks. Past that tail it is idle and costs nothing.
+    const bool run_cpu = !gpu_ok || staged.cpu_tail_blocks != 0;
+    const auto cpu_t0 = run_cpu ? staged.now() : std::chrono::steady_clock::time_point{};
+
     // GPU carry: add the due block's result when it arrived, emit the head,
     // shift. A block the GPU did not deliver adds nothing; the carry still
     // advances so it stays on the timeline.
     for (uint32_t ch = 0; ch < channels_; ++ch) {
-        float* carry = carry_[ch].data();
         float* out = output.channel_ptr(ch);
         if (gpu_ok) {
-            (void)detail::overlap_add_block(carry,
+            (void)detail::overlap_add_block(carry_[ch].data(),
                                             due.result.data() + static_cast<std::size_t>(ch) * cplx,
                                             /*src_stride=*/2, out, fft_size_, n);
         } else {
-            std::copy_n(carry, n, out);
-            std::copy(carry + n, carry + fft_size_, carry);
-            std::fill(carry + (fft_size_ - n), carry + fft_size_, 0.0f);
+            advance_carry(carry_[ch], out, n);
         }
     }
     for (uint32_t ch = channels_; ch < output.num_channels(); ++ch)
         std::fill_n(output.channel_ptr(ch), n, 0.0f);
 
-    // CPU convolution: takes the due block's input when the GPU did not, and
-    // otherwise runs on silence only while it still owes the tail of earlier
-    // CPU blocks. Past that tail it is idle and costs nothing.
-    if (gpu_ok && staged.cpu_tail_blocks == 0)
+    if (!run_cpu)
         return;
-    const auto cpu_t0 = staged.now();
     audio::BufferView<const float> zero_in(staged.zero_ptrs.data(), channels_, n);
     audio::BufferView<const float> due_in(due.input_ptrs.data(), channels_, n);
     audio::BufferView<float> cpu_view(staged.cpu_out_ptrs.data(), channels_, n);
@@ -1469,6 +1487,24 @@ std::uint32_t GpuConvolver::staged_pipeline_depth() const noexcept {
 void GpuConvolver::set_staged_clock(StagedClockFn now, void* context) noexcept {
     staged_readback_->clock = now;
     staged_readback_->clock_context = context;
+}
+
+void GpuConvolver::measure_staged_cpu_cost() {
+    auto& staged = *staged_readback_;
+    audio::BufferView<const float> zero_in(staged.zero_ptrs.data(), channels_, block_);
+    audio::BufferView<float> cpu_view(staged.cpu_out_ptrs.data(), channels_, block_);
+    std::chrono::nanoseconds longest{0};
+    for (int run = 0; run < kStagedCpuCostRuns; ++run) {
+        const auto start = staged.now();
+        // The carries are still silent, so advancing them changes nothing.
+        for (uint32_t ch = 0; ch < channels_; ++ch)
+            advance_carry(carry_[ch], staged.cpu_out_ptrs[ch], block_);
+        render_worker_fallback(zero_in, cpu_view, block_);
+        longest = std::max(longest, std::chrono::nanoseconds(staged.now() - start));
+    }
+    for (auto& fallback : worker_fallback_)
+        fallback.reset();
+    staged.cpu_block_ns = static_cast<std::uint64_t>(longest.count());
 }
 
 void GpuConvolver::configure_staged_pipeline() {
@@ -1605,19 +1641,21 @@ void GpuConvolver::submit_staged_readback(StagedReadbackState& staged, std::size
 }
 
 bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest) {
-    // One-block lead: the block must be decided inside this call. Reserve the
-    // CPU convolution a miss would cost plus a margin, and give the readback
-    // what is left of one period, so even a missed block fits in a period.
+    // One-block lead: the block must be decided inside this call. Reserve what
+    // a miss would cost on the CPU plus a margin, and give the readback what is
+    // left of one period, so even a missed block fits in a period. Time already
+    // spent on this block comes out of the wait.
     const auto period_ns = static_cast<std::uint64_t>(block_) * 1'000'000'000ull / sample_rate_;
     const auto reserve_ns = staged.cpu_block_ns + kStagedWaitMarginNs;
-    const auto deadline_ns =
-        period_ns > reserve_ns + kStagedWaitFloorNs ? period_ns - reserve_ns : kStagedWaitFloorNs;
-    const auto deadline = std::chrono::microseconds(deadline_ns / 1000ull);
-    const auto give_up =
-        staged.now() + std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
-
     staged.done = false;
     staged.status = render::GpuCompute::ReadbackStatus::Failed;
+    if (period_ns < reserve_ns + kStagedWaitFloorNs)
+        return false; // no room to wait: a miss, served by the CPU at once
+    const auto deadline_ns = period_ns - reserve_ns;
+    const auto deadline = std::chrono::microseconds(deadline_ns / 1000ull);
+    const auto give_up =
+        staged.block_start + std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
+
     StagedReadbackState* state = &staged;
     std::uint64_t id = 0;
     try {
