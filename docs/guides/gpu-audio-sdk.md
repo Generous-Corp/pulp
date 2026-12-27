@@ -451,6 +451,7 @@ authoritative count of silent blocks. The transport's `CpuFallbackDelivered`
 delivery label means only that the fallback path ran, which includes a
 double miss that emitted silence. `shadow_status()` adds the requested
 policy, the per-channel cost, queue drops, resyncs and workgroup membership.
+The audio thread can read the double misses with `shadow_double_miss_blocks()`.
 
 A cheaper `shadow_model` is allowed but never selected by default, and status
 reports `shadow_model_differs` when one is in use. Set

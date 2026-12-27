@@ -232,6 +232,13 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
     /// model keeps delivering. On the GPU path the same violation fences GPU
     /// delivery and is reported as the recovery reason.
     std::uint64_t callback_contract_violations() const noexcept;
+    /// RT-safe: one relaxed atomic load, so the audio thread may read it too.
+    /// Realtime blocks since prepare() that neither the GPU nor the Worker
+    /// shadow delivered. Read after the transport's process() in the same
+    /// callback, it includes that block. Not counted: the silent first
+    /// `lead_blocks` blocks, a GPU miss under ShadowPolicy::None, and the
+    /// silence for a rejected callback unless the shadow missed that slot too.
+    [[nodiscard]] std::uint64_t shadow_double_miss_blocks() const noexcept;
     NeuralFamily family() const noexcept;
     /// True only while a GPU backend for this family is prepared and has not
     /// been quiesced by an offline fence.
