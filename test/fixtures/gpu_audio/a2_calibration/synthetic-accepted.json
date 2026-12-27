@@ -1,0 +1,98 @@
+{
+  "schema": "pulp.gpu-a2-calibration",
+  "schema_version": 1,
+  "synthetic": true,
+  "measured_at": "synthetic example, nothing was measured",
+  "sdk": {
+    "revision": "1111111111111111111111111111111111111111",
+    "modified": false,
+    "dawn_revision": "2222222222222222222222222222222222222222",
+    "a2_program_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "machine": {
+    "hardware_model": "Synthetic1,1",
+    "macos_build": "00A000"
+  },
+  "gpu": {
+    "name": "Synthetic GPU",
+    "vendor_id": 4203,
+    "device_id": 0,
+    "native_device_id": 0,
+    "native_authenticated": true,
+    "registry_id": "synthetic"
+  },
+  "model": {
+    "kind": "lite",
+    "sample_rate": 48000,
+    "block_size": 128,
+    "slots": 2
+  },
+  "cells": [
+    {
+      "host_sample_rate": 48000,
+      "host_block_size": 128,
+      "instances": 1,
+      "paced_callbacks": 112501,
+      "delivery_us": [
+        [700, 101250],
+        [900, 8999],
+        [1100, 2250],
+        [1400, 1]
+      ],
+      "summary": {
+        "quanta": 112500,
+        "worst_us": 1400,
+        "p95_us": 900,
+        "p99_us": 1100
+      },
+      "missed": 0,
+      "late": 0,
+      "invalid": 0,
+      "passed": true
+    },
+    {
+      "host_sample_rate": 48000,
+      "host_block_size": 128,
+      "instances": 4,
+      "paced_callbacks": 112501,
+      "delivery_us": [
+        [700, 405000],
+        [900, 35999],
+        [1100, 9000],
+        [2100, 1]
+      ],
+      "summary": {
+        "quanta": 450000,
+        "worst_us": 2100,
+        "p95_us": 900,
+        "p99_us": 1100
+      },
+      "missed": 0,
+      "late": 0,
+      "invalid": 0,
+      "passed": true
+    },
+    {
+      "host_sample_rate": 44100,
+      "host_block_size": 64,
+      "instances": 1,
+      "paced_callbacks": 206719,
+      "delivery_us": [
+        [700, 101250],
+        [900, 8999],
+        [1100, 2250],
+        [1500, 1]
+      ],
+      "summary": {
+        "quanta": 112500,
+        "worst_us": 1500,
+        "p95_us": 900,
+        "p99_us": 1100
+      },
+      "missed": 0,
+      "late": 0,
+      "invalid": 0,
+      "passed": true
+    }
+  ]
+}
