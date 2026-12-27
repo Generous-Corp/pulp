@@ -1,8 +1,10 @@
 #include "cpu_shared_io_provider.hpp"
 
+#include "a2_cpu_reference.hpp"
+
 #include "nam_tcn_artifact.hpp"
 
-#include <pulp/gpu_audio/gpu_audio_types.hpp>
+#include <pulp/gpu_audio/gpu_audio_capability.hpp>
 #include <pulp/signal/fft.hpp>
 
 #include <algorithm>
@@ -363,12 +365,119 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
     bool prepared_ = false;
 };
 
+// CPU fallback for the provider-owned A2 program. The scalar reference owns
+// one persistent causal history, and all blocks are admitted in contiguous
+// stream order just like the Dawn plan. Keep Kernel private so a cross-cast
+// cannot bypass submit()'s binding and sequence checks and advance history.
+class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
+                                   private CpuSharedIoArenaProvider::Kernel {
+  public:
+    CpuSharedIoA2Program(CpuSharedIoArenaProvider& provider, std::weak_ptr<const void> lifetime,
+                         const A2ProgramSpec& spec)
+        : provider_(&provider), provider_lifetime_(std::move(lifetime)),
+          block_size_(spec.block_size), reference_(spec) {}
+
+    bool prepare(SharedIoArenaProvider& provider,
+                 std::span<const SlotBufferHandle> slots) noexcept override {
+        // A replacement can occupy the same address. Compare the factory token
+        // even if a caller still holds the old token alive through a slot handle.
+        const auto origin = provider_lifetime_.lock();
+        if (prepared_ || !origin || slots.empty() || slots.front().lifetime.lock() != origin ||
+            &provider != provider_ || !reference_.valid())
+            return false;
+        const auto bytes = std::size_t(block_size_) * sizeof(float);
+        for (const auto& handle : slots) {
+            std::size_t input_bytes = 0;
+            std::size_t output_bytes = 0;
+            if (!provider_->slot_extent(handle, input_bytes, output_bytes) ||
+                input_bytes != bytes || output_bytes != bytes)
+                return false;
+            for (const auto& prior : slots) {
+                if (&prior == &handle)
+                    break;
+                if (prior.slot == handle.slot)
+                    return false;
+            }
+        }
+        try {
+            prepared_slots_.assign(slots.begin(), slots.end());
+        } catch (...) {
+            return false;
+        }
+        reference_.reset();
+        has_sequence_ = false;
+        prepared_ = true;
+        return true;
+    }
+
+  private:
+    bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
+                std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
+        if (!prepared_ || &provider != provider_)
+            return false;
+        if (has_sequence_ && (last_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
+                              token.stream_sequence != last_sequence_ + 1u))
+            return false;
+        // submit_kernel checks the resources against the live token slot.
+        // That slot must also be the incarnation this model prepared.
+        const auto binding =
+            std::find_if(prepared_slots_.begin(), prepared_slots_.end(),
+                         [&](const auto& slot) { return slot.slot == token.slot; });
+        if (binding == prepared_slots_.end() || !provider_->validate_slot_buffers(*binding))
+            return false;
+        if (!provider_->submit_kernel(resources, token, std::move(terminal_inbox), *this))
+            return false;
+        last_sequence_ = token.stream_sequence;
+        has_sequence_ = true;
+        return true;
+    }
+
+    bool reprime_when_quiescent() noexcept override {
+        if (!prepared_ || (provider_ != nullptr && provider_->has_accepted_work()))
+            return false;
+        reference_.reset();
+        has_sequence_ = false;
+        last_sequence_ = 0;
+        return true;
+    }
+
+    bool release() noexcept override {
+        // A rejected foreign preparation owns no work. Its origin provider
+        // may still be serving a different program.
+        if (!prepared_)
+            return true;
+        if (provider_ != nullptr && provider_->has_accepted_work())
+            return false;
+        prepared_slots_.clear();
+        prepared_ = false;
+        return true;
+    }
+
+    bool execute(SlotToken, std::span<const std::byte> input,
+                 std::span<std::byte> output) noexcept override {
+        const auto bytes = std::size_t(block_size_) * sizeof(float);
+        if (!prepared_ || input.size() != bytes || output.size() != bytes)
+            return false;
+        return reference_.process({reinterpret_cast<const float*>(input.data()), block_size_},
+                                  {reinterpret_cast<float*>(output.data()), block_size_});
+    }
+
+    CpuSharedIoArenaProvider* provider_ = nullptr;
+    std::weak_ptr<const void> provider_lifetime_;
+    std::uint32_t block_size_ = 0;
+    A2CpuReference reference_;
+    std::vector<SlotBufferHandle> prepared_slots_;
+    std::uint64_t last_sequence_ = 0;
+    bool has_sequence_ = false;
+    bool prepared_ = false;
+};
+
 } // namespace
 
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider() : CpuSharedIoArenaProvider(Options{}) {}
 
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider(const Options& options)
-    : impl_(std::make_unique<Impl>(options)), calibration_identity_(provider_identity()) {}
+    : impl_(std::make_unique<Impl>(options)) {}
 
 CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() = default;
 
@@ -394,6 +503,17 @@ CpuSharedIoArenaProvider::make_wavenet_program(const WavenetProgramSpec& spec) n
         if (!program->configure(spec))
             return {};
         return program;
+    } catch (...) {
+        return {};
+    }
+}
+
+std::unique_ptr<SharedIoPreparedProgram>
+CpuSharedIoArenaProvider::make_a2_program(const A2ProgramSpec& spec) noexcept {
+    if (!validate_a2_spec(spec).accepted())
+        return {};
+    try {
+        return std::make_unique<CpuSharedIoA2Program>(*this, impl_->lifetime, spec);
     } catch (...) {
         return {};
     }
