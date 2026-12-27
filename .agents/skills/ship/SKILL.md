@@ -2240,6 +2240,7 @@ Always supply an AAX bundle produced by `tools/scripts/sign_aax.sh`. The recipe
 runs `codesign --verify --deep --strict` and the relocatability check without
 re-signing it. It installs AAX under
 `/Library/Application Support/Avid/Audio/Plug-Ins` and refuses a missing or
+invalid Apple signature.
 
 Never wrap unless the product owner asks for copy protection. A bundle signed
 with `sign_aax.sh` reports `signed, but not wrapped` from `wraptool verify` and

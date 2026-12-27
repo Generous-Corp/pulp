@@ -484,14 +484,14 @@ export PULP_AAX_VALIDATOR_DIR=~/SDKs/avid/aax-validator/current
 
 | Decision | Release action |
 | --- | --- |
-| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin`. |
+| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin --company "NAME"`. |
 | Copy protection | Never wrap unless the product owner asks for copy protection. |
 
 | Error | Action |
 | --- | --- |
 | `EdenDsigDataMissing` or `-7054` | The PACE signature is missing. Run `sign_aax.sh`. |
 | `you have to provide a PACE-issued customer number` | The script was not used. Run `sign_aax.sh`. |
-| `MissingFusionToolsLicense` | Wrapping is requested. Use `wraptool sign`. |
+| `MissingFusionToolsLicense` | The command asked for copy protection, which signing does not need. Run `sign_aax.sh`. |
 
 The helper verifies the Apple signature and the PACE signature before producing
 the output bundle. `--allow-unverified-aax-wrap` is reserved for private test

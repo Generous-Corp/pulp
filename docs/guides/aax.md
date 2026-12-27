@@ -272,7 +272,7 @@ That keeps the day-to-day developer UX clear without bundling any Avid code.
 
 | Decision | Release action |
 | --- | --- |
-| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin`, then package `OUT.aaxplugin`. |
+| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin --company "NAME"`, then package `OUT.aaxplugin`. |
 | Copy protection | Never wrap unless the product owner asks for copy protection. |
 
 `sign_aax.sh` signs nested code and the outer bundle with Developer ID and
@@ -283,7 +283,7 @@ hardened runtime, adds the PACE signature, and verifies the result with
 | --- | --- |
 | `EdenDsigDataMissing` or `-7054` | The PACE signature is missing. Run `sign_aax.sh`. |
 | `you have to provide a PACE-issued customer number` | The script was not used. Run `sign_aax.sh`. |
-| `MissingFusionToolsLicense` | Wrapping is requested. Use `wraptool sign`. |
+| `MissingFusionToolsLicense` | The command asked for copy protection, which signing does not need. Run `sign_aax.sh`. |
 
 Avoid outer `codesign --force` after PACE signing because it can invalidate the
 PACE signature. `--allow-unverified-aax-wrap` is reserved for private test

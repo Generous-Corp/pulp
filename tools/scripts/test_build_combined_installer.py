@@ -1836,9 +1836,8 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
         )
         self.assertEqual(self._last_returncode, 2)
-        self.assertIn("sign_aax.sh", output)
+        self.assertIn("is not a PACE-signed AAX. Run tools/scripts/sign_aax.sh", output)
         self.assertIn("reserved for private test packages", output)
-        self.assertIn("sign_aax.sh", output)
         self.assertIn("verify -i", self._last_wraptool_argv)
         self.assertIn("Kick.aaxplugin", self._last_wraptool_argv)
 
@@ -1856,9 +1855,7 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
         )
         self.assertEqual(self._last_returncode, 2)
-        self.assertIn("sign_aax.sh", output)
-        self.assertIn("sign_aax.sh", output)
-        self.assertIn("sign_aax.sh", output)
+        self.assertIn("wraptool is unavailable. Run tools/scripts/sign_aax.sh", output)
 
     def test_an_aax_without_wraptool_is_packaged_only_when_explicitly_allowed(self) -> None:
         xml, _ = self._run_installer(

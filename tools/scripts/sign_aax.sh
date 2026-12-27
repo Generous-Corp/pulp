@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: sign_aax.sh IN.aaxplugin OUT.aaxplugin [--signid ID] [--company NAME] [--service NAME]" >&2
+  echo "usage: sign_aax.sh IN.aaxplugin OUT.aaxplugin --company NAME [--signid ID] [--service NAME]" >&2
   exit 2
 }
 
@@ -71,12 +71,18 @@ sign_code "$work"
 
 wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
 [[ -x "$wraptool" ]] || { echo "error: wraptool is unavailable" >&2; exit 1; }
-if ! "$wraptool" sign --in "$work" --out "$work" --customer-number "$customer_number" \
-    --company "$COMPANY" --dsigharden >/dev/null 2>&1; then
+signed="$work_root/signed.aaxplugin"
+if ! sign_output="$("$wraptool" sign -V -i "$work" -o "$signed" -C "$customer_number" \
+    -N "$COMPANY" -I "$SIGN_ID" --dsigharden 2>&1)"; then
   echo "error: PACE signing failed" >&2
+  printf '%s\n' "${sign_output//"$customer_number"/<customer number>}" | tail -20 >&2
   exit 1
 fi
-verify_output="$("$wraptool" verify -i "$work" 2>&1 || true)"
+work="$signed"
+if ! verify_output="$("$wraptool" verify -i "$work" 2>&1)"; then
+  echo "error: wraptool verify refused the signed AAX" >&2
+  exit 1
+fi
 if ! grep -Fq 'signed, but not wrapped' <<<"$verify_output"; then
   echo "error: wraptool verify did not report a signed, unwrapped AAX" >&2
   exit 1

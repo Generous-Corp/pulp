@@ -431,15 +431,19 @@ verify_presigned_aax() {
     if [[ ! -x "$wraptool" ]]; then
       echo "error: cannot verify the PACE signature of $b because wraptool is unavailable. Run tools/scripts/sign_aax.sh first." >&2
       exit 2
-    elif ! wrap_output="$($wraptool verify -i "$b" 2>&1)"; then
-      :
     fi
-    if ! grep -Fq 'signed, but not wrapped' <<<"$wrap_output"; then
+    # verify exits 0 for a signed bundle, wrapped or not, and nonzero when the PACE signature is missing.
+    if ! wrap_output="$("$wraptool" verify -i "$b" 2>&1)"; then
+      printf '%s\n' "$wrap_output" | tail -5 >&2
       echo "error: $b is not a PACE-signed AAX. Run tools/scripts/sign_aax.sh before packaging." >&2
       echo "  --allow-unverified-aax-wrap is reserved for private test packages." >&2
       exit 2
     fi
-    echo "  verified PACE signature without copy protection: $(basename "$b")"
+    if grep -Fq 'signed, but not wrapped' <<<"$wrap_output"; then
+      echo "  verified PACE signature without copy protection: $(basename "$b")"
+    else
+      echo "  verified PACE signature on a copy-protected bundle: $(basename "$b")"
+    fi
   fi
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }
