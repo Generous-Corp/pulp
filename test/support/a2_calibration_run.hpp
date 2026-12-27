@@ -26,6 +26,7 @@ struct EngineFacts {
     // different path from the one the product uses.
     bool real_gpu = false;
     bool imported_memory = false;
+    friend bool operator==(const EngineFacts&, const EngineFacts&) = default;
 };
 
 struct Delivery {
@@ -81,12 +82,17 @@ struct CellPlan {
     float tolerance = 1e-4f;
 };
 
+struct CellResult;
+CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+
 struct CellResult {
     gpu_audio::detail::A2HostCell host;
     std::uint64_t callbacks = 0; // that ran measured quanta
     std::map<std::uint64_t, std::uint64_t> delivery_us;
-    std::uint64_t missed = 0;  // never delivered, or refused
-    std::uint64_t late = 0;    // delivered after the callback needed it
+    std::uint64_t missed = 0; // never delivered, or refused
+    // Delivered after the callback needed it, or needed by the very callback
+    // that submitted it, which no engine can meet.
+    std::uint64_t late = 0;
     std::uint64_t invalid = 0; // wrong or non-finite samples, or out of order
     std::uint64_t warmup_worst_us = 0;
     std::uint64_t first_delivery_us = 0;
@@ -98,6 +104,15 @@ struct CellResult {
     std::uint64_t quanta() const;
     std::uint64_t percentile_us(std::uint64_t percent) const;
     bool passed() const;
+    // What every stream reported before and after the run. Only the run sets
+    // it, so a record cannot name a device that was not measured.
+    const std::optional<EngineFacts>& facts() const {
+        return facts_;
+    }
+
+  private:
+    friend CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+    std::optional<EngineFacts> facts_;
 };
 
 // When callback `index` starts, from the start of the run, and how many whole
@@ -132,6 +147,7 @@ struct RecordResult {
 
 // `synthetic` is for tests of this file. A real record is refused unless every
 // cell came from imported memory on an authenticated GPU and an unmodified SDK.
+// Every cell must have been measured with exactly the facts given here.
 RecordResult write_record(const EngineFacts&, std::span<const CellResult>,
                           const std::string& measured_at, bool synthetic = false);
 

@@ -44,6 +44,7 @@ struct InFlight {
     std::uint64_t sequence = 0;
     std::uint64_t submitted_ns = 0;
     std::uint64_t due_ns = 0;
+    bool due_on_submission = false;
     std::vector<float> expected;
 };
 
@@ -52,13 +53,6 @@ struct StreamState {
     Noise noise;
     std::deque<InFlight> in_flight;
 };
-
-// Exact, unlike a comparison with a facts struct that gains fields later.
-bool same_device(const EngineFacts& a, const EngineFacts& b) {
-    return a.registry_id == b.registry_id && a.real_gpu == b.real_gpu &&
-           a.imported_memory == b.imported_memory && a.target.gpu_name == b.target.gpu_name &&
-           a.target.kind == b.target.kind && a.target.slots == b.target.slots;
-}
 
 } // namespace
 
@@ -114,11 +108,13 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
         return result;
     }
     const auto facts = streams.front().engine->facts();
-    for (const auto& stream : streams) {
-        if (!same_device(facts, stream.engine->facts())) {
-            result.error = "streams use different devices or models";
-            return result;
-        }
+    const auto unchanged = [&] {
+        return std::all_of(streams.begin(), streams.end(),
+                           [&](const Stream& stream) { return stream.engine->facts() == facts; });
+    };
+    if (!unchanged()) {
+        result.error = "streams use different devices or models";
+        return result;
     }
     std::vector<StreamState> states;
     for (std::size_t i = 0; i < streams.size(); ++i)
@@ -162,7 +158,7 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
                     continue;
                 }
                 ++result.delivery_us[elapsed];
-                if (now > quantum.due_ns)
+                if (now > quantum.due_ns || quantum.due_on_submission)
                     ++result.late;
             }
         }
@@ -185,7 +181,8 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
                 ++taker;
             const auto due = origin + callback_start_ns(plan, taker);
             for (std::size_t i = 0; i < streams.size(); ++i) {
-                InFlight quantum{.sequence = submitted, .due_ns = due};
+                InFlight quantum{
+                    .sequence = submitted, .due_ns = due, .due_on_submission = due <= start};
                 quantum.expected.resize(kQuantumFrames);
                 states[i].noise.fill(input);
                 streams[i].reference->process(input, quantum.expected);
@@ -216,6 +213,10 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
     }
     for (const auto& state : states)
         result.missed += state.in_flight.size();
+    if (unchanged())
+        result.facts_ = facts;
+    else if (result.error.empty())
+        result.error = "a stream's device or model changed during the run";
     return result;
 }
 
@@ -311,6 +312,9 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
     for (const auto& cell : cells)
         if (!cell.error.empty())
             return {.refusal = cell.error};
+    for (const auto& cell : cells)
+        if (cell.facts() != facts)
+            return {.refusal = "a cell was measured with other facts"};
 
     const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
     auto rows = choc::value::createEmptyArray();
