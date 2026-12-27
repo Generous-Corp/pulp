@@ -253,6 +253,10 @@ on a real PR. Do them in order.
    different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |
