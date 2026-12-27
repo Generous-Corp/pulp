@@ -236,6 +236,8 @@ class SharedIoComputePlan {
     void record_terminal(const SharedIoSlotLedger::SlotToken& token,
                          SharedIoArena::CompletionStatus status) noexcept;
     void record_calibration(LifecycleReceipt&) noexcept;
+    bool provider_identity_matches() const noexcept;
+    void invalidate_calibration() noexcept;
     LifecycleReceipt* receipt_for(const SharedIoSlotLedger::SlotToken&) noexcept;
 
     SharedIoArena arena_;

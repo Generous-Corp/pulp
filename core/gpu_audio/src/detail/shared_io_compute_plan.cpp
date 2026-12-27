@@ -15,14 +15,16 @@ std::uint64_t monotonic_now_ns() noexcept {
 
 bool same_provider_identity(const SharedIoProviderIdentity& lhs,
                             const SharedIoProviderIdentity& rhs) noexcept {
-    return lhs.authenticated == rhs.authenticated &&
+    return lhs.provider == rhs.provider && lhs.authenticated == rhs.authenticated &&
            lhs.provider_revision == rhs.provider_revision && lhs.adapter_name == rhs.adapter_name &&
            lhs.adapter_backend == rhs.adapter_backend &&
            lhs.adapter_vendor_id == rhs.adapter_vendor_id &&
            lhs.adapter_device_id == rhs.adapter_device_id &&
            lhs.native_runtime_authenticated == rhs.native_runtime_authenticated &&
            lhs.native_runtime_name == rhs.native_runtime_name &&
-           lhs.native_runtime_backend == rhs.native_runtime_backend;
+           lhs.native_runtime_backend == rhs.native_runtime_backend &&
+           lhs.native_runtime_registry_id == rhs.native_runtime_registry_id &&
+           lhs.native_runtime_device_id == rhs.native_runtime_device_id;
 }
 
 SharedIoCalibrationProvenance make_provenance(const SharedIoProviderIdentity& identity,
@@ -35,6 +37,8 @@ SharedIoCalibrationProvenance make_provenance(const SharedIoProviderIdentity& id
             .adapter_device_id = identity.adapter_device_id,
             .native_runtime_name = identity.native_runtime_name,
             .native_runtime_backend = identity.native_runtime_backend,
+            .native_runtime_registry_id = identity.native_runtime_registry_id,
+            .native_runtime_device_id = identity.native_runtime_device_id,
             .native_runtime_authenticated = identity.native_runtime_authenticated};
 }
 } // namespace
@@ -68,7 +72,8 @@ bool SharedIoComputePlan::prepare(SharedIoArenaProvider& provider, const Config&
     completions_.assign(static_cast<std::size_t>(config.slots) * 2 + 1, {});
     completion_read_ = completion_write_ = 0;
     predictor_.reset();
-    predictor_.bind_identity(calibration_identity_);
+    predictor_.bind_identity(calibration_identity_,
+                             provider_identity_snapshot_.native_runtime_registry_id);
     telemetry_ = {};
     lifecycle_receipts_.clear();
     lifecycle_receipts_.reserve(kLifecycleReceiptCapacity);
@@ -99,10 +104,16 @@ SharedIoComputePlan::acquire_input(std::uint64_t sequence, std::uint64_t deadlin
         ++telemetry_.prediction_refusals;
         return std::nullopt;
     }
+    if (authenticated_calibration_ && provider_ != nullptr &&
+        (provider_->device_lost() || !provider_identity_matches())) {
+        invalidate_calibration();
+        telemetry_.last_prediction_refusal = SharedIoPredictionRefusal::MissingCalibration;
+        record_cpu_fallback(SharedIoFallbackReason::CalibrationMissing);
+        ++telemetry_.prediction_refusals;
+        return std::nullopt;
+    }
     if (authenticated_calibration_ &&
-        (!provider_authenticated_ || !calibration_provenance_.valid() || provider_ == nullptr ||
-         provider_->device_lost() ||
-         !same_provider_identity(provider_->provider_identity(), provider_identity_snapshot_))) {
+        (!provider_authenticated_ || !calibration_provenance_.valid() || provider_ == nullptr)) {
         telemetry_.last_prediction_refusal = SharedIoPredictionRefusal::MissingCalibration;
         record_cpu_fallback(SharedIoFallbackReason::CalibrationMissing);
         ++telemetry_.prediction_refusals;
@@ -421,7 +432,7 @@ void SharedIoComputePlan::record_calibration(LifecycleReceipt& receipt) noexcept
     }
     SharedIoCalibrationObservation observation;
     observation.identity = receipt.calibration_identity;
-    observation.provenance = receipt.provenance;
+    observation.provenance_ref = &receipt.provenance;
     observation.generation = receipt.generation;
     observation.sequence = receipt.sequence;
     observation.worker_ns =
@@ -464,6 +475,17 @@ void SharedIoComputePlan::record_calibration(LifecycleReceipt& receipt) noexcept
     if (observation.underestimates())
         receipt.predictor_underestimate = true;
     last_calibration_ns_ = observation.terminal_ns;
+}
+
+bool SharedIoComputePlan::provider_identity_matches() const noexcept {
+    return same_provider_identity(provider_->provider_identity(), provider_identity_snapshot_);
+}
+
+void SharedIoComputePlan::invalidate_calibration() noexcept {
+    predictor_.reset();
+    telemetry_.prediction_samples = 0;
+    telemetry_.prediction_underestimates = 0;
+    telemetry_.calibration_invalidated = true;
 }
 
 } // namespace pulp::gpu_audio::detail
