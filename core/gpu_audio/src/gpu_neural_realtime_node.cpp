@@ -34,23 +34,24 @@ std::uint64_t now_ns() noexcept {
                                           .count());
 }
 
-// When the callback takes the result of the block it is submitting now, which
-// is `lead_blocks` blocks later. Blocks left in this callback run at once, so a
-// result due among them has no time at all; the rest wait for whole callbacks.
+// The earliest time a callback can take the result of the block submitted now,
+// which is `lead_blocks` blocks later. Blocks left in this callback run at once,
+// so a result due among them has no time at all; the rest wait for whole
+// callbacks, each at least the stated gap after the one before it.
 // Zero when the timing is absent or cannot be true.
 std::uint64_t delivery_deadline_ns(const GpuAudioCallbackTiming& timing, std::uint32_t lead_blocks,
                                    std::uint64_t now) noexcept {
     const auto start = timing.callback_start_ns;
-    const auto period = timing.callback_period_ns;
+    const auto gap = timing.min_callback_gap_ns;
     const auto most = timing.max_blocks_per_callback;
-    if (start == 0 || start > now || period == 0 || timing.blocks_after >= most)
+    if (start == 0 || start > now || gap == 0 || timing.blocks_after >= most)
         return 0;
     if (lead_blocks <= timing.blocks_after)
         return start;
     const std::uint64_t callbacks = (lead_blocks - timing.blocks_after - 1) / most + 1;
-    if (period > (UINT64_MAX - start) / callbacks)
+    if (gap > (UINT64_MAX - start) / callbacks)
         return 0;
-    return start + callbacks * period;
+    return start + callbacks * gap;
 }
 
 } // namespace

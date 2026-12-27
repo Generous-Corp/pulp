@@ -26,16 +26,19 @@ class WorkerWake;
 } // namespace detail
 
 /// Where one process() call sits in its host callback. A caller that runs
-/// several fixed-size blocks per host callback passes the same start and period
-/// for each of them: they share the callback's time and do not get a period
-/// each. Times are std::chrono::steady_clock nanoseconds.
+/// several fixed-size blocks per host callback passes the same start and gap
+/// for each of them: they share the callback's time and do not get a gap each. Times are std::chrono::steady_clock nanoseconds.
 struct GpuAudioCallbackTiming {
     std::uint64_t callback_start_ns = 0;
-    /// Shortest expected time until the next callback that runs any block.
-    std::uint64_t callback_period_ns = 0;
+    /// Shortest time between the starts of any two neighbouring callbacks that
+    /// run blocks, from this callback through the one that takes this block's
+    /// result, `lead_blocks` blocks later. The time to the next callback alone
+    /// is not enough: a host may run a later one sooner. Leave it zero when no
+    /// such bound is known; the block then has no deadline.
+    std::uint64_t min_callback_gap_ns = 0;
     /// Blocks this same callback still runs after this one.
     std::uint32_t blocks_after = 0;
-    /// Most blocks any one callback runs. A later callback that ran more would
+    /// Most blocks any one of those callbacks runs. A later callback that ran more would
     /// need the result sooner than computed.
     std::uint32_t max_blocks_per_callback = 1;
 };

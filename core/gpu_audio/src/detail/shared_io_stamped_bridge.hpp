@@ -61,7 +61,7 @@ class SharedIoStampedBridge {
 
     class Lease {
       public:
-        // When the callback needs this input's result; zero if it did not say.
+        // Earliest time a callback needs this input's result; zero if not stated.
         std::uint64_t deadline_ns() const noexcept {
             return deadline_ns_;
         }

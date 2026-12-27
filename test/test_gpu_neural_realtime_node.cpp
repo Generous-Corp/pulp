@@ -286,15 +286,19 @@ TEST_CASE("every neural family callback performs no allocations", "[gpu_audio][n
         CHECK(rig.callback_allocations == 0);
     }
 
+    // The probe is linked and active, whatever the control below compiles to.
+    CHECK(pulp::test::RtAllocationProbe::self_check());
     // Positive control: the probe sees an allocation made inside its scope.
     std::size_t control = 0;
-    std::vector<float>* escaped = nullptr;
+    // Volatile, so the compiler must assume the vector is seen elsewhere. With a
+    // plain local pointer GCC 15 removes the new/delete pair, and the control
+    // counts nothing.
+    std::vector<float>* volatile escaped = nullptr;
     {
         pulp::test::RtAllocationProbe probe;
         escaped = new std::vector<float>(16);
         control = probe.allocation_count();
     }
-    // The pointer escapes the scope, so the allocation cannot be elided.
     CHECK(escaped->size() == 16);
     delete escaped;
     CHECK(control > 0);
@@ -1707,7 +1711,7 @@ std::uint64_t steady_now_ns() {
                                           .count());
 }
 
-constexpr std::uint64_t kCallbackPeriod = 5'000'000;
+constexpr std::uint64_t kCallbackGap = 5'000'000;
 
 } // namespace
 
@@ -1718,44 +1722,61 @@ TEST_CASE("the node gives its backend the time each block's result is due",
     REQUIRE(rig.prepare());
     rig.model->backend = std::make_unique<DeadlineRecorder>(std::move(rig.model->backend), seen);
     const auto start = steady_now_ns();
-    const auto due = [&](std::uint64_t callbacks) { return start + callbacks * kCallbackPeriod; };
+    const auto due = [&](std::uint64_t callbacks) { return start + callbacks * kCallbackGap; };
 
     SECTION("one block per callback: due the lead later") {
-        rig.block(true, GpuAudioCallbackTiming{start, kCallbackPeriod});
+        rig.block(true, GpuAudioCallbackTiming{start, kCallbackGap});
         CHECK(seen == std::vector<std::uint64_t>{due(kLead)});
     }
     SECTION("blocks of one callback share its time") {
         // Four blocks per callback at a lead of two: the first two results are
         // taken later in this same callback, the last two in the next one.
         for (std::uint32_t after = 4; after-- > 0;)
-            rig.block(true, GpuAudioCallbackTiming{start, kCallbackPeriod, after, 4});
+            rig.block(true, GpuAudioCallbackTiming{start, kCallbackGap, after, 4});
         CHECK(seen == std::vector<std::uint64_t>{due(0), due(0), due(1), due(1)});
     }
     SECTION("two blocks per callback: both due at the next callback") {
         for (std::uint32_t after = 2; after-- > 0;)
-            rig.block(true, GpuAudioCallbackTiming{start, kCallbackPeriod, after, 2});
+            rig.block(true, GpuAudioCallbackTiming{start, kCallbackGap, after, 2});
         CHECK(seen == std::vector<std::uint64_t>{due(1), due(1)});
     }
     SECTION("a callback that may be followed by a fuller one is due at that one") {
-        rig.block(true, GpuAudioCallbackTiming{start, kCallbackPeriod, 0, 2});
+        rig.block(true, GpuAudioCallbackTiming{start, kCallbackGap, 0, 2});
         CHECK(seen == std::vector<std::uint64_t>{due(1)});
     }
     SECTION("a deadline stays with its block while blocks wait for the worker") {
-        rig.block(false, GpuAudioCallbackTiming{start, kCallbackPeriod});
+        rig.block(false, GpuAudioCallbackTiming{start, kCallbackGap});
         rig.block(false);
-        rig.block(true, GpuAudioCallbackTiming{start, 2 * kCallbackPeriod});
+        rig.block(true, GpuAudioCallbackTiming{start, 2 * kCallbackGap});
         rig.block();
         CHECK(seen == std::vector<std::uint64_t>{due(kLead), 0, due(2 * kLead), 0});
     }
+    SECTION("uneven callbacks: due no later than the callback that takes the result") {
+        // Callbacks at 0, 10 and 11 ms. The first block is taken at 11 ms, so
+        // the 10 ms to the next callback is not a bound; 1 ms is.
+        constexpr std::uint64_t kMs = 1'000'000;
+        constexpr std::uint64_t kGap = kMs;
+        const auto base = start - 11 * kMs;
+        for (const auto at : {std::uint64_t{0}, 10 * kMs, 11 * kMs})
+            rig.block(true, GpuAudioCallbackTiming{base + at, kGap});
+        REQUIRE(seen.size() == 3);
+        CHECK(seen[0] == base + kLead * kGap);
+        CHECK(seen[0] <= base + 11 * kMs);
+    }
+    SECTION("a host without a bound on every gap states none") {
+        // It still knows its start and its block count.
+        rig.block(true,
+                  GpuAudioCallbackTiming{.callback_start_ns = start, .max_blocks_per_callback = 1});
+        CHECK(seen == std::vector<std::uint64_t>{0});
+    }
     SECTION("missing or impossible timing states no deadline") {
         rig.block();
-        rig.block(true, GpuAudioCallbackTiming{0, kCallbackPeriod});
+        rig.block(true, GpuAudioCallbackTiming{0, kCallbackGap});
         rig.block(true, GpuAudioCallbackTiming{start, 0});
-        rig.block(true, GpuAudioCallbackTiming{start, kCallbackPeriod, 0, 0});
-        rig.block(true, GpuAudioCallbackTiming{start, kCallbackPeriod, 2, 2});
+        rig.block(true, GpuAudioCallbackTiming{start, kCallbackGap, 0, 0});
+        rig.block(true, GpuAudioCallbackTiming{start, kCallbackGap, 2, 2});
         rig.block(true, GpuAudioCallbackTiming{start, std::numeric_limits<std::uint64_t>::max()});
-        rig.block(true,
-                  GpuAudioCallbackTiming{steady_now_ns() + 60'000'000'000ull, kCallbackPeriod});
+        rig.block(true, GpuAudioCallbackTiming{steady_now_ns() + 60'000'000'000ull, kCallbackGap});
         CHECK(seen == std::vector<std::uint64_t>(7, 0));
     }
     CHECK(rig.callback_allocations == 0);
