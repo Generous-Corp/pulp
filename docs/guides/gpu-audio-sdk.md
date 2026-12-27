@@ -341,7 +341,7 @@ late, stale, failed, or unavailable GPU results.
 The installed SDK also exposes the backend-neutral
 `<pulp/gpu_audio/gpu_audio_program.hpp>` contract for the next class of
 providers. A `GpuAudioProgramDescriptor` identifies a typed workload
-(`Convolution`, `Spectral`, `Neural`, or `Custom`) and records the fixed stream
+(`Convolution`, `Spectral`, `Neural`, `NeuralA2`, or `Custom`) and records the fixed stream
 shape, lead, bounded pipeline depth, provider-slot count, provider identity,
 and whether the CPU fallback and persistent provider-owned resources were
 prepared. `validate_gpu_audio_program()` applies the same fail-closed rules to
@@ -350,6 +350,12 @@ does not expose Dawn or Metal handles, queues, rings, or callbacks, and it does
 not by itself activate a generic shared provider. Shared execution requires a
 concrete SDK-owned adapter, such as `GpuConvolver` or the experimental
 `GpuWaveNetRealtimeNode`.
+
+Descriptor validation accepts `NeuralA2` as a workload description.
+Binding it to an otherwise valid capability returns
+`CapabilityProgramKindUnavailable` because the current report cannot verify an
+A2 program. An internally inconsistent capability still fails validation.
+Keep the model on CPU until a provider can confirm support.
 
 The installed SDK also includes `<pulp/gpu_audio/gpu_wavenet.hpp>`. Its
 `GpuWaveNetDescriptor` is the narrow, model-neutral admission boundary for a
