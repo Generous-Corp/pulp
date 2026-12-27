@@ -403,6 +403,7 @@ struct DawnSharedIoProvider::Impl {
         std::atomic<int> scope{0};
         std::atomic<unsigned> scopes_pending{0};
         std::atomic<bool> scope_error{false};
+        std::atomic<bool> validation_error{false};
         std::atomic<int> readback{0};
         std::atomic<int> timestamp{0};
         std::array<std::atomic<bool>, 3> scope_completed{};
@@ -2599,6 +2600,13 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
         impl_->queue.WriteBuffer(plan->params, 0, plan->params_data.data(),
                                  static_cast<std::size_t>(params_bytes));
         impl_->submit_a2_history(clear_commands);
+        if (impl_->options.fault == Fault::ObserveDeviceLossDuringA2Prepare) {
+            ++impl_->stats.fault_injections;
+            impl_->device_lost.store(true, std::memory_order_release);
+        } else if (impl_->options.fault == Fault::ObserveUncapturedErrorDuringA2Prepare) {
+            ++impl_->stats.fault_injections;
+            impl_->uncaptured_error_generation.fetch_add(1, std::memory_order_release);
+        }
         // Scope collection pumps unrelated device callbacks. A clean scope
         // cannot authorize a plan after a device health transition.
         if (!error_scope.close() || device_lost() ||
@@ -2781,6 +2789,38 @@ bool DawnSharedIoProvider::a2_failed() const noexcept {
             return true;
     }
     return false;
+}
+
+void DawnSharedIoProvider::pump_a2_callbacks_for_testing() noexcept {
+    if (impl_ && impl_->a2)
+        impl_->process_events();
+}
+
+DawnSharedIoProvider::A2CallbackEvidence
+DawnSharedIoProvider::a2_callbacks_for_testing(std::uint64_t sequence) const noexcept {
+    if (!impl_ || !impl_->a2)
+        return {};
+    for (const auto* slot : impl_->slots) {
+        if (!slot)
+            continue;
+        const auto& submission = slot->submission;
+        if (submission.accepted && submission.a2_block &&
+            submission.token.stream_sequence == sequence) {
+            const auto queue = submission.queue.load(std::memory_order_acquire);
+            const auto readback = submission.readback.load(std::memory_order_acquire);
+            return {
+                .queue_success = queue == 1,
+                .queue_failed = queue > 1,
+                .scopes_clean = submission.scope.load(std::memory_order_acquire) == 1,
+                .validation_error = submission.validation_error.load(std::memory_order_acquire),
+                .readback_success = readback == 1,
+                .readback_failed = readback > 1,
+                .terminal_pending = submission.pending_terminal.has_value(),
+                .queue_and_scopes_consumed = submission.queue_consumed && submission.scope_consumed,
+                .scopes_pending = submission.scopes_pending.load(std::memory_order_acquire) != 0};
+        }
+    }
+    return {};
 }
 
 std::optional<std::uint32_t>
@@ -3215,6 +3255,7 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
     submission.scope.store(0, std::memory_order_release);
     submission.scopes_pending.store(3, std::memory_order_release);
     submission.scope_error.store(false, std::memory_order_release);
+    submission.validation_error.store(false, std::memory_order_release);
     submission.queue_consumed = false;
     submission.scope_consumed = false;
     submission.readback.store(0, std::memory_order_release);
@@ -3238,6 +3279,9 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
     submission.forced_queue_result = impl_->options.fault == Fault::SyntheticQueueError       ? 3
                                      : impl_->options.fault == Fault::SyntheticQueueCancelled ? 2
                                                                                               : 0;
+    // A2 fault probes must leave the other accepted slot genuinely successful.
+    if (use_a2 && slot->index != impl_->options.fault_slot)
+        submission.forced_queue_result = 0;
     submission.held_busy_claim.reset();
     submission.held_busy_released = false;
 
@@ -3245,8 +3289,28 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         ++impl_->stats.runtime_write_buffer_calls;
         impl_->queue.WriteBuffer(slot->input_buffer, 0, slot->input, slot->input_logical_bytes);
     }
+    if (use_a2 && impl_->options.fault_slot == slot->index &&
+        (impl_->options.fault == Fault::RejectA2Dispatch ||
+         impl_->options.fault == Fault::RejectA2DispatchDeferred)) {
+        // Invalidate the actual command after encoding. The rejected block
+        // cannot update history, while the other slot still executes normally.
+        slot->input_buffer.Destroy();
+        ++impl_->stats.fault_injections;
+    }
     impl_->queue.Submit(1, &commands);
     submission.accepted = true;
+    const bool hold_scope = use_a2 && impl_->options.fault == Fault::HoldLastA2SubmissionScope &&
+                            impl_->options.fault_slot == slot->index;
+    if (hold_scope || (use_a2 && impl_->options.fault == Fault::InvalidCommandAfterSubmit &&
+                       impl_->options.fault_slot == slot->index)) {
+        // Reject an unaligned clear through the active validation scope only.
+        // This auxiliary encoder is never submitted. The real queue work
+        // succeeds, so its status cannot stand in for the scope result.
+        auto invalid = impl_->device.CreateCommandEncoder();
+        invalid.ClearBuffer(slot->input_buffer, 1, sizeof(float));
+        (void)invalid.Finish();
+        ++impl_->stats.fault_injections;
+    }
     if (timestamping) {
         ++impl_->stats.timestamp_submissions;
         submission.timestamp_future = slot->timestamp_readback.MapAsync(
@@ -3274,6 +3338,16 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
             impl_->options.fault_slot == slot->index) {
             ++impl_->stats.fault_injections;
             slot->readback_buffer.Unmap();
+        } else if (use_a2 && impl_->options.fault == Fault::CancelA2ReadbackBeforeQueue &&
+                   impl_->options.fault_slot == slot->index) {
+            // Dispatch a real cancellation before registering queue or scope
+            // callbacks. Count only a witnessed failure in this ordering.
+            slot->readback_buffer.Unmap();
+            impl_->process_events();
+            if (submission.readback.load(std::memory_order_acquire) > 1) {
+                impl_->refresh(*slot, false);
+                ++impl_->stats.fault_injections;
+            }
         }
     }
     if (impl_->options.fault == Fault::ForceLossBetweenSubmitAndCompletionRegistration)
@@ -3289,12 +3363,15 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
             state->queue.store(value, std::memory_order_release);
         },
         &submission);
-    if (impl_->options.fault == Fault::ForceLossAfterCompletionRegistration)
+    if (impl_->options.fault == Fault::ForceLossAfterCompletionRegistration &&
+        (!use_a2 || impl_->options.fault_slot == slot->index))
         impl_->device.ForceLoss(wgpu::DeviceLostReason::Unknown,
                                 "P1 loss after completion registration");
     for (unsigned index = 0; index < 3; ++index) {
+        // Under the test fault the final real callback is released by drain().
+        // The validation callback can report failure while that scope is pending.
         submission.scope_futures[index] = impl_->device.PopErrorScope(
-            Impl::callback_mode(),
+            hold_scope && index == 2 ? wgpu::CallbackMode::WaitAnyOnly : Impl::callback_mode(),
             [](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView,
                Impl::Submission::ScopeCallback* callback) {
                 auto* state = callback->submission;
@@ -3302,6 +3379,9 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
                                    type == wgpu::ErrorType::NoError;
                 if (!clean)
                     state->scope_error.store(true, std::memory_order_release);
+                if (status == wgpu::PopErrorScopeStatus::Success &&
+                    type == wgpu::ErrorType::Validation)
+                    state->validation_error.store(true, std::memory_order_release);
                 state->scope_completed[callback->index].store(true, std::memory_order_release);
                 if (state->scopes_pending.fetch_sub(1, std::memory_order_acq_rel) == 1) {
                     state->scope.store(state->scope_error.load(std::memory_order_acquire) ? 2 : 1,
@@ -3334,7 +3414,8 @@ void DawnSharedIoProvider::service_until(std::uint64_t deadline_ns) noexcept {
             : std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadline_ns));
     (void)impl_->wait_for_queue_callbacks(deadline);
     for (auto* slot : impl_->slots) {
-        if (impl_->options.fault == Fault::DelayCompletion &&
+        if ((impl_->options.fault == Fault::DelayCompletion ||
+             impl_->options.fault == Fault::RejectA2DispatchDeferred) &&
             impl_->options.fault_slot == slot->index) {
             continue;
         }
@@ -3387,6 +3468,13 @@ bool DawnSharedIoProvider::drain() noexcept {
                 impl_->a2->position_map.reset();
             }
             for (const auto* slot : impl_->slots) {
+                if (impl_->options.fault == Fault::HoldLastA2SubmissionScope &&
+                    impl_->options.fault_slot == slot->index && slot->submission.accepted &&
+                    slot->submission.a2_block &&
+                    !slot->submission.scope_completed[2].load(std::memory_order_acquire)) {
+                    wgpu::FutureWaitInfo last{slot->submission.scope_futures[2], false};
+                    (void)impl_->instance.WaitAny(1, &last, 0);
+                }
                 if (slot->submission.accepted &&
                     (slot->submission.queue.load(std::memory_order_acquire) == 0 ||
                      slot->submission.scope.load(std::memory_order_acquire) == 0 ||
