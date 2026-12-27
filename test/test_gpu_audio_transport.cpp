@@ -2167,6 +2167,25 @@ struct HealthHarness {
 
 } // namespace
 
+TEST_CASE("GpuAudioTransport status without a health sample does not claim an engine",
+          "[gpu_audio][transport][status][health]") {
+    for (const bool sampled : {false, true}) {
+        CAPTURE(sampled);
+        RealtimeHookNode node(1, 32, MissPolicy::CpuFallback);
+        node.claims_provider = true;
+        node.expose_health = true;
+        node.health.gpu_kernel_available = true;
+        node.health_read_ok = sampled;
+        REQUIRE(node.prepare());
+        GpuAudioTransport transport;
+        REQUIRE(transport.prepare(&node, {8}));
+        const auto status = validated(transport.status_snapshot());
+        CHECK(status.provider_state ==
+              (sampled ? GpuAudioProviderState::Ready : GpuAudioProviderState::Degraded));
+        CHECK(status.selected_engine == (sampled ? GpuAudioEngine::Gpu : GpuAudioEngine::Unknown));
+    }
+}
+
 TEST_CASE("GpuAudioTransport status reads a GPU the fallback carries as CPU-delivering",
           "[gpu_audio][transport][status][health]") {
     HealthHarness h;
@@ -2780,8 +2799,10 @@ TEST_CASE("GpuAudioTransport status never calls the node health hook from a read
     h.transport.pump();
     std::thread reader([&] {
         h.node.forbidden_health_thread = std::this_thread::get_id();
-        for (int i = 0; i < 1000; ++i)
+        for (int i = 0; i < 1000; ++i) {
             (void)h.transport.status_snapshot();
+            (void)h.transport.capability_report();
+        }
     });
     reader.join();
     CHECK(h.node.health_calls_from_forbidden_thread.load() == 0);

@@ -1,6 +1,7 @@
 #include <pulp/gpu_audio/gpu_audio_transport.hpp>
 
 #include "detail/gpu_audio_transport_trial_observer.hpp"
+#include "detail/provider_revocation.hpp"
 #include "detail/realtime_gpu_audio_path.hpp"
 #include "detail/realtime_gpu_health_mirror.hpp"
 #include "detail/shared_io_trace.hpp"
@@ -54,6 +55,7 @@ struct GpuAudioTransportConfiguration {
     bool prepared = false;
     bool realtime_health = false;
     bool staged_health = false;
+    std::uint64_t provider_ticket = 0;
     GpuAudioProvider provider = GpuAudioProvider::Unknown;
     MissPolicy miss_policy = MissPolicy::Silence;
     std::uint32_t sample_rate = 0;
@@ -67,6 +69,8 @@ struct GpuAudioTransportConfiguration {
 struct GpuAudioTransportDiagnostics {
     SeqlockCell<GpuAudioTransportConfiguration> configuration;
     RealtimeGpuHealthMirror health;
+    const std::shared_ptr<ProviderRevocationMirror> provider =
+        std::make_shared<ProviderRevocationMirror>();
     // Callback-written per delivered block, read by status_snapshot().
     RecentGpuDelivery recent;
     // Host-written at prepare/release, callback-read: the prepared node's
@@ -182,6 +186,10 @@ void GpuAudioTransport::publish_prepared_configuration() noexcept {
         // exact provider-backed node; future providers must add equivalent
         // proof.
         configuration.provider = detail::realtime_gpu_provider(node_);
+        const auto binding = detail::realtime_gpu_node_binding(node_);
+        if (binding.provider_revocation != nullptr)
+            configuration.provider_ticket =
+                binding.provider_revocation->bind(diagnostics_->provider);
         configuration.miss_policy = miss_policy_;
         configuration.sample_rate = sample_rate_;
         configuration.block_size = block_size_;
@@ -1091,6 +1099,14 @@ GpuAudioStatus GpuAudioTransport::status_snapshot() const noexcept {
         // node that reports no health keeps the staged state above.
         lower_to(GpuAudioProviderState::Degraded);
     }
+    // A worker may have retired the provider since its last health sample.
+    // This can only lower the reported state. The node may already be gone.
+    if (diagnostics_->provider->revoked(configuration.provider_ticket)) {
+        status.provider = GpuAudioProvider::Unknown;
+        status.gpu_kernel_available = false;
+        status.delivery_epoch_active = false;
+        lower_to(GpuAudioProviderState::Degraded);
+    }
     // A GPU path whose recent blocks the miss substitute carried is not Ready,
     // and its engine is the substitute's.
     if (capability.path != GpuAudioExecutionPath::Cpu && diagnostics_->recent.lagging())
@@ -1098,6 +1114,10 @@ GpuAudioStatus GpuAudioTransport::status_snapshot() const noexcept {
     status.selected_engine =
         detail::delivering_engine(status.provider_state, status.selected_engine,
                                   status.fallback_policy, status.fallback_available);
+    // Without a health sample nothing shows that the GPU has stopped.
+    if (configuration.realtime_health && !sampled &&
+        capability.provider != GpuAudioProvider::Unknown)
+        status.selected_engine = GpuAudioEngine::Unknown;
     status.reacquire_attempts = reacquire_attempts_.load(std::memory_order_relaxed);
     status.reacquire_successes = reacquire_successes_.load(std::memory_order_relaxed);
     status.last_reacquire_to_gpu_ns = last_reacquire_to_gpu_ns_.load(std::memory_order_relaxed);
@@ -1127,6 +1147,11 @@ GpuAudioCapabilityReport GpuAudioTransport::capability_report() const noexcept {
             report.unavailable_reason = GpuAudioUnavailableReason::DeviceLost;
         else if (health.gpu_kernel_available)
             report.unavailable_reason = GpuAudioUnavailableReason::None;
+    }
+    if (diagnostics_->provider->revoked(configuration.provider_ticket)) {
+        report.provider = GpuAudioProvider::Unknown;
+        report.path = GpuAudioExecutionPath::Staged;
+        report.gpu_kernel_available = false;
     }
     return report;
 }
