@@ -314,6 +314,12 @@ class SharedIoPreparedProgram {
     virtual ~SharedIoPreparedProgram() = default;
     virtual bool prepare(SharedIoArenaProvider& provider,
                          std::span<const SlotBufferHandle> slots) noexcept = 0;
+
+  private:
+    // Only the owning arena can claim a published ledger token and reserve its
+    // inbox credit, or prove both owners quiescent before reset and teardown.
+    friend class SharedIoArena;
+
     // The provider submit contract applies unchanged: after any backend queue
     // submission attempt this must return true and retire exactly once through
     // the supplied inbox. False is reserved for proven pre-submit refusal.
