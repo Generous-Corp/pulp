@@ -68,6 +68,7 @@ struct A2CalibrationTarget {
     std::uint32_t model_sample_rate = 0;
     std::uint32_t model_block_size = 0;
     std::uint32_t slots = 0;
+    friend bool operator==(const A2CalibrationTarget&, const A2CalibrationTarget&) = default;
 };
 
 struct A2HostCell {

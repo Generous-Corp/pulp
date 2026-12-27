@@ -918,6 +918,11 @@ pulp_test_data(pulp-test-gpu-a2-calibration-record
     PATHS test/fixtures/gpu_audio/a2_calibration
     SOURCES test_gpu_a2_calibration_record.cpp)
 
+pulp_add_test_suite(pulp-test-gpu-a2-calibration-run GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_calibration_run.cpp support/a2_calibration_run.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
 # Keep this adapter on its own test binary so the callback contract is enforced
 # by the same allocation/lock trap as the model-neutral streaming contract.
 pulp_add_test_suite(pulp-test-nam-tcn-adapter
