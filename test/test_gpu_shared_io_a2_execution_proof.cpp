@@ -765,8 +765,12 @@ TEST_CASE("CPU A2 refuses a program from a previous provider at the same address
     const auto* address = &*provider;
     provider.reset();
     CHECK(handle.has_lifetime() == retain_token);
+    if (prepare_directly)
+        CHECK_FALSE(stale->reprime_when_quiescent());
     provider.emplace();
     REQUIRE(&*provider == address);
+    if (prepare_directly)
+        CHECK_FALSE(stale->reprime_when_quiescent());
 
     SharedIoArena arena;
     REQUIRE_FALSE(arena.prepare(*provider, config, std::move(stale)));

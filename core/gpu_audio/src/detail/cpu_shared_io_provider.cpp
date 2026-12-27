@@ -70,7 +70,9 @@ struct CpuSharedIoArenaProvider::Impl {
         Submission submission;
     };
 
-    explicit Impl(const Options& value) : options(value), lifetime(std::make_shared<int>(0)) {}
+    explicit Impl(const Options& value)
+        : options(value), lifetime(std::make_shared<int>(0)),
+          provider_alive(std::make_shared<int>(0)) {}
 
     Slot* find(const SlotResources& resources) const noexcept {
         auto* candidate = static_cast<Slot*>(resources.opaque);
@@ -165,6 +167,10 @@ struct CpuSharedIoArenaProvider::Impl {
     // capability must still be distinct for the lifetime of this provider.
     std::uint64_t last_slot_generation = 0;
     std::shared_ptr<int> lifetime;
+    // Never handed to slot handles. The provider destructor resets this token
+    // so directly prepared programs cannot dereference a destroyed provider,
+    // even when a caller retains an old slot lifetime token.
+    std::shared_ptr<int> provider_alive;
     bool accepting = true;
     bool reusable = true;
     bool busy_fault_consumed = false;
@@ -373,9 +379,10 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
                                    private CpuSharedIoArenaProvider::Kernel {
   public:
     CpuSharedIoA2Program(CpuSharedIoArenaProvider& provider, std::weak_ptr<const void> lifetime,
-                         const A2ProgramSpec& spec)
+                         std::weak_ptr<const void> provider_alive, const A2ProgramSpec& spec)
         : provider_(&provider), provider_lifetime_(std::move(lifetime)),
-          block_size_(spec.block_size), reference_(spec) {}
+          provider_alive_(std::move(provider_alive)), block_size_(spec.block_size),
+          reference_(spec) {}
 
     bool prepare(SharedIoArenaProvider& provider,
                  std::span<const SlotBufferHandle> slots) noexcept override {
@@ -433,7 +440,8 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
     }
 
     bool reprime_when_quiescent() noexcept override {
-        if (!prepared_ || (provider_ != nullptr && provider_->has_accepted_work()))
+        if (!prepared_ || provider_alive_.expired() || provider_ == nullptr ||
+            provider_->has_accepted_work())
             return false;
         reference_.reset();
         has_sequence_ = false;
@@ -461,6 +469,7 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
 
     CpuSharedIoArenaProvider* provider_ = nullptr;
     std::weak_ptr<const void> provider_lifetime_;
+    std::weak_ptr<const void> provider_alive_;
     std::uint32_t block_size_ = 0;
     A2CpuReference reference_;
     std::vector<SlotBufferHandle> prepared_slots_;
@@ -476,7 +485,10 @@ CpuSharedIoArenaProvider::CpuSharedIoArenaProvider() : CpuSharedIoArenaProvider(
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider(const Options& options)
     : impl_(std::make_unique<Impl>(options)), calibration_identity_(provider_identity()) {}
 
-CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() = default;
+CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() {
+    if (impl_)
+        impl_->provider_alive.reset();
+}
 
 std::unique_ptr<SharedIoPreparedProgram> CpuSharedIoArenaProvider::make_convolution_program(
     const SharedIoConvolutionProgramSpec& spec) noexcept {
@@ -510,7 +522,8 @@ CpuSharedIoArenaProvider::make_a2_program(const A2ProgramSpec& spec) noexcept {
     if (!validate_a2_spec(spec).accepted())
         return {};
     try {
-        return std::make_unique<CpuSharedIoA2Program>(*this, impl_->lifetime, spec);
+        return std::make_unique<CpuSharedIoA2Program>(*this, impl_->lifetime, impl_->provider_alive,
+                                                      spec);
     } catch (...) {
         return {};
     }
