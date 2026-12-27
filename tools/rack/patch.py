@@ -2552,6 +2552,60 @@ def parameter_value_errors(patch: dict, inv: dict) -> list[str]:
     return errors
 
 
+def repair_measured_lfo_offset_switches(
+        patch: dict, inv: dict, *, fresh_generation: bool = True) -> list[str]:
+    """Normalize fresh Fundamental 2.6.4 LFO Offset values as Rack stores them.
+
+    Rack's measured Fundamental LFO and LFO2 Offset controls are float32-backed
+    switches.  This exact schema is intentionally closed so an unrelated
+    numeric parameter cannot acquire switch behavior from its range alone.
+    """
+    if not fresh_generation:
+        return []
+
+    import struct
+
+    def measured_switch(plugin: str, model: str, spec: dict) -> bool:
+        package = inv.get(plugin) or {}
+        return (plugin == "Fundamental" and model in ("LFO", "LFO2")
+                and package.get("version") == "2.6.4"
+                and spec.get("id") == 0
+                and spec.get("name") == "Offset"
+                and spec.get("min") == 0
+                and spec.get("max") == 1
+                and spec.get("default") == 1)
+
+    changes: list[str] = []
+    for module in patch.get("modules") or []:
+        if not isinstance(module, dict):
+            continue
+        plugin, model = module.get("plugin"), module.get("model")
+        info = (inv.get(plugin) or {}).get("modules", {}).get(model, {})
+        specs = [spec for spec in (info.get("params") or [])
+                 if isinstance(spec, dict) and spec.get("id") == 0]
+        if len(specs) != 1 or not measured_switch(plugin, model, specs[0]):
+            continue
+        params = module.get("params")
+        if not isinstance(params, list):
+            continue
+        values = [param for param in params
+                  if isinstance(param, dict) and param.get("id") == 0]
+        if len(values) != 1:
+            continue
+        value = values[0].get("value")
+        if ("unit" in values[0] or "physical" in values[0]
+                or type(value) not in (float, int) or not 0 < value < 1):
+            continue
+        try:
+            held = int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
+        except (OverflowError, struct.error):
+            continue
+        values[0]["value"] = held
+        changes.append(f"{plugin}/{model} #{module.get('id')} Offset "
+                       f"{value:g} -> {held}")
+    return changes
+
+
 def identity_type_errors(patch: dict) -> list[str]:
     """Reject JSON values Rack's integer loaders would silently coerce."""
     rack_int_max = (1 << 63) - 1
@@ -8560,6 +8614,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         for repair in ambiguous_repairs:
             print(f"  identity repair: {repair}", flush=True)
         identity_repairs += ambiguous_repairs
+        for repair in repair_measured_lfo_offset_switches(
+                patch, inv, fresh_generation=base_patch is None):
+            print(f"  parameter repair: {repair}", flush=True)
         named_errors = named_module_errors(
             patch, named_intent["required"],
             named_intent["absent"] |
