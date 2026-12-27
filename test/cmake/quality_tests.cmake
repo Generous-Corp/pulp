@@ -467,7 +467,7 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(agent-capability-installed-sdk PROPERTIES
         LABELS "slow-affected;agent-capability-installed-sdk"
         PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
-        RESOURCE_LOCK agent-capability-manifest-source
+        RESOURCE_LOCK "agent-capability-manifest-source;pulp_sdk_install"
         COST 200
         PROCESSORS 2)
     unset(_pulp_agent_capability_installed_args)
