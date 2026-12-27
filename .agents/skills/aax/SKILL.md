@@ -618,9 +618,10 @@ produce a misleading artifact. These checks are deliberately redundant:
    `result_status` of `E_COMPLETED_PASS`, and `summary.total` above zero and
    equal to `summary.successful` (both are written as strings). The file names
    neither the test nor the bundle, so the fresh path is what binds a result to
-   its run. An aborted result has no `summary`. `test.data_model` can abort while
-   an HFS+ volume, such as a disk image or RAM disk, is mounted: the validator's
-   system survey fails on it, and the `dsh` output shows the Ruby error.
+   its run. An aborted result has no `summary`. In our runs
+   `test.data_model` reported `E_ABORTED` while HFS+ disk images were mounted,
+   and it passed in an earlier run. The cause is not confirmed. The `dsh` output
+   shows the validator's system survey error.
 11. **Interpret validator coverage honestly.** `test.describe_validation`,
     `test.data_model`, `test.load_unload`, `test.parameter_traversal.random.fast`,
     and `test.parameters` are useful core gates. `test.page_table.automation_list`

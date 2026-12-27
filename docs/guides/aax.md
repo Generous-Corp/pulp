@@ -246,8 +246,9 @@ A bundle path that contains a line break, braces, brackets, a comma, `: ` or
 ` #` cannot be written into the validator command and is refused. Spaces are
 fine.
 
-On macOS, `test.data_model` can report `E_ABORTED` while an HFS+ volume, such
-as a disk image or RAM disk, is mounted. Eject it and run validation again.
+In our runs on macOS, `test.data_model` reported `E_ABORTED` while HFS+ disk
+images were mounted, and it passed in an earlier run. The cause is not
+confirmed. The `dsh` output shows the validator's system survey error.
 
 On macOS, you may need to remove quarantine attributes from the extracted
 validator tools if the shell refuses to execute them.
