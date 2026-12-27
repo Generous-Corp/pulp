@@ -301,6 +301,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     bool reset_a2_history(std::uint32_t next_position,
                           std::uint64_t preparation_generation) noexcept;
     std::uint64_t a2_program_generation() const noexcept;
+    // Turns false when this provider is destroyed. A replacement at the same
+    // address has its own.
+    std::shared_ptr<const bool> alive() const noexcept;
     // Includes failures still quarantined until the physical drain.
     bool a2_failed() const noexcept;
 

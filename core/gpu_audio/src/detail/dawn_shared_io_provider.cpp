@@ -1293,6 +1293,9 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     Stats stats;
     AdapterIdentity adapter_identity;
     std::shared_ptr<const void> lifetime = std::make_shared<int>(0);
+    // False once the provider is being destroyed. Programs hold it, so it must
+    // not share ownership with the slot token above. Control thread only.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
 
 class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
@@ -1364,6 +1367,8 @@ DawnSharedIoProvider::DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept
     : impl_(std::move(impl)), calibration_identity_(provider_identity()) {}
 
 DawnSharedIoProvider::~DawnSharedIoProvider() {
+    if (impl_)
+        *impl_->alive = false;
     if (!impl_ || (impl_->slots.empty() && !impl_->reset_pending() &&
                    impl_->error_scopes->remaining.load(std::memory_order_acquire) == 0 &&
                    impl_->a2_history.load(std::memory_order_acquire) == Impl::HistoryFence::Idle))
@@ -3479,6 +3484,10 @@ DawnSharedIoProvider::StorageKind DawnSharedIoProvider::storage_kind() const noe
 
 std::uint64_t DawnSharedIoProvider::device_owner_generation() const noexcept {
     return impl_ ? impl_->device_owner_generation : 0;
+}
+
+std::shared_ptr<const bool> DawnSharedIoProvider::alive() const noexcept {
+    return impl_ ? impl_->alive : nullptr;
 }
 
 std::uint64_t DawnSharedIoProvider::a2_program_generation() const noexcept {

@@ -1,4 +1,5 @@
 #include "detail/a2_cpu_reference.hpp"
+#include "detail/dawn_shared_io_a2_program.hpp"
 #include "detail/dawn_shared_io_provider.hpp"
 #include "detail/shared_io_arena.hpp"
 #include "detail/shared_io_program_session.hpp"
@@ -237,6 +238,53 @@ TEST_CASE("Dawn A2 preserves the first convolution history independently across 
     SECTION("Full") {
         check_dawn_a2_vectors(A2Kind::kFull, true);
     }
+}
+
+TEST_CASE("A Dawn A2 program outlives its provider without using it",
+          "[gpu_audio][shared_io][a2][ownership][a2-lifetime]") {
+    const bool retain_token = GENERATE(false, true);
+    const bool prepare_first = GENERATE(false, true);
+    CAPTURE(retain_token, prepare_first);
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    const auto bytes = std::size_t(spec.block_size) * sizeof(float);
+    const auto create = [] {
+        return DawnSharedIoProvider::create(
+            {.expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+             .storage_kind = StorageKind::Staged});
+    };
+    auto first = create();
+    if (!first.provider)
+        pulp::test::gpu_unavailable("Dawn A2 unavailable: " + first.reason);
+    auto program = DawnSharedIoA2Program::create(*first.provider, spec);
+    REQUIRE(program);
+    SharedIoArenaProvider::SlotResources slot;
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    REQUIRE(first.provider->create_slot(0, bytes, bytes, slot));
+    REQUIRE(first.provider->acquire_slot_buffers(slot, handle));
+    if (prepare_first)
+        REQUIRE(program->prepare(*first.provider, std::array{handle}));
+    // A caller that still holds the token does not keep the provider alive.
+    auto token = retain_token ? handle.lifetime.lock() : nullptr;
+    const auto alive = first.provider->alive();
+    REQUIRE(*alive);
+    first.provider->retire_slot(slot);
+    first.provider->destroy_slot(slot);
+    first.provider.reset();
+    CHECK_FALSE(*alive);
+    CHECK(handle.has_lifetime() == retain_token);
+
+    CHECK_FALSE(program->reprime_when_quiescent());
+    CHECK(program->release());
+    auto second = create();
+    REQUIRE(second.provider);
+    CHECK(*second.provider->alive());
+    REQUIRE(second.provider->create_slot(0, bytes, bytes, slot));
+    REQUIRE(second.provider->acquire_slot_buffers(slot, handle));
+    CHECK_FALSE(program->prepare(*second.provider, std::array{handle}));
+    second.provider->retire_slot(slot);
+    second.provider->destroy_slot(slot);
 }
 
 TEST_CASE("Dawn A2 fresh epoch clears history and restarts the stream",
