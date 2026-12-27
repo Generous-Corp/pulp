@@ -5,6 +5,7 @@
 #include "harness/fake_shared_io_provider.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -316,6 +317,19 @@ TEST_CASE("G3 calibration packet counts predictor under-estimates",
     cross_cell.identity.load += 1;
     CHECK_FALSE(predictor.observe(cross_cell));
     CHECK(predictor.estimate().rejected_observations == 1);
+    // Another device with otherwise equal metadata: its row is not learned, and
+    // binding to it drops what the first device taught.
+    auto other_device = observation;
+    ++other_device.provenance.native_runtime_registry_id;
+    REQUIRE(other_device.valid());
+    CHECK_FALSE(predictor.observe(other_device));
+    CHECK(predictor.estimate().samples == 1);
+    predictor.bind_identity(identity, 1);
+    CHECK(predictor.estimate().samples == 1);
+    predictor.bind_identity(identity, 2);
+    CHECK(predictor.estimate().samples == 0);
+    CHECK_FALSE(predictor.observe(observation));
+    CHECK(predictor.observe(other_device));
     observation.visible_ns = observation.terminal_ns - 1;
     CHECK_FALSE(observation.timestamps_synchronized());
     CHECK_FALSE(observation.valid());
@@ -466,10 +480,10 @@ TEST_CASE("G3 provenance accepts a missing device ID only when the native runtim
     CHECK_FALSE(row.valid());
 }
 
-TEST_CASE("G3 device loss invalidates warmed calibration",
+TEST_CASE("G3 a lost or replaced device invalidates warmed calibration",
           "[gpu_audio][shared_io][prediction][g3][adversarial]") {
     FakeProvider provider;
-    provider.authenticated_identity = true;
+    provider.identity = pulp::test::FakeSharedIoProvider::authenticated_fake_identity();
     provider.resume_supported = true;
     SharedIoComputePlan plan;
     const SharedIoCalibrationIdentity identity{.model = 5,
@@ -497,8 +511,21 @@ TEST_CASE("G3 device loss invalidates warmed calibration",
     REQUIRE(plan.release_output({output->token}));
     REQUIRE(plan.prediction_estimate().samples == 1);
 
-    SECTION("device loss") {
-        provider.lost = true;
+    // Without a deadline only the device can stop admission.
+    SECTION("the same device") {
+        const auto again = plan.acquire_input(2, 0);
+        REQUIRE(again);
+        REQUIRE(plan.cancel({again->token, 0}));
+        CHECK(plan.prediction_estimate().samples == 1);
+    }
+
+    SECTION("lost, or another registry ID and nothing else") {
+        const bool lost = GENERATE(true, false);
+        CAPTURE(lost);
+        if (lost)
+            provider.lost = true;
+        else
+            ++provider.identity.native_runtime_registry_id;
         CHECK_FALSE(plan.acquire_input(2, 0));
         CHECK(plan.prediction_estimate().samples == 0);
         CHECK(plan.telemetry().prediction_samples == 0);

@@ -167,18 +167,36 @@ TEST_CASE("Native Metal observation separates contradicted from unavailable",
     seen.vendor_id = 0;
     CHECK(judge(seen, 0) == Result::Authenticated);
     CHECK(judge(seen, 7) == Result::Unavailable);
+    // A device ID counts without a vendor ID.
+    seen.device_id = 8;
+    CHECK(judge(seen, 7) == Result::Contradicted);
+    CHECK(judge(seen, 0) == Result::Unavailable);
+    seen = base;
+    seen.device_id = 8;
+    CHECK(judge(seen, 0) == Result::Unavailable);
+    seen = base;
     seen.vendor_id = 0x1002;
     CHECK(judge(seen, 0) == Result::Contradicted);
     seen = base;
     seen.name = "Another GPU";
     CHECK(judge(seen, 0) == Result::Contradicted);
-    seen.name.clear();
-    CHECK(judge(seen, 0) == Result::Unavailable);
+    // What is missing does not hide what differs.
+    for (const bool nameless : {true, false}) {
+        CAPTURE(nameless);
+        seen = base;
+        if (nameless)
+            seen.name.clear();
+        else
+            seen.registry_id = 0;
+        CHECK(judge(seen, 0) == Result::Unavailable);
+        seen.device_id = 8;
+        CHECK(judge(seen, 7) == Result::Contradicted);
+    }
+    // This observer authenticates only Apple devices.
     seen = base;
-    seen.registry_id = 0;
-    CHECK(judge(seen, 0) == Result::Unavailable);
-    // This observer knows only Apple devices; another vendor proves nothing.
-    CHECK(judge(base, 0, 0x1002) == Result::Unavailable);
+    seen.vendor_id = 0x1002;
+    CHECK(judge(seen, 0, 0x1002) == Result::Unavailable);
+    CHECK(judge(base, 0, 0x1002) == Result::Contradicted);
 }
 
 TEST_CASE("A2 provider identity rejects contradictory nonzero PCI",

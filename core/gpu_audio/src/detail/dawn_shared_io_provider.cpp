@@ -833,18 +833,17 @@ struct DawnSharedIoProvider::Impl {
             return false;
         }
         device = std::move(device_request->device);
-        // Resolve the native device from the Dawn device itself. Name/vendor
-        // enumeration is only a fallback diagnostic; it cannot prove that a
-        // similarly named adapter is the one Dawn selected.
+        // Read the native device behind the Dawn device itself. A similar device
+        // cannot prove which one Dawn selected.
         const auto& planted = options.native_device_for_testing;
         if (planted)
             adapter_identity.device_id = planted->adapter_device_id;
-        const auto native =
-            planted ? identify_native_metal(planted->observed, adapter_identity.name,
-                                            adapter_identity.vendor_id, adapter_identity.device_id)
-                    : observe_native_metal_device(device.Get(), adapter_identity.name,
-                                                  adapter_identity.vendor_id,
-                                                  adapter_identity.device_id);
+        push_error_scopes();
+        auto native = observe_native_metal_device(
+            device.Get(), adapter_identity.name, adapter_identity.vendor_id,
+            adapter_identity.device_id, planted ? planted->lookups : NativeLookupsForTesting{});
+        if (!pop_error_scopes())
+            native = {};
         if (!native_runtime_allows_adapter(native, adapter_identity.name, adapter_identity.backend,
                                            adapter_identity.vendor_id,
                                            adapter_identity.device_id)) {

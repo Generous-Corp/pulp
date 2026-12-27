@@ -159,34 +159,50 @@ TEST_CASE("Provider creation refuses a native device that contradicts the adapte
         SKIP("not an Apple GPU");
     real.provider.reset();
 
-    using Override = DawnSharedIoProvider::Options::NativeDeviceOverride;
-    const ObservedMetalDevice device{
-        .name = adapter.adapter_name, .registry_id = 1, .vendor_id = 0x106b};
-    const auto create = [&](ObservedMetalDevice observed, std::uint32_t adapter_device_id) {
-        options.native_device_for_testing = Override{std::move(observed), adapter_device_id};
+    // Each case replaces single lookups. The Metal device still comes from the
+    // Dawn device, and the observer judges what it collected.
+    const NativeLookupsForTesting device{.vendor_id = 0x106b, .device_id = 0};
+    const auto create = [&](NativeLookupsForTesting lookups, std::uint32_t adapter_device_id) {
+        options.native_device_for_testing = DawnSharedIoProvider::Options::NativeDeviceOverride{
+            std::move(lookups), adapter_device_id};
         return DawnSharedIoProvider::create(options);
     };
-    const auto refused = [](const DawnSharedIoProvider::CreateResult& result) {
+    const auto refused = [&](NativeLookupsForTesting lookups, std::uint32_t adapter_device_id) {
+        const auto result = create(std::move(lookups), adapter_device_id);
         return !result.provider && result.reason == "native_runtime_identity_mismatch";
+    };
+    // The provider runs, without a native identity.
+    const auto unproven = [&](NativeLookupsForTesting lookups, std::uint32_t adapter_device_id) {
+        const auto result = create(std::move(lookups), adapter_device_id);
+        INFO(result.reason);
+        REQUIRE(result.provider);
+        return gate_shared_io_provider_identity(result.provider->provider_identity()) ==
+               SharedIoProviderIdentityGate::NativeRuntimeUnavailable;
     };
 
     auto seen = device;
     seen.device_id = 8;
-    CHECK(refused(create(seen, 7)));
+    CHECK(refused(seen, 7));
+    CHECK(unproven(seen, 0));
+    // The vendor lookup gave nothing, but the device ID was read.
+    seen.vendor_id = 0;
+    CHECK(refused(seen, 7));
+    CHECK(unproven(seen, 0));
+    seen.name = "";
+    CHECK(refused(seen, 7));
     seen = device;
     seen.vendor_id = 0x1002;
-    CHECK(refused(create(seen, 0)));
+    CHECK(refused(seen, 0));
     seen = device;
-    seen.name += " (another)";
-    CHECK(refused(create(seen, 0)));
+    seen.name = adapter.adapter_name + " (another)";
+    CHECK(refused(seen, 0));
 
-    // The adapter reports an ID that the native side could not confirm: the
-    // provider runs, without a native identity.
-    const auto unconfirmed = create(device, 7);
-    INFO(unconfirmed.reason);
-    REQUIRE(unconfirmed.provider);
-    CHECK(gate_shared_io_provider_identity(unconfirmed.provider->provider_identity()) ==
-          SharedIoProviderIdentityGate::NativeRuntimeUnavailable);
+    // The adapter reports an ID that the native side could not confirm.
+    CHECK(unproven(device, 7));
+    // No Metal device was reached from the Dawn device.
+    seen = device;
+    seen.no_device = true;
+    CHECK(unproven(seen, 0));
 
     seen = device;
     seen.device_id = 7;
@@ -194,6 +210,30 @@ TEST_CASE("Provider creation refuses a native device that contradicts the adapte
     REQUIRE(confirmed.provider);
     CHECK(gate_shared_io_provider_identity(confirmed.provider->provider_identity()) ==
           SharedIoProviderIdentityGate::Authenticated);
+}
+
+TEST_CASE("The surface route finds the Metal device that Dawn uses",
+          "[gpu_audio][shared_io][dawn][identity]") {
+    using namespace pulp::gpu_audio::detail;
+    DawnSharedIoProvider::Options options{.expected_dawn_revision =
+                                              PULP_GPU_AUDIO_EXPECTED_DAWN_SHA};
+    auto direct = DawnSharedIoProvider::create(options);
+    if (!direct.provider)
+        pulp::test::gpu_unavailable("Dawn shared-I/O provider unavailable: " + direct.reason);
+    const auto expected = direct.provider->provider_identity();
+    if (!expected.native_runtime_authenticated)
+        SKIP("native runtime identity unavailable");
+
+    options.native_device_for_testing = DawnSharedIoProvider::Options::NativeDeviceOverride{
+        {.through_surface = true}, static_cast<std::uint32_t>(expected.adapter_device_id)};
+    const auto routed = DawnSharedIoProvider::create(options);
+    INFO(routed.reason);
+    REQUIRE(routed.provider);
+    const auto identity = routed.provider->provider_identity();
+    CHECK(identity.native_runtime_authenticated);
+    CHECK(identity.native_runtime_registry_id == expected.native_runtime_registry_id);
+    CHECK(identity.native_runtime_name == expected.native_runtime_name);
+    CHECK(identity.native_runtime_device_id == expected.native_runtime_device_id);
 }
 
 TEST_CASE("Calibrated admission accepts the identity of the real device",

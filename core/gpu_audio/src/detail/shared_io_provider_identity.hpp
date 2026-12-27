@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -73,10 +74,10 @@ struct ObservedMetalDevice {
     std::uint64_t device_id = 0;
 };
 
-// Only two values that were both read and differ are a contradiction. An ID the
-// IORegistry did not give proves nothing: the entry, its parent and the property
-// are separate lookups and each can fail. An adapter whose device ID cannot be
-// confirmed therefore stays unauthenticated; the provider may run, but nothing
+// Any value that was read and differs from the adapter's is a contradiction,
+// whatever else is missing. A value that was not read proves nothing: the
+// registry entry, its parent and each property are separate lookups that can
+// fail. Such a device stays unauthenticated; the provider may run, but nothing
 // that needs a native identity accepts it.
 inline NativeRuntimeIdentity identify_native_metal(const ObservedMetalDevice& observed,
                                                    std::string_view adapter_name,
@@ -84,18 +85,19 @@ inline NativeRuntimeIdentity identify_native_metal(const ObservedMetalDevice& ob
                                                    std::uint64_t adapter_device_id) {
     constexpr std::uint64_t kAppleVendor = 0x106b;
     NativeRuntimeIdentity native;
-    if (adapter_vendor_id != kAppleVendor || adapter_name.empty() || observed.name.empty() ||
-        observed.registry_id == 0)
-        return native;
     const auto differs = [](std::uint64_t seen, std::uint64_t reported) {
         return seen != 0 && reported != 0 && seen != reported;
     };
-    if (observed.name != adapter_name || differs(observed.vendor_id, adapter_vendor_id) ||
+    const bool named = !observed.name.empty() && !adapter_name.empty();
+    if ((named && observed.name != adapter_name) ||
+        differs(observed.vendor_id, adapter_vendor_id) ||
         differs(observed.device_id, adapter_device_id)) {
         native.contradicted = true;
         return native;
     }
-    if ((adapter_device_id != 0 && observed.device_id == 0) ||
+    // Both sides must report the same device ID, or both none.
+    if (!named || adapter_vendor_id != kAppleVendor || observed.registry_id == 0 ||
+        observed.device_id != adapter_device_id ||
         (observed.device_id != 0 && observed.vendor_id == 0))
         return native;
     native.authenticated = true;
@@ -125,19 +127,28 @@ inline bool native_runtime_allows_adapter(const NativeRuntimeIdentity& native,
                                                    adapter_vendor_id, adapter_device_id);
 }
 
-// The observer receives the selected Dawn adapter's observed identity and
-// must prove that the native device it reports is the same adapter. Platforms
-// without a first-party observer return an unauthenticated value.
-NativeRuntimeIdentity observe_native_metal(std::string_view selected_name,
-                                           std::uint64_t selected_vendor_id,
-                                           std::uint64_t selected_device_id) noexcept;
+// Test-only: each value replaces one lookup of the observer. Finding the device,
+// collecting what was read and judging it still run as in production.
+struct NativeLookupsForTesting {
+    bool no_device = false;
+    // Find the device the way a Vellum-UI tree does.
+    bool through_surface = false;
+    std::optional<std::string> name;
+    std::optional<std::uint64_t> registry_id;
+    std::optional<std::uint64_t> vendor_id;
+    std::optional<std::uint64_t> device_id;
+};
 
-// Resolve the native device that Dawn actually created. The opaque handle is
-// a WGPUDevice so this private header stays free of Dawn and Objective-C
-// types; implementations without a first-party observer return unavailable.
-NativeRuntimeIdentity observe_native_metal_device(void* dawn_device, std::string_view selected_name,
-                                                  std::uint64_t selected_vendor_id,
-                                                  std::uint64_t selected_device_id) noexcept;
+// Read the native device that Dawn actually created and compare it with the
+// selected adapter. The opaque handle is a WGPUDevice so this private header
+// stays free of Dawn and Objective-C types. A device that cannot be reached from
+// the handle, and a platform without an observer, give an unauthenticated value;
+// a similar device found another way is never evidence. The caller holds an
+// error scope and drops the result when the scope caught an error.
+NativeRuntimeIdentity
+observe_native_metal_device(void* dawn_device, std::string_view selected_name,
+                            std::uint64_t selected_vendor_id, std::uint64_t selected_device_id,
+                            const NativeLookupsForTesting& planted = {}) noexcept;
 
 // Host/quiescent-only identity of the provider that owns a prepared shared-I/O
 // session. A false authenticated value is fail-closed and is never physical

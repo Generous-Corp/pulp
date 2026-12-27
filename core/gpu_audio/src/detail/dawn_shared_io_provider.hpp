@@ -92,10 +92,10 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         // expiry drain() abandons to quarantine: the device is destroyed and
         // every slot stays pinned until a later drain() observes disposal.
         std::uint64_t drain_budget_ns = 0;
-        // Test-only: judge this native device instead of the real one, against
-        // an adapter that reports `adapter_device_id`.
+        // Test-only: replace single lookups of the native observer, for an
+        // adapter that reports `adapter_device_id`.
         struct NativeDeviceOverride {
-            ObservedMetalDevice observed;
+            NativeLookupsForTesting lookups;
             std::uint32_t adapter_device_id = 0;
         };
         std::optional<NativeDeviceOverride> native_device_for_testing;
