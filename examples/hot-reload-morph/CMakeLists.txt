@@ -89,7 +89,8 @@ if(PULP_BUILD_TESTS OR PULP_HAS_SKIA)
     # Regression: the capture must succeed and the reload must actually CHANGE the
     # DSP (warm.wav != harsh.wav). WAVs need no Skia, so this runs everywhere; the
     # editor PNGs are additionally checked to differ when Skia rendered them.
-    if(PULP_BUILD_TESTS)
+    # These swaps require the development watcher, including manual reload.
+    if(PULP_BUILD_TESTS AND PULP_RELOAD_DEV_WATCHER)
         add_test(NAME hot-reload-morph-swaps-dsp-and-ui
             COMMAND ${CMAKE_COMMAND}
                 -DCAP=$<TARGET_FILE:hot-reload-morph-capture>
@@ -101,7 +102,8 @@ endif()
 
 # Linux: the reload cycle through the real HotReloadMorph_CLAP (the fixture in
 # test/fixtures/linux_reload_host runs the same check with examples off).
-if(PULP_BUILD_TESTS AND TARGET pulp-test-reload-cycle-host AND TARGET HotReloadMorph_CLAP)
+if(PULP_BUILD_TESTS AND PULP_RELOAD_DEV_WATCHER
+        AND TARGET pulp-test-reload-cycle-host AND TARGET HotReloadMorph_CLAP)
     add_test(NAME hot-reload-morph-clap-linux-reload-cycle
         COMMAND pulp-test-reload-cycle-host
             $<TARGET_FILE:HotReloadMorph_CLAP>

@@ -4,7 +4,7 @@
   "gates": {
     "js-off": "PULP_ENABLE_JS=OFF (configure option): the pulp::view-script layer (JS engine, widget bridge, scripted UI) must not be linked. Patterns are engine entry points and view-script class members; a type name in a parameter list is not evidence the engine linked.",
     "tracing-off": "PULP_TRACING=OFF (configure option): the Perfetto SDK is dev-only and must never reach a shipping build.",
-    "reload-ship": "PULP_RELOAD_DEV_WATCHER=0 (compile definition; defaults to PULP_DEV_BUILD where tools/cmake/PulpProfiles.cmake defines it): the development filesystem watcher that auto-dlopens a rebuilt DSP image is compiled out.",
+    "reload-ship": "PULP_RELOAD_DEV_WATCHER=0 (derived from PULP_PROFILE by tools/cmake/PulpProfiles.cmake, with PULP_DEV_BUILD as the legacy scanner fallback): the development filesystem watcher that auto-dlopens a rebuilt DSP image is compiled out.",
     "bridge-exec-off": "PULP_BRIDGE_EXEC_ENABLED=0 (compile definition; PULP_DEV_BRIDGE_EXEC=OFF where that option exists): the shell exec/execAsync JS bridge that hands a scripted UI a /bin/sh is compiled out.",
     "dev-env-off": "PULP_DEV_BUILD=0 (tools/cmake/PulpProfiles.cmake, PULP_PROFILE=release): no development environment hook (hot reload, logic-path override, frame capture, view-host test hooks) is read from the host's environment.",
     "control-stripped": "production-stripped control profile (per artifact, from its control-shipping manifest): no runtime-control endpoint, capability marker, broker symbol or control library ships. String markers are at least 14 bytes, the run floor check_control_shipping_artifact.cmake extracts."
