@@ -22,6 +22,21 @@ namespace pulp::gpu_audio::detail {
 // boundary proves the submitted generation can no longer touch its resources.
 enum class SharedIoTerminalStatus : std::uint8_t { RetiredSuccess, RetiredFailed };
 
+// Slot allocation is serialized by each provider, but providers can exist
+// concurrently. A process-wide counter prevents an opaque pointer reused by a
+// replacement or foreign provider from authenticating stale records.
+inline std::uint64_t next_shared_io_allocation_identity() noexcept {
+    static std::atomic<std::uint64_t> next{1};
+    auto current = next.load(std::memory_order_relaxed);
+    for (;;) {
+        if (current == 0 || current == std::numeric_limits<std::uint64_t>::max())
+            return 0;
+        if (next.compare_exchange_weak(current, current + 1, std::memory_order_relaxed,
+                                       std::memory_order_relaxed))
+            return current;
+    }
+}
+
 // Independently owned terminal-completion inbox. Each physical slot contributes
 // exactly one token-qualified credit. The dispatcher reserves it before submit;
 // expiry does not return it. A provider callback turns that same credit Ready,
@@ -150,6 +165,9 @@ class SharedIoArenaProvider {
         AllocationLifecycle input_lifecycle;
         AllocationLifecycle output_lifecycle;
         StorageKind storage_kind = StorageKind::ImportedHostPointer;
+        // Private allocation capability. This identity is never reused across
+        // providers or slot replacement, including after a provider dies.
+        std::uint64_t allocation_identity = 0;
     };
 
     using CompletionStatus = SharedIoTerminalStatus;
@@ -278,6 +296,10 @@ class SharedIoArenaProvider {
     }
 };
 
+// Only a warm provider pool may carry history into another slot generation.
+// Its borrower must refill the entire receptive field before delivering audio.
+enum class SharedIoHistoryPolicy { Reset, KeepForPool };
+
 // Private backend-neutral owner for a prepared compute program. The arena
 // supplies only provider-certified slot capabilities at prepare time and keeps
 // the program alive until every accepted submission is terminal. This leaves
@@ -298,6 +320,17 @@ class SharedIoPreparedProgram {
     virtual bool submit(SharedIoArenaProvider& provider, const SlotResources& resources,
                         SlotToken token,
                         std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept = 0;
+    // Reset stateful DSP history and stream admission before a fresh logical
+    // epoch is exposed. This runs only after provider and ledger quiescence.
+    // Stateless programs retain the default no-op implementation.
+    virtual bool reprime_when_quiescent() noexcept {
+        return true;
+    }
+    // Pool reuse requires explicit support. It starts a new submission
+    // sequence but preserves resident history without touching the GPU queue.
+    virtual bool recycle_when_quiescent() noexcept {
+        return false;
+    }
     // Called only after provider drain and ledger/inbox quiescence, before slot
     // buffers retire. False preserves the complete prepared transaction.
     virtual bool release() noexcept = 0;
@@ -431,7 +464,8 @@ class SharedIoArena {
     }
 
     void begin_retirement() noexcept;
-    bool reset_when_quiescent() noexcept;
+    bool
+    reset_when_quiescent(SharedIoHistoryPolicy history = SharedIoHistoryPolicy::Reset) noexcept;
 
   private:
     struct RejectedSubmission {

@@ -30,6 +30,15 @@ class SharedIoComputePlan {
         std::uint64_t calibration_max_age_ns = 0;
         std::string calibration_source_revision;
     };
+    // Stream tickets alone cannot distinguish two arenas or a repeated
+    // sequence in the same epoch. Keep the extra identity local to the plan.
+    struct SlotTicket : SharedIoSubmissionTicket {
+        std::uint64_t arena_id = 0;
+        std::uint64_t slot_generation = 0;
+        std::uint32_t slot = 0;
+
+        friend bool operator==(const SlotTicket&, const SlotTicket&) = default;
+    };
     struct SubmitToken {
         SharedIoSlotLedger::SlotToken slot;
         std::uint64_t deadline_ns = 0;
@@ -38,14 +47,15 @@ class SharedIoComputePlan {
         std::uint64_t predicted_ns = 0;
         // Captured from the slot at admission; the completion is checked
         // against it rather than against whatever epoch is current then.
-        SharedIoSubmissionTicket ticket{};
+        SlotTicket ticket{};
 
         static SubmitToken admit(const SharedIoSlotLedger::SlotToken& slot,
                                  std::uint64_t deadline_ns = 0) noexcept {
             SubmitToken token;
             token.slot = slot;
             token.deadline_ns = deadline_ns;
-            token.ticket = admit_submission(slot.preparation_epoch, slot.stream_sequence);
+            token.ticket = {admit_submission(slot.preparation_epoch, slot.stream_sequence),
+                            slot.arena_id, slot.slot_generation, slot.slot};
             return token;
         }
     };
@@ -221,7 +231,8 @@ class SharedIoComputePlan {
     bool discard_completion(const Completion&) noexcept;
     // Host/quiescent only. Reuses the persistent slot allocations while
     // advancing epoch identity, so prior completion/token records are stale.
-    bool reprime_when_quiescent() noexcept;
+    bool
+    reprime_when_quiescent(SharedIoHistoryPolicy history = SharedIoHistoryPolicy::Reset) noexcept;
     bool release_output(const SharedIoArena::ReleaseRecord&) noexcept;
     bool release() noexcept {
         const bool released = arena_.release();
@@ -238,9 +249,25 @@ class SharedIoComputePlan {
 
   private:
     struct Pending {
+        enum class State {
+            Idle,
+            Acquired,
+            Submitted,
+            // The provider retired the exact token, but the completion record
+            // has not yet been placed in the plan's delivery ring.
+            TerminalPending,
+            // The record is in the ring and may be consumed by pop_completion().
+            TerminalQueued,
+            // pop_completion() transferred this exact record to its caller.
+            TerminalDelivered,
+        };
         SubmitToken token;
-        bool active = false;
+        std::optional<Completion> completion;
+        State state = State::Idle;
     };
+    Pending* matching(const SubmitToken&, Pending::State) noexcept;
+    bool enqueue_pending_completion(Pending&) noexcept;
+    void enqueue_pending_completions() noexcept;
     static void on_terminal(void* context, const SharedIoSlotLedger::SlotToken& token,
                             SharedIoArena::CompletionStatus status) noexcept;
     void record_terminal(const SharedIoSlotLedger::SlotToken& token,

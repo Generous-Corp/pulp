@@ -150,6 +150,12 @@ TEST_CASE("shared IO compute plan delivers a completion only under its admission
     auto forged = token;
     forged.ticket.generation += 1;
     CHECK_FALSE(plan.submit(forged));
+    CHECK_FALSE(plan.cancel(forged));
+    forged = token;
+    forged.ticket.admission = SharedIoAdmission::CapacityFull;
+    CHECK_FALSE(plan.submit(forged));
+    CHECK_FALSE(plan.cancel(forged));
+    CHECK_FALSE(plan.discard_completion({token}));
     REQUIRE(plan.submit(token));
     REQUIRE(plan.drain(0) == 1);
     auto completion = plan.pop_completion();
@@ -165,10 +171,227 @@ TEST_CASE("shared IO compute plan delivers a completion only under its admission
     unaccepted.token.ticket = {};
     CHECK_FALSE(plan.acquire_output(unaccepted));
 
-    // Positive control: the admitted ticket acquires it.
-    auto lease = plan.acquire_output(*completion);
-    REQUIRE(lease);
-    REQUIRE(plan.release_output({lease->token}));
+    SECTION("the admitted ticket can claim the output") {
+        auto lease = plan.acquire_output(*completion);
+        REQUIRE(lease);
+        REQUIRE(plan.release_output({lease->token}));
+    }
+    SECTION("the admitted ticket can expire and discard the output") {
+        REQUIRE(plan.expire_delivery(*completion));
+        CHECK_FALSE(plan.acquire_output(*completion));
+        REQUIRE(plan.discard_completion(*completion));
+        CHECK_FALSE(plan.discard_completion(*completion));
+    }
+    REQUIRE(plan.release());
+}
+
+TEST_CASE("shared IO rejects stale records when a slot repeats the same sequence",
+          "[gpu_audio][shared_io][ownership]") {
+    FakeProvider provider;
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider,
+                         {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
+    auto input = plan.acquire_input(7, 0);
+    REQUIRE(input);
+    const auto first = SharedIoComputePlan::SubmitToken::admit(input->token);
+    REQUIRE(plan.submit(first));
+    REQUIRE(plan.drain(0) == 1);
+    const auto stale = plan.pop_completion();
+    REQUIRE(stale);
+    const auto output = plan.acquire_output(*stale);
+    REQUIRE(output);
+    REQUIRE(plan.release_output({output->token}));
+
+    input = plan.acquire_input(7, 0);
+    REQUIRE(input);
+    const auto current = SharedIoComputePlan::SubmitToken::admit(input->token);
+    REQUIRE(current.slot.slot == first.slot.slot);
+    REQUIRE(current.slot.preparation_epoch == first.slot.preparation_epoch);
+    REQUIRE(current.slot.slot_generation != first.slot.slot_generation);
+    CHECK_FALSE(plan.submit(first));
+    CHECK_FALSE(plan.cancel(first));
+    CHECK_FALSE(plan.discard_completion(*stale));
+    auto stale_ticket = current;
+    stale_ticket.ticket = first.ticket;
+    CHECK_FALSE(plan.submit(stale_ticket));
+    CHECK_FALSE(plan.cancel(stale_ticket));
+    REQUIRE(plan.submit(current));
+    CHECK_FALSE(plan.submit({current.slot, 0}));
+    CHECK_FALSE(plan.cancel({current.slot, 0}));
+    REQUIRE(plan.drain(0) == 1);
+    const auto ready = plan.pop_completion();
+    REQUIRE(ready);
+    CHECK_FALSE(plan.pop_completion());
+    CHECK_FALSE(plan.acquire_output(*stale));
+    auto mixed = *ready;
+    mixed.token.slot = first.slot;
+    CHECK_FALSE(plan.acquire_output(mixed));
+    mixed = *ready;
+    mixed.token.ticket = first.ticket;
+    CHECK_FALSE(plan.acquire_output(mixed));
+    const auto next = plan.acquire_output(*ready);
+    REQUIRE(next);
+    CHECK_FALSE(plan.release_output({output->token}));
+    REQUIRE(plan.release_output({next->token}));
+    const auto receipts = plan.take_lifecycle_receipts();
+    REQUIRE(receipts.size() == 2);
+    for (const auto& receipt : receipts) {
+        CHECK(receipt.terminal_success);
+        CHECK(receipt.output_released);
+        CHECK_FALSE(receipt.discarded);
+    }
+    REQUIRE(plan.release());
+}
+
+TEST_CASE("legacy submitted expiry pins the exact slot through terminal delivery",
+          "[gpu_audio][shared_io][ownership]") {
+    FakeProvider provider;
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider,
+                         {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
+    const auto input = plan.acquire_input(7, 0);
+    REQUIRE(input);
+    const SharedIoComputePlan::SubmitToken legacy{input->token, 0};
+    REQUIRE(plan.submit(legacy));
+    auto foreign = legacy;
+    ++foreign.slot.arena_id;
+    CHECK_FALSE(plan.expire_delivery({foreign}));
+    auto changed = SharedIoComputePlan::SubmitToken::admit(input->token);
+    ++changed.ticket.generation;
+    CHECK_FALSE(plan.expire_delivery({changed}));
+    REQUIRE(plan.expire_delivery({legacy}));
+    CHECK_FALSE(plan.expire_delivery({legacy}));
+    CHECK_FALSE(plan.acquire_input(8, 0));
+    REQUIRE(plan.drain(0) == 1);
+    CHECK_FALSE(plan.discard_completion({legacy}));
+    const auto expired = plan.pop_completion();
+    REQUIRE(expired);
+    CHECK_FALSE(plan.acquire_output(*expired));
+    REQUIRE(plan.discard_completion(*expired));
+
+    // Reusing a sequence must not revive the old aggregate token. After
+    // retirement only the full ticket returned by pop can consume output.
+    const auto next = plan.acquire_input(7, 0);
+    REQUIRE(next);
+    const SharedIoComputePlan::SubmitToken newer{next->token, 0};
+    REQUIRE(plan.submit(newer));
+    CHECK_FALSE(plan.expire_delivery({legacy}));
+    REQUIRE(plan.drain(0) == 1);
+    CHECK_FALSE(plan.expire_delivery({newer}));
+    const auto ready = plan.pop_completion();
+    REQUIRE(ready);
+    CHECK_FALSE(plan.expire_delivery({newer}));
+    CHECK_FALSE(plan.discard_completion({newer}));
+    const auto output = plan.acquire_output(*ready);
+    REQUIRE(output);
+    REQUIRE(plan.release_output({output->token}));
+    REQUIRE(plan.release());
+}
+
+TEST_CASE("shared IO completion ownership transfers only after pop",
+          "[gpu_audio][shared_io][ownership]") {
+    FakeProvider provider;
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider,
+                         {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
+
+    auto first = plan.acquire_input(100, 0);
+    REQUIRE(first);
+    const auto first_token = SharedIoComputePlan::SubmitToken::admit(first->token);
+    REQUIRE(plan.submit(first_token));
+    REQUIRE(plan.drain(0) == 1);
+
+    // The provider has retired the slot, but its record is still queued. No
+    // caller may reconstruct ownership from that state or free the slot early.
+    const SharedIoComputePlan::Completion queued{first_token,
+                                                 SharedIoArena::CompletionStatus::RetiredSuccess};
+    CHECK_FALSE(plan.acquire_output(queued));
+    CHECK_FALSE(plan.expire_delivery(queued));
+    CHECK_FALSE(plan.discard_completion(queued));
+    CHECK_FALSE(plan.acquire_input(101, 0));
+
+    auto delivered = plan.pop_completion();
+    REQUIRE(delivered);
+    auto output = plan.acquire_output(*delivered);
+    REQUIRE(output);
+    CHECK_FALSE(plan.acquire_output(*delivered));
+    REQUIRE(plan.release_output({output->token}));
+    CHECK_FALSE(plan.discard_completion(*delivered));
+
+    // A second generation can only be admitted after the first exact
+    // disposition. Its pending record is protected by the same rule.
+    auto second = plan.acquire_input(101, 0);
+    REQUIRE(second);
+    const auto second_token = SharedIoComputePlan::SubmitToken::admit(second->token);
+    REQUIRE(plan.submit(second_token));
+    REQUIRE(plan.drain(0) == 1);
+    const SharedIoComputePlan::Completion second_queued{
+        second_token, SharedIoArena::CompletionStatus::RetiredSuccess};
+    CHECK_FALSE(plan.discard_completion(second_queued));
+    CHECK_FALSE(plan.acquire_input(102, 0));
+
+    auto second_delivered = plan.pop_completion();
+    REQUIRE(second_delivered);
+    REQUIRE(plan.expire_delivery(*second_delivered));
+    CHECK_FALSE(plan.acquire_output(*second_delivered));
+    REQUIRE(plan.discard_completion(*second_delivered));
+    CHECK_FALSE(plan.discard_completion(*second_delivered));
+
+    // The third generation proves the slot is reusable after the delivered
+    // expiry path, while a failed terminal still receives one disposition.
+    provider.terminal_status = SharedIoArena::CompletionStatus::RetiredFailed;
+    auto third = plan.acquire_input(102, 0);
+    REQUIRE(third);
+    const auto third_token = SharedIoComputePlan::SubmitToken::admit(third->token);
+    REQUIRE(plan.submit(third_token));
+    REQUIRE(plan.drain(0) == 1);
+    auto third_delivered = plan.pop_completion();
+    REQUIRE(third_delivered);
+    CHECK_FALSE(plan.acquire_output(*third_delivered));
+    REQUIRE(plan.discard_completion(*third_delivered));
+    CHECK_FALSE(plan.discard_completion(*third_delivered));
+    REQUIRE(plan.release());
+}
+
+TEST_CASE("shared IO declined submission retires once after a busy rollback",
+          "[gpu_audio][shared_io][ownership]") {
+    FakeProvider provider;
+    provider.accept_submissions = false;
+    provider.hold_stale_claim_on_reject = true;
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider,
+                         {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
+    const auto input = plan.acquire_input(7, 0);
+    REQUIRE(input);
+    const auto declined = SharedIoComputePlan::SubmitToken::admit(input->token);
+    CHECK_FALSE(plan.submit(declined));
+    CHECK_FALSE(plan.cancel(declined));
+    CHECK_FALSE(plan.submit(declined));
+    CHECK(plan.available_slots() == 0);
+    REQUIRE(provider.finish_held_stale_claim() == SharedIoTerminalInbox::PushResult::Rejected);
+    CHECK(plan.drain(0) == 0);
+    CHECK_FALSE(plan.pop_completion());
+    CHECK(plan.available_slots() == 1);
+    provider.accept_submissions = true;
+    const auto retry = plan.acquire_input(7, 0);
+    REQUIRE(retry);
+    CHECK_FALSE(plan.cancel(declined));
+    CHECK_FALSE(plan.submit(declined));
+    REQUIRE(plan.submit({retry->token, 0}));
+    REQUIRE(plan.drain(0) == 1);
+    const auto completion = plan.pop_completion();
+    REQUIRE(completion);
+    const auto output = plan.acquire_output(*completion);
+    REQUIRE(output);
+    REQUIRE(plan.release_output({output->token}));
+    const auto receipts = plan.take_lifecycle_receipts();
+    REQUIRE(receipts.size() == 2);
+    CHECK(receipts[0].discarded);
+    CHECK_FALSE(receipts[0].terminal);
+    CHECK(receipts[0].submit_ns == -1);
+    CHECK_FALSE(receipts[1].discarded);
+    CHECK(receipts[1].terminal_success);
+    CHECK(provider.lifecycle_state->submits == 2);
     REQUIRE(plan.release());
 }
 
@@ -205,6 +428,7 @@ TEST_CASE("shared IO execution predictor is opt-in and conservative",
 TEST_CASE("shared IO plan prediction admits, refuses, and resets at lifecycle boundaries",
           "[gpu_audio][shared_io][prediction]") {
     FakeProvider provider;
+    provider.resume_supported = true;
     SharedIoComputePlan plan;
     REQUIRE(plan.prepare(provider,
                          {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
@@ -428,6 +652,47 @@ TEST_CASE("G3 calibration packet refuses stale and unauthenticated cells and rec
     CHECK(stale.telemetry().last_prediction_refusal == SharedIoPredictionRefusal::StaleCalibration);
     CHECK(stale.telemetry().last_fallback_reason == SharedIoFallbackReason::CalibrationStale);
     REQUIRE(stale.release());
+}
+
+TEST_CASE("overflow cannot relabel a previous lifecycle receipt on sequence reuse",
+          "[gpu_audio][shared_io][ownership][receipt-overflow]") {
+    FakeProvider provider;
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider,
+                         {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
+    constexpr auto capacity = SharedIoComputePlan::kLifecycleReceiptCapacity;
+    for (std::uint64_t sequence = 1; sequence <= capacity; ++sequence) {
+        const auto input = plan.acquire_input(sequence, 0);
+        REQUIRE(input);
+        REQUIRE(plan.submit({input->token, 0}));
+        REQUIRE(plan.drain(0) == 1);
+        const auto ready = plan.pop_completion();
+        REQUIRE(ready);
+        const auto output = plan.acquire_output(*ready);
+        REQUIRE(output);
+        REQUIRE(plan.release_output({output->token}));
+    }
+
+    // Diagnostics may keep running after the bounded log fills. Reuse the
+    // same physical slot and sequence while leaving the preparation epoch
+    // unchanged. Only this unrecorded generation is being discarded.
+    const auto repeated = plan.acquire_input(capacity, 0);
+    REQUIRE(repeated);
+    REQUIRE(plan.lifecycle_receipt_overflow());
+    const auto token = SharedIoComputePlan::SubmitToken::admit(repeated->token);
+    REQUIRE(plan.submit(token));
+    REQUIRE(plan.expire_delivery({token}));
+    REQUIRE(plan.drain(0) == 1);
+    const auto expired = plan.pop_completion();
+    REQUIRE(expired);
+    REQUIRE(plan.discard_completion(*expired));
+    const auto receipts = plan.take_lifecycle_receipts();
+    REQUIRE(receipts.size() == capacity);
+    CHECK(receipts.back().sequence == capacity);
+    CHECK(receipts.back().output_released);
+    CHECK_FALSE(receipts.back().stale);
+    CHECK_FALSE(receipts.back().discarded);
+    REQUIRE(plan.release());
 }
 
 TEST_CASE("G3 receipt overflow poisons a warmed predictor and refuses admission",
@@ -1259,6 +1524,7 @@ TEST_CASE("shared IO slot buffer capability lifetime expires with provider",
 TEST_CASE("shared IO compute plan reprimes persistent slots only after quiescence",
           "[gpu_audio][shared_io][p2]") {
     FakeProvider provider;
+    provider.resume_supported = true;
     SharedIoComputePlan plan;
     REQUIRE(plan.prepare(provider,
                          {.slots = 1, .input_bytes_per_slot = 16, .output_bytes_per_slot = 16}));
