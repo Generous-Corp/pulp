@@ -190,8 +190,9 @@ struct GpuWaveNetRealtimeNode::Impl {
         return bridge->recovery_sequence();
     }
     void latch_loss(std::uint64_t sequence) noexcept {
-        device_lost.store(true, std::memory_order_release);
+        // Delivery closes before any reader can see the loss.
         fail(detail::SharedIoRecoveryReason::ProviderLost, sequence);
+        device_lost.store(true, std::memory_order_release);
     }
     static detail::SharedIoGpuTerminalDisposition
     failed_terminal(detail::SharedIoTraceOutcome outcome) noexcept {
