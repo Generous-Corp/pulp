@@ -991,7 +991,6 @@ TEST_CASE("cli common AAX helpers classify SDKs, bundles, and validator output",
     const auto missing_validator = run_aax_validator({}, tmp.path / "Plugin.aaxplugin", false);
     REQUIRE_FALSE(missing_validator.passed);
     REQUIRE(missing_validator.exit_code == -1);
-
 }
 
 TEST_CASE("AAX saved results pass only as a completed pass with every test successful",
@@ -1007,9 +1006,9 @@ TEST_CASE("AAX saved results pass only as a completed pass with every test succe
                               R"("-2")", R"("99999999999999999999")", "2.0", "true", "null"}) {
         CAPTURE(count);
         const std::string value = count;
-        REQUIRE(aax_validator_result_error(
-                    report("\"total\":" + value + ",\"successful\":" + value)) ==
-                "result counts are not whole numbers");
+        REQUIRE(
+            aax_validator_result_error(report("\"total\":" + value + ",\"successful\":" + value)) ==
+            "result counts are not whole numbers");
     }
     REQUIRE(aax_validator_result_error(report(R"("total":"2")")) ==
             "result counts are not whole numbers");
@@ -1017,8 +1016,7 @@ TEST_CASE("AAX saved results pass only as a completed pass with every test succe
             "result reports no tests");
     REQUIRE(aax_validator_result_error(report(R"("total":"2","successful":"1")")) ==
             "not every test was successful");
-    REQUIRE(aax_validator_result_error(
-                R"({"result_status":"E_ABORTED","connection_id":"1"})") ==
+    REQUIRE(aax_validator_result_error(R"({"result_status":"E_ABORTED","connection_id":"1"})") ==
             "result status is E_ABORTED");
     REQUIRE(aax_validator_result_error(
                 R"({"result_status":"E_ABORTED","summary":{"total":"1","successful":"1"}})") ==
@@ -1138,9 +1136,8 @@ if mode == "nonzero":
                     result_paths.end());
             result_paths.push_back(result_path);
         }
-        REQUIRE(ran == std::vector<std::string>{"describe_validation", "load_unload",
-                                                "parameters", "data_model",
-                                                "parameter_traversal.random.fast"});
+        REQUIRE(ran == std::vector<std::string>{"describe_validation", "load_unload", "parameters",
+                                                "data_model", "parameter_traversal.random.fast"});
 
         // A trailing separator on the input is not doubled.
         fs::remove(runs);
@@ -1183,8 +1180,10 @@ if mode == "nonzero":
         fs::remove(runs);
         for (const auto* name :
              {"a\nquit.aaxplugin", "a\rb.aaxplugin", "a{b.aaxplugin", "a}b.aaxplugin",
-              "a[b.aaxplugin", "a]b.aaxplugin", "a,b.aaxplugin", "a: b.aaxplugin",
-              "a #b.aaxplugin", "a\x7f" "b.aaxplugin", "a\tb.aaxplugin"}) {
+              "a[b.aaxplugin", "a]b.aaxplugin", "a,b.aaxplugin", "a: b.aaxplugin", "a #b.aaxplugin",
+              "a\x7f"
+              "b.aaxplugin",
+              "a\tb.aaxplugin"}) {
             CAPTURE(name);
             const auto result = run_aax_validator(tmp.path, name, false);
             REQUIRE_FALSE(result.passed);
