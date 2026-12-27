@@ -29,6 +29,14 @@ entries. The proposed files are data. Editing a checker or resolver in
 the change cannot replace the one that judges it. The first group that
 installs the checker must leave headers, the census and registration alone.
 
+The pull-request path runs the protected base workflow. GitHub selects the
+workflow definition from the proposed merge group for a `merge_group` event.
+The merge-group result is therefore an ordinary required status consumed by
+branch protection. This PR cannot make that workflow definition or its status
+publisher protected. A protected publisher or an independent status service is
+tracked in issue 14332. Changes to these workflow definitions still require
+standing review and an exact-head verdict.
+
 The version and skill sync workflow also exercises the proposed checker
 on pull requests to `main` and `develop` and on each merge group entry.
 It compares the event commit with the merge base. The check recognizes
