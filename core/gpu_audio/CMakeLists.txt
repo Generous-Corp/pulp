@@ -54,6 +54,7 @@ target_sources(pulp-gpu-audio
         src/detail/cpu_shared_io_provider.cpp
         # Calibration records decide whether A2 may use the GPU; plain C++.
         src/detail/a2_calibration_record.cpp
+        src/detail/a2_cpu_reference.cpp
 )
 
 # In a Vellum-UI tree the GPU device layer is Vellum's provider library, which
