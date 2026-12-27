@@ -92,6 +92,7 @@ if __name__ == "__main__":
 STUBS = [
     "tools/scripts/version_bump_check.py",
     "tools/scripts/skill_sync_check.py",
+    "tools/scripts/sdk_public_surface_check.py",
     # gates.sh now fails closed when this instrument is absent; keep the
     # synthetic repository's ordinary-path stub explicit.
     "tools/scripts/vellum_boundary_lint.py",

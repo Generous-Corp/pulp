@@ -65,6 +65,17 @@ if(NOT PULP_PROFILE MATCHES "^(dev|release)$")
         "PULP_PROFILE=${PULP_PROFILE} is not a Pulp build profile; use dev or release")
 endif()
 
+# The checkout SDK keeps the watcher even with tests and development
+# environment hooks off. Replace stale and command-line values so the
+# compiler and both artifact scanners see the same profile decision.
+if(PULP_PROFILE STREQUAL "release")
+    set(PULP_RELOAD_DEV_WATCHER 0)
+else()
+    set(PULP_RELOAD_DEV_WATCHER 1)
+endif()
+set(PULP_RELOAD_DEV_WATCHER "${PULP_RELOAD_DEV_WATCHER}" CACHE INTERNAL
+    "Effective reload watcher for PULP_PROFILE" FORCE)
+
 # Every option the release profile forces OFF. The order is the report order.
 # PULP_DEV_BUILD is the on-disk UI_SCRIPT hot-reload path: a shipped image must
 # carry only the embedded editor, so the profile owns it like the exec bridge.

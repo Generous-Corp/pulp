@@ -434,8 +434,8 @@ endfunction()
 # and PULP_BRIDGE_EXEC_ENABLED (the compile definitions, when a configure sets
 # them tree-wide), with PULP_DEV_BUILD / PULP_DEV_BRIDGE_EXEC as the
 # profile-level fallbacks where tools/cmake/PulpProfiles.cmake defines them.
-# An explicit definition wins over its fallback, so -DPULP_RELOAD_DEV_WATCHER=1
-# under a release profile does not forbid the watcher it just enabled. Only
+# PulpProfiles rewrites the effective watcher every configure. Older caches
+# without it still use PULP_DEV_BUILD as the watcher fallback. Only
 # gates whose governing variable is defined contribute, so a tree that
 # predates a gate's option scans nothing it cannot know. `control-stripped`
 # is per-artifact (the control-shipping manifest decides) and never derived.

@@ -13,6 +13,15 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
+explains the public-header check in local gates. Run
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed range before pushing. The checker is deliberately not wired
+into a candidate-controlled required workflow in this policy change. A
+protected publisher or independent status service is a separate change.
+Review semantic duplication, control routing, consumer tests and installed
+contents separately.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;
@@ -253,6 +262,10 @@ on a real PR. Do them in order.
    different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |
@@ -490,7 +503,11 @@ build in the mode is not written in `build.yml`: its Configure step asks
 `release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
 reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
 that also sets each release leg's mode, and exports the answer as
-`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. Do not reintroduce a
+`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. A platform is ON only when
+it is in that list and `pulp.lock` pins a Vellum SDK for it. Adding a platform to
+the lock alone turns nothing on; list it once Pulp has been built in the mode
+there. `tools/cmake/PulpVellumUiDefault.cmake` applies the same rule in CMake, and
+`tools/scripts/test_vellum_ui_default.py` checks that the two agree. Do not reintroduce a
 `RUNNER_ARCH` test for the mode; a runner OS or architecture with no release
 platform fails the configure. The mode refuses
 the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
@@ -4444,6 +4461,18 @@ while the receipt was sound (PR 9024). Every REQUIRED context from
 (skipped/neutral count as green, as branch protection counts them); a red or
 absent one refuses and is named. Preamble refusals name their field (workflow
 name, event, head_sha, path).
+
+## Reproducing slow starts on shared macOS runners
+
+When a timeout test also needs a prior failure, verify that the failure
+marker reached the log. A busy runner can spend one second starting Python.
+Exercise deadline expiry with a real hanging child and check the log parser
+separately with the failure marker and exit status 124. A timeout after a
+failure must still fail the gate.
+
+Reserve the four combined-installer workers with CTest `PROCESSORS 4`.
+Preserve the 90-second deadline and check that every case still runs when
+investigating scheduling changes.
 
 ## A test that "fails" on the required gate may only have run out of clock
 

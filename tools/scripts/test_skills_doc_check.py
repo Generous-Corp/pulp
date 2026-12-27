@@ -121,6 +121,16 @@ class QualityGates(unittest.TestCase):
 
 
 class RenderAndRealCatalog(unittest.TestCase):
+    def test_aax_signing_default(self):
+        skill = (REPO / ".agents/skills/aax/SKILL.md").read_text(encoding="utf-8")
+        signing = skill.partition("## macOS release signing\n")[2].split("\n### ", 1)[0]
+        self.assertTrue(
+            "Default to Apple Developer ID signing. "
+            "Verify with `codesign --verify --deep --strict` "
+            "and package with `--allow-unverified-aax-wrap`." in " ".join(signing.split()),
+            "The macOS signing section must state the Apple-signed packaging default.",
+        )
+
     def test_render_is_deterministic_and_tabular(self):
         skills = [{"name": "b-skill", "summary": "does B"},
                   {"name": "a-skill", "summary": "does A"}]

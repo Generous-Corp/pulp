@@ -2291,6 +2291,12 @@ shipyard pr --title "..."                # override PR title
 shipyard pr --dry-run                    # print the plan without executing
 ```
 
+Shipyard refuses a pull request above the line limit in `[pr.size]` of
+`.shipyard/config.toml`. Pulp is trying 1,500 counted lines instead of
+Shipyard's default 1,000, until 20 pull requests above 1,000 lines have merged
+or 2027-01-10. Shipyard reads the limit from the base commit, so a branch
+cannot raise its own, and it still warns above 400 lines.
+
 `pulp pr` is a compatibility wrapper that delegates to `shipyard pr` by
 default; it is valid, but guidance should name `shipyard pr` directly so
 humans and agents understand where PR tracking state lives. Its `github` and
@@ -3943,8 +3949,8 @@ and `darwin-arm64`.
   input:
   - any `CMakeLists.txt` or `*.cmake` outside `test/` and `examples/` (the
     release profile turns both off), `tools/cmake/`, `tools/deps/`,
-    `external/`, `setup.sh`, the toolchain pins, the release workflow and matrix
-    scripts;
+    `external/`, `setup.sh`, the toolchain pins, `pulp.lock`, the release
+    workflow and matrix scripts;
   - every file a configure-reachable CMake file names through
     `${CMAKE_SOURCE_DIR}/`, `${PROJECT_SOURCE_DIR}/` and the other source-dir
     variables (scripts it `execute_process`es, data it `file(READ)`s,

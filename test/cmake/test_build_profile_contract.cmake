@@ -134,6 +134,32 @@ if(NOT _result EQUAL 0)
     message(FATAL_ERROR "release profile refused a cache whose options were passed OFF:\n${_output}")
 endif()
 
+# Reuse one cache across profile changes. Test both the CLI's cache input
+# and the scanner's in-scope CMake variables, including conflicting -D flags.
+function(_check_reload profile dev_build watcher expected_gates)
+    set(_flags ${_offs})
+    list(REMOVE_ITEM _flags "-DPULP_DEV_BUILD=OFF")
+    _configure(reload _result _output ${_flags} "-DPULP_PROFILE=${profile}"
+        "-DPULP_DEV_BUILD=${dev_build}" ${ARGN})
+    if(NOT _result EQUAL 0)
+        message(FATAL_ERROR "reload profile configure failed:\n${_output}")
+    endif()
+    _cache_value(reload PULP_RELOAD_DEV_WATCHER _value)
+    file(READ "${FIXTURE_DIR}/reload/scan-gates.txt" _gates)
+    list(FILTER _gates INCLUDE REGEX "^(reload-ship|dev-env-off)$")
+    if(NOT "${_value}" STREQUAL "${watcher}" OR NOT "${_gates}" STREQUAL "${expected_gates}")
+        message(FATAL_ERROR
+            "${profile} dev-build=${dev_build}: watcher='${_value}' gates='${_gates}', "
+            "expected '${watcher}' and '${expected_gates}'")
+    endif()
+endfunction()
+_check_reload(dev OFF 1 "dev-env-off")
+_check_reload(dev ON 1 "" -DPULP_RELOAD_DEV_WATCHER:BOOL=OFF)
+_check_reload(release OFF 0 "reload-ship;dev-env-off" -DPULP_RELOAD_DEV_WATCHER:STRING=1)
+_check_reload(dev OFF 1 "dev-env-off")
+_check_reload(release OFF 0 "reload-ship;dev-env-off")
+_check_reload(release ON 0 "reload-ship" -DPULP_PROFILE_ALLOW_OVERRIDE=ON)
+
 # (c) the override flag allows the contradiction with a warning naming it.
 _configure(override _result _output
     -DPULP_PROFILE=release -DPULP_PROFILE_ALLOW_OVERRIDE=ON -DPULP_DEV_BRIDGE_EXEC=ON)

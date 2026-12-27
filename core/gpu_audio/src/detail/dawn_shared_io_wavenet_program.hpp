@@ -30,6 +30,8 @@ class DawnSharedIoWavenetProgram final : public SharedIoPreparedProgram {
                  std::span<const SlotBufferHandle> slots) noexcept override;
     bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
                 std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override;
+    bool reprime_when_quiescent() noexcept override;
+    bool recycle_when_quiescent() noexcept override;
     bool release() noexcept override;
     // Zeroes this program's causal history on the provider and sets the next
     // block's stream position; see DawnSharedIoProvider::reset_wavenet_history.

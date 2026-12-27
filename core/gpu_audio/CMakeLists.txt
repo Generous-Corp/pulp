@@ -52,7 +52,29 @@ target_sources(pulp-gpu-audio
         src/detail/shared_io_trace.cpp
         # Host-memory shared-I/O provider; Dawn-free, built on every platform.
         src/detail/cpu_shared_io_provider.cpp
+        # Calibration records decide whether A2 may use the GPU; plain C++.
+        src/detail/a2_calibration_record.cpp
+        src/detail/a2_cpu_reference.cpp
+        src/detail/a2_running_facts.cpp
 )
+
+# An A2 calibration is valid only for the exact source it was measured with. The
+# stamp is off by default, because it relinks this library after every commit.
+# A library without it can never use A2 on the GPU.
+option(PULP_GPU_AUDIO_STAMP_SOURCE "Record the source commit in pulp-gpu-audio" OFF)
+if(PULP_GPU_AUDIO_STAMP_SOURCE)
+    set(_pulp_gpu_audio_stamp "${CMAKE_CURRENT_BINARY_DIR}/source_stamp/a2_source_stamp.inc")
+    add_custom_target(pulp-gpu-audio-source-stamp
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PULP_ROOT_DIR}"
+            "-DOUTPUT=${_pulp_gpu_audio_stamp}"
+            -P "${PULP_ROOT_DIR}/tools/cmake/PulpSourceStamp.cmake"
+        BYPRODUCTS "${_pulp_gpu_audio_stamp}"
+        VERBATIM)
+    add_dependencies(pulp-gpu-audio pulp-gpu-audio-source-stamp)
+    target_include_directories(pulp-gpu-audio PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/source_stamp")
+    target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_SOURCE_STAMP=1)
+endif()
 
 # In a Vellum-UI tree the GPU device layer is Vellum's provider library, which
 # pulp::gpu-device links there (PulpVellumUiInTree.cmake). It exports the wgpu
@@ -67,7 +89,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     # and Metal linkage out of non-Apple and iOS builds.
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_mac.mm)
     target_link_libraries(pulp-gpu-audio PRIVATE "-framework Metal" "-framework IOKit"
-                          "-framework CoreFoundation" objc)
+                          "-framework QuartzCore" "-framework CoreFoundation" objc)
 else()
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_stub.cpp)
 endif()

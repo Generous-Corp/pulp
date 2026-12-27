@@ -6,17 +6,17 @@ A JS-scripted subtractive synthesizer running on Android with GPU rendering, dem
 - **QuickJS** scripted UI (the entire widget layout is defined in JavaScript)
 - **Oboe** audio synthesis with lock-free parameter sync
 - **30+ interactive widgets**: knobs, faders, toggles, XY pad, meter
-- **AChoreographer** VSYNC render loop on a dedicated render thread
+- **Vellum** window host that draws at each VSYNC on the main thread
 
 ## Architecture
 
 ```
 JavaScript (QuickJS)          C++ (Pulp core)
-├── synth_ui.js              ├── gpu_surface_android.cpp
-│   ├── createKnob()         │   ├── Dawn/Vulkan init
-│   ├── createFader()        │   ├── Skia Graphite rendering
-│   ├── createToggle()       │   ├── AChoreographer render loop
-│   └── createXYPad()        │   └── Touch → View routing
+├── synth_ui.js              ├── demo_synth_screen.cpp
+│   ├── createKnob()         │   ├── Vellum window host
+│   ├── createFader()        │   ├── Controls → SynthParams
+│   ├── createToggle()       │   ├── Oscilloscope and level meter
+│   └── createXYPad()        │   └── File drop and drag-out
 │                            │
 │   WidgetBridge ──────────→ ├── demo_synth.cpp
 │   (JS → C++ widgets)      │   ├── Oboe audio stream
@@ -27,8 +27,8 @@ JavaScript (QuickJS)          C++ (Pulp core)
 Kotlin                       Shared Atomics
 ├── PulpActivity             ├── SynthParams
 ├── PulpSurfaceView          │   ├── osc_pitch, osc_detune...
-│   ├── Render thread        │   ├── filter_cutoff, filter_reso...
-│   │   └── Looper           │   └── env_attack, env_decay...
+│   ├── Surface and insets   │   ├── filter_cutoff, filter_reso...
+│   ├── File drag and drop   │   └── env_attack, env_decay...
 │   └── Touch dispatch       │
 └── PulpAudioFocus           └── UI writes → Audio reads (relaxed)
 ```
@@ -37,11 +37,11 @@ Kotlin                       Shared Atomics
 
 | File | Purpose |
 |------|---------|
-| `synth_ui.js.h` | Embedded JS UI script (the entire synth layout) |
-| `gpu_surface_android.cpp` | Dawn/Vulkan surface, render loop, touch routing, label drawing |
+| `synth_ui.js` | JS UI script, an asset of the app (the entire synth layout) |
+| `demo_synth_screen.cpp` | The screen: Vellum host, script, scope and meter |
 | `demo_synth.cpp` | Oboe audio: oscillators, filter, envelope, peak metering |
 | `demo_synth.hpp` | Shared atomic parameters (lock-free UI → audio sync) |
-| `PulpSurfaceView.kt` | SurfaceView with render thread, safe area insets |
+| `PulpSurfaceView.kt` | SurfaceView: surface lifecycle, touch, safe area insets |
 | `PulpActivity.kt` | Activity lifecycle, audio focus management |
 
 ## The JS UI
@@ -64,7 +64,7 @@ createToggle("osc1", "toggle-row");
 setValue("osc1", 1.0);  // ON
 ```
 
-QuickJS executes this on Android. If JS fails, the app falls back to an equivalent C++ widget hierarchy.
+QuickJS executes this on Android.
 
 ## Controls
 
@@ -95,8 +95,9 @@ cmake -S . -B build-android \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build build-android -j$(nproc)
 
-# Build APK
-cd android && ./gradlew assembleDebug
+# Build APK. The screen needs an installed Vellum SDK with Android support in
+# CMAKE_PREFIX_PATH. Without the property the app shows a blank surface.
+cd android && ./gradlew assembleDebug -Ppulp.android.vellumUi=true
 
 # Launch emulator (MUST use -gpu host for stable audio)
 QEMU_AUDIO_DRV=coreaudio emulator -avd <avd> -gpu host -no-snapshot &
@@ -110,7 +111,7 @@ adb shell am start -n com.pulp.app/com.pulp.PulpActivity
 
 - **Always use `-gpu host`** (not `swiftshader_indirect`). SwiftShader is a CPU rasterizer that starves the audio HAL.
 - **`QEMU_AUDIO_DRV=coreaudio`** is required on macOS for the audio pipe to work.
-- Dawn shader compilation takes ~2s on device, ~15s on emulator. The render thread with Looper prevents ANR.
+- The first start blocks the main thread for about 1 s on the emulator with `-gpu host`.
 
 ## Runtime Permissions
 

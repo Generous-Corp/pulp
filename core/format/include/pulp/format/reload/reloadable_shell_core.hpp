@@ -41,8 +41,8 @@
 /// DSP behind a stable contract hot-swaps. This is by design (the host has
 /// already cached the parameter list).
 ///
-/// Logic path resolution (in order): the explicit constructor argument, else the
-/// `PULP_RELOAD_LOGIC_PATH` environment variable, else the empty path (the shell
+/// An explicit constructor path takes precedence. Only development builds
+/// consult `PULP_RELOAD_LOGIC_PATH` before falling back to an empty path (the shell
 /// runs as passthrough with no parameters and logs a clear diagnostic, for example when the
 /// host scanned the plugin before the developer built the logic library).
 
@@ -91,6 +91,9 @@
 #if !defined(PULP_RELOAD_DEV_WATCHER)
 #define PULP_RELOAD_DEV_WATCHER 1
 #endif
+#if !defined(PULP_RELOAD_DEV_ENV)
+#define PULP_RELOAD_DEV_ENV PULP_RELOAD_DEV_WATCHER
+#endif
 
 namespace pulp::format::reload {
 
@@ -104,9 +107,14 @@ class ReloadableShellCore : public Processor {
     static constexpr double kCrossfadeMs = 12.0;
 
     /// @param logic_path path to the logic shared library. Empty → resolve from
-    /// the `PULP_RELOAD_LOGIC_PATH` environment variable.
+    /// `PULP_RELOAD_LOGIC_PATH` only when both the development watcher and
+    /// environment hooks are enabled. Otherwise the shell passes audio through.
     explicit ReloadableShellCore(std::string logic_path = {})
+#if PULP_RELOAD_DEV_WATCHER && PULP_RELOAD_DEV_ENV
         : logic_path_(resolve_logic_path(std::move(logic_path))) {
+#else
+        : logic_path_(std::move(logic_path)) {
+#endif
         load_initial();
     }
 
@@ -196,6 +204,7 @@ class ReloadableShellCore : public Processor {
     /// in dev. Set BEFORE prepare() so the controller adopts it; a call after
     /// prepare() takes effect on the next prepare()/re-emplace.
     void set_reload_trust_policy(ReloadTrustPolicy policy) {
+#if PULP_RELOAD_DEV_WATCHER
         std::lock_guard<std::mutex> g(controller_mutex_);
         reload_trust_policy_ = std::move(policy);
         if (controller_) {
@@ -205,6 +214,9 @@ class ReloadableShellCore : public Processor {
             if (live)
                 controller_->set_baseline(*live);
         }
+#else
+        (void)policy;
+#endif
     }
 
     // The host caches latency once (for plugin-delay compensation), so it is part
@@ -297,6 +309,7 @@ class ReloadableShellCore : public Processor {
     /// Force a reload now (e.g. a "reload" UI command), bypassing the mtime
     /// gate. Runs on the CALLING thread and must not be the audio thread.
     ReloadOutcome reload_now() {
+#if PULP_RELOAD_DEV_WATCHER
         ReloadOutcome outcome;
         std::function<void()> on_reloaded;
         {
@@ -313,6 +326,9 @@ class ReloadableShellCore : public Processor {
         if (on_reloaded)
             on_reloaded(); // fire AFTER releasing the lock (re-entrant-safe)
         return outcome;
+#else
+        return {ReloadOutcome::Status::RejectedLoadFailed, "not prepared"};
+#endif
     }
 
     const std::string& logic_path() const {
@@ -369,6 +385,7 @@ class ReloadableShellCore : public Processor {
     }
 
   private:
+#if PULP_RELOAD_DEV_WATCHER && PULP_RELOAD_DEV_ENV
     static std::string resolve_logic_path(std::string explicit_path) {
         if (!explicit_path.empty())
             return explicit_path;
@@ -376,6 +393,7 @@ class ReloadableShellCore : public Processor {
             return std::string(env);
         return {};
     }
+#endif
 
     // Copy the watched logic to a private, uniquely-named sibling and return that
     // path; the initial image is loaded from it so the live mapping never sits on
@@ -421,8 +439,12 @@ class ReloadableShellCore : public Processor {
     void load_initial() {
         descriptor_ = default_descriptor();
         if (logic_path_.empty()) {
+#if PULP_RELOAD_DEV_WATCHER && PULP_RELOAD_DEV_ENV
             runtime::log_info("[reload-shell] no logic path (set PULP_RELOAD_LOGIC_PATH "
                               "or pass one); running as passthrough");
+#else
+            runtime::log_info("[reload-shell] no logic path (pass one); running as passthrough");
+#endif
             return;
         }
         // Load the initial image from a PRIVATE staged copy, never the watched
@@ -440,6 +462,7 @@ class ReloadableShellCore : public Processor {
         // overwritten freely. (The reload path already stages every version; see
         // ReloadController. macOS tolerates the in-place overwrite, so this only
         // bites on Linux.)
+#if PULP_RELOAD_DEV_WATCHER
         // Read the watched file's mtime BEFORE copying it. The baseline pairs this
         // mtime with the hash of the bytes staged below; a build that lands
         // after this read leaves the baseline at {old mtime, staged hash}, which
@@ -448,10 +471,13 @@ class ReloadableShellCore : public Processor {
         // poll() would then treat the new build as already seen.
         std::error_code mtime_ec;
         const auto loaded_mtime = std::filesystem::last_write_time(logic_path_, mtime_ec);
+#endif
         const std::string load_path = stage_initial(logic_path_);
+#if PULP_RELOAD_DEV_WATCHER
         // The version now live is the staged bytes; the watcher's baseline.
         if (const auto hash = ReloadController::content_hash(load_path); hash && !mtime_ec)
             loaded_baseline_ = ReloadController::Baseline{loaded_mtime, *hash};
+#endif
 
         // Same fail-closed gate sequence the reload transaction uses (single
         // source of truth: gate_logic_image). On rejection we degrade to

@@ -1,18 +1,16 @@
 {
  "name": "pulp-test-threejs-bridge",
  "record": {
-  "data": "undeclared",
-  "detected_sources": [
-   "test/web-compat/test_threejs_bridge.cpp"
+  "data": "declared",
+  "detected_sources": [],
+  "inputs": [
+   "tools/cmake/threejs-runtime-manifest.json"
   ],
-  "inputs": [],
   "kind": "compiled",
   "sources": [
    "test/web-compat/test_threejs_bridge.cpp"
   ],
-  "undeclared_sources": [
-   "test/web-compat/test_threejs_bridge.cpp"
-  ]
+  "undeclared_sources": []
  },
  "scanned": true
 }

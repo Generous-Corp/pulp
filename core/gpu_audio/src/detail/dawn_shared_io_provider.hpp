@@ -2,6 +2,7 @@
 
 #include "shared_io_wavenet_spec.hpp"
 #include "shared_io_arena.hpp"
+#include "shared_io_provider_identity.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -87,10 +88,18 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         // gets a per-slot timestamp query and an asynchronous mapped readback.
         // The default remains completely query/map-free.
         bool enable_timestamps = false;
-        // Wait budget for each drain() call; zero keeps the 15 s default. On
-        // expiry drain() abandons to quarantine: the device is destroyed and
-        // every slot stays pinned until a later drain() observes disposal.
+        // Budget for each drain() and the WaveNet reset queue wait. Zero uses
+        // the 15 s cap. A reset timeout forbids reuse and pins the program
+        // until the callback runs. A drain timeout also destroys the device
+        // and pins every slot until a later drain observes disposal.
         std::uint64_t drain_budget_ns = 0;
+        // Test-only: replace single lookups of the native observer, for an
+        // adapter that reports `adapter_device_id`.
+        struct NativeDeviceOverride {
+            NativeLookupsForTesting lookups;
+            std::uint32_t adapter_device_id = 0;
+        };
+        std::optional<NativeDeviceOverride> native_device_for_testing;
     };
 
     struct CreateResult {
@@ -114,6 +123,7 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::uint64_t host_frees = 0;
         std::uint64_t drain_calls = 0;
         std::uint64_t failed_drains = 0;
+        std::uint64_t wavenet_resets_completed = 0;
         std::uint64_t terminal_busy_retries = 0;
         std::uint64_t fault_injections = 0;
         std::uint64_t process_events_calls = 0;
@@ -150,7 +160,10 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::string backend;
         // Native runtime identity is observed independently from AdapterInfo.
         std::string native_runtime_name;
+        std::string native_runtime_backend;
         std::string native_runtime_revision;
+        std::uint64_t native_runtime_registry_id = 0;
+        std::uint64_t native_runtime_device_id = 0;
         std::uint32_t vendor_id = 0;
         std::uint32_t device_id = 0;
     };
@@ -192,6 +205,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     AdapterIdentity adapter_identity() const;
     std::string dawn_revision() const;
     SharedIoProviderIdentity provider_identity() const noexcept override;
+    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
+        return &calibration_identity_;
+    }
     SharedIoProviderCapabilities provider_capabilities() const noexcept override;
     // Quiescent only: no slots/programs/futures; failed device cannot be reused.
     bool reconfigure_storage_kind(StorageKind kind) noexcept;
@@ -208,12 +224,16 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     // Zeroes the prepared WaveNet program's causal history and sets the stream
     // position of the next block (for a host reset or a transport jump). Only
     // while no submission is in flight; returns false otherwise or when no
-    // WaveNet program is prepared. Ordered on the queue before the next submit.
+    // WaveNet program is prepared. Control thread only. Waits for validation
+    // and queue completion before the stream can resume or be released.
     bool reset_wavenet_history(std::uint32_t next_position = 0) noexcept;
+    // Pool-only operation. Preserve the rings and device position, and
+    // accept the next borrower's initial sequence after physical retirement.
+    bool restart_wavenet_sequence() noexcept;
     // Diagnostic readback of the WaveNet program's device stream position (the
     // sample index of the next block). Blocks until the read completes or a
-    // 2 s deadline passes; host-thread test and diagnostic use only, while no
-    // submission is in flight.
+    // 2 s deadline passes; host-thread test and diagnostic use only, while the
+    // provider is reusable and no submission is in flight.
     bool read_wavenet_stream_position(std::uint32_t& position) noexcept;
 
   private:
@@ -227,6 +247,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     struct Impl;
     explicit DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
+    // This provider is bound to one initialized device for its entire lifetime.
+    const SharedIoProviderIdentity calibration_identity_;
 };
 
 } // namespace pulp::gpu_audio::detail
