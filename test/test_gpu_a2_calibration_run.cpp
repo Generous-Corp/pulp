@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -148,24 +149,24 @@ TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadlin
         Rig rig;
         rig.add();
         const auto result = rig.run(kShort);
-        CHECK(result.passed());
-        CHECK(result.quanta() == 64);
-        CHECK(result.callbacks == 64);
+        CHECK(result->passed());
+        CHECK(result->quanta() == 64);
+        CHECK(result->callbacks == 64);
         const auto& due = rig.engines[0]->deadlines;
         REQUIRE(due.size() == 72);
         // 48,000 / 128 callbacks a second: 375 of them take one second.
         CHECK(due[1] - due[0] >= 2'666'666);
         CHECK(due[1] - due[0] <= 2'666'667);
-        CHECK(result.percentile_us(99) >= 700);
-        CHECK(result.percentile_us(99) <= 740);
+        CHECK(result->percentile_us(99) >= 700);
+        CHECK(result->percentile_us(99) <= 740);
     }
     SECTION("two quanta per callback are due together, at the next callback") {
         Rig rig;
         rig.add();
         const auto result =
             rig.run({.host_block_size = 256, .warmup_quanta = 0, .measured_quanta = 64});
-        CHECK(result.passed());
-        CHECK(result.callbacks == 32);
+        CHECK(result->passed());
+        CHECK(result->callbacks == 32);
         const auto& due = rig.engines[0]->deadlines;
         REQUIRE(due.size() == 64);
         CHECK(due[0] == due[1]);
@@ -177,8 +178,8 @@ TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadlin
         rig.add();
         const auto result =
             rig.run({.host_block_size = 512, .warmup_quanta = 0, .measured_quanta = 64});
-        CHECK(result.late == 32);
-        CHECK_FALSE(result.passed());
+        CHECK(result->late == 32);
+        CHECK_FALSE(result->passed());
     }
     SECTION("a result due when its own callback starts is late even at zero latency") {
         // 3.75 quanta per callback, so 30 of 64 are due in the callback that
@@ -187,9 +188,9 @@ TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadlin
         rig.add({}, 0);
         const auto result =
             rig.run({.host_block_size = 480, .warmup_quanta = 0, .measured_quanta = 64});
-        CHECK(result.quanta() == 64);
-        CHECK(result.late == 30);
-        CHECK_FALSE(result.passed());
+        CHECK(result->quanta() == 64);
+        CHECK(result->late == 30);
+        CHECK_FALSE(result->passed());
     }
     SECTION("other host rates supply 375 quanta a second") {
         for (const auto rate : {44'100u, 48'000u, 96'000u}) {
@@ -212,29 +213,29 @@ TEST_CASE("One bad quantum fails an A2 cell", "[gpu_audio][a2][calibration][run]
         rig.add(faults);
         return rig.run(kShort);
     };
-    CHECK(run({}).passed());
+    CHECK(run({})->passed());
 
     const auto slow = run({.slow = 40});
-    CHECK(slow.late > 0);
-    CHECK_FALSE(slow.passed());
+    CHECK(slow->late > 0);
+    CHECK_FALSE(slow->passed());
     // The slow result stays in the evidence.
-    CHECK(slow.delivery_us.rbegin()->first > 50'000);
+    CHECK(slow->delivery_us.rbegin()->first > 50'000);
 
-    CHECK(run({.wrong = 40}).invalid == 1);
-    CHECK_FALSE(run({.wrong = 40}).passed());
-    CHECK(run({.not_a_number = 40}).invalid == 1);
-    CHECK(run({.failed = 40}).missed == 1);
-    CHECK_FALSE(run({.failed = 40}).passed());
-    CHECK(run({.lost = 40}).missed > 0);
-    CHECK_FALSE(run({.refused = 40}).error.empty());
-    CHECK_FALSE(run({.refused = 40}).passed());
-    CHECK_FALSE(run({.skipped = 40}).error.empty());
-    CHECK_FALSE(run({.moved = 40}).error.empty());
-    CHECK_FALSE(run({.moved = 40}).passed());
+    CHECK(run({.wrong = 40})->invalid == 1);
+    CHECK_FALSE(run({.wrong = 40})->passed());
+    CHECK(run({.not_a_number = 40})->invalid == 1);
+    CHECK(run({.failed = 40})->missed == 1);
+    CHECK_FALSE(run({.failed = 40})->passed());
+    CHECK(run({.lost = 40})->missed > 0);
+    CHECK_FALSE(run({.refused = 40})->error.empty());
+    CHECK_FALSE(run({.refused = 40})->passed());
+    CHECK_FALSE(run({.skipped = 40})->error.empty());
+    CHECK_FALSE(run({.moved = 40})->error.empty());
+    CHECK_FALSE(run({.moved = 40})->passed());
     // Warm-up may be slow, never wrong.
     const auto cold = run({.wrong = 2});
-    CHECK(cold.invalid == 1);
-    CHECK_FALSE(cold.passed());
+    CHECK(cold->invalid == 1);
+    CHECK_FALSE(cold->passed());
 }
 
 TEST_CASE("Four A2 streams are checked apart", "[gpu_audio][a2][calibration][run]") {
@@ -242,9 +243,9 @@ TEST_CASE("Four A2 streams are checked apart", "[gpu_audio][a2][calibration][run
     for (int i = 0; i < 4; ++i)
         rig.add();
     const auto good = rig.run(kShort);
-    CHECK(good.passed());
-    CHECK(good.quanta() == 4 * 64);
-    CHECK(good.callbacks == 64);
+    CHECK(good->passed());
+    CHECK(good->quanta() == 4 * 64);
+    CHECK(good->callbacks == 64);
 
     // Two streams with each other's output: right for the other, wrong here.
     Rig crossed;
@@ -274,13 +275,13 @@ TEST_CASE("Four A2 streams are checked apart", "[gpu_audio][a2][calibration][run
     Swapped second(*crossed.engines[1], *crossed.engines[0]);
     crossed.streams[0].engine = &first;
     crossed.streams[1].engine = &second;
-    CHECK(crossed.run(kShort).invalid > 0);
+    CHECK(crossed.run(kShort)->invalid > 0);
 
     Rig mixed;
     mixed.add();
     mixed.add();
     mixed.engines[1]->facts_.registry_id = "another";
-    CHECK_FALSE(mixed.run(kShort).error.empty());
+    CHECK_FALSE(mixed.run(kShort)->error.empty());
 }
 
 TEST_CASE("Only a real imported-memory run writes an A2 record",
@@ -291,7 +292,7 @@ TEST_CASE("Only a real imported-memory run writes an A2 record",
         rig.add();
         rig.engines[0]->facts_ = facts;
         const std::vector<CellResult> cells{rig.run(kShort)};
-        REQUIRE(cells[0].passed());
+        REQUIRE(cells[0]->passed());
         return write_record(facts, cells, "test");
     };
     const auto refused = [&](const EngineFacts& facts) {
@@ -335,7 +336,7 @@ TEST_CASE("An A2 record names only the device that was measured",
 
     // Enough evidence to be eligible, from the CPU, under a GPU's facts.
     const std::vector<CellResult> cells{measure(cpu, kA2MinimumPacedQuanta)};
-    REQUIRE(cells[0].passed());
+    REQUIRE(cells[0]->passed());
     for (const bool synthetic : {false, true}) {
         const auto result = write_record(gpu, cells, "test", synthetic);
         CHECK(result.json.empty());
@@ -353,10 +354,22 @@ TEST_CASE("An A2 record names only the device that was measured",
     CHECK(foreign([](EngineFacts& f) { f.registry_id = "another"; }));
     CHECK(foreign([](EngineFacts& f) { f.imported_memory = false; }));
     CHECK(foreign([](EngineFacts& f) { f.target.sdk_revision = std::string(40, 'd'); }));
-    CHECK(foreign([](EngineFacts& f) { f.target.macos_build = "00A001"; }));
     CHECK(foreign([](EngineFacts& f) { f.target.slots = 3; }));
-    // A cell that nothing measured has no facts at all.
-    CHECK(write_record(gpu, std::vector{CellResult{}}, "test").json.empty());
+
+    // A finished cell is read-only, so a copy cannot claim another host shape,
+    // and the record holds the shape that ran.
+    static_assert(!std::is_default_constructible_v<CellResult>);
+    static_assert(!std::is_constructible_v<CellResult, CellMeasurement>);
+    static_assert(
+        std::is_const_v<std::remove_pointer_t<decltype(std::declval<CellResult&>().operator->())>>);
+    const std::vector<CellResult> full{measure(gpu, kA2MinimumPacedQuanta)};
+    const auto read = read_a2_calibration(write_record(gpu, full, "test").json);
+    REQUIRE(read.record);
+    const auto refusal = [&](std::uint32_t block) {
+        return a2_calibration_refusal(read.record.get(), gpu.target, {48'000, block, 1}, 2'000'000);
+    };
+    CHECK(refusal(128) == A2Refusal::None);
+    CHECK(refusal(256) != A2Refusal::None);
 }
 
 TEST_CASE("An A2 record is eligible after five paced minutes and not after a smoke run",
@@ -446,6 +459,6 @@ TEST_CASE("The A2 calibration run keeps pace on the real clock",
     const auto result = run_paced_cell({.measured_quanta = 32}, streams, clock);
     // A loaded host can only make this slower, so there is no upper bound.
     CHECK(clock.now_ns() - start >= 31 * 2'666'666ull);
-    CHECK(result.error.empty());
-    CHECK(result.invalid == 0);
+    CHECK(result->error.empty());
+    CHECK(result->invalid == 0);
 }

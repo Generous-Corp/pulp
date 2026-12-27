@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pulp::test::a2 {
@@ -82,10 +83,9 @@ struct CellPlan {
     float tolerance = 1e-4f;
 };
 
-struct CellResult;
-CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
-
-struct CellResult {
+struct CellMeasurement {
+    // What every stream reported before and after the run.
+    EngineFacts facts;
     gpu_audio::detail::A2HostCell host;
     std::uint64_t callbacks = 0; // that ran measured quanta
     std::map<std::uint64_t, std::uint64_t> delivery_us;
@@ -104,15 +104,6 @@ struct CellResult {
     std::uint64_t quanta() const;
     std::uint64_t percentile_us(std::uint64_t percent) const;
     bool passed() const;
-    // What every stream reported before and after the run. Only the run sets
-    // it, so a record cannot name a device that was not measured.
-    const std::optional<EngineFacts>& facts() const {
-        return facts_;
-    }
-
-  private:
-    friend CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
-    std::optional<EngineFacts> facts_;
 };
 
 // When callback `index` starts, from the start of the run, and how many whole
@@ -121,10 +112,26 @@ struct CellResult {
 std::uint64_t callback_start_ns(const CellPlan&, std::uint64_t index);
 std::uint64_t quanta_through(const CellPlan&, std::uint64_t index);
 
+class CellResult;
+
 // Runs every stream at once at the real callback rate. The quanta of one
 // callback are submitted together, and each is due when the callback that takes
 // it starts.
 CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+
+// A finished run, read-only. Only run_paced_cell makes one, so a record cannot
+// name a device, a host shape or a count that was not measured.
+class CellResult {
+  public:
+    const CellMeasurement* operator->() const {
+        return &measured_;
+    }
+
+  private:
+    friend CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+    explicit CellResult(CellMeasurement measured) : measured_(std::move(measured)) {}
+    CellMeasurement measured_;
+};
 
 // Back to back, with every slot kept full. It shows how much room there is. It
 // says nothing about deadlines, so it is a type that write_record cannot take.
