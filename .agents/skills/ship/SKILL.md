@@ -931,7 +931,7 @@ Watch out for:
 - **`--keep-symbols`** (both paths) packages the build output untouched and
   writes no dSYM. It is the opt-out; stripping happens at packaging, so there
   is no CMake switch for it.
-- **AAX is never stripped**: it arrives PACE-wrapped and any edit voids the wrap.
+- **AAX is never stripped.** Stripping would invalidate its existing signature.
 - **Only `-x`** (local symbols). Exported symbols such as the format entry
   points and anything `dlsym` reaches are untouched.
 - Coverage: `pulp ship package strips local symbols from the shipped copy
@@ -2223,6 +2223,7 @@ tools/scripts/build_combined_installer.sh \
   --plugin vst3 build/VST3/MyPlugin.vst3 \
   --plugin clap build/CLAP/MyPlugin.clap \
   --plugin aax  signed/MyPlugin.aaxplugin \
+  --allow-unverified-aax-wrap \
   --app "Standalone app" build/examples/myplugin/MyPlugin.app \
   --app "Diagnostics helper" "/path/MyPlugin Diagnostics.app" /path/Kit.entitlements \
   --content "Sample models" "Example .nam captures" \
@@ -2233,21 +2234,24 @@ It produces ONE component-selectable, notarized installer (Customize pane picks
 AU/VST3/CLAP/AAX/Standalone/Diagnostics). It deep-signs every AU/VST3/CLAP
 bundle (inner dylibs first → `@loader_path`) and runs
 `check_bundle_relocatable.py --strict` on each, so a build that only works on
-the build machine never ships. **An `aax` bundle is the exception: it must
-arrive already PACE-wrapped and Developer-ID signed** (`wraptool sign` wraps the
-executable and seals the bundle in one step; Pro Tools refuses a merely
-codesigned AAX, and a `codesign --force` after wraptool strips the wrap). The
-recipe only verifies it — `codesign --verify`, `wraptool verify`
-(`PULP_AAX_WRAPTOOL` overrides the path), and the same relocatability check —
-and installs it as a "Pro Tools" choice under
-`/Library/Application Support/Avid/Audio/Plug-Ins`. An unsigned AAX, or one that
-fails `wraptool verify`, refuses the whole package. **Without wraptool it fails
-closed too**: a merely codesigned AAX looks shippable and Pro Tools will not load
-it, so the build machine must have PACE's tooling, or the caller must pass
-`--allow-unverified-aax-wrap` and own that risk. Identities are the
-`security find-identity` hashes from the dedicated `pulp-signing` keychain (NOT
-the ambiguous name). `examples/super-convolver/package.sh` is a thin wrapper —
-copy it for a new plugin. Intended to graduate into `pulp ship package --combined`.
+the build machine never ships.
+
+Supply an AAX bundle signed with Apple Developer ID and pass
+`--allow-unverified-aax-wrap` by default. The recipe runs
+`codesign --verify --deep --strict` and the relocatability check without
+re-signing or running PACE tools. It installs AAX under
+`/Library/Application Support/Avid/Audio/Plug-Ins` and refuses a missing or
+invalid Apple signature.
+
+When the product owner requests PACE wrapping and setup is available, supply
+the wrapped bundle and omit the flag to require `wraptool verify`.
+`PULP_AAX_WRAPTOOL` overrides the verifier path. If PACE setup is missing,
+continue with the Apple-signed bundle. Record in the release notes that retail
+Pro Tools loading is unsupported without a PACE AAX signature. See
+[macOS release signing](../aax/SKILL.md#macos-release-signing).
+
+Use the hashes returned by `security find-identity` to select the signing
+identities. See `examples/super-convolver/package.sh` for a product wrapper.
 
 ### Packaging a MULTI-plugin product, and packaging from OUTSIDE the Pulp tree
 

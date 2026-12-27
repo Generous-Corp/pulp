@@ -496,8 +496,9 @@ struct GpuNeuralRealtimeNode::Impl {
         return pending_count != 0 ? pending_ring[pending_head].stamp.sequence : next_input;
     }
     void latch_loss(std::uint64_t at) noexcept {
-        device_lost.store(true, std::memory_order_release);
+        // Delivery closes before any reader can see the loss.
         fail(detail::SharedIoRecoveryReason::ProviderLost, at);
+        device_lost.store(true, std::memory_order_release);
     }
     // Device loss is the root cause of the failures and silence it produces,
     // so once observed it replaces those latched symptoms. Independent causes

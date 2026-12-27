@@ -4,7 +4,7 @@
 
 #include "nam_tcn_artifact.hpp"
 
-#include <pulp/gpu_audio/gpu_audio_capability.hpp>
+#include <pulp/gpu_audio/gpu_audio_types.hpp>
 #include <pulp/signal/fft.hpp>
 
 #include <algorithm>

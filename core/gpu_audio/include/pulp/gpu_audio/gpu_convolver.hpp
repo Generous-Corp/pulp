@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -326,6 +327,11 @@ class GpuConvolver : public GpuAudioNode {
     // Pipelined path: submit the packed block into slot `slot_index` without
     // waiting; it is judged when due, pipeline_blocks calls later.
     void submit_staged_readback(StagedReadbackState& staged, std::size_t slot_index);
+    // The clock the staged worker reads for its in-block wait, its due times and
+    // its CPU cost: steady_clock, unless a test replaces it after prepare() to
+    // run those decisions in scripted time. `now` receives `context`.
+    using StagedClockFn = std::chrono::steady_clock::time_point (*)(void* context);
+    void set_staged_clock(StagedClockFn now, void* context) noexcept;
     // Choose the staged pipeline depth from the prepared device and policy and
     // size its slots. Called at the end of prepare(); a test that swaps in a
     // scripted device calls it again before the node is attached.
