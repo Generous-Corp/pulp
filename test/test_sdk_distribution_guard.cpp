@@ -1,10 +1,12 @@
 #include "support/unique_temp_dir.hpp"
+#include "support/vellum_provider_fixture.hpp"
 #include "tools/cli/sdk_distribution_guard.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 
 namespace fs = std::filesystem;
 
@@ -50,7 +52,8 @@ TEST_CASE("release tools reject a source build with Vellum D15", "[cli][sdk][shi
     REQUIRE(error.find("development-only Vellum D15") != std::string::npos);
 }
 
-TEST_CASE("distribution artifact scan finds a nested Vellum D15 runtime", "[cli][sdk][ship]") {
+TEST_CASE("distribution artifact scan rejects Vellum D15 under Contents/MacOS",
+          "[cli][sdk][ship]") {
     TempDir tmp;
     const auto bundle = tmp.path / "Stale.clap";
     const auto runtime = bundle / "Contents" / "MacOS" / "libvellum-gpu.dylib";
@@ -58,6 +61,103 @@ TEST_CASE("distribution artifact scan finds a nested Vellum D15 runtime", "[cli]
     std::ofstream(runtime) << "development-only runtime\n";
 
     REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(runtime) == runtime);
+}
+
+TEST_CASE("distribution artifact scan finds the legacy D15 SDK runtime layout",
+          "[cli][sdk][ship]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "LegacySdk";
+    const auto runtime = bundle / "pulp-sdk" / "lib" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "development-only runtime\n";
+
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+}
+
+TEST_CASE("distribution artifact scan finds a nested legacy D15 SDK runtime", "[cli][sdk][ship]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "NestedLegacySdk";
+    const auto runtime = bundle / "pulp-sdk" / "lib" / "arm64" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "development-only runtime\n";
+
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+}
+
+TEST_CASE("distribution artifact scan checks provenance at the same Frameworks path",
+          "[cli][sdk][ship][vellum-provenance]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "Product.clap";
+    const auto runtime = bundle / "Contents" / "Frameworks" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime, std::ios::binary) << pulp::test::vellum_provider_macho(0xc);
+    CHECK(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+    CHECK(pulp::cli::vellum_d15_artifact_offender(runtime) == runtime);
+
+    const auto production = pulp::test::vellum_provider_macho();
+    std::ofstream(runtime, std::ios::binary) << production;
+    CHECK(pulp::cli::vellum_d15_artifact_offender(bundle).empty());
+    CHECK(pulp::cli::vellum_d15_artifact_offender(runtime).empty());
+
+    std::ofstream(runtime, std::ios::binary) << production.substr(0, production.size() - 1);
+    CHECK(pulp::cli::vellum_d15_artifact_offender(bundle) == runtime);
+}
+
+TEST_CASE("distribution artifact scan checks every universal runtime slice",
+          "[cli][sdk][ship][vellum-provenance]") {
+    TempDir tmp;
+    const auto runtime = tmp.path / "Contents" / "Frameworks" / "libvellum-gpu.dylib";
+    fs::create_directories(runtime.parent_path());
+    const auto arm = pulp::test::vellum_provider_macho();
+    auto intel = arm;
+    intel[4] = 7;
+    intel[8] = 3;
+    const auto length = static_cast<std::uint32_t>(arm.size());
+    const std::uint32_t table[] = {
+        0xcafebabe, 2, 0x0100000c, 0, 48, length, 0, 0x01000007, 3, 48 + length, length, 0,
+    };
+    std::string fat_header;
+    for (auto word : table) {
+        for (int shift = 24; shift >= 0; shift -= 8)
+            fat_header.push_back(static_cast<char>(word >> shift));
+    }
+    std::ofstream(runtime, std::ios::binary) << fat_header << arm << intel;
+    CHECK(pulp::cli::vellum_d15_artifact_offender(runtime).empty());
+
+    intel[32] = 0xc;
+    std::ofstream(runtime, std::ios::binary) << fat_header << arm << intel;
+    CHECK(pulp::cli::vellum_d15_artifact_offender(runtime) == runtime);
+}
+
+TEST_CASE("distribution artifact scan rejects a filesystem status error",
+          "[cli][sdk][ship][artifact-status]") {
+    TempDir tmp;
+    const auto file = tmp.path / "ordinary-file";
+    std::ofstream(file) << "ordinary file";
+    const auto uninspectable = file / "selected.clap";
+    CHECK(pulp::cli::vellum_d15_artifact_offender(uninspectable) == uninspectable);
+    CHECK(pulp::cli::vellum_d15_artifact_offender(tmp.path / "missing.clap").empty());
+}
+
+TEST_CASE("distribution artifact scan ignores spoofed Vellum runtime names", "[cli][sdk][ship]") {
+    TempDir tmp;
+    const auto bundle = tmp.path / "Spoofed.clap";
+    const auto unrelated = bundle / "libvellum-gpu.dylib.bak";
+    const auto wrong_sdk_parent = bundle / "pulp-sdk" / "share" / "libvellum-gpu.dylib.txt";
+    const auto nested_framework =
+        bundle / "Contents" / "Frameworks" / "nested" / "other-libvellum-gpu.dylib";
+    fs::create_directories(unrelated.parent_path());
+    fs::create_directories(wrong_sdk_parent.parent_path());
+    fs::create_directories(nested_framework.parent_path());
+    std::ofstream(unrelated) << "unrelated\n";
+    std::ofstream(wrong_sdk_parent) << "wrong SDK layout\n";
+    std::ofstream(nested_framework) << "nested production runtime\n";
+
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(bundle).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(unrelated).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(wrong_sdk_parent).empty());
+    REQUIRE(pulp::cli::vellum_d15_artifact_offender(nested_framework).empty());
 }
 
 TEST_CASE("distribution artifact scan ignores an unrelated selected bundle", "[cli][sdk][ship]") {
@@ -115,6 +215,33 @@ TEST_CASE("release tools accept a build cache with PULP_DEV_SHARED_UI off or abs
     write_cache(tmp.path, "CMAKE_BUILD_TYPE:STRING=Release");
     REQUIRE(pulp::cli::dev_shared_build_allows_distribution(tmp.path, error));
     REQUIRE(error.empty());
+}
+
+TEST_CASE("release tools distinguish a missing cache from an unreadable cache",
+          "[cli][sdk][ship][cache-read]") {
+    TempDir tmp;
+    const auto cache = tmp.path / "CMakeCache.txt";
+    for (const auto guard :
+         {pulp::cli::sdk_allows_distribution, pulp::cli::dev_shared_build_allows_distribution}) {
+        std::string error;
+        CHECK(guard(tmp.path, error));
+
+        fs::create_directory(cache);
+        CHECK_FALSE(guard(tmp.path, error));
+        CHECK(error.find("cannot read build cache") != std::string::npos);
+        fs::remove(cache);
+
+        std::ofstream(cache).close();
+        CHECK_FALSE(guard(tmp.path, error));
+        fs::remove(cache);
+
+        std::error_code ec;
+        fs::create_symlink(tmp.path / "missing-cache", cache, ec);
+        if (!ec) {
+            CHECK_FALSE(guard(tmp.path, error));
+            fs::remove(cache);
+        }
+    }
 }
 
 TEST_CASE("dev-shared artifact scan finds a module that loads the shared runtime",
@@ -230,6 +357,61 @@ TEST_CASE("a container's expanded size is read from zipinfo and PackageInfo",
         pkg_payload_install_bytes(R"(<payload numberOfFiles="1"/><bundle installKBytes="9"/>)")
             .has_value());
     REQUIRE_FALSE(pkg_payload_install_bytes(R"(<payload installKBytes=""/>)").has_value());
+}
+
+TEST_CASE("container sizes reject overflow and malformed size fields",
+          "[cli][sdk][ship][container-size]") {
+    using pulp::cli::pkg_payload_install_bytes;
+    using pulp::cli::zipinfo_uncompressed_bytes;
+    constexpr auto limit = std::numeric_limits<std::uintmax_t>::max();
+
+    const auto zip = [](const std::string& size) {
+        return zipinfo_uncompressed_bytes("1 file, " + size + " bytes uncompressed");
+    };
+    CHECK(zip(std::to_string(limit)) == limit);
+    CHECK_FALSE(zip(std::to_string(limit) + "0"));
+    CHECK_FALSE(zip("-1"));
+    CHECK_FALSE(zip("1.5"));
+
+    const auto pkg = [](const std::string& size) {
+        return pkg_payload_install_bytes("<pkg-info><payload installKBytes=\"" + size +
+                                         "\"/></pkg-info>");
+    };
+    CHECK(pkg(std::to_string(limit / 1024)) == limit / 1024 * 1024);
+    CHECK_FALSE(pkg(std::to_string(limit / 1024 + 1)));
+    CHECK_FALSE(pkg(std::to_string(limit) + "0"));
+    CHECK_FALSE(pkg("1oops"));
+    CHECK_FALSE(pkg("1 "));
+    CHECK_FALSE(pkg_payload_install_bytes(R"(<payload installKBytes="5)"));
+    CHECK_FALSE(pkg_payload_install_bytes(R"(<payload installKBytes="5" installKBytes="9"/>)"));
+    CHECK_FALSE(
+        pkg_payload_install_bytes(R"(<pkg-info><payload notinstallKBytes="5"/></pkg-info>)"));
+    CHECK(pkg_payload_install_bytes(R"(<pkg-info><scripts/></pkg-info>)") == 0);
+}
+
+TEST_CASE("container size rejects an unreadable component or an overflowing package total",
+          "[cli][sdk][ship][container-size]") {
+    using pulp::cli::pkg_expanded_install_bytes;
+    TempDir tmp;
+    const auto first = tmp.path / "first.pkg" / "PackageInfo";
+    const auto second = tmp.path / "second.pkg" / "PackageInfo";
+    fs::create_directories(first.parent_path());
+    fs::create_directories(second.parent_path());
+    std::ofstream(first) << R"(<pkg-info><payload installKBytes="1"/></pkg-info>)";
+    std::ofstream(second) << R"(<pkg-info><scripts/></pkg-info>)";
+    CHECK(pkg_expanded_install_bytes(tmp.path, 42) == 1066);
+
+    std::ofstream(second) << R"(<pkg-info><payload installKBytes="x"/></pkg-info>)";
+    CHECK_FALSE(pkg_expanded_install_bytes(tmp.path, 42));
+
+    std::ofstream(second) << R"(<pkg-info><payload installKBytes="2"/></pkg-info>)";
+    constexpr auto limit = std::numeric_limits<std::uintmax_t>::max();
+    CHECK(pkg_expanded_install_bytes(tmp.path, limit - 3072) == limit);
+    CHECK_FALSE(pkg_expanded_install_bytes(tmp.path, limit - 3071));
+
+    fs::remove(second);
+    fs::create_directory(second);
+    CHECK_FALSE(pkg_expanded_install_bytes(tmp.path, 42));
 }
 
 TEST_CASE("a container is only extracted when it fits with room to spare",

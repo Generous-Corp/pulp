@@ -474,6 +474,12 @@ Unit-tested in both directions in `test/test_sdk_distribution_guard.cpp`, plus
 the CMake-level provenance contract in
 `test/cmake/test_sdk_provenance_contract.cmake`.
 
+The Vellum `libvellum-gpu.dylib` runtime is distributable only when it is the
+released provider re-export under `Contents/Frameworks`. A D15 SDK runtime is
+not that provider, even when it has the same filename, so distribution scans
+must reject it and report that the Vellum provider needs to be rebuilt or
+selected.
+
 ### Editor-automation builds never ship
 
 A plug-in configured with `PULP_EDITOR_AUTOMATION_EXTENSION=ON` exposes
