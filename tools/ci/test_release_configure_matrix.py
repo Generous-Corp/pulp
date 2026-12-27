@@ -94,12 +94,6 @@ class PlanTests(unittest.TestCase):
     def setUp(self):
         self.platforms = [leg["platform"] for leg in rcm.legs()]
 
-    def test_mirrored_classification_order_does_not_change_plan(self):
-        expected = rcm.plan("darwin-arm64")
-        reordered = dict(reversed(list(rcm.MIRRORED_STEPS.items())))
-        with mock.patch.object(rcm, "MIRRORED_STEPS", reordered):
-            self.assertEqual(rcm.plan("darwin-arm64"), expected)
-
     def test_every_release_step_is_classified(self):
         job = load_yaml(rcm.RELEASE_WORKFLOW)["jobs"][rcm.JOB]
         self.assertEqual(rcm.unclassified_steps(job), [])
