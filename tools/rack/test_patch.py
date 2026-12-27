@@ -18,11 +18,14 @@ otherwise look perfect.
 from __future__ import annotations
 
 import glob
+import copy
+import math
 import json
 import os
 import re
 import shutil
 import sys
+import struct
 import tempfile
 from unittest import mock
 
@@ -130,6 +133,110 @@ def check_identity_repair() -> tuple:
     except Exception as exc:  # noqa: BLE001
         bad += 1
         print(f"  WRONG  identity repair raised on malformed patch: {exc!r}")
+    return bad, ran
+
+
+def check_lfo_offset_switch() -> tuple:
+    """The measured Rack switch is normalized only on fresh exact matches."""
+    spec = {"id": 0, "name": "Offset", "min": 0, "max": 1,
+            "default": 1}
+
+    def inv(version="2.6.4"):
+        return {"Fundamental": {"version": version, "modules": {
+            "LFO": {"params": [copy.deepcopy(spec)]},
+            "LFO2": {"params": [copy.deepcopy(spec)]},
+        }}, "Other": {"version": "2.6.4", "modules": {
+            "OtherLFO": {"params": [copy.deepcopy(spec)]},
+        }}}
+
+    def graph(value=0.5):
+        return {"modules": [
+            {"id": index, "plugin": "Fundamental",
+             "model": ("LFO", "LFO2")[index % 2],
+             "params": [{"id": 0, "value": value}]}
+            for index in range(4)
+        ], "cables": [{"id": 1, "outputModuleId": 0, "outputId": 0,
+                       "inputModuleId": 1, "inputId": 0}]}
+
+    bad = ran = 0
+
+    candidate = graph()
+    cables = copy.deepcopy(candidate["cables"])
+    changes = P.repair_measured_lfo_offset_switches(candidate, inv())
+    ran += 1
+    if len(changes) != 4 or [m["params"][0]["value"]
+                             for m in candidate["modules"]] != [1] * 4 \
+            or candidate["cables"] != cables:
+        bad += 1
+        print("  WRONG  fresh LFO and LFO2 graph did not normalize four "
+              "switches without changing its wiring")
+    else:
+        print("  ok     fresh LFO and LFO2 graph normalizes measured switches")
+
+    candidate = {"modules": [
+        {"id": index, "plugin": "Fundamental", "model": "LFO",
+         "params": [{"id": 0, "value": value}]}
+        for index, value in enumerate((0.4999999, 0.5, 0.5000001))
+    ], "cables": []}
+    P.repair_measured_lfo_offset_switches(candidate, inv())
+    ran += 1
+    expected = [int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
+                for value in (0.4999999, 0.5, 0.5000001)]
+    if [m["params"][0]["value"] for m in candidate["modules"]] != expected:
+        bad += 1
+        print(f"  WRONG  float32 half-up boundaries were not {expected}")
+    else:
+        print("  ok     float32 half-up boundaries are preserved")
+
+    base = {"id": 1, "plugin": "Fundamental", "model": "LFO",
+            "params": [{"id": 0, "value": 0.5}]}
+    cases = [("version", "2.6.5"), ("name", "Offset CV"),
+             ("min", -1), ("max", 2), ("default", 0)]
+    for field, value in cases:
+        measured = inv()
+        target = measured["Fundamental"] if field == "version" else \
+            measured["Fundamental"]["modules"]["LFO"]["params"][0]
+        target[field] = value
+        candidate = {"modules": [copy.deepcopy(base)], "cables": []}
+        ran += 1
+        if P.repair_measured_lfo_offset_switches(candidate, measured) or \
+                candidate["modules"][0] != base:
+            bad += 1
+            print(f"  WRONG  exclusion {field} was rewritten")
+    for value in (-1, 1.01, True, float("nan"), "0.5", None, 0, 1):
+        candidate = {"modules": [copy.deepcopy(base)], "cables": []}
+        candidate["modules"][0]["params"][0]["value"] = value
+        ran += 1
+        changes = P.repair_measured_lfo_offset_switches(candidate, inv())
+        actual = candidate["modules"][0]["params"][0]["value"]
+        unchanged = math.isnan(actual) if isinstance(value, float) \
+            and math.isnan(value) else actual == value
+        if changes or not unchanged:
+            bad += 1
+            print(f"  WRONG  invalid raw value {value!r} was rewritten")
+    for extra in ({"unit": "V"}, {"physical": 0.5}):
+        candidate = {"modules": [copy.deepcopy(base)], "cables": []}
+        candidate["modules"][0]["params"][0].update(extra)
+        ran += 1
+        if P.repair_measured_lfo_offset_switches(candidate, inv()):
+            bad += 1
+            print(f"  WRONG  physical/unit value {extra} was rewritten")
+
+    other = {"modules": [{"id": 1, "plugin": "Other", "model": "OtherLFO",
+                           "params": [{"id": 0, "value": 0.5}]}], "cables": []}
+    ran += 1
+    if P.repair_measured_lfo_offset_switches(other, inv()):
+        bad += 1
+        print("  WRONG  an unmeasured plugin slug was rewritten")
+    candidate = graph()
+    before = copy.deepcopy(candidate)
+    ran += 1
+    if P.repair_measured_lfo_offset_switches(
+            candidate, inv(), fresh_generation=False) or candidate != before:
+        bad += 1
+        print("  WRONG  refinement values changed")
+    else:
+        print("  ok     exclusions and refinement values remain unchanged")
     return bad, ran
 
 
@@ -4627,8 +4734,7 @@ def main():
     repair_bad, repair_ran = \
         test_deterministic_repair.check_deterministic_repairs()
     identity_bad, identity_ran = check_identity_repair()
-    import test_lfo_offset_switch
-    lfo_bad, lfo_ran = test_lfo_offset_switch.check_lfo_offset_switch()
+    lfo_bad, lfo_ran = check_lfo_offset_switch()
     # Lives in its own file (test_patch.py is far over the size ceiling), and
     # is called HERE as well as from its own main() -- before the skip below,
     # for the reason stated at the top of this function.
