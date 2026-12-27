@@ -867,6 +867,19 @@ pulp_add_test_suite(pulp-test-gpu-spectral-mask-contract
     GROUP pulp-test-group-core-gpu-audio-private
     LIBRARIES pulp::gpu-audio)
 
+# Public A2 session boundary. Malformed-config cases need no provider. The
+# stream runs when an authenticated provider is available.
+pulp_add_test_suite(pulp-test-gpu-a2-session
+    SOURCES test_gpu_a2_session.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/include
+        ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+if(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    target_compile_definitions(pulp-test-gpu-a2-session PRIVATE
+        PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+endif()
+
 pulp_add_test_suite(pulp-test-gpu-shared-io-a2-execution-proof
     GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_shared_io_a2_execution_proof.cpp

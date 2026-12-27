@@ -3387,6 +3387,49 @@ TEST_CASE("Stamped bridge withdraws a request whose adoption the callback refuse
     }
 }
 
+TEST_CASE("Stamped bridge says before a callback whether its result is there",
+          "[gpu_audio][wavenet][deadline]") {
+    using Bridge = detail::SharedIoStampedBridge;
+    Bridge bridge;
+    REQUIRE(bridge.prepare({.capacity = 4, .channels = 1, .block_size = 2, .lead_blocks = 1}, 7));
+    const std::array<float, 2> input{};
+    const auto callback = [&] {
+        std::array<float, 2> output{};
+        const auto delivery = bridge.consume_output(bridge.begin_callback(input), output);
+        if (const auto taken = bridge.acquire_input()) // so the input never fills up
+            CHECK(bridge.release_input(*taken));
+        return delivery;
+    };
+    const auto visible = [&] { return bridge.output_visible(bridge.outputs_published()); };
+    CHECK(visible()); // nothing is due yet
+    CHECK(callback() == Bridge::Delivery::Priming);
+
+    CHECK_FALSE(visible());
+    REQUIRE(bridge.publish_output({7, 0}, input) == Bridge::Publication::Published);
+    CHECK(visible());
+    CHECK(callback() == Bridge::Delivery::Ready);
+
+    // One count serves every block of a host callback: a result published after
+    // it was taken is there, but was not there in time.
+    const auto at_entry = bridge.outputs_published();
+    REQUIRE(bridge.publish_output({7, 1}, input) == Bridge::Publication::Published);
+    CHECK_FALSE(bridge.output_visible(at_entry));
+    CHECK(visible());
+    CHECK(callback() == Bridge::Delivery::Ready);
+    CHECK_FALSE(bridge.output_visible(at_entry)); // the reader is past the count
+
+    // A result for a later callback is not this one's.
+    REQUIRE(bridge.publish_output({7, 3}, input) == Bridge::Publication::Published);
+    CHECK_FALSE(visible());
+    CHECK(callback() == Bridge::Delivery::Missing);
+    CHECK(visible());
+    CHECK(callback() == Bridge::Delivery::Ready);
+
+    // Nothing is due once delivery has stopped.
+    bridge.request_recovery(detail::SharedIoRecoveryReason::ProviderFailure);
+    CHECK(visible());
+}
+
 TEST_CASE("Provider pool releases several lost providers within one shared budget",
           "[gpu_audio][wavenet][realtime][pool]") {
     using Access = detail::GpuAudioProviderPoolTestAccess;
