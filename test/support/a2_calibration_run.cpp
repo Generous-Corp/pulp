@@ -50,14 +50,14 @@ void SteadyClock::pause() {
     std::this_thread::sleep_for(std::chrono::microseconds(20));
 }
 
-std::uint64_t CellResult::quanta() const {
+std::uint64_t CellMeasurement::quanta() const {
     std::uint64_t total = 0;
     for (const auto& [time, count] : delivery_us)
         total += count;
     return total;
 }
 
-std::uint64_t CellResult::percentile_us(std::uint64_t percent) const {
+std::uint64_t CellMeasurement::percentile_us(std::uint64_t percent) const {
     const auto rank = (quanta() * percent + 99) / 100;
     std::uint64_t seen = 0;
     for (const auto& [time, count] : delivery_us)
@@ -66,7 +66,7 @@ std::uint64_t CellResult::percentile_us(std::uint64_t percent) const {
     return 0;
 }
 
-bool CellResult::passed() const {
+bool CellMeasurement::passed() const {
     return error.empty() && !delivery_us.empty() && missed == 0 && late == 0 && invalid == 0;
 }
 
@@ -82,23 +82,24 @@ std::uint64_t quanta_through(const CellPlan& plan, std::uint64_t index) {
 }
 
 CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams, Clock& clock) {
-    CellResult result;
+    CellMeasurement result;
     result.host = {.sample_rate = plan.host_sample_rate,
                    .block_size = plan.host_block_size,
                    .instances = static_cast<std::uint32_t>(streams.size())};
     if (streams.empty() || plan.host_sample_rate == 0 || plan.host_block_size == 0 ||
         plan.lead_quanta == 0 || plan.measured_quanta == 0) {
         result.error = "invalid plan";
-        return result;
+        return CellResult(std::move(result));
     }
-    const auto facts = streams.front().engine->facts();
+    result.facts = streams.front().engine->facts();
     const auto unchanged = [&] {
-        return std::all_of(streams.begin(), streams.end(),
-                           [&](const Stream& stream) { return stream.engine->facts() == facts; });
+        return std::all_of(streams.begin(), streams.end(), [&](const Stream& stream) {
+            return stream.engine->facts() == result.facts;
+        });
     };
     if (!unchanged()) {
         result.error = "streams use different devices or models";
-        return result;
+        return CellResult(std::move(result));
     }
     std::vector<StreamState> states;
     for (std::size_t i = 0; i < streams.size(); ++i)
@@ -197,11 +198,9 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
     }
     for (const auto& state : states)
         result.missed += state.in_flight.size();
-    if (unchanged())
-        result.facts_ = facts;
-    else if (result.error.empty())
+    if (!unchanged() && result.error.empty())
         result.error = "a stream's device or model changed during the run";
-    return result;
+    return CellResult(std::move(result));
 }
 
 double ThroughputResult::times_realtime(std::uint32_t streams) const {
@@ -293,35 +292,35 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
         if (target.sdk_modified)
             return {.refusal = "modified SDK"};
     }
-    for (const auto& cell : cells)
-        if (!cell.error.empty())
-            return {.refusal = cell.error};
-    for (const auto& cell : cells)
-        if (cell.facts() != facts)
+    for (const auto& cell : cells) {
+        if (!cell->error.empty())
+            return {.refusal = cell->error};
+        if (cell->facts != facts)
             return {.refusal = "a cell was measured with other facts"};
+    }
 
     const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
     auto rows = choc::value::createEmptyArray();
     for (const auto& cell : cells) {
-        if (cell.delivery_us.empty())
+        if (cell->delivery_us.empty())
             return {.refusal = "a cell without a delivered quantum"};
         auto samples = choc::value::createEmptyArray();
-        for (const auto& [time, count] : cell.delivery_us) {
+        for (const auto& [time, count] : cell->delivery_us) {
             auto pair = choc::value::createEmptyArray();
             pair.addArrayElement(integer(time));
             pair.addArrayElement(integer(count));
             samples.addArrayElement(pair);
         }
         rows.addArrayElement(choc::json::create(
-            "host_sample_rate", integer(cell.host.sample_rate), "host_block_size",
-            integer(cell.host.block_size), "instances", integer(cell.host.instances),
-            "paced_callbacks", integer(cell.callbacks), "delivery_us", samples, "summary",
-            choc::json::create("quanta", integer(cell.quanta()), "worst_us",
-                               integer(cell.delivery_us.rbegin()->first), "p95_us",
-                               integer(cell.percentile_us(95)), "p99_us",
-                               integer(cell.percentile_us(99))),
-            "missed", integer(cell.missed), "late", integer(cell.late), "invalid",
-            integer(cell.invalid), "passed", cell.passed()));
+            "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
+            integer(cell->host.block_size), "instances", integer(cell->host.instances),
+            "paced_callbacks", integer(cell->callbacks), "delivery_us", samples, "summary",
+            choc::json::create("quanta", integer(cell->quanta()), "worst_us",
+                               integer(cell->delivery_us.rbegin()->first), "p95_us",
+                               integer(cell->percentile_us(95)), "p99_us",
+                               integer(cell->percentile_us(99))),
+            "missed", integer(cell->missed), "late", integer(cell->late), "invalid",
+            integer(cell->invalid), "passed", cell->passed()));
     }
     const auto document = choc::json::create(
         "schema", "pulp.gpu-a2-calibration", "schema_version", std::int64_t{1}, "synthetic",
