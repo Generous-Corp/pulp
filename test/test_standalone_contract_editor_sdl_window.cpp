@@ -1,0 +1,451 @@
+// test_standalone_contract_editor_sdl_window.cpp: the contract-editor standalone's SDL window,
+// on SDL's dummy video driver with a recording editor. No display is needed, so
+// it runs on every desktop platform, macOS included, where the app itself uses
+// an AppKit window instead.
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "standalone_contract_editor_sdl_events.hpp"
+#include "standalone_contract_editor_sdl_window.hpp"
+#include "support/plain_contract_processor.hpp"
+#include "support/recording_contract_editor.hpp"
+
+#include <pulp/events/main_thread_dispatcher.hpp>
+#include <pulp/format/contract_editor_session.hpp>
+#include <pulp/state/store.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace pulp;
+using format::detail::run_sdl_contract_editor;
+using format::detail::SdlMainThreadTasks;
+using format::detail::SdlStandaloneSeams;
+using format::detail::StandaloneContractEditorOptions;
+using test_support::contract_config;
+using test_support::contract_log;
+
+namespace {
+
+// One run of the window. `on_frame(n)` runs after the editor's n-th tick; the
+// run closes itself after `kLastFrame`, so a broken close fails, not hangs.
+struct Run {
+    static constexpr int kLastFrame = 120;
+
+    Run() {
+        test_support::reset_contract_recording();
+        seams.video_driver = "dummy";
+        seams.native_parent = [this](SDL_Window* w) {
+            format::NativeParent parent;
+            parent.kind = format::NativeParentKind::win32_window;
+            parent.handle = w;
+            window = w;
+            id = SDL_GetWindowID(w);
+            return parent;
+        };
+        seams.window_scale = [this](SDL_Window*) { return scale; };
+        options.title = "Standalone";
+    }
+
+    bool operator()() {
+        int frame = 0;
+        options.on_idle = [this, frame]() mutable {
+            ++frame;
+            frames = frame;
+            if (on_frame)
+                on_frame(frame);
+            if (frame >= kLastFrame)
+                close();
+        };
+        return run_sdl_contract_editor(processor, store, factory, options, seams);
+    }
+
+    void push(SDL_Event event) {
+        event.window.windowID = id;
+        SDL_PushEvent(&event);
+    }
+    void close() {
+        push({.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED});
+    }
+    void key(SDL_Scancode scancode, SDL_Keymod mod = SDL_KMOD_NONE, bool down = true,
+             bool repeat = false) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.windowID = id;
+        event.key.scancode = scancode;
+        event.key.key = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
+        event.key.mod = mod;
+        event.key.down = down;
+        event.key.repeat = repeat;
+        SDL_PushEvent(&event);
+    }
+    std::pair<int, int> window_size() const {
+        int w = 0, h = 0;
+        SDL_GetWindowSize(window, &w, &h);
+        return {w, h};
+    }
+
+    test_support::PlainContractProcessor processor;
+    state::StateStore store;
+    test_support::RecordingContractFactory factory;
+    StandaloneContractEditorOptions options;
+    SdlStandaloneSeams seams;
+    std::function<void(int)> on_frame;
+    SDL_Window* window = nullptr;
+    SDL_WindowID id = 0;
+    double scale = 1.0;
+    int frames = 0;
+};
+
+using WindowSize = std::pair<int, int>;
+
+#if defined(__APPLE__)
+// The session's resize timer as Windows and Linux run it: over the window's own
+// task queue. On macOS it is a run-loop timer, which this loop never turns.
+class QueueSnapTimer final : public format::ContractEditorSession::SnapTimer {
+  public:
+    ~QueueSnapTimer() override {
+        stop();
+    }
+    void start(int delay_ms, std::function<void()> fire) override {
+        stop();
+        armed_ = std::make_shared<bool>(true);
+        events::MainThreadDispatcher::call_async_after(
+            [armed = armed_, fire = std::move(fire)] {
+                if (*armed)
+                    fire();
+            },
+            delay_ms);
+    }
+    void stop() override {
+        if (armed_)
+            *armed_ = false;
+    }
+
+  private:
+    std::shared_ptr<bool> armed_;
+};
+#endif
+
+long count_calls(const std::string& call) {
+    return std::ranges::count(contract_log().calls, call);
+}
+
+std::size_t index_of(const std::string& call) {
+    const auto& calls = contract_log().calls;
+    return static_cast<std::size_t>(std::ranges::find(calls, call) - calls.begin());
+}
+
+} // namespace
+
+TEST_CASE("the SDL standalone window ticks its editor until the user closes it",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            CHECK(run.window_size() == WindowSize{400, 300});
+            CHECK((SDL_GetWindowFlags(run.window) & SDL_WINDOW_HIDDEN) == 0);
+        }
+        // Another window's close request is not this window's.
+        if (frame == 2) {
+            SDL_Event other{.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED};
+            other.window.windowID = run.id + 1000;
+            SDL_PushEvent(&other);
+        }
+        if (frame == 5)
+            run.close();
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 5);
+    CHECK(contract_log().parent_handle != nullptr);
+    CHECK(contract_log().host_kinds ==
+          std::vector<format::EditorHostKind>{format::EditorHostKind::standalone});
+    CHECK(contract_log().presentable_editors == 1);
+    // Shown after attach; hidden, detached and destroyed in that order.
+    CHECK(index_of("attach:other") < index_of("visible:on"));
+    CHECK(index_of("visible:on") < index_of("visible:off"));
+    CHECK(index_of("visible:off") < index_of("detach"));
+    CHECK(index_of("detach") < index_of("destroyed"));
+    CHECK(contract_log().live == 0);
+    // Only this run's use of SDL ended with it.
+    CHECK(SDL_WasInit(SDL_INIT_VIDEO) == 0);
+}
+
+TEST_CASE("the SDL standalone window detaches its editor while the window still exists",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    bool window_alive = false;
+    contract_config().on_detach = [&](format::EditorRole) {
+        window_alive = SDL_GetWindowFromID(run.id) == run.window;
+    };
+    run.on_frame = [&](int) { run.close(); };
+    REQUIRE(run());
+    CHECK(window_alive);
+}
+
+TEST_CASE("an SDL standalone run without its display fails before it builds an editor",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.seams.video_driver = "no-such-driver";
+    CHECK_FALSE(run());
+    CHECK(run.frames == 0);
+    CHECK(contract_log().host_kinds.empty());
+}
+
+TEST_CASE("an SDL standalone editor follows the window and its request resizes it once",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    bool accepted = false;
+    run.on_frame = [&](int frame) {
+        if (frame == 2) // the user drags the window
+            SDL_SetWindowSize(run.window, 600, 450);
+        if (frame == 6) {
+            CHECK(count_calls("set_size:600x450") == 1);
+            accepted = contract_log().context->request_resize({480, 360, 1.0});
+        }
+        if (frame == 10) {
+            CHECK(run.window_size() == WindowSize{480, 360});
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK(accepted);
+    // Told once: the window's own echo of the request is not a second resize.
+    CHECK(count_calls("set_size:480x360") == 1);
+}
+
+TEST_CASE("an SDL standalone window keeps its size when the editor refuses its own request",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    bool accepted = true;
+    run.on_frame = [&](int frame) {
+        if (frame == 2) {
+            contract_config().refuse_set_size = true;
+            accepted = contract_log().context->request_resize({480, 360, 1.0});
+        }
+        if (frame == 5) {
+            CHECK(run.window_size() == WindowSize{400, 300});
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK_FALSE(accepted);
+}
+
+TEST_CASE("an SDL standalone window is brought back to the editor's size once it settles",
+          "[standalone][standalone-sdl-window]") {
+#if defined(__APPLE__)
+    format::ContractEditorSession::set_snap_timer_factory_for_testing(
+        [] { return std::make_unique<QueueSnapTimer>(); });
+    struct Restore {
+        ~Restore() {
+            format::ContractEditorSession::set_snap_timer_factory_for_testing({});
+        }
+    } restore;
+#endif
+    Run run;
+    contract_config().fixed_size = true;
+    auto resized_at = SdlMainThreadTasks::Clock::now();
+    auto corrected_after = SdlMainThreadTasks::Clock::duration::zero();
+    run.on_frame = [&](int frame) {
+        if (frame == 2) {
+            resized_at = SdlMainThreadTasks::Clock::now();
+            SDL_SetWindowSize(run.window, 640, 480);
+        }
+        if (frame > 3 && run.window_size() == WindowSize{400, 300}) {
+            corrected_after = SdlMainThreadTasks::Clock::now() - resized_at;
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    // Not at once: a correction in the middle of a drag would fight the user.
+    CHECK(corrected_after >=
+          std::chrono::milliseconds(format::ContractEditorSession::kSnapSettleMs));
+    CHECK(run.frames < Run::kLastFrame);
+}
+
+TEST_CASE("an SDL standalone editor's size and limits are in its own units on a scaled display",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.scale = 1.5;
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            CHECK(run.window_size() == WindowSize{600, 450});
+            int w = 0, h = 0;
+            SDL_GetWindowMinimumSize(run.window, &w, &h);
+            CHECK(WindowSize{w, h} == WindowSize{300, 225});
+            SDL_GetWindowMaximumSize(run.window, &w, &h);
+            CHECK(WindowSize{w, h} == WindowSize{1200, 900});
+            float low = 0.0f, high = 0.0f;
+            SDL_GetWindowAspectRatio(run.window, &low, &high);
+            CHECK(low == high);
+            CHECK(low > 1.33f);
+        }
+        if (frame == 2)
+            SDL_SetWindowSize(run.window, 900, 675);
+        if (frame == 5) { // the window moves to a display at another scale
+            CHECK(count_calls("set_size:600x450") == 1);
+            run.scale = 1.0;
+            run.push({.type = SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED});
+        }
+        if (frame == 9) {
+            CHECK(run.window_size() == WindowSize{600, 450});
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK(count_calls("set_size:600x450") == 1);
+    // The child follows its display by itself; told a scale, it would stop.
+    CHECK(contract_log().last_scale == 1.0);
+}
+
+TEST_CASE("an SDL standalone window opens inside a small screen",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.scale = 2.0;
+    run.options.screen_visible_width = 328; // editor units, 8 of them margin
+    run.options.screen_visible_height = 1000;
+    run.on_frame = [&](int) {
+        CHECK(run.window_size() == WindowSize{640, 480});
+        run.close();
+    };
+    REQUIRE(run());
+    CHECK(count_calls("set_size:320x240") == 1);
+}
+
+TEST_CASE("the SDL standalone window plays, opens settings and toggles panels by key",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    test_support::CountingPanel panel;
+    int plays = 0, settings = 0;
+    run.options.panels = {&panel};
+    run.options.on_transport_key = [&] { ++plays; };
+    run.options.on_open_settings = [&] {
+        ++settings;
+        return true;
+    };
+    std::vector<std::string> menu;
+    run.options.test_on_app_menu = [&](const auto& items) {
+        for (const auto& item : items)
+            menu.push_back(item.title);
+    };
+    run.on_frame = [&](int frame) {
+        if (frame == 2) {
+            run.key(SDL_SCANCODE_SPACE);
+            run.key(SDL_SCANCODE_SPACE, SDL_KMOD_NONE, true, /*repeat=*/true);
+            run.key(SDL_SCANCODE_SPACE, SDL_KMOD_NONE, false);
+        }
+        if (frame == 4) {
+            CHECK(plays == 1);
+            CHECK(count_calls("offer:space") == 3);
+            run.key(SDL_SCANCODE_COMMA, SDL_KMOD_LCTRL);
+            run.key(SDL_SCANCODE_K, SDL_KMOD_LCTRL);
+            // None of these is a shortcut.
+            run.key(SDL_SCANCODE_K);
+            run.key(SDL_SCANCODE_K, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+            run.key(SDL_SCANCODE_COMMA, SDL_KMOD_LCTRL | SDL_KMOD_LALT);
+            run.key(SDL_SCANCODE_K, SDL_KMOD_LCTRL | SDL_KMOD_MODE);
+            // Ctrl+Q stays the editor's; the app closes by its window.
+            run.key(SDL_SCANCODE_Q, SDL_KMOD_LCTRL);
+        }
+        if (frame == 7) {
+            CHECK(settings == 1);
+            CHECK(panel.toggles == 1);
+            CHECK(count_calls("offer:char") == 5);
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 7);
+    CHECK(menu == std::vector<std::string>{"Audio/MIDI Settings\u2026", "Typing", "Quit Plain"});
+    CHECK(panel.had_window == std::vector<bool>{true, false});
+}
+
+TEST_CASE("an SDL standalone editor can close the app and open the host's settings",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    int settings = 0;
+    run.options.on_open_settings = [&] {
+        ++settings;
+        return true;
+    };
+    contract_config().on_idle = [&](format::EditorRole, format::EditorContext& context) {
+        if (contract_log().editor_idles == 2)
+            CHECK(context.host_action({format::HostAction::open_settings}));
+        if (contract_log().editor_idles == 3)
+            CHECK(context.host_action({format::HostAction::close_editor}));
+    };
+    REQUIRE(run());
+    CHECK(settings == 1);
+    CHECK(contract_log().editor_idles == 3);
+}
+
+TEST_CASE("a headless SDL standalone run captures its frame and ends",
+          "[standalone][standalone-sdl-window]") {
+    const auto path =
+        std::filesystem::temp_directory_path() / "pulp-standalone-sdl-window-capture.png";
+    std::filesystem::remove(path);
+    Run run;
+    run.options.headless = true;
+    run.options.screenshot_path = path.string();
+    run.options.screenshot_frame_delay = 3;
+    int dumps = 0;
+    run.options.on_headless_dump = [&] { ++dumps; };
+    run.on_frame = [&](int) { CHECK((SDL_GetWindowFlags(run.window) & SDL_WINDOW_HIDDEN) != 0); };
+    REQUIRE(run());
+    CHECK(run.frames < 10);
+    CHECK(dumps == 1);
+    CHECK(contract_log().offscreen_editors == 1);
+    CHECK_FALSE(contract_log().saw("visible:on"));
+    CHECK(std::filesystem::file_size(path) == test_support::recorded_frame_png().size());
+    std::filesystem::remove(path);
+
+    // A close request ends a headless run too, before any capture.
+    Run closed;
+    closed.options.headless = true;
+    closed.options.screenshot_path = path.string();
+    closed.options.screenshot_frame_delay = 100;
+    closed.on_frame = [&](int frame) {
+        if (frame == 2)
+            closed.close();
+    };
+    closed();
+    CHECK(closed.frames == 2);
+    CHECK_FALSE(std::filesystem::exists(path));
+
+    // Nothing to capture is a failure, and so is having nowhere to write it.
+    Run blind;
+    contract_config().captures_frames = false;
+    blind.options.headless = true;
+    blind.options.screenshot_path = path.string();
+    blind.options.screenshot_frame_delay = 1;
+    CHECK_FALSE(blind());
+    Run nowhere;
+    nowhere.options.headless = true;
+    CHECK_FALSE(nowhere());
+    Run typing;
+    typing.options.headless = true;
+    typing.options.screenshot_path = path.string();
+    typing.options.key_steps.resize(1);
+    CHECK_FALSE(typing());
+}
+
+TEST_CASE("an SDL standalone editor that is not built or not attached fails the run",
+          "[standalone][standalone-sdl-window]") {
+    Run unbuilt;
+    contract_config().factory_builds_editor = false;
+    CHECK_FALSE(unbuilt());
+    CHECK(unbuilt.window == nullptr);
+
+    Run unattached;
+    contract_config().attach_succeeds = false;
+    CHECK_FALSE(unattached());
+    CHECK(unattached.frames == 0);
+    CHECK(contract_log().live == 0);
+}

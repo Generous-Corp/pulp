@@ -10536,10 +10536,12 @@ outgrew the reaper's 240-minute cutoff):
   input `report_issue` (default true) gating the tracking issue, a concurrency
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
-- A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run, as does a failing test outside the
-  known-failures list (`tools/ci/nightly_ctest_report.py known` per shard,
-  then `decide` with one `--build`/`--test` pair per shard).
+- The nightly reads ctest's JUnit file for each finished shard. When ctest
+  stops before writing JUnit, the report uses the log to name tests still running.
+- A shard fails when a selected test did not run, no test executed, or a failing
+  test lacks a live entry in the known-failures list
+  (`tools/ci/nightly_ctest_report.py known` per shard, then `decide` with one
+  `--build`/`--test` pair per shard).
 - The configure step creates the CMake file-api query first, so tests that read
   the reply do not configure the tree again inside ctest. A failed gallery
   comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference

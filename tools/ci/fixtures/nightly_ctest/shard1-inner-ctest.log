@@ -1,0 +1,41 @@
+            Start 26775: pulp-view-core-include-boundary
+13376/14274 Test #26775: pulp-view-core-include-boundary .......................................................................................................   Passed    1.65 sec
+            Start 26777: pulp-view-audio-widgets-gate
+13377/14274 Test #26759: cmake-g2-processor-restore-sdk-consumer ...............................................................................................***Failed   99.07 sec
+-- G2 stage: passed
+-- G2 configure: passed
+-- G2 build: passed
+-- G2 consumer: passed
+CMake Error at /w/test/cmake/test_g2_processor_restore_sdk_consumer.cmake:21 (message):
+  G2 ctest failed: Test project
+  /w/build-nightly/g2-processor-restore-143c28078e38/consumer-build
+
+      Start 1: processor-restore-consumer
+
+  1/1 Test #1: processor-restore-consumer .......***Timeout 30.05 sec
+
+
+
+
+
+  0% tests passed, 1 tests failed out of 1
+
+
+
+  Label Time Summary:
+
+  examples = 30.05 sec*proc (1 test)
+
+  host = 30.05 sec*proc (1 test)
+
+  installed-sdk = 30.05 sec*proc (1 test)
+
+
+
+  Total Test time (real) = 30.05 sec
+
+
+
+  The following tests FAILED:
+
+     1 - processor-restore-consumer (Timeout) examples host installed-sdk
