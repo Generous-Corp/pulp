@@ -12,6 +12,12 @@ A review subagent runs read-only and returns a patch; an agent edits only worktr
 it created. Set `PULP_AGENT_OWNER` to your lane label so the pre-push ownership
 guard can refuse edits made in another agent's active worktree.
 
+## Public SDK ownership
+
+Follow the [SDK ownership checklist](docs/reference/sdk-public-surface.md)
+before adding a public header. Reuse existing contracts, keep product code
+in consumers, and document unified control routing and consumer tests.
+
 ## Choosing a UI stack
 
 The default UI is Vellum on Skia/Dawn. RmlUi (an opt-in Vellum component) and a

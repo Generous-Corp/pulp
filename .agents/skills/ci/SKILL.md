@@ -13,6 +13,15 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
+explains the public-header check in local gates. Run
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed range before pushing. The checker is deliberately not wired
+into a candidate-controlled required workflow in this policy change. A
+protected publisher or independent status service is a separate change.
+Review semantic duplication, control routing, consumer tests and installed
+contents separately.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;
@@ -253,6 +262,10 @@ on a real PR. Do them in order.
    different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |

@@ -415,6 +415,12 @@ class FakeSharedIoProvider : public pulp::gpu_audio::detail::SharedIoArenaProvid
     }
 
     void poll() noexcept override {
+        // Real work takes time. Here submit and completion can fall in the same
+        // clock tick (42 ns on Apple Silicon), and the predictor does not count
+        // a sample of zero length. Let the clock move on first.
+        const auto submitted = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() == submitted) {
+        }
         ++poll_calls;
         ++lifecycle_state->polls;
         if (violation == Violation::CallbackAfterDrain && drained_replay_) {

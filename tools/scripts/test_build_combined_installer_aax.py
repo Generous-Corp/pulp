@@ -38,7 +38,7 @@ class CombinedInstallerAaxTest(unittest.TestCase):
         self.validator.write_text("", encoding="utf-8")
         self._write_command("codesign", "exit 0\n")
         self.wraptool = self.root / "wraptool"
-        self._write_command("wraptool", "exit 1\n", path=self.wraptool)
+        self._write_command("wraptool", 'echo "wraptool invoked" >&2\nexit 1\n', path=self.wraptool)
         self._write_command(
             "xattr",
             """\
@@ -82,11 +82,14 @@ verify_presigned_aax "$1"
         result = self._run_verify(False)
         self.assertEqual(result.returncode, 2)
         self.assertIn("fails wraptool verify", result.stderr)
+        self.assertIn("wraptool invoked", result.stderr)
 
-    def test_failed_wraptool_verify_can_continue_with_explicit_flag(self) -> None:
+    def test_explicit_flag_does_not_run_wraptool(self) -> None:
         result = self._run_verify(True)
         self.assertEqual(result.returncode, 0)
-        self.assertIn("continuing (--allow-unverified-aax-wrap)", result.stderr)
+        self.assertNotIn("wraptool invoked", result.stderr)
+        self.assertIn("PACE wrap unverified", result.stderr)
+        self.assertIn("--allow-unverified-aax-wrap", result.stderr)
 
     def test_xattrs_are_removed_from_source_and_staged_payload(self) -> None:
         source = self.bundle / ".xattr-marker"

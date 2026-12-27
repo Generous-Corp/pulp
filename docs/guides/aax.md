@@ -15,13 +15,8 @@ AAX is an optional plugin format for Pro Tools. Pulp supports AAX Native targets
 3. Build the AAX target and run `pulp validate`. Use the host parameter strip for a
    first audio test. A product that needs custom file pickers or graphics should
    verify its editor separately in Pro Tools.
-4. For a distributable macOS bundle, Apple-sign the AAX bundle and verify it with
-   Apple tooling. PACE Fusion copy protection is optional. If Fusion tooling,
-   wrap configuration, customer authorization, and iLok/keychain state are
-   configured, wrap the bundle and verify it with `wraptool` before packaging.
-   If they are absent, continue with the Apple-signed AAX and pass
-   `--allow-unverified-aax-wrap` to the combined installer. Missing Fusion setup
-   must not block a product that chooses to distribute an ordinary AAX bundle.
+4. For macOS packaging, default to Apple Developer ID signing. See
+   [Signing, copy protection, and packaging](#signing-copy-protection-and-packaging).
 
 ## Platform Scope
 
@@ -275,24 +270,23 @@ That keeps the day-to-day developer UX clear without bundling any Avid code.
 
 ## Signing, copy protection, and packaging
 
-AAX signing and product copy protection are separate concerns.
+Sign the macOS AAX bundle with Apple Developer ID and verify it with
+`codesign --verify --deep --strict`. Supply it through the combined installer's
+`--plugin aax` input and pass `--allow-unverified-aax-wrap`. This packages the
+signed bundle without running PACE tools.
 
-- An unsigned AAX can be used with an Avid developer build of Pro Tools.
-- A normal public Pro Tools installation requires the AAX bundle to carry PACE's AAX code signature.
-- A product does not need to add iLok authorization or copy-protection behavior just because it ships an AAX plug-in.
-- A product that does use copy protection has an additional licensing and activation workflow. Pulp does not require that workflow for AAX builds.
+Retail Pro Tools requires a PACE AAX code signature. For an Apple-signed
+bundle without that signature, record in the release notes that retail Pro
+Tools loading is unsupported and continue packaging. Avid developer builds of
+Pro Tools can load unsigned AAX for development. Test the exact installed bundle
+before reporting host compatibility.
 
-Pulp builds and validates the AAX bundle locally. The release package accepts a
-PACE-signed AAX bundle through the `aax` plug-in input. Preserve the bundle's
-signature during packaging. Running outer `codesign --force` after PACE signs
-the bundle can invalidate the PACE seal.
+Add PACE wrapping only when requested by the product owner. If requested and
+configured, use `wraptool sign`, verify with `wraptool verify` and Apple's
+strict signature check, then package without the flag. Avoid outer
+`codesign --force` after wrapping because it can invalidate the PACE seal.
 
-For an AAX plug-in whose users need no product activation:
-
-1. Build with the Avid SDK and run DigiShell/AAX Validator.
-2. Use PACE's `wraptool sign` operation to sign the final bundle. Verify it with
-   `wraptool verify` and Apple's strict signature check.
-3. Pass that signed bundle to the installer recipe for packaging and Apple
-   notarization, then test the installed bundle in retail Pro Tools.
-
-If `wraptool` reports a missing PACE entitlement, that is a signing-tool access issue. It does not mean the product needs iLok copy protection. Request AAX code-signing-tool access from Avid Developer Support and describe the exact `wraptool` error. Do not request a commercial PACE product or add an iLok authorization flow unless the product independently requires copy protection.
+If Fusion tooling, a customer number, wrap configuration, iLok state, or a
+PACE entitlement is missing, continue with the Apple-signed bundle and the
+flag. PACE AAX signing is separate from product copy protection and user
+activation.

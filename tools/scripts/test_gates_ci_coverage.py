@@ -26,6 +26,21 @@ DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs
 
 
 class CICoverageParityTests(unittest.TestCase):
+    def test_sdk_policy_is_not_candidate_workflow_enforced(self):
+        workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
+                             Loader=yaml.BaseLoader)
+        for event in ("pull_request", "merge_group"):
+            self.assertIn(event, workflow["on"])
+        steps = workflow["jobs"]["version-skill-check"]["steps"]
+        self.assertFalse(any("sdk_public_surface_check.py" in step.get("run", "")
+                             for step in steps))
+
+        # The checker remains a local gate. A protected publisher is a separate
+        # change because a merge-group workflow selected from the candidate
+        # cannot make its own required status publisher protected.
+        self.assertIn("sdk_public_surface_check.py",
+                      (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8"))
+
     def test_sync_job_installs_yaml_before_coverage_suite(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
                              Loader=yaml.BaseLoader)
@@ -114,6 +129,7 @@ class GatesModeTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, target)
         for rel in ("tools/scripts/version_bump_check.py", "tools/scripts/skill_sync_check.py",
+                    "tools/scripts/sdk_public_surface_check.py",
                     "tools/scripts/versioning.json", "tools/scripts/vellum_boundary_lint.py",
                     "tools/scripts/test_shipyard_pr_watchdog.py",
                     "tools/ui-build/lint/clean_output_lint.py", "tools/ci/source_selftests.json",
