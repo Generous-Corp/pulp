@@ -67,7 +67,6 @@ paths = [
   "tools/scripts/run_reaper_hostbench_smoke.py",
   "tools/scripts/run_software_gpu_break_confirm.py",
   "tools/scripts/run_swift_coverage.py",
-  "tools/scripts/rust_cli_build_edge_check.py",
   "tools/scripts/sample_region_native_package_smoke.py",
   "tools/scripts/sdk_development_provenance.py",
   "tools/scripts/shipyard_duplicate_pr_heads.py",
@@ -231,7 +230,6 @@ paths = [
   "tools/scripts/test_run_software_gpu_break_confirm.py",
   "tools/scripts/test_run_swift_coverage.py",
   "tools/scripts/test_run_swift_coverage_extra.py",
-  "tools/scripts/test_rust_cli_build_edge_check.py",
   "tools/scripts/test_safe_path_guard_lint.py",
   "tools/scripts/test_sample_region_compat_baseline.py",
   "tools/scripts/test_schedule_backstop_check.py",
@@ -297,6 +295,7 @@ paths = [
 ]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -342,6 +341,7 @@ name = "script-readers-check_bundled_font_lists"
 paths = ["tools/scripts/check_bundled_font_lists.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "bundled-font-lists-agree",
@@ -388,6 +388,7 @@ name = "script-readers-check_host_adapter_tracing_contract"
 paths = ["tools/scripts/check_host_adapter_tracing_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -434,6 +435,7 @@ name = "script-readers-check_inspector_protocol_registry"
 paths = ["tools/scripts/check_inspector_protocol_registry.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -481,6 +483,7 @@ name = "script-readers-check_visual_python_deps"
 paths = ["tools/scripts/check_visual_python_deps.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -528,6 +531,7 @@ name = "script-readers-ci_routing_digest"
 paths = ["tools/scripts/ci_routing_digest.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -575,6 +579,7 @@ name = "script-readers-convolver_crossover_check"
 paths = ["tools/scripts/convolver_crossover_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -621,6 +626,7 @@ name = "script-readers-ctest_inventory_parity"
 paths = ["tools/scripts/ctest_inventory_parity.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -667,6 +673,7 @@ name = "script-readers-ctest_unique_names_check"
 paths = ["tools/scripts/ctest_unique_names_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -717,6 +724,7 @@ paths = [
 ]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -764,6 +772,7 @@ name = "script-readers-date_sensitive_selftests_tz_matrix"
 paths = ["tools/scripts/date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -811,6 +820,7 @@ name = "script-readers-design_unit_boundary_check"
 paths = ["tools/scripts/design_unit_boundary_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -858,6 +868,7 @@ name = "script-readers-dsp_provenance_audit"
 paths = ["tools/scripts/dsp_provenance_audit.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -904,6 +915,7 @@ name = "script-readers-examples_manifest_guard"
 paths = ["tools/scripts/examples_manifest_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -951,6 +963,7 @@ name = "script-readers-gate_python_imports_check"
 paths = ["tools/scripts/gate_python_imports_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1002,6 +1015,7 @@ name = "script-readers-gpu_audio_header_vocabulary_guard"
 paths = ["tools/scripts/gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1044,59 +1058,11 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
-name = "script-readers-gpu_device_link_closure_check"
-paths = [
-  "tools/scripts/gpu_device_link_closure_check.py",
-  "tools/scripts/test_gpu_device_link_closure_check.py",
-]
-tests = [
-  "a2t-repin-selftest",
-  "bench-schema-contract",
-  "build-parallelism-guard",
-  "changed-surface-policy-inventory",
-  "changed-surface-policy-selftest",
-  "changed-surface-script-families-drift",
-  "changed-surface-script-families-selftest",
-  "changed-surface-shadow-plans-selftest",
-  "clean-worktree-planning-selftest",
-  "configure-only-selftest",
-  "consumption-census-profiles-selftest",
-  "flake-exoneration-selftest",
-  "gate-common-selftest",
-  "gates-preflight-selftest",
-  "gpu-audio-provider-identity-selftest",
-  "gpu-device-link-closure-rules",
-  "gpu-dpr-runner-selftest",
-  "gpu-first-visible-acceptance-selftest",
-  "gpu-first-visible-campaign-selftest",
-  "gpu-first-visible-external-adapter-selftest",
-  "gpu-first-visible-role-producers-selftest",
-  "gpu-handoff-provenance-selftest",
-  "legacy-platform-hosts-guard",
-  "pr-head-affected-tests-selftest",
-  "pr-head-diff-scoped-registrations",
-  "prepush-affected-tests",
-  "prepush-receipt",
-  "prepush-refresh-push",
-  "probe-guard-lint",
-  "probe-guard-lint-selftest",
-  "reuse-policy-replay-selftest",
-  "sample-region-compat-baseline-selftest",
-  "vellum-watch-preflight-selftest",
-  "wide-non-native-selftest",
-]
-build_targets = ["pulp-cli"]
-supported_build_types = [
-  "debug",
-  "release",
-]
-risk_class = "low"
-
-[[families]]
 name = "script-readers-inspect_control_include_check"
 paths = ["tools/scripts/inspect_control_include_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1144,6 +1110,7 @@ name = "script-readers-integrations_boundary_check"
 paths = ["tools/scripts/integrations_boundary_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1190,6 +1157,7 @@ name = "script-readers-link_floor_selftest"
 paths = ["tools/scripts/link_floor_selftest.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1236,6 +1204,7 @@ name = "script-readers-mac_objc_source_list_guard"
 paths = ["tools/scripts/mac_objc_source_list_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1283,6 +1252,7 @@ name = "script-readers-msvc_string_literal_guard"
 paths = ["tools/scripts/msvc_string_literal_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1329,6 +1299,7 @@ name = "script-readers-nonuniform_head_check"
 paths = ["tools/scripts/nonuniform_head_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1375,6 +1346,7 @@ name = "script-readers-pch_wiring_check"
 paths = ["tools/scripts/pch_wiring_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1420,12 +1392,10 @@ risk_class = "low"
 
 [[families]]
 name = "script-readers-plugin_footprint_check"
-paths = [
-  "tools/scripts/plugin_footprint_check.py",
-  "tools/scripts/test_plugin_footprint_check.py",
-]
+paths = ["tools/scripts/plugin_footprint_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1446,6 +1416,7 @@ tests = [
   "gpu-first-visible-external-adapter-selftest",
   "gpu-first-visible-role-producers-selftest",
   "gpu-handoff-provenance-selftest",
+  "icu-data-subset-linked",
   "legacy-platform-hosts-guard",
   "plugin-footprint-check-selftest",
   "pr-head-affected-tests-selftest",
@@ -1460,7 +1431,10 @@ tests = [
   "vellum-watch-preflight-selftest",
   "wide-non-native-selftest",
 ]
-build_targets = ["pulp-cli"]
+build_targets = [
+  "pulp-cli",
+  "pulp-test-group-canvas-text",
+]
 supported_build_types = [
   "debug",
   "release",
@@ -1472,6 +1446,7 @@ name = "script-readers-pr_fast_tier_check"
 paths = ["tools/scripts/pr_fast_tier_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1521,6 +1496,7 @@ paths = [
 ]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1567,6 +1543,7 @@ name = "script-readers-raw_this_async_check"
 paths = ["tools/scripts/raw_this_async_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1617,6 +1594,7 @@ paths = [
 ]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1663,6 +1641,7 @@ name = "script-readers-relay_contract_check"
 paths = ["tools/scripts/relay_contract_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1710,6 +1689,7 @@ name = "script-readers-render_upward_edge_check"
 paths = ["tools/scripts/render_upward_edge_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1753,10 +1733,59 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-rust_cli_build_edge_check"
+paths = ["tools/scripts/rust_cli_build_edge_check.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "rust-cli-build-edge",
+  "rust-cli-build-edge-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-sample_region_compat_baseline"
 paths = ["tools/scripts/sample_region_compat_baseline.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1803,6 +1832,7 @@ name = "script-readers-sequencer_control_skill_check"
 paths = ["tools/scripts/sequencer_control_skill_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1850,6 +1880,7 @@ name = "script-readers-setup_bootstrap_plan_guard"
 paths = ["tools/scripts/setup_bootstrap_plan_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1896,6 +1927,7 @@ name = "script-readers-shared_test_objects_check"
 paths = ["tools/scripts/shared_test_objects_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1943,6 +1975,7 @@ name = "script-readers-shipping_macro_guard"
 paths = ["tools/scripts/shipping_macro_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -1989,6 +2022,7 @@ name = "script-readers-status_tone_signal_lint"
 paths = ["tools/scripts/status_tone_signal_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2035,6 +2069,7 @@ name = "script-readers-swift_bridge_split_guard"
 paths = ["tools/scripts/swift_bridge_split_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2082,6 +2117,7 @@ paths = ["tools/scripts/test_advisory_macos_runner_policy.py"]
 tests = [
   "a2t-repin-selftest",
   "advisory-macos-runner-policy",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2128,6 +2164,7 @@ paths = ["tools/scripts/test_affected_targets.py"]
 tests = [
   "a2t-repin-selftest",
   "affected-targets-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2174,6 +2211,7 @@ paths = ["tools/scripts/test_agent_capability_store.py"]
 tests = [
   "a2t-repin-selftest",
   "agent-capability-store-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2220,6 +2258,7 @@ paths = ["tools/scripts/test_agent_hook_paths.py"]
 tests = [
   "a2t-repin-selftest",
   "agent-hook-paths",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2266,6 +2305,7 @@ paths = ["tools/scripts/test_android_surface_runtime_contract.py"]
 tests = [
   "a2t-repin-selftest",
   "android-surface-runtime-contract",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2312,6 +2352,7 @@ paths = ["tools/scripts/test_archive_symbol_closure_check.py"]
 tests = [
   "a2t-repin-selftest",
   "archive-symbol-closure-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2357,6 +2398,7 @@ name = "script-readers-test_build_combined_installer"
 paths = ["tools/scripts/test_build_combined_installer.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2403,6 +2445,7 @@ name = "script-readers-test_build_combined_installer_aax"
 paths = ["tools/scripts/test_build_combined_installer_aax.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-combined-installer-aax-selftest",
   "build-parallelism-guard",
@@ -2449,6 +2492,7 @@ name = "script-readers-test_build_parallelism_guard"
 paths = ["tools/scripts/test_build_parallelism_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "build-parallelism-guard-selftest",
@@ -2495,6 +2539,7 @@ name = "script-readers-test_build_speed_proxies"
 paths = ["tools/scripts/test_build_speed_proxies.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "build-speed-proxies-selftest",
@@ -2541,6 +2586,7 @@ name = "script-readers-test_build_speed_scorecard"
 paths = ["tools/scripts/test_build_speed_scorecard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "build-speed-scorecard-selftest",
@@ -2587,6 +2633,7 @@ name = "script-readers-test_build_time_report"
 paths = ["tools/scripts/test_build_time_report.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "build-time-report-selftest",
@@ -2633,6 +2680,7 @@ name = "script-readers-test_bump_fastpath"
 paths = ["tools/scripts/test_bump_fastpath.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "bump-fastpath-selftest",
@@ -2679,6 +2727,7 @@ name = "script-readers-test_bundle_vellum_sdk"
 paths = ["tools/scripts/test_bundle_vellum_sdk.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2725,6 +2774,7 @@ name = "script-readers-test_capability_contract_gate"
 paths = ["tools/scripts/test_capability_contract_gate.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "capability-contract-gate-wiring",
@@ -2771,6 +2821,7 @@ name = "script-readers-test_catch_discover_timeout_guard"
 paths = ["tools/scripts/test_catch_discover_timeout_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "catch-discover-timeout-guard-selftest",
@@ -2817,6 +2868,7 @@ name = "script-readers-test_catch_multilabel_properties"
 paths = ["tools/scripts/test_catch_multilabel_properties.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2863,6 +2915,7 @@ name = "script-readers-test_catch_test_name_guard"
 paths = ["tools/scripts/test_catch_test_name_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "catch-test-name-guard-selftest",
@@ -2909,6 +2962,7 @@ name = "script-readers-test_changed_surface_registration_projection"
 paths = ["tools/scripts/test_changed_surface_registration_projection.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -2956,6 +3010,7 @@ paths = ["tools/scripts/test_check_android_jni_exports.py"]
 tests = [
   "a2t-repin-selftest",
   "android-jni-exports-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3002,6 +3057,7 @@ paths = ["tools/scripts/test_check_apple_bundle_signing.py"]
 tests = [
   "a2t-repin-selftest",
   "apple-bundle-signing-check",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3048,6 +3104,7 @@ paths = ["tools/scripts/test_check_au_component_preflight.py"]
 tests = [
   "a2t-repin-selftest",
   "au-component-preflight-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3093,6 +3150,7 @@ name = "script-readers-test_check_bundle_architectures"
 paths = ["tools/scripts/test_check_bundle_architectures.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3139,6 +3197,7 @@ name = "script-readers-test_check_canvas_path_flush"
 paths = ["tools/scripts/test_check_canvas_path_flush.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "canvas-path-flush-lint-selftest",
@@ -3185,6 +3244,7 @@ name = "script-readers-test_check_host_adapter_tracing_contract"
 paths = ["tools/scripts/test_check_host_adapter_tracing_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3231,6 +3291,7 @@ name = "script-readers-test_check_installed_rpaths"
 paths = ["tools/scripts/test_check_installed_rpaths.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3278,6 +3339,7 @@ name = "script-readers-test_check_perfetto_consumer"
 paths = ["tools/scripts/test_check_perfetto_consumer.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3324,6 +3386,7 @@ name = "script-readers-test_check_skip_not_pass"
 paths = ["tools/scripts/test_check_skip_not_pass.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3370,6 +3433,7 @@ name = "script-readers-test_check_test_file_paths"
 paths = ["tools/scripts/test_check_test_file_paths.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3416,6 +3480,7 @@ name = "script-readers-test_check_transient_interaction_trace"
 paths = ["tools/scripts/test_check_transient_interaction_trace.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3462,6 +3527,7 @@ name = "script-readers-test_check_vellum_sdk_staging"
 paths = ["tools/scripts/test_check_vellum_sdk_staging.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3508,6 +3574,7 @@ name = "script-readers-test_check_visual_python_deps"
 paths = ["tools/scripts/test_check_visual_python_deps.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3554,6 +3621,7 @@ name = "script-readers-test_check_yoga_oracle_pin"
 paths = ["tools/scripts/test_check_yoga_oracle_pin.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3600,6 +3668,7 @@ name = "script-readers-test_ci_routing_digest"
 paths = ["tools/scripts/test_ci_routing_digest.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3646,6 +3715,7 @@ name = "script-readers-test_clap_preset_library_gate"
 paths = ["tools/scripts/test_clap_preset_library_gate.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3692,6 +3762,7 @@ name = "script-readers-test_claude_plugin_command_discovery"
 paths = ["tools/scripts/test_claude_plugin_command_discovery.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3738,6 +3809,7 @@ name = "script-readers-test_clean_build_cov"
 paths = ["tools/scripts/test_clean_build_cov.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3784,6 +3856,7 @@ name = "script-readers-test_clean_lane_builds"
 paths = ["tools/scripts/test_clean_lane_builds.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3830,6 +3903,7 @@ name = "script-readers-test_clean_worktree_builds"
 paths = ["tools/scripts/test_clean_worktree_builds.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3876,6 +3950,7 @@ name = "script-readers-test_clean_worktrees"
 paths = ["tools/scripts/test_clean_worktrees.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3922,6 +3997,7 @@ name = "script-readers-test_clock_in_tests_lint"
 paths = ["tools/scripts/test_clock_in_tests_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -3968,6 +4044,7 @@ name = "script-readers-test_clock_only_temp_key_guard"
 paths = ["tools/scripts/test_clock_only_temp_key_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4014,6 +4091,7 @@ name = "script-readers-test_cmake_manifest_parse"
 paths = ["tools/scripts/test_cmake_manifest_parse.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4060,6 +4138,7 @@ name = "script-readers-test_compile_input_census"
 paths = ["tools/scripts/test_compile_input_census.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4106,6 +4185,7 @@ name = "script-readers-test_connected_git_history"
 paths = ["tools/scripts/test_connected_git_history.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4152,6 +4232,7 @@ name = "script-readers-test_consumption_census"
 paths = ["tools/scripts/test_consumption_census.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4198,6 +4279,7 @@ name = "script-readers-test_control_profile_downgrade_is_announced"
 paths = ["tools/scripts/test_control_profile_downgrade_is_announced.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4244,6 +4326,7 @@ name = "script-readers-test_core_vellum_direction"
 paths = ["tools/scripts/test_core_vellum_direction.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4290,6 +4373,7 @@ name = "script-readers-test_ctest_coremidi_lock"
 paths = ["tools/scripts/test_ctest_coremidi_lock.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4336,6 +4420,7 @@ name = "script-readers-test_ctest_label_exclusion_guard"
 paths = ["tools/scripts/test_ctest_label_exclusion_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4382,6 +4467,7 @@ name = "script-readers-test_ctest_unique_names_check"
 paths = ["tools/scripts/test_ctest_unique_names_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4428,6 +4514,7 @@ name = "script-readers-test_date_sensitive_selftests_tz_matrix"
 paths = ["tools/scripts/test_date_sensitive_selftests_tz_matrix.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4474,6 +4561,7 @@ name = "script-readers-test_dawn_binding_census"
 paths = ["tools/scripts/test_dawn_binding_census.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4520,6 +4608,7 @@ name = "script-readers-test_dead_test_guard"
 paths = ["tools/scripts/test_dead_test_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4566,6 +4655,7 @@ name = "script-readers-test_design_unit_boundary_check"
 paths = ["tools/scripts/test_design_unit_boundary_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4612,6 +4702,7 @@ name = "script-readers-test_doxygen_installed_header_check"
 paths = ["tools/scripts/test_doxygen_installed_header_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4658,6 +4749,7 @@ name = "script-readers-test_dsp_capability_registry"
 paths = ["tools/scripts/test_dsp_capability_registry.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4666,6 +4758,7 @@ tests = [
   "changed-surface-script-families-selftest",
   "changed-surface-shadow-plans-selftest",
   "clean-worktree-planning-selftest",
+  "cli-dsp-capabilities-dynamics-regression",
   "configure-only-selftest",
   "consumption-census-profiles-selftest",
   "dsp-capability-registry-selftest",
@@ -4704,6 +4797,7 @@ name = "script-readers-test_dsp_provenance_audit"
 paths = ["tools/scripts/test_dsp_provenance_audit.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4750,6 +4844,7 @@ name = "script-readers-test_editor_host_acceptance"
 paths = ["tools/scripts/test_editor_host_acceptance.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4796,6 +4891,7 @@ name = "script-readers-test_example_validation_paths"
 paths = ["tools/scripts/test_example_validation_paths.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4842,6 +4938,7 @@ name = "script-readers-test_examples_build_matrix"
 paths = ["tools/scripts/test_examples_build_matrix.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4888,6 +4985,7 @@ name = "script-readers-test_examples_index_guard"
 paths = ["tools/scripts/test_examples_index_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4934,6 +5032,7 @@ name = "script-readers-test_examples_manifest_guard"
 paths = ["tools/scripts/test_examples_manifest_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -4980,6 +5079,7 @@ name = "script-readers-test_findskia_arch_assert"
 paths = ["tools/scripts/test_findskia_arch_assert.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5026,6 +5126,7 @@ name = "script-readers-test_findskia_windows_arm64_slice"
 paths = ["tools/scripts/test_findskia_windows_arm64_slice.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5072,6 +5173,7 @@ name = "script-readers-test_fleet_snapshot"
 paths = ["tools/scripts/test_fleet_snapshot.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5118,6 +5220,7 @@ name = "script-readers-test_fold_migration_notes"
 paths = ["tools/scripts/test_fold_migration_notes.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5164,6 +5267,7 @@ name = "script-readers-test_fork_pr_runner_routing"
 paths = ["tools/scripts/test_fork_pr_runner_routing.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5210,6 +5314,7 @@ name = "script-readers-test_format_baseline_diff"
 paths = ["tools/scripts/test_format_baseline_diff.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5256,6 +5361,7 @@ name = "script-readers-test_format_header_view_boundary"
 paths = ["tools/scripts/test_format_header_view_boundary.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5302,6 +5408,7 @@ name = "script-readers-test_foundation_include_lint"
 paths = ["tools/scripts/test_foundation_include_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5348,6 +5455,7 @@ name = "script-readers-test_gallery_visual_diff"
 paths = ["tools/scripts/test_gallery_visual_diff.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5394,6 +5502,7 @@ name = "script-readers-test_gate_python_imports_check"
 paths = ["tools/scripts/test_gate_python_imports_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5440,6 +5549,7 @@ name = "script-readers-test_gate_suite_executed"
 paths = ["tools/scripts/test_gate_suite_executed.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5486,6 +5596,7 @@ name = "script-readers-test_gates_named_failures"
 paths = ["tools/scripts/test_gates_named_failures.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5532,6 +5643,7 @@ name = "script-readers-test_gates_rerun_failed"
 paths = ["tools/scripts/test_gates_rerun_failed.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5578,6 +5690,7 @@ name = "script-readers-test_generated_version_bump_check"
 paths = ["tools/scripts/test_generated_version_bump_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5627,6 +5740,7 @@ name = "script-readers-test_git_read_memo"
 paths = ["tools/scripts/test_git_read_memo.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5673,6 +5787,7 @@ name = "script-readers-test_git_stdin_pipe_deadlock"
 paths = ["tools/scripts/test_git_stdin_pipe_deadlock.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5719,6 +5834,7 @@ name = "script-readers-test_gpu_audio_comparator_v2"
 paths = ["tools/scripts/test_gpu_audio_comparator_v2.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5765,6 +5881,7 @@ name = "script-readers-test_gpu_audio_header_vocabulary_guard"
 paths = ["tools/scripts/test_gpu_audio_header_vocabulary_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5811,6 +5928,7 @@ name = "script-readers-test_gpu_audio_p2_campaign"
 paths = ["tools/scripts/test_gpu_audio_p2_campaign.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5857,6 +5975,7 @@ name = "script-readers-test_gpu_audio_p2_host_preflight"
 paths = ["tools/scripts/test_gpu_audio_p2_host_preflight.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5903,6 +6022,7 @@ name = "script-readers-test_gpu_audio_p4_evidence"
 paths = ["tools/scripts/test_gpu_audio_p4_evidence.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5949,6 +6069,7 @@ name = "script-readers-test_gpu_clean_agent_journey"
 paths = ["tools/scripts/test_gpu_clean_agent_journey.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -5991,10 +6112,58 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_gpu_device_link_closure_check"
+paths = ["tools/scripts/test_gpu_device_link_closure_check.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-device-link-closure-rules",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_gpu_dpr_experiment"
 paths = ["tools/scripts/test_gpu_dpr_experiment.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6041,6 +6210,7 @@ name = "script-readers-test_gpu_dpr_pulp_native_adapter"
 paths = ["tools/scripts/test_gpu_dpr_pulp_native_adapter.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6087,6 +6257,7 @@ name = "script-readers-test_gpu_dpr_v2_evidence"
 paths = ["tools/scripts/test_gpu_dpr_v2_evidence.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6133,6 +6304,7 @@ name = "script-readers-test_gpu_dpr_web_adapter"
 paths = ["tools/scripts/test_gpu_dpr_web_adapter.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6179,6 +6351,7 @@ name = "script-readers-test_gpu_first_visible_a3_acceptance_v2"
 paths = ["tools/scripts/test_gpu_first_visible_a3_acceptance_v2.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6225,6 +6398,7 @@ name = "script-readers-test_gpu_handoff_pin_freshness"
 paths = ["tools/scripts/test_gpu_handoff_pin_freshness.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6271,6 +6445,7 @@ name = "script-readers-test_gpu_health_contract"
 paths = ["tools/scripts/test_gpu_health_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6317,6 +6492,7 @@ name = "script-readers-test_gpu_health_read_contract"
 paths = ["tools/scripts/test_gpu_health_read_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6363,6 +6539,7 @@ name = "script-readers-test_gpu_health_run_attestation"
 paths = ["tools/scripts/test_gpu_health_run_attestation.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6409,6 +6586,7 @@ name = "script-readers-test_gpu_probe_acceptance"
 paths = ["tools/scripts/test_gpu_probe_acceptance.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6455,6 +6633,7 @@ name = "script-readers-test_gpu_recipe_catalog"
 paths = ["tools/scripts/test_gpu_recipe_catalog.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6501,6 +6680,7 @@ name = "script-readers-test_gpu_test_resource_locks"
 paths = ["tools/scripts/test_gpu_test_resource_locks.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6548,6 +6728,7 @@ name = "script-readers-test_hotspot_edit_guard"
 paths = ["tools/scripts/test_hotspot_edit_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6594,6 +6775,7 @@ name = "script-readers-test_hydrate_gpu_provenance_commits"
 paths = ["tools/scripts/test_hydrate_gpu_provenance_commits.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6640,6 +6822,7 @@ name = "script-readers-test_hydrate_real_git"
 paths = ["tools/scripts/test_hydrate_real_git.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6686,6 +6869,7 @@ name = "script-readers-test_include_boundary"
 paths = ["tools/scripts/test_include_boundary.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6732,6 +6916,7 @@ name = "script-readers-test_inspect_control_include_check"
 paths = ["tools/scripts/test_inspect_control_include_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6778,6 +6963,7 @@ name = "script-readers-test_inspector_truth_check"
 paths = ["tools/scripts/test_inspector_truth_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6824,6 +7010,7 @@ name = "script-readers-test_install_sha256sums"
 paths = ["tools/scripts/test_install_sha256sums.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6870,6 +7057,7 @@ name = "script-readers-test_install_shipyard_queue_repair"
 paths = ["tools/scripts/test_install_shipyard_queue_repair.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6916,6 +7104,7 @@ name = "script-readers-test_integrations_boundary_check"
 paths = ["tools/scripts/test_integrations_boundary_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -6962,6 +7151,7 @@ name = "script-readers-test_legacy_platform_hosts_guard"
 paths = ["tools/scripts/test_legacy_platform_hosts_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7008,6 +7198,7 @@ name = "script-readers-test_link_closure_check"
 paths = ["tools/scripts/test_link_closure_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7054,6 +7245,7 @@ name = "script-readers-test_live_build_check"
 paths = ["tools/scripts/test_live_build_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7100,6 +7292,7 @@ name = "script-readers-test_mac_objc_source_list_guard"
 paths = ["tools/scripts/test_mac_objc_source_list_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7146,6 +7339,7 @@ name = "script-readers-test_measure_min_os"
 paths = ["tools/scripts/test_measure_min_os.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7192,6 +7386,7 @@ name = "script-readers-test_migration_note_guard"
 paths = ["tools/scripts/test_migration_note_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7238,6 +7433,7 @@ name = "script-readers-test_minos_registry_absent"
 paths = ["tools/scripts/test_minos_registry_absent.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7284,6 +7480,7 @@ name = "script-readers-test_modules_yaml_dirs_check"
 paths = ["tools/scripts/test_modules_yaml_dirs_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7330,6 +7527,7 @@ name = "script-readers-test_nm_symbols"
 paths = ["tools/scripts/test_nm_symbols.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7376,6 +7574,7 @@ name = "script-readers-test_p0_layered_replay_receipt"
 paths = ["tools/scripts/test_p0_layered_replay_receipt.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7422,6 +7621,7 @@ name = "script-readers-test_parallel_unittest"
 paths = ["tools/scripts/test_parallel_unittest.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7468,6 +7668,7 @@ name = "script-readers-test_param_designator_order"
 paths = ["tools/scripts/test_param_designator_order.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7514,6 +7715,7 @@ name = "script-readers-test_patched_os_name_path_lint"
 paths = ["tools/scripts/test_patched_os_name_path_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7560,6 +7762,7 @@ name = "script-readers-test_pch_wiring_check"
 paths = ["tools/scripts/test_pch_wiring_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7606,6 +7809,7 @@ name = "script-readers-test_pick_yaml_python"
 paths = ["tools/scripts/test_pick_yaml_python.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7652,6 +7856,7 @@ name = "script-readers-test_planning_gitlink_guard"
 paths = ["tools/scripts/test_planning_gitlink_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7694,10 +7899,58 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_plugin_footprint_check"
+paths = ["tools/scripts/test_plugin_footprint_check.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "plugin-footprint-check-selftest",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_pr_batch_advisor"
 paths = ["tools/scripts/test_pr_batch_advisor.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7744,6 +7997,7 @@ name = "script-readers-test_pr_check_triage"
 paths = ["tools/scripts/test_pr_check_triage.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7790,6 +8044,7 @@ name = "script-readers-test_pr_fast_tier_check"
 paths = ["tools/scripts/test_pr_fast_tier_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7836,6 +8091,7 @@ name = "script-readers-test_pr_flow_audit"
 paths = ["tools/scripts/test_pr_flow_audit.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7882,6 +8138,7 @@ name = "script-readers-test_prepush_claim_check"
 paths = ["tools/scripts/test_prepush_claim_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7928,6 +8185,7 @@ name = "script-readers-test_prepush_format_gate"
 paths = ["tools/scripts/test_prepush_format_gate.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -7974,6 +8232,7 @@ name = "script-readers-test_prepush_gate_output"
 paths = ["tools/scripts/test_prepush_gate_output.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8020,6 +8279,7 @@ name = "script-readers-test_prepush_merge_only_push"
 paths = ["tools/scripts/test_prepush_merge_only_push.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8066,6 +8326,7 @@ name = "script-readers-test_prepush_queue_rebase_hint"
 paths = ["tools/scripts/test_prepush_queue_rebase_hint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8112,6 +8373,7 @@ name = "script-readers-test_protected_merge_receipt"
 paths = ["tools/scripts/test_protected_merge_receipt.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8159,6 +8421,7 @@ name = "script-readers-test_pulp_test_data_cmake"
 paths = ["tools/scripts/test_pulp_test_data_cmake.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8205,6 +8468,7 @@ name = "script-readers-test_pulp_test_group"
 paths = ["tools/scripts/test_pulp_test_group.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8251,6 +8515,7 @@ name = "script-readers-test_pulp_uninstall"
 paths = ["tools/scripts/test_pulp_uninstall.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8297,6 +8562,7 @@ name = "script-readers-test_pulp_web_ui_vellum"
 paths = ["tools/scripts/test_pulp_web_ui_vellum.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8343,6 +8609,7 @@ name = "script-readers-test_python_test_entrypoint_lint"
 paths = ["tools/scripts/test_python_test_entrypoint_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8389,6 +8656,7 @@ name = "script-readers-test_realtime_pool_resource_locks"
 paths = ["tools/scripts/test_realtime_pool_resource_locks.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8435,6 +8703,7 @@ name = "script-readers-test_relay_contract_check"
 paths = ["tools/scripts/test_relay_contract_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8481,6 +8750,7 @@ name = "script-readers-test_release_trailer_guard"
 paths = ["tools/scripts/test_release_trailer_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8527,6 +8797,7 @@ name = "script-readers-test_render_upward_edge_check"
 paths = ["tools/scripts/test_render_upward_edge_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8573,6 +8844,7 @@ name = "script-readers-test_repo_source_scan"
 paths = ["tools/scripts/test_repo_source_scan.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8619,6 +8891,7 @@ name = "script-readers-test_resolve_classify_base"
 paths = ["tools/scripts/test_resolve_classify_base.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8665,6 +8938,7 @@ name = "script-readers-test_resolve_runs_on"
 paths = ["tools/scripts/test_resolve_runs_on.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8711,6 +8985,7 @@ name = "script-readers-test_resolve_runs_on_extra"
 paths = ["tools/scripts/test_resolve_runs_on_extra.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8757,6 +9032,7 @@ name = "script-readers-test_review_verdict_workflow_sha"
 paths = ["tools/scripts/test_review_verdict_workflow_sha.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8803,6 +9079,7 @@ name = "script-readers-test_run_changed_surface_tests"
 paths = ["tools/scripts/test_run_changed_surface_tests.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8849,6 +9126,7 @@ name = "script-readers-test_runner_topology_check"
 paths = ["tools/scripts/test_runner_topology_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8895,6 +9173,7 @@ name = "script-readers-test_runner_topology_static"
 paths = ["tools/scripts/test_runner_topology_static.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8937,10 +9216,58 @@ supported_build_types = [
 risk_class = "low"
 
 [[families]]
+name = "script-readers-test_rust_cli_build_edge_check"
+paths = ["tools/scripts/test_rust_cli_build_edge_check.py"]
+tests = [
+  "a2t-repin-selftest",
+  "bench-report-schema-shellout",
+  "bench-schema-contract",
+  "build-parallelism-guard",
+  "changed-surface-policy-inventory",
+  "changed-surface-policy-selftest",
+  "changed-surface-script-families-drift",
+  "changed-surface-script-families-selftest",
+  "changed-surface-shadow-plans-selftest",
+  "clean-worktree-planning-selftest",
+  "configure-only-selftest",
+  "consumption-census-profiles-selftest",
+  "flake-exoneration-selftest",
+  "gate-common-selftest",
+  "gates-preflight-selftest",
+  "gpu-audio-provider-identity-selftest",
+  "gpu-dpr-runner-selftest",
+  "gpu-first-visible-acceptance-selftest",
+  "gpu-first-visible-campaign-selftest",
+  "gpu-first-visible-external-adapter-selftest",
+  "gpu-first-visible-role-producers-selftest",
+  "gpu-handoff-provenance-selftest",
+  "legacy-platform-hosts-guard",
+  "pr-head-affected-tests-selftest",
+  "pr-head-diff-scoped-registrations",
+  "prepush-affected-tests",
+  "prepush-receipt",
+  "prepush-refresh-push",
+  "probe-guard-lint",
+  "probe-guard-lint-selftest",
+  "reuse-policy-replay-selftest",
+  "rust-cli-build-edge-selftest",
+  "sample-region-compat-baseline-selftest",
+  "vellum-watch-preflight-selftest",
+  "wide-non-native-selftest",
+]
+build_targets = ["pulp-cli"]
+supported_build_types = [
+  "debug",
+  "release",
+]
+risk_class = "low"
+
+[[families]]
 name = "script-readers-test_sample_region_catalogs"
 paths = ["tools/scripts/test_sample_region_catalogs.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -8987,6 +9314,7 @@ name = "script-readers-test_schema_drift_check"
 paths = ["tools/scripts/test_schema_drift_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9033,6 +9361,7 @@ name = "script-readers-test_script_argv"
 paths = ["tools/scripts/test_script_argv.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9079,6 +9408,7 @@ name = "script-readers-test_script_inputs_offline"
 paths = ["tools/scripts/test_script_inputs_offline.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9125,6 +9455,7 @@ name = "script-readers-test_script_inputs_precheck"
 paths = ["tools/scripts/test_script_inputs_precheck.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9171,6 +9502,7 @@ name = "script-readers-test_script_inputs_store"
 paths = ["tools/scripts/test_script_inputs_store.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9217,6 +9549,7 @@ name = "script-readers-test_script_test_inputs"
 paths = ["tools/scripts/test_script_test_inputs.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9264,6 +9597,7 @@ paths = ["tools/scripts/test_sdk_capability_handoff.py"]
 tests = [
   "a2t-repin-selftest",
   "agent-capability-sdk-handoff-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9309,6 +9643,7 @@ name = "script-readers-test_sdk_consumer_sweep"
 paths = ["tools/scripts/test_sdk_consumer_sweep.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9355,6 +9690,7 @@ name = "script-readers-test_sdk_consumer_update"
 paths = ["tools/scripts/test_sdk_consumer_update.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9401,6 +9737,7 @@ name = "script-readers-test_sdk_plist_templates_installed"
 paths = ["tools/scripts/test_sdk_plist_templates_installed.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9447,6 +9784,7 @@ name = "script-readers-test_sdk_public_surface_check"
 paths = ["tools/scripts/test_sdk_public_surface_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9493,6 +9831,7 @@ name = "script-readers-test_seed_build_dir"
 paths = ["tools/scripts/test_seed_build_dir.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9539,6 +9878,7 @@ name = "script-readers-test_sequencer_control_skill_check"
 paths = ["tools/scripts/test_sequencer_control_skill_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9585,6 +9925,7 @@ name = "script-readers-test_setup_bootstrap_plan_guard"
 paths = ["tools/scripts/test_setup_bootstrap_plan_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9631,6 +9972,7 @@ name = "script-readers-test_shared_test_objects_check"
 paths = ["tools/scripts/test_shared_test_objects_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9677,6 +10019,7 @@ name = "script-readers-test_shipping_macro_guard"
 paths = ["tools/scripts/test_shipping_macro_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9724,6 +10067,7 @@ name = "script-readers-test_shipyard_merge_gate_evidence"
 paths = ["tools/scripts/test_shipyard_merge_gate_evidence.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9770,6 +10114,7 @@ name = "script-readers-test_silent_revert_guard"
 paths = ["tools/scripts/test_silent_revert_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9816,6 +10161,7 @@ name = "script-readers-test_skia_release_notes"
 paths = ["tools/scripts/test_skia_release_notes.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9862,6 +10208,7 @@ name = "script-readers-test_skills_doc_check"
 paths = ["tools/scripts/test_skills_doc_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9908,6 +10255,7 @@ name = "script-readers-test_status_tone_signal_lint"
 paths = ["tools/scripts/test_status_tone_signal_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -9954,6 +10302,7 @@ name = "script-readers-test_swift_bridge_split_guard"
 paths = ["tools/scripts/test_swift_bridge_split_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10000,6 +10349,7 @@ name = "script-readers-test_tart_home_resolution"
 paths = ["tools/scripts/test_tart_home_resolution.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10046,6 +10396,7 @@ name = "script-readers-test_timeline_fixture_coverage_check"
 paths = ["tools/scripts/test_timeline_fixture_coverage_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10092,6 +10443,7 @@ name = "script-readers-test_tmp_leak_guard"
 paths = ["tools/scripts/test_tmp_leak_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10138,6 +10490,7 @@ name = "script-readers-test_toolchain_guard"
 paths = ["tools/scripts/test_toolchain_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10184,6 +10537,7 @@ name = "script-readers-test_tools_registry_check"
 paths = ["tools/scripts/test_tools_registry_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10230,6 +10584,7 @@ name = "script-readers-test_trace_categories_check"
 paths = ["tools/scripts/test_trace_categories_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10276,6 +10631,7 @@ name = "script-readers-test_trace_frame_cost"
 paths = ["tools/scripts/test_trace_frame_cost.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10322,6 +10678,7 @@ name = "script-readers-test_trace_span_category_lint"
 paths = ["tools/scripts/test_trace_span_category_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10368,6 +10725,7 @@ name = "script-readers-test_ui_free_header_closure"
 paths = ["tools/scripts/test_ui_free_header_closure.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10414,6 +10772,7 @@ name = "script-readers-test_unbounded_wait_lint"
 paths = ["tools/scripts/test_unbounded_wait_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10460,6 +10819,7 @@ name = "script-readers-test_undefined_names_check"
 paths = ["tools/scripts/test_undefined_names_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10506,6 +10866,7 @@ name = "script-readers-test_unregistered_tests_check"
 paths = ["tools/scripts/test_unregistered_tests_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10552,6 +10913,7 @@ name = "script-readers-test_validate_gpu_audio_trace_captures"
 paths = ["tools/scripts/test_validate_gpu_audio_trace_captures.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10598,6 +10960,7 @@ name = "script-readers-test_vellum_boundary_lint"
 paths = ["tools/scripts/test_vellum_boundary_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10644,6 +11007,7 @@ name = "script-readers-test_vellum_inheritance_ledger_check"
 paths = ["tools/scripts/test_vellum_inheritance_ledger_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10690,6 +11054,7 @@ name = "script-readers-test_vellum_mode_ledger_audit"
 paths = ["tools/scripts/test_vellum_mode_ledger_audit.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10737,6 +11102,7 @@ name = "script-readers-test_vellum_resolve"
 paths = ["tools/scripts/test_vellum_resolve.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10783,6 +11149,7 @@ name = "script-readers-test_vellum_suite_lane"
 paths = ["tools/scripts/test_vellum_suite_lane.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10829,6 +11196,7 @@ name = "script-readers-test_vellum_trusted_merge"
 paths = ["tools/scripts/test_vellum_trusted_merge.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10875,6 +11243,7 @@ name = "script-readers-test_vellum_ui_default"
 paths = ["tools/scripts/test_vellum_ui_default.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10921,6 +11290,7 @@ name = "script-readers-test_vellum_ui_drift_report"
 paths = ["tools/scripts/test_vellum_ui_drift_report.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -10967,6 +11337,7 @@ name = "script-readers-test_vellum_version_gate"
 paths = ["tools/scripts/test_vellum_version_gate.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11013,6 +11384,7 @@ name = "script-readers-test_vellum_view_core_pulp_kept_check"
 paths = ["tools/scripts/test_vellum_view_core_pulp_kept_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11059,6 +11431,7 @@ name = "script-readers-test_vellum_workflow_dispatch"
 paths = ["tools/scripts/test_vellum_workflow_dispatch.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11105,6 +11478,7 @@ name = "script-readers-test_verify_create_templates"
 paths = ["tools/scripts/test_verify_create_templates.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11151,6 +11525,7 @@ name = "script-readers-test_verify_gpu_dpr_inconclusive_receipt"
 paths = ["tools/scripts/test_verify_gpu_dpr_inconclusive_receipt.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11197,6 +11572,7 @@ name = "script-readers-test_verify_gpu_probe_acceptance"
 paths = ["tools/scripts/test_verify_gpu_probe_acceptance.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11243,6 +11619,7 @@ name = "script-readers-test_verify_rendered_panel"
 paths = ["tools/scripts/test_verify_rendered_panel.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11289,6 +11666,7 @@ name = "script-readers-test_version_at_land"
 paths = ["tools/scripts/test_version_at_land.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11335,6 +11713,7 @@ name = "script-readers-test_view_audio_symbol_floor"
 paths = ["tools/scripts/test_view_audio_symbol_floor.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11381,6 +11760,7 @@ name = "script-readers-test_web_timeline_source_closure_check"
 paths = ["tools/scripts/test_web_timeline_source_closure_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11427,6 +11807,7 @@ name = "script-readers-test_windows_posix_shims"
 paths = ["tools/scripts/test_windows_posix_shims.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11473,6 +11854,7 @@ name = "script-readers-timeline_command_doc_check"
 paths = ["tools/scripts/timeline_command_doc_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11519,6 +11901,7 @@ name = "script-readers-timeline_engine_dependency_floor_check"
 paths = ["tools/scripts/timeline_engine_dependency_floor_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11566,6 +11949,7 @@ name = "script-readers-timeline_fixture_coverage_check"
 paths = ["tools/scripts/timeline_fixture_coverage_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11612,6 +11996,7 @@ name = "script-readers-token_coverage_check"
 paths = ["tools/scripts/token_coverage_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11658,6 +12043,7 @@ name = "script-readers-token_key_check"
 paths = ["tools/scripts/token_key_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11704,6 +12090,7 @@ name = "script-readers-toolchain_guard"
 paths = ["tools/scripts/toolchain_guard.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11750,6 +12137,7 @@ name = "script-readers-trace_span_category_lint"
 paths = ["tools/scripts/trace_span_category_lint.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11796,6 +12184,7 @@ name = "script-readers-ui_free_header_closure"
 paths = ["tools/scripts/ui_free_header_closure.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11844,6 +12233,7 @@ name = "script-readers-vellum_view_core_pulp_kept_check"
 paths = ["tools/scripts/vellum_view_core_pulp_kept_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11890,6 +12280,7 @@ name = "script-readers-verify_downstream_consumers"
 paths = ["tools/scripts/verify_downstream_consumers.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11937,6 +12328,7 @@ name = "script-readers-verify_downstream_consumers_contract"
 paths = ["tools/scripts/verify_downstream_consumers_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -11983,6 +12375,7 @@ name = "script-readers-verify_refactor_baselines"
 paths = ["tools/scripts/verify_refactor_baselines.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12030,6 +12423,7 @@ name = "script-readers-verify_refactor_baselines_contract"
 paths = ["tools/scripts/verify_refactor_baselines_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12076,6 +12470,7 @@ name = "script-readers-verify_timeline_launcher_resource_contract"
 paths = ["tools/scripts/verify_timeline_launcher_resource_contract.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12124,6 +12519,7 @@ name = "script-readers-verify_timeline_live_capture"
 paths = ["tools/scripts/verify_timeline_live_capture.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12170,6 +12566,7 @@ name = "script-readers-verify_timeline_transaction_launcher_complexity"
 paths = ["tools/scripts/verify_timeline_transaction_launcher_complexity.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12217,6 +12614,7 @@ name = "script-readers-verify_wasm_skia_slice"
 paths = ["tools/scripts/verify_wasm_skia_slice.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12264,6 +12662,7 @@ name = "script-readers-view_audio_seam_debts"
 paths = ["tools/scripts/view_audio_seam_debts.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12310,6 +12709,7 @@ name = "script-readers-web_timeline_source_closure_check"
 paths = ["tools/scripts/web_timeline_source_closure_check.py"]
 tests = [
   "a2t-repin-selftest",
+  "bench-report-schema-shellout",
   "bench-schema-contract",
   "build-parallelism-guard",
   "changed-surface-policy-inventory",
@@ -12383,6 +12783,7 @@ tests = [
   "consumption-census-profiles-selftest",
   "control-product-b-absence",
   "control-product-b-absence-selftest",
+  "control-product-b-rust-cli-absence",
   "cutover-trial-selftest",
   "daw-smoke-reaper-perf-capture-selftest",
   "decisions-contract-selftest",
@@ -12551,7 +12952,6 @@ paths = [
   "tools/scripts/github_app_jwt.py",
   "tools/scripts/gpu_audio_header_vocabulary_guard.py",
   "tools/scripts/gpu_audio_p4_lead_campaign.py",
-  "tools/scripts/gpu_device_link_closure_check.py",
   "tools/scripts/gpu_dpr_test_support.py",
   "tools/scripts/host_quirks_staleness.py",
   "tools/scripts/inspect_control_include_check.py",
@@ -13246,7 +13646,6 @@ paths = [
   "tools/scripts/github_app_jwt.py",
   "tools/scripts/gpu_audio_header_vocabulary_guard.py",
   "tools/scripts/gpu_audio_p4_lead_campaign.py",
-  "tools/scripts/gpu_device_link_closure_check.py",
   "tools/scripts/gpu_dpr_test_support.py",
   "tools/scripts/host_quirks_staleness.py",
   "tools/scripts/inspect_control_include_check.py",
@@ -13758,18 +14157,27 @@ tests = [
   "format-core-public-headers-ui-free-closure",
   "gpu-audio-p4-evidence-selftest",
   "gpu-health-run-attestation",
+  "importer-lab-capture-scale",
   "process-deadline-selftest",
   "pulp-browser-capture-node-integration",
   "pulp-browser-capture-node-unit",
   "pulp-browser-capture-process-lifecycle",
   "pulp-materialized-runtime-conformance",
+  "pulp-rust-gpu-trace-analysis-ctest-selftest",
+  "pulp-rust-gpu-trace-analysis-integration",
+  "pulp-test-native-metal-audio-comparator",
   "pulp.vellum-closure-edge-negative",
   "pulp.vellum-closure-external-input-negative",
   "pulp.vellum-closure-gate-negative",
   "pulp_bundle_threejs_for_jsc_smoke",
   "reuse-record-selftest",
 ]
-build_targets = ["pulp-cli"]
+build_targets = [
+  "pulp-cli",
+  "pulp-design-ir-observe",
+  "pulp-import-design",
+  "pulp-test-native-metal-audio-comparator",
+]
 supported_build_types = [
   "debug",
   "release",
