@@ -49,40 +49,54 @@ bool SharedIoComputePlan::prepare(SharedIoArenaProvider& provider, const Config&
 
 bool SharedIoComputePlan::prepare(SharedIoArenaProvider& provider, const Config& config,
                                   std::unique_ptr<SharedIoPreparedProgram> program) {
-    if (config.slots == 0 || config.input_bytes_per_slot == 0 ||
-        config.output_bytes_per_slot == 0 ||
-        !arena_.prepare(provider,
+    if (config.slots == 0 || config.input_bytes_per_slot == 0 || config.output_bytes_per_slot == 0)
+        return false;
+    // Receipts from an earlier preparation may still wait to be taken, and they
+    // borrow its provenance. Everything that can throw therefore happens before
+    // the arena or any of that state changes.
+    auto identity = provider.provider_identity();
+    const auto* service_view = provider.calibration_identity_view();
+    auto service_identity = service_view != nullptr ? *service_view : SharedIoProviderIdentity{};
+    auto provenance = make_provenance(identity, config.calibration_source_revision);
+    std::vector<Pending> pending(config.slots);
+    std::vector<Completion> completions(static_cast<std::size_t>(config.slots) * 2 + 1);
+    std::vector<std::size_t> receipt_index(config.slots, kLifecycleReceiptCapacity);
+    lifecycle_receipts_.reserve(kLifecycleReceiptCapacity);
+    if (!arena_.prepare(provider,
                         {.slots = config.slots,
                          .input_bytes_per_slot = config.input_bytes_per_slot,
                          .output_bytes_per_slot = config.output_bytes_per_slot,
                          .storage_kind = config.storage_kind},
                         std::move(program)))
         return false;
+    // From here on nothing throws. The new provenance takes effect together
+    // with the end of the receipts that borrowed the old one.
+    lifecycle_receipts_.clear();
+    calibration_provenance_ = std::move(provenance);
     provider_ = &provider;
     calibration_identity_ = config.calibration_identity;
     authenticated_calibration_ = config.authenticated_calibration;
     calibration_max_age_ns_ = config.calibration_max_age_ns;
-    provider_identity_snapshot_ = provider.provider_identity();
-    calibration_provenance_ =
-        make_provenance(provider_identity_snapshot_, config.calibration_source_revision);
+    provider_identity_snapshot_ = std::move(identity);
+    service_identity_snapshot_ = std::move(service_identity);
+    service_identity_bound_ = service_view != nullptr;
     provider_authenticated_ = gate_shared_io_provider_identity(provider_identity_snapshot_) ==
                               SharedIoProviderIdentityGate::Authenticated;
     last_calibration_ns_ = 0;
-    pending_.assign(config.slots, {});
-    completions_.assign(static_cast<std::size_t>(config.slots) * 2 + 1, {});
+    pending_ = std::move(pending);
+    completions_ = std::move(completions);
+    receipt_index_by_slot_ = std::move(receipt_index);
     completion_read_ = completion_write_ = 0;
     predictor_.reset();
     predictor_.bind_identity(calibration_identity_,
                              provider_identity_snapshot_.native_runtime_registry_id);
     telemetry_ = {};
-    lifecycle_receipts_.clear();
-    lifecycle_receipts_.reserve(kLifecycleReceiptCapacity);
-    receipt_index_by_slot_.assign(config.slots, kLifecycleReceiptCapacity);
     lifecycle_receipt_overflow_ = false;
     completion_receipt_overflow_ = false;
     telemetry_.prediction_enabled = predictor_.config().enabled;
     telemetry_.calibration_invalidated =
-        authenticated_calibration_ && !calibration_provenance_.valid();
+        authenticated_calibration_ &&
+        (!calibration_provenance_.valid() || !service_identity_matches());
     return true;
 }
 
@@ -104,8 +118,14 @@ SharedIoComputePlan::acquire_input(std::uint64_t sequence, std::uint64_t deadlin
         ++telemetry_.prediction_refusals;
         return std::nullopt;
     }
-    if (authenticated_calibration_ && provider_ != nullptr &&
-        (provider_->device_lost() || !provider_identity_matches())) {
+    if (authenticated_calibration_ && !service_identity_matches()) {
+        invalidate_calibration();
+        telemetry_.last_prediction_refusal = SharedIoPredictionRefusal::MissingCalibration;
+        record_cpu_fallback(SharedIoFallbackReason::CalibrationMissing);
+        ++telemetry_.prediction_refusals;
+        return std::nullopt;
+    }
+    if (authenticated_calibration_ && provider_ != nullptr && provider_->device_lost()) {
         invalidate_calibration();
         telemetry_.last_prediction_refusal = SharedIoPredictionRefusal::MissingCalibration;
         record_cpu_fallback(SharedIoFallbackReason::CalibrationMissing);
@@ -166,8 +186,8 @@ SharedIoComputePlan::acquire_input(std::uint64_t sequence, std::uint64_t deadlin
         receipt.sequence = lease->token.stream_sequence;
         receipt.worker_ns = static_cast<std::int64_t>(now_ns);
         receipt.calibration_identity = calibration_identity_;
-        receipt.provenance = calibration_provenance_;
         receipt.provider_authenticated = provider_authenticated_;
+        receipt.provenance_ref = &calibration_provenance_;
         receipt.predicted_ns = predicted_ns;
         lifecycle_receipts_.push_back(receipt);
         receipt_index_by_slot_[lease->token.slot] = lifecycle_receipts_.size() - 1;
@@ -416,6 +436,14 @@ bool SharedIoComputePlan::release_output(const SharedIoArena::ReleaseRecord& rec
 void SharedIoComputePlan::record_calibration(LifecycleReceipt& receipt) noexcept {
     if (provider_ != nullptr && provider_->device_lost())
         receipt.device_lost = true;
+    // Keep the original provenance for diagnosis, but never train on a row
+    // released after the prepared device has been replaced or lost.
+    if (authenticated_calibration_) {
+        if (receipt.device_lost || !service_identity_matches()) {
+            receipt.provider_authenticated = false;
+            invalidate_calibration();
+        }
+    }
     if (lifecycle_receipt_overflow_ || completion_receipt_overflow_) {
         telemetry_.calibration_invalidated = true;
         ++telemetry_.invalid_calibration_rows;
@@ -432,7 +460,7 @@ void SharedIoComputePlan::record_calibration(LifecycleReceipt& receipt) noexcept
     }
     SharedIoCalibrationObservation observation;
     observation.identity = receipt.calibration_identity;
-    observation.provenance_ref = &receipt.provenance;
+    observation.provenance_ref = receipt.provenance_ref;
     observation.generation = receipt.generation;
     observation.sequence = receipt.sequence;
     observation.worker_ns =
@@ -477,8 +505,12 @@ void SharedIoComputePlan::record_calibration(LifecycleReceipt& receipt) noexcept
     last_calibration_ns_ = observation.terminal_ns;
 }
 
-bool SharedIoComputePlan::provider_identity_matches() const noexcept {
-    return same_provider_identity(provider_->provider_identity(), provider_identity_snapshot_);
+bool SharedIoComputePlan::service_identity_matches() const noexcept {
+    if (!authenticated_calibration_ || !provider_ || !service_identity_bound_)
+        return !authenticated_calibration_;
+    const auto* current = provider_->calibration_identity_view();
+    return current != nullptr && same_provider_identity(*current, service_identity_snapshot_) &&
+           same_provider_identity(*current, provider_identity_snapshot_);
 }
 
 void SharedIoComputePlan::invalidate_calibration() noexcept {

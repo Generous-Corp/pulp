@@ -920,6 +920,7 @@ pulp_test_data(pulp-test-gpu-a2-calibration-record
 
 pulp_add_test_suite(pulp-test-gpu-a2-calibration-run GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_a2_calibration_run.cpp support/a2_calibration_run.cpp
+            support/a2_calibration_fixture.cpp
     LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
@@ -1239,6 +1240,12 @@ pulp_add_test_suite(pulp-test-gpu-shared-io-arena-link GROUP pulp-test-group-cor
 
 pulp_add_test_suite(pulp-test-gpu-shared-io-compute-plan GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_shared_io_compute_plan.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+# Not in a group: it replaces operator new to make one allocation fail.
+pulp_add_test_suite(pulp-test-gpu-shared-io-receipt-allocation-failure
+    SOURCES test_gpu_shared_io_receipt_allocation_failure.cpp
     LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
