@@ -106,6 +106,17 @@ matches in `ids.map.json` are rejected. Verify deterministic output with
 and keep the browser capture's Chromium validation receipt alongside the
 emitted source tree.
 
+### Verify the native crop as well as the browser capture
+
+Keep decoded browser images in the same row order as ordinary images.
+An extra vertical reflection can hide a small panel entirely when its
+backing spans the full browser viewport. Use an asymmetric image and compare
+both the complete frame and a translated, clipped child. Run the
+`[faithful-capture]` tests in `pulp-test-design-import-native-materializer`
+and the HTML `--fail-below` case in `pulp-test-import-design-tool`. Check
+Skia and, on macOS, Core Graphics. Keep the browser threshold unchanged.
+Verify pointer and keyboard behavior separately on the native controls.
+
 ### No installed browser inside an agent sandbox
 
 An installed macOS browser app (`/Applications/Google Chrome.app` and the
