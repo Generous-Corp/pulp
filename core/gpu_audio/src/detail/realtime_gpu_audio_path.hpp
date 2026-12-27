@@ -88,6 +88,9 @@ using RealtimeGpuOfflineRenderFn = void (*)(void*, bool offline) noexcept;
 // Audio thread, immediately before `process`: the host-callback timing of that
 // one call. A call without it has no known deadline.
 using RealtimeGpuCallbackTimingFn = void (*)(void*, const GpuAudioCallbackTiming&) noexcept;
+// Worker thread, once and before its first service step: the transport's worker
+// got neither the host's audio workgroup nor the interactive priority.
+using RealtimeGpuWorkerPriorityMissingFn = void (*)(void*) noexcept;
 // Host only, while no service step runs: route the node's provider completion
 // events to `notifier`, or clear with {}. False when the provider has no event
 // source; the transport then relies on its timed poll.
@@ -112,6 +115,9 @@ struct RealtimeGpuNodePath {
     RealtimeGpuNotifierFn set_completion_notifier = nullptr;
     // Optional, not part of active(): a node that schedules by time.
     RealtimeGpuCallbackTimingFn callback_timing = nullptr;
+    // Optional, not part of active(): a node whose timing was measured at the
+    // worker's normal priority.
+    RealtimeGpuWorkerPriorityMissingFn worker_priority_missing = nullptr;
 
     bool active() const noexcept {
         return context != nullptr && process != nullptr && service != nullptr && fence != nullptr &&

@@ -282,6 +282,12 @@ class StreamingBackend {
     virtual bool refuse_late_block() noexcept {
         return false;
     }
+    // Worker, before its first service step. The worker runs neither in an audio
+    // workgroup nor at the interactive class. True means that this provider must
+    // not play then, so the node closes delivery. The cause is named as above.
+    virtual bool refuse_worker_priority() noexcept {
+        return false;
+    }
     void restore_provider_identity() noexcept {
         provider_revocation_.restore();
     }

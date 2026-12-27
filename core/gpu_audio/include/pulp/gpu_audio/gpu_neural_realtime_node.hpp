@@ -279,6 +279,7 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
                                 std::uint64_t) noexcept;
     static std::uint32_t service(void*, std::uint64_t) noexcept;
     static void callback_timing(void*, const GpuAudioCallbackTiming&) noexcept;
+    static void worker_priority_missing(void*) noexcept;
     static bool fence(void*) noexcept;
     static void offline_render(void*, bool offline) noexcept;
     static void delivered(void*, std::uint64_t, std::uint8_t, std::uint64_t,

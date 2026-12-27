@@ -1045,7 +1045,8 @@ bool GpuNeuralRealtimeNode::bind_realtime_path(detail::RealtimeGpuNodeBinding& b
                         .next_sequence = &GpuNeuralRealtimeNode::next_sequence,
                         .health = &GpuNeuralRealtimeNode::health,
                         .offline_render = &GpuNeuralRealtimeNode::offline_render,
-                        .callback_timing = &GpuNeuralRealtimeNode::callback_timing};
+                        .callback_timing = &GpuNeuralRealtimeNode::callback_timing,
+                        .worker_priority_missing = &GpuNeuralRealtimeNode::worker_priority_missing};
     return true;
 }
 
@@ -1389,6 +1390,12 @@ void GpuNeuralRealtimeNode::offline_render(void* self, bool offline) noexcept {
     else if (!offline && s.shadow_mode.load(std::memory_order_relaxed) == ShadowPolicy::Inline &&
              s.realtime_mode != ShadowPolicy::Inline)
         s.switch_inline_to_worker();
+}
+
+void GpuNeuralRealtimeNode::worker_priority_missing(void* self) noexcept {
+    auto& s = *static_cast<GpuNeuralRealtimeNode*>(self)->impl_;
+    if (s.bridge && s.backend_active && s.model->backend->refuse_worker_priority())
+        Impl::close_delivery(&s);
 }
 
 bool GpuNeuralRealtimeNode::fence(void* self) noexcept {

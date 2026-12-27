@@ -345,7 +345,7 @@ TEST_CASE("A2 reports a switched-off provider and an unrelated model",
 
 TEST_CASE("Every A2 refusal has its own name", "[gpu_audio][a2][calibration]") {
     std::set<std::string_view> names;
-    constexpr auto last = static_cast<int>(GpuA2Refusal::NotPrepared);
+    constexpr auto last = static_cast<int>(GpuA2Refusal::NoWorkerPriority);
     for (int i = 0; i <= last; ++i)
         names.insert(gpu_a2_refusal_name(static_cast<GpuA2Refusal>(i)));
     CHECK(names.size() == static_cast<std::size_t>(last) + 1);
@@ -373,6 +373,46 @@ TEST_CASE("A calibration does not cover a GPU provider that copies its audio",
     CHECK(Rig(Setup{}).node->a2_status().gpu_active);
     check_refused(staged, GpuA2Refusal::ProviderUnavailable,
                   GpuAudioUnavailableReason::DeviceInitFailed);
+}
+
+TEST_CASE("A2 leaves the GPU before the first block if the worker has no priority",
+          "[gpu_audio][neural][a2][calibration][physical]") {
+    Rig rig(Setup{});
+    if (!rig.on_gpu())
+        SKIP("no authenticated A2 provider");
+    // What the transport's worker does before its first service.
+    const auto path = detail::realtime_gpu_node_path(rig.node.get());
+    REQUIRE(path.worker_priority_missing != nullptr);
+    path.worker_priority_missing(path.context);
+    CHECK_FALSE(rig.node->a2_status().gpu_active);
+    CHECK(rig.node->a2_status().refusal == GpuA2Refusal::NoWorkerPriority);
+    for (std::uint32_t i = 0; i < kLead + 3; ++i) {
+        rig.block();
+        CHECK(rig.cpu_played());
+    }
+    CHECK(rig.backend().submitted_blocks() == kWarmUp);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks == 0);
+    CHECK(rig.transport.delivery_snapshot().silence_blocks == 0);
+    CHECK(rig.node->a2_status().refusal == GpuA2Refusal::NoWorkerPriority);
+    // A later worker that has the priority, here through a new transport
+    // preparation, does not bring A2 back in mid-stream. The CPU carries on, and
+    // the status keeps the reason.
+    REQUIRE(rig.transport.prepare(rig.node.get(), {}));
+    for (std::uint32_t i = 0; i < kLead + 3; ++i) {
+        rig.block();
+        CHECK_FALSE(rig.node->a2_status().gpu_active);
+        CHECK(rig.node->a2_status().refusal == GpuA2Refusal::NoWorkerPriority);
+    }
+    CHECK(rig.cpu_played());
+    CHECK(rig.backend().submitted_blocks() == kWarmUp);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks == 0);
+    // Only a new preparation of the node starts A2 again.
+    rig.start();
+    REQUIRE(rig.on_gpu());
+    for (std::uint32_t i = 0; i < kLead + 1; ++i)
+        rig.block();
+    CHECK(rig.node->a2_status().gpu_active);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks == 1);
 }
 
 TEST_CASE("A calibrated A2 model runs on the GPU until a block has no time",

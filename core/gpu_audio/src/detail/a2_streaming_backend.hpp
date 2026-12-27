@@ -89,6 +89,11 @@ class A2StreamingBackend : public StreamingBackend {
         refuse(A2Refusal::DeadlineMissed);
         return true;
     }
+    // The calibration was measured at the worker's interactive priority.
+    bool refuse_worker_priority() noexcept override {
+        refuse(A2Refusal::NoWorkerPriority);
+        return true;
+    }
 
   protected:
     StreamingAdmission enqueue_validated(const StreamingBlock&) noexcept override;

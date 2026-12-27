@@ -192,6 +192,13 @@ enum class GpuA2Refusal : std::uint8_t {
     DeliveryStopped,
     /// The node is not prepared.
     NotPrepared,
+    /// The transport's worker thread got neither the host's audio workgroup nor
+    /// the user-interactive class. A calibration does not cover a slower thread.
+    /// The worker tries once, when it starts. The CPU model then plays until the
+    /// next prepare() of the node, also if a workgroup becomes available.
+    /// A caller that drives GpuAudioTransport::pump() itself has to run it at
+    /// one of these priorities; the library does not check that.
+    NoWorkerPriority,
 };
 
 /// A stable name for logs, such as "wrong_macos_build", or "unknown". Text for

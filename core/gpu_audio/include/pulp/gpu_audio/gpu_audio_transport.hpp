@@ -419,6 +419,9 @@ class GpuAudioTransport {
     bool realtime_gpu_offline_ = false;
     // Optional node hook taking the timing of the process() call that follows.
     void (*realtime_gpu_callback_timing_)(void*, const GpuAudioCallbackTiming&) noexcept = nullptr;
+    // Optional node hook, called by the worker thread before its first pump if
+    // it got neither the audio workgroup nor the interactive priority.
+    void (*realtime_gpu_worker_priority_missing_)(void*) noexcept = nullptr;
 
     // Synchronous (offline) drive. When `synchronous_` is set, the background
     // worker yields and process_offline() pumps the node inline under

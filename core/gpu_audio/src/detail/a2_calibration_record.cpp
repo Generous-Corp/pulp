@@ -364,6 +364,8 @@ const char* gpu_a2_refusal_name(GpuA2Refusal refusal) noexcept {
         return "delivery_stopped";
     case GpuA2Refusal::NotPrepared:
         return "not_prepared";
+    case GpuA2Refusal::NoWorkerPriority:
+        return "no_worker_priority";
     }
     return "unknown";
 }
