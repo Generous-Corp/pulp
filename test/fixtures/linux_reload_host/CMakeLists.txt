@@ -41,6 +41,8 @@ pulp_add_plugin(PulpReloadHostFixture
     MANUFACTURER_CODE "PlRh"
 )
 target_include_directories(PulpReloadHostFixture_CLAP PRIVATE ${_morph_dir})
+target_compile_definitions(PulpReloadHostFixture_CLAP PRIVATE PULP_RELOAD_DEV_WATCHER=1)
+set_property(TARGET PulpReloadHostFixture_CLAP PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
 pulp_reload_host_ui(PulpReloadHostFixture_CLAP)
 
 add_executable(pulp-test-reload-cycle-host reload_cycle_host.cpp)

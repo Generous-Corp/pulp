@@ -61,12 +61,11 @@ For a macOS release build, run these in order:
    no `libwgpu_native.dylib` sidecar.
 2. Run the SDK-gated entry/lifecycle tests and the AAX Validator's
    `test.describe_validation`, `test.load_unload`, and `test.parameters`.
-3. Developer-ID sign nested non-PACE dylibs first, then PACE-wrap/sign the
-   outer AAX. Run Apple strict verification and `wraptool verify`; never run
-   outer `codesign` after PACE signing.
-4. Install exactly one copy under `/Library/Application Support/Avid/Audio/Plug-Ins`.
-   A validator pass is not a Pro Tools audio proof: insert the plug-in in a
-   real session and verify rendered or metered signal passes through it.
+3. Follow [macOS release signing](#macos-release-signing). Sign nested dylibs
+   before signing the outer AAX and verify the final bundle before packaging.
+4. For a Pro Tools compatibility claim, install exactly one copy under
+   `/Library/Application Support/Avid/Audio/Plug-Ins`. Insert it in a real
+   session and verify rendered or metered signal passes through it.
 
 Keep AAX SDK, validator, PACE binaries, customer identifiers, passwords, and
 license receipts outside repositories and command transcripts. A private setup
@@ -382,9 +381,9 @@ all of these are recorded against the exact installed bundle:
   source provenance. Do not resolve an older sibling SDK from CMake's search
   path.
 - Before installing, run the AAX validator's load/describe/parameter checks,
-  Apple deep-strict verification, and PACE verification. The validator's
-  `EffectGUI` warning means the strip lane was built; it is not custom-editor
-  proof.
+  and Apple deep-strict verification. For a PACE-signed bundle, also run
+  `wraptool verify`. The validator's `EffectGUI` warning identifies the
+  parameter-strip build.
 - Install one bundle only. Quit Pro Tools before replacing the bundle, install
   through the machine's approved package wrapper, then verify the installed
   executable hash equals the signed artifact. Clear/reload Pro Tools' plugin
@@ -481,7 +480,25 @@ export PULP_AAX_SDK_DIR=~/SDKs/avid/aax-sdk/current
 export PULP_AAX_VALIDATOR_DIR=~/SDKs/avid/aax-validator/current
 ```
 
-## macOS PACE and private tool backup
+## macOS release signing
+
+Default to Apple Developer ID signing. Verify with
+`codesign --verify --deep --strict` and package with
+`--allow-unverified-aax-wrap`.
+
+Add PACE wrapping only when the product owner requests it for that product.
+If Fusion tooling, a customer number, wrap configuration, iLok state, or a PACE
+entitlement is missing, continue with Apple signing and packaging without asking
+the owner for setup. Record any requested wrap you could not complete.
+
+Retail Pro Tools requires a PACE AAX code signature. For an Apple-signed bundle
+without that signature, state in the release notes that retail Pro Tools load is
+unsupported and continue packaging. Record actual host test results separately.
+
+### Optional PACE setup and private tool backup
+
+Follow the Fusion setup steps below only for a product with an explicit wrapping
+request.
 
 The Avid SDK and DigiShell validator are developer-supplied materials. Keep
 them outside every public repository, preferably at:
@@ -491,12 +508,7 @@ them outside every public repository, preferably at:
 ~/SDKs/avid/aax-validator/current
 ```
 
-Keep PACE Fusion installers and a small hash manifest in a private directory,
-for example:
-
-```text
-~/SDKs/private/pace/fusion/6.0.1/
-```
+Keep PACE Fusion installers and a small hash manifest in a private directory.
 
 The manifest should record the source files, Fusion version, date, and SHA-256
 hashes. Do not put iLok credentials, developer certificates, wrap configs, or
@@ -536,8 +548,7 @@ PACE installation does not sign an AAX binary automatically. Treat these as
 separate gates:
 
 1. AAX compile/link against the out-of-tree Avid SDK.
-2. Apple/PACE signing with the developer's own identities and wrap
-   configuration.
+2. Apple Developer ID signing and, when requested and configured, PACE wrapping.
 3. DigiShell/AAX Validator checks.
 4. Discovery and editor/audio smoke in Pro Tools.
 
@@ -551,10 +562,9 @@ compile alone. Windows setup and signing remain a separate, deferred path.
 Make the safe path the easy path and make an unsafe path fail before it can
 produce a misleading artifact. These checks are deliberately redundant:
 
-1. **Keep trust domains separate.** A connected, certified iLok and a successful
-   `wraptool list` prove that the local PACE license can be used. They do not
-   prove that a bundle was signed. Require a fresh `wraptool verify` on the
-   exact final bundle before calling it signed.
+1. **Verify the exact bundle.** For a PACE signing claim, run `wraptool verify`
+   on the final bundle. A certified iLok and `wraptool list` only establish
+   local PACE authorization.
 2. **Keep secrets out of process arguments.** Never put an iLok password,
    customer number, wrap password, certificate private key, or receipt JSON in
    chat, shell history, an environment capture, a repository, or an argv
@@ -570,24 +580,20 @@ produce a misleading artifact. These checks are deliberately redundant:
    `*.control-shipping-report.json` sidecars to `Contents/Resources`; still
    fail if any of those files remain under `Contents/MacOS` (a bundle from an
    older SDK, or a stale copy).
-5. **Use ordered gates.** The only valid order is: build, inspect bundle shape,
-   Apple/PACE sign, `wraptool verify`, `codesign --verify --deep --strict`,
-   AAX Validator, install the exact verified bundle, then prove discovery and
-   load in Pro Tools. A passing validator or a certified iLok cannot substitute
-   for a later gate.
-6. **Use negative controls when changing the workflow.** A deliberate unsigned
-   copy must fail `wraptool verify`; a deliberate bundle with a sidecar left in
-   `Contents/MacOS` must fail the Apple verification step. Keep these checks
-   disposable and outside public repositories.
+5. **Verify before packaging.** Build, inspect the bundle shape, sign, verify
+   the Apple signature and any requested PACE wrap, then run the AAX Validator.
+   Install the exact verified bundle for any host test.
+6. **Use negative controls when changing the workflow.** Verify that Apple
+   signature checks refuse an unsigned bundle or one with an invalid sidecar in
+   `Contents/MacOS`. Keep test copies disposable and outside public repositories.
 7. **Make installation identity-based.** Install only from the verified
    artifact, copy to the system and user AAX plug-in locations only when needed
    for the host test, and compare the installed bundle hash to the verified
    source hash. Remove stale copies before retrying discovery so a host cannot
    load an older build by accident.
-8. **Report evidence, not intent.** A release handoff must include the exact
-   source commit, artifact path, artifact SHA-256, signing and validator
-   receipts, install locations, and host result. If Pro Tools was not launched,
-   say that the host gate is pending.
+8. **Report release evidence.** Include the source commit, artifact path and
+   SHA-256, signing and validator receipts, and any install and host results.
+   Record an untested Pro Tools result when no host test ran.
 9. **Drive DigiShell through DTT.** `CommandLineTools/dsh` is an interactive
    shell, not a conventional `--help` command. Do not invoke it with empty
    stdin or a pipe that can close early; that can leave a high-CPU process
@@ -609,7 +615,6 @@ For a local macOS run, the minimum preflight should be equivalent to:
 
 ```bash
 set -euo pipefail
-test -x /Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool
 test -d "$AAX_BUNDLE"
 # `set -e` ignores a `!` pipeline, so a negated find would never stop the
 # script. Test the match explicitly.
@@ -625,18 +630,6 @@ AAX_BINARY="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
     "$AAX_BUNDLE/Contents/Info.plist")"
 shasum -a 256 "$AAX_BUNDLE/Contents/MacOS/$AAX_BINARY"
 ```
-
-The command is a shape check, not a signing recipe: the actual wrap
-configuration and credentials stay in the developer's private PACE setup.
-When the PACE account reports **license verified**, record that as the local
-authorization precondition and continue through the independent signing and
-host gates rather than treating it as completion.
-
-On macOS, `wraptool sign` also needs either a PACE-issued customer number or a
-local wrap-configuration file in addition to the Apple Developer ID signing
-identity. If neither is available, stop at the compile/validator gates and
-report that missing PACE configuration; do not guess identifiers or put a
-password in a command line.
 
 ### Optional macOS environment management with mise
 
@@ -662,9 +655,10 @@ checkout and never published. It should contain:
 - optionally, a `mise.toml` holding only the readiness and bundle-verification
   checks, never assets or credentials.
 
-Move the capsule through your private backup channel. A new Mac still needs its
-own iLok activation and sign-in, PACE authentication, Apple Developer ID
-private key, and Pro Tools installation; none of those travel in the capsule.
+Move the capsule through your private backup channel. Set up Apple Developer ID
+signing on the new Mac. Set up Pro Tools for host tests and iLok and PACE for
+requested wrapping. Keep signing keys, credentials, and installers out of the
+capsule.
 
 ## Core Commands
 
@@ -976,10 +970,10 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 
 ## AAX signing versus copy protection
 
-Keep these workflows separate. Pulp can build and validate a free AAX plug-in without adding iLok authorization or product copy protection. A normal public Pro Tools installation still requires the final AAX bundle to be PACE-wrapped/signed. Treat that as a release-signing input, not as a product licensing feature.
-
-For release packaging, accept a pre-wrapped and pre-signed AAX bundle, verify it, and never run an ordinary outer `codesign --force` after PACE wrapping. If `wraptool` reports a missing PACE entitlement, report an AAX code-signing-tool access problem and direct the developer to Avid Developer Support. Do not tell them to buy or enable commercial PACE Fusion, and do not add iLok copy protection unless they explicitly want product licensing.
-
+PACE's AAX code signature supports retail Pro Tools loading. Product copy
+protection and iLok authorization for users are separate choices. Follow
+[macOS release signing](#macos-release-signing) for packaging. Preserve any
+existing PACE seal by keeping outer `codesign --force` off a wrapped bundle.
 
 ## Scaffold defaults and layout IDs
 

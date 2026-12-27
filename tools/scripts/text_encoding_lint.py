@@ -236,15 +236,27 @@ def write_baseline(path: pathlib.Path, counts: dict[str, int]) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def base_baseline_for(root: pathlib.Path, base: str) -> dict[str, int] | None:
-    """The baseline committed at ``base``, or None when the base has none yet."""
-    result = subprocess.run(
-        ["git", "show", f"{base}:{BASELINE.as_posix()}"], cwd=root, capture_output=True,
+def baseline_at(root: pathlib.Path, rev: str) -> dict[str, int] | None:
+    path = BASELINE.as_posix()
+    entry = subprocess.run(
+        ["git", "ls-tree", "-z", "--full-tree", rev, "--", path],
+        cwd=root, capture_output=True, check=True,
     )
-    if result.returncode != 0:
+    if not entry.stdout:
         return None
+    result = subprocess.run(
+        ["git", "show", f"{rev}:{path}"], cwd=root, capture_output=True, check=True,
+    )
     data = json.loads(result.stdout.decode("utf-8"))
     return {str(k): int(v) for k, v in data.get("files", {}).items()}
+
+
+def base_baseline_for(root: pathlib.Path, base: str, head: str = "HEAD") -> dict[str, int] | None:
+    """Use the branch point unless it predates the baseline on the requested base."""
+    fork = subprocess.run(["git", "merge-base", base, head], cwd=root, capture_output=True,
+                          check=True).stdout.decode("ascii").strip()
+    baseline = baseline_at(root, fork)
+    return baseline if baseline is not None else baseline_at(root, base)
 
 
 def baseline_raises(base: dict[str, int] | None, head: dict[str, int]) -> list[str]:
@@ -358,9 +370,9 @@ def main(argv: list[str] | None = None,
     if args.base:
         try:
             changed = changed_lines(root, args.base, args.head or "HEAD")
-            base_baseline = base_baseline_for(root, args.base)
-        except subprocess.CalledProcessError as exc:
-            print(f"text-encoding-lint: cannot diff against {args.base}: {exc}", file=sys.stderr)
+            base_baseline = base_baseline_for(root, args.base, args.head or "HEAD")
+        except (OSError, ValueError, AttributeError, TypeError, subprocess.CalledProcessError) as exc:
+            print(f"text-encoding-lint: cannot check against {args.base}: {exc}", file=sys.stderr)
             return 2
         raised = baseline_raises(base_baseline, baseline)
     failures, stale = evaluate(counts, details, baseline, changed)

@@ -2176,6 +2176,224 @@ def repair_cartog_cv_inputs(patch: dict, inv: dict, why: dict) -> list[str]:
     return changes
 
 
+def _module_identity_candidate_errors(patch: dict, inv: dict,
+                                      module: dict,
+                                      candidate: str,
+                                      require_measured_endpoints: bool = False
+                                      ) -> list[str]:
+    """Return only Cartog errors caused by trying one plugin candidate.
+
+    A generic model response can name a module that exists in more than one
+    installed plugin.  We may select a candidate only when its exact
+    parameter and physical-jack maps are unambiguously valid.  This helper
+    deliberately ignores topology and audio contracts.  Those remain the
+    model's responsibility and are checked after identity repair.
+    """
+    target_id = module.get("id")
+    source_modules = [item for item in patch.get("modules") or []
+                      if isinstance(item, dict)]
+    probe_module = next((item for item in source_modules
+                         if item.get("id") == target_id), None)
+    if not isinstance(probe_module, dict):
+        return ["module identity candidate is not present in the patch"]
+    model = probe_module.get("model")
+    info = (inv.get(candidate, {}).get("modules", {}).get(model)
+            if isinstance(model, str) else None)
+    if not isinstance(info, dict):
+        return [f"{candidate}/{model} is not installed"]
+
+    # Evaluate only this module and the cables incident to it.  Validating the
+    # whole patch here lets a malformed sibling with the same model name make a
+    # good candidate look bad, or makes the result depend on module order.
+    incident_cables = [cable for cable in patch.get("cables") or []
+                       if isinstance(cable, dict)
+                       and (cable.get("outputModuleId") == target_id
+                            or cable.get("inputModuleId") == target_id)]
+    probe = {"modules": [copy.deepcopy(probe_module)],
+             "cables": copy.deepcopy(incident_cables)}
+    probe_module = probe["modules"][0]
+    probe_module["plugin"] = candidate
+
+    # Repair a parameter-id-as-jack-id typo before checking endpoint geometry.
+    # The repaired cable lives in the probe, so candidate scoring and the real
+    # generation path inspect the same endpoint.
+    repair_cartog_parameter_jack_indices(probe, inv)
+
+    # A candidate replacement must have measured coordinates for each endpoint
+    # it would own. An absent map on the currently installed identity is merely
+    # unknown, however, and must not by itself trigger a vendor swap.
+    endpoint_errors: list[str] = []
+    for cable in probe.get("cables") or []:
+        for direction, module_key, port_key in (
+                ("output", "outputModuleId", "outputId"),
+                ("input", "inputModuleId", "inputId")):
+            if cable.get(module_key) != target_id:
+                continue
+            coords = info.get(f"{direction}s_xy")
+            port_id = cable.get(port_key)
+            if not isinstance(coords, list) or not any(
+                    row is not None for row in coords):
+                if require_measured_endpoints:
+                    endpoint_errors.append(
+                        f"{candidate}/{model} has no measured physical "
+                        f"{direction} jack map")
+                continue
+            if (not isinstance(port_id, int)
+                    or port_id < 0 or port_id >= len(coords)
+                    or coords[port_id] is None):
+                endpoint_errors.append(
+                    f"{candidate}/{model} has no measured physical {direction} "
+                    f"jack at index {port_id}")
+
+    errors = parameter_value_errors(probe, inv)
+    errors.extend(physical_jack_errors(probe, inv))
+    return endpoint_errors + errors
+
+
+def repair_ambiguous_installed_module_identities(
+        patch: dict, inv: dict,
+        protected: set[tuple[str, str]] | None = None,
+        allowed_plugins: set[str] | None = None,
+        allowed_identities: set[tuple[str, str]] | None = None,
+        protected_destinations: set[tuple[str, str]] | None = None) -> list[str]:
+    """Repair a generic identity only when one installed candidate is exact.
+
+    ``repair_unique_installed_module_identities`` handles the common case in
+    which a model name belongs to one plugin.  Rack libraries also contain
+    deliberately repeated model names such as ``VCO`` and ``VCF``.  Choosing
+    a preferred vendor would silently change the requested instrument, so we
+    instead score the candidates against the measured Cartog parameter and
+    jack maps.  A repair is admitted only when exactly one candidate has zero
+    errors.  Ties and candidates with any Cartog error remain lint failures.
+    """
+    protected = protected or set()
+    protected_destinations = (protected if protected_destinations is None
+                              else protected_destinations)
+    owners: dict[str, list[str]] = {}
+    for plugin, package in inv.items():
+        for model in (package.get("modules") or {}):
+            owners.setdefault(model, []).append(plugin)
+
+    repairs: list[str] = []
+    for module in patch.get("modules") or []:
+        if not isinstance(module, dict):
+            continue
+        plugin, model = module.get("plugin"), module.get("model")
+        if not isinstance(plugin, str) or not isinstance(model, str):
+            continue
+        if (plugin, model) in protected:
+            continue
+        current_errors = _module_identity_candidate_errors(
+            patch, inv, module, plugin, require_measured_endpoints=False
+            ) if model in (
+                inv.get(plugin, {}).get("modules") or {}) else [
+                    f"{plugin}/{model} is not installed"]
+        candidates = [candidate for candidate in owners.get(model, [])
+                      if candidate != plugin]
+        if allowed_plugins is not None:
+            candidates = [candidate for candidate in candidates
+                          if candidate in allowed_plugins]
+        if allowed_identities is not None:
+            candidates = [candidate for candidate in candidates
+                          if (candidate, model) in allowed_identities]
+        if not candidates or not current_errors:
+            continue
+        exact = [candidate for candidate in candidates
+                 if not _module_identity_candidate_errors(
+                     patch, inv, module, candidate,
+                     require_measured_endpoints=True)]
+        if len(exact) != 1:
+            continue
+        replacement = exact[0]
+        if (replacement, model) in protected_destinations:
+            continue
+        module["plugin"] = replacement
+        repairs.append(f"{plugin}/{model} → {replacement}/{model} "
+                       "(exact Cartog parameter/jack fit)")
+    return repairs
+
+
+def physical_jack_errors(patch: dict, inv: dict) -> list[str]:
+    """Report cable endpoints absent from the measured Cartog jack map."""
+    errors: list[str] = []
+    modules = {module.get("id"): module
+               for module in patch.get("modules") or []
+               if isinstance(module, dict)}
+    for cable in patch.get("cables") or []:
+        if not isinstance(cable, dict):
+            continue
+        for direction in ("output", "input"):
+            module = modules.get(cable.get(f"{direction}ModuleId"))
+            if module is None:
+                continue
+            info = (inv.get(module.get("plugin"), {}).get("modules", {})
+                    .get(module.get("model"), {}))
+            coords = info.get(f"{direction}s_xy")
+            port_id = cable.get(f"{direction}Id")
+            if not isinstance(coords, list) or not any(row is not None for row in coords):
+                continue
+            if (not isinstance(port_id, int) or port_id < 0
+                    or port_id >= len(coords) or coords[port_id] is None):
+                errors.append(
+                    f"{module.get('plugin')}/{module.get('model')} has no "
+                    f"physical {direction} jack at index {port_id}; use the "
+                    "exact Cartog jack map")
+    return errors
+
+
+def repair_cartog_parameter_jack_indices(patch: dict, inv: dict) -> list[str]:
+    """Map a unique ``<control> CV`` parameter to its physical input jack.
+
+    Rack parameters and ports have separate index spaces.  A model sometimes
+    copies the parameter id for a CV cable, for example Fundamental Delay's
+    parameter 7 (``Mix CV``) as input jack 7.  The exact Cartog manifest lets
+    us repair this only when the parameter's control name has one exact input
+    counterpart.  Ambiguous, non-CV, and output endpoints are left for the
+    retry so no guessed wiring is admitted.
+    """
+    repairs: list[str] = []
+    modules = {module.get("id"): module
+               for module in patch.get("modules") or []
+               if isinstance(module, dict)}
+    for cable in patch.get("cables") or []:
+        if not isinstance(cable, dict):
+            continue
+        module = modules.get(cable.get("inputModuleId"))
+        if module is None:
+            continue
+        plugin, model = module.get("plugin"), module.get("model")
+        info = (inv.get(plugin, {}).get("modules", {}).get(model) or {})
+        coords = info.get("inputs_xy")
+        input_id = cable.get("inputId")
+        if (not isinstance(coords, list) or not any(row is not None for row in coords)
+                or not isinstance(input_id, int)
+                or (0 <= input_id < len(coords) and coords[input_id] is not None)):
+            continue
+        params = {param.get("id"): param for param in info.get("params") or []
+                  if isinstance(param, dict) and type(param.get("id")) is int}
+        param = params.get(input_id)
+        param_name = str((param or {}).get("name") or "").strip()
+        if not param_name.upper().endswith(" CV"):
+            continue
+        control = param_name[:-3].strip().casefold()
+        matches = []
+        for index, name in enumerate(info.get("inputs") or []):
+            if not isinstance(name, str):
+                continue
+            label = name.strip().casefold()
+            if label == control and index < len(coords) and coords[index] is not None:
+                matches.append(index)
+        if len(matches) != 1:
+            continue
+        replacement = matches[0]
+        cable["inputId"] = replacement
+        repairs.append(f"{plugin}/{model} input {input_id} → {replacement} "
+                       f"({param_name})")
+    return repairs
+
+
+
+
 def place_physical_targets(patch: dict, inv: dict) -> list[str]:
     """Replace model-written physical targets with Rack knob positions.
 
@@ -8313,14 +8531,35 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(identity_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(identity_errors)
             continue
-        forbidden = (named_intent["absent"] | named_intent["decrease"]
-                     | named_intent["nonincreasing"])
+        protected_identities = (
+            named_intent["required"] | named_intent["absent"] |
+            named_intent["decrease"] | named_intent["nonincreasing"])
+        protected_destinations = (
+            named_intent["absent"] | named_intent["decrease"] |
+            named_intent["nonincreasing"])
+        exclusive_plugins = exclusive_maker_plugins(mentions)
+        excluded_plugins = excluded_maker_plugins(maker_resolution)
+        allowed_identity_plugins = (
+            (exclusive_plugins | {"Core"}) if exclusive_plugins else
+            (set(inv) - excluded_plugins))
+        planned_plugins = {plugin for plugin, _ in selected
+                           if isinstance(plugin, str) and plugin != "Core"}
+        if planned_plugins and not exclusive_plugins:
+            allowed_identity_plugins &= planned_plugins | {"Core"}
+        allowed_identity_pairs = set(selected) if selected else None
         identity_repairs = repair_unique_installed_module_identities(
-            patch, inv, named_intent["required"] | forbidden,
-            shown=model_inventory, allowed=allowed_modules, forbidden=forbidden,
-            baseline=base_patch)
+            patch, inv, protected_identities,
+            shown=model_inventory, allowed=allowed_identity_pairs,
+            forbidden=protected_destinations, baseline=base_patch,
+            allowed_plugins=allowed_identity_plugins)
         for repair in identity_repairs:
             print(f"  identity repair: {repair}", flush=True)
+        ambiguous_repairs = repair_ambiguous_installed_module_identities(
+            patch, inv, protected_identities, allowed_identity_plugins,
+            allowed_identity_pairs, protected_destinations)
+        for repair in ambiguous_repairs:
+            print(f"  identity repair: {repair}", flush=True)
+        identity_repairs += ambiguous_repairs
         named_errors = named_module_errors(
             patch, named_intent["required"],
             named_intent["absent"] |
@@ -8357,6 +8596,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         if base_patch is None:
             for note in repair_cartog_cv_inputs(patch, inv, why):
                 print(f"  Cartog input repair: {note}", flush=True)
+            for note in repair_cartog_parameter_jack_indices(patch, inv):
+                print(f"  Cartog jack repair: {note}", flush=True)
         if claimed.slug == "acid-voice" and module_idiom_contract is None:
             for note in materialize_acid_witness(patch):
                 print(f"  contract repair: {note}", flush=True)

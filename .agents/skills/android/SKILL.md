@@ -531,12 +531,17 @@ Per-stage, the script greps for these markers (tag in parens):
 |-------|--------|-----|
 | JNI load | `JNI_OnLoad: Pulp native bridge initialized` | `Pulp` |
 | Surface | `Android GPU surface: ANativeWindow received` | `Pulp` |
-| Dawn OK | `Dawn initialized` | `Pulp` |
-| Dawn bad | `Dawn initialization failed` / `failed to create Dawn GpuSurface` | `Pulp` |
-| Skia | `Skia Graphite context created` / `Dawn-only mode` | `Pulp` |
+| Dawn OK | `Dawn initialized` / `Vellum is drawing` | `Pulp` |
+| Dawn bad | `Dawn initialization failed` / `failed to create Dawn GpuSurface` / `Vellum could not use the surface` | `Pulp` |
+| Skia | `Skia Graphite context created` / `Dawn-only mode` / `Vellum is drawing` | `Pulp` |
 | Audio | `DemoSynth: playing` | `PulpAudio` |
 | Background | `nativeOnBackground` | `Pulp` |
 | Foreground | `nativeOnForeground` | `Pulp` |
+
+The render markers come from the app's screen, so a build without
+`-Ppulp.android.vellumUi=true` stops at the Surface stage. The script's
+own build has the screen off: build with the option first, then pass
+`--skip-build`.
 
 Note: `demo_synth.cpp` uses `PULP_LOG_TAG="PulpAudio"`, everything else
 uses `Pulp`. Pass both tags (space-separated) when grepping audio.

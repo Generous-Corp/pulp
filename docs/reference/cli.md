@@ -2737,6 +2737,11 @@ samples.
 
 Manage the pinned Pulp SDK installation at `~/.pulp/sdk*/` used by standalone projects. `pulp create` and `pulp build` already pull the SDK in transparently when needed; `pulp sdk` is the explicit control surface.
 
+The SDK public-surface policy explains what belongs in the shared SDK and what
+belongs in a consumer repository. Read
+[`SDK public surface`](sdk-public-surface.md) before adding an installed public
+header or changing the consumption inventory.
+
 ```bash
 pulp sdk                                      # Show help
 pulp sdk install                              # Download and cache the pinned SDK from GitHub releases

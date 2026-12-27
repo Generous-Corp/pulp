@@ -12,6 +12,9 @@ endif()
 
 add_executable(pulp-scan-worker scan_worker_main.cpp)
 target_link_libraries(pulp-scan-worker PRIVATE pulp::host pulp::runtime)
+if(MINGW)
+    target_link_options(pulp-scan-worker PRIVATE -municode)
+endif()
 set_target_properties(pulp-scan-worker PROPERTIES
     OUTPUT_NAME "pulp-scan-worker")
 

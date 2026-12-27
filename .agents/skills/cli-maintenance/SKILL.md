@@ -8,6 +8,15 @@ requires:
 
 # CLI Maintenance
 
+## SDK reference documentation
+
+When CLI help documents the shared SDK, keep the reusable public-surface
+boundary visible in `docs/reference/sdk-public-surface.md` and link it from the
+`sdk` section of `docs/reference/cli.md`. Product or example behavior belongs
+to the consuming repository. A docs-only CLI reference update still runs the
+CLI maintenance skill-sync check, so update this note when that boundary or its
+navigation changes.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -2344,6 +2353,12 @@ Do not replace this with `runtime::run_process`: that helper captures unbounded
 output until the child exits, regressing streaming and parent memory use. The
 shell-out coverage pins both the release-smoke `import-design --help` invocation
 and a literal `%PULP_DELEGATE_EXPAND%` argument so a return to `cmd.exe` fails.
+
+**Close a file before you replace it.** Windows refuses to rename onto a file
+that is still open, even when only this process has it open. An `std::ifstream`
+holds the file until it is destroyed or closed, so call `close()` before
+`std::filesystem::rename` puts the new version in its place. macOS and Linux
+accept the rename, so only a Windows run shows the mistake.
 
 ### A CLI subcommand that renders shells out to `pulp-screenshot`
 
@@ -4805,6 +4820,10 @@ rules when touching it:
   talked into a weaker gate set; keep `release_scan_gates_from_cache` in step
   with `pulp_release_artifact_active_gates` in
   `tools/cmake/PulpReleaseArtifactScan.cmake` (same precedence rules).
+  `release_scan_gates` also enforces shipping policy. A development
+  profile may record `PULP_RELOAD_DEV_WATCHER=1` with `PULP_DEV_BUILD=OFF`.
+  The CLI still checks `reload-ship` in that case. Exercise both a clean
+  bundle and a planted watcher marker with the `ship check` shellout test.
 - A guard that does not apply (no scanner, no gate, no cache, a Windows
   host) **says so and proceeds**; one that ran and found a marker **refuses**
   as `forbidden-marker`; one that ran and could not reach a verdict (a

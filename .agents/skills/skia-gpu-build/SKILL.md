@@ -575,7 +575,8 @@ the installed-SDK plug-in. Two things follow:
   success on its device-lost flag and the queue and scope results instead of
   `IsDeviceLost`, refuses `proc_table_override_for_testing`
   (`proc_override_unsupported_on_provider`), and the native Metal observer
-  matches the device by name and PCI identity. `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
+  configures a surface on a `CAMetalLayer` of its own and reads the device Dawn
+  set on it (never a similar device from enumeration). `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF`
   is refused in the mode: its probes need that interposer and Pulp's own Dawn.
   `pulp-wgsl-validate` keeps validating shaders there on its own static
   gpu-runtime device and Dawn, linked by the in-tree integration: it is a build

@@ -271,6 +271,10 @@ class ScopeTests(unittest.TestCase):
     def files(self, *names, patch=None):
         return [{"filename": n, "patch": patch} for n in names]
 
+    def test_lock_only_change_is_in_release_configure_scope(self):
+        self.assertTrue(rcm.decide(
+            [{"filename": "pulp.lock", "status": "modified"}], inputs=set())[0])
+
     def test_incident_change_is_in_scope(self):
         run, hits = rcm.decide(self.files(*INCIDENT_FILES))
         self.assertTrue(run)

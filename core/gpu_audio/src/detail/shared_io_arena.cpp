@@ -433,9 +433,16 @@ void SharedIoArena::begin_retirement() noexcept {
     ledger_.begin_retirement();
 }
 
-bool SharedIoArena::reset_when_quiescent() noexcept {
-    if (!prepared_ || !terminal_inbox_->quiescent())
+bool SharedIoArena::reset_when_quiescent(SharedIoHistoryPolicy history) noexcept {
+    if (!prepared_ || !provider_ || !provider_->can_resume_after_drain() ||
+        !terminal_inbox_->quiescent() || !ledger_.can_reset_when_quiescent())
         return false;
+    if (history == SharedIoHistoryPolicy::KeepForPool) {
+        if (!program_ || !program_->recycle_when_quiescent())
+            return false;
+    } else if (program_ && !program_->reprime_when_quiescent()) {
+        return false;
+    }
     return ledger_.reset_when_quiescent();
 }
 

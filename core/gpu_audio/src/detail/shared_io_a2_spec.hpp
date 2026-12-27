@@ -4,6 +4,7 @@
 // serialized topology before a future provider allocates rings or bindings.
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,6 +29,8 @@ struct A2ProgramSpec {
     std::span<const std::uint32_t> dilations;
     std::span<const float> weights;
     A2WeightOffsets offsets;
+    // One mono history per program. Physical slots pipeline the same stream.
+    std::uint32_t stream_instances = 1;
 };
 
 enum class A2SpecError : std::uint8_t {
@@ -53,6 +56,9 @@ inline constexpr std::size_t kA2LayerCount = 23;
 inline constexpr std::uint32_t kA2LiteChannels = 3;
 inline constexpr std::uint32_t kA2FullChannels = 8;
 inline constexpr std::size_t kA2MaxRingColumns = std::size_t{1} << 20;
+// One program's causal history may occupy at most one maximum-size Full ring (32 MiB).
+inline constexpr std::uint64_t kA2MaxRingBytes =
+    kA2MaxRingColumns * kA2FullChannels * sizeof(float);
 
 constexpr std::uint32_t a2_channels(A2Kind kind) noexcept {
     return kind == A2Kind::kLite ? kA2LiteChannels : kA2FullChannels;
@@ -68,7 +74,7 @@ constexpr std::uint32_t a2_receptive_field() noexcept {
 }
 
 inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
-    if (spec.kind != A2Kind::kLite && spec.kind != A2Kind::kFull)
+    if (spec.stream_instances != 1 || (spec.kind != A2Kind::kLite && spec.kind != A2Kind::kFull))
         return {A2SpecError::InvalidShape};
     const auto channels = a2_channels(spec.kind);
     if (spec.sample_rate != 48000)
@@ -85,6 +91,7 @@ inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
 
     // Mono input projection has one weight per output channel.
     std::uint64_t expected_offset = channels;
+    std::uint64_t ring_columns = 0;
     for (std::size_t layer = 0; layer < kA2LayerCount; ++layer) {
         const auto kernel = spec.kernels[layer];
         const auto dilation = spec.dilations[layer];
@@ -93,10 +100,10 @@ inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
         };
         if ((layer == 14 || layer == 15) ? kernel != 15 : kernel != 6)
             return {A2SpecError::InvalidKernels};
-        if (dilation != expected_dilations[layer] ||
-            static_cast<std::uint64_t>(kernel - 1) * dilation + spec.block_size >=
-                kA2MaxRingColumns)
+        const auto needed = static_cast<std::uint64_t>(kernel - 1) * dilation + spec.block_size;
+        if (dilation != expected_dilations[layer] || needed >= kA2MaxRingColumns)
             return {A2SpecError::InvalidDilations};
+        ring_columns += std::bit_ceil(needed);
         if (spec.offsets.layers[layer] != expected_offset)
             return {A2SpecError::InvalidOffsets};
         expected_offset += static_cast<std::uint64_t>(channels) * channels * kernel +
@@ -108,6 +115,12 @@ inline A2SpecValidation validate_a2_spec(const A2ProgramSpec& spec) noexcept {
         spec.offsets.scale != expected_offset + 16u * channels + 1u ||
         spec.offsets.scale + 1u != spec.weights.size())
         return {A2SpecError::InvalidOffsets};
+
+    // The CPU rounds each ring independently, including the 16-tap head.
+    // All 24 terms are bounded by the largest validated layer ring.
+    ring_columns += std::bit_ceil(std::uint64_t{15} + spec.block_size);
+    if (ring_columns > kA2MaxRingBytes / (channels * sizeof(float)))
+        return {A2SpecError::ResourceOverflow};
     return {};
 }
 

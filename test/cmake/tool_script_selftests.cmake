@@ -150,6 +150,13 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(vellum-resolve-selftest PROPERTIES
         LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
+    # PulpVellumUiDefault.cmake and release_build_matrix.py: which platforms get
+    # their UI from Vellum, from the same two files, and the source default.
+    add_test(NAME vellum-ui-default-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_ui_default.py")
+    set_tests_properties(vellum-ui-default-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
     # vellum_version_gate.py: the pinned Vellum version appears only in pulp.lock.
     add_test(NAME vellum-version-gate COMMAND ${Python3_EXECUTABLE}
         "tools/scripts/test_vellum_version_gate.py")

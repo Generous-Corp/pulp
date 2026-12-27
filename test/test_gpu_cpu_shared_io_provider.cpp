@@ -1,6 +1,7 @@
 #include "detail/cpu_shared_io_provider.hpp"
 #include "detail/nam_tcn_artifact.hpp"
 #include "detail/shared_io_program_session.hpp"
+#include "detail/shared_io_provider_identity.hpp"
 #include "detail/shared_io_stamped_bridge.hpp"
 
 #include <pulp/gpu_audio/gpu_audio_capability.hpp>
@@ -23,6 +24,11 @@ using pulp::gpu_audio::GpuAudioProvider;
 using pulp::gpu_audio::detail::CpuSharedIoArenaProvider;
 using pulp::gpu_audio::detail::CpuSharedIoConvolutionSessionCreateResult;
 using pulp::gpu_audio::detail::create_cpu_shared_io_convolution_session;
+using pulp::gpu_audio::detail::identify_native_metal;
+using pulp::gpu_audio::detail::native_runtime_allows_adapter;
+using pulp::gpu_audio::detail::native_runtime_identity_matches_adapter;
+using pulp::gpu_audio::detail::NativeRuntimeIdentity;
+using pulp::gpu_audio::detail::ObservedMetalDevice;
 using pulp::gpu_audio::detail::SharedIoArena;
 using pulp::gpu_audio::detail::SharedIoArenaProvider;
 using pulp::gpu_audio::detail::SharedIoConvolutionSession;
@@ -122,6 +128,99 @@ TEST_CASE("CPU shared-I/O provider reports its own authenticated identity",
     CHECK_FALSE(provider.gpu_elapsed_ns({}, elapsed));
 }
 
+TEST_CASE("A2 provider identity accepts a matched observer with valid PCI",
+          "[gpu_audio][a2][identity]") {
+    NativeRuntimeIdentity observer{.authenticated = true,
+                                   .name = "Apple GPU",
+                                   .backend = "Metal",
+                                   .revision = "metal-registry-1",
+                                   .registry_id = 1,
+                                   .vendor_id = 0x106b,
+                                   .device_id = 7};
+    CHECK(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+}
+
+TEST_CASE("Native Metal observation separates contradicted from unavailable",
+          "[gpu_audio][shared_io][identity][negative]") {
+    enum class Result { Authenticated, Unavailable, Contradicted };
+    const ObservedMetalDevice base{.name = "Apple GPU", .registry_id = 1, .vendor_id = 0x106b};
+    const auto judge = [](const ObservedMetalDevice& seen, std::uint64_t adapter_device,
+                          std::uint64_t adapter_vendor = 0x106b) {
+        const auto native =
+            identify_native_metal(seen, "Apple GPU", adapter_vendor, adapter_device);
+        CHECK_FALSE((native.authenticated && native.contradicted));
+        CHECK(native_runtime_allows_adapter(native, "Apple GPU", "metal", adapter_vendor,
+                                            adapter_device) == !native.contradicted);
+        return native.contradicted    ? Result::Contradicted
+               : native.authenticated ? Result::Authenticated
+                                      : Result::Unavailable;
+    };
+    CHECK(judge(base, 0) == Result::Authenticated);
+    auto seen = base;
+    seen.device_id = 7;
+    CHECK(judge(seen, 7) == Result::Authenticated);
+    seen.device_id = 8;
+    CHECK(judge(seen, 7) == Result::Contradicted);
+    // The adapter reports an ID the IORegistry did not give.
+    CHECK(judge(base, 7) == Result::Unavailable);
+    seen = base;
+    seen.vendor_id = 0;
+    CHECK(judge(seen, 0) == Result::Authenticated);
+    CHECK(judge(seen, 7) == Result::Unavailable);
+    // A device ID counts without a vendor ID.
+    seen.device_id = 8;
+    CHECK(judge(seen, 7) == Result::Contradicted);
+    CHECK(judge(seen, 0) == Result::Unavailable);
+    seen = base;
+    seen.device_id = 8;
+    CHECK(judge(seen, 0) == Result::Unavailable);
+    seen = base;
+    seen.vendor_id = 0x1002;
+    CHECK(judge(seen, 0) == Result::Contradicted);
+    seen = base;
+    seen.name = "Another GPU";
+    CHECK(judge(seen, 0) == Result::Contradicted);
+    // What is missing does not hide what differs.
+    for (const bool nameless : {true, false}) {
+        CAPTURE(nameless);
+        seen = base;
+        if (nameless)
+            seen.name.clear();
+        else
+            seen.registry_id = 0;
+        CHECK(judge(seen, 0) == Result::Unavailable);
+        seen.device_id = 8;
+        CHECK(judge(seen, 7) == Result::Contradicted);
+    }
+    // This observer authenticates only Apple devices.
+    seen = base;
+    seen.vendor_id = 0x1002;
+    CHECK(judge(seen, 0, 0x1002) == Result::Unavailable);
+    CHECK(judge(base, 0, 0x1002) == Result::Contradicted);
+}
+
+TEST_CASE("A2 provider identity rejects contradictory nonzero PCI",
+          "[gpu_audio][a2][identity][negative]") {
+    NativeRuntimeIdentity observer{.authenticated = true,
+                                   .name = "Apple GPU",
+                                   .backend = "Metal",
+                                   .revision = "metal-registry-1",
+                                   .registry_id = 1,
+                                   .vendor_id = 0x106b,
+                                   .device_id = 7};
+    observer.backend = "Vulkan";
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.backend = "Metal";
+    observer.device_id = 8;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.device_id = 0;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.device_id = 7;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 0));
+    observer.registry_id = 0;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+}
+
 TEST_CASE("CPU provider slots are host memory with a retire-then-destroy lifecycle",
           "[gpu-audio][shared-io][cpu-provider]") {
     CpuSharedIoArenaProvider provider;
@@ -158,6 +257,56 @@ TEST_CASE("CPU provider slots are host memory with a retire-then-destroy lifecyc
     CHECK(resources.output_lifecycle.host_freed);
     CHECK(provider.stats().slots_created == 1);
     CHECK(provider.stats().slots_destroyed == 1);
+}
+
+TEST_CASE("CPU provider rejects stale, tampered, and foreign slot records",
+          "[gpu-audio][shared-io][cpu-provider][ownership]") {
+    CpuSharedIoArenaProvider provider;
+    CpuSharedIoArenaProvider foreign;
+    SharedIoArenaProvider::SlotResources resources;
+    SharedIoArenaProvider::SlotResources foreign_resources;
+    REQUIRE(provider.create_slot(0, 64, 32, resources));
+    REQUIRE(foreign.create_slot(0, 64, 32, foreign_resources));
+    REQUIRE(resources.allocation_identity != 0);
+    CHECK(resources.allocation_identity != foreign_resources.allocation_identity);
+
+    SharedIoArenaProvider::SlotBufferHandle handle;
+    CHECK_FALSE(foreign.acquire_slot_buffers(resources, handle));
+    auto wrong_backing = resources;
+    wrong_backing.input = resources.output;
+    CHECK_FALSE(provider.acquire_slot_buffers(wrong_backing, handle));
+    auto empty_backing = resources;
+    empty_backing.input = empty_backing.output = nullptr;
+    empty_backing.input_size = empty_backing.output_size = 0;
+    CHECK_FALSE(provider.acquire_slot_buffers(empty_backing, handle));
+    provider.retire_slot(empty_backing);
+    provider.destroy_slot(empty_backing);
+    REQUIRE(provider.acquire_slot_buffers(resources, handle));
+    auto wrong_identity = resources;
+    ++wrong_identity.allocation_identity;
+    CHECK_FALSE(provider.acquire_slot_buffers(wrong_identity, handle));
+
+    auto stale = resources;
+    provider.retire_slot(resources);
+    provider.destroy_slot(resources);
+    REQUIRE(provider.create_slot(0, 64, 32, resources));
+    CHECK_FALSE(provider.acquire_slot_buffers(stale, handle));
+    provider.retire_slot(stale);
+    provider.destroy_slot(stale);
+    REQUIRE(provider.acquire_slot_buffers(resources, handle));
+
+    provider.retire_slot(resources);
+    provider.destroy_slot(resources);
+    foreign.retire_slot(foreign_resources);
+    foreign.destroy_slot(foreign_resources);
+
+    auto recreated = std::make_unique<CpuSharedIoArenaProvider>();
+    SharedIoArenaProvider::SlotResources recreated_resources;
+    REQUIRE(recreated->create_slot(0, 64, 32, recreated_resources));
+    CHECK(recreated_resources.allocation_identity != stale.allocation_identity);
+    CHECK_FALSE(recreated->acquire_slot_buffers(stale, handle));
+    recreated->retire_slot(recreated_resources);
+    recreated->destroy_slot(recreated_resources);
 }
 
 TEST_CASE("CPU provider refuses an imported-host-pointer arena",
@@ -633,8 +782,9 @@ float wavenet_input(std::size_t frame) {
 }
 
 // Streams `blocks` contiguous blocks through a CPU WaveNet program session.
-std::optional<std::vector<float>> run_cpu_wavenet(const WavenetProgramSpec& spec,
-                                                  std::uint32_t blocks) {
+std::optional<std::vector<float>>
+run_cpu_wavenet(const WavenetProgramSpec& spec, std::uint32_t blocks,
+                std::optional<std::uint32_t> restart_at = std::nullopt) {
     auto provider = std::make_unique<CpuSharedIoArenaProvider>();
     auto program = provider->make_wavenet_program(spec);
     if (!program)
@@ -648,8 +798,14 @@ std::optional<std::vector<float>> run_cpu_wavenet(const WavenetProgramSpec& spec
                           .storage_kind = StorageKind::Staged}))
         return std::nullopt;
     std::vector<float> output;
+    std::uint64_t sequence = 0;
     for (std::uint32_t block = 0; block < blocks; ++block) {
-        auto lease = session.acquire_input(block, 0);
+        if (restart_at == block) {
+            if (!session.reprime_when_quiescent())
+                return std::nullopt;
+            sequence = 0;
+        }
+        auto lease = session.acquire_input(sequence++, 0);
         if (!lease || lease->bytes.size() != bytes)
             return std::nullopt;
         for (std::uint32_t frame = 0; frame < spec.block_size; ++frame) {
@@ -755,10 +911,18 @@ TEST_CASE("CPU provider WaveNet program reproduces a hand-computed causal model"
                                   .stream_instances = 1,
                                   .arrays = {&layer, 1},
                                   .weights = weights};
-    const auto actual = run_cpu_wavenet(spec, 4);
+    std::optional<std::uint32_t> restart;
+    SECTION("contiguous submission") {}
+    SECTION("a fresh epoch starts with zero history and accepts sequence zero") {
+        restart = 2;
+        REQUIRE(std::abs(wavenet_input(3)) > 0.1);
+    }
+    const auto actual = run_cpu_wavenet(spec, 4, restart);
     REQUIRE(actual);
+    REQUIRE(actual->size() == 8);
     for (std::size_t frame = 0; frame < actual->size(); ++frame) {
-        const double previous = frame == 0 ? 0.0 : wavenet_input(frame - 1);
+        const bool cold = frame == 0 || (restart && frame == *restart * spec.block_size);
+        const double previous = cold ? 0.0 : wavenet_input(frame - 1);
         CHECK(std::abs((*actual)[frame] - std::tanh(0.5 * previous)) <= 1.0e-6);
     }
 }
