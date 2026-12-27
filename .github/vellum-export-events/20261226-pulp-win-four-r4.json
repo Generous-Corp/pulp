@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "20261226-pulp-win-four-r4",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-26T18:39:42Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/runtime/include/pulp/runtime/system.hpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "get_env() now returns UTF-8 on Windows; before, it returned text in the ANSI code page. Vellum keeps its own copy of this header and makes the same change under the linked issue.",
+  "vellum_needs_basis": "vellum_ref",
+  "vellum_ref": "Generous-Corp/vellum#1665",
+  "covers_commits": [
+    "4725bd2df4c1f84b234cf32d66d92e3785247821",
+    "e0a79252689dfe92728ce091cceb1aaa14b722e3"
+  ]
+}
