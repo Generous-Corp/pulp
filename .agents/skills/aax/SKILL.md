@@ -602,7 +602,12 @@ produce a misleading artifact. These checks are deliberately redundant:
    private directory, and bound the run with an external timeout. A failed or
    timed-out harness is an inconclusive validator result and must be reported
    as such.
-10. **Interpret validator coverage honestly.** `test.describe_validation`,
+10. **Require complete JSON evidence.** Run one core test per disposable result
+   directory and log. A pass requires exit code zero, exactly one fresh result
+   JSON with `E_COMPLETED_PASS`, a nonzero summary whose successful count equals
+   total, and matching test ID and absolute bundle path. Aborted, partial, stale,
+   duplicate, unreadable, missing, or timed-out results fail the run.
+11. **Interpret validator coverage honestly.** `test.describe_validation`,
     `test.data_model`, `test.load_unload`, `test.parameter_traversal.random.fast`,
     and `test.parameters` are useful core gates. `test.page_table.automation_list`
     may pass with a message that no page tables are registered; that is valid

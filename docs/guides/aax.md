@@ -15,6 +15,10 @@ AAX is an optional plugin format for Pro Tools. Pulp supports AAX Native targets
 3. Build the AAX target and run `pulp validate`. Use the host parameter strip for a
    first audio test. A product that needs custom file pickers or graphics should
    verify its editor separately in Pro Tools.
+   Validation passes only when the command exits zero and each requested test has
+   exactly one fresh JSON result with `E_COMPLETED_PASS`, a nonzero complete summary,
+   the requested test ID, and the absolute bundle path. Aborted, partial, stale,
+   duplicate, unreadable, missing, or timed-out results fail the validation.
 4. For macOS packaging, default to Apple Developer ID signing. See
    [Signing, copy protection, and packaging](#signing-copy-protection-and-packaging).
 

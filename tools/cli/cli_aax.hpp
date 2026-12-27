@@ -20,7 +20,17 @@ bool looks_like_aax_sdk_root(const fs::path& path);
 fs::path find_aax_sdk_root();
 fs::path find_aax_validator_root();
 void print_aax_setup_guidance(bool need_sdk, bool need_validator);
-std::string run_aax_validator_command(const fs::path& validator_root,
+
+struct AaxValidatorResult {
+    bool passed{false};
+    int exit_code{-1};
+    bool timed_out{false};
+    std::string summary;
+};
+
+AaxValidatorResult run_aax_validator(const fs::path& validator_root,
                                      const fs::path& plugin_path,
                                      bool run_all);
-bool aax_validator_passed(const std::string& output);
+bool aax_validator_result_passes(const std::string& json, int exit_code,
+                                 const std::string& expected_test_id,
+                                 const std::string& expected_plugin_path);

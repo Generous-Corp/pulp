@@ -988,12 +988,28 @@ TEST_CASE("cli common AAX helpers classify SDKs, bundles, and validator output",
     std::error_code remove_ec;
     fs::remove(temp_note, remove_ec);
 
-    REQUIRE(run_aax_validator_command({}, tmp.path / "Plugin.aaxplugin", false).empty());
-    REQUIRE(aax_validator_passed("result_status: E_COMPLETED_PASS"));
-    REQUIRE(aax_validator_passed("12 passed, 0 failed, 3 warnings, 0 cancelled"));
-    REQUIRE_FALSE(aax_validator_passed("12 passed, 1 failed, 0 warnings, 0 cancelled"));
-    REQUIRE_FALSE(aax_validator_passed("result_status: E_COMPLETED_FAIL"));
-    REQUIRE_FALSE(aax_validator_passed("failed to complete"));
+    const auto missing_validator = run_aax_validator({}, tmp.path / "Plugin.aaxplugin", false);
+    REQUIRE_FALSE(missing_validator.passed);
+    REQUIRE(missing_validator.exit_code == -1);
+
+    const std::string evidence = R"({"result_status":"E_COMPLETED_PASS","test_id":"data_model",
+                              "plugin_path":"/tmp/Plugin.aaxplugin",
+                              "summary":{"total":2,"successful":2}})";
+    REQUIRE(aax_validator_result_passes(evidence, 0, "data_model", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(
+        evidence + std::string(" PASSED"), 0, "data_model", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(
+        R"({"result_status":"E_ABORTED","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin","summary":{"total":2,"successful":0}})",
+        0, "data_model", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(
+        R"({"result_status":"E_COMPLETED_PASS","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin"})",
+        0, "data_model", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(
+        R"({"result_status":"E_COMPLETED_PASS","test_id":"data_model","plugin_path":"/tmp/Plugin.aaxplugin","summary":{"total":0,"successful":0}})",
+        0, "data_model", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(evidence, 0, "parameters", "/tmp/Plugin.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(evidence, 0, "data_model", "/tmp/Other.aaxplugin"));
+    REQUIRE_FALSE(aax_validator_result_passes(evidence, 1, "data_model", "/tmp/Plugin.aaxplugin"));
 }
 
 TEST_CASE("cli common delegates fail cleanly before shelling out",
