@@ -2552,57 +2552,56 @@ def parameter_value_errors(patch: dict, inv: dict) -> list[str]:
     return errors
 
 
-def repair_measured_lfo_offset_switches(
-        patch: dict, inv: dict, *, fresh_generation: bool = True) -> list[str]:
-    """Normalize fresh Fundamental 2.6.4 LFO Offset values as Rack stores them.
+def _measured_offset_switch(plugin: str, model: str, package: dict) -> bool:
+    """Fundamental 2.6.4 LFO Offset was measured as a float32 switch in Rack."""
+    if (plugin != "Fundamental" or model not in ("LFO", "LFO2")
+            or package.get("version") != "2.6.4"):
+        return False
+    info = package.get("modules", {}).get(model, {})
+    specs = [p for p in info.get("params") or []
+             if isinstance(p, dict) and p.get("id") == 0]
+    if len(specs) != 1:
+        return False
+    spec = specs[0]
+    if (type(spec["id"]) is not int or spec.get("name") != "Offset"
+            or spec.get("unit")):
+        return False
+    # Reject ambiguous scans, including conflicting Cartog aliases. In
+    # Python a JSON boolean would otherwise compare equal to 0 or 1.
+    for key, expected in (("min", 0), ("max", 1), ("default", 1)):
+        for value in (spec.get(key), spec.get(key + "Value", expected)):
+            if type(value) not in (float, int) or value != expected:
+                return False
+    return True
 
-    Rack's measured Fundamental LFO and LFO2 Offset controls are float32-backed
-    switches.  This exact schema is intentionally closed so an unrelated
-    numeric parameter cannot acquire switch behavior from its range alone.
-    """
+
+def repair_measured_lfo_offset_switches(
+        patch: dict, inv: dict, *, fresh_generation: bool) -> list[str]:
+    """Match engine readback before lint, never rewriting a refinement."""
     if not fresh_generation:
         return []
 
     import struct
 
-    def measured_switch(plugin: str, model: str, spec: dict) -> bool:
-        package = inv.get(plugin) or {}
-        return (plugin == "Fundamental" and model in ("LFO", "LFO2")
-                and package.get("version") == "2.6.4"
-                and spec.get("id") == 0
-                and spec.get("name") == "Offset"
-                and spec.get("min") == 0
-                and spec.get("max") == 1
-                and spec.get("default") == 1)
-
     changes: list[str] = []
     for module in patch.get("modules") or []:
-        if not isinstance(module, dict):
-            continue
         plugin, model = module.get("plugin"), module.get("model")
-        info = (inv.get(plugin) or {}).get("modules", {}).get(model, {})
-        specs = [spec for spec in (info.get("params") or [])
-                 if isinstance(spec, dict) and spec.get("id") == 0]
-        if len(specs) != 1 or not measured_switch(plugin, model, specs[0]):
+        if not _measured_offset_switch(plugin, model, inv.get(plugin) or {}):
             continue
-        params = module.get("params")
-        if not isinstance(params, list):
+        params = [p for p in module.get("params") or [] if p.get("id") == 0]
+        if len(params) != 1 or type(params[0]["id"]) is not int:
             continue
-        values = [param for param in params
-                  if isinstance(param, dict) and param.get("id") == 0]
-        if len(values) != 1:
+        param = params[0]
+        value = param.get("value")
+        if ("unit" in param or "physical" in param
+                or type(value) is not float or not 0 < value < 1):
             continue
-        value = values[0].get("value")
-        if ("unit" in values[0] or "physical" in values[0]
-                or type(value) not in (float, int) or not 0 < value < 1):
-            continue
-        try:
-            held = int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
-        except (OverflowError, struct.error):
-            continue
-        values[0]["value"] = held
-        changes.append(f"{plugin}/{model} #{module.get('id')} Offset "
-                       f"{value:g} -> {held}")
+        # Rack converts to float32 before snapping. A double just below
+        # 0.5 can be exactly 0.5 at that precision. Ties round up.
+        held = int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
+        param["value"] = held
+        changes.append(f"{plugin}/{model} #{module['id']} Offset "
+                       f"{value!r} -> {held}")
     return changes
 
 
@@ -3382,6 +3381,8 @@ def render_inventory(
             # written against invented bounds is as wrong as a cable to the
             # wrong jack.
             if m.get("params"):
+                offset_switch = _measured_offset_switch(pslug, mslug, p)
+
                 def _one(q):
                     if isinstance(q.get("min"), (int, float)) and \
                             isinstance(q.get("max"), (int, float)):
@@ -3393,6 +3394,8 @@ def render_inventory(
                             # contract defines `d=` once beside the inventory.
                             s += f",d={q['default']:g}"
                         s += "]"
+                        if offset_switch and q.get("id") == 0:
+                            s += " (switch: 0 or 1)"
                         if str(q.get("unit", "")).strip():
                             import param_units                 # noqa: PLC0415
                             s += f"; physical {param_units.describe(q)}"

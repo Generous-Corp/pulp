@@ -17,15 +17,13 @@ otherwise look perfect.
 """
 from __future__ import annotations
 
-import glob
 import copy
-import math
+import glob
 import json
 import os
 import re
 import shutil
 import sys
-import struct
 import tempfile
 from unittest import mock
 
@@ -137,106 +135,94 @@ def check_identity_repair() -> tuple:
 
 
 def check_lfo_offset_switch() -> tuple:
-    """The measured Rack switch is normalized only on fresh exact matches."""
-    spec = {"id": 0, "name": "Offset", "min": 0, "max": 1,
-            "default": 1}
-
-    def inv(version="2.6.4"):
-        return {"Fundamental": {"version": version, "modules": {
-            "LFO": {"params": [copy.deepcopy(spec)]},
-            "LFO2": {"params": [copy.deepcopy(spec)]},
-        }}, "Other": {"version": "2.6.4", "modules": {
-            "OtherLFO": {"params": [copy.deepcopy(spec)]},
-        }}}
-
-    def graph(value=0.5):
-        return {"modules": [
-            {"id": index, "plugin": "Fundamental",
-             "model": ("LFO", "LFO2")[index % 2],
-             "params": [{"id": 0, "value": value}]}
-            for index in range(4)
-        ], "cables": [{"id": 1, "outputModuleId": 0, "outputId": 0,
-                       "inputModuleId": 1, "inputId": 0}]}
+    """Only newly authored, measured Offset switches may be snapped."""
+    spec = {"id": 0, "name": "Offset", "min": 0, "max": 1, "default": 1}
+    inventory = {"Fundamental": {"version": "2.6.4", "name": "Fundamental", "modules": {
+        model: {"params": [spec], "name": model, "hp": 10,
+                "inputs": [], "outputs": [], "tags": ["LFO"]}
+        for model in ("LFO", "LFO2")}}}
+    graph = {"version": "2.6.6", "cables": [], "modules": [
+        mod(i, "Fundamental", model, params=[{"id": 0, "value": raw}])
+        for i, (model, raw) in enumerate([
+            ("LFO", 0.4999999), ("LFO2", 0.499999999),  # float32 rounds to 0.5
+            ("LFO", 0.5), ("LFO2", 0.5000001)])]}
+    expected = copy.deepcopy(graph)
+    for module, held in zip(expected["modules"], [0, 1, 1, 1]):
+        module["params"][0]["value"] = held
 
     bad = ran = 0
 
-    candidate = graph()
-    cables = copy.deepcopy(candidate["cables"])
-    changes = P.repair_measured_lfo_offset_switches(candidate, inv())
-    ran += 1
-    if len(changes) != 4 or [m["params"][0]["value"]
-                             for m in candidate["modules"]] != [1] * 4 \
-            or candidate["cables"] != cables:
-        bad += 1
-        print("  WRONG  fresh LFO and LFO2 graph did not normalize four "
-              "switches without changing its wiring")
-    else:
-        print("  ok     fresh LFO and LFO2 graph normalizes measured switches")
-
-    candidate = {"modules": [
-        {"id": index, "plugin": "Fundamental", "model": "LFO",
-         "params": [{"id": 0, "value": value}]}
-        for index, value in enumerate((0.4999999, 0.5, 0.5000001))
-    ], "cables": []}
-    P.repair_measured_lfo_offset_switches(candidate, inv())
-    ran += 1
-    expected = [int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
-                for value in (0.4999999, 0.5, 0.5000001)]
-    if [m["params"][0]["value"] for m in candidate["modules"]] != expected:
-        bad += 1
-        print(f"  WRONG  float32 half-up boundaries were not {expected}")
-    else:
-        print("  ok     float32 half-up boundaries are preserved")
-
-    base = {"id": 1, "plugin": "Fundamental", "model": "LFO",
-            "params": [{"id": 0, "value": 0.5}]}
-    cases = [("version", "2.6.5"), ("name", "Offset CV"),
-             ("min", -1), ("max", 2), ("default", 0)]
-    for field, value in cases:
-        measured = inv()
-        target = measured["Fundamental"] if field == "version" else \
-            measured["Fundamental"]["modules"]["LFO"]["params"][0]
-        target[field] = value
-        candidate = {"modules": [copy.deepcopy(base)], "cables": []}
+    def check(ok, description):
+        nonlocal bad, ran
         ran += 1
-        if P.repair_measured_lfo_offset_switches(candidate, measured) or \
-                candidate["modules"][0] != base:
+        if not ok:
             bad += 1
-            print(f"  WRONG  exclusion {field} was rewritten")
-    for value in (-1, 1.01, True, float("nan"), "0.5", None, 0, 1):
-        candidate = {"modules": [copy.deepcopy(base)], "cables": []}
-        candidate["modules"][0]["params"][0]["value"] = value
-        ran += 1
-        changes = P.repair_measured_lfo_offset_switches(candidate, inv())
-        actual = candidate["modules"][0]["params"][0]["value"]
-        unchanged = math.isnan(actual) if isinstance(value, float) \
-            and math.isnan(value) else actual == value
-        if changes or not unchanged:
-            bad += 1
-            print(f"  WRONG  invalid raw value {value!r} was rewritten")
-    for extra in ({"unit": "V"}, {"physical": 0.5}):
-        candidate = {"modules": [copy.deepcopy(base)], "cables": []}
-        candidate["modules"][0]["params"][0].update(extra)
-        ran += 1
-        if P.repair_measured_lfo_offset_switches(candidate, inv()):
-            bad += 1
-            print(f"  WRONG  physical/unit value {extra} was rewritten")
+            print(f"  WRONG  LFO Offset: {description}")
 
-    other = {"modules": [{"id": 1, "plugin": "Other", "model": "OtherLFO",
-                           "params": [{"id": 0, "value": 0.5}]}], "cables": []}
-    ran += 1
-    if P.repair_measured_lfo_offset_switches(other, inv()):
-        bad += 1
-        print("  WRONG  an unmeasured plugin slug was rewritten")
-    candidate = graph()
-    before = copy.deepcopy(candidate)
-    ran += 1
-    if P.repair_measured_lfo_offset_switches(
-            candidate, inv(), fresh_generation=False) or candidate != before:
-        bad += 1
-        print("  WRONG  refinement values changed")
-    else:
-        print("  ok     exclusions and refinement values remain unchanged")
+    hint = "Offset[0..1,d=1] (switch: 0 or 1)"
+    check(P.render_inventory(inventory, None).count(hint) == 2, "missing switch hint")
+    unknown = copy.deepcopy(inventory)
+    unknown["Fundamental"]["version"] = "2.6.5"
+    check(hint not in P.render_inventory(unknown, None), "unmeasured hint")
+
+    candidate = copy.deepcopy(graph)
+    repairs = P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=True)
+    check(len(repairs) == 4 and candidate == expected, "float32 switch boundary")
+    check(not P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=True), "second repair")
+    candidate = copy.deepcopy(graph)
+    check(not P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=False) and candidate == graph,
+        "refinement modified")
+
+    def unchanged(reason, *, specs=None, params=None, model="LFO",
+                  plugin="Fundamental", version="2.6.4"):
+        inv = {plugin: {"version": version, "modules": {
+            model: {"params": specs if specs is not None else [spec]}}}}
+        patch = {"modules": [mod(1, plugin, model, params=params if params
+                                is not None else [{"id": 0, "value": 0.5}])],
+                 "cables": []}
+        before = copy.deepcopy(patch)
+        check(not P.repair_measured_lfo_offset_switches(
+            patch, inv, fresh_generation=True) and patch == before, reason)
+
+    unchanged("wrong version", version="2.6.5")
+    unchanged("wrong plugin", plugin="Other")
+    unchanged("wrong model", model="Other")
+    unchanged("repeated control", specs=[spec, spec])
+    for key, value in (("name", "Offset CV"), ("min", -1), ("max", 2),
+                       ("default", 0), ("id", False), ("id", 0.0),
+                       ("min", False), ("max", True), ("default", True),
+                       ("maxValue", 2), ("unit", "V")):
+        unchanged(f"wrong spec {key}={value!r}", specs=[{**spec, key: value}])
+    raw = {"id": 0, "value": 0.5}
+    unchanged("repeated value", params=[raw, raw])
+    for extra in ({"unit": "V"}, {"physical": 0.5}, {"id": False}, {"id": 0.0}):
+        unchanged(f"nonraw param {extra}", params=[{**raw, **extra}])
+    for value in (-1, 1.01, True, float("nan"), float("inf"), "0.5", None, 0, 1):
+        unchanged(f"invalid or discrete {value!r}", params=[{"id": 0, "value": value}])
+
+    # Exercise the actual generator up to lint, with no provider or Rack.
+    class AtLint(Exception):
+        pass
+
+    for base, wanted in ((None, expected), (graph, graph)):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "response.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("```json patch\n" + json.dumps(graph) + "\n```\n")
+            with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                    mock.patch.object(P, "prepare_and_lint", side_effect=AtLint) as lint, \
+                    mock.patch.object(P, "ask_model", side_effect=AssertionError("provider")), \
+                    mock.patch.object(P, "audibility", side_effect=AssertionError("audio")):
+                try:
+                    P.generate("a simple utility patch", inventory, None,
+                               response_file=path, base_patch=copy.deepcopy(base))
+                except AtLint:
+                    check(lint.call_args.args[0] == wanted, "wrong values at lint")
+                else:
+                    check(False, "generation did not reach lint")
     return bad, ran
 
 
