@@ -12,6 +12,18 @@
 #   shipyard run                  # validate the current branch
 #   shipyard ship                 # PR + validate + merge on green
 
+[pr.size]
+# Trial, started 2026-12-27: accept pull requests of up to 1,500 counted lines
+# instead of Shipyard's default 1,000. Review it after 20 merged pull requests
+# above 1,000 lines or on 2027-01-10, whichever comes first. Remove this table
+# and its trial tests if those pull requests draw clearly more review findings
+# per 1,000 lines or more fixes after merging.
+# Shipyard still warns above 400 lines.
+# Shipyard 0.547.0 loads the policy from the base commit and refuses counts above it.
+# https://github.com/danielraffel/Shipyard/blob/6b75a12d75137537aba005c780a0ada703c1e253/src/pr.rs#L222-L246
+# https://github.com/danielraffel/Shipyard/blob/6b75a12d75137537aba005c780a0ada703c1e253/src/pr.rs#L375-L383
+refuse_threshold = 1500
+
 [project]
 name      = "pulp"
 type      = "cmake"
