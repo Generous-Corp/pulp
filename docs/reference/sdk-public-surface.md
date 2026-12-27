@@ -22,11 +22,20 @@ pointer capture, keyboard focus, accessibility and imported controls.
 
 ## What the required check covers
 
-The version and skill sync workflow checks pull requests and merge groups.
+On pull requests to `main`, the required `Vellum trusted freeze` check uses
+the protected branch's SDK checker on the proposed merge. It also checks
+the complete merge group from protected main, including earlier queued
+entries. The proposed files are data. Editing a checker or resolver in
+the change cannot replace the one that judges it. The first group that
+installs the checker must leave headers, the census and registration alone.
+
+The version and skill sync workflow also exercises the proposed checker
+on pull requests to `main` and `develop` and on each merge group entry.
 It compares the event commit with the merge base. The check recognizes
 `.h`, `.hpp` and `.inc` files under `include/pulp` and
 `include/pulp_tooling` throughout the repository. It rejects nonregular
-files and changes that duplicate another public header byte for byte.
+files, symlinks at or under public include roots and changes that
+duplicate another public header byte for byte.
 
 New public headers must stay out of test and example directories. This
 includes singular and plural directory names in any letter case. Existing
@@ -34,8 +43,11 @@ public test APIs remain supported.
 
 The baseline includes conventional and registered public paths at the
 merge base. Newly public files are checked even when their contents
-are unchanged. The checker reads `docs/status/consumption-profiles.json`
-from the candidate commit and resolves names relative to each include root.
+are unchanged. Before registration the checker applies the structural
+checks above. Registration enables the product vocabulary and the
+comparison with `docs/status/consumption-profiles.json` from the candidate
+commit. Names are relative to each include root. They must be unique on
+case-insensitive volumes and no file may also be a parent directory.
 
 A separately reviewed policy can also register roots for comparison with
 the consumption census and identify product terms to protect. The first

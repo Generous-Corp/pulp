@@ -339,6 +339,9 @@ jobs:
         run: |
           tools/ci/net-retry.sh python3 -m pip install --quiet 'PyYAML==6.0.2'
 
+      # Exercise the proposed checker on main and develop PRs and each
+      # queue entry. Protected main independently checks the entire batch
+      # and the proposed PR merge in vellum-trusted-gate.yml.
       - name: Check public SDK surface against the full change
         run: |
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"

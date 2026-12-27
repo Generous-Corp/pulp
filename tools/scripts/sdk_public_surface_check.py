@@ -126,7 +126,7 @@ def _validate_policy(policy: dict) -> list[str]:
 
 
 def _inventory_entries(document: dict, inventory_root_aliases: dict | None = None):
-    sources, owners, errors = set(), {}, []
+    sources, destinations, owners, errors = set(), set(), {}, []
     rows = document.get("public_headers_by_root")
     if not isinstance(rows, dict):
         return set(), set(), ["missing public_headers_by_root inventory"]
@@ -146,12 +146,38 @@ def _inventory_entries(document: dict, inventory_root_aliases: dict | None = Non
                 errors.append(f"invalid inventory name: {name!r}")
                 continue
             source = f"{root}/{name}"
-            if owners.setdefault(name, source) != source:
-                errors.append(f"multiple sources for {name}: {owners[name]}, {source}")
+            # Inventory names are ASCII. The same SDK must install on
+            # case-insensitive volumes, even when CI runs on a Linux host.
+            key = name.casefold()
+            if owners.setdefault(key, source) != source:
+                errors.append(f"multiple sources for {key}: {owners[key]}, {source}")
             sources.add(source)
+            destinations.add(name)
+    # A file in one root can shadow a parent directory in another. Inspect
+    # the assembled destination tree so row order cannot hide a conflict.
+    for key, source in owners.items():
+        parent = posixpath.dirname(key)
+        while parent:
+            if parent in owners:
+                errors.append(f"{parent} is both a file and a directory: {owners[parent]}, {source}")
+            parent = posixpath.dirname(parent)
     for alias in aliases.keys() - rows.keys():
         errors.append(f"unused inventory root alias: {alias}")
-    return sources, set(owners), errors
+    return sources, destinations, errors
+
+
+def _root_pattern(root: str):
+    return re.compile(re.escape(root).replace(r"\*", "[^/]+") + r"(?:/|$)")
+
+
+def _public_symlinks(revision: Revision, roots=()) -> list[str]:
+    # Tree listings never descend through a link. Inspect every link before
+    # selecting leaves by suffix, including an include directory itself.
+    registered = [_root_pattern(root) for root in roots]
+    return [f"public include symlink: {path}" for path, entry in revision.entries().items()
+            if entry.mode == "120000" and (
+                re.search(r"(?:^|/)include(?:$|/(?:pulp|pulp_tooling)(?:/|$))", path)
+                or any(pattern.match(path) for pattern in registered))]
 
 
 def _headers(revision: Revision, roots, errors: list[str], *, optional=False) -> set[str]:
@@ -161,7 +187,7 @@ def _headers(revision: Revision, roots, errors: list[str], *, optional=False) ->
         if not _safe_exact_relative(root.replace("*", "x")):
             errors.append(f"noncanonical public root: {root}")
             continue
-        prefix = re.compile(re.escape(root).replace(r"\*", "[^/]+") + "/")
+        prefix = _root_pattern(root)
         matches = {path for path in paths if prefix.match(path)}
         if not matches and not optional:
             errors.append(f"public root matches no headers: {root}")
@@ -199,7 +225,7 @@ def _compare(revision: Revision, before: Revision) -> list[str]:
     if not revision.entry(POLICY):
         if before.entry(POLICY):
             return [f"cannot remove SDK policy: {POLICY}"]
-        return _header_changes(revision, before, set(), set(), [])
+        return sorted(_public_symlinks(revision) + _header_changes(revision, before, set(), set(), []))
 
     policy = revision.document(POLICY)
     errors = _validate_policy(policy)
@@ -217,6 +243,7 @@ def _compare(revision: Revision, before: Revision) -> list[str]:
     sources, _, problems = _inventory_entries(revision.document(INVENTORY),
                                               policy["inventory_root_aliases"])
     errors.extend(problems)
+    errors.extend(_public_symlinks(revision, policy["public_header_roots"]))
     headers = _headers(revision, policy["public_header_roots"], errors)
     exceptions = set(policy["inventory_exceptions"])
     for path in headers - sources - exceptions:

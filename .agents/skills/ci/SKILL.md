@@ -18,8 +18,13 @@ explains the public-header check in local gates and required version and skill
 sync. Run `python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
 Preserve the event commit and resolved base when editing the workflow. The
 source fixture replays a clean event, an invalid earlier commit followed by
-unrelated edits, and an event SHA mismatch. Review semantic duplication,
-control routing, consumer tests and installed contents separately.
+unrelated edits, and an event SHA mismatch. The sync job exercises the
+candidate checker for main and develop PRs and each queue entry. The
+required Vellum trusted freeze job checks main PRs and whole queue batches
+with the protected main checker and resolver. Keep the proposed tree data
+only and test that changes to either script cannot change the result.
+Review semantic duplication, control routing, consumer tests and installed
+contents separately.
 
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded

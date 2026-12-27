@@ -86,8 +86,8 @@ add_test(NAME dsp-capability-registry-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_dsp_capability_registry.py")
 
-# The source SDK boundary check keeps public headers inventoried, distinct and
-# free of newly introduced product vocabulary before any build starts.
+# Structural checks run before registration. Registering the SDK policy
+# also enables inventory comparisons and product vocabulary checks.
 add_test(NAME sdk-public-surface-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_sdk_public_surface_check.py")

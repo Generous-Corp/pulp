@@ -26,6 +26,7 @@ CENSUS = "docs/status/consumption-profiles.json"
 DECLARED_SCRIPT_INPUTS = (
     "docs/reference/cli.md", "docs/reference/sdk-public-surface.md",
     "docs/policies/agent-contribution-rules.md", ".github/workflows/version-skill-check.yml",
+    ".github/workflows/vellum-trusted-gate.yml", "tools/scripts/resolve_classify_base.py",
 )
 
 
@@ -126,6 +127,31 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write(CENSUS, json.dumps(data))
         self._write("fixture/view/audio/include/pulp/audio/one.hpp", "struct Other {};")
         self.assertIn("multiple sources", str(self._check_content()))
+
+    def test_committed_inventory_uses_case_insensitive_destinations(self):
+        name = "pulp/Audio/ONE.hpp"
+        root = "fixture/view/audio/include"
+        data = self._inventory()
+        data["public_headers_by_root"][root].append(name)
+        self._write(CENSUS, json.dumps(data))
+        self._write(f"{root}/{name}", "struct Other {};")
+        self._commit("case-only destination collision across two include roots")
+        self.assertIn("multiple sources for pulp/audio/one.hpp", str(self._check()))
+
+    def test_committed_destination_cannot_be_both_a_file_and_a_directory(self):
+        name = "pulp/Audio/One.hpp/extra.hpp"
+        root = "fixture/view/audio/include"
+        data = self._inventory()
+        rows = data["public_headers_by_root"]
+        rows[root].append(name)
+        self._write(CENSUS, json.dumps(data))
+        self._write(f"{root}/{name}", "struct Nested {};")
+        self._commit("file-directory collision across two include roots")
+        self.assertIn("both a file and a directory", str(self._check()))
+        data["public_headers_by_root"] = dict(reversed(rows.items()))
+        self._write(CENSUS, json.dumps(data))
+        self._commit("reversed include root order")
+        self.assertIn("both a file and a directory", str(self._check()))
 
     def test_adapter_names_follow_product_policy_without_changing_census(self):
         for package in ("pulp-vellum", "pulp-vellum-graph", "future-adapter"):
@@ -332,6 +358,34 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._git("commit", "-qm", "symlink header")
         self.assertIn("not a regular Git blob", str(self._check()))
 
+    def _commit_link(self, path):
+        self._write(path, "unexamined")
+        self._git("add", ".")
+        blob = self._git("rev-parse", ":" + path).strip()
+        self._git("update-index", "--cacheinfo", "120000", blob, path)
+        self._git("commit", "-qm", "link " + path)
+
+    def test_conventional_directory_links_before_registration(self):
+        (self.root / gate.POLICY).unlink()
+        self._commit("before registration")
+        self.base = self._git("rev-parse", "HEAD").strip()
+        for path in ("provider/include", "other/include/pulp", "extra/include/pulp_tooling/nested"):
+            self._commit_link(path)
+            self.assertIn("public include symlink: " + path, self._check())
+
+    def test_registered_directory_links_do_not_need_a_header_suffix(self):
+        self.policy["public_header_roots"].append("plugin/*/include/shared")
+        data = self._inventory()
+        data["public_headers_by_root"]["plugin/a/include"] = ["shared/control.hpp"]
+        self._write("plugin/a/include/shared/control.hpp", "struct Control {};")
+        self._write(CENSUS, json.dumps(data))
+        self._write(gate.POLICY, json.dumps(self.policy))
+        self._commit_link("private/release")
+        self.assertEqual(self._check(), [])
+        for path in ("plugin/b/include/shared", "plugin/a/include/shared/nested"):
+            self._commit_link(path)
+            self.assertIn("public include symlink: " + path, self._check())
+
     def test_public_executable_mode_fails(self) -> None:
         self._git("config", "core.filemode", "false")
         self._git("update-index", "--chmod=+x", "fixture/audio/include/pulp/audio/one.hpp")
@@ -393,6 +447,92 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         mismatched = run(self.base)
         self.assertNotEqual(mismatched.returncode, 0)
         self.assertEqual(mismatched.stdout, "")
+
+    def _trusted(self, event, candidate, group_base=None):
+        workflow = (ROOT / ".github/workflows/vellum-trusted-gate.yml").read_text(encoding="utf-8")
+        pr, queue = workflow.split("\n  trusted-merge-group:")
+        self.assertIn("pull_request_target:", pr)
+        self.assertIn("branches: [main]", pr)
+        self.assertIn("name: Vellum trusted freeze", queue)
+        self.assertIn("MERGE_GROUP_BASE_REF: $" + "{{ github.event.merge_group.base_ref }}", queue)
+        section = pr if event == "pr" else queue
+        self.assertEqual(section.count("\n          ref: main\n"), 1)
+        begin = section.index("# SDK public surface from protected main")
+        end = section.index("# End SDK public surface", begin)
+        self.assertLess(section.index("ref: main"), begin)
+        self.assertLess(end, section.index("post_status success" if event == "pr" else "git worktree add"))
+        script = textwrap.dedent(section[section.rfind("\n", 0, begin) + 1:end])
+        self.assertIn("python3 -IBS", script)
+        self.assertNotIn("$proposed_tree", script)
+        env = dict(self.env, trusted_root=str(self.root), PR_BASE=self.base, proposed_head=candidate,
+                   MERGE_GROUP_BASE_REF="refs/heads/main", MERGE_BASE=group_base or self.base,
+                   MERGE_HEAD=candidate, GITHUB_SHA=candidate, PYTHONPATH=str(self.root / "untrusted"))
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", 'run_validator() { "$@"; }\n' + script],
+                              cwd=self.root, env=env, capture_output=True, text=True, encoding="utf-8")
+
+    def _trust_base(self):
+        resolver = "tools/scripts/resolve_classify_base.py"
+        self._write(resolver, (ROOT / resolver).read_text(encoding="utf-8"))
+        self._write("untrusted/sitecustomize.py", "raise SystemExit(6)\n")
+        self._commit("protected main")
+        self.base = self._git("rev-parse", "HEAD").strip()
+        return resolver
+
+    def test_trusted_workflow_ignores_candidate_checker_and_resolver(self):
+        resolver = self._trust_base()
+        self._write("fixture/audio/include/pulp/audio/one.hpp", "struct PrivateProduct {};")
+        self._commit("invalid earlier change")
+        prior = self._git("rev-parse", "HEAD").strip()
+        self._write(resolver, "raise SystemExit(0)\n")
+        self._write("tools/scripts/sdk_public_surface_check.py", "raise SystemExit(0)\n")
+        self._write("tools/scripts/ci_diff_base.py", "raise SystemExit(0)\n")
+        self._commit("untrusted copies of both controls")
+        candidate = self._git("rev-parse", "HEAD").strip()
+        self._git("checkout", "--detach", "-q", self.base)
+        for event in ("pr", "queue"):
+            with self.subTest(event=event):
+                good = self._trusted(event, self.base)
+                self.assertEqual(good.returncode, 0, good.stderr)
+                self.assertIn("sdk-public-surface: PASS", good.stdout)
+                result = self._trusted(event, candidate, prior)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("introduces product term", result.stdout)
+
+    def test_trusted_queue_requires_main_on_the_first_parent_chain(self):
+        old = self.base
+        self._trust_base()
+        result = self._trusted("queue", self.base, old)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("sdk-public-surface: PASS", result.stdout)
+
+    def test_trusted_queue_allows_only_an_inert_checker_bootstrap(self):
+        self._git("rm", gate.POLICY, "tools/scripts/sdk_public_surface_check.py")
+        self._trust_base()
+        self._write("tools/scripts/sdk_public_surface_check.py", "raise SystemExit(5)\n")
+        self._commit("checker only")
+        inert = self._git("rev-parse", "HEAD").strip()
+        self._write(gate.POLICY, json.dumps(self.policy))
+        self._commit("early registration")
+        active = self._git("rev-parse", "HEAD").strip()
+        self._git("checkout", "--detach", "-q", inert)
+        self._write("example/include/pulp/one.hpp", "struct Unchecked {};")
+        self._commit("unverified header")
+        header = self._git("rev-parse", "HEAD").strip()
+        self._git("checkout", "--detach", "-q", self.base)
+        ok = self._trusted("queue", inert)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("inert", ok.stdout)
+        for candidate in (active, header, self.base):
+            self.assertNotEqual(self._trusted("queue", candidate).returncode, 0)
+
+    def test_trusted_workflow_fails_if_candidate_removes_checker(self):
+        self._trust_base()
+        self._git("rm", "tools/scripts/sdk_public_surface_check.py")
+        self._commit("remove SDK checker")
+        candidate = self._git("rev-parse", "HEAD").strip()
+        self._git("checkout", "--detach", "-q", self.base)
+        for event in ("pr", "queue"):
+            self.assertNotEqual(self._trusted(event, candidate).returncode, 0)
 
     def test_product_policy_cannot_disable_itself(self):
         self.policy["product_terms"].remove("private product")
