@@ -69,6 +69,9 @@ enum class SharedIoPredictionRefusal : std::uint8_t {
 struct SharedIoCalibrationObservation {
     SharedIoCalibrationIdentity identity;
     SharedIoCalibrationProvenance provenance;
+    // Service-time records borrow the plan-owned immutable provenance. Quiescent
+    // extraction materializes provenance into the owning field above.
+    const SharedIoCalibrationProvenance* provenance_ref = nullptr;
     std::uint64_t generation = 0;
     std::uint64_t sequence = 0;
     std::uint64_t worker_ns = 0;
@@ -90,8 +93,11 @@ struct SharedIoCalibrationObservation {
         return worker_ns != 0 && submitted_ns >= worker_ns && terminal_ns >= submitted_ns &&
                visible_ns >= terminal_ns;
     }
+    constexpr const SharedIoCalibrationProvenance& effective_provenance() const noexcept {
+        return provenance_ref != nullptr ? *provenance_ref : provenance;
+    }
     constexpr bool valid() const noexcept {
-        return identity.valid() && provenance.valid() && generation != 0 &&
+        return identity.valid() && effective_provenance().valid() && generation != 0 &&
                provider_authenticated && terminal_success && !late && !stale && !discarded &&
                !device_lost && output_acquired && output_released && lifecycle_valid &&
                timestamps_synchronized();
@@ -180,7 +186,8 @@ class SharedIoExecutionPredictor final {
     bool observe(const SharedIoCalibrationObservation& observation) noexcept {
         if (!config_.enabled || !expected_identity_.valid() ||
             observation.identity != expected_identity_ ||
-            observation.provenance.native_runtime_registry_id != expected_registry_id_ ||
+            observation.effective_provenance().native_runtime_registry_id !=
+                expected_registry_id_ ||
             !observation.valid()) {
             if (rejected_observations_ != UINT64_MAX)
                 ++rejected_observations_;

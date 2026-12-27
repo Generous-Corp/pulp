@@ -203,6 +203,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     AdapterIdentity adapter_identity() const;
     std::string dawn_revision() const;
     SharedIoProviderIdentity provider_identity() const noexcept override;
+    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
+        return &calibration_identity_;
+    }
     SharedIoProviderCapabilities provider_capabilities() const noexcept override;
     // Quiescent only: no slots/programs/futures; failed device cannot be reused.
     bool reconfigure_storage_kind(StorageKind kind) noexcept;
@@ -238,6 +241,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     struct Impl;
     explicit DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
+    // This provider is bound to one initialized device for its entire lifetime.
+    const SharedIoProviderIdentity calibration_identity_;
 };
 
 } // namespace pulp::gpu_audio::detail
