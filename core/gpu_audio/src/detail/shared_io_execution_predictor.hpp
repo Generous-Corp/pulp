@@ -42,10 +42,10 @@ struct SharedIoCalibrationProvenance {
     std::uint64_t native_runtime_device_id = 0;
     bool native_runtime_authenticated = false;
 
-    // Apple Silicon reports no PCI device ID. That is acceptable only while the
-    // native runtime agrees, and the live registry ID tells devices apart.
+    // Both sides must report the same PCI device ID, or both none, as Apple
+    // Silicon does. The live registry ID tells devices apart either way.
     bool device_id_consistent() const noexcept {
-        return native_runtime_device_id == 0 || native_runtime_device_id == adapter_device_id;
+        return native_runtime_device_id == adapter_device_id;
     }
     bool valid() const noexcept {
         return !source_revision.empty() && !provider_revision.empty() && !adapter_name.empty() &&

@@ -213,7 +213,10 @@ TEST_CASE("A2 provider identity rejects contradictory nonzero PCI",
     observer.backend = "Metal";
     observer.device_id = 8;
     CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
+    observer.device_id = 0;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
     observer.device_id = 7;
+    CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 0));
     observer.registry_id = 0;
     CHECK_FALSE(native_runtime_identity_matches_adapter(observer, "Apple GPU", "metal", 0x106b, 7));
 }
