@@ -280,6 +280,31 @@ bool WaveNetStreamingBackend::release() noexcept {
     return true;
 }
 
+A2CalibrationTarget a2_running_target(const GpuA2Session::Config& session,
+                                      const GpuA2SessionAccess::Identity* gpu) {
+    const auto stamp = a2_source_stamp();
+    auto machine = a2_machine();
+    A2CalibrationTarget running{
+        .sdk_revision = std::string(stamp.revision),
+        .sdk_modified = stamp.modified,
+        .dawn_revision = std::string(GpuA2SessionAccess::expected_dawn_revision()),
+        .program_sha256 = GpuA2SessionAccess::program_sha256(session),
+        .hardware_model = std::move(machine.hardware_model),
+        .macos_build = std::move(machine.macos_build),
+        .kind = session.kind == GpuA2Kind::Lite ? A2RecordKind::Lite : A2RecordKind::Full,
+        .model_sample_rate = session.sample_rate,
+        .model_block_size = session.block_size,
+        .slots = session.slots};
+    if (gpu != nullptr) {
+        running.gpu_name = gpu->provider.adapter_name;
+        running.gpu_vendor_id = gpu->provider.adapter_vendor_id;
+        running.gpu_device_id = gpu->provider.adapter_device_id;
+        running.native_device_id = gpu->provider.native_runtime_device_id;
+        running.native_authenticated = gpu->provider.native_runtime_authenticated;
+    }
+    return running;
+}
+
 // The A2 backend lives here because this source already uses the streaming
 // interface and its audio buffer types.
 A2StreamingBackend::A2StreamingBackend(Config config) : config_(std::move(config)) {
@@ -308,28 +333,7 @@ void A2StreamingBackend::refuse_running(A2Refusal cause) noexcept {
 
 A2CalibrationTarget
 A2StreamingBackend::running_target(const GpuA2SessionAccess::Identity* gpu) const {
-    const auto stamp = a2_source_stamp();
-    const auto machine = a2_machine();
-    const auto& session = config_.session;
-    A2CalibrationTarget running{
-        .sdk_revision = std::string(stamp.revision),
-        .sdk_modified = stamp.modified,
-        .dawn_revision = std::string(GpuA2SessionAccess::expected_dawn_revision()),
-        .program_sha256 = GpuA2SessionAccess::program_sha256(session),
-        .hardware_model = machine.hardware_model,
-        .macos_build = machine.macos_build,
-        .kind = session.kind == GpuA2Kind::Lite ? A2RecordKind::Lite : A2RecordKind::Full,
-        .model_sample_rate = session.sample_rate,
-        .model_block_size = session.block_size,
-        .slots = session.slots};
-    if (gpu != nullptr) {
-        running.gpu_name = gpu->provider.adapter_name;
-        running.gpu_vendor_id = gpu->provider.adapter_vendor_id;
-        running.gpu_device_id = gpu->provider.adapter_device_id;
-        running.native_device_id = gpu->provider.native_runtime_device_id;
-        running.native_authenticated = gpu->provider.native_runtime_authenticated;
-    }
-    return running;
+    return a2_running_target(config_.session, gpu);
 }
 
 A2Refusal A2StreamingBackend::calibration_refusal(std::uint32_t lead_blocks,

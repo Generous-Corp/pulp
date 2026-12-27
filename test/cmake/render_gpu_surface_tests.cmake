@@ -1075,6 +1075,17 @@
     unset(_pulp_gpu_audio_target_archs)
     unset(_pulp_gpu_audio_target_is_arm64)
 
+    # Measures A2 on this Mac at the host's real rate and writes the calibration
+    # record (tooling, not a test). A full run takes hours and needs an idle GPU
+    # and a clean checkout built with PULP_GPU_AUDIO_STAMP_SOURCE=ON.
+    add_executable(pulp-gpu-a2-calibrate EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tools/gpu_a2_calibrate/main.cpp"
+        support/a2_calibration_session.cpp support/a2_calibration_run.cpp
+        support/a2_calibration_fixture.cpp)
+    target_link_libraries(pulp-gpu-a2-calibrate PRIVATE pulp::gpu-audio pulp::runtime)
+    target_include_directories(pulp-gpu-a2-calibrate PRIVATE
+        "${PROJECT_SOURCE_DIR}/core/gpu_audio/src" "${PROJECT_SOURCE_DIR}/test")
+
     # GPU roofline / occupancy harness (tooling, not a test): drives every
     # MAC-dense compute pass and prints a ranked GMAC/s-vs-roofline + occupancy
     # table. Confirms the WaveNet one-thread-per-sample gap and its siblings.

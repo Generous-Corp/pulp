@@ -218,6 +218,15 @@ ThroughputResult run_back_to_back(std::span<const Stream> streams, std::uint64_t
         result.error = "invalid plan";
         return result;
     }
+    result.facts = streams.front().engine->facts();
+    const auto unchanged = [&] {
+        return std::ranges::all_of(
+            streams, [&](const Stream& stream) { return stream.engine->facts() == result.facts; });
+    };
+    if (!unchanged()) {
+        result.error = "the streams do not share one GPU";
+        return result;
+    }
     // Inputs and expected outputs come first, so the CPU model is not timed.
     struct Work {
         std::vector<float> input, expected;
@@ -276,7 +285,23 @@ ThroughputResult run_back_to_back(std::span<const Stream> streams, std::uint64_t
         clock.pause();
     }
     result.elapsed_ns = clock.now_ns() - start;
+    if (result.error.empty() && !unchanged())
+        result.error = "the GPU was lost or changed during the run";
     return result;
+}
+
+RecordResult write_record(const ReportInput& run, const std::string& measured_at, bool synthetic) {
+    if (run.back_to_back.empty())
+        return {.refusal = "no back-to-back run"};
+    for (const auto& [instances, result] : run.back_to_back) {
+        if (!result.error.empty())
+            return {.refusal = "back to back: " + result.error};
+        if (result.failed != 0)
+            return {.refusal = "back to back: wrong or failed output"};
+        if (result.facts != run.facts)
+            return {.refusal = "a back-to-back run was measured with other facts"};
+    }
+    return write_record(run.facts, run.cells, measured_at, synthetic);
 }
 
 RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> cells,

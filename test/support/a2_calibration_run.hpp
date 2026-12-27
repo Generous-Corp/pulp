@@ -90,8 +90,10 @@ struct CellMeasurement {
     std::uint64_t callbacks = 0; // that ran measured quanta
     std::map<std::uint64_t, std::uint64_t> delivery_us;
     std::uint64_t missed = 0; // never delivered, or refused
-    // Delivered after the callback needed it, or needed by the very callback
-    // that submitted it, which no engine can meet.
+    // Delivered after its deadline by the clock, or needed by the very callback
+    // that submitted it, which no engine can meet. `missed_blocks` in
+    // GpuAudioStatus does not count this: a plugin still plays a result that came
+    // late if the host was late too. Here that is a missed deadline.
     std::uint64_t late = 0;
     std::uint64_t invalid = 0; // wrong or non-finite samples, or out of order
     std::uint64_t warmup_worst_us = 0;
@@ -139,6 +141,8 @@ struct ThroughputResult {
     std::uint64_t quanta = 0; // correct ones, all streams together
     std::uint64_t failed = 0; // wrong, failed or never delivered
     std::uint64_t elapsed_ns = 0;
+    // What every stream reported before and after the run.
+    EngineFacts facts;
     std::string error;
 
     // Audio time produced per second of real time, for each stream.
@@ -171,5 +175,9 @@ struct ReportInput {
     std::vector<Throughput> back_to_back;
 };
 std::string write_report(const ReportInput&);
+// The record of a whole run. The back-to-back runs give it no evidence, but a
+// GPU that failed in one of them, or changed, has not earned a record.
+RecordResult write_record(const ReportInput&, const std::string& measured_at,
+                          bool synthetic = false);
 
 } // namespace pulp::test::a2

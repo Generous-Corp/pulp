@@ -28,10 +28,13 @@ class FakeClock final : public Clock {
         return now_;
     }
     void pause() override {
-        now_ += 20'000;
+        now_ += ++pauses_ == stall_on_pause ? 20'000'000 : 20'000;
     }
+    // This pause lasts 20 ms: the host thread did not run.
+    std::uint64_t stall_on_pause = 0;
 
   private:
+    std::uint64_t pauses_ = 0;
     std::uint64_t now_ = 1'000'000'000;
 };
 
@@ -192,6 +195,19 @@ TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadlin
             rig.run({.host_block_size = 480, .warmup_quanta = 0, .measured_quanta = 64});
         CHECK(result->quanta() == 64);
         CHECK(result->late == 30);
+        CHECK_FALSE(result->passed());
+    }
+    SECTION("a result is late by the clock even when the host was late too") {
+        // The engine needs 0.7 ms, but the host sleeps through the callbacks that
+        // take the results. All of them are there when those callbacks run at
+        // last, so a plugin would play them.
+        Rig rig;
+        rig.add();
+        rig.clock.stall_on_pause = 2'000;
+        const auto result = rig.run(kShort);
+        CHECK(result->missed == 0);
+        CHECK(result->invalid == 0);
+        CHECK(result->late > 0);
         CHECK_FALSE(result->passed());
     }
     SECTION("other host rates supply 375 quanta a second") {
@@ -424,6 +440,43 @@ TEST_CASE("A back-to-back A2 run keeps the slots full and checks every result",
     const auto lost = run(2, {.lost = 40});
     CHECK_FALSE(lost.error.empty());
     CHECK(lost.failed == 60);
+}
+
+TEST_CASE("A GPU that fails after the paced cells gets no A2 record",
+          "[gpu_audio][a2][calibration][run][negative]") {
+    // Every paced cell passes. Only the last group of the back-to-back runs has
+    // the fault, and only in its last stream.
+    const auto refusal = [](Faults fault, bool other_gpu = false) {
+        Rig paced;
+        paced.add();
+        ReportInput run{.facts = paced.engines[0]->facts(), .cells = {paced.run(kShort)}};
+        REQUIRE(run.cells[0]->passed());
+        for (const std::uint32_t instances : {1u, 4u}) {
+            Rig rig;
+            for (std::uint32_t i = 0; i < instances; ++i)
+                rig.add(instances == 4 && i == 3 ? fault : Faults{});
+            if (other_gpu && instances == 4)
+                for (auto& engine : rig.engines)
+                    engine->facts_.registry_id = "another";
+            run.back_to_back.push_back(
+                {instances, run_back_to_back(rig.streams, 50, 2, 1e-4f, rig.clock)});
+        }
+        const auto record = write_record(run, "test", true);
+        CHECK(record.json.empty() == !record.refusal.empty());
+        return record.refusal;
+    };
+    CHECK(refusal({}).empty());
+    CHECK(refusal({.moved = 49}) == "back to back: the GPU was lost or changed during the run");
+    CHECK(refusal({.lost = 40}) == "back to back: a stream stopped delivering");
+    CHECK(refusal({.refused = 40}) == "back to back: a stream refused a quantum");
+    CHECK(refusal({.failed = 49}) == "back to back: wrong or failed output");
+    CHECK(refusal({.wrong = 49}) == "back to back: wrong or failed output");
+    CHECK(refusal({}, true) == "a back-to-back run was measured with other facts");
+
+    Rig paced;
+    paced.add();
+    const ReportInput incomplete{.facts = paced.engines[0]->facts(), .cells = {paced.run(kShort)}};
+    CHECK(write_record(incomplete, "test", true).refusal == "no back-to-back run");
 }
 
 TEST_CASE("The A2 calibration run keeps pace on the real clock",
