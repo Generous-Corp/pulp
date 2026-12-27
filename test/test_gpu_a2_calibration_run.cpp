@@ -51,7 +51,7 @@ class FakeModel final : public Reference {
 struct Faults {
     static constexpr auto kNever = std::numeric_limits<std::uint64_t>::max();
     std::uint64_t slow = kNever, wrong = kNever, not_a_number = kNever, lost = kNever;
-    std::uint64_t failed = kNever, refused = kNever, skipped = kNever;
+    std::uint64_t failed = kNever, refused = kNever, skipped = kNever, moved = kNever;
 };
 
 class FakeEngine final : public Engine {
@@ -66,6 +66,8 @@ class FakeEngine final : public Engine {
                 std::uint64_t deadline_ns) override {
         if (sequence == faults_.refused)
             return false;
+        if (sequence == faults_.moved)
+            facts_.registry_id = "another";
         deadlines.push_back(deadline_ns);
         Work work{.sequence = sequence, .ready_ns = clock_.now_ns() + latency_ns_};
         work.output.resize(input.size());
@@ -180,6 +182,17 @@ TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadlin
         CHECK(result.late == 32);
         CHECK_FALSE(result.passed());
     }
+    SECTION("a result due when its own callback starts is late even at zero latency") {
+        // 3.75 quanta per callback, so 30 of 64 are due in the callback that
+        // submits them. The fake clock has not moved when they come back.
+        Rig rig;
+        rig.add({}, 0);
+        const auto result =
+            rig.run({.host_block_size = 480, .warmup_quanta = 0, .measured_quanta = 64});
+        CHECK(result.quanta() == 64);
+        CHECK(result.late == 30);
+        CHECK_FALSE(result.passed());
+    }
     SECTION("other host rates supply 375 quanta a second") {
         for (const auto rate : {44'100u, 48'000u, 96'000u}) {
             for (const auto block : {32u, 64u, 128u}) {
@@ -218,6 +231,8 @@ TEST_CASE("One bad quantum fails an A2 cell", "[gpu_audio][a2][calibration][run]
     CHECK_FALSE(run({.refused = 40}).error.empty());
     CHECK_FALSE(run({.refused = 40}).passed());
     CHECK_FALSE(run({.skipped = 40}).error.empty());
+    CHECK_FALSE(run({.moved = 40}).error.empty());
+    CHECK_FALSE(run({.moved = 40}).passed());
     // Warm-up may be slow, never wrong.
     const auto cold = run({.wrong = 2});
     CHECK(cold.invalid == 1);
@@ -272,18 +287,24 @@ TEST_CASE("Four A2 streams are checked apart", "[gpu_audio][a2][calibration][run
 
 TEST_CASE("Only a real imported-memory run writes an A2 record",
           "[gpu_audio][a2][calibration][run][negative]") {
-    Rig rig;
-    rig.add();
-    const std::vector<CellResult> cells{rig.run(kShort)};
-    REQUIRE(cells[0].passed());
-    auto facts = rig.engines[0]->facts();
-    const auto refused = [&](const EngineFacts& from) {
-        const auto result = write_record(from, cells, "test");
+    // Measures with these facts, then asks for a record of them.
+    const auto written = [](const EngineFacts& facts) {
+        Rig rig;
+        rig.add();
+        rig.engines[0]->facts_ = facts;
+        const std::vector<CellResult> cells{rig.run(kShort)};
+        REQUIRE(cells[0].passed());
+        return write_record(facts, cells, "test");
+    };
+    const auto refused = [&](const EngineFacts& facts) {
+        const auto result = written(facts);
         return result.json.empty() && !result.refusal.empty();
     };
+    FakeClock clock;
+    auto facts = FakeEngine(clock).facts();
     CHECK(refused(facts)); // the CPU
     facts.real_gpu = true;
-    CHECK(write_record(facts, cells, "test").refusal == "staged memory");
+    CHECK(written(facts).refusal == "staged memory");
     facts.imported_memory = true;
     auto changed = facts;
     changed.target.native_authenticated = false;
@@ -295,8 +316,49 @@ TEST_CASE("Only a real imported-memory run writes an A2 record",
     changed.target.sdk_revision = "unknown";
     CHECK(refused(changed));
     // The flags are what is checked: with all of them good, a record is written.
-    CHECK_FALSE(write_record(facts, cells, "test").json.empty());
+    CHECK_FALSE(written(facts).json.empty());
     CHECK(write_record(facts, {}, "test").json.empty());
+}
+
+TEST_CASE("An A2 record names only the device that was measured",
+          "[gpu_audio][a2][calibration][run][negative]") {
+    const auto measure = [](const EngineFacts& facts, std::uint64_t quanta,
+                            std::uint32_t block = 128) {
+        Rig rig;
+        rig.add();
+        rig.engines[0]->facts_ = facts;
+        return rig.run({.host_block_size = block, .warmup_quanta = 8, .measured_quanta = quanta});
+    };
+    FakeClock clock;
+    const auto cpu = FakeEngine(clock).facts();
+    auto gpu = cpu;
+    gpu.real_gpu = true;
+    gpu.imported_memory = true;
+
+    // Enough evidence to be eligible, from the CPU, under a GPU's facts.
+    const std::vector<CellResult> cells{measure(cpu, kA2MinimumPacedQuanta)};
+    REQUIRE(cells[0].passed());
+    for (const bool synthetic : {false, true}) {
+        const auto result = write_record(gpu, cells, "test", synthetic);
+        CHECK(result.json.empty());
+        CHECK(result.refusal == "a cell was measured with other facts");
+    }
+
+    // One foreign cell among good ones, whichever field differs.
+    const auto good = measure(gpu, 64);
+    REQUIRE_FALSE(write_record(gpu, std::vector{good, measure(gpu, 64, 64)}, "test").json.empty());
+    const auto foreign = [&](auto change) {
+        auto other = gpu;
+        change(other);
+        return write_record(gpu, std::vector{good, measure(other, 64, 64)}, "test").json.empty();
+    };
+    CHECK(foreign([](EngineFacts& f) { f.registry_id = "another"; }));
+    CHECK(foreign([](EngineFacts& f) { f.imported_memory = false; }));
+    CHECK(foreign([](EngineFacts& f) { f.target.sdk_revision = std::string(40, 'd'); }));
+    CHECK(foreign([](EngineFacts& f) { f.target.macos_build = "00A001"; }));
+    CHECK(foreign([](EngineFacts& f) { f.target.slots = 3; }));
+    // A cell that nothing measured has no facts at all.
+    CHECK(write_record(gpu, std::vector{CellResult{}}, "test").json.empty());
 }
 
 TEST_CASE("An A2 record is eligible after five paced minutes and not after a smoke run",
