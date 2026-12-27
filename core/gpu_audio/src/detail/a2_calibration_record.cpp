@@ -119,7 +119,9 @@ A2CalibrationCell read_cell(const ValueView& value) {
     // Every paced quantum, as [microseconds, count] in rising order. Times are
     // rounded up, so the record never looks faster than the measurement.
     const auto samples = value["delivery_us"];
-    require(samples.isArray() && samples.size() != 0);
+    // A failed cell can end before its first quantum counts. It then has none.
+    cell.passed = boolean(value, "passed");
+    require(samples.isArray() && (samples.size() != 0 || !cell.passed));
     std::vector<std::pair<std::uint64_t, std::uint64_t>> counts;
     counts.reserve(samples.size());
     for (std::uint32_t i = 0; i < samples.size(); ++i) {
@@ -131,7 +133,7 @@ A2CalibrationCell read_cell(const ValueView& value) {
         counts.emplace_back(time, count);
         cell.paced_quanta += static_cast<std::uint64_t>(count);
     }
-    cell.worst_us = counts.back().first;
+    cell.worst_us = counts.empty() ? 0 : counts.back().first;
 
     // Nearest rank: the smallest time that covers this share of the quanta.
     const auto percentile = [&](std::uint64_t percent) {
@@ -153,7 +155,6 @@ A2CalibrationCell read_cell(const ValueView& value) {
     const auto missed = number(value, "missed");
     const auto late = number(value, "late");
     const auto invalid = number(value, "invalid");
-    cell.passed = boolean(value, "passed");
     // A cell may fail for a cause that is not counted here, never pass with one.
     require(!cell.passed || (missed == 0 && late == 0 && invalid == 0));
     return cell;
@@ -289,11 +290,12 @@ A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
         return A2Refusal::HostCellNotMeasured;
     if (match == nullptr)
         return A2Refusal::MoreInstancesThanMeasured;
+    // First, because a failed cell ends early and has too few samples as well.
+    if (!match->passed)
+        return A2Refusal::FailedCell;
     if (match->paced_callbacks < kA2MinimumPacedCallbacks ||
         match->paced_quanta / match->host.instances < kA2MinimumPacedQuanta)
         return A2Refusal::TooFewSamples;
-    if (!match->passed)
-        return A2Refusal::FailedCell;
     if (time_available_ns == 0)
         return A2Refusal::NoCallbackTiming;
     // needed = worst * 1000 ns * (100 + reserve) / 100

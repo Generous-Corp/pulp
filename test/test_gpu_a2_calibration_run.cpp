@@ -73,7 +73,7 @@ class FakeEngine final : public Engine {
     }
     bool submit(std::span<const float> input, std::uint64_t sequence,
                 std::uint64_t deadline_ns) override {
-        if (sequence == faults_.refused)
+        if (sequence == faults_.refused || work_.size() >= slots)
             return false;
         if (sequence == faults_.moved)
             facts_.registry_id = "another";
@@ -89,6 +89,12 @@ class FakeEngine final : public Engine {
             work.output[64] = std::numeric_limits<float>::quiet_NaN();
         if (sequence == faults_.lost)
             work.ready_ns = Faults::kNever;
+        if (!recorded_us.empty() && sequence >= recorded_from) {
+            const auto index = sequence - recorded_from;
+            work.ready_ns = index < recorded_us.size()
+                                ? clock_.now_ns() + recorded_us[index] * 1'000
+                                : Faults::kNever;
+        }
         if (sequence != faults_.skipped)
             work_.push_back(std::move(work));
         return true;
@@ -106,6 +112,10 @@ class FakeEngine final : public Engine {
     }
 
     std::vector<std::uint64_t> deadlines;
+    std::size_t slots = std::numeric_limits<std::size_t>::max();
+    // Times of a real run, from this quantum on. After them nothing returns.
+    std::uint64_t recorded_from = 0;
+    std::vector<std::uint64_t> recorded_us;
     EngineFacts facts_{.target = {.sdk_revision = std::string(40, 'a'),
                                   .dawn_revision = std::string(40, 'b'),
                                   .program_sha256 = std::string(64, 'c'),
@@ -267,7 +277,9 @@ TEST_CASE("One bad quantum fails an A2 cell", "[gpu_audio][a2][calibration][run]
     CHECK(run({.failed = 40})->missed == 1);
     CHECK_FALSE(run({.failed = 40})->passed());
     CHECK(run({.lost = 40})->missed > 0);
-    CHECK_FALSE(run({.refused = 40})->error.empty());
+    CHECK(run({.refused = 40})->refused);
+    CHECK(run({.refused = 40})->missed == 1);
+    CHECK(run({.refused = 40})->error.empty());
     CHECK_FALSE(run({.refused = 40})->passed());
     CHECK_FALSE(run({.skipped = 40})->error.empty());
     CHECK_FALSE(run({.moved = 40})->error.empty());
@@ -509,6 +521,103 @@ TEST_CASE("An A2 record is eligible after five paced minutes and not after a smo
     CHECK(refusal(64) == A2Refusal::TooFewSamples);
     CHECK(refusal(kA2MinimumPacedQuanta) == A2Refusal::None);
     CHECK(refusal(kA2MinimumPacedQuanta, {.wrong = 5'000}) == A2Refusal::FailedCell);
+}
+
+TEST_CASE("An overloaded A2 cell fails alone and the others stay in the record",
+          "[gpu_audio][a2][calibration][run][negative]") {
+    // Two real runs, each with one and with four streams. For every stream: the
+    // last three times before the engine returned nothing more. It has two slots,
+    // so the third quantum after that was refused.
+    struct Recorded {
+        std::vector<std::vector<std::uint64_t>> streams_us;
+        std::uint64_t missed;
+    };
+    const Recorded runs[] = {
+        {{{401, 405, 416}}, 3},
+        {{{438, 422, 2122}, {392, 383, 2145}, {379, 368, 2137}, {367, 356, 2129}}, 9},
+        {{{430, 530, 2721}}, 3},
+        {{{416, 375, 397}, {386, 357, 352}, {374, 344, 337}, {364, 337, 324}}, 9}};
+    const auto written = [](const CellResult& failed) {
+        Rig good;
+        for (int i = 0; i < 4; ++i)
+            good.add();
+        const std::vector<CellResult> cells{failed,
+                                            good.run({.host_block_size = 64,
+                                                      .warmup_quanta = 8,
+                                                      .measured_quanta = kA2MinimumPacedQuanta})};
+        REQUIRE(cells[1]->passed());
+        return write_record(good.engines[0]->facts(), cells, "synthetic test run", true);
+    };
+    const auto check_record = [&](const CellResult& failed) {
+        const auto record = written(failed);
+        INFO(record.refusal);
+        const auto read = read_a2_calibration(record.json, A2SyntheticRecords::Accept);
+        REQUIRE(read.record);
+        const auto refusal = [&](std::uint32_t block) {
+            return a2_calibration_refusal(read.record.get(), read.record->target,
+                                          {48'000, block, failed->host.instances}, 5'000'000);
+        };
+        CHECK(refusal(128) == A2Refusal::FailedCell);
+        CHECK(refusal(64) == A2Refusal::None);
+        return record.json;
+    };
+    for (const auto& run : runs) {
+        // Once among the measured quanta, and once before any of them.
+        for (const std::uint64_t from : {40u, 2u}) {
+            CAPTURE(run.streams_us.size(), run.streams_us[0][2], from);
+            Rig rig;
+            for (const auto& times : run.streams_us) {
+                rig.add();
+                rig.engines.back()->slots = 2;
+                rig.engines.back()->recorded_from = from;
+                rig.engines.back()->recorded_us = times;
+            }
+            const auto cell = rig.run(kShort);
+            CHECK(cell->refused);
+            CHECK(cell->error.empty());
+            CHECK(cell->missed == run.missed);
+            CHECK_FALSE(cell->passed());
+            CHECK(cell->delivery_us.empty() == (from == 2));
+            const auto json = check_record(cell);
+            // A cell without samples can only be a failed one.
+            auto edited = json;
+            const auto at = edited.find("\"passed\": false");
+            REQUIRE(at != std::string::npos);
+            edited.replace(at, 15, "\"passed\": true");
+            CHECK(read_a2_calibration(edited, A2SyntheticRecords::Accept).refusal ==
+                  A2Refusal::UnreadableRecord);
+        }
+    }
+    // A GPU that is lost or changes refuses too. That still voids the record.
+    Rig changed;
+    changed.add({.refused = 41, .moved = 40});
+    const auto cell = changed.run(kShort);
+    CHECK(cell->refused);
+    CHECK(cell->error == "a stream's device or model changed during the run");
+    CHECK(written(cell).json.empty());
+}
+
+TEST_CASE("An A2 cell can end at its first failure with the same verdict",
+          "[gpu_audio][a2][calibration][run]") {
+    const auto run = [](Faults faults, bool stop) {
+        Rig rig;
+        rig.add(faults);
+        auto plan = kShort;
+        plan.stop_on_failure = stop;
+        const auto cell = rig.run(plan);
+        CHECK((rig.engines[0]->deadlines.size() == 72) == (cell->passed() || !stop));
+        return cell;
+    };
+    CHECK(run({}, true)->passed());
+    CHECK(run({}, true)->quanta() == 64);
+    for (const auto& faults : {Faults{.slow = 40}, Faults{.wrong = 40}, Faults{.not_a_number = 40},
+                               Faults{.failed = 40}, Faults{.wrong = 2}}) {
+        CHECK_FALSE(run(faults, false)->passed());
+        const auto cell = run(faults, true);
+        CHECK_FALSE(cell->passed());
+        CHECK(cell->error.empty());
+        CHECK_FALSE(cell->failure_blocks.empty());
+    }
 }
 
 TEST_CASE("A back-to-back A2 run keeps the slots full and checks every result",

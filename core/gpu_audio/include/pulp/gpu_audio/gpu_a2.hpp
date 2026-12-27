@@ -169,9 +169,10 @@ enum class GpuA2Refusal : std::uint8_t {
     /// no instance count.
     HostCellNotMeasured,
     MoreInstancesThanMeasured,
-    TooFewSamples,
-    /// The measurement of this host cell found wrong, late or missing output.
+    /// The measurement of this host cell found wrong, late or missing output, or
+    /// the GPU fell so far behind that it took no further block.
     FailedCell,
+    TooFewSamples,
     /// The setup states no callback gap, or a running block came without its
     /// GpuAudioCallbackTiming.
     NoCallbackTiming,

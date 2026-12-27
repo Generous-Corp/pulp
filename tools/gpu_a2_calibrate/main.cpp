@@ -101,17 +101,18 @@ int run(GpuA2Kind kind, const std::string& record_path, const std::string& repor
                 report.cells.push_back(run_paced_cell({.host_sample_rate = rate,
                                                        .host_block_size = block,
                                                        .warmup_quanta = warmup,
-                                                       .measured_quanta = measured},
+                                                       .measured_quanta = measured,
+                                                       .stop_on_failure = true},
                                                       streams.streams, clock));
                 const auto& cell = report.cells.back();
                 std::printf("%6u Hz %4u frames %u at once: %s worst %llu us, missed %llu, late "
                             "%llu, wrong %llu %s\n",
                             rate, block, instances, cell->passed() ? "pass" : "FAIL",
-                            static_cast<unsigned long long>(
-                                cell->delivery_us.empty() ? 0 : cell->delivery_us.rbegin()->first),
+                            static_cast<unsigned long long>(cell->worst_us()),
                             static_cast<unsigned long long>(cell->missed),
                             static_cast<unsigned long long>(cell->late),
-                            static_cast<unsigned long long>(cell->invalid), cell->error.c_str());
+                            static_cast<unsigned long long>(cell->invalid),
+                            cell->refused ? "overloaded" : cell->error.c_str());
                 std::fflush(stdout);
             }
     for (const auto instances : kInstances) {

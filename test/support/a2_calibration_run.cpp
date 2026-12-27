@@ -79,6 +79,10 @@ std::uint64_t CellMeasurement::percentile_us(std::uint64_t percent) const {
     return 0;
 }
 
+std::uint64_t CellMeasurement::worst_us() const {
+    return delivery_us.empty() ? 0 : delivery_us.rbegin()->first;
+}
+
 bool CellMeasurement::passed() const {
     return error.empty() && !delivery_us.empty() && missed == 0 && late == 0 && invalid == 0;
 }
@@ -184,11 +188,15 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
         }
     };
 
+    const auto ended = [&] {
+        return !result.error.empty() || result.refused ||
+               (plan.stop_on_failure && result.missed + result.late + result.invalid != 0);
+    };
     std::uint64_t submitted = 0;
     std::uint64_t taker = 0; // the callback that takes the quantum being submitted
-    for (std::uint64_t callback = 0; submitted < total && result.error.empty(); ++callback) {
+    for (std::uint64_t callback = 0; submitted < total && !ended(); ++callback) {
         const auto start = origin + callback_start_ns(plan, callback);
-        while (clock.now_ns() < start && result.error.empty()) {
+        while (clock.now_ns() < start && !ended()) {
             collect();
             clock.pause();
         }
@@ -203,7 +211,7 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
                       });
         const auto end = std::min(total, quanta_through(plan, callback));
         const bool measured = end > submitted && end > plan.warmup_quanta;
-        for (; submitted < end && result.error.empty(); ++submitted) {
+        for (; submitted < end && !ended(); ++submitted) {
             while (quanta_through(plan, taker) <= submitted + plan.lead_quanta)
                 ++taker;
             const auto due = origin + callback_start_ns(plan, taker);
@@ -229,13 +237,13 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
                 if (!streams[i].engine->submit(input, submitted, due)) {
                     // The stream has a gap now, so nothing after it is valid.
                     ++result.missed;
-                    result.error = "a stream refused a quantum";
+                    result.refused = true;
                     break;
                 }
                 states[i].in_flight.push_back(std::move(quantum));
             }
         }
-        result.callbacks += measured && result.error.empty() ? 1 : 0;
+        result.callbacks += measured && !ended() ? 1 : 0;
     }
 
     // What is still in flight gets one second, then counts as missed.
@@ -384,8 +392,6 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
     const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
     auto rows = choc::value::createEmptyArray();
     for (const auto& cell : cells) {
-        if (cell->delivery_us.empty())
-            return {.refusal = "a cell without a delivered quantum"};
         auto samples = choc::value::createEmptyArray();
         for (const auto& [time, count] : cell->delivery_us) {
             auto pair = choc::value::createEmptyArray();
@@ -397,10 +403,9 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
             "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
             integer(cell->host.block_size), "instances", integer(cell->host.instances),
             "paced_callbacks", integer(cell->callbacks), "delivery_us", samples, "summary",
-            choc::json::create("quanta", integer(cell->quanta()), "worst_us",
-                               integer(cell->delivery_us.rbegin()->first), "p95_us",
-                               integer(cell->percentile_us(95)), "p99_us",
-                               integer(cell->percentile_us(99))),
+            choc::json::create(
+                "quanta", integer(cell->quanta()), "worst_us", integer(cell->worst_us()), "p95_us",
+                integer(cell->percentile_us(95)), "p99_us", integer(cell->percentile_us(99))),
             "missed", integer(cell->missed), "late", integer(cell->late), "invalid",
             integer(cell->invalid), "passed", cell->passed()));
     }
@@ -439,7 +444,6 @@ std::string write_report(const ReportInput& report) {
     auto cells = choc::value::createEmptyArray();
     for (const auto& cell : report.cells) {
         streams = std::max(streams, cell->host.instances);
-        const auto worst = cell->delivery_us.empty() ? 0 : cell->delivery_us.rbegin()->first;
         auto blocks = choc::value::createEmptyArray();
         for (const auto& times : cell->failure_blocks) {
             auto block = choc::json::create("stream", integer(times.stream), "sequence",
@@ -463,13 +467,13 @@ std::string write_report(const ReportInput& report) {
         cells.addArrayElement(choc::json::create(
             "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
             integer(cell->host.block_size), "instances", integer(cell->host.instances), "passed",
-            cell->passed(), "error", cell->error, "paced_callbacks", integer(cell->callbacks),
-            "quanta", integer(cell->quanta()), "worst_us", integer(worst), "p95_us",
-            integer(cell->percentile_us(95)), "p99_us", integer(cell->percentile_us(99)), "missed",
-            integer(cell->missed), "late", integer(cell->late), "invalid", integer(cell->invalid),
-            "cold_start_us", integer(cell->first_delivery_us), "warmup_worst_us",
-            integer(cell->warmup_worst_us), "worst_submit_delay_us",
-            integer(cell->worst_submit_delay_us), "worst_residual",
+            cell->passed(), "refused", cell->refused, "error", cell->error, "paced_callbacks",
+            integer(cell->callbacks), "quanta", integer(cell->quanta()), "worst_us",
+            integer(cell->worst_us()), "p95_us", integer(cell->percentile_us(95)), "p99_us",
+            integer(cell->percentile_us(99)), "missed", integer(cell->missed), "late",
+            integer(cell->late), "invalid", integer(cell->invalid), "cold_start_us",
+            integer(cell->first_delivery_us), "warmup_worst_us", integer(cell->warmup_worst_us),
+            "worst_submit_delay_us", integer(cell->worst_submit_delay_us), "worst_residual",
             static_cast<double>(cell->worst_residual), "failure_blocks", blocks,
             "unexpected_deliveries", unexpected));
     }

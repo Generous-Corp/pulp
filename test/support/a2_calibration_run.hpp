@@ -86,6 +86,8 @@ struct CellPlan {
     std::uint64_t warmup_quanta = 0;
     std::uint64_t measured_quanta = 0;
     float tolerance = 1e-4f;
+    // The verdict stands after the first failure, so the rest only costs time.
+    bool stop_on_failure = false;
 };
 
 // When one block was submitted, due and returned, from the first callback's
@@ -132,11 +134,16 @@ struct CellMeasurement {
     // passed. For diagnosis only: no verdict or record reads it.
     std::vector<BlockTimes> failure_blocks;
     std::optional<UnexpectedDelivery> unexpected;
-    // Set when the cell could not run at all.
+    // A stream took no further quantum, because its earlier ones were still
+    // running. That is a miss, and it ends the cell.
+    bool refused = false;
+    // Set when the cell says nothing about this GPU's speed: it could not run, a
+    // device was lost or changed, or a stream lost its order. No record then.
     std::string error;
 
     std::uint64_t quanta() const;
     std::uint64_t percentile_us(std::uint64_t percent) const;
+    std::uint64_t worst_us() const;
     bool passed() const;
 };
 
