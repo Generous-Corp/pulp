@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
+#include <pulp/gpu_audio/gpu_audio_types.hpp>
 #include <pulp/gpu_audio/gpu_audio_unavailable_reason.hpp>
 
 namespace pulp::gpu_audio {
@@ -14,17 +15,6 @@ enum class GpuAudioExecutionPath : std::uint8_t {
     SharedMemory = 2,
     /// A prepared CPU implementation with no GPU provider resources.
     /// Appended to preserve the established numeric values above.
-    Cpu = 3,
-};
-
-/// Provider identity when the selected path can establish it without exposing
-/// backend handles. Unknown is honest for a generic staged node.
-enum class GpuAudioProvider : std::uint8_t {
-    Unknown = 0,
-    Dawn = 1,
-    Metal = 2,
-    /// A CPU implementation with no GPU provider. Appended to preserve the
-    /// established numeric values above.
     Cpu = 3,
 };
 

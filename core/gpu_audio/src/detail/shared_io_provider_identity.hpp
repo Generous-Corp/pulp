@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace pulp::gpu_audio {
-// Defined in gpu_audio_capability.hpp. Declared opaquely so this private
+// Defined in gpu_audio_types.hpp. Declared opaquely so this private
 // header stays free of the public include path (the slot-ledger tests compile
 // production sources without it).
 enum class GpuAudioProvider : std::uint8_t;
