@@ -34,6 +34,7 @@ target_include_directories(pulp-test-cli-ui-command PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/core/runtime/include)
 target_link_libraries(pulp-test-cli-ui-command PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(pulp-test-cli-ui-command PRIVATE pulp::runtime)
 catch_discover_tests(pulp-test-cli-ui-command
     PROPERTIES LABELS "cli;ui")
 
