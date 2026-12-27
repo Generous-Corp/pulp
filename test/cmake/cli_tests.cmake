@@ -800,7 +800,7 @@ add_executable(pulp-test-sdk-distribution-guard
     test_sdk_distribution_guard.cpp
     ${CMAKE_SOURCE_DIR}/tools/cli/sdk_distribution_guard.cpp)
 target_include_directories(pulp-test-sdk-distribution-guard PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pulp-test-sdk-distribution-guard PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(pulp-test-sdk-distribution-guard PRIVATE pulp::runtime Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-sdk-distribution-guard)
 
 # CLI package commands: local-only tests for target/search/list/

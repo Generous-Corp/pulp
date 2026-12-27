@@ -16,6 +16,7 @@
 // the ship-related env vars; it restores prior values on teardown.
 
 #include "support/unique_temp_dir.hpp"
+#include "support/vellum_provider_fixture.hpp"
 #include "test_cli_shellout_util.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -2230,11 +2231,16 @@ TEST_CASE_METHOD(ShipShelloutFixture, "pulp ship share rejects an explicit stale
     REQUIRE_FALSE(contains(combined, "share plan"));
     REQUIRE_FALSE(contains(combined, "Signing app"));
 
-    // Hold the bytes constant and change only the layout. The production
-    // provider must reach planning without doing any signing or notarization.
-    fs::create_directories(app / "Contents" / "Frameworks");
-    fs::rename(app / "Contents" / "MacOS" / "libvellum-gpu.dylib",
-               app / "Contents" / "Frameworks" / "libvellum-gpu.dylib");
+    const auto provider = app / "Contents" / "Frameworks" / "libvellum-gpu.dylib";
+    fs::create_directories(provider.parent_path());
+    fs::rename(app / "Contents" / "MacOS" / "libvellum-gpu.dylib", provider);
+    auto relocated = run_pulp_in(root, {"ship", "share", app.string(), "--dry-run"});
+    REQUIRE_FALSE(relocated.timed_out);
+    REQUIRE(relocated.exit_code == 1);
+    REQUIRE(contains(relocated.stderr_output, "development-only Vellum D15"));
+    REQUIRE_FALSE(contains(relocated.stdout_output + relocated.stderr_output, "share plan"));
+
+    std::ofstream(provider, std::ios::binary) << pulp::test::vellum_provider_macho();
     auto production = run_pulp_in(root, {"ship", "share", app.string(), "--dry-run"});
     REQUIRE_FALSE(production.timed_out);
     REQUIRE(production.exit_code == 0);
