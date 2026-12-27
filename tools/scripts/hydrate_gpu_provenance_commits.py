@@ -338,20 +338,17 @@ def run_fetch(
     if os.name != "posix":
         return subprocess.run(command, cwd=cwd, text=True, encoding="utf-8",
                               capture_output=True, check=False, timeout=timeout)
-    # Once detached, Git cannot see a cancellation sent to the CI step.
-    # Defer cancellation during spawn until we own the process group. A
-    # second signal must not interrupt its cleanup.
+    # Git's session cannot see cancellation sent to the CI step. Only latch
+    # it here: raising from a signal handler can interrupt spawn or cleanup.
     cancelled = 0
-    communicating = False
 
     def cancel(signum: int, _frame: object) -> None:
         nonlocal cancelled
-        if not cancelled:
-            cancelled = 128 + signum
-            if communicating:
-                raise SystemExit(cancelled)
+        cancelled = cancelled or 128 + signum
 
     grace = min(1.0, timeout / 10)
+    deadline = time.monotonic() + timeout - grace
+    result = None
     with contextlib.ExitStack() as scope:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             previous = signal.signal(sig, cancel)
@@ -361,28 +358,32 @@ def run_fetch(
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ))
         try:
-            communicating = True
-            if cancelled:
-                raise SystemExit(cancelled)
-            stdout, stderr = proc.communicate(timeout=timeout - grace)
-        except BaseException:
-            communicating = False
-            # A hard kill mid-pack strands Git's shallow lock. Reserve cleanup
-            # time inside the same budget and let Git remove its own lock.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGTERM)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=grace)
-            # The transport may outlive Git even after Git has dropped its lock.
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            if cancelled:
-                raise SystemExit(cancelled)
-            raise
-        communicating = False
+            # communicate retains output across timeouts. Bound the time it
+            # spends waiting before it can observe a cancellation.
+            while not cancelled:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    result = proc.communicate(timeout=min(remaining, 0.25))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if result is None:
+                # A hard kill mid-pack strands Git's shallow lock. Give Git
+                # time to remove it, then stop any remaining transport.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=grace)
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
     if cancelled:
         raise SystemExit(cancelled)
-    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+    if result is None:
+        raise subprocess.TimeoutExpired(command, timeout)
+    return subprocess.CompletedProcess(command, proc.returncode, *result)
 
 
 def refetch_event_history(root: pathlib.Path, remote: str, deadline: float) -> list[str]:

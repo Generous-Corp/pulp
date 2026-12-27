@@ -325,6 +325,36 @@ hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), t
             for role in ("fetch", "transport"):
                 self.assertTrue((pathlib.Path(tmp) / role).is_file(), role)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_cancel_at_timeout_still_reaps_the_process_group(self) -> None:
+        # Deliver TERM on the first line after communicate raises, before
+        # exception handling can switch the fetch into cleanup mode.
+        def on_timeout(frame, event, arg):
+            if frame.f_code is hydration.run_fetch.__code__ and event == "exception":
+                if arg[0] is subprocess.TimeoutExpired:
+                    return cancel_on_next_line
+            return on_timeout
+
+        def cancel_on_next_line(frame, event, arg):
+            if event == "line":
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, frame)
+            return on_timeout
+
+        with mock.patch.object(subprocess, "Popen") as popen, mock.patch.object(os, "killpg") as send:
+            proc = popen.return_value.__enter__.return_value
+            proc.communicate.side_effect = subprocess.TimeoutExpired(["git"], 1)
+            previous = sys.gettrace()
+            try:
+                sys.settrace(on_timeout)
+                with self.assertRaises(SystemExit) as exit_code:
+                    hydration.run_fetch(["git"], cwd=pathlib.Path("/repo"), timeout=1)
+            finally:
+                sys.settrace(previous)
+            self.assertEqual(exit_code.exception.code, 128 + signal.SIGTERM)
+            send.assert_any_call(proc.pid, signal.SIGTERM)
+            proc.wait.assert_called_once()
+            send.assert_any_call(proc.pid, signal.SIGKILL)
+
     def test_unreadable_trees_cannot_restart_a_spent_fetch_budget(self) -> None:
         def run(command, **kwargs):
             if command[1] == "rev-parse":
