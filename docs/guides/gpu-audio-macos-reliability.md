@@ -35,6 +35,13 @@ bounds are not all audio-sized:
 The callback is unaffected by these waits, because it reads a result a fixed
 number of blocks later and falls back when the result is not there.
 
+A host that runs several fixed-size blocks in one callback can pass
+`GpuAudioCallbackTiming` to `GpuAudioTransport::process()`. The neural node then
+tells its GPU backend the earliest time each result can be due. Blocks of one
+callback share that callback's time. `min_callback_gap_ns` must hold for every gap
+until the result is taken, not only for the next one. A host that cannot promise
+that leaves the timing out, and the block has no deadline. The WaveNet backend does not use the deadline.
+
 Not covered: nodes used outside the transport, and the explicitly offline
 `process_offline()` path, are synchronous. Keep them off the audio thread.
 

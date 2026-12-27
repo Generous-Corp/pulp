@@ -61,6 +61,10 @@ class SharedIoStampedBridge {
 
     class Lease {
       public:
+        // Earliest time a callback needs this input's result; zero if not stated.
+        std::uint64_t deadline_ns() const noexcept {
+            return deadline_ns_;
+        }
         std::uint64_t callback_ingress_ns() const noexcept {
             return callback_ingress_ns_;
         }
@@ -77,6 +81,7 @@ class SharedIoStampedBridge {
         std::uint64_t cursor_ = 0;
         Stamp stamp_;
         std::uint64_t callback_ingress_ns_ = 0;
+        std::uint64_t deadline_ns_ = 0;
         std::span<const float> samples_;
     };
     struct Claim {
@@ -102,7 +107,8 @@ class SharedIoStampedBridge {
         return begin_callback(samples, next_sequence_, 0);
     }
     Callback begin_callback(std::span<const float> samples, std::uint64_t sequence,
-                            std::uint64_t callback_start_ns = 0) noexcept;
+                            std::uint64_t callback_start_ns = 0,
+                            std::uint64_t deadline_ns = 0) noexcept;
     void
     request_recovery(SharedIoRecoveryReason reason,
                      std::uint64_t sequence = std::numeric_limits<std::uint64_t>::max()) noexcept;
@@ -204,13 +210,14 @@ class SharedIoStampedBridge {
     struct Queue {
         std::vector<Stamp> stamps;
         std::vector<std::uint64_t> callback_ingress_ns;
+        std::vector<std::uint64_t> deadline_ns;
         std::vector<float> samples;
         alignas(64) std::atomic<std::uint64_t> read{0};
         alignas(64) std::atomic<std::uint64_t> write{0};
         std::uint64_t claimed = kNoLease; // consumer only
     };
-    Publication publish(Queue&, Stamp, std::span<const float>,
-                        std::uint64_t ingress_ns = 0) noexcept;
+    Publication publish(Queue&, Stamp, std::span<const float>, std::uint64_t ingress_ns = 0,
+                        std::uint64_t deadline_ns = 0) noexcept;
     std::optional<Lease> acquire(Queue&) noexcept;
     bool release(Queue&, const Lease&) noexcept;
     bool current_callback(const Callback&) const noexcept;

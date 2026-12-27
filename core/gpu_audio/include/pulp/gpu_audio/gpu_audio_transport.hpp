@@ -25,6 +25,24 @@ struct SharedIoCompletionNotifier;
 class WorkerWake;
 } // namespace detail
 
+/// Where one process() call sits in its host callback. A caller that runs
+/// several fixed-size blocks per host callback passes the same start and gap
+/// for each of them: they share the callback's time and do not get a gap each. Times are std::chrono::steady_clock nanoseconds.
+struct GpuAudioCallbackTiming {
+    std::uint64_t callback_start_ns = 0;
+    /// Shortest time between the starts of any two neighbouring callbacks that
+    /// run blocks, from this callback through the one that takes this block's
+    /// result, `lead_blocks` blocks later. The time to the next callback alone
+    /// is not enough: a host may run a later one sooner. Leave it zero when no
+    /// such bound is known; the block then has no deadline.
+    std::uint64_t min_callback_gap_ns = 0;
+    /// Blocks this same callback still runs after this one.
+    std::uint32_t blocks_after = 0;
+    /// Most blocks any one of those callbacks runs. A later callback that ran more would
+    /// need the result sooner than computed.
+    std::uint32_t max_blocks_per_callback = 1;
+};
+
 /// Fixed-latency real-time transport between the audio thread and a non-RT
 /// worker that runs a GpuAudioNode.
 ///
@@ -168,6 +186,13 @@ class GpuAudioTransport {
     /// delay state, preserving the due position of subsequent valid audio.
     void process(const audio::BufferView<const float>& input, audio::BufferView<float>& output,
                  uint32_t n) noexcept;
+
+    /// As above, and tells a node that schedules by time when this block's
+    /// result is due. Without it, or with inconsistent values, the node knows
+    /// no deadline; it never guesses one. Audio is the same either way for a
+    /// node that does not use deadlines.
+    void process(const audio::BufferView<const float>& input, audio::BufferView<float>& output,
+                 uint32_t n, const GpuAudioCallbackTiming& timing) noexcept;
 
     /// Offline / faster-than-real-time render path. NOT real-time-safe — it
     /// drives the node SYNCHRONOUSLY on the calling thread (blocking GPU readback
@@ -389,6 +414,8 @@ class GpuAudioTransport {
     // is set by its first block and cleared by the next realtime callback.
     void (*realtime_gpu_offline_render_)(void*, bool) noexcept = nullptr;
     bool realtime_gpu_offline_ = false;
+    // Optional node hook taking the timing of the process() call that follows.
+    void (*realtime_gpu_callback_timing_)(void*, const GpuAudioCallbackTiming&) noexcept = nullptr;
 
     // Synchronous (offline) drive. When `synchronous_` is set, the background
     // worker yields and process_offline() pumps the node inline under
