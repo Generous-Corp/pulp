@@ -1,4 +1,5 @@
 #include "browser_capture_validation.hpp"
+#include "browser_capture_limits.hpp"
 #include "import_png_codec.hpp"
 
 #include <pulp/view/design_import.hpp>
@@ -330,6 +331,21 @@ bool compose_materialized_canvas_evidence(const pulp::view::DesignIR& ir,
 
 }  // namespace
 
+int browser_validation_device_scale(const pulp::view::DesignIR& ir) {
+    const auto scale = attribute_number(ir.root, "browser_device_scale_factor");
+    return scale == 1.0 ? 1 : browser_capture::kDefaultDeviceScaleFactor;
+}
+
+bool uses_full_surface_reference(const pulp::view::DesignIR& ir, int reference_width,
+                                 int reference_height, int rendered_width, int rendered_height) {
+    // A materialized surface uses the browser's paint as authority. The
+    // authored frame describes where its executable content sits.
+    const auto authority = ir.root.attributes.find("materialized_visual_authority");
+    return authority != ir.root.attributes.end() &&
+           authority->second == "browser:chrome+native-canvases" &&
+           reference_width == rendered_width && reference_height == rendered_height;
+}
+
 ReferenceRegistration resolve_reference_registration(
     const pulp::view::DesignIR& ir,
     const BrowserCaptureValidationOptions& options,
@@ -359,20 +375,8 @@ ReferenceRegistration resolve_reference_registration(
         return registration;
     }
 
-    // A materialized composition renders the complete accepted Chromium
-    // surface: its authored-frame attributes describe the executable behavior
-    // tree inside that surface, not a crop of the rendered visual authority.
-    // When the reference and render already have identical extents, comparing
-    // the whole images is therefore the only coherent registration. Applying
-    // the behavior-frame crop here mixes the presentation and authored
-    // coordinate spaces and rejects the exact full-surface render.
-    const auto materialized_authority = ir.root.attributes.find(
-        "materialized_visual_authority");
-    if (materialized_authority != ir.root.attributes.end() &&
-        materialized_authority->second ==
-            "browser:chrome+native-canvases" &&
-        reference_width == rendered_width &&
-        reference_height == rendered_height) {
+    if (uses_full_surface_reference(ir, reference_width, reference_height, rendered_width,
+                                    rendered_height)) {
         registration.registered = true;
         registration.width = reference_width;
         registration.height = reference_height;
@@ -502,7 +506,8 @@ BrowserCaptureValidationResult validate_browser_capture_design_ir(
     clock.lap("materialize");
     auto rendered = pulp::view::render_to_png(
         *root, static_cast<std::uint32_t>(options.width),
-        static_cast<std::uint32_t>(options.height), 2.0f, options.backend);
+        static_cast<std::uint32_t>(options.height),
+        static_cast<float>(browser_validation_device_scale(ir)), options.backend);
     if (rendered.empty()) {
         result.error = "DesignIR/Skia render failed";
         return result;

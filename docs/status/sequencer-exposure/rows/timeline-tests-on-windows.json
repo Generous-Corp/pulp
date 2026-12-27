@@ -1,0 +1,49 @@
+{
+  "id": "timeline-tests-on-windows",
+  "title": "The timeline CLI and MCP tests run under cmd.exe and with any file name",
+  "classification": "ci_test_only",
+  "delivery_state": "pending",
+  "claim_id": "b68c36db-32ae-465f-9bf2-7bbd93f905b2",
+  "owned_paths": [
+    "test/test_cli_timeline.cpp",
+    "test/test_mcp_timeline_tools.cpp",
+    "docs/status/sequencer-exposure/rows/timeline-tests-on-windows.json"
+  ],
+  "evidence": [
+    {
+      "path": "test/test_cli_timeline.cpp",
+      "needles": [
+        "starts_with(u8\"changed.json.tmp.\")",
+        "NUL"
+      ]
+    },
+    {
+      "path": "test/test_mcp_timeline_tools.cpp",
+      "needles": [
+        "const auto changed_copy = temp.path / \"changed-copy.wav\";"
+      ]
+    }
+  ],
+  "surfaces": {
+    "installed_sdk": {
+      "disposition": "not_applicable",
+      "rationale": "Tests only; no installed header, symbol or timeline type changes."
+    },
+    "offline_timeline_cli": {
+      "disposition": "not_applicable",
+      "rationale": "The CLI is unchanged; the test passes it the null device and empty argument that cmd.exe understands."
+    },
+    "offline_timeline_mcp": {
+      "disposition": "not_applicable",
+      "rationale": "No MCP tool definition or handler changes."
+    },
+    "live_product_control": {
+      "disposition": "not_applicable",
+      "rationale": "No live control or capability is added."
+    },
+    "design_time_agent_manifest": {
+      "disposition": "not_applicable",
+      "rationale": "No agent capability is added or changed."
+    }
+  }
+}

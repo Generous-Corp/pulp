@@ -721,7 +721,10 @@ def local_align(
     cwin = candidate[c0:c1]
     if len(cwin) < len(ref_seg):
         return None, None, 0
-    ncc = normalized_correlate(highband(cwin), highband(ref_seg))
+    # highband prepends zero. Its first difference is a synthetic jump from
+    # silence at a different position in each window. Compare only differences
+    # between samples inside the window so the true lag can match exactly.
+    ncc = normalized_correlate(highband(cwin)[1:], highband(ref_seg)[1:])
     if ncc.size == 0:
         return None, None, 0
     best = int(np.argmax(ncc))
