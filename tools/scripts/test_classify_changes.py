@@ -980,6 +980,17 @@ IMPACT_TABLE = (
 )
 
 
+class CopiedScriptTests(unittest.TestCase):
+    def test_loads_from_a_shallow_path(self) -> None:
+        # The merge-queue docs skip runs a mktemp copy of this file; an import
+        # error there reads as classifier_failed and the build is always kept.
+        namespace = {"__name__": "classify_changes_copy", "__file__": "/tmp.copy"}
+        module = type(sys)("classify_changes_copy")
+        module.__dict__.update(namespace)
+        with mock.patch.dict(sys.modules, {module.__name__: module}):
+            exec(compile(SCRIPT.read_text(encoding="utf-8"), "/tmp.copy", "exec"), module.__dict__)
+
+
 class ImpactClassTests(unittest.TestCase):
     def test_table(self) -> None:
         for files, expected in IMPACT_TABLE:

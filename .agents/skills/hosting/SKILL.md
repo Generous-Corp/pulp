@@ -356,6 +356,15 @@ its ABI shape rather than as the only implemented backend. Patterns to mirror:
 - Pick factory descriptor by `info.unique_id` when set, else first
   available. Then fill the returned `PluginInfo` with any missing
   name / vendor / version / id fields from the descriptor.
+- Use the same descriptor classification for a scan, a path load and an
+  exact load. Inspect audio and note ports after initialization. Some
+  instruments accept external audio. Only a declared absence of audio input
+  ports establishes zero inputs. Preserve supplied channel counts when
+  a matching instance lacks the audio ports extension. Clear cached MIDI
+  and sidechain flags on every load, even on an ID match. A note-effect
+  descriptor can declare MIDI support. When note ports are available,
+  check the first port in each direction for a dialect the host supports.
+  Exercise both matching and fallback IDs with `pulp-test-clap-identity`.
 - The slot must own the `clap_host_t` it exposes to the plug-in; the
   plug-in stores the pointer and will deref it later.
 - After a successful `CLAP_EXT_STATE` restore, clear any cached host
@@ -1940,6 +1949,13 @@ rate change.
   should identify `<plugin>`, not the `seeAlso` object. Keep parser coverage
   in `test/test_plugin_info_metadata.cpp` or `test/test_lv2_host_discovery.cpp`
   when changing `core/host/src/scanner.cpp`.
+- On Windows, VST3 and CLAP each have two standard folders: the user's
+  `%LOCALAPPDATA%\Programs\Common\<format>` and the shared
+  `C:\Program Files\Common Files\<format>`. Installers that run without
+  administrator rights use the first, so `PluginScanner::default_paths` must
+  return both. Scanner path strings use UTF-8. Decode them before filesystem
+  access and use the wide Windows loader so discovery and loading work
+  regardless of the active code page.
 - LV2 invalid-bundle tests deliberately use placeholder `.so` / `.dylib` files.
   Keep the loader's magic-byte preflight before `dlopen` / `LoadLibrary` so
   invalid modules fail quickly and consistently on Windows instead of waiting

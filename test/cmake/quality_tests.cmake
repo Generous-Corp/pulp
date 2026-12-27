@@ -1472,10 +1472,9 @@ if(Python3_Interpreter_FOUND)
     if(APPLE)
         add_test(NAME combined-installer-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_combined_installer.py")
-        # Three idle runs measured 22.56-22.94s after the heartbeat helper
-        # stopped waiting on its cancelled sleep. Keep more than 2x headroom
-        # for ordinary host load.
-        set_tests_properties(combined-installer-selftest PROPERTIES TIMEOUT 90 COST 45)
+        # The harness launches four independent packaging workers. Reserve
+        # their CTest slots so other process-heavy tests have room to start.
+        set_tests_properties(combined-installer-selftest PROPERTIES PROCESSORS 4 TIMEOUT 90 COST 45)
         # Product projection over the shared recipe: a current exact Forge
         # build contributes only Modular AU/VST3/CLAP/Standalone, and the
         # expanded-package check rejects sibling Forge product bundles.
@@ -1547,6 +1546,13 @@ if(Python3_Interpreter_FOUND)
     # observer; the shell half runs auto-release.yml's own step body.
     add_test(NAME release-trailer-guard-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_release_trailer_guard.py")
+
+    # Runner-selector resolution for build.yml, including the workflow lines
+    # the script reads back.
+    add_test(NAME resolve-runs-on-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_resolve_runs_on.py")
+    add_test(NAME resolve-runs-on-extra-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_resolve_runs_on_extra.py")
 
     # Runner-topology guard: pure reconciliation logic (label matching, the
     # black-hole / offline / ephemeral-idle distinction, contract drift) plus a

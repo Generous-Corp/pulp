@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import os
 import concurrent.futures
+import hashlib
+import json
 from pathlib import Path
 import plistlib
 import re
@@ -17,10 +19,12 @@ import unittest
 from unittest import mock
 
 import combined_installer_payload as payload
+from bundle_vellum_sdk import MANIFEST_NAME, manifest_bytes, staged_sdk_root
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "tools" / "scripts" / "build_combined_installer.sh"
+SCRIPT = ROOT / "tools/scripts/build_combined_installer.sh"
+DECLARED_SCRIPT_INPUTS = ("tools/deps/pulp_lock.py", "tools/deps/vellum_release.py")
 
 
 class BundleManifestTest(unittest.TestCase):
@@ -52,12 +56,160 @@ class BundleManifestTest(unittest.TestCase):
                 subprocess.run(argv, check=True, capture_output=True, encoding="utf-8")
             args = (expanded, name, receipt, "app", "/Applications", bundle, "Fixture")
             payload.verify_component(*args)
+            snapshot = root / "snapshot.json"
+            sidecar = root / "sidecar.json"
+            payload.freeze_components(snapshot, sidecar, [name, receipt, "app", str(root / "payload")], [], "1")
+            payload.verify_snapshot(expanded, snapshot, sidecar)
             xml = expanded / "Distribution"
             xml.write_text(xml.read_text(encoding="utf-8").replace("</installer-gui-script>",
                 f'<pkg-ref id="{receipt}">#other.pkg</pkg-ref></installer-gui-script>'),
                 encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "choice/reference mismatch"):
                 payload.verify_component(*args)
+
+    def test_manifest_prunes_filtered_trees_and_aborts_on_enumeration_or_read_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            (root / "CVS").mkdir(parents=True)
+            (root / "CVS/private").write_bytes(b"excluded")
+            (root / "readable").write_bytes(b"ok")
+            output = Path(directory) / "manifest"
+            for operation in ("os.scandir", "file_digest"):
+                with self.subTest(operation=operation), \
+                     mock.patch("combined_installer_payload." + operation,
+                                side_effect=OSError("injected manifest failure")), \
+                     mock.patch.object(sys, "argv", ["payload", "write-manifest",
+                                                    str(output), str(root)]):
+                    self.assertEqual(payload.main(), 2)
+                    self.assertFalse(output.exists())
+            payload.write_signed_payload_manifest(output, [root], ["^CVS$"])
+            self.assertEqual(list(json.loads(output.read_text(encoding="utf-8"))["payload"]), ["readable"])
+
+    def test_install_collisions_include_directories_modes_and_unicode_in_both_orders(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = (Path(directory) / key for key in ("one", "two"))
+            (a / "Library").mkdir(parents=True)
+            (b / "Library").mkdir(parents=True)
+            self.assertEqual(payload.signed_payload_manifest([a, b], []), {})
+            (a / "Library" / "Éditor").write_bytes(b"file")
+            empty = b / "Library" / "e\u0301ditor"
+            empty.mkdir()
+            for add_child in (False, True):
+                if add_child:
+                    (empty / "Contents").mkdir()
+                for roots in ([a, b], [b, a]):
+                    with self.assertRaisesRegex(ValueError, "overlap"):
+                        payload.signed_payload_manifest(roots, [])
+            empty.rename(empty.with_name("Other"))
+            empty.write_bytes(b"file")
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                payload.signed_payload_manifest([a, b], [])
+
+    def test_sparse_map_cannot_hide_a_conflicting_parent_in_either_order(self) -> None:
+        for kind in ("file", "link"):
+            parent = {"Library": [kind, 0o755, "value"]}
+            for child in ({"library/Audio": ["directory", 0o755]},
+                          {"Library/Audio/Plug-Ins": ["file", 0o644, "digest"]}):
+                for inputs in ([parent, child], [child, parent]):
+                    with self.assertRaisesRegex(ValueError, "overlap"):
+                        payload.public_payload(inputs)
+
+    def test_provider_discovery_refuses_linked_roots_and_ancestors_without_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            other = parent / "outside"
+            app = other / "Player.app"
+            provider = app / "Contents" / "Frameworks" / payload.VELLUM_PROVIDER
+            provider.parent.mkdir(parents=True)
+            provider.write_bytes(b"unknown")
+            root = parent / "private"
+            root.mkdir()
+            (root / "Player.app").symlink_to(app)
+            (root / "linked").symlink_to(other)
+            (root / "Internal.app").mkdir()
+            (root / "Internal.app" / "Contents").symlink_to("../Inner")
+            (root / "Inner").mkdir()
+            (root / "InternalAlias.app").symlink_to("Internal.app")
+            for scan in (root, root / "Player.app", root / "linked" / "Player.app",
+                         root / "Internal.app"):
+                with self.subTest(scan=scan), mock.patch.object(payload, "file_digest") as read:
+                    with self.assertRaises(ValueError):
+                        payload.verify_vellum_providers(Path("lock"), "arm64", [scan])
+                    read.assert_not_called()
+            for bad in ("Player.app", "linked", "Internal.app/Contents"):
+                (root / bad).unlink()
+            with self.assertRaisesRegex(ValueError, "linked provider ancestor"):
+                payload.verify_vellum_providers(Path("lock"), "arm64", [root])
+            (root / "InternalAlias.app").unlink()
+            # An alias beneath a nested framework is supported if both its
+            # target and every intermediate link stay within that framework.
+            framework = root / "Private.framework"
+            (framework / "Versions/A/Resources").mkdir(parents=True)
+            (framework / "Versions/Current").symlink_to("A")
+            (framework / "Resources").symlink_to("Versions/Current/Resources")
+            payload.verify_vellum_providers(Path("lock"), "arm64", [root])
+            (framework / "Versions/Current").unlink()
+            (framework / "Versions/Current").symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "leaves private staging"):
+                payload.verify_vellum_providers(Path("lock"), "arm64", [root])
+
+    def test_publication_detects_aliases_and_allows_new_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "actual").mkdir()
+            (root / "linked").symlink_to(root / "actual")
+            pkg = root / "actual/Product.pkg"
+            alias = root / "alias"
+            alias.symlink_to(pkg)
+            for manifest in (alias, root / "actual", root / "linked/Product.pkg",
+                             pkg / "receipt.json", root / "actual/product.pkg"):
+                with self.subTest(path=manifest), self.assertRaises(ValueError):
+                    payload.validate_outputs([pkg, manifest])
+            pkg.write_bytes(b"existing")
+            os.link(pkg, root / "hard")
+            with self.assertRaisesRegex(ValueError, "alias"):
+                payload.validate_outputs([pkg, root / "hard"])
+            (root / "hard").unlink()
+            fresh = root / "not-created/qa/receipt.json"
+            self.assertFalse(fresh.parent.exists())
+            (root / "a").write_bytes(b"new")
+            (root / "b").write_bytes(b"receipt")
+            payload.publish_outputs([(root / "a", pkg), (root / "b", fresh)])
+            self.assertEqual(pkg.read_bytes(), b"new")
+            self.assertEqual(fresh.read_bytes(), b"receipt")
+
+    def test_publication_rolls_back_second_move_and_interrupt_before_and_after(self) -> None:
+        import signal
+
+        for prior in (False, True):
+            for fault in ("rename", "interrupt"):
+                with self.subTest(prior=prior, fault=fault), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    pairs = [(root / "new.pkg", root / "old.pkg"),
+                             (root / "new.json", root / "old.json")]
+                    for source, target in pairs:
+                        source.write_bytes(b"new")
+                        if prior:
+                            target.write_bytes(b"old")
+                    original = os.replace
+
+                    def fail_second(source, target):
+                        if target == pairs[1][1] and source.name == "new":
+                            if fault == "rename":
+                                raise OSError("rename failed")
+                            original(source, target)
+                            os.kill(os.getpid(), signal.SIGTERM)
+                        else:
+                            original(source, target)
+
+                    with mock.patch.object(os, "replace", fail_second), self.assertRaises(OSError):
+                        payload.publish_outputs(pairs)
+                    for _, target in pairs:
+                        if prior:
+                            self.assertEqual(target.read_bytes(), b"old")
+                        else:
+                            self.assertFalse(target.exists())
+                    self.assertFalse(list(root.glob(".pulp-publish-*")))
 
     def test_read_and_enumeration_errors_never_emit_a_digest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -80,6 +232,56 @@ class BundleManifestTest(unittest.TestCase):
             before = payload.bundle_digest(bundle, [])
             resource.write_bytes(b"changed")
             self.assertNotEqual(before, payload.bundle_digest(bundle, []))
+
+    def test_signed_payload_manifest_matches_consumer_identity_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            app = root / "Applications" / "Foo.app" / "Contents"
+            app.mkdir(parents=True)
+            (app / "Info.plist").write_bytes(b"signed plist")
+            (root / "Library").mkdir()
+            (root / "Library" / "Current").symlink_to("../Applications/Foo.app")
+            output = Path(directory) / "signed-payload.json"
+            payload.write_signed_payload_manifest(output, [root], [])
+            document = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(document["schema"], payload.SIGNED_PAYLOAD_MANIFEST_SCHEMA)
+            self.assertEqual(document["payload"]["Applications/Foo.app/Contents/Info.plist"],
+                             ["file", hashlib.sha256(b"signed plist").hexdigest()])
+            self.assertEqual(document["payload"]["Library/Current"],
+                             ["link", "../Applications/Foo.app"])
+
+    def test_signed_payload_manifest_rejects_overlapping_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "first"
+            second = Path(directory) / "second"
+            (first / "Applications").mkdir(parents=True)
+            (second / "Applications").mkdir(parents=True)
+            (first / "Applications" / "Foo").write_bytes(b"one")
+            (second / "Applications" / "Foo").write_bytes(b"two")
+            with self.assertRaisesRegex(ValueError, "overlap"):
+                payload.signed_payload_manifest([first, second], [])
+
+    def test_vellum_provider_in_content_bundle_uses_containing_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "content"
+            provider = (root / "Foo.component" / "Contents" / "Frameworks"
+                        / "libvellum-gpu.dylib")
+            provider.parent.mkdir(parents=True)
+            provider.write_bytes(b"provider")
+            digest = hashlib.sha256(b"provider").hexdigest()
+            with mock.patch.object(payload, "pinned_vellum_provider_digest", return_value=digest):
+                payload.verify_vellum_providers(Path("pulp.lock"), "arm64", [root])
+
+    def test_vellum_provider_outside_a_bundle_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "content"
+            provider = root / "Contents" / "Frameworks" / "libvellum-gpu.dylib"
+            provider.parent.mkdir(parents=True)
+            provider.write_bytes(b"provider")
+            digest = hashlib.sha256(b"provider").hexdigest()
+            with mock.patch.object(payload, "pinned_vellum_provider_digest", return_value=digest), \
+                 self.assertRaisesRegex(ValueError, "unexpected Vellum UI provider path"):
+                payload.verify_vellum_providers(Path("pulp.lock"), "arm64", [root])
 
 
 # Drives the macOS installer recipe, which calls /usr/bin and /usr/libexec
@@ -118,10 +320,10 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
         def tool(name: str, body: str) -> None:
             path = fake_bin / name
-            path.write_text("#!/bin/bash\n" + body)
+            path.write_text("#!/bin/bash\n" + body, encoding="utf-8")
             path.chmod(0o755)
 
-        tool("mktemp", 'if [[ "$*" == -d ]]; then exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
+        tool("mktemp", 'if [[ "$*" == -d ]]; then touch "$TMPDIR/staged"; exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
         tool("codesign", "exit 0\n")
         tool("strip", "exit 0\n")
         tool("dsymutil", 'out=""; want=0\n'
@@ -160,7 +362,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
              '{ read -r root; read -r pkg; read -r ident; read -r location; } < "$CAPTURE_PKG_COMPONENTS"\n'
              'component="$expanded/$(basename "$pkg")"; mkdir -p "$component/Payload"\n'
              'cp -Rp "$root"/. "$component/Payload/"\n'
-             'printf \'<pkg-info identifier="%s" install-location="%s"/>\' "$ident" "$location" > "$component/PackageInfo"\n')
+             'printf \'<pkg-info identifier="%s" version="1.2.3" install-location="%s"/>\' "$ident" "$location" > "$component/PackageInfo"\n')
         # The stand-in for Apple. `submit --wait` sleeps (standing in for the
         # dark poll phase), prints what notarytool prints, and exits with the
         # status under test. `staple` records that it ran at all — that record
@@ -187,10 +389,10 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<plist version="1.0"><dict>'
             "<key>CFBundleExecutable</key><string>Fixture</string>"
-            "</dict></plist>\n"
+            "</dict></plist>\n", encoding="utf-8"
         )
         executable = macos / "Fixture"
-        executable.write_text("#!/bin/bash\nexit 0\n")
+        executable.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
         executable.chmod(0o755)
 
         argv = [
@@ -230,7 +432,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
 
     def _run(self, fixture: dict) -> subprocess.CompletedProcess:
         return subprocess.run(
-            fixture["argv"], cwd=ROOT, env=fixture["env"], text=True,
+            fixture["argv"], cwd=ROOT, env=fixture["env"], text=True, encoding="utf-8",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
         )
 
@@ -244,9 +446,9 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             tmp = Path(raw)
             fixture = self._fixture(tmp, notary_rc=0, notary_delay="6")
             log = tmp / "run.log"
-            with log.open("w") as handle:
+            with log.open("w", encoding="utf-8") as handle:
                 proc = subprocess.Popen(
-                    fixture["argv"], cwd=ROOT, env=fixture["env"], text=True,
+                    fixture["argv"], cwd=ROOT, env=fixture["env"], text=True, encoding="utf-8",
                     stdout=handle, stderr=subprocess.STDOUT,
                 )
                 try:
@@ -254,7 +456,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     alive_when_seen = False
                     for _ in range(300):  # up to 30s, well inside the 6s wait
                         time.sleep(0.1)
-                        text = log.read_text(errors="replace")
+                        text = log.read_text(encoding="utf-8", errors="replace")
                         if "[heartbeat] notarization in progress" in text:
                             beats = text.count("[heartbeat] notarization in progress")
                             alive_when_seen = proc.poll() is None
@@ -264,12 +466,12 @@ class NotarizationHeartbeatTest(unittest.TestCase):
                     self.assertTrue(
                         alive_when_seen,
                         msg="no heartbeat observed while the run was still alive; "
-                            f"log so far:\n{log.read_text(errors='replace')}",
+                            f"log so far:\n{log.read_text(encoding='utf-8', errors='replace')}",
                     )
                     self.assertGreaterEqual(beats, 1)
                 finally:
                     proc.wait(timeout=120)
-            self.assertEqual(proc.returncode, 0, msg=log.read_text(errors="replace"))
+            self.assertEqual(proc.returncode, 0, msg=log.read_text(encoding="utf-8", errors="replace"))
 
     def test_cancelling_before_the_sleep_pid_is_known_signals_only_the_sleep(self) -> None:
         """A TERM can land between `sleep &` and recording its pid.
@@ -335,7 +537,7 @@ class NotarizationHeartbeatTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, msg=result.stdout)
             self.assertIn("id: 00000000-0000-0000-0000-000000000000", result.stdout)
             self.assertIn("notarytool-stderr-marker", result.stdout)
-            self.assertIn("stapler staple", fixture["staple"].read_text())
+            self.assertIn("stapler staple", fixture["staple"].read_text(encoding="utf-8"))
             self.assertIn("OK \u2192", result.stdout)
 
     def test_a_failed_notarization_never_reaches_stapler_staple(self) -> None:
@@ -381,9 +583,19 @@ class CombinedInstallerTest(unittest.TestCase):
         self.assertNotIn('cp -R "$p" "$r/Applications/"', script)
         self.assertNotIn('cp -R "$src/." "$r$dest/"', script)
 
+    def test_release_inputs_are_frozen_before_provider_verification(self) -> None:
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertLess(script.index("stage_distribution_inputs\n\n# Verify"),
+                        script.index("verify-vellum-provider"))
+        self.assertIn('${C_SRC[@]+"${C_SRC[@]}"}', script)
+        self.assertIn('COMPONENTS+=("$f" "com.pulp.$NAME.$cid.pkg" "$cid" "$plugin_root")', script)
+        self.assertEqual(script.count('COMPONENTS+=("$f" "com.pulp.$NAME.$id.pkg" "$id" "$r")'), 2)
+        self.assertLess(script.index('combined_installer_payload.py" freeze'), script.index('productbuild --distribution'))
+        self.assertIn('combined_installer_payload.py" verify-snapshot', script)
+
     def _write_tool(self, directory: Path, name: str, body: str) -> None:
         path = directory / name
-        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
+        path.write_text("#!/bin/bash\nset -euo pipefail\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
     def _run_installer(
@@ -412,6 +624,12 @@ class CombinedInstallerTest(unittest.TestCase):
         allow_unverified_aax_wrap: bool = False,
         macho_plugins: bool = False,
         keep_symbols: bool = False,
+        provider_mutation: bool = False,
+        signing_mutation: bool = False,
+        content_provider: str = "",
+        content_destination: str = "/Library/Samples",
+        real_archive: bool = False,
+        signed_payload_manifest: bool = False,
     ) -> tuple[str, str]:
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -428,6 +646,7 @@ class CombinedInstallerTest(unittest.TestCase):
             symbol_order_capture = tmp / "symbol-order.txt"
             pkg_components_capture = tmp / "pkgbuild-components.txt"
             output = tmp / "out"
+            signed_manifest = tmp / "proof" / "signed-payload.json"
             wraptool_path = tmp / "pace" / "wraptool"
             if wraptool != "absent":
                 wraptool_path.parent.mkdir()
@@ -441,7 +660,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 wraptool_path.chmod(0o755)
 
             self._write_tool(fake_bin, "mktemp",
-                             'if [[ "$*" == -d ]]; then exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
+                             'if [[ "$*" == -d ]]; then touch "$TMPDIR/staged"; exec /usr/bin/mktemp -d "$TMPDIR/stage.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"\n')
             # `codesign --verify` passes for every bundle except those named
             # in UNSIGNED_BUNDLES (space-separated bundle leaf names), which
             # models a bundle that never went through a signing step.
@@ -453,6 +672,9 @@ class CombinedInstallerTest(unittest.TestCase):
                 '  for leaf in ${UNSIGNED_BUNDLES:-}; do\n'
                 '    [[ "$*" == *"/$leaf"* ]] && exit 1\n'
                 '  done\n'
+                'fi\n'
+                'if [[ ${SIGNING_MUTATION:-} == 1 && "$*" == *--force* && "${!#}" == */libvellum-gpu.dylib ]]; then\n'
+                '  printf signed >> "${!#}"\n'
                 'fi\n'
                 'exit 0\n',
             )
@@ -490,7 +712,31 @@ class CombinedInstallerTest(unittest.TestCase):
                 "    return original_open(path, *args, **kwargs)\n"
                 "pathlib.Path.open = checked_open\n"
                 "sys.argv.pop(0)\n"
-                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                "sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent))\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and 'FIXTURE_LOCK' in os.environ:\n"
+                "    sys.argv[2] = os.environ['FIXTURE_LOCK']\n"
+                "mode = os.environ.get('PAYLOAD_MODE')\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and mode == 'aax_final_copy':\n"
+                "    for src in sys.argv[5:]:\n"
+                "        if 'root-plugin-0-aax' in src:\n"
+                "            for provider in pathlib.Path(src).rglob('libvellum-gpu.dylib'):\n"
+                "                provider.write_bytes(b'changed during final copy')\n"
+                "if sys.argv[1] == 'verify-snapshot' and mode == 'tampered_sidecar':\n"
+                "    pathlib.Path(sys.argv[sys.argv.index('--manifest') + 1]).write_text('{}')\n"
+                "try:\n"
+                "    runpy.run_path(sys.argv[0], run_name='__main__')\n"
+                "except SystemExit as error:\n"
+                "    if error.code not in (None, 0): raise\n"
+                "if sys.argv[1] == 'freeze' and mode == 'mutated_stage_and_archive':\n"
+                "    (pathlib.Path(sys.argv[-1]) / 'after-freeze').write_bytes(b'added')\n"
+                "counter = pathlib.Path(os.environ['HOME']) / 'provider-scans'\n"
+                "if sys.argv[1] == 'verify-vellum-provider':\n"
+                "    with counter.open('a') as f: f.write('1')\n"
+                "if sys.argv[1] == 'verify-vellum-provider' and (os.environ.get('PROVIDER_MUTATION') == '1'\n"
+                "    or (mode == 'aax_after_shared' and counter.read_text() == '11')):\n"
+                "    for root in sys.argv[5:]:\n"
+                "        for provider in pathlib.Path(root).rglob('libvellum-gpu.dylib'):\n"
+                "            provider.write_bytes(b'changed after verification')\n",
                 encoding="utf-8",
             )
             self._write_tool(
@@ -581,7 +827,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 '  payload="$component/Payload"\n'
                 '  mkdir -p "$payload"\n'
                 '  cp -Rp "$root"/. "$payload/"\n'
-                '  printf \'<pkg-info identifier="%s" install-location="%s"/>\' "$ident" "$location" > "$component/PackageInfo"\n'
+                '  printf \'<pkg-info identifier="%s" version="1.2.3" install-location="%s"/>\' "$ident" "$location" > "$component/PackageInfo"\n'
                 '  find "$payload" -type f \\( -name "._*" -o -name .DS_Store \\) -delete\n'
                 '  root="$(find "$payload" -type d \\( -name "*.component" -o -name "*.clap" -o -name "*.vst3" -o -name "*.aaxplugin" -o -name "*.app" \\) -print -quit)"\n'
                 '  [[ -n "$root" ]] || { idx=$((idx+1)); continue; }\n'
@@ -589,6 +835,9 @@ class CombinedInstallerTest(unittest.TestCase):
                 "  exec_name=\"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \"$root/Contents/Info.plist\")\"\n"
                 '  if [[ "$idx" == 0 ]]; then\n'
                 '    case "${PAYLOAD_MODE:-match}" in\n'
+                '      extra_component) cp -Rp "$component" "$expanded/unexpected.pkg";;\n'
+                '      new_empty_directory) mkdir "$payload/new";;\n'
+                '      changed_directory_mode) chmod 0701 "$root/Contents";;\n'
                 '      missing) rm "$root/Contents/MacOS/$exec_name";;\n'
                 '      misplaced) mv "$root" "$payload/$bundle";;\n'
                 '      stale) printf "stale payload\\n" > "$root/Contents/MacOS/$exec_name";;\n'
@@ -597,7 +846,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 '      wrong_identifier) sed -i "" "s/$ident/another.identifier/g" "$component/PackageInfo";;\n'
                 '      missing_outline) sed -E -i "" \'s|<line choice="[^"]*"/>||\' "$expanded/Distribution";;\n'
                 '      wrong_location) sed -i "" \'s|install-location="/"|install-location="/elsewhere"|\' "$component/PackageInfo";;\n'
-                '      wrong_reference) sed -i "" "s|$(basename "$pkg")|unrelated.pkg|g" "$expanded/Distribution";;\n'
+                '      wrong_reference) sed -i "" "s|>$(basename "$pkg")<|>unrelated.pkg<|g" "$expanded/Distribution";;\n'
                 '      embedded_reference) sed -i "" "s|>$(basename "$pkg")<|>#$(basename "$pkg")<|g" "$expanded/Distribution";;\n'
                 '      embedded_wrong_reference) sed -i "" "s|>$(basename "$pkg")<|>#unrelated.pkg<|g" "$expanded/Distribution";;\n'
                 '      linked_directory) mv "$payload" "$component/actual"; ln -s actual "$payload";;\n'
@@ -666,6 +915,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 args.append("--allow-unverified-aax-wrap")
             if keep_symbols:
                 args.append("--keep-symbols")
+            if signed_payload_manifest:
+                args.extend(("--signed-payload-manifest", str(signed_manifest)))
             if architectures:
                 args.extend(("--architectures", architectures))
             plugin_bundles: list[Path] = []
@@ -679,7 +930,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                     "<plist version=\"1.0\"><dict>"
                     f"<key>CFBundleExecutable</key><string>{plugin_name}</string>"
-                    "</dict></plist>\n"
+                    "</dict></plist>\n", encoding="utf-8"
                 )
                 executable = macos / plugin_name
                 if macho_plugins:
@@ -709,6 +960,20 @@ class CombinedInstallerTest(unittest.TestCase):
                         real_bundle = tmp / f"real-{bundle.name}"
                         bundle.rename(real_bundle)
                         bundle.symlink_to(real_bundle, target_is_directory=True)
+                    elif d15_fixture.startswith("frameworks-"):
+                        provider = bundle / "Contents" / "Frameworks" / "libvellum-gpu.dylib"
+                        provider.parent.mkdir(parents=True)
+                        provider.write_bytes(
+                            b"D15 fixture\n" if d15_fixture in
+                            ("frameworks-d15", "frameworks-forged") else b"Vellum provider fixture\n")
+                        if d15_fixture == "frameworks-symlink":
+                            target = tmp / "outside-provider.dylib"
+                            provider.rename(target)
+                            provider.symlink_to(target)
+                        if d15_fixture == "frameworks-extra":
+                            other = bundle / "Contents" / "lib" / provider.name
+                            other.parent.mkdir()
+                            other.write_bytes(b"D15 fixture\n")
                     else:
                         raise AssertionError(f"unknown D15 fixture: {d15_fixture}")
                 if dev_shared_fixture and not plugin_bundles:
@@ -745,7 +1010,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{plugin_name}-{kind}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--plugin-scripts", kind, plugin_name, str(scripts)))
             def make_app(app_name: str) -> Path:
@@ -769,14 +1034,14 @@ class CombinedInstallerTest(unittest.TestCase):
                     (vb / "XPCServices" / "Downloader.xpc" / "Contents").mkdir(parents=True)
                     (vb / "Updater.app" / "Contents" / "MacOS").mkdir(parents=True)
                     for exe in (vb / "Sparkle", vb / "Autoupdate"):
-                        exe.write_text("fixture\n")
+                        exe.write_text("fixture\n", encoding="utf-8")
                         exe.chmod(0o755)
                     (fw / "Versions" / "Current").symlink_to("B")
                 if embed_helper_in == app_name:
                     helper = bundle / "Contents" / "Helpers" / "Capture Helper.app" / "Contents" / "MacOS"
                     helper.mkdir(parents=True)
                     executable = helper / "Capture Helper"
-                    executable.write_text("fixture helper\n")
+                    executable.write_text("fixture helper\n", encoding="utf-8")
                     executable.chmod(0o755)
                     (helper / "libcapture.dylib").write_bytes(b"fixture dylib\n")
                 args.extend(("--app", title, str(bundle)))
@@ -784,7 +1049,7 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{title}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--app-scripts", title, str(scripts)))
             # Apps nested under a product group, which are also forced on.
@@ -795,11 +1060,34 @@ class CombinedInstallerTest(unittest.TestCase):
                     scripts = tmp / f"{title}-scripts"
                     scripts.mkdir()
                     hook = scripts / "postinstall"
-                    hook.write_text("#!/bin/bash\nexit 0\n")
+                    hook.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
                     hook.chmod(0o755)
                     args.extend(("--app-scripts", title, str(scripts)))
             for bundle_name, title in product_titles or []:
                 args.extend(("--product-title", bundle_name, title))
+
+            if content_provider:
+                content = tmp / "content"
+                content.mkdir()
+                make_app("Payload").rename(content / "Payload.app")
+                resources = content / "Payload.app/Contents/Resources"
+                resources.mkdir()
+                (resources / "faceplate.svg").write_bytes(b"<svg/>")
+                provider = content / "Payload.app/Contents/Frameworks/libvellum-gpu.dylib"
+                provider.parent.mkdir(parents=True)
+                provider.write_bytes(b"Vellum provider fixture\n" if content_provider in ("pinned", "inside", "duplicate")
+                                     else b"unpinned content provider")
+                if content_provider == "inside":
+                    content_destination = "/Applications/Payload.app"
+                    content = content / "Payload.app"
+                args.extend(("--content", "Samples", "Samples", content_destination, str(content)))
+                if content_provider == "duplicate":
+                    args.extend(("--content", "Other", "Other", content_destination, str(content)))
+            if signing_mutation:
+                for app in tmp.glob("*.app"):
+                    provider = app / "Contents/Frameworks/libvellum-gpu.dylib"
+                    provider.parent.mkdir(parents=True, exist_ok=True)
+                    provider.write_bytes(b"Vellum provider fixture\n")
 
             for bundle in tmp.glob("*.*"):
                 if not (bundle / "Contents").is_dir():
@@ -828,6 +1116,8 @@ class CombinedInstallerTest(unittest.TestCase):
                 "ANALYZE_OMITS_RELOCATABLE": "1" if analyze_omits_relocatable else "0",
                 "UNSIGNED_BUNDLES": " ".join(sorted(unsigned_bundles or set())),
                 "PAYLOAD_MODE": payload_mode,
+                "PROVIDER_MUTATION": "1" if provider_mutation else "0",
+                "SIGNING_MUTATION": "1" if signing_mutation else "0",
                 "PAYLOAD_LAUNCHER": str(launcher),
                 # A fake PACE wraptool, so no test depends on PACE's tooling:
                 # "pass" verifies every bundle, "fail" rejects every bundle,
@@ -838,6 +1128,48 @@ class CombinedInstallerTest(unittest.TestCase):
                 "CAPTURE_SYMBOL_ORDER": str(symbol_order_capture),
                 "CAPTURE_PKG_COMPONENTS": str(pkg_components_capture),
             }
+            if d15_fixture and d15_fixture.startswith("frameworks-"):
+                tag = "v1.2.3"
+                archive_digest = "a" * 64
+                sdk_root = tmp / ".local/share/pulp/vellum"
+                staged = staged_sdk_root(sdk_root / tag, tag)
+                source = staged / "sdk/lib/libvellum-gpu.dylib"
+                source.parent.mkdir(parents=True)
+                source.write_bytes(b"Vellum provider fixture\n")
+                source.chmod(0o755)
+                manifest = manifest_bytes(staged, archive_digest)
+                lock = tmp / "pulp.lock"
+                lock_data = {
+                    "schema": "pulp.lock.v2",
+                    "vellum": {
+                        "tag": tag,
+                        "sha": "b" * 40,
+                        "sdk": {"darwin-arm64": {
+                            "url": "https://example.invalid/vellum-sdk.tar.gz",
+                            "digest": archive_digest,
+                            "manifest_digest": hashlib.sha256(manifest).hexdigest(),
+                        }},
+                        "gpu_runtime": {"darwin-arm64": {"digest": "c" * 64}},
+                    },
+                    "render_toolchain": {"lock_digest": "d" * 64},
+                }
+                if d15_fixture == "frameworks-invalid-provenance":
+                    del lock_data["render_toolchain"]
+                lock.write_text(json.dumps(lock_data), encoding="utf-8")
+                env["FIXTURE_LOCK"] = str(lock)
+                args.extend(("--architectures", "arm64"))
+                if d15_fixture == "frameworks-forged":
+                    source.write_bytes(b"D15 fixture\n")
+                    manifest = manifest_bytes(staged, archive_digest)
+                if d15_fixture != "frameworks-missing":
+                    (staged / MANIFEST_NAME).write_bytes(manifest)
+            if real_archive:
+                # Only the archive tools are real. Signing stays stubbed out.
+                self._write_tool(fake_bin, "pkgbuild", 'exec /usr/bin/pkgbuild "$@"\n')
+                self._write_tool(fake_bin, "productbuild",
+                                 '[[ "$1" == "--distribution" ]] || exit 2\n'
+                                 'cp "$2" "$CAPTURE_XML"\nexec /usr/bin/productbuild "$@"\n')
+                self._write_tool(fake_bin, "pkgutil", 'exec /usr/sbin/pkgutil "$@"\n')
             Path(env["PULP_SIGN_KEYCHAIN"]).touch()
             Path(env["PULP_SIGN_P12"]).touch()
             completed = subprocess.run(
@@ -845,10 +1177,22 @@ class CombinedInstallerTest(unittest.TestCase):
                 cwd=ROOT,
                 env=env,
                 text=True,
+                encoding="utf-8",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
             )
+            if signing_mutation:
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                self.assertIn("libvellum-gpu.dylib", codesign_argv_capture.read_text(encoding="utf-8"))
+                for provider in tmp.glob("*/Contents/Frameworks/libvellum-gpu.dylib"):
+                    self.assertEqual(provider.read_bytes(), b"Vellum provider fixture\n")
+                pkg_components_capture.unlink(missing_ok=True)
+                completed = subprocess.run(args, cwd=ROOT, env=env, text=True,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", check=False)
+            self._last_staged = output.exists() or (tmp / "staged").exists()
+            self._last_published = signed_manifest.exists() or (output / "Fixture-1.2.3.pkg").exists()
+            self._last_pkgbuild_called = pkg_argv_capture.exists()
             self._last_returncode = completed.returncode
             self._last_installer_output = completed.stdout + completed.stderr
             self._last_wraptool_argv = (
@@ -889,25 +1233,25 @@ class CombinedInstallerTest(unittest.TestCase):
                 msg=f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
             )
             relocation = (
-                relocation_capture.read_text()
+                relocation_capture.read_text(encoding="utf-8")
                 if relocation_capture.is_file()
                 else ""
             )
             self._last_pkgbuild_argv = (
-                pkg_argv_capture.read_text() if pkg_argv_capture.is_file() else ""
+                pkg_argv_capture.read_text(encoding="utf-8") if pkg_argv_capture.is_file() else ""
             )
             self._last_codesign_argv = (
-                codesign_argv_capture.read_text()
+                codesign_argv_capture.read_text(encoding="utf-8")
                 if codesign_argv_capture.is_file()
                 else ""
             )
             self._last_productbuild_argv = (
-                productbuild_argv_capture.read_text()
+                productbuild_argv_capture.read_text(encoding="utf-8")
                 if productbuild_argv_capture.is_file()
                 else ""
             )
             self._last_productsign_argv = (
-                productsign_argv_capture.read_text()
+                productsign_argv_capture.read_text(encoding="utf-8")
                 if productsign_argv_capture.is_file()
                 else ""
             )
@@ -928,12 +1272,83 @@ class CombinedInstallerTest(unittest.TestCase):
                 if symbol_order_capture.is_file() else ""
             )
             self._last_output_dir = output
+            self._last_signed_payload_manifest = (
+                json.loads(signed_manifest.read_text(encoding="utf-8"))
+                if signed_manifest.is_file() else None
+            )
             self._last_plugin_mains_unmodified = all(
                 not (bundle / "Contents" / "MacOS" / bundle.stem)
                 .read_bytes().endswith(b"stripped")
                 for bundle in plugin_bundles
             )
-            return capture.read_text(), relocation
+            return capture.read_text(encoding="utf-8"), relocation
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS package tools")
+    def test_real_unsigned_mixed_and_content_only_archives_match_signed_stage(self) -> None:
+        for plugins in ([], [("Product One", "clap"), ("Product Two", "au")]):
+            with self.subTest(plugins=plugins):
+                self._run_installer(plugins, d15_fixture="frameworks-provider", content_provider="inside",
+                                    signed_payload_manifest=True, real_archive=True)
+                paths = self._last_signed_payload_manifest["payload"]
+                self.assertIn("Applications/Payload.app/Contents/Frameworks/libvellum-gpu.dylib", paths)
+                if plugins:
+                    self.assertIn("Library/Audio/Plug-Ins/CLAP/Product One.clap/Contents/MacOS/Product One", paths)
+                self.assertTrue(self._last_published)
+
+    def test_content_destination_forms_the_bundle_in_both_discovery_passes(self) -> None:
+        for plugins in ([], [("Provider", "clap")]):
+            with self.subTest(plugins=plugins):
+                self._run_installer(plugins, d15_fixture="frameworks-provider", content_provider="inside",
+                                    signed_payload_manifest=True)
+                self.assertIn("Applications/Payload.app/Contents/Frameworks/libvellum-gpu.dylib",
+                              self._last_signed_payload_manifest["payload"])
+
+    def test_content_escape_refused_before_staging(self) -> None:
+        for dest in ("relative", "/Library/../escape", "//server", "/Library//test",
+                     "/Library/./test", "/Library/\ntest", ""):
+            with self.subTest(dest=dest):
+                output, _ = self._run_installer([], content_provider="pinned",
+                                                content_destination=dest, expect_success=False)
+                self.assertIn("invalid content install destination", output)
+                self.assertFalse(self._last_staged)
+
+    def test_aax_mutation_after_shared_provider_checks_is_refused_before_pkgbuild(self) -> None:
+        for mode in ("aax_after_shared", "aax_final_copy"):
+            with self.subTest(mode=mode):
+                output, _ = self._run_installer([("Wrapped", "aax")], d15_fixture="frameworks-provider",
+                                                payload_mode=mode, expect_success=False,
+                                                refused_after_verification=True)
+                self.assertIn("does not match the pinned SDK", output)
+                self.assertIn("verify", self._last_wraptool_argv)
+                self.assertFalse(self._last_pkgbuild_called)
+
+    def test_duplicate_content_paths_fail_even_without_public_manifest(self) -> None:
+        for requested in (False, True):
+            output, _ = self._run_installer([], d15_fixture="frameworks-provider",
+                                            content_provider="duplicate", expect_success=False,
+                                            signed_payload_manifest=requested, refused_after_verification=True)
+            self.assertIn("overlap", output)
+
+    def test_content_archive_mapping_modes_and_snapshot_are_bound(self) -> None:
+        for mode, detail in (
+                ("missing_outline", "choice/reference mismatch"),
+                ("wrong_reference", "choice/reference mismatch"),
+                ("wrong_identifier", "identity/install-location mismatch"),
+                ("stale_asset", "differs from frozen root"),
+                ("extra_component", "component inventory"),
+                ("new_empty_directory", "differs from frozen root"),
+                ("changed_directory_mode", "differs from frozen root"),
+                ("no_execute", "differs from frozen root"),
+                ("mutated_stage_and_archive", "differs from frozen root"),
+                ("tampered_sidecar", "manifest does not match")):
+            with self.subTest(mode=mode):
+                output, _ = self._run_installer([], d15_fixture="frameworks-provider",
+                                                content_provider="inside", payload_mode=mode,
+                                                signed_payload_manifest=True,
+                                                expect_success=False, refused_after_verification=True,
+                                                payload_gate_failure=True)
+                self.assertIn(detail, output)
+                self.assertFalse(self._last_published)
 
     def test_development_vellum_runtime_is_rejected_before_signing(self) -> None:
         for fixture in ("file", "sidecar-symlink", "bundle-symlink"):
@@ -944,6 +1359,56 @@ class CombinedInstallerTest(unittest.TestCase):
                     expect_success=False,
                 )
                 self.assertIn("development-only Vellum D15", output)
+
+    def test_provider_change_during_staging_is_rejected(self) -> None:
+        for kind in ("au", "vst3", "clap", "aax"):
+            with self.subTest(kind=kind):
+                output, _ = self._run_installer(
+                    [("Provider", kind)], d15_fixture="frameworks-provider",
+                    provider_mutation=True, expect_success=False,
+                )
+                self.assertIn("does not match the pinned SDK", output)
+
+    def test_content_provider_is_verified_before_signing(self) -> None:
+        self._run_installer(
+            [("Provider", "clap")], d15_fixture="frameworks-provider", content_provider="pinned",
+        )
+        output, _ = self._run_installer(
+            [("Provider", "clap")], d15_fixture="frameworks-provider",
+            content_provider="unpinned", expect_success=False,
+        )
+        self.assertIn("does not match the pinned SDK", output)
+
+    def test_signing_private_providers_allows_packaging_retry(self) -> None:
+        for keep_symbols in (False, True):
+            with self.subTest(keep_symbols=keep_symbols):
+                self._run_installer(
+                    [("Provider", "clap")], apps=[("Editor", "Editor")],
+                    d15_fixture="frameworks-provider", signing_mutation=True,
+                    keep_symbols=keep_symbols,
+                )
+
+    def test_vellum_ui_provider_in_frameworks_is_allowed(self) -> None:
+        output, _ = self._run_installer(
+            [("VellumProvider", "clap")],
+            d15_fixture="frameworks-provider",
+        )
+        self.assertNotIn("development-only Vellum D15", output)
+
+    def test_unverified_vellum_ui_provider_is_rejected_before_signing(self) -> None:
+        for fixture, diagnostic in (
+            ("frameworks-d15", "does not match the pinned SDK"),
+            ("frameworks-missing", "missing pinned Vellum SDK manifest"),
+            ("frameworks-forged", "manifest does not match pulp.lock"),
+            ("frameworks-invalid-provenance", "invalid Vellum release provenance"),
+            ("frameworks-symlink", "unexpected Vellum UI provider path"),
+            ("frameworks-extra", "unexpected Vellum UI provider path"),
+        ):
+            with self.subTest(fixture=fixture):
+                output, _ = self._run_installer(
+                    [("VellumProvider", "clap")], d15_fixture=fixture, expect_success=False,
+                )
+                self.assertIn(diagnostic, output)
 
     def test_dev_shared_build_is_rejected_before_signing(self) -> None:
         for fixture in ("module", "runtime"):
@@ -994,6 +1459,15 @@ class CombinedInstallerTest(unittest.TestCase):
             "verified packaged payload: Kick.clap/Kick sha256=",
             self._last_installer_output,
         )
+
+    def test_optional_signed_payload_manifest_is_written_from_private_roots(self) -> None:
+        self._run_installer([("Kick", "clap")], signed_payload_manifest=True)
+        self.assertEqual(self._last_signed_payload_manifest["schema"],
+                         payload.SIGNED_PAYLOAD_MANIFEST_SCHEMA)
+        paths = self._last_signed_payload_manifest["payload"]
+        self.assertIn("Library/Audio/Plug-Ins/CLAP/Kick.clap/Contents/MacOS/Kick", paths)
+        self.assertEqual(paths["Library/Audio/Plug-Ins/CLAP/Kick.clap/Contents/MacOS/Kick"][0],
+                         "file")
 
     def test_component_identity_and_install_root_are_bound(self) -> None:
         for mode in ("wrong_component", "wrong_identifier", "wrong_location", "wrong_reference", "embedded_wrong_reference", "missing_outline"):
@@ -1176,7 +1650,10 @@ class CombinedInstallerTest(unittest.TestCase):
             # Made from the build output, which still has its symbols, and
             # before the staged copy is stripped.
             self.assertLess(dsym_at[0], strip_at[0], msg=self._last_symbol_order)
-            self.assertNotIn("/plugins/", order[dsym_at[0]].split(" -> ")[0])
+            # dSYM input is the frozen private copy, never the caller-owned
+            # build output. The copy is made before strip/sign so retries can
+            # safely reuse the original artifact.
+            self.assertIn("/input/plugins/", order[dsym_at[0]].split(" -> ")[0])
             dsym = self._last_output_dir / "symbols" / kind / f"{bundle}.dSYM"
             self.assertTrue(order[dsym_at[0]].endswith(str(dsym)), msg=order[dsym_at[0]])
 

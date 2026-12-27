@@ -228,38 +228,6 @@ static void eval_or_throw(ScriptEngine& engine, const char* name, const std::str
     }
 }
 
-static void invoke_or_throw(ScriptEngine& engine,
-                            std::string_view receiver,
-                            std::string_view type,
-                            const choc::value::Value& payload,
-                            std::string_view id,
-                            std::string_view context) {
-    const std::string label = context.empty()
-        ? std::string{"native message dispatch"}
-        : std::string{context};
-    try {
-        engine.invoke(receiver, std::string{type}, payload, std::string{id});
-    } catch (const choc::javascript::Error& e) {
-        runtime::log_error(
-            "PULP_INVOKE_THROW: name={} receiver={} choc_error={}",
-            label, receiver, e.what());
-        throw std::runtime_error(
-            "failed to invoke " + label + ": " + e.what());
-    } catch (const std::exception& e) {
-        runtime::log_error(
-            "PULP_INVOKE_THROW: name={} receiver={} std_error={}",
-            label, receiver, e.what());
-        throw std::runtime_error(
-            "failed to invoke " + label + ": " + e.what());
-    } catch (...) {
-        runtime::log_error(
-            "PULP_INVOKE_THROW: name={} receiver={} unknown_exception",
-            label, receiver);
-        throw std::runtime_error(
-            "failed to invoke " + label + ": unknown exception");
-    }
-}
-
 // Static registry of live WidgetBridges. Platform hosts iterate this to
 // deliver key events and document-level events without each app needing
 // to wire its own `View::on_global_key` lambda.
@@ -752,24 +720,6 @@ void WidgetBridge::load_script(const std::string& code) {
     eval_or_throw(engine_, "flush_frames", "if (typeof __flushFrames__ === 'function') __flushFrames__();void 0");
 }
 
-void WidgetBridge::dispatch_native_message(
-    std::string_view receiver,
-    std::string_view type,
-    const choc::value::Value& payload,
-    std::string_view id,
-    std::string_view context) {
-    if (receiver.empty()) {
-        throw std::invalid_argument(
-            "native message receiver must not be empty");
-    }
-    const auto repaint_generation_before = repaint_request_generation_;
-    const DamageLedger ledger = damage_ledger();
-    invoke_or_throw(engine_, receiver, type, payload, id, context);
-    engine_.pump_message_loop();
-    if (repaint_request_generation_ == repaint_generation_before)
-        request_repaint_after(ledger);
-}
-
 void WidgetBridge::request_frame() {
     // With the constructor's callback the root's host can schedule a frame
     // without damage; a custom callback (a standalone window's own
@@ -1001,6 +951,9 @@ std::unique_ptr<View> WidgetBridge::make_widget_for_tag(const std::string& tag,
 }
 
 void WidgetBridge::poll_async_results() {
+    // A result handler or a frame callback may close the editor: keep the
+    // bridge until this returns, and leave the views alone from then on.
+    const EditorCallScope call;
     std::vector<AsyncExecResult> pending;
     {
         std::lock_guard<std::mutex> lock(*async_exec_mutex_);
@@ -1011,7 +964,11 @@ void WidgetBridge::poll_async_results() {
     for (const auto& result : pending) {
         auto payload = choc::json::toString(choc::value::createString(result.output), false);
         dispatch_event(engine_, result.callback_id, "result", payload);
+        if (engine_.closed())
+            break;
     }
+    if (engine_.closed())
+        return;
 
     // Skip this drain when the previous service pass already ran the frame
     // callbacks: a self-rearming rAF refills pending_frame_ids_ from inside
@@ -1025,6 +982,8 @@ void WidgetBridge::poll_async_results() {
     if (had_pending_frames && !serviced) {
         engine_.evaluate("if (typeof __flushFrames__ === 'function') __flushFrames__();void 0");
         flushed = true;
+        if (engine_.closed())
+            return;
     }
 
     // Frames this poll drained that marked their own damage (and only that)

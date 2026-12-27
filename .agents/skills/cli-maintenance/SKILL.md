@@ -49,6 +49,9 @@ opposite failure modes:
 - **`optional`** — advisory everywhere, including `pulp doctor`'s exit code. For
   things that are a speedup, not a requirement (e.g. the Google Android CLI
   accelerator).
+  `git-lfs` is optional only outside a source checkout: a project made from an
+  installed SDK has no LFS files, so `pulp create` must work without it. Before
+  adding a required check, ask whether such a project needs the tool.
 - **`release_only`** — still gates `pulp doctor`, but must NOT gate commands
   that merely build or scaffold. For credentials and capabilities needed to
   PUBLISH.
@@ -621,6 +624,15 @@ the literal `{{...}}`. Prove the generated project still configures in
 creates no targets, so link-graph assertions there are vacuous; a link-closure
 proof belongs in an in-tree fixture that calls the real `pulp_add_plugin` (see
 `test/fixtures/no_editor_link_floor`).
+
+### Unpack with the platform tar helper
+
+Git Bash on Windows puts GNU tar first on `PATH`. GNU tar treats
+`C:\x.tar.gz` as a remote path. In C++, pass `pulp::cli::tar_executable()`
+from `tools/cli/tar_program.hpp` to the process API with arguments from
+`pulp::cli::tar_extract_arguments()`. In Rust, use `install::tar_program()`.
+These helpers select `System32\tar.exe` when available on Windows and `tar`
+elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
 
 ### `pulp graph` is split across `tools/cli/cmd_graph*.cpp`
 
@@ -2333,6 +2345,12 @@ output until the child exits, regressing streaming and parent memory use. The
 shell-out coverage pins both the release-smoke `import-design --help` invocation
 and a literal `%PULP_DELEGATE_EXPAND%` argument so a return to `cmd.exe` fails.
 
+**Close a file before you replace it.** Windows refuses to rename onto a file
+that is still open, even when only this process has it open. An `std::ifstream`
+holds the file until it is destroyed or closed, so call `close()` before
+`std::filesystem::rename` puts the new version in its place. macOS and Linux
+accept the rename, so only a Windows run shows the mistake.
+
 ### A CLI subcommand that renders shells out to `pulp-screenshot`
 
 `pulp design gallery` renders each tagged card by spawning the sibling
@@ -3901,6 +3919,13 @@ Plumbing:
 
 Gotchas:
 
+- **Download on Windows through `powershell_download()`**
+  (`tools/cli/powershell_download.hpp`). A plain `Invoke-WebRequest` draws a
+  progress bar that made the SDK take about eight minutes instead of seconds.
+- **Move an unpacked SDK, do not copy it.** `move_directory_contents()`
+  (`tools/cli/move_directory.hpp`) renames it into `~/.pulp/sdk/<version>`, which
+  is on the same volume. A copy writes thousands of files a second time, and on
+  Windows that is a large part of a first `pulp create`.
 - **Don't compare the local filename against the URL filename.** They're
   intentionally different — local pins the version (so cache lookup
   misses on stale tarballs), URL doesn't (because that's the GitHub
@@ -4606,6 +4631,18 @@ you which one you shipped.
 
 ## `pulp audio render --in-channels/--out-channels` must reach the slot before prepare()
 
+For CLAP, preserve the difference between an omitted input width and an
+explicit `--in-channels 2`. After loading the slot in the worker, a silent
+source with no declared audio inputs can use zero inputs automatically.
+Verify that MIDI renders then match explicit `--in-channels 0` and that
+explicit stereo and non-silent sources still fail on a zero-input plug-in.
+
+When `plugin-inspect` disagrees with cached MIDI or sidechain flags, compare
+the loaded instance with a fresh scan of the same descriptor. Test a matching
+ID with absent port extensions as well as fallback to a different ID. The
+matching load preserves supplied channel widths but clears stale routing
+flags before reading the descriptor and the instance's extensions.
+
 These flags are not just buffer sizing. An AU negotiates its stream format when it is initialized,
 so the requested widths have to be handed to the slot via
 `set_preferred_channel_layout(inputs, outputs)` *before* `slot->prepare(...)`. Without that the AU
@@ -4774,6 +4811,10 @@ rules when touching it:
   talked into a weaker gate set; keep `release_scan_gates_from_cache` in step
   with `pulp_release_artifact_active_gates` in
   `tools/cmake/PulpReleaseArtifactScan.cmake` (same precedence rules).
+  `release_scan_gates` also enforces shipping policy. A development
+  profile may record `PULP_RELOAD_DEV_WATCHER=1` with `PULP_DEV_BUILD=OFF`.
+  The CLI still checks `reload-ship` in that case. Exercise both a clean
+  bundle and a planted watcher marker with the `ship check` shellout test.
 - A guard that does not apply (no scanner, no gate, no cache, a Windows
   host) **says so and proceeds**; one that ran and found a marker **refuses**
   as `forbidden-marker`; one that ran and could not reach a verdict (a

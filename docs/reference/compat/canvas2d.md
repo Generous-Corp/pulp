@@ -99,6 +99,7 @@ Canvas2D drawing inventory or backend status above.
 
 A handler may close the editor that its canvas belongs to. The rest of the
 handler still runs, but the drawing calls it makes after that record nothing.
+The same holds for a function that the plug-in calls with a native message.
 
 ## Batched path emission
 

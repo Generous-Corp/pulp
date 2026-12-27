@@ -246,6 +246,11 @@ on a real PR. Do them in order.
    `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
+
+   SDK notice verification reads `NOTICE.md`, `pulp.lock`, and the dependency
+   helpers from the exact release ref. Keep that source snapshot when changing
+   the release-content check so generated license text cannot come from a
+   different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
 4. **Read `mergeStateStatus` correctly:**
@@ -1945,6 +1950,10 @@ nightly `schedule`, and on `workflow_dispatch`. Consequences worth holding:
   with nobody assigned to it. The API-floor probe now runs pre-merge in
   `android-run-fixtures`, which closes that specific class; a general Android
   compile break still has no pre-merge gate.
+- The app is built with `PULP_ANDROID_VELLUM_UI` off, so this workflow never
+  compiles `integrations/pulp-vellum-android/`. That path is in the push filter
+  for the change that turns the option on. Until then, build it with
+  `-Ppulp.android.vellumUi=true` and a local Vellum SDK.
 - To validate an Android fix BEFORE merging, dispatch the workflow on the branch
   (`workflow_dispatch`) and read `android-build` there. A PR run cannot tell you.
 - When reading history, filter runs by `event` — mixing `pull_request` runs into
@@ -4435,6 +4444,18 @@ while the receipt was sound (PR 9024). Every REQUIRED context from
 (skipped/neutral count as green, as branch protection counts them); a red or
 absent one refuses and is named. Preamble refusals name their field (workflow
 name, event, head_sha, path).
+
+## Reproducing slow starts on shared macOS runners
+
+When a timeout test also needs a prior failure, verify that the failure
+marker reached the log. A busy runner can spend one second starting Python.
+Exercise deadline expiry with a real hanging child and check the log parser
+separately with the failure marker and exit status 124. A timeout after a
+failure must still fail the gate.
+
+Reserve the four combined-installer workers with CTest `PROCESSORS 4`.
+Preserve the 90-second deadline and check that every case still runs when
+investigating scheduling changes.
 
 ## A test that "fails" on the required gate may only have run out of clock
 
@@ -7695,7 +7716,7 @@ letting a long advisory coverage run contend with the required `macos`
 check. The dedicated coverage lane uses `pulp-coverage-vm-macos`; a bare
 GitHub-hosted label (`macos-15`) is never denied. (Push-triggered coverage
 on a busy `main` is *designed* to be superseded while queued — the
-supersession-immune **scheduled** run, cron `17 */8 * * *`, is the one that
+supersession-immune **scheduled** run, cron `17 8 * * *`, is the one that
 produces the green full-matrix upload that clears the coverage-stale watchdog.)
 
 The **os-windows** coverage leg is explicitly inventoried but best-effort. The instrumented MSVC build +
@@ -10409,6 +10430,11 @@ install can drift — `pulp doctor` surfaces that, and `shipyard
 
 ## Nightly full build (`nightly-full-build.yml`)
 
+The runner must give ctest what its tests assume. Each shard installs the
+visual-analysis set with `tools/ci/install_visual_python_deps.sh`, and the logs
+the workflow writes into the checkout are ignored, because some tests require a
+clean tree.
+
 `.github/workflows/nightly-full-build.yml` is a scheduled coverage net
 for a gap in per-PR CI: **`build.yml` does NOT `make all`.** It builds a
 curated target set, and most `test/*.cpp` executables are only compiled
@@ -10422,7 +10448,9 @@ What it does:
 
 - Triggers on a nightly `schedule:` cron (`13 9 * * *`, off-peak UTC)
   plus `workflow_dispatch:` for manual runs.
-- Runs on GitHub-hosted `macos-15` — **deliberately not** the
+- Runs on GitHub-hosted `macos-26`, whose AppleClang matches the
+  generation the header-weight line budgets are measured on (`macos-15`
+  preprocesses the same headers to about 18% more lines), separate from the
   self-hosted M1 runners: a nightly must not compete with PR CI for the
   M1's 2 runners, and overnight latency is irrelevant for a sweep.
 - Configures the **full tree** (`examples ON`, tests ON — no
@@ -10434,20 +10462,25 @@ What it does:
   wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
   would fail. When a lock update adds that wheel, raise the version here and in
   `test_nightly_full_build_workflow.py` together.
-- **The run is gated on the BUILD step only.** ctest still runs but is
-  *informational*: the nightly runs on GitHub-hosted `macos-15`, which
-  lacks the M1's GPU, installed fonts, and registered AU components, so
-  ~15 golden / GPU / `auval` / platform-harness tests fail there though
-  they pass on the M1 in PR CI. Gating on ctest would make the nightly
-  red every night; instead ctest results land in the run's step summary
-  for eyeballing.
-- On a **build** failure, opens or updates a single de-duplicated
+- **A failing test fails the run** unless
+  `tools/ci/nightly_known_failures.json` lists it: the exact ctest name, a
+  `Generous-Corp/pulp` issue URL and an `until` date (inclusive). The hosted
+  `macos-26` runner lacks the M1's GPU, installed fonts and registered AU
+  components; a test that fails only for that reason needs an entry too. An
+  expired entry excuses nothing, so fix the test or renew the date in a PR
+  that says why. An entry runs 14 days at most (`added` to `until`). The
+  report lists entries due for removal (passed three scheduled nightlies in a
+  row, or absent from three in a row) and comments once on the entry's issue. Remove them,
+  and remove an entry when its fix lands. A shard in which every test skipped
+  is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles, or the ctest step did not finish. Download
+a test target PR CI never compiles, a test outside the known-failures list failed,
+or the ctest step did not finish. Download
 the `nightly-full-build-logs-shard-*` artifacts for the full failure list; the tracker
 body names the tests still running when an unfinished run stopped.
 
@@ -10487,9 +10520,9 @@ outgrew the reaper's 240-minute cutoff):
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
 - A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run; individually failing tests stay
-  informational (`tools/ci/nightly_ctest_report.py decide`, one
-  `--build`/`--test` pair per shard).
+  nothing at all, fails the run, as does a failing test outside the
+  known-failures list (`tools/ci/nightly_ctest_report.py known` per shard,
+  then `decide` with one `--build`/`--test` pair per shard).
 - The configure step creates the CMake file-api query first, so tests that read
   the reply do not configure the tree again inside ctest. A failed gallery
   comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference
@@ -10500,6 +10533,10 @@ outgrew the reaper's 240-minute cutoff):
   file (`summarize --junit`). A test that cannot measure something on the hosted
   runner should print `SKIP: ...` or `NOT MEASURED: ...` last, so the report can
   say why.
+- A dispatch on a branch checks out full history; runs on `main` stay at depth 1.
+  Several tests compare against `origin/main`, and with a shallow branch
+  checkout they fail on the missing ref alone, which reads as a regression in
+  the branch being proven.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
@@ -11978,7 +12015,7 @@ its own tracking issue and artifact name. If you re-point a Linux lane at
 self-hosted runners, do NOT rely on it for ARM64 coverage under an x64 name —
 name the lane for what it builds.
 
-**Nightly cross-platform check (`.github/workflows/cross-platform-check.yml`):** Pulp's team develops and tests on macOS; Linux, Windows, and Android are advisory "tell us if it breaks" signal, and per-PR CI has been slimmed so those legs no longer run on every PR. This scheduled workflow is the backstop. It runs nightly (`cron: '17 7 * * *'` — odd minute, off-peak; also `workflow_dispatch` for manual bisect) and builds + tests **Linux** (`ubuntu-latest`), **Windows** (`windows-latest`), and **Android** (NDK build on `ubuntu-latest`) as three independent jobs with `fail-fast: false` so one platform breaking never masks the others — catching ALL cross-platform breakage in one pass is the point. GitHub-hosted runners only: it must never consume the scarce self-hosted macOS capacity. A final `tracking-issues` job (`needs:` all three, `if: always()`) maintains **one tracking issue PER platform**, keyed by the EXACT titles `Cross-platform Linux check is broken` / `Cross-platform Windows check is broken` / `Cross-platform Android check is broken`. It reuses `auto-release-watchdog.yml`'s find-or-create / edit / reopen / close gh-api pattern: a failed platform job opens (or reopens + edits) its issue; a passing one closes its open issue. De-dup is by `gh issue list --search "in:title <title>" --state all` matching the exact title — never a fresh issue per night. Created issues carry `bug`, `ci`, `cross-platform`, and `platform:linux`/`platform:windows`/`platform:android` labels, and the body includes the run URL, tip SHA, per-job results, artifact name, and the commit range since the last green run (derived from the Actions API) so a regression can be bisected within a night's batch. Distinct from `nightly-full-build.yml`, which does the full macOS `make all` to catch test targets PR CI never compiles; this workflow is the *non-macOS* coverage PR CI no longer provides. If you slim or restore a per-PR advisory platform leg, keep this nightly in sync — it is the only thing keeping cross-platform debt visible.
+**Nightly cross-platform check (`.github/workflows/cross-platform-check.yml`):** Pulp's team develops and tests on macOS; Linux, Windows, and Android are advisory "tell us if it breaks" signal, and per-PR CI has been slimmed so those legs no longer run on every PR. This scheduled workflow is the backstop. Linux x64, Android and Windows run every day; the Linux ARM64 leg runs on Mondays only until it first passes (`cron: '17 7 * * 1'` runs all legs, `'17 7 * * 0,2-6'` skips it; a skipped leg leaves its tracking issue alone and such a run is not a last-green anchor; `workflow_dispatch` runs all legs) and builds + tests **Linux** (`ubuntu-latest`), **Windows** (`windows-latest`), and **Android** (NDK build on `ubuntu-latest`) as three independent jobs with `fail-fast: false` so one platform breaking never masks the others — catching ALL cross-platform breakage in one pass is the point. GitHub-hosted runners only: it must never consume the scarce self-hosted macOS capacity. A final `tracking-issues` job (`needs:` all three, `if: always()`) maintains **one tracking issue PER platform**, keyed by the EXACT titles `Cross-platform Linux check is broken` / `Cross-platform Windows check is broken` / `Cross-platform Android check is broken`. It reuses `auto-release-watchdog.yml`'s find-or-create / edit / reopen / close gh-api pattern: a failed platform job opens (or reopens + edits) its issue; a passing one closes its open issue. De-dup is by `gh issue list --search "in:title <title>" --state all` matching the exact title — never a fresh issue per night. Created issues carry `bug`, `ci`, `cross-platform`, and `platform:linux`/`platform:windows`/`platform:android` labels, and the body includes the run URL, tip SHA, per-job results, artifact name, and the commit range since the last green run (derived from the Actions API) so a regression can be bisected within a night's batch. Distinct from `nightly-full-build.yml`, which does the full macOS `make all` to catch test targets PR CI never compiles; this workflow is the *non-macOS* coverage PR CI no longer provides. If you slim or restore a per-PR advisory platform leg, keep this nightly in sync — it is the only thing keeping cross-platform debt visible.
 
 **Dispatching it from a proof branch.** The concurrency group is per ref
 (`cross-platform-check-${{ github.ref }}`, `cancel-in-progress: false`), so
@@ -13712,10 +13749,15 @@ gate as `pulp-test-audio-decoder-corpus` (labels `fuzz;audio`), which is also th
 that reaches the platform CoreAudio reader, since the fuzzer never writes a CoreAudio
 extension.
 
+The merge-queue docs skip runs a copy of `classify_changes.py` from a temp file,
+two directory levels deep on Linux, so the script must not assume a repository
+above it at import time.
+
 Then add the target to **both** lists in `timeline-fuzz.yml`'s `libfuzzer` job — the
 `--target` build list and the `Fuzz` step — and raise `timeout-minutes` if the summed
 `-max_total_time` budget would otherwise exceed it. The `Smoke every libFuzzer target` step
 (`ctest -L libfuzzer`) catches a target whose seeds no longer load before the long budget starts.
+The smoke runs from `build-libfuzzer/test`, so the reproducer upload must cover that directory too.
 Keep it off the per-PR path: the required gate never configures with `PULP_ENABLE_FUZZING`, and
 the libfuzzer job skips `pull_request`.
 

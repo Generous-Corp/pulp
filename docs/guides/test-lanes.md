@@ -17,7 +17,7 @@ single source of truth for that model.
 | **iOS compile gate** (inside `macos`'s Build step) | PRs + merge groups that touch an iOS-only surface (`ios_surface` in `classify_changes.py`: `apple/**`, iOS sources or sources branching on an iOS target, non-test CMake, dependency pins, the gate's own wiring); nightly on main; every release tag | yes when it runs on a PR or merge group; the nightly opens a tracking issue; the release publish requires it | iOS AUv3 GPU smoke example | the two-SDK iOS compile (`test/cmake/test_ios_compile_gate.sh`). Shared code is compiled for macOS by the same job, so it no longer runs the per-PR iOS gate |
 | **Nightly full build** | schedule (nightly) | no — **informational** | yes | everything, including all five excluded label groups, run with a parallel, per-test-bounded ctest; build failures and an unfinished ctest file an issue, and `nightly-freshness-check.yml` files one when no run has succeeded for 36 hours (see [local-ci.md](local-ci.md#the-nightly-full-build-has-a-time-budget-and-a-freshness-alarm)) |
 | **Postsubmit** (`postsubmit.yml`) | `main`, every 20 merges or 6 hours (decided on each push and by a 6-hourly backstop), plus `workflow_dispatch` | no (it runs after merging and is never a required context) | yes | the full suite (`nightly-full-build.yml`, called as a reusable workflow) on one tip of `main`; one verdict per tested commit (see [below](#the-postsubmit-tier)) |
-| **cross-platform-check** | nightly (07:17 UTC) on `main`, plus `workflow_dispatch`; x86-64 Linux, arm64 Linux, x86-64 Linux and arm64 Linux on GitHub-hosted runners, x86-64 Windows on the self-hosted Windows x64 lane (GitHub-hosted only with `PULP_ALLOW_HOSTED_WINDOWS=1`) | advisory (failures on `main` file a per-platform tracking issue; dispatches from other branches run in parallel, one concurrency group per ref) | no | core tests, excludes `validation` + `slow` **only** — so the timing group does run here, off the reference platform. **The only lane that runs the Windows ctest suite** |
+| **cross-platform-check** | nightly (07:17 UTC) on `main`, except that the arm64 Linux leg runs on Mondays only until it first passes, plus `workflow_dispatch`; x86-64 Linux, arm64 Linux, x86-64 Linux and arm64 Linux on GitHub-hosted runners, x86-64 Windows on the self-hosted Windows x64 lane (GitHub-hosted only with `PULP_ALLOW_HOSTED_WINDOWS=1`) | advisory (failures on `main` file a per-platform tracking issue; dispatches from other branches run in parallel, one concurrency group per ref) | no | core tests, excludes `validation` + `slow` **only** — so the timing group does run here, off the reference platform. **The only lane that runs the Windows ctest suite** |
 | **Windows on a PR** (`windows` check) | every PR | advisory | no | **nothing on Windows.** On `pull_request` the `windows` check is an Ubuntu aggregate job that exits green with "Windows runs in nightly/explicit validation, not on the PR head": no Windows compile, zero tests. The `build.yml` `Windows (x64)` build + ctest leg is skipped on `pull_request` and `merge_group` (it runs on `workflow_dispatch` on the self-hosted Windows x64 lane, and hosted only when opted in: `allow_hosted_windows=true` or `PULP_ALLOW_HOSTED_WINDOWS=1`, which also adds it to a push to `main`), and the compile-only `Windows MSVC release-path gate`, `Windows MIDI Services SDK compile-gate` and `Windows BLE compile-gate` are skipped on `pull_request`, `merge_group` and push, running only on a `workflow_dispatch` that opts in to hosted Windows. The one PR-time Windows build is `Windows CLI compile (MSVC)` (`windows-cli-compile.yml`): compile-only, `pulp-cli` and `pulp-mcp` only, and only when `windows_cli_compile_scope.py` says the change can reach them. `windows-installer.yml` also runs, for a change to `install.ps1` or its test. A green `windows` on a PR is not evidence that Windows compiles or passes tests |
 
 A fork pull request, including one whose fork was deleted, never takes a
@@ -320,6 +320,9 @@ stopped compiling and no Pulp check noticed.
   Vellum-mode installed SDK job checks that header and runs those scripts. So
   does `pulp.lock`, whose commit pins the gpu-runtime source Pulp builds beside
   the SDK the lane resolves.
+- **Negative control.** The compile must fail when a mirrored Vellum header is
+  renamed. Clang and GCC word the missing header differently and both are
+  accepted.
 - **Time limit.** The editor-host job may run for 120 minutes. A green run takes
   75 to 80, most of it in the parameter bridge step, whose slowest test
   (`cmake-vellum-ui-in-tree-real`) configures the whole tree several times and
@@ -1189,7 +1192,10 @@ Skia/Dawn, DAW, audio, or Perfetto proof. These lanes run from the nightly
 do not start on every `pull_request` push. The `pulp pr` wrapper calls
 `tools/scripts/dispatch_advisory_lanes.sh` after its delegated Shipyard arm/ship
 path succeeds. Direct `shipyard pr` invocations do not yet call that Pulp hook,
-so nightly main runs are the interim signal until the Shipyard arm hook lands.
+so scheduled main runs are the interim signal until the Shipyard arm hook lands.
+The coverage refresh is scheduled once a day. Intel portability is scheduled on
+Tuesdays with a 240-minute limit: a cold build takes about 65 minutes and the
+Rosetta suite about 85 more.
 The sanitizer workflow runs ASan, TSan and UBSan from the nightly `schedule`
 and `workflow_dispatch`, RTSan from `workflow_dispatch` only, and nothing on a
 `pull_request`. A failed scheduled run opens (and a green one closes) the

@@ -132,7 +132,7 @@ public:
     /// has one repaint request, without duplicating a request already made by
     /// the receiver, but deliberately leaves requestAnimationFrame callbacks
     /// for the host's next frame tick. The receiver must be a global function
-    /// with the shape `(type, payload, id)`.
+    /// with the shape `(type, payload, id)`. It may close the editor.
     void dispatch_native_message(
         std::string_view receiver,
         std::string_view type,

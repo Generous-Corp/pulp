@@ -131,6 +131,8 @@ _DEFINE_RE = re.compile(r"^(add_library|add_executable|add_custom_target|"
 _REASON_HOST = "shared target compiles the platform host until that platform builds UI-off"
 _REASON_TEST = "shared test registration or test that covers a platform helper"
 _REASON_SDK = "installed SDK ships the iOS AUv3 view controller source"
+_REASON_INPUT = ("declared CTest input: the create case configures a project against this "
+                 "checkout, which probes for the iOS view controller source")
 _REASON_PACKAGE = ("the root build adds the package, which attaches the Windows, Linux and iOS "
                    "hosts to the core/view targets")
 _REASON_DEMO = "web demo drives the browser host's event translation"
@@ -146,6 +148,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("test/cmake/motion_tests.cmake", "android", "path"): (1, _REASON_TEST),
     ("test/cmake/motion_tests.cmake", "tests", "path"): (1, _REASON_TEST),
     ("test/cmake/script_canvas_render_tests.cmake", "ios", "path"): (1, _REASON_TEST),
+    ("test/cmake/cli_tests.cmake", "ios", "path"): (1, _REASON_INPUT),
     ("test/cmake/test_pulp_install_format_sources.cmake", "ios", "path"): (1, _REASON_SDK),
     ("test/test_accessibility_tree.cpp", "linux", "include"): (1, _REASON_TEST),
     ("test/test_drag_drop.cpp", "linux", "include"): (1, _REASON_TEST),

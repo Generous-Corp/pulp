@@ -292,7 +292,12 @@ Product test seams are registered in the same list as `test-seam.<product>` entr
   `bridge-exec-off` and `tracing-off`; a source-install stamp (top-level
   `bridge_exec`, `build_profile: release`) proves the first three, so
   an SDK-based plug-in whose own cache records none of those options is still
-  scanned against what its SDK proves. `control-stripped` is never derived here.
+  scanned against what its SDK proves. The dev profile keeps the reload
+  watcher even when `PULP_DEV_BUILD=OFF`. When that flag is off, the
+  shipping scan requires both `dev-env-off` and `reload-ship` even if
+  the cache records `PULP_RELOAD_DEV_WATCHER=1`. The release profile
+  sets the watcher to zero for the format library and its consumers.
+  `control-stripped` is never derived here.
 - **Skips say why.** No cache, no gate recorded, no scanner (it is looked for
   at `<CMAKE_HOME_DIRECTORY>/tools/cmake/` then `<Pulp_DIR>/`, where the SDK
   installs it), nothing native under the artifact (a `.dmg`, a `.pkg`), or a
@@ -358,6 +363,9 @@ and ctest registrations: `AssertNoJsSymbols.cmake`, `AssertNoTracingSymbols.cmak
 and `check_control_shipping_artifact.cmake`, which is installed into the SDK
 beside the list and the module (`lib/cmake/Pulp/`) and counts both as stamp
 inputs, so editing the list rescans every control-shipping artifact.
+The forced shipping reload fixture checks every reload marker and both logic
+path lookups when linked with development libraries. With development hooks
+disabled it also checks the full `dev-env-off` list.
 
 **Adding a marker is one JSON entry.** Two ctests then hold it:
 `release-artifact-forbidden-list-selftest` (shape, unique id and pattern, every
@@ -689,6 +697,8 @@ install`) rather than copying the script into the project.
 
 **Verify component payloads before signing the product archive.** The combined installer records each signed plugin's `CFBundleExecutable` SHA-256, expands the unsigned `productbuild` archive with `pkgutil --expand-full`, and refuses to run `productsign`, notarization, or stapling if the packaged executable is missing or does not match. This gate prevents a stale or metadata-only build directory from turning into an apparently successful release. The contract tests cover matching, stale, and missing payloads in `test_build_combined_installer.py`.
 
+**Stage the pinned Vellum SDK before packaging its UI provider.** The installer checks `Contents/Frameworks/libvellum-gpu.dylib` against the SDK manifest anchored in `pulp.lock` for the package architecture before it signs any bundle. Use the default Vellum staging root or point `PULP_VELLUM_SDK_ROOT` at the root used for configure.
+
 **macOS 27 `pkgbuild --analyze` omits `BundleIsRelocatable`.** `build_combined_installer.sh` pins every app component non-relocatable, so it must `Add :N:BundleIsRelocatable bool false` when `Set` finds no entry — a bare `Set` aborts with `Entry, ":0:BundleIsRelocatable", Does Not Exist` (covered by `test_build_combined_installer.py`).
 
 ### A packaging run that looks dead is almost always alive
@@ -901,7 +911,8 @@ Watch out for:
   file. `pulp ship release --entitlements` passes the file to both its sign and
   package stages.
 - **A dSYM is written before every strip.** `dsymutil` runs on the UNSTRIPPED
-  build-output executable, writing `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
+  executable (the private staging copy for the combined installer), writing
+  `artifacts/symbols/<FORMAT>/<bundle>.dSYM`
   (`pulp ship package`) or `<out>/symbols/<kind>/<bundle>.dSYM` (the installer
   script). It carries the full symbol table under the UUID the stripped copy
   keeps, so a crash report from an installed plug-in symbolicates against it
@@ -1814,6 +1825,12 @@ mode. Judging it by the SDK's mode instead failed the first Vellum-default
 release: its CLI host rightly declared GPU health. A matrix without
 `ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
 
+From the matrix's `sdk_license_texts_floor` on, the release verifier
+regenerates the expected Pulp notices from the selected release checkout.
+It checks the installed manifest, exact license texts, library attribution,
+and read permissions. Bundled Vellum notices are checked against the inventory
+pinned in `pulp.lock`. Releases below the floor keep their historical contract.
+
 The verifier reads each archive's format from its bytes, and the archive reader
 uses that one decision: gzip tar everywhere except Windows, whose CLI is a ZIP
 and whose SDK keeps the `.tar.gz` name over ZIP or tar data. A gzip archive must
@@ -2559,3 +2576,14 @@ asset is now a real gzip tar, so it extracts with the same `tar` as the others.
 ## A manual release retry must run from the exact tag ref
 
 `release-cli.yml`'s dispatch guard refuses unless `github.ref` is `refs/tags/<version>`, in addition to the tag commit matching `github.sha`. A branch dispatch that happens to sit at the tag commit would otherwise publish with branch-ref provenance. `test_release_workflow_test_step.py` runs the guard against a fake `gh` for both the reject and accept paths.
+
+**Freeze and re-verify installer providers.** Copy every plugin, app, and content
+input into private staging before provenance checks or signing. Verify the
+Vellum provider against `pulp.lock` after staging and run the same verification
+again immediately before signing. Emit the generic
+`pulp.signed-payload-manifest.v1` from the staged payload and validate its file
+hashes, link targets, and bundle identities after package extraction. Never
+reuse or mutate source artifacts during signing retries. Keep
+`tools/scripts/test_build_combined_installer.py` coverage for provider mutation,
+content providers, signing retries, manifest shape, overlap rejection, and
+private dSYM staging.
