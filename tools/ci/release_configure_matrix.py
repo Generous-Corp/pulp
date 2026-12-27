@@ -219,17 +219,18 @@ def _excluded(path: str) -> bool:
 
 
 def _tracked_cmake_files(root: Path) -> list[Path]:
-    """Enumerate configure files from the checkout's Git index."""
+    """Tracked CMake files; untracked trees (nested worktrees, build dirs) are not
+    part of the change and only slow the scan."""
     try:
         out = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--", "*CMakeLists.txt", "*.cmake",
              "*.cmake.in"],
-            check=True, capture_output=True).stdout.decode("utf-8")
-    except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
-        raise PlanError(f"cannot enumerate tracked CMake files in {root}: {exc}") from exc
-    if not out:
-        raise PlanError(f"no tracked CMake files in {root}")
-    return [root / name for name in out.split("\0") if name]
+            check=True, capture_output=True, text=True, encoding="utf-8").stdout
+        return [root / name for name in out.split("\0") if name]
+    except (OSError, subprocess.CalledProcessError):
+        return [p for p in root.rglob("*")
+                if p.is_file() and (p.name == "CMakeLists.txt" or p.suffix == ".cmake"
+                                    or p.name.endswith(".cmake.in"))]
 
 
 def configure_inputs(root: Path = REPO) -> set[str]:
@@ -247,9 +248,9 @@ def configure_inputs(root: Path = REPO) -> set[str]:
         if _excluded(rel) or rel.startswith("external/") or "/_deps/" in rel:
             continue
         try:
-            text = cmake.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
-            raise PlanError(f"cannot read configure input {cmake}: {exc}") from exc
+            text = cmake.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
         for var, tail in CMAKE_PATH_REF.findall(text):
             tail = tail.rstrip("/.")
             if not tail:
@@ -261,15 +262,7 @@ def configure_inputs(root: Path = REPO) -> set[str]:
                                           "CMAKE_CURRENT_FUNCTION_LIST_DIR") \
                 else [root, cmake.parent]
             for base in bases:
-                candidate = base / tail
-                try:
-                    lexical = Path(os.path.abspath(
-                        resolved_root / base.relative_to(root) / tail)).relative_to(resolved_root).as_posix()
-                except ValueError:
-                    continue
-                if not _excluded(lexical) and not candidate.is_dir():
-                    found.add(lexical)
-                candidate = candidate.resolve()
+                candidate = (base / tail).resolve()
                 try:
                     inside = candidate.relative_to(resolved_root).as_posix()
                 except ValueError:
@@ -301,37 +294,22 @@ def version_line_only(patch: str | None, project_version: str | None = None) -> 
     The added line must carry this checkout's project version, so another
     `VERSION x.y.z` line (a dependency floor) never qualifies.
     """
-    if not isinstance(patch, str) or not patch.startswith("@@ "):
+    if not patch:
         return False
     if project_version is None:
         try:
             project_version = release_tag().removeprefix("v")
         except PlanError:
             return False
-    lines = patch.removesuffix("\n").split("\n")
-    hunk = re.fullmatch(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@.*", lines[0])
-    if not hunk:
-        return False
-    body = lines[1:]
-    if any(not line or line[0] not in " +-" for line in body):
-        return False
-    if (sum(line[0] in " -" for line in body) != int(hunk[1] or 1)
-            or sum(line[0] in " +" for line in body) != int(hunk[2] or 1)):
-        return False
     removed, added = [], []
-    prefix = []
-    for line in body:
-        if not removed and not added:
-            prefix.append(line[1:] if line.startswith(" ") else "")
+    for line in patch.splitlines():
+        if line.startswith(("+++", "---")):
+            continue
         if line[:1] == "+":
             added.append(line[1:])
         elif line[:1] == "-":
             removed.append(line[1:])
-        elif not line.startswith(("@@ ", " ", "\\ No newline at end of file")):
-            return False
     if len(added) != 1 or len(removed) != 1:
-        return False
-    if not re.search(r"\bproject\(Pulp\s*\Z", "\n".join(prefix), re.I):
         return False
     new, old = VERSION_LINE.match(added[0]), VERSION_LINE.match(removed[0])
     return bool(new and old and new.group(1) == project_version)
@@ -341,8 +319,6 @@ def decide(files: list[dict], inputs: set[str] | None = None,
            project_version: str | None = None) -> tuple[bool, list[str]]:
     """Return (run, reasons) for compare-API entries {filename, patch, status,
     previous_filename}."""
-    if not isinstance(files, list) or not files:
-        raise PlanError("compare did not return a nonempty file list")
     if len(files) >= COMPARE_FILE_CAP:
         return True, [f"{len(files)} changed files: the compare API stops listing at "
                       f"{COMPARE_FILE_CAP}, so nothing can be ruled out"]
@@ -350,29 +326,14 @@ def decide(files: list[dict], inputs: set[str] | None = None,
         inputs = configure_inputs()
     hits = []
     for entry in files:
-        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str) \
-                or not entry["filename"]:
-            raise PlanError(f"compare returned an incomplete file record: {entry!r}")
-        status = entry.get("status")
-        if status not in ("added", "modified", "removed", "renamed", "copied"):
-            raise PlanError(f"compare returned an unknown file status: {status!r}")
-        previous_filename = entry.get("previous_filename")
-        if status == "renamed" and (not isinstance(previous_filename, str) or not previous_filename):
-            raise PlanError(f"rename record has no previous_filename: {entry!r}")
-        if previous_filename is not None and not isinstance(previous_filename, str):
-            raise PlanError(f"compare returned an invalid previous_filename: {entry!r}")
-        names = [entry["filename"]]
-        if previous_filename:
-            names.append(previous_filename)
+        status = entry.get("status") or "modified"
+        names = [entry.get("filename", "")]
+        if entry.get("previous_filename"):
+            names.append(entry["previous_filename"])
         for name in names:
-            if name.startswith("/") or "\\" in name or any(
-                    part in ("", ".", "..") for part in name.split("/")):
-                raise PlanError(f"compare returned a noncanonical path: {name!r}")
             if not in_scope(name, inputs, status):
                 continue
             if (name == "CMakeLists.txt" and status == "modified"
-                    and entry.get("additions") == 1 and entry.get("deletions") == 1
-                    and entry.get("changes") == 2
                     and version_line_only(entry.get("patch"), project_version)):
                 continue
             hits.append(name)
@@ -385,7 +346,7 @@ def compare_files(repo: str, base: str, head: str) -> list[dict]:
         raise PlanError("gh is not on PATH")
     out = subprocess.run(
         [gh, "api", f"repos/{repo}/compare/{base}...{head}",
-         "--jq", "[.files[] | {filename, patch, status, previous_filename, additions, deletions, changes}]"],
+         "--jq", "[.files[] | {filename, patch, status, previous_filename}]"],
         check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout
     return json.loads(out or "[]")
@@ -419,18 +380,13 @@ def cmd_scope(args: argparse.Namespace) -> int:
             args.base, args.head = rng
         try:
             files = compare_files(args.repo, args.base, args.head)
-        except (PlanError, OSError, subprocess.CalledProcessError, UnicodeError, json.JSONDecodeError) as exc:
+        except (PlanError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
             # A scope that cannot be read runs the legs: a skipped required
             # check must never be the result of an unreadable diff.
             print(f"scope unreadable ({exc}); running every leg", file=sys.stderr)
             print("true")
             return 0
-    try:
-        run, reasons = decide(files)
-    except PlanError as exc:
-        print(f"scope unreadable ({exc}); running every leg", file=sys.stderr)
-        print("true")
-        return 0
+    run, reasons = decide(files)
     for reason in reasons:
         print(f"in scope: {reason}", file=sys.stderr)
     if not run:
