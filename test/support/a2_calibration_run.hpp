@@ -1,0 +1,161 @@
+#pragma once
+
+// Measures one A2 host cell at the host's real callback rate and writes the
+// calibration record. The engine is an interface, so the public session's names
+// appear only in the adapter that implements it.
+
+#include "detail/a2_calibration_record.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pulp::test::a2 {
+
+inline constexpr std::uint32_t kModelRate = 48'000;
+inline constexpr std::uint32_t kQuantumFrames = 128;
+
+struct EngineFacts {
+    gpu_audio::detail::A2CalibrationTarget target;
+    std::string registry_id;
+    // Both must hold for a measurement. A CPU provider or staged memory is a
+    // different path from the one the product uses.
+    bool real_gpu = false;
+    bool imported_memory = false;
+    friend bool operator==(const EngineFacts&, const EngineFacts&) = default;
+};
+
+struct Delivery {
+    std::uint64_t sequence = 0;
+    bool succeeded = false;
+};
+
+// One A2 stream. Sequences start at zero and have no gaps.
+class Engine {
+  public:
+    virtual ~Engine() = default;
+    virtual EngineFacts facts() const = 0;
+    virtual bool submit(std::span<const float> input, std::uint64_t sequence,
+                        std::uint64_t deadline_ns) = 0;
+    virtual void service(std::uint64_t now_ns) = 0;
+    virtual std::optional<Delivery> receive(std::span<float> output) = 0;
+};
+
+// The CPU model that every delivered quantum is compared with. One per stream.
+class Reference {
+  public:
+    virtual ~Reference() = default;
+    virtual void process(std::span<const float> input, std::span<float> output) = 0;
+};
+
+class Clock {
+  public:
+    virtual ~Clock() = default;
+    virtual std::uint64_t now_ns() = 0;
+    // Gives up the processor for a moment, far shorter than a callback.
+    virtual void pause() = 0;
+};
+
+class SteadyClock final : public Clock {
+  public:
+    std::uint64_t now_ns() override;
+    void pause() override;
+};
+
+struct Stream {
+    Engine* engine = nullptr;
+    Reference* reference = nullptr;
+};
+
+struct CellPlan {
+    std::uint32_t host_sample_rate = 48'000;
+    std::uint32_t host_block_size = 128;
+    std::uint32_t lead_quanta = 2;
+    // Quanta per stream. Warm-up quanta must be correct, but their times are
+    // reported apart and are not evidence.
+    std::uint64_t warmup_quanta = 0;
+    std::uint64_t measured_quanta = 0;
+    float tolerance = 1e-4f;
+};
+
+struct CellMeasurement {
+    // What every stream reported before and after the run.
+    EngineFacts facts;
+    gpu_audio::detail::A2HostCell host;
+    std::uint64_t callbacks = 0; // that ran measured quanta
+    std::map<std::uint64_t, std::uint64_t> delivery_us;
+    std::uint64_t missed = 0; // never delivered, or refused
+    // Delivered after the callback needed it, or needed by the very callback
+    // that submitted it, which no engine can meet.
+    std::uint64_t late = 0;
+    std::uint64_t invalid = 0; // wrong or non-finite samples, or out of order
+    std::uint64_t warmup_worst_us = 0;
+    std::uint64_t first_delivery_us = 0;
+    std::uint64_t worst_submit_delay_us = 0; // callback start to submission
+    float worst_residual = 0.0f;
+    // Set when the cell could not run at all.
+    std::string error;
+
+    std::uint64_t quanta() const;
+    std::uint64_t percentile_us(std::uint64_t percent) const;
+    bool passed() const;
+};
+
+// When callback `index` starts, from the start of the run, and how many whole
+// quanta the host has supplied once it has started. Whole-run arithmetic, so
+// rounding never accumulates.
+std::uint64_t callback_start_ns(const CellPlan&, std::uint64_t index);
+std::uint64_t quanta_through(const CellPlan&, std::uint64_t index);
+
+class CellResult;
+
+// Runs every stream at once at the real callback rate. The quanta of one
+// callback are submitted together, and each is due when the callback that takes
+// it starts.
+CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+
+// A finished run, read-only. Only run_paced_cell makes one, so a record cannot
+// name a device, a host shape or a count that was not measured.
+class CellResult {
+  public:
+    const CellMeasurement* operator->() const {
+        return &measured_;
+    }
+
+  private:
+    friend CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+    explicit CellResult(CellMeasurement measured) : measured_(std::move(measured)) {}
+    CellMeasurement measured_;
+};
+
+// Back to back, with every slot kept full. It shows how much room there is. It
+// says nothing about deadlines, so it is a type that write_record cannot take.
+struct ThroughputResult {
+    std::uint64_t quanta = 0; // correct ones, all streams together
+    std::uint64_t failed = 0; // wrong, failed or never delivered
+    std::uint64_t elapsed_ns = 0;
+    std::string error;
+
+    // Audio time produced per second of real time, for each stream.
+    double times_realtime(std::uint32_t streams) const;
+};
+ThroughputResult run_back_to_back(std::span<const Stream>, std::uint64_t quanta_per_stream,
+                                  std::uint32_t slots, float tolerance, Clock&);
+
+struct RecordResult {
+    std::string json; // empty when refused
+    std::string refusal;
+};
+
+// `synthetic` is for tests of this file. A real record is refused unless every
+// cell came from imported memory on an authenticated GPU and an unmodified SDK.
+// Every cell must have been measured with exactly the facts given here.
+RecordResult write_record(const EngineFacts&, std::span<const CellResult>,
+                          const std::string& measured_at, bool synthetic = false);
+
+} // namespace pulp::test::a2
