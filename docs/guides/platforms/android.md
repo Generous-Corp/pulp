@@ -110,7 +110,8 @@ end-to-end against a local emulator or device:
 2. **Install & launch** `com.pulp.app/com.pulp.PulpActivity`
 3. **Wait** for `JNI_OnLoad: Pulp native bridge initialized`
 4. **Wait** for render-ready (`Android GPU surface: ANativeWindow received`
-   and, in strict mode, `Dawn initialized` + Skia context marker)
+   and, in strict mode, `Vellum is drawing`). The screen is off by default:
+   build with `-Ppulp.android.vellumUi=true` first, then use `--skip-build`
 5. **Wait** for audio engine (`DemoSynth: playing`)
 6. **Exercise lifecycle** — `KEYCODE_HOME` → wait for `nativeOnBackground`;
    `am start` → wait for `nativeOnForeground`
