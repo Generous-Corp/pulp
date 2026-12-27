@@ -229,7 +229,9 @@ std::optional<GpuWaveNetBlockResult> GpuWaveNetSession::receive(std::span<float>
         .status = GpuWaveNetBlockStatus::ProviderFailed,
         .late = completion->late,
     };
-    if (completion->status != detail::SharedIoArena::CompletionStatus::RetiredSuccess) {
+    // A block can finish before the device is lost and still wait here.
+    if (device_lost() ||
+        completion->status != detail::SharedIoArena::CompletionStatus::RetiredSuccess) {
         (void)impl_->session->discard_completion(*completion);
         return result;
     }

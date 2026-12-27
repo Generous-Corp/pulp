@@ -1,6 +1,7 @@
 #include <pulp/gpu_audio/gpu_audio_provider_pool.hpp>
 #include <pulp/gpu_audio/gpu_wavenet.hpp>
 #include <pulp/gpu_audio/gpu_wavenet_realtime_node.hpp>
+#include "detail/gpu_audio_provider_pool_test_access.hpp"
 #include "detail/nam_tcn_artifact.hpp"
 #include "detail/realtime_gpu_audio_path.hpp"
 #include "detail/wavenet_realtime_channel.hpp"
@@ -143,6 +144,45 @@ TEST_CASE("WaveNet session never delivers a non-finite block from finite weights
     CHECK(completion->status ==
           (finite ? GpuWaveNetBlockStatus::GpuDelivered : GpuWaveNetBlockStatus::ProviderFailed));
     CHECK((output[1] == 42.0f) == !finite);
+    REQUIRE(session.release());
+}
+
+TEST_CASE("WaveNet session delivers nothing once its device is lost",
+          "[gpu_audio][wavenet][session][lost]") {
+    const bool lost = GENERATE(false, true);
+    CAPTURE(lost);
+    Fixture fixture;
+    const auto result = GpuWaveNetSession::create(
+        {.descriptor = fixture.descriptor(), .weights = fixture.weights, .slots = 2});
+    if (!result.session) {
+        CHECK(result.error == GpuWaveNetSessionError::ProviderUnavailable);
+        return;
+    }
+    REQUIRE(result);
+    auto& session = *result.session;
+    const std::array<float, 2> input{1.0f, 2.0f};
+    std::array<float, 2> output{42.0f, 42.0f};
+    REQUIRE(session.submit_block(input, 1));
+    // The block retires successfully first; the loss comes before it is taken.
+    std::size_t retired = 0;
+    for (int attempt = 0; attempt < 2'000 && retired == 0; ++attempt) {
+        retired = session.service(
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now().time_since_epoch())
+                                           .count()));
+        if (retired == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(retired == 1);
+    if (lost)
+        detail::GpuWaveNetSessionTestAccess::mark_device_lost(session);
+    REQUIRE(session.device_lost() == lost);
+    const auto completion = session.receive(output);
+    REQUIRE(completion);
+    CHECK(completion->status ==
+          (lost ? GpuWaveNetBlockStatus::ProviderFailed : GpuWaveNetBlockStatus::GpuDelivered));
+    CHECK((output[0] == 42.0f && output[1] == 42.0f) == lost);
+    CHECK(session.outstanding_blocks() == 0);
     REQUIRE(session.release());
 }
 
