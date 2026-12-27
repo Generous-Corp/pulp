@@ -1237,6 +1237,12 @@ pulp_add_test_suite(pulp-test-gpu-shared-io-compute-plan GROUP pulp-test-group-c
     LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
+# Not in a group: it replaces operator new to make one allocation fail.
+pulp_add_test_suite(pulp-test-gpu-shared-io-receipt-allocation-failure
+    SOURCES test_gpu_shared_io_receipt_allocation_failure.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
 # Deterministic Dawn-free chronology/OLA reducer. It compiles the private source
 # directly so this test remains independent of real-provider availability.
 pulp_add_test_suite(pulp-test-gpu-shared-io-convolution-executor GROUP pulp-test-group-core-gpu-shared-io-private
