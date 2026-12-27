@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace pulp::gpu_audio::detail;
@@ -87,25 +89,70 @@ TEST_CASE("A2 CPU proof matches immutable independent golden vectors",
     }
 }
 
-TEST_CASE("A2 proof carries the private WGSL execution source", "[gpu_audio][a2][execution]") {
-    CHECK(kA2Wgsl.find("@compute") != std::string_view::npos);
-    CHECK(kA2Wgsl.find("leaky_relu") != std::string_view::npos);
-    CHECK(kA2Wgsl.find("head_weights") != std::string_view::npos);
-}
-
-TEST_CASE("A2 shader plan reserves one persistent history arena", "[gpu_audio][a2][execution]") {
+TEST_CASE("A2 oldest tap crosses a block only in the owning stream",
+          "[gpu_audio][a2][execution][golden]") {
+    using namespace pulp::test::a2_golden::layer0;
     for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
         std::vector<float> weights;
         std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
         const auto spec = make_spec(kind, weights, kernels, dilations, offsets);
-        const auto plan = make_a2_shader_plan(spec);
-        REQUIRE(plan.has_value());
-        REQUIRE(plan->params.size() == 7u + 5u * kA2LayerCount);
-        CHECK(plan->params[0] == spec.block_size);
-        CHECK(plan->params[1] == a2_channels(kind));
-        CHECK(plan->params[3] ==
-              plan->state_samples - std::bit_ceil(15u + spec.block_size) * a2_channels(kind));
-        CHECK(plan->state_samples > plan->params[3]);
-        CHECK(plan->params[6] == spec.offsets.scale);
+        set_weights(weights, offsets.front(), spec.offsets.head);
+        A2CpuReference stream(spec), peer(spec);
+        Block out{};
+        REQUIRE(stream.process(kInput, out));
+        CHECK(out == kSilence);
+        REQUIRE(peer.process(kSilence, out));
+        CHECK(out == kSilence);
+        REQUIRE(stream.process(kSilence, out));
+        CHECK(out == kContinuation);
+        REQUIRE(stream.process(kInput, out));
+        stream.reset();
+        REQUIRE(stream.process(kSilence, out));
+        CHECK(out == kSilence);
+    }
+}
+
+TEST_CASE("A2 shader specialization and history layout agree with the model",
+          "[gpu_audio][a2][execution]") {
+    for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
+        std::vector<float> weights;
+        std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+        auto spec = make_spec(kind, weights, kernels, dilations, offsets);
+        const auto channels = a2_channels(kind);
+        for (const auto frames : {32u, 64u, 65u, 128u, 256u, 512u, 1024u}) {
+            CAPTURE(channels, frames);
+            spec.block_size = frames;
+            const auto source = a2_shader_source(spec);
+            CHECK(source.starts_with("const c: u32 = " + std::to_string(channels) +
+                                     "u; const frames: u32 = " + std::to_string(frames) + "u;"));
+            CHECK(source.ends_with(kA2Wgsl));
+            CHECK(source.find("const tile_size: u32 = 64u;") != std::string::npos);
+            const auto plan = make_a2_shader_plan(spec);
+            REQUIRE(plan.has_value());
+            const auto& p = plan->params;
+            REQUIRE(p.size() == 7u + 5u * kA2LayerCount);
+            CHECK(p[0] == frames);
+            CHECK(p[1] == channels);
+            CHECK(p[2] == 0u);
+            CHECK(p[5] == spec.offsets.head);
+            CHECK(p[6] == spec.offsets.scale);
+            std::uint32_t next = 0;
+            for (std::size_t layer = 0; layer < kA2LayerCount; ++layer) {
+                CAPTURE(layer);
+                const auto i = 7u + 5u * layer;
+                CHECK(p[i] == kernels[layer]);
+                CHECK(p[i + 1] == dilations[layer]);
+                CHECK(p[i + 2] == offsets[layer]);
+                CHECK(p[i + 3] == next);
+                const auto columns = p[i + 4] + 1u;
+                CHECK(std::has_single_bit(columns));
+                CHECK(columns >= frames + (kernels[layer] - 1u) * dilations[layer]);
+                next += columns * channels;
+            }
+            CHECK(p[3] == next);
+            CHECK(std::has_single_bit(p[4] + 1u));
+            CHECK(p[4] + 1u >= frames + 15u);
+            CHECK(plan->state_samples == next + (p[4] + 1u) * channels);
+        }
     }
 }
