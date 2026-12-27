@@ -115,6 +115,11 @@ struct StreamingBlock {
     std::uint32_t output_channel_stride = 0;
     std::uint32_t input_frame_stride = 1;
     std::uint32_t output_frame_stride = 1;
+    // steady_clock time at which the callback takes this block's result. Blocks
+    // of one host callback share its time. Zero means the caller stated none: a
+    // backend that must meet a deadline cannot treat that as permission. It is
+    // information only for a backend that does not schedule by time.
+    std::uint64_t deadline_ns = 0;
 };
 
 constexpr bool valid_streaming_block_layout(const StreamingBlock& block) noexcept {
