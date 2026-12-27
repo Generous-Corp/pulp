@@ -66,7 +66,6 @@ class Repo:
         self.git("commit", "-q", "-m", msg)
 
 
-
 class FixtureGitEnvironmentTests(unittest.TestCase):
     def test_maintenance_is_disabled_in_fixture_repositories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

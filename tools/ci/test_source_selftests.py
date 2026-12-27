@@ -678,11 +678,7 @@ class RepositoryTests(unittest.TestCase):
             argv = item["argv"]
             if argv[:2] == ["-m", "unittest"]:
                 cwd = pathlib.Path(lane.expand(item["cwd"], lane.REPO_ROOT))
-                # `mod.Class` runs one class. The lane reads only the first
-                # module, so an entry must not name a second one.
-                modules = {arg.split(".")[0] for arg in argv[2:]}
-                self.assertEqual(len(modules), 1, item["name"])
-                script = cwd / f"{modules.pop()}.py"
+                script = cwd / f"{argv[2]}.py"
             else:
                 script = pathlib.Path(lane.expand(argv[0], lane.REPO_ROOT))
             self.assertTrue(script.is_file(), item["name"])
@@ -784,37 +780,6 @@ class DiffSelectionTests(unittest.TestCase):
 
     def test_an_unrelated_change_selects_nothing(self) -> None:
         self.assertEqual(self._names(["core/audio/src/buffer.cpp"]), [])
-
-    def test_git_path_reader_preserves_quoted_names(self) -> None:
-        merge_base = subprocess.CompletedProcess([], 0, stdout="base\n")
-        diff = subprocess.CompletedProcess([], 0, stdout=b'tools/strange"name.py\0')
-        with mock.patch.object(lane.subprocess, "run", side_effect=[merge_base, diff]) as run:
-            self.assertEqual(lane.changed_paths("origin/main", pathlib.Path("/tmp/repo")),
-                             ['tools/strange"name.py'])
-        self.assertIn("-z", run.call_args_list[1].args[0])
-
-
-class ScriptInputRuleSelectionTests(unittest.TestCase):
-    """The version gate scans docs and skills it never names in its source."""
-
-    def _selected(self, path: str) -> list[str]:
-        entries = [e for e in lane.python_ctest_entries() if e["name"] == "vellum-version-gate"]
-        self.assertEqual(len(entries), 1)
-        return [e["name"] for e in lane.select_for_changes(entries, [path])]
-
-    def test_a_skill_only_change_selects_the_version_gate(self) -> None:
-        self.assertEqual(self._selected(".agents/skills/cli-maintenance/SKILL.md"),
-                         ["vellum-version-gate"])
-
-    def test_the_gate_runs_as_ctest_registers_it(self) -> None:
-        entries = {e["name"]: e for e in lane.python_ctest_entries()}
-        # Named relative to the checkout root, and handed cmake in ENVIRONMENT.
-        self.assertEqual(entries["vellum-version-gate"]["argv"][1],
-                         "{repo}/tools/scripts/test_vellum_version_gate.py")
-        self.assertEqual(entries["vellum-resolve-selftest"]["env"]["PULP_TEST_CMAKE"], "cmake")
-
-    def test_a_path_the_gate_does_not_scan_selects_nothing(self) -> None:
-        self.assertEqual(self._selected("core/audio/unrelated.cpp"), [])
 
 
 class GatesWiringTests(unittest.TestCase):

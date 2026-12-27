@@ -47,7 +47,6 @@
    "tools/scripts/script_test_inputs.py",
    "tools/scripts/test_census_profiles.py",
    "tools/scripts/test_generated_version_bump_check.py",
-   "tools/scripts/vellum_version_gate.py",
    "tools/toolchain/check_env.py"
   ],
   "kind": "python"

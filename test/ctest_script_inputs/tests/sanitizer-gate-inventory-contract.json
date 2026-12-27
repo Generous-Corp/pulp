@@ -4,9 +4,7 @@
   "entry": "tools/ci/test_sanitizer_gate_inventory.py",
   "inputs": [
    "CMakeLists.txt",
-   "tools/ci/test_sanitizer_gate_inventory.py",
-   "tools/deps/cmake_commands.py",
-   "tools/scripts/test_clean_lane_builds.py"
+   "tools/ci/test_sanitizer_gate_inventory.py"
   ],
   "kind": "python"
  }

@@ -243,49 +243,6 @@ def resolve_default_mode(
     return json.dumps(default_label)
 
 
-def is_linux_selector(out: str) -> bool:
-    """True only for supported hosted or exact self-hosted Linux selectors."""
-    selector = json.loads(out)
-    if isinstance(selector, str):
-        label = selector.lower()
-        return bool(label in {"ubuntu-latest", "ubuntu-slim", "ubuntu-22.04", "ubuntu-22.04-arm",
-                              "ubuntu-24.04", "ubuntu-24.04-arm"}
-                    or re.fullmatch(r"namespace-profile-linux(?:-[a-z0-9-]+)?", label))
-    if not isinstance(selector, list) or not selector or not all(isinstance(label, str) for label in selector):
-        return False
-    labels = {label.strip().lower() for label in selector}
-    return "self-hosted" in labels and "linux" in labels \
-        and not labels & {"macos", "windows"}
-
-
-def resolve_linux_only(
-    *,
-    target_name: str,
-    explicit_env: Optional[str],
-    override_env: Optional[str],
-    override_setting_name: str,
-    default_label: str,
-) -> str:
-    """Default mode for a job whose steps only work on Linux. A selector that is
-    not a Linux runner, or not readable, is replaced by `default_label` with a
-    warning naming where it came from, so a wrong setting cannot break the job."""
-    for env_name, source in ((explicit_env, "the workflow_dispatch runner selector input"),
-                             (override_env, override_setting_name)):
-        raw = _env_nonempty(env_name)
-        if not raw:
-            continue
-        try:
-            out = _load_selector(raw, target_name)
-        except SystemExit:
-            out = None
-        if out is not None and is_linux_selector(out):
-            return out
-        print(f"::warning::{target_name}: {source} is {' '.join(raw.split())}, which is not a "
-              f"Linux runner selector; using {default_label}.", file=sys.stderr)
-        break
-    return json.dumps(default_label)
-
-
 def _enforce_deny_labels(out: str, deny_labels: list[str], target_name: str) -> None:
     """Fail fast if a resolved self-hosted selector contains a forbidden label.
 
@@ -351,10 +308,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--default-label",
                    help="Default-mode: hard-coded fallback label "
                         "(e.g. macos-14).")
-    p.add_argument("--require-linux", metavar="SETTING",
-                   help="Default-mode: the job runs only on Linux. A selector "
-                        "that is not one falls back to --default-label with a "
-                        "warning; SETTING is the repo-variable name it names.")
     p.add_argument("--deny-labels",
                    help="Comma-separated labels that the resolved selector must "
                         "NOT contain (e.g. pulp-build,pulp-build-vm). Fails fast "
@@ -418,21 +371,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("--default-label is required in default mode.",
                   file=sys.stderr)
             return 1
-        if args.require_linux:
-            out = resolve_linux_only(
-                target_name=args.target_name,
-                explicit_env=args.explicit_env,
-                override_env=args.override_env,
-                override_setting_name=args.require_linux,
-                default_label=args.default_label,
-            )
-        else:
-            out = resolve_default_mode(
-                target_name=args.target_name,
-                explicit_env=args.explicit_env,
-                override_env=args.override_env,
-                default_label=args.default_label,
-            )
+        out = resolve_default_mode(
+            target_name=args.target_name,
+            explicit_env=args.explicit_env,
+            override_env=args.override_env,
+            default_label=args.default_label,
+        )
 
     deny = [s for s in (args.deny_labels or "").split(",") if s.strip()]
     _enforce_deny_labels(out, deny, args.target_name)

@@ -19,7 +19,6 @@ A new drift check registered the same way is caught here until it is labelled.
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 import subprocess
@@ -31,14 +30,11 @@ from pathlib import Path
 from typing import Callable
 
 # The test list selects this test on a change to the root file (script_test_inputs.py).
-DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt", "tools/deps/cmake_commands.py")
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "sanitizers.yml"
 LABEL = "gate-inventory"
-
-sys.path.insert(0, str(REPO / "tools" / "deps"))
-from cmake_commands import tokenize
 
 ADD_TEST = re.compile(r"add_test\(\s*NAME\s+([\w.\-]+)\s+COMMAND\b(.*?)\)\s*$", re.S | re.M)
 LABELLED = re.compile(
@@ -345,13 +341,8 @@ class SanitizerWorkflowTests(unittest.TestCase):
         self.assertEqual(len(sanitizer_problems(workflow, {"a-drift"})), 1)
 
 
-PYTHON_ONLY_SELFTESTS = (
-    "deps-audit-vellum-drift-selftest",
-    "clean-lane-builds-core-selftest",
-    "clean-lane-builds-removal-selftest",
-    "clean-lane-builds-integrity-selftest",
-    "format-core-public-headers-ui-free-closure",
-)
+PYTHON_ONLY_SELFTESTS = ("deps-audit-vellum-drift-selftest", "clean-lane-builds-selftest",
+                         "format-core-public-headers-ui-free-closure")
 
 # Python and shell selftests that run no instrumented code and are left to the required
 # lanes. The list is empty here: the guard below is the policy, and the names (with the
@@ -391,13 +382,8 @@ class AsanExcludeSelectionTests(unittest.TestCase):
 
     def test_control_the_previous_filter_selected_them(self) -> None:
         # The filter before the exclusion: the new regex without the three alternatives.
-        old = self.regex()
-        for alternative in (
-            "|^deps-audit-vellum-drift-selftest$",
-            "|^clean-lane-builds-(core|removal|integrity)-selftest$",
-            "|^format-core-public-headers-ui-free-closure$",
-        ):
-            old = old.replace(alternative, "")
+        old = "|".join(part for part in self.regex().split("|")
+                        if part.strip("^$") not in PYTHON_ONLY_SELFTESTS)
         self.assertNotEqual(old, self.regex())
         for name in PYTHON_ONLY_SELFTESTS:
             with self.subTest(name=name):
@@ -748,67 +734,6 @@ class SanitizerLaneScriptSelftestTests(unittest.TestCase):
             WORKFLOW.read_text(encoding="utf-8"), SCRIPT_ONLY_SELFTESTS, workflows, gate,
             source, set(SOURCE_LANE_SELFTESTS), cmake,
             required_steps={BUILD_WORKFLOW.name: "ctest"}), [])
-
-
-def unregistered_test_classes(cmake: str, module: str, source: str) -> set[str]:
-    """Classes of a module that CTest runs class by class, but that no entry names."""
-    class_arg = re.compile(rf"{re.escape(module)}\.(\w+)")
-    named = set()
-    for command in tokenize(cmake):
-        if command.name != "add_test":
-            continue
-        args = command.values()
-        if args[:1] != ["NAME"] or args[2:3] != ["COMMAND"]:
-            continue
-        for arg in args[3:]:
-            if arg in {"CONFIGURATIONS", "WORKING_DIRECTORY", "COMMAND_EXPAND_LISTS"}:
-                break
-            if match := class_arg.fullmatch(arg):
-                named.add(match[1])
-    classes = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
-
-    def has_tests(name: str, visiting: set[str] | None = None) -> bool:
-        visiting = set() if visiting is None else visiting
-        if name in visiting or name not in classes:
-            return False
-        visiting.add(name)
-        node = classes[name]
-        return any(isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                   and item.name.startswith("test") for item in node.body) or any(
-                       isinstance(base, ast.Name) and has_tests(base.id, visiting)
-                       for base in node.bases)
-
-    with_tests = {name for name in classes if has_tests(name)}
-    return with_tests - named
-
-
-class SplitSelftestRegistrationTests(unittest.TestCase):
-    """clean-lane-builds is registered as three lists of classes; a class in no list never runs."""
-
-    MODULE = "test_clean_lane_builds"
-
-    def setUp(self) -> None:
-        self.cmake = "\n".join(cmake_texts().values())
-        self.source = (REPO / "tools/scripts/test_clean_lane_builds.py").read_text(encoding="utf-8")
-
-    def test_every_class_with_tests_is_registered(self) -> None:
-        self.assertEqual(unregistered_test_classes(self.cmake, self.MODULE, self.source), set())
-
-    def test_missing_registrations_are_reported(self) -> None:
-        cmake = 'message(STATUS "add_test(NAME ignored COMMAND python -m unittest test_clean_lane_builds.BuildGuards)")'
-        missing = unregistered_test_classes(cmake, self.MODULE, self.source)
-        self.assertIn("BuildGuards", missing)
-
-    def test_control_a_new_class_is_reported(self) -> None:
-        source = self.source + "\n\nclass Added(Removal):\n    def test_x(self):\n        pass\n"
-        self.assertEqual(unregistered_test_classes(self.cmake, self.MODULE, source), {"Added"})
-
-    def test_inherited_tests_are_discovered_and_comments_do_not_register(self) -> None:
-        source = "class Base:\n    def test_x(self):\n        pass\n\nclass Child(Base):\n    pass\n"
-        cmake = ('add_test(NAME core COMMAND python -m unittest test_clean_lane_builds.Base)\n'
-                 '# add_test(NAME ignored COMMAND python -m unittest test_clean_lane_builds.Child)\n'
-                 'message(STATUS "test_clean_lane_builds.Child")\n')
-        self.assertEqual(unregistered_test_classes(cmake, self.MODULE, source), {"Child"})
 
 
 if __name__ == "__main__":
