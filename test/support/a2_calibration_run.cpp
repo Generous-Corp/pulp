@@ -356,19 +356,19 @@ std::string write_report(const ReportInput& report) {
     std::uint32_t streams = 0;
     auto cells = choc::value::createEmptyArray();
     for (const auto& cell : report.cells) {
-        streams = std::max(streams, cell.host.instances);
-        const auto worst = cell.delivery_us.empty() ? 0 : cell.delivery_us.rbegin()->first;
+        streams = std::max(streams, cell->host.instances);
+        const auto worst = cell->delivery_us.empty() ? 0 : cell->delivery_us.rbegin()->first;
         cells.addArrayElement(choc::json::create(
-            "host_sample_rate", integer(cell.host.sample_rate), "host_block_size",
-            integer(cell.host.block_size), "instances", integer(cell.host.instances), "passed",
-            cell.passed(), "error", cell.error, "paced_callbacks", integer(cell.callbacks),
-            "quanta", integer(cell.quanta()), "worst_us", integer(worst), "p95_us",
-            integer(cell.percentile_us(95)), "p99_us", integer(cell.percentile_us(99)), "missed",
-            integer(cell.missed), "late", integer(cell.late), "invalid", integer(cell.invalid),
-            "cold_start_us", integer(cell.first_delivery_us), "warmup_worst_us",
-            integer(cell.warmup_worst_us), "worst_submit_delay_us",
-            integer(cell.worst_submit_delay_us), "worst_residual",
-            static_cast<double>(cell.worst_residual)));
+            "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
+            integer(cell->host.block_size), "instances", integer(cell->host.instances), "passed",
+            cell->passed(), "error", cell->error, "paced_callbacks", integer(cell->callbacks),
+            "quanta", integer(cell->quanta()), "worst_us", integer(worst), "p95_us",
+            integer(cell->percentile_us(95)), "p99_us", integer(cell->percentile_us(99)), "missed",
+            integer(cell->missed), "late", integer(cell->late), "invalid", integer(cell->invalid),
+            "cold_start_us", integer(cell->first_delivery_us), "warmup_worst_us",
+            integer(cell->warmup_worst_us), "worst_submit_delay_us",
+            integer(cell->worst_submit_delay_us), "worst_residual",
+            static_cast<double>(cell->worst_residual)));
     }
     auto back_to_back = choc::value::createEmptyArray();
     for (const auto& [instances, result] : report.back_to_back) {
