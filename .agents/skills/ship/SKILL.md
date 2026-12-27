@@ -2084,7 +2084,10 @@ from the tag's source. Two safe options:
    packaging, manifest, and targeted CMake fixes even though the tag's
    tree predates them. It also overlays the current
    `release_artifact_contents.py` compatibility engine while retaining the
-   tag's own product matrix. CLI packaging and smoke checks include the
+   tag's own product matrix. The `libpulp-gpu-audio.a` source-stamp check
+   therefore runs only for a tag whose matrix has
+   `gpu_audio_source_stamp_platforms`; a "changes or new files" failure means
+   a step left a file in the checkout; move it out before the SDK build. CLI packaging and smoke checks include the
    import-design binary/runtime only when that checkout built them; the
    verifier uses the release version to distinguish the original
    three-binary contract from the transitional `v0.764.0` import-design

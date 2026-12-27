@@ -31,6 +31,10 @@
         "darwin-arm64"
     ],
     "ui_from_vellum_platforms_note": "Platforms whose release SDK serves its UI from Vellum. release-cli.yml reads this list from the source it builds; a source without the key is built with the recipe that has no Vellum UI mode.",
+    "gpu_audio_source_stamp_platforms": [
+        "darwin-arm64"
+    ],
+    "gpu_audio_source_stamp_platforms_note": "Platforms whose release SDK must record its own source commit in pulp-gpu-audio, built from an unchanged checkout, and the Dawn revision it was compiled for. A source without the key is not checked.",
     "platforms": [
         "darwin-arm64",
         "darwin-x64",

@@ -383,7 +383,13 @@ enforces the internal product matrix: the complete public Pulp library target
 set, VST3/CLAP/LV2 development surfaces on every SDK, Audio Unit on Darwin,
 matching version and Release markers, exact CLI payloads, safe paths, and Unix
 executable modes. For marker-era SDKs it also cross-checks the installed runtime
-build metadata against the full-SHA provenance marker. Each native build leg runs
+build metadata against the full-SHA provenance marker. On the platforms in the
+matrix's `gpu_audio_source_stamp_platforms` it reads the source stamp compiled
+into `libpulp-gpu-audio.a` and requires the release commit, built from an
+unchanged checkout, and one known Dawn revision. The stamp counts an untracked
+file as a change, so the SDK step moves the CLI archive out of the checkout while
+it builds. Any other file that an earlier step leaves there fails the release,
+and the SDK build log names it. Each native build leg runs
 the same verifier before upload;
 Darwin additionally performs real strict code-signature verification after
 re-signing installed Mach-O files whose RPATHs changed during install. This is

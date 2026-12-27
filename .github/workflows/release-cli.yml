@@ -1369,6 +1369,7 @@ jobs:
           # Compile explicit shared-audio opt-in only for the authenticated
           # Apple-Silicon SDK. Auto remains staged; this is not a runtime default.
           SOURCE_PRE_CUTOVER="$PULP_RELEASE_SOURCE_PRE_CUTOVER"
+          CLI_ARCHIVE="pulp-${{ matrix.platform }}.tar.gz"
           GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
             -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=OFF)
           if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
@@ -1380,7 +1381,12 @@ jobs:
                 -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
                 -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
             else
+              # The source stamp needs a clean checkout, so the CLI archive that
+              # an earlier step wrote here waits outside it until the SDK is
+              # built. release_artifact_contents.py checks the packed stamp.
+              if [ -f "$CLI_ARCHIVE" ]; then mv "$CLI_ARCHIVE" "$RUNNER_TEMP/$CLI_ARCHIVE"; fi
               GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
+                -DPULP_GPU_AUDIO_STAMP_SOURCE=ON
                 -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
                 -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
             fi
@@ -1492,6 +1498,7 @@ jobs:
           jobs="${NUMBER_OF_PROCESSORS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
           echo "SDK build parallelism request: --parallel ${jobs}"
           PULP_BUILD_JOBS="$jobs" tools/ci/governed-build.sh cmake --build build-sdk --config Release
+          if [ -f "$RUNNER_TEMP/$CLI_ARCHIVE" ]; then mv "$RUNNER_TEMP/$CLI_ARCHIVE" "$CLI_ARCHIVE"; fi
         shell: bash
 
       - name: Build SDK tarball (Unix)

@@ -463,6 +463,9 @@ class ProductMatrix:
     # Platforms whose release builds their UI from Vellum. Matrices from
     # before that mode list none.
     ui_from_vellum_platforms: tuple[str, ...] = ()
+    # Platforms whose pulp-gpu-audio must record the release's own source
+    # commit. Matrices from before the stamp list none.
+    gpu_audio_source_stamp_platforms: tuple[str, ...] = ()
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
@@ -604,6 +607,9 @@ class ProductMatrix:
                 ui_from_vellum_platforms=tuple(
                     doc.get("ui_from_vellum_platforms", ())
                 ),
+                gpu_audio_source_stamp_platforms=tuple(
+                    doc.get("gpu_audio_source_stamp_platforms", ())
+                ),
             )
         except (KeyError, TypeError, ValueError, OSError) as exc:
             raise ContentError(f"invalid release product matrix {path}: {exc}") from exc
@@ -626,17 +632,19 @@ class ProductMatrix:
                 f"invalid release product matrix {path}: active_platforms "
                 f"{sorted(unknown)} not in the platform inventory"
             )
-        if not all(isinstance(p, str) for p in matrix.ui_from_vellum_platforms):
-            raise ContentError(
-                f"invalid release product matrix {path}: ui_from_vellum_platforms "
-                "must be a list of platform names"
-            )
-        unknown = set(matrix.ui_from_vellum_platforms) - set(matrix.platforms)
-        if unknown:
-            raise ContentError(
-                f"invalid release product matrix {path}: ui_from_vellum_platforms "
-                f"{sorted(unknown)} not in the platform inventory"
-            )
+        for field in ("ui_from_vellum_platforms", "gpu_audio_source_stamp_platforms"):
+            listed = getattr(matrix, field)
+            if not all(isinstance(p, str) for p in listed):
+                raise ContentError(
+                    f"invalid release product matrix {path}: {field} "
+                    "must be a list of platform names"
+                )
+            unknown = set(listed) - set(matrix.platforms)
+            if unknown:
+                raise ContentError(
+                    f"invalid release product matrix {path}: {field} "
+                    f"{sorted(unknown)} not in the platform inventory"
+                )
         if (
             matrix.materialized_binding_contract_floor != "999999.0.0"
             and matrix.cli_contract_declared
@@ -1804,6 +1812,43 @@ def sdk_library_member(stem: str, platform: str) -> str:
     return f"pulp-sdk/lib/lib{stem}.a"
 
 
+# The text PulpSourceStamp.cmake compiles into a library.
+SOURCE_STAMP = re.compile(rb"pulp source stamp: revision=([0-9a-f]*) state=([a-z]*);\0")
+# The text dawn_revision_text.cpp compiles into pulp-gpu-audio.
+DAWN_REVISION = re.compile(rb"pulp dawn revision: ([0-9a-f]*);\0")
+
+
+def verify_source_stamp(archive: Archive, platform: str, source_sha: str) -> None:
+    """Refuse an SDK whose pulp-gpu-audio does not name `source_sha`, unchanged,
+    and the Dawn revision it was compiled for."""
+    member = sdk_library_member("pulp-gpu-audio", platform)
+    library = archive.read(member, limit=512 * 1024 * 1024)
+    stamps = SOURCE_STAMP.findall(library)
+    if len(stamps) != 1:
+        raise ContentError(
+            f"{archive.path.name}: {member} has {len(stamps)} source stamps, expected one "
+            "(PULP_GPU_AUDIO_STAMP_SOURCE=ON)"
+        )
+    revision, state = (field.decode("ascii") for field in stamps[0])
+    if revision != source_sha:
+        raise ContentError(
+            f"{archive.path.name}: {member} is stamped with commit {revision!r}, "
+            f"expected {source_sha!r}"
+        )
+    if state != "clean":
+        raise ContentError(
+            f"{archive.path.name}: {member} was built from a checkout with changes or new "
+            f"files (stamp state {state!r}); the SDK build log names them"
+        )
+    dawn = DAWN_REVISION.findall(library)
+    # Dawn writes zeros when it does not know its own revision.
+    if len(dawn) != 1 or len(dawn[0]) != 40 or not dawn[0].strip(b"0"):
+        raise ContentError(
+            f"{archive.path.name}: {member} does not name one Dawn revision: "
+            f"{[value.decode('ascii') for value in dawn]}"
+        )
+
+
 def expected_pulp_libraries(
     platform: str, matrix: ProductMatrix, ui_from_vellum: bool = False
 ) -> frozenset[str]:
@@ -2594,6 +2639,9 @@ def verify_sdk_archive(
                 f"{path.name}: Pulp library target matrix mismatch; "
                 f"missing={missing_libraries}, stale_or_unexpected={stale_libraries}"
             )
+
+        if platform in matrix.gpu_audio_source_stamp_platforms:
+            verify_source_stamp(archive, platform, source_sha)
 
         build_type = archive.read("pulp-sdk/sdk_build_type.txt").decode("utf-8").strip()
         if build_type != "Release":

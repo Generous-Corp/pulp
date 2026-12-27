@@ -303,6 +303,10 @@ class SharedAudioSdkRecipe(unittest.TestCase):
             "tools/ci/governed-build.sh cmake --build",
             "tools/ci/governed-build.sh --dry-run cmake --build",
         )
+        # What the source stamp would find: the files present when the build starts.
+        build_line = 'PULP_BUILD_JOBS="$jobs" tools/ci'
+        self.assertEqual(script.count(build_line), 1)
+        script = script.replace(build_line, 'ls > "$CAPTURE.build"; ' + build_line)
         # Execute the actual recipe with command stubs: no build or configure.
         # This tests argument expansion/platform branching, not string presence.
         for platform, pre_cutover in (("darwin-arm64", "0"), ("darwin-arm64", "1"), ("darwin-x64", "0")):
@@ -322,6 +326,15 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                     encoding="utf-8",
                 )
                 fake_cmake.chmod(0o755)
+                # The source tree by links, so the CLI archive that the package
+                # step leaves there does not touch the real one.
+                checkout = pathlib.Path(temp) / "checkout"
+                checkout.mkdir()
+                for entry in RELEASE_CLI.parents[2].iterdir():
+                    (checkout / entry.name).symlink_to(entry)
+                archive = checkout / f"pulp-{platform}.tar.gz"
+                archive.unlink(missing_ok=True)
+                archive.write_bytes(b"cli")
                 env = dict(os.environ, RELEASE_TAG="v9.8.7", CAPTURE=str(capture),
                            PULP_RELEASE_SOURCE_PRE_CUTOVER=pre_cutover,
                            NUMBER_OF_PROCESSORS="2",
@@ -330,7 +343,7 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                            PATH=f"{temp}:{os.environ.get('PATH', '')}")
                 result = subprocess.run(
                     ["bash", "-c", script.replace("${{ matrix.platform }}", platform)],
-                    env=env, cwd=str(RELEASE_CLI.parents[2]), text=True, encoding="utf-8", capture_output=True,
+                    env=env, cwd=str(checkout), text=True, encoding="utf-8", capture_output=True,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = capture.read_text().splitlines()
@@ -349,6 +362,17 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 for name, state in expected.items():
                     self.assertIn(f"-DPULP_GPU_AUDIO_{name}={state}", args)
                     self.assertEqual(sum(arg.startswith(f"-DPULP_GPU_AUDIO_{name}=") for arg in args), 1)
+                # Only the current arm64 SDK records its source commit.
+                self.assertEqual(
+                    [arg for arg in args if "PULP_GPU_AUDIO_STAMP_SOURCE" in arg],
+                    ["-DPULP_GPU_AUDIO_STAMP_SOURCE=ON"]
+                    if platform == "darwin-arm64" and not arm64_pre else [],
+                )
+                # Its build must not see the CLI archive, which counts as a
+                # change; the later steps need the archive back.
+                at_build = pathlib.Path(f"{capture}.build").read_text(encoding="utf-8").split()
+                self.assertEqual(archive.name in at_build, platform != "darwin-arm64" or arm64_pre)
+                self.assertEqual(archive.read_bytes(), b"cli")
                 if platform == "darwin-arm64":
                     self.assertIn("-DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON", args)
                     self.assertIn("-DPULP_ENABLE_PULP_VELLUM=ON", args)

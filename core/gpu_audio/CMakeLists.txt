@@ -136,6 +136,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
         src/detail/dawn_shared_io_wavenet_program.cpp
         src/detail/dawn_wavenet_factory.cpp)
     target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+    target_sources(pulp-gpu-audio PRIVATE src/detail/dawn_revision_text.cpp)
     # The provider's WaveNet program runs the same layer kernel as GpuCompute;
     # the WGSL source lives with the render module (wavenet_layer_wgsl.hpp).
     target_include_directories(pulp-gpu-audio PRIVATE "${_pulp_gpu_audio_render_dir}/src")
