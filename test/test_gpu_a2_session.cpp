@@ -164,6 +164,8 @@ TEST_CASE("A2 knows the revision of the Dawn library it is linked with", "[gpu_a
 #if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
     CHECK(linked.size() == 40);
     CHECK(linked.find_first_not_of("0123456789abcdef") == std::string::npos);
+    // Dawn writes zeros when it does not know. No calibration could match then.
+    CHECK(linked != std::string(40, '0'));
     // The running device reports the same one.
     const auto created = GpuA2Session::create(config());
     if (created.session) {

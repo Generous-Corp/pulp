@@ -13,9 +13,14 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 using namespace pulp::test::a2;
 using namespace pulp::gpu_audio::detail;
@@ -148,6 +153,23 @@ constexpr CellPlan kShort{.warmup_quanta = 8, .measured_quanta = 64};
 
 } // namespace
 
+#if defined(__APPLE__)
+TEST_CASE("The calibration thread runs at the priority of a plug-in's GPU worker",
+          "[gpu_audio][a2][calibration][run]") {
+    bool set = false;
+    qos_class_t before{}, after{};
+    std::thread([&] {
+        (void)pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+        before = qos_class_self();
+        set = use_worker_priority();
+        after = qos_class_self();
+    }).join();
+    CHECK(before == QOS_CLASS_UTILITY);
+    CHECK(set);
+    CHECK(after == QOS_CLASS_USER_INTERACTIVE);
+}
+#endif
+
 TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadline",
           "[gpu_audio][a2][calibration][run]") {
     SECTION("one quantum per callback") {
@@ -254,6 +276,84 @@ TEST_CASE("One bad quantum fails an A2 cell", "[gpu_audio][a2][calibration][run]
     const auto cold = run({.wrong = 2});
     CHECK(cold->invalid == 1);
     CHECK_FALSE(cold->passed());
+}
+
+TEST_CASE("A failing A2 cell keeps the times of the blocks that led to it",
+          "[gpu_audio][a2][calibration][run]") {
+    // Long enough that the ring wraps before the failure and would wrap again
+    // after it.
+    constexpr CellPlan plan{.warmup_quanta = 40, .measured_quanta = 400};
+    const auto run = [&](Faults faults) {
+        Rig rig;
+        rig.add();
+        rig.add(faults);
+        return rig.run(plan);
+    };
+    const auto find = [](const CellResult& cell, std::uint32_t stream, std::uint64_t sequence) {
+        const auto& blocks = cell->failure_blocks;
+        const auto found = std::ranges::find_if(blocks, [&](const BlockTimes& block) {
+            return block.stream == stream && block.sequence == sequence;
+        });
+        return found == blocks.end() ? std::nullopt : std::optional(*found);
+    };
+    CHECK(run({})->failure_blocks.empty());
+    // The slow warm-up block is no failure, so it does not end the recording.
+    const auto refused = run({.slow = 2, .refused = 100});
+    REQUIRE(refused->failure_blocks.size() == kBlockTimes);
+    const auto& last = refused->failure_blocks.back();
+    CHECK(last.stream == 1);
+    CHECK(last.sequence == 100);
+    CHECK_FALSE(last.returned_ns);
+    CHECK(last.callback_scheduled_ns == static_cast<std::int64_t>(callback_start_ns(plan, 100)));
+    CHECK(last.callback_started_ns >= last.callback_scheduled_ns);
+    CHECK(last.submitted_ns >= last.callback_started_ns);
+    CHECK_FALSE(refused->unexpected);
+    CHECK(last.due_ns > last.submitted_ns);
+    const auto before = find(refused, 1, 98);
+    REQUIRE(before);
+    REQUIRE(before->returned_ns);
+    // The engine answers after 0.7 ms and the clock steps by 0.02 ms.
+    CHECK(*before->returned_ns - before->submitted_ns >= 700'000);
+    CHECK(*before->returned_ns - before->submitted_ns <= 740'000);
+
+    // The run goes on for 300 blocks after a slow one, which must stay.
+    const auto slow = run({.slow = 100});
+    const auto late = find(slow, 1, 100);
+    REQUIRE(late);
+    REQUIRE(late->returned_ns);
+    CHECK(*late->returned_ns > late->due_ns);
+    CHECK(*late->returned_ns - late->submitted_ns >= 50'000'000);
+
+    // Block 100 never comes, so 101 ends the cell. The report shows both.
+    const auto skipped = run({.skipped = 100});
+    CHECK(skipped->invalid == 1);
+    CHECK_FALSE(skipped->passed());
+    REQUIRE(skipped->unexpected);
+    CHECK(skipped->unexpected->stream == 1);
+    CHECK(skipped->unexpected->sequence == 101);
+    CHECK(skipped->unexpected->expected == 100);
+    REQUIRE(find(skipped, 1, 100));
+    CHECK_FALSE(find(skipped, 1, 100)->returned_ns);
+    REQUIRE(find(skipped, 1, 101));
+    CHECK(find(skipped, 1, 101)->returned_ns == skipped->unexpected->returned_ns);
+    CHECK(skipped->unexpected->returned_ns > find(skipped, 1, 101)->submitted_ns);
+
+    // The host thread sleeps for 20 ms, so a callback starts late.
+    Rig host;
+    host.add();
+    host.clock.stall_on_pause = 2'000;
+    const auto stalled = host.run(kShort);
+    CHECK(std::ranges::any_of(stalled->failure_blocks, [](const BlockTimes& block) {
+        return block.callback_started_ns - block.callback_scheduled_ns > 10'000'000;
+    }));
+
+    const auto lost = run({.lost = 100});
+    const auto never = find(lost, 1, 100);
+    REQUIRE(never);
+    CHECK_FALSE(never->returned_ns);
+    const auto other = find(lost, 0, 100);
+    REQUIRE(other);
+    CHECK(other->returned_ns);
 }
 
 TEST_CASE("Four A2 streams are checked apart", "[gpu_audio][a2][calibration][run]") {
@@ -572,6 +672,11 @@ TEST_CASE("The A2 report names its fixtures and shows failed cells",
     CHECK(report["cells"][0]["cold_start_us"].getInt64() >= 700);
     CHECK_FALSE(report["cells"][1]["passed"].getBool());
     CHECK(report["cells"][1]["invalid"].getInt64() == 1);
+    CHECK(report["cells"][0]["failure_blocks"].size() == 0);
+    const auto blocks = report["cells"][1]["failure_blocks"];
+    REQUIRE(blocks.size() > 0);
+    CHECK(blocks[0]["due_ns"].getInt64() > blocks[0]["submitted_ns"].getInt64());
+    CHECK(blocks[0]["returned_ns"].getInt64() > blocks[0]["submitted_ns"].getInt64());
     CHECK(report["back_to_back"][0]["quanta"].getInt64() == 50);
     // A report is not a record.
     CHECK(read_a2_calibration(text, A2SyntheticRecords::Accept).refusal ==

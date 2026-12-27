@@ -70,6 +70,8 @@ int run(GpuA2Kind kind, const std::string& record_path, const std::string& repor
     const std::uint64_t warmup = smoke ? 32 : 375;
     if (same_file(record_path, report_path))
         return refuse("the record and the report need different files");
+    if (!use_worker_priority())
+        return refuse("this thread could not get the priority of a plug-in's GPU worker");
     const ModelFixture model(kind == GpuA2Kind::Lite ? A2Kind::kLite : A2Kind::kFull);
 
     EngineFacts facts;

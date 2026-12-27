@@ -61,6 +61,11 @@ class Clock {
     virtual void pause() = 0;
 };
 
+// Gives the calling thread the priority of GpuAudioTransport's worker outside a
+// host audio workgroup. That thread submits and collects the blocks in a
+// plug-in. A higher one would make the measurement look better than the product.
+bool use_worker_priority();
+
 class SteadyClock final : public Clock {
   public:
     std::uint64_t now_ns() override;
@@ -83,6 +88,29 @@ struct CellPlan {
     float tolerance = 1e-4f;
 };
 
+// When one block was submitted, due and returned, from the first callback's
+// start. The clock is read before the submission and after the delivery.
+struct BlockTimes {
+    std::uint32_t stream = 0;
+    std::uint64_t sequence = 0;
+    // The callback that submitted it: when it was scheduled, and when it ran.
+    std::int64_t callback_scheduled_ns = 0;
+    std::int64_t callback_started_ns = 0;
+    std::int64_t submitted_ns = 0;
+    std::int64_t due_ns = 0;
+    std::optional<std::int64_t> returned_ns; // empty if refused or never returned
+};
+
+inline constexpr std::size_t kBlockTimes = 64;
+
+// A delivery that was not the stream's next block. It ends the cell.
+struct UnexpectedDelivery {
+    std::uint32_t stream = 0;
+    std::uint64_t sequence = 0;
+    std::optional<std::uint64_t> expected; // empty if nothing was in flight
+    std::int64_t returned_ns = 0;
+};
+
 struct CellMeasurement {
     // What every stream reported before and after the run.
     EngineFacts facts;
@@ -100,6 +128,10 @@ struct CellMeasurement {
     std::uint64_t first_delivery_us = 0;
     std::uint64_t worst_submit_delay_us = 0; // callback start to submission
     float worst_residual = 0.0f;
+    // The last blocks up to the first failure, oldest first. Empty if the cell
+    // passed. For diagnosis only: no verdict or record reads it.
+    std::vector<BlockTimes> failure_blocks;
+    std::optional<UnexpectedDelivery> unexpected;
     // Set when the cell could not run at all.
     std::string error;
 
