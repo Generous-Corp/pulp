@@ -44,7 +44,7 @@ A2ProgramSpec make_spec(A2Kind kind, std::vector<float>& weights,
 }
 } // namespace
 
-TEST_CASE("A2 private execution proof is deterministic and causal", "[gpu_audio][a2][execution]") {
+TEST_CASE("A2 CPU instances produce repeatable output after reset", "[gpu_audio][a2][execution]") {
     for (const auto kind : {A2Kind::kLite, A2Kind::kFull}) {
         std::vector<float> weights;
         std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
@@ -119,6 +119,12 @@ TEST_CASE("A2 shader specialization and history layout agree with the model",
         std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
         auto spec = make_spec(kind, weights, kernels, dilations, offsets);
         const auto channels = a2_channels(kind);
+        auto invalid = spec;
+        invalid.block_size = 0;
+        CHECK(a2_shader_source(invalid).empty());
+        invalid = spec;
+        invalid.weights = {};
+        CHECK(a2_shader_source(invalid).empty());
         for (const auto frames : {32u, 64u, 65u, 128u, 256u, 512u, 1024u}) {
             CAPTURE(channels, frames);
             spec.block_size = frames;
@@ -146,12 +152,12 @@ TEST_CASE("A2 shader specialization and history layout agree with the model",
                 CHECK(p[i + 3] == next);
                 const auto columns = p[i + 4] + 1u;
                 CHECK(std::has_single_bit(columns));
-                CHECK(columns >= frames + (kernels[layer] - 1u) * dilations[layer]);
+                CHECK(columns == std::bit_ceil(frames + (kernels[layer] - 1u) * dilations[layer]));
                 next += columns * channels;
             }
             CHECK(p[3] == next);
             CHECK(std::has_single_bit(p[4] + 1u));
-            CHECK(p[4] + 1u >= frames + 15u);
+            CHECK(p[4] + 1u == std::bit_ceil(frames + 15u));
             CHECK(plan->state_samples == next + (p[4] + 1u) * channels);
         }
     }

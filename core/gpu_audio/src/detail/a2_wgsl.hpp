@@ -145,7 +145,10 @@ fn main(@builtin(local_invocation_index) lane: u32) {
 
 // Specialize the private arrays for Lite and Full at prepare time. A constant
 // tile loop bound also makes uniform barrier control flow explicit to WGSL.
+// Invalid model metadata has no shader specialization.
 inline std::string a2_shader_source(const A2ProgramSpec& spec) {
+    if (!validate_a2_spec(spec).accepted())
+        return {};
     std::string source = "const c: u32 = " + std::to_string(a2_channels(spec.kind)) +
                          "u; const frames: u32 = " + std::to_string(spec.block_size) + "u;\n";
     source += kA2Wgsl;
