@@ -170,6 +170,54 @@ pinned_digest() {
     awk -v name="$1" '$1 !~ /^#/ && $2 == name {print $1}' "$SUMS_FILE"
 }
 
+download_asset() {
+    local url="$1"
+    local destination="$2"
+    local attempt=1
+    local delay=1
+    local started=$SECONDS
+    local response_code curl_status error_file
+    local temporary="${destination}.download"
+
+    error_file="${destination}.error"
+    while [ "$attempt" -le 5 ] && [ $((SECONDS - started)) -lt 105 ]; do
+        rm -f "$temporary" "$error_file"
+        if response_code="$(curl -fsSL --connect-timeout 10 --max-time 15 \
+            -w '%{http_code}' -o "$temporary" "$url" 2>"$error_file")"; then
+            curl_status=0
+        else
+            curl_status=$?
+        fi
+        if [ "$curl_status" -eq 0 ]; then
+            mv "$temporary" "$destination"
+            rm -f "$error_file"
+            return 0
+        fi
+
+        rm -f "$temporary"
+        if { [ "$response_code" = 000 ] || [ "$response_code" = 429 ]; \
+            } || { [ "$response_code" -ge 500 ] 2>/dev/null && [ "$response_code" -lt 600 ]; }; then
+            if [ "$attempt" -lt 5 ] && [ $((SECONDS - started + delay)) -lt 105 ]; then
+                sleep "$delay"
+                delay=$((delay * 2))
+                attempt=$((attempt + 1))
+                continue
+            fi
+        fi
+
+        echo "Error: could not download $url (HTTP ${response_code:-unknown}; attempts=$attempt)." >&2
+        if [ -s "$error_file" ]; then
+            sed 's/^/  /' "$error_file" >&2
+        fi
+        rm -f "$error_file"
+        return 1
+    done
+
+    echo "Error: could not download $url within 105 seconds (attempts=$((attempt - 1)))." >&2
+    rm -f "$temporary" "$error_file"
+    return 1
+}
+
 case "$(uname -s)" in
     Darwin) ASSET_OS=macos ;;
     Linux)  ASSET_OS=linux ;;
@@ -213,7 +261,7 @@ for asset in $ASSETS; do
         echo "  fix: python3 tools/toolchain/generate.py --shipyard $VERSION" >&2
         exit 2
     fi
-    if ! curl -fsSL "$url" -o "$VERIFY_DIR/$asset"; then
+    if ! download_asset "$url" "$VERIFY_DIR/$asset"; then
         echo "Error: could not download $url to verify it." >&2
         exit 2
     fi
