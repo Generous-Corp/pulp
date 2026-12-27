@@ -441,8 +441,8 @@ std::string write_report(const ReportInput& report) {
     constexpr std::uint64_t kHashedQuanta = 1024;
     const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
     std::uint32_t streams = 0;
-    auto cells = choc::value::createEmptyArray();
-    for (const auto& cell : report.cells) {
+    auto cells = choc::value::createEmptyArray(), diagnostic = choc::value::createEmptyArray();
+    const auto add = [&](const CellResult& cell, choc::value::Value& rows) {
         streams = std::max(streams, cell->host.instances);
         auto blocks = choc::value::createEmptyArray();
         for (const auto& times : cell->failure_blocks) {
@@ -464,7 +464,7 @@ std::string write_report(const ReportInput& report) {
                 entry.addMember("expected_sequence", integer(*delivery->expected));
             unexpected.addArrayElement(entry);
         }
-        cells.addArrayElement(choc::json::create(
+        rows.addArrayElement(choc::json::create(
             "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
             integer(cell->host.block_size), "instances", integer(cell->host.instances), "passed",
             cell->passed(), "refused", cell->refused, "error", cell->error, "paced_callbacks",
@@ -476,7 +476,11 @@ std::string write_report(const ReportInput& report) {
             "worst_submit_delay_us", integer(cell->worst_submit_delay_us), "worst_residual",
             static_cast<double>(cell->worst_residual), "failure_blocks", blocks,
             "unexpected_deliveries", unexpected));
-    }
+    };
+    for (const auto& cell : report.cells)
+        add(cell, cells);
+    for (const auto& cell : report.diagnostic)
+        add(cell, diagnostic);
     auto back_to_back = choc::value::createEmptyArray();
     for (const auto& [instances, result] : report.back_to_back) {
         streams = std::max(streams, instances);
@@ -495,7 +499,8 @@ std::string write_report(const ReportInput& report) {
                            report.facts.imported_memory, "sdk_revision", target.sdk_revision,
                            "sdk_modified", target.sdk_modified, "model_sha256", report.model_sha256,
                            "input_quanta_hashed", integer(kHashedQuanta), "input_sha256", inputs,
-                           "cells", cells, "back_to_back", back_to_back),
+                           "cells", cells, "diagnostic_cells", diagnostic, "back_to_back",
+                           back_to_back),
         true);
 }
 

@@ -537,29 +537,31 @@ TEST_CASE("An overloaded A2 cell fails alone and the others stay in the record",
         {{{438, 422, 2122}, {392, 383, 2145}, {379, 368, 2137}, {367, 356, 2129}}, 9},
         {{{430, 530, 2721}}, 3},
         {{{416, 375, 397}, {386, 357, 352}, {374, 344, 337}, {364, 337, 324}}, 9}};
-    const auto written = [](const CellResult& failed) {
-        Rig good;
-        for (int i = 0; i < 4; ++i)
-            good.add();
-        const std::vector<CellResult> cells{failed,
-                                            good.run({.host_block_size = 64,
-                                                      .warmup_quanta = 8,
-                                                      .measured_quanta = kA2MinimumPacedQuanta})};
-        REQUIRE(cells[1]->passed());
-        return write_record(good.engines[0]->facts(), cells, "synthetic test run", true);
+    // One and four instances with 64 frames pass. The given cell ran with 128.
+    const auto written = [](const CellResult& given, bool diagnostic = false) {
+        constexpr CellPlan plan{
+            .host_block_size = 64, .warmup_quanta = 8, .measured_quanta = kA2MinimumPacedQuanta};
+        ReportInput run;
+        for (const int instances : {1, 4}) {
+            Rig rig;
+            for (int i = 0; i < instances; ++i)
+                rig.add();
+            run.facts = rig.engines[0]->facts();
+            run.cells.push_back(rig.run(plan));
+            REQUIRE(run.cells.back()->passed());
+        }
+        Rig fast;
+        fast.add();
+        run.back_to_back.push_back({1, run_back_to_back(fast.streams, 50, 2, 1e-4f, fast.clock)});
+        (diagnostic ? run.diagnostic : run.cells).push_back(given);
+        return write_record(run, "synthetic test run", true);
     };
-    const auto check_record = [&](const CellResult& failed) {
-        const auto record = written(failed);
+    const auto refusal = [](const RecordResult& record, std::uint32_t block) {
         INFO(record.refusal);
         const auto read = read_a2_calibration(record.json, A2SyntheticRecords::Accept);
         REQUIRE(read.record);
-        const auto refusal = [&](std::uint32_t block) {
-            return a2_calibration_refusal(read.record.get(), read.record->target,
-                                          {48'000, block, failed->host.instances}, 5'000'000);
-        };
-        CHECK(refusal(128) == A2Refusal::FailedCell);
-        CHECK(refusal(64) == A2Refusal::None);
-        return record.json;
+        return a2_calibration_refusal(read.record.get(), read.record->target, {48'000, block, 4},
+                                      5'000'000);
     };
     for (const auto& run : runs) {
         // Once among the measured quanta, and once before any of them.
@@ -578,14 +580,24 @@ TEST_CASE("An overloaded A2 cell fails alone and the others stay in the record",
             CHECK(cell->missed == run.missed);
             CHECK_FALSE(cell->passed());
             CHECK(cell->delivery_us.empty() == (from == 2));
-            const auto json = check_record(cell);
-            // A cell without samples can only be a failed one.
-            auto edited = json;
-            const auto at = edited.find("\"passed\": false");
-            REQUIRE(at != std::string::npos);
-            edited.replace(at, 15, "\"passed\": true");
+            const auto record = written(cell);
+            const bool alone = run.streams_us.size() == 1;
+            CHECK(refusal(record, 128) ==
+                  (alone ? A2Refusal::MoreInstancesThanMeasured : A2Refusal::FailedCell));
+            // One failed instance refuses the whole rate, four only their own shape.
+            CHECK(refusal(record, 64) == (alone ? A2Refusal::FailedCell : A2Refusal::None));
+            // The same cell as a passed one with nothing missed: only the one
+            // without times is refused.
+            auto edited = record.json;
+            const auto replace = [&](const std::string& from_text, const char* to) {
+                const auto at = edited.find(from_text);
+                REQUIRE(at != std::string::npos);
+                edited.replace(at, from_text.size(), to);
+            };
+            replace("\"passed\": false", "\"passed\": true");
+            replace("\"missed\": " + std::to_string(run.missed), "\"missed\": 0");
             CHECK(read_a2_calibration(edited, A2SyntheticRecords::Accept).refusal ==
-                  A2Refusal::UnreadableRecord);
+                  (from == 2 ? A2Refusal::UnreadableRecord : A2Refusal::None));
         }
     }
     // A GPU that is lost or changes refuses too. That still voids the record.
@@ -595,6 +607,10 @@ TEST_CASE("An overloaded A2 cell fails alone and the others stay in the record",
     CHECK(cell->refused);
     CHECK(cell->error == "a stream's device or model changed during the run");
     CHECK(written(cell).json.empty());
+    // The optional cells are for the report only, whatever happens in them.
+    const auto record = written(cell, true);
+    CHECK(refusal(record, 64) == A2Refusal::None);
+    CHECK(refusal(record, 128) == A2Refusal::HostCellNotMeasured);
 }
 
 TEST_CASE("An A2 cell can end at its first failure with the same verdict",

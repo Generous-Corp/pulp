@@ -59,6 +59,9 @@ cause.
 block with the CPU model. It fails on staged memory, a missing GPU or a build
 without a clean source stamp. It does not measure the node's own worker thread.
 While a plug-in runs, the deadline check on each block covers that part.
+Every host rate and buffer size is measured with four instances, which stand for
+one to four, and every rate also with one, which can be slower than four. If one
+instance fails, or was not measured, A2 stays on the CPU model at that rate.
 
 No measured record exists yet, and a library built without
 `PULP_GPU_AUDIO_STAMP_SOURCE` refuses every record. So no product runs A2 on the

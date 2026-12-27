@@ -226,6 +226,42 @@ TEST_CASE("An A2 host cell needs enough passing evidence and enough time",
     CHECK(refusal({48000, 128, 2}, 2'520'000) == A2Refusal::None);
     CHECK(refusal({48000, 128, 2}, 2'519'999) == A2Refusal::DeadlineTooTight);
 
+    // Four instances in two buffer sizes, and one instance in one of them.
+    const auto cell = [&](std::uint32_t block, std::uint32_t instances, std::uint64_t worst_us) {
+        return A2CalibrationCell{.host = {48000, block, instances},
+                                 .paced_callbacks = kA2MinimumPacedQuanta,
+                                 .paced_quanta = kA2MinimumPacedQuanta * instances,
+                                 .worst_us = worst_us,
+                                 .passed = true};
+    };
+    const auto with = [&](auto change, A2HostCell host = {48000, 64, 4},
+                          std::uint64_t time_ns = kAmpleNs) {
+        auto record = *result.record;
+        record.cells = {cell(128, 4, 2'000), cell(64, 4, 2'000), cell(128, 1, 3'000)};
+        change(record.cells);
+        return a2_calibration_refusal(&record, synthetic_machine(), host, time_ns);
+    };
+    using Cells = std::vector<A2CalibrationCell>;
+    const auto as_is = [](Cells&) {};
+    for (std::uint32_t count = 1; count <= 5; ++count)
+        CHECK(with(as_is, {48000, 64, count}) ==
+              (count <= 4 ? A2Refusal::None : A2Refusal::MoreInstancesThanMeasured));
+    // The slower single instance counts at its whole rate: 3,000 us and 20 %.
+    CHECK(with(as_is, {48000, 64, 4}, 3'600'000) == A2Refusal::None);
+    CHECK(with(as_is, {48000, 64, 4}, 3'599'999) == A2Refusal::DeadlineTooTight);
+    CHECK(with([](Cells& c) { c.pop_back(); }) == A2Refusal::HostCellNotMeasured);
+    CHECK(with([](Cells& c) { c[2].host.sample_rate = 44100; }) == A2Refusal::HostCellNotMeasured);
+    CHECK(with([](Cells& c) { c[2].passed = false; }) == A2Refusal::FailedCell);
+    CHECK(with([](Cells& c) { --c[2].paced_quanta; }) == A2Refusal::TooFewSamples);
+    CHECK(with([](Cells& c) { c[1].passed = false; }) == A2Refusal::FailedCell);
+    // Four instances that failed in another buffer size say nothing about this
+    // one. Any count that failed in this one does.
+    CHECK(with([](Cells& c) { c[0].passed = false; }) == A2Refusal::None);
+    CHECK(with([&](Cells& c) {
+              c.push_back(cell(64, 8, 2'000));
+              c.back().passed = false;
+          }) == A2Refusal::FailedCell);
+
     const auto edited = [&](const std::string& text) {
         const auto changed = read(text);
         REQUIRE(changed.record);

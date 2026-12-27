@@ -276,36 +276,50 @@ A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
 
     // The measured count that covers this one with the fewest extra instances.
     const A2CalibrationCell* match = nullptr;
-    bool host_measured = false;
+    // One instance alone can be slower than several, so every host rate also
+    // needs its single-instance cells, whatever their buffer size.
+    const auto alone = [&](const A2CalibrationCell& candidate) {
+        return candidate.host.sample_rate == cell.sample_rate && candidate.host.instances == 1;
+    };
+    bool host_measured = false, alone_measured = false, failed = false;
     for (const auto& candidate : record->cells) {
-        if (candidate.host.sample_rate != cell.sample_rate ||
-            candidate.host.block_size != cell.block_size)
+        const bool same_host = candidate.host.sample_rate == cell.sample_rate &&
+                               candidate.host.block_size == cell.block_size;
+        alone_measured = alone_measured || alone(candidate);
+        failed = failed || ((same_host || alone(candidate)) && !candidate.passed);
+        if (!same_host)
             continue;
         host_measured = true;
         if (candidate.host.instances >= cell.instances &&
             (match == nullptr || candidate.host.instances < match->host.instances))
             match = &candidate;
     }
-    if (!host_measured || cell.instances == 0)
+    if (!host_measured || !alone_measured || cell.instances == 0)
         return A2Refusal::HostCellNotMeasured;
     if (match == nullptr)
         return A2Refusal::MoreInstancesThanMeasured;
     // First, because a failed cell ends early and has too few samples as well.
-    if (!match->passed)
+    if (failed)
         return A2Refusal::FailedCell;
-    if (match->paced_callbacks < kA2MinimumPacedCallbacks ||
-        match->paced_quanta / match->host.instances < kA2MinimumPacedQuanta)
-        return A2Refusal::TooFewSamples;
+    std::uint64_t worst_us = 0;
+    for (const auto& used : record->cells) {
+        if (&used != match && !alone(used))
+            continue;
+        if (used.paced_callbacks < kA2MinimumPacedCallbacks ||
+            used.paced_quanta / used.host.instances < kA2MinimumPacedQuanta)
+            return A2Refusal::TooFewSamples;
+        worst_us = std::max(worst_us, used.worst_us);
+    }
     if (time_available_ns == 0)
         return A2Refusal::NoCallbackTiming;
     // needed = worst * 1000 ns * (100 + reserve) / 100
     constexpr auto kScale = 10 * (100 + kA2ReservePercent);
-    if (match->worst_us > time_available_ns / kScale)
+    if (worst_us > time_available_ns / kScale)
         return A2Refusal::DeadlineTooTight;
     if (!same_gpu(measured, running))
         return A2Refusal::WrongGpu;
     if (needed_ns != nullptr)
-        *needed_ns = match->worst_us * kScale;
+        *needed_ns = worst_us * kScale;
     return A2Refusal::None;
 }
 

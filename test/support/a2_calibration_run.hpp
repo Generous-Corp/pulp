@@ -207,6 +207,8 @@ struct ReportInput {
     EngineFacts facts;
     std::string model_sha256;
     std::vector<CellResult> cells;
+    // Shown in the report as well, but never in the record.
+    std::vector<CellResult> diagnostic;
     struct Throughput {
         std::uint32_t instances = 0;
         ThroughputResult result;

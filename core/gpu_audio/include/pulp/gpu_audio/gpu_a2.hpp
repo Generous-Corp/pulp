@@ -165,12 +165,13 @@ enum class GpuA2Refusal : std::uint8_t {
     WrongHardwareModel,
     /// Another macOS build. An update turns A2 off until it is measured again.
     WrongMacosBuild,
-    /// This host rate and buffer size were not measured, or the caller stated
-    /// no instance count.
+    /// This host rate and buffer size were not measured, the record has no
+    /// single instance at this rate, or the caller stated no instance count.
     HostCellNotMeasured,
     MoreInstancesThanMeasured,
-    /// The measurement of this host cell found wrong, late or missing output, or
-    /// the GPU fell so far behind that it took no further block.
+    /// The measurement of this host cell, or of a single instance at this rate,
+    /// found wrong, late or missing output, or the GPU fell so far behind that it
+    /// took no further block.
     FailedCell,
     TooFewSamples,
     /// The setup states no callback gap, or a running block came without its

@@ -142,7 +142,14 @@ TEST_CASE("The calibration run measures the real A2 session",
     } else if (cells[0]->passed()) {
         const auto read = detail::read_a2_calibration(record.json);
         REQUIRE(read.record);
-        CHECK(detail::a2_calibration_refusal(read.record.get(), facts.target, cells[0]->host,
-                                             1'000'000'000) == GpuA2Refusal::TooFewSamples);
+        const auto refusal = [&](const detail::A2CalibrationRecord& known) {
+            return detail::a2_calibration_refusal(&known, facts.target, cells[0]->host,
+                                                  1'000'000'000);
+        };
+        CHECK(refusal(*read.record) == GpuA2Refusal::HostCellNotMeasured);
+        auto with_single = *read.record;
+        with_single.cells.push_back(with_single.cells[0]);
+        with_single.cells.back().host.instances = 1;
+        CHECK(refusal(with_single) == GpuA2Refusal::TooFewSamples);
     }
 }
