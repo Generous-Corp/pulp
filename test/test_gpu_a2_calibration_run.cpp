@@ -317,3 +317,73 @@ TEST_CASE("An A2 record is eligible after five paced minutes and not after a smo
     CHECK(refusal(kA2MinimumPacedQuanta) == A2Refusal::None);
     CHECK(refusal(kA2MinimumPacedQuanta, {.wrong = 5'000}) == A2Refusal::FailedCell);
 }
+
+TEST_CASE("A back-to-back A2 run keeps the slots full and checks every result",
+          "[gpu_audio][a2][calibration][run]") {
+    const auto run = [](std::uint32_t slots, Faults faults = {}, int streams = 1) {
+        Rig rig;
+        for (int i = 0; i < streams; ++i)
+            rig.add(faults, 1'000'000);
+        return run_back_to_back(rig.streams, 100, slots, 1e-4f, rig.clock);
+    };
+    const auto one = run(1);
+    CHECK(one.quanta == 100);
+    CHECK(one.failed == 0);
+    CHECK(one.error.empty());
+    // One 2,667 us quantum per millisecond, less the polling step.
+    CHECK(one.times_realtime(1) > 2.5);
+    CHECK(one.times_realtime(1) < 2.7);
+    // The fake runs submissions side by side, so two slots double it.
+    CHECK(run(2).times_realtime(1) > 1.9 * one.times_realtime(1));
+    const auto four = run(1, {}, 4);
+    CHECK(four.quanta == 400);
+    CHECK(four.times_realtime(4) < 2.7);
+
+    CHECK(run(2, {.wrong = 40}).failed == 1);
+    CHECK(run(2, {.not_a_number = 40}).failed == 1);
+    CHECK(run(2, {.failed = 40}).failed == 1);
+    CHECK_FALSE(run(2, {.refused = 40}).error.empty());
+    CHECK_FALSE(run(2, {.skipped = 40}).error.empty());
+    const auto lost = run(2, {.lost = 40});
+    CHECK_FALSE(lost.error.empty());
+    CHECK(lost.failed == 60);
+}
+
+TEST_CASE("The A2 calibration run keeps pace on the real clock",
+          "[gpu_audio][a2][calibration][run]") {
+    // The engine answers at once, so only the pacing takes time.
+    class Instant final : public Engine {
+      public:
+        EngineFacts facts() const override {
+            return {};
+        }
+        bool submit(std::span<const float> input, std::uint64_t sequence, std::uint64_t) override {
+            output_.assign(input.size(), 0.0f);
+            model_.process(input, output_);
+            sequence_ = sequence;
+            return true;
+        }
+        void service(std::uint64_t) override {}
+        std::optional<Delivery> receive(std::span<float> output) override {
+            if (!sequence_)
+                return std::nullopt;
+            std::copy(output_.begin(), output_.end(), output.begin());
+            return Delivery{*std::exchange(sequence_, std::nullopt), true};
+        }
+
+      private:
+        FakeModel model_;
+        std::vector<float> output_;
+        std::optional<std::uint64_t> sequence_;
+    };
+    Instant engine;
+    FakeModel model;
+    SteadyClock clock;
+    const std::vector<Stream> streams{{&engine, &model}};
+    const auto start = clock.now_ns();
+    const auto result = run_paced_cell({.measured_quanta = 32}, streams, clock);
+    // A loaded host can only make this slower, so there is no upper bound.
+    CHECK(clock.now_ns() - start >= 31 * 2'666'666ull);
+    CHECK(result.error.empty());
+    CHECK(result.invalid == 0);
+}

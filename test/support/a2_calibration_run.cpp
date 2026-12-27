@@ -3,9 +3,11 @@
 #include <choc/text/choc_JSON.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <thread>
 
 namespace pulp::test::a2 {
 namespace {
@@ -59,6 +61,16 @@ bool same_device(const EngineFacts& a, const EngineFacts& b) {
 }
 
 } // namespace
+
+std::uint64_t SteadyClock::now_ns() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
+
+void SteadyClock::pause() {
+    std::this_thread::sleep_for(std::chrono::microseconds(20));
+}
 
 std::uint64_t CellResult::quanta() const {
     std::uint64_t total = 0;
@@ -204,6 +216,82 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
     }
     for (const auto& state : states)
         result.missed += state.in_flight.size();
+    return result;
+}
+
+double ThroughputResult::times_realtime(std::uint32_t streams) const {
+    if (elapsed_ns == 0 || streams == 0)
+        return 0.0;
+    const auto audio_ns = static_cast<double>(quanta) / streams * kQuantumFrames * kSecondNs /
+                          static_cast<double>(kModelRate);
+    return audio_ns / static_cast<double>(elapsed_ns);
+}
+
+ThroughputResult run_back_to_back(std::span<const Stream> streams, std::uint64_t quanta_per_stream,
+                                  std::uint32_t slots, float tolerance, Clock& clock) {
+    ThroughputResult result;
+    if (streams.empty() || quanta_per_stream == 0 || slots == 0) {
+        result.error = "invalid plan";
+        return result;
+    }
+    // Inputs and expected outputs come first, so the CPU model is not timed.
+    struct Work {
+        std::vector<float> input, expected;
+        std::uint64_t submitted = 0, received = 0;
+    };
+    const auto frames = static_cast<std::size_t>(quanta_per_stream) * kQuantumFrames;
+    std::vector<Work> work(streams.size());
+    const auto quantum = [](std::vector<float>& samples, std::uint64_t index) {
+        return std::span(samples).subspan(static_cast<std::size_t>(index) * kQuantumFrames,
+                                          kQuantumFrames);
+    };
+    for (std::size_t i = 0; i < streams.size(); ++i) {
+        work[i].input.resize(frames);
+        work[i].expected.resize(frames);
+        Noise(i).fill(work[i].input);
+        for (std::uint64_t q = 0; q < quanta_per_stream; ++q)
+            streams[i].reference->process(quantum(work[i].input, q), quantum(work[i].expected, q));
+    }
+
+    std::vector<float> output(kQuantumFrames);
+    const auto total = quanta_per_stream * streams.size();
+    const auto start = clock.now_ns();
+    auto last_progress = start;
+    while (result.quanta + result.failed < total) {
+        for (std::size_t i = 0; i < streams.size(); ++i) {
+            auto& engine = *streams[i].engine;
+            auto& mine = work[i];
+            while (mine.submitted < quanta_per_stream && mine.submitted - mine.received < slots) {
+                // No callback waits for this result, so it is never due.
+                if (!engine.submit(quantum(mine.input, mine.submitted), mine.submitted,
+                                   std::numeric_limits<std::uint64_t>::max())) {
+                    result.error = "a stream refused a quantum";
+                    return result;
+                }
+                ++mine.submitted;
+            }
+            engine.service(clock.now_ns());
+            while (const auto delivery = engine.receive(output)) {
+                if (mine.received == mine.submitted || delivery->sequence != mine.received) {
+                    result.error = "a stream delivered a quantum out of order";
+                    return result;
+                }
+                const auto expected = quantum(mine.expected, mine.received++);
+                bool correct = delivery->succeeded;
+                for (std::size_t frame = 0; frame < kQuantumFrames; ++frame)
+                    correct = std::abs(output[frame] - expected[frame]) <= tolerance && correct;
+                ++(correct ? result.quanta : result.failed);
+                last_progress = clock.now_ns();
+            }
+        }
+        if (clock.now_ns() - last_progress > kSecondNs) {
+            result.failed = total - result.quanta;
+            result.error = "a stream stopped delivering";
+            break;
+        }
+        clock.pause();
+    }
+    result.elapsed_ns = clock.now_ns() - start;
     return result;
 }
 

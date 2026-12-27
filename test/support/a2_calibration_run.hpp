@@ -59,6 +59,12 @@ class Clock {
     virtual void pause() = 0;
 };
 
+class SteadyClock final : public Clock {
+  public:
+    std::uint64_t now_ns() override;
+    void pause() override;
+};
+
 struct Stream {
     Engine* engine = nullptr;
     Reference* reference = nullptr;
@@ -100,10 +106,24 @@ struct CellResult {
 std::uint64_t callback_start_ns(const CellPlan&, std::uint64_t index);
 std::uint64_t quanta_through(const CellPlan&, std::uint64_t index);
 
-// Runs every stream at once at the real callback rate. Every quantum of a
-// callback has the same submission time, and is due when the callback that takes
+// Runs every stream at once at the real callback rate. The quanta of one
+// callback are submitted together, and each is due when the callback that takes
 // it starts.
 CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+
+// Back to back, with every slot kept full. It shows how much room there is. It
+// says nothing about deadlines, so it is a type that write_record cannot take.
+struct ThroughputResult {
+    std::uint64_t quanta = 0; // correct ones, all streams together
+    std::uint64_t failed = 0; // wrong, failed or never delivered
+    std::uint64_t elapsed_ns = 0;
+    std::string error;
+
+    // Audio time produced per second of real time, for each stream.
+    double times_realtime(std::uint32_t streams) const;
+};
+ThroughputResult run_back_to_back(std::span<const Stream>, std::uint64_t quanta_per_stream,
+                                  std::uint32_t slots, float tolerance, Clock&);
 
 struct RecordResult {
     std::string json; // empty when refused
