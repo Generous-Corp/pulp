@@ -1,11 +1,18 @@
 {
  "name": "pulp-test-group-core-gpu-audio-private",
  "record": {
-  "data": "none",
-  "inputs": [],
+  "data": "declared",
+  "detected_sources": [
+   "test/test_gpu_a2_calibration_record.cpp"
+  ],
+  "inputs": [
+   "test/fixtures/gpu_audio/a2_calibration"
+  ],
   "kind": "compiled",
   "runtime_targets": [],
-  "sources": [],
+  "sources": [
+   "test/test_gpu_a2_calibration_record.cpp"
+  ],
   "spawning_sources": [
    "test/test_neural_model_manifest.cpp"
   ],

@@ -10,6 +10,7 @@
 #include "detail/shared_io_stamped_bridge.hpp"
 #include "detail/shared_io_watchdog.hpp"
 
+#include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <pulp/gpu_audio/gpu_neural_realtime_node.hpp>
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace pulp::gpu_audio {
@@ -30,6 +32,26 @@ std::uint64_t now_ns() noexcept {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                           std::chrono::steady_clock::now().time_since_epoch())
                                           .count());
+}
+
+// The earliest time a callback can take the result of the block submitted now,
+// which is `lead_blocks` blocks later. Blocks left in this callback run at once,
+// so a result due among them has no time at all; the rest wait for whole
+// callbacks, each at least the stated gap after the one before it.
+// Zero when the timing is absent or cannot be true.
+std::uint64_t delivery_deadline_ns(const GpuAudioCallbackTiming& timing, std::uint32_t lead_blocks,
+                                   std::uint64_t now) noexcept {
+    const auto start = timing.callback_start_ns;
+    const auto gap = timing.min_callback_gap_ns;
+    const auto most = timing.max_blocks_per_callback;
+    if (start == 0 || start > now || gap == 0 || timing.blocks_after >= most)
+        return 0;
+    if (lead_blocks <= timing.blocks_after)
+        return start;
+    const std::uint64_t callbacks = (lead_blocks - timing.blocks_after - 1) / most + 1;
+    if (gap > (UINT64_MAX - start) / callbacks)
+        return 0;
+    return start + callbacks * gap;
 }
 
 } // namespace
@@ -81,6 +103,7 @@ struct GpuNeuralRealtimeNode::Impl {
     std::unique_ptr<Bridge> bridge;
     detail::SharedIoTelemetry telemetry;
     std::vector<float> callback_input, callback_output;
+    GpuAudioCallbackTiming callback_timing; // callback only; for the next process()
     std::vector<Pending> pending_ring;
     Bridge::Callback callback;
     std::size_t pending_head = 0, pending_count = 0;
@@ -946,7 +969,8 @@ bool GpuNeuralRealtimeNode::bind_realtime_path(detail::RealtimeGpuNodeBinding& b
                         .delivered = &GpuNeuralRealtimeNode::delivered,
                         .next_sequence = &GpuNeuralRealtimeNode::next_sequence,
                         .health = &GpuNeuralRealtimeNode::health,
-                        .offline_render = &GpuNeuralRealtimeNode::offline_render};
+                        .offline_render = &GpuNeuralRealtimeNode::offline_render,
+                        .callback_timing = &GpuNeuralRealtimeNode::callback_timing};
     return true;
 }
 
@@ -1078,11 +1102,18 @@ std::uint64_t GpuNeuralRealtimeNode::next_sequence(void* self) noexcept {
     return s.bridge ? s.bridge->next_sequence() : s.cpu_next_sequence;
 }
 
+void GpuNeuralRealtimeNode::callback_timing(void* self,
+                                            const GpuAudioCallbackTiming& timing) noexcept {
+    static_cast<GpuNeuralRealtimeNode*>(self)->impl_->callback_timing = timing;
+}
+
 std::uint8_t GpuNeuralRealtimeNode::process(void* self, const audio::BufferView<const float>& input,
                                             audio::BufferView<float>& output, std::uint32_t n,
                                             std::uint64_t sequence, bool valid,
                                             std::uint64_t start) noexcept {
     auto& s = *static_cast<GpuNeuralRealtimeNode*>(self)->impl_;
+    // One timing serves one block, so a later call without any has none.
+    const auto timing = std::exchange(s.callback_timing, {});
     if (!s.prepared)
         return detail::kRealtimeGpuMissed;
     const bool shape_ok = valid && n == s.block_size() &&
@@ -1120,7 +1151,9 @@ std::uint8_t GpuNeuralRealtimeNode::process(void* self, const audio::BufferView<
         if (replaced != 0)
             s.sanitized_samples.fetch_add(replaced, std::memory_order_relaxed);
     }
-    s.callback = s.bridge->begin_callback(s.callback_input, sequence, start);
+    s.callback =
+        s.bridge->begin_callback(s.callback_input, sequence, start,
+                                 delivery_deadline_ns(timing, s.config.lead_blocks, start));
     const auto delivery = s.bridge->consume_output(s.callback, s.callback_output, nullptr, true);
     // Consumption is over: the watchdog may count this block.
     s.callback_next.store(sequence + 1, std::memory_order_release);
@@ -1168,6 +1201,7 @@ std::uint32_t GpuNeuralRealtimeNode::service(void* self, std::uint64_t) noexcept
         if (!input)
             break;
         const auto stamp = input->stamp();
+        const auto deadline_ns = input->deadline_ns();
         if (stamp.epoch != s.bridge->delivery_epoch() || stamp.sequence != s.next_input) {
             s.fail(detail::SharedIoRecoveryReason::SequenceGap, stamp.sequence);
             (void)s.bridge->release_input(*input);
@@ -1189,7 +1223,8 @@ std::uint32_t GpuNeuralRealtimeNode::service(void* self, std::uint64_t) noexcept
                                            .output_channels = s.config.channels,
                                            .frames = n,
                                            .input_channel_stride = n,
-                                           .output_channel_stride = n};
+                                           .output_channel_stride = n,
+                                           .deadline_ns = deadline_ns};
         if (s.model->backend->enqueue(block) != detail::StreamingAdmission::Accepted) {
             // A rejected block carries no backend terminal; retire it here.
             pending.done = true;
