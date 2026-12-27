@@ -491,6 +491,10 @@ class SharedIoArena {
     std::vector<RejectedSubmission> rejected_submissions_;
     std::shared_ptr<SharedIoTerminalInbox> terminal_inbox_;
     std::unique_ptr<SharedIoPreparedProgram> program_;
+    // A program that refused release remains the owner of its prepared
+    // resources. Do not open a new ledger epoch until the same release
+    // operation succeeds on a later host-quiescent retry.
+    bool program_release_failed_ = false;
     bool prepared_ = false;
 };
 

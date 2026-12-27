@@ -577,6 +577,7 @@ COMPILED_SDK_MODULES = {
     "tools/cmake/PulpSdl3Linux.cmake": "sets the SDL3 options the Linux SDK links",
     "tools/cmake/PulpSimdSupport.cmake": "selects the SIMD target pulp-runtime compiles for",
     "tools/cmake/PulpSkiaCache.cmake": "selects the Skia cache generation the SDK links",
+    "tools/cmake/PulpSourceStamp.cmake": "compiles the source commit into pulp-gpu-audio when that option is on",
     "tools/cmake/PulpTracing.cmake": "defines pulp-tracing, which pulp-runtime links publicly and the SDK exports",
     "tools/cmake/PulpV8ConsumerDefines.cmake": "applies the V8 consumer defines the V8 engine compiles with",
     "tools/cmake/PulpV8Windows.cmake": "applies the Windows V8 consumer ABI contract",

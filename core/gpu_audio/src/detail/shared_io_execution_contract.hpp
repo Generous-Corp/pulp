@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <limits>
 
-#include <pulp/gpu_audio/gpu_audio_node.hpp>
+#include <pulp/gpu_audio/gpu_audio_types.hpp>
 
 namespace pulp::gpu_audio::detail {
 

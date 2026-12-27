@@ -145,6 +145,7 @@ nav:
       - Module Reference: reference/modules.md
   - CLI & CMake:
       - CLI Reference: reference/cli.md
+      - SDK Public Surface: reference/sdk-public-surface.md
       - CMake Reference: reference/cmake.md
       - API Reference: api-reference.md
   - Packages:

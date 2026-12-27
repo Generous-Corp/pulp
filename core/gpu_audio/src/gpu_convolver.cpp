@@ -57,6 +57,13 @@ struct GpuConvolver::StagedReadbackState {
     // The transport's worker-pipelining opt-in; detached by ~GpuConvolver.
     std::shared_ptr<detail::WorkerPipelineLink> pipeline_link;
 
+    // See set_staged_clock(). Every staged async decision reads this one clock.
+    StagedClockFn clock = [](void*) { return std::chrono::steady_clock::now(); };
+    void* clock_context = nullptr;
+    std::chrono::steady_clock::time_point now() const {
+        return clock(clock_context);
+    }
+
     // Settings made before prepare(); survive re-preparation.
     GpuConvolverStagedBreaker breaker{};
 
@@ -1343,8 +1350,8 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
         const auto period = std::chrono::nanoseconds(static_cast<std::uint64_t>(block_) *
                                                      1'000'000'000ull / sample_rate_);
         const auto due_at = due.submitted + period * pipeline;
-        if (std::chrono::steady_clock::now() < due_at) {
-            while (!due.done && std::chrono::steady_clock::now() < due_at)
+        if (staged.now() < due_at) {
+            while (!due.done && staged.now() < due_at)
                 (void)gpu_->poll_readbacks();
             // One last poll once the due time has passed, so a thread that
             // was preempted across it still collects a result that landed.
@@ -1424,7 +1431,7 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
     // CPU blocks. Past that tail it is idle and costs nothing.
     if (gpu_ok && staged.cpu_tail_blocks == 0)
         return;
-    const auto cpu_t0 = std::chrono::steady_clock::now();
+    const auto cpu_t0 = staged.now();
     audio::BufferView<const float> zero_in(staged.zero_ptrs.data(), channels_, n);
     audio::BufferView<const float> due_in(due.input_ptrs.data(), channels_, n);
     audio::BufferView<float> cpu_view(staged.cpu_out_ptrs.data(), channels_, n);
@@ -1444,10 +1451,8 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
         for (auto& fallback : worker_fallback_)
             fallback.reset();
     }
-    const auto cpu_ns =
-        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                       std::chrono::steady_clock::now() - cpu_t0)
-                                       .count());
+    const auto cpu_ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(staged.now() - cpu_t0).count());
     staged.cpu_block_ns = staged.cpu_block_ns == 0
                               ? cpu_ns
                               : staged.cpu_block_ns - staged.cpu_block_ns / 8 + cpu_ns / 8;
@@ -1459,6 +1464,11 @@ std::uint32_t GpuConvolver::staged_pipeline_depth() const noexcept {
                    provider_policy_ != ProviderPolicy::StagedBlocking && latency_blocks_ >= 2
                ? latency_blocks_ - 1u
                : 0u;
+}
+
+void GpuConvolver::set_staged_clock(StagedClockFn now, void* context) noexcept {
+    staged_readback_->clock = now;
+    staged_readback_->clock_context = context;
 }
 
 void GpuConvolver::configure_staged_pipeline() {
@@ -1591,7 +1601,7 @@ void GpuConvolver::submit_staged_readback(StagedReadbackState& staged, std::size
     // A rejected submit (in-flight cap reached, no plan) never fires its
     // callback; the slot stays not-done and is judged a miss when due.
     slot.id = id;
-    slot.submitted = std::chrono::steady_clock::now();
+    slot.submitted = staged.now();
 }
 
 bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest) {
@@ -1603,8 +1613,8 @@ bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest
     const auto deadline_ns =
         period_ns > reserve_ns + kStagedWaitFloorNs ? period_ns - reserve_ns : kStagedWaitFloorNs;
     const auto deadline = std::chrono::microseconds(deadline_ns / 1000ull);
-    const auto give_up = std::chrono::steady_clock::now() +
-                         std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
+    const auto give_up =
+        staged.now() + std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
 
     staged.done = false;
     staged.status = render::GpuCompute::ReadbackStatus::Failed;
@@ -1627,7 +1637,7 @@ bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest
 
     while (!staged.done) {
         (void)gpu_->poll_readbacks();
-        if (staged.done || std::chrono::steady_clock::now() >= give_up)
+        if (staged.done || staged.now() >= give_up)
             break;
     }
     const bool ok = staged.done && staged.status == render::GpuCompute::ReadbackStatus::Success;

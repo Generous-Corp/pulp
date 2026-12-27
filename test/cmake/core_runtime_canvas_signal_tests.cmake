@@ -910,6 +910,17 @@ pulp_add_test_suite(pulp-test-neural-model-manifest GROUP pulp-test-group-core-g
     SOURCES test_neural_model_manifest.cpp
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
+# This build and this machine, as a calibration record must name them.
+pulp_add_test_suite(pulp-test-gpu-a2-running-facts GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_running_facts.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+add_test(NAME pulp-source-stamp
+    COMMAND ${CMAKE_COMMAND}
+        "-DSTAMP=${CMAKE_SOURCE_DIR}/tools/cmake/PulpSourceStamp.cmake"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/source_stamp_test"
+        -P "${CMAKE_CURRENT_LIST_DIR}/test_source_stamp.cmake")
+
 pulp_add_test_suite(pulp-test-gpu-a2-calibration-record GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_a2_calibration_record.cpp
     LIBRARIES pulp::gpu-audio
@@ -917,6 +928,12 @@ pulp_add_test_suite(pulp-test-gpu-a2-calibration-record GROUP pulp-test-group-co
 pulp_test_data(pulp-test-gpu-a2-calibration-record
     PATHS test/fixtures/gpu_audio/a2_calibration
     SOURCES test_gpu_a2_calibration_record.cpp)
+
+pulp_add_test_suite(pulp-test-gpu-a2-calibration-run GROUP pulp-test-group-core-gpu-audio-private
+    SOURCES test_gpu_a2_calibration_run.cpp support/a2_calibration_run.cpp
+            support/a2_calibration_fixture.cpp
+    LIBRARIES pulp::gpu-audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
 # Keep this adapter on its own test binary so the callback contract is enforced
 # by the same allocation/lock trap as the model-neutral streaming contract.
@@ -1425,7 +1442,9 @@ if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
     set(_pulp_sdl_standalone ${CMAKE_SOURCE_DIR}/core/format/src/standalone_contract_editor_sdl)
     pulp_add_test_suite(pulp-test-standalone-contract-editor-sdl
         SOURCES test_standalone_contract_editor_sdl_events.cpp
+            test_standalone_contract_editor_sdl_window.cpp
             ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
+            ${_pulp_sdl_standalone}_window.cpp
         LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
         INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
 endif()
@@ -1794,6 +1813,7 @@ pulp_add_test_suite(pulp-test-gpu-audio-header-standalone
             test_gpu_audio_header_standalone_program.cpp
             test_gpu_audio_header_standalone_provider_pool.cpp
             test_gpu_audio_header_standalone_availability.cpp
+            test_gpu_audio_header_standalone_types.cpp
             test_gpu_audio_header_standalone_unavailable_reason.cpp
     GROUP pulp-test-group-core-gpu-audio-private)
 
