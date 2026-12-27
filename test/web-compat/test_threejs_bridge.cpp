@@ -1,12 +1,13 @@
+#include "../support/unique_temp_dir.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include "test_helpers.hpp"
 #if defined(__APPLE__)
 #include "../mac_window_harness.hpp"
 #include <TargetConditionals.h>
 #endif
-#include "include/core/SkData.h"
-#include "include/core/SkImage.h"
-#include "include/core/SkImageInfo.h"
+#include <include/core/SkData.h>
+#include <include/core/SkImage.h>
+#include <include/core/SkImageInfo.h>
 #include <pulp/canvas/skia_canvas.hpp>
 #include <pulp/render/skia_surface.hpp>
 #include <pulp/view/canvas_widget.hpp>
@@ -290,12 +291,13 @@ TEST_CASE("Three.js GLB fetch contract reads local bytes before GLTF parse", "[t
         SKIP("V8 is required for native Three.js GLB fetch smoke");
     }
 
-    const auto glb_path = std::filesystem::temp_directory_path()
-        / "pulp-threejs-gltf-fetch" / "BoxTextured.glb";
+    const pulp::test::ScopedTempDir assets("pulp-threejs-gltf-fetch");
+    const auto glb_path = assets.path / "BoxTextured.glb";
     const auto glb_bytes = make_minimal_glb();
     write_binary_file(glb_path, glb_bytes);
 
     NativeV8Environment env(64, 64);
+    env.bridge->set_asset_roots({assets.path});
     env.bridge->load_script("");
 
     const auto generic_path = glb_path.generic_string();
@@ -408,7 +410,6 @@ TEST_CASE("Three.js GLB fetch contract reads local bytes before GLTF parse", "[t
     REQUIRE(state.find("\"sceneCount\":1") != std::string::npos);
     REQUIRE(state.find("\"defaultSceneType\":\"Group\"") != std::string::npos);
 
-    std::filesystem::remove(glb_path);
 }
 
 TEST_CASE("Three.js DataTexture material samples uploaded texture bytes on native WebGPU", "[threejs][gpu][texture][datatexture]") {
@@ -696,8 +697,8 @@ TEST_CASE("Three.js GLTF scene keeps resize, pointer drag, and wheel input live"
         SKIP("Native Dawn adapter unavailable on this host/backend");
     }
 
-    const auto glb_path = std::filesystem::temp_directory_path()
-        / "pulp-threejs-gltf-input" / "BoxTextured.glb";
+    const pulp::test::ScopedTempDir assets("pulp-threejs-gltf-input");
+    const auto glb_path = assets.path / "BoxTextured.glb";
     const auto glb_bytes = make_minimal_glb();
     write_binary_file(glb_path, glb_bytes);
 
@@ -706,6 +707,7 @@ TEST_CASE("Three.js GLTF scene keeps resize, pointer drag, and wheel input live"
         + (generic_path.empty() || generic_path.front() == '/' ? "" : "/")
         + generic_path;
 
+    env.bridge->set_asset_roots({assets.path});
     env.bridge->load_script("");
 
     bool module_completed = false;
@@ -908,7 +910,6 @@ TEST_CASE("Three.js GLTF scene keeps resize, pointer drag, and wheel input live"
     REQUIRE(eval_i32(env.engine, "globalThis.__pulpGltfInputState.cameraZAfter !== globalThis.__pulpGltfInputState.cameraZBefore ? 1 : 0") == 1);
     REQUIRE(eval_i32(env.engine, "Math.abs(globalThis.__pulpGltfInputState.cameraAspectAfterResize - (128/112)) < 0.0001 ? 1 : 0") == 1);
 
-    std::filesystem::remove(glb_path);
 }
 
 TEST_CASE("Three.js native smoke initializes and renders through the Dawn-backed bridge", "[threejs][gpu][phase13]") {
