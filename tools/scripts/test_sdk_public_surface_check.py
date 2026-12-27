@@ -97,9 +97,9 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._commit("base")
         self.base = self._git("rev-parse", "HEAD").strip()
 
-    def _git(self, *args: str) -> str:
+    def _git(self, *args: str, stdin: str | None = None) -> str:
         result = subprocess.run(["git", *args], cwd=self.root, text=True, encoding="utf-8",
-                                errors="replace", env=self.env, capture_output=True, check=True)
+                                errors="replace", env=self.env, input=stdin, capture_output=True, check=True)
         return result.stdout
 
     def _write(self, relative: str, text: str) -> None:
@@ -351,27 +351,27 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write(CENSUS, json.dumps(data))
         # Git's index represents both file modes on filesystems without symlinks
         # or executable bits. These must fail even with core.filemode=false.
-        self._write(path, "one.hpp")
-        self._git("add", ".")
-        oid = self._git("rev-parse", ":" + path).strip()
-        self._git("update-index", "--cacheinfo", "120000", oid, path)
-        self._git("commit", "-qm", "symlink header")
+        self._commit_links(path, target="one.hpp")
         self.assertIn("not a regular Git blob", str(self._check()))
 
-    def _commit_link(self, path):
-        self._write(path, "unexamined")
+    def _commit_links(self, *paths: str, target: str = "unexamined") -> None:
+        # Commit each set in one tree. A checker that stops at the first link
+        # must fail the assertions for the other paths in that tree.
         self._git("add", ".")
-        blob = self._git("rev-parse", ":" + path).strip()
-        self._git("update-index", "--cacheinfo", "120000", blob, path)
-        self._git("commit", "-qm", "link " + path)
+        blob = self._git("hash-object", "-w", "--stdin", stdin=target).strip()
+        rows = "".join(f"120000 {blob}\t{path}\n" for path in paths)
+        self._git("update-index", "--index-info", stdin=rows)
+        self._git("commit", "-qm", "links " + ", ".join(paths))
 
     def test_conventional_directory_links_before_registration(self):
         (self.root / gate.POLICY).unlink()
         self._commit("before registration")
         self.base = self._git("rev-parse", "HEAD").strip()
-        for path in ("provider/include", "other/include/pulp", "extra/include/pulp_tooling/nested"):
-            self._commit_link(path)
-            self.assertIn("public include symlink: " + path, self._check())
+        paths = ("provider/include", "other/include/pulp", "extra/include/pulp_tooling/nested")
+        self._commit_links(*paths)
+        errors = self._check()
+        for path in paths:
+            self.assertIn("public include symlink: " + path, errors)
 
     def test_registered_directory_links_do_not_need_a_header_suffix(self):
         self.policy["public_header_roots"].append("plugin/*/include/shared")
@@ -380,11 +380,14 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write("plugin/a/include/shared/control.hpp", "struct Control {};")
         self._write(CENSUS, json.dumps(data))
         self._write(gate.POLICY, json.dumps(self.policy))
-        self._commit_link("private/release")
+        self._commit_links("private/release")
         self.assertEqual(self._check(), [])
-        for path in ("plugin/b/include/shared", "plugin/a/include/shared/nested"):
-            self._commit_link(path)
-            self.assertIn("public include symlink: " + path, self._check())
+        paths = ("plugin/b/include/shared", "plugin/a/include/shared/nested")
+        self._commit_links("private/release", *paths)
+        errors = self._check()
+        for path in paths:
+            self.assertIn("public include symlink: " + path, errors)
+        self.assertNotIn("public include symlink: private/release", errors)
 
     def test_public_executable_mode_fails(self) -> None:
         self._git("config", "core.filemode", "false")
