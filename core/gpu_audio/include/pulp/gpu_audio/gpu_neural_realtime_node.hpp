@@ -28,6 +28,7 @@ enum class NeuralFamily : std::uint8_t {
 /// Pulp's host-only model factory builds it from a verified model manifest;
 /// a model binds to exactly one node for its lifetime.
 class GpuNeuralModel;
+struct GpuAudioCallbackTiming;
 using GpuNeuralModelHandle = std::shared_ptr<GpuNeuralModel>;
 
 class GpuNeuralRealtimeNode;
@@ -272,6 +273,7 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
                                 audio::BufferView<float>&, std::uint32_t, std::uint64_t, bool,
                                 std::uint64_t) noexcept;
     static std::uint32_t service(void*, std::uint64_t) noexcept;
+    static void callback_timing(void*, const GpuAudioCallbackTiming&) noexcept;
     static bool fence(void*) noexcept;
     static void offline_render(void*, bool offline) noexcept;
     static void delivered(void*, std::uint64_t, std::uint8_t, std::uint64_t,

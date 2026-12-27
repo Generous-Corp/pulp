@@ -54,6 +54,7 @@ target_sources(pulp-gpu-audio
         src/detail/cpu_shared_io_provider.cpp
         # Calibration records decide whether A2 may use the GPU; plain C++.
         src/detail/a2_calibration_record.cpp
+        src/detail/a2_cpu_reference.cpp
 )
 
 # In a Vellum-UI tree the GPU device layer is Vellum's provider library, which
@@ -69,7 +70,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     # and Metal linkage out of non-Apple and iOS builds.
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_mac.mm)
     target_link_libraries(pulp-gpu-audio PRIVATE "-framework Metal" "-framework IOKit"
-                          "-framework CoreFoundation" objc)
+                          "-framework QuartzCore" "-framework CoreFoundation" objc)
 else()
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_stub.cpp)
 endif()
