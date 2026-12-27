@@ -1,0 +1,278 @@
+#include "a2_calibration_run.hpp"
+
+#include <choc/text/choc_JSON.h>
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <limits>
+
+namespace pulp::test::a2 {
+namespace {
+
+using gpu_audio::detail::A2RecordKind;
+using gpu_audio::detail::A2Refusal;
+using gpu_audio::detail::A2SyntheticRecords;
+
+constexpr std::uint64_t kSecondNs = 1'000'000'000;
+
+std::uint64_t to_us_rounded_up(std::uint64_t ns) {
+    return std::max<std::uint64_t>(1, (ns + 999) / 1000);
+}
+
+// Different noise for every stream, so output from another stream is wrong.
+class Noise {
+  public:
+    explicit Noise(std::uint64_t stream) : state_(0x9e3779b97f4a7c15ull * (stream + 1)) {}
+    void fill(std::span<float> samples) {
+        for (auto& sample : samples) {
+            state_ ^= state_ << 13;
+            state_ ^= state_ >> 7;
+            state_ ^= state_ << 17;
+            sample = static_cast<float>(static_cast<std::int64_t>(state_ >> 40) - (1 << 23)) /
+                     static_cast<float>(1 << 24);
+        }
+    }
+
+  private:
+    std::uint64_t state_;
+};
+
+struct InFlight {
+    std::uint64_t sequence = 0;
+    std::uint64_t submitted_ns = 0;
+    std::uint64_t due_ns = 0;
+    std::vector<float> expected;
+};
+
+struct StreamState {
+    explicit StreamState(std::uint64_t index) : noise(index) {}
+    Noise noise;
+    std::deque<InFlight> in_flight;
+};
+
+// Exact, unlike a comparison with a facts struct that gains fields later.
+bool same_device(const EngineFacts& a, const EngineFacts& b) {
+    return a.registry_id == b.registry_id && a.real_gpu == b.real_gpu &&
+           a.imported_memory == b.imported_memory && a.target.gpu_name == b.target.gpu_name &&
+           a.target.kind == b.target.kind && a.target.slots == b.target.slots;
+}
+
+} // namespace
+
+std::uint64_t CellResult::quanta() const {
+    std::uint64_t total = 0;
+    for (const auto& [time, count] : delivery_us)
+        total += count;
+    return total;
+}
+
+std::uint64_t CellResult::percentile_us(std::uint64_t percent) const {
+    const auto rank = (quanta() * percent + 99) / 100;
+    std::uint64_t seen = 0;
+    for (const auto& [time, count] : delivery_us)
+        if ((seen += count) >= rank)
+            return time;
+    return 0;
+}
+
+bool CellResult::passed() const {
+    return error.empty() && !delivery_us.empty() && missed == 0 && late == 0 && invalid == 0;
+}
+
+std::uint64_t callback_start_ns(const CellPlan& plan, std::uint64_t index) {
+    const auto frames = index * plan.host_block_size;
+    return frames / plan.host_sample_rate * kSecondNs +
+           frames % plan.host_sample_rate * kSecondNs / plan.host_sample_rate;
+}
+
+std::uint64_t quanta_through(const CellPlan& plan, std::uint64_t index) {
+    return (index + 1) * plan.host_block_size * kModelRate /
+           (std::uint64_t{plan.host_sample_rate} * kQuantumFrames);
+}
+
+CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams, Clock& clock) {
+    CellResult result;
+    result.host = {.sample_rate = plan.host_sample_rate,
+                   .block_size = plan.host_block_size,
+                   .instances = static_cast<std::uint32_t>(streams.size())};
+    if (streams.empty() || plan.host_sample_rate == 0 || plan.host_block_size == 0 ||
+        plan.lead_quanta == 0 || plan.measured_quanta == 0) {
+        result.error = "invalid plan";
+        return result;
+    }
+    const auto facts = streams.front().engine->facts();
+    for (const auto& stream : streams) {
+        if (!same_device(facts, stream.engine->facts())) {
+            result.error = "streams use different devices or models";
+            return result;
+        }
+    }
+    std::vector<StreamState> states;
+    for (std::size_t i = 0; i < streams.size(); ++i)
+        states.emplace_back(i);
+
+    const auto total = plan.warmup_quanta + plan.measured_quanta;
+    std::vector<float> input(kQuantumFrames), output(kQuantumFrames);
+
+    const auto collect = [&] {
+        for (std::size_t i = 0; i < streams.size(); ++i) {
+            streams[i].engine->service(clock.now_ns());
+            while (const auto delivery = streams[i].engine->receive(output)) {
+                const auto now = clock.now_ns();
+                auto& waiting = states[i].in_flight;
+                if (waiting.empty() || waiting.front().sequence != delivery->sequence) {
+                    ++result.invalid;
+                    result.error = "a stream delivered a quantum out of order";
+                    return;
+                }
+                const auto quantum = std::move(waiting.front());
+                waiting.pop_front();
+                if (!delivery->succeeded) {
+                    ++result.missed;
+                    continue;
+                }
+                bool correct = true;
+                for (std::size_t frame = 0; frame < kQuantumFrames; ++frame) {
+                    const auto residual = std::abs(output[frame] - quantum.expected[frame]);
+                    // Also false for a residual that is not a number.
+                    correct = residual <= plan.tolerance && correct;
+                    if (std::isfinite(residual))
+                        result.worst_residual = std::max(result.worst_residual, residual);
+                }
+                if (!correct)
+                    ++result.invalid;
+                const auto elapsed = to_us_rounded_up(now - quantum.submitted_ns);
+                if (quantum.sequence == 0)
+                    result.first_delivery_us = std::max(result.first_delivery_us, elapsed);
+                if (quantum.sequence < plan.warmup_quanta) {
+                    result.warmup_worst_us = std::max(result.warmup_worst_us, elapsed);
+                    continue;
+                }
+                ++result.delivery_us[elapsed];
+                if (now > quantum.due_ns)
+                    ++result.late;
+            }
+        }
+    };
+
+    // A short run-in, so the first callback is not already late.
+    const auto origin = clock.now_ns() + callback_start_ns(plan, 1);
+    std::uint64_t submitted = 0;
+    std::uint64_t taker = 0; // the callback that takes the quantum being submitted
+    for (std::uint64_t callback = 0; submitted < total && result.error.empty(); ++callback) {
+        const auto start = origin + callback_start_ns(plan, callback);
+        while (clock.now_ns() < start && result.error.empty()) {
+            collect();
+            clock.pause();
+        }
+        const auto end = std::min(total, quanta_through(plan, callback));
+        const bool measured = end > submitted && end > plan.warmup_quanta;
+        for (; submitted < end && result.error.empty(); ++submitted) {
+            while (quanta_through(plan, taker) <= submitted + plan.lead_quanta)
+                ++taker;
+            const auto due = origin + callback_start_ns(plan, taker);
+            for (std::size_t i = 0; i < streams.size(); ++i) {
+                InFlight quantum{.sequence = submitted, .due_ns = due};
+                quantum.expected.resize(kQuantumFrames);
+                states[i].noise.fill(input);
+                streams[i].reference->process(input, quantum.expected);
+                quantum.submitted_ns = clock.now_ns();
+                result.worst_submit_delay_us = std::max(
+                    result.worst_submit_delay_us, to_us_rounded_up(quantum.submitted_ns - start));
+                if (!streams[i].engine->submit(input, submitted, due)) {
+                    // The stream has a gap now, so nothing after it is valid.
+                    ++result.missed;
+                    result.error = "a stream refused a quantum";
+                    break;
+                }
+                states[i].in_flight.push_back(std::move(quantum));
+            }
+        }
+        result.callbacks += measured && result.error.empty() ? 1 : 0;
+    }
+
+    // What is still in flight gets one second, then counts as missed.
+    const auto give_up = clock.now_ns() + kSecondNs;
+    const auto waiting = [&] {
+        return std::any_of(states.begin(), states.end(),
+                           [](const StreamState& state) { return !state.in_flight.empty(); });
+    };
+    while (result.error.empty() && waiting() && clock.now_ns() < give_up) {
+        collect();
+        clock.pause();
+    }
+    for (const auto& state : states)
+        result.missed += state.in_flight.size();
+    return result;
+}
+
+RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> cells,
+                          const std::string& measured_at, bool synthetic) {
+    const auto& target = facts.target;
+    if (!synthetic) {
+        if (!facts.real_gpu)
+            return {.refusal = "not a GPU"};
+        if (!facts.imported_memory)
+            return {.refusal = "staged memory"};
+        if (!target.native_authenticated)
+            return {.refusal = "native GPU identity unavailable"};
+        if (target.sdk_modified)
+            return {.refusal = "modified SDK"};
+    }
+    for (const auto& cell : cells)
+        if (!cell.error.empty())
+            return {.refusal = cell.error};
+
+    const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
+    auto rows = choc::value::createEmptyArray();
+    for (const auto& cell : cells) {
+        if (cell.delivery_us.empty())
+            return {.refusal = "a cell without a delivered quantum"};
+        auto samples = choc::value::createEmptyArray();
+        for (const auto& [time, count] : cell.delivery_us) {
+            auto pair = choc::value::createEmptyArray();
+            pair.addArrayElement(integer(time));
+            pair.addArrayElement(integer(count));
+            samples.addArrayElement(pair);
+        }
+        rows.addArrayElement(choc::json::create(
+            "host_sample_rate", integer(cell.host.sample_rate), "host_block_size",
+            integer(cell.host.block_size), "instances", integer(cell.host.instances),
+            "paced_callbacks", integer(cell.callbacks), "delivery_us", samples, "summary",
+            choc::json::create("quanta", integer(cell.quanta()), "worst_us",
+                               integer(cell.delivery_us.rbegin()->first), "p95_us",
+                               integer(cell.percentile_us(95)), "p99_us",
+                               integer(cell.percentile_us(99))),
+            "missed", integer(cell.missed), "late", integer(cell.late), "invalid",
+            integer(cell.invalid), "passed", cell.passed()));
+    }
+    const auto document = choc::json::create(
+        "schema", "pulp.gpu-a2-calibration", "schema_version", std::int64_t{1}, "synthetic",
+        synthetic, "measured_at", measured_at, "sdk",
+        choc::json::create("revision", target.sdk_revision, "modified", target.sdk_modified,
+                           "dawn_revision", target.dawn_revision, "a2_program_sha256",
+                           target.program_sha256),
+        "machine",
+        choc::json::create("hardware_model", target.hardware_model, "macos_build",
+                           target.macos_build),
+        "gpu",
+        choc::json::create("name", target.gpu_name, "vendor_id", integer(target.gpu_vendor_id),
+                           "device_id", integer(target.gpu_device_id), "native_device_id",
+                           integer(target.native_device_id), "native_authenticated",
+                           target.native_authenticated, "registry_id", facts.registry_id),
+        "model",
+        choc::json::create("kind", target.kind == A2RecordKind::Lite ? "lite" : "full",
+                           "sample_rate", integer(target.model_sample_rate), "block_size",
+                           integer(target.model_block_size), "slots", integer(target.slots)),
+        "cells", rows);
+    auto json = choc::json::toString(document, true);
+    // The product's own reader has the last word on what was written.
+    if (gpu_audio::detail::read_a2_calibration(json, synthetic ? A2SyntheticRecords::Accept
+                                                               : A2SyntheticRecords::Refuse)
+            .refusal != A2Refusal::None)
+        return {.refusal = "the reader does not accept the record"};
+    return {.json = std::move(json)};
+}
+
+} // namespace pulp::test::a2

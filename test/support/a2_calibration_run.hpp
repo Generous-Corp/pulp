@@ -1,0 +1,118 @@
+#pragma once
+
+// Measures one A2 host cell at the host's real callback rate and writes the
+// calibration record. The engine is an interface, so the public session's names
+// appear only in the adapter that implements it.
+
+#include "detail/a2_calibration_record.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace pulp::test::a2 {
+
+inline constexpr std::uint32_t kModelRate = 48'000;
+inline constexpr std::uint32_t kQuantumFrames = 128;
+
+struct EngineFacts {
+    gpu_audio::detail::A2CalibrationTarget target;
+    std::string registry_id;
+    // Both must hold for a measurement. A CPU provider or staged memory is a
+    // different path from the one the product uses.
+    bool real_gpu = false;
+    bool imported_memory = false;
+};
+
+struct Delivery {
+    std::uint64_t sequence = 0;
+    bool succeeded = false;
+};
+
+// One A2 stream. Sequences start at zero and have no gaps.
+class Engine {
+  public:
+    virtual ~Engine() = default;
+    virtual EngineFacts facts() const = 0;
+    virtual bool submit(std::span<const float> input, std::uint64_t sequence,
+                        std::uint64_t deadline_ns) = 0;
+    virtual void service(std::uint64_t now_ns) = 0;
+    virtual std::optional<Delivery> receive(std::span<float> output) = 0;
+};
+
+// The CPU model that every delivered quantum is compared with. One per stream.
+class Reference {
+  public:
+    virtual ~Reference() = default;
+    virtual void process(std::span<const float> input, std::span<float> output) = 0;
+};
+
+class Clock {
+  public:
+    virtual ~Clock() = default;
+    virtual std::uint64_t now_ns() = 0;
+    // Gives up the processor for a moment, far shorter than a callback.
+    virtual void pause() = 0;
+};
+
+struct Stream {
+    Engine* engine = nullptr;
+    Reference* reference = nullptr;
+};
+
+struct CellPlan {
+    std::uint32_t host_sample_rate = 48'000;
+    std::uint32_t host_block_size = 128;
+    std::uint32_t lead_quanta = 2;
+    // Quanta per stream. Warm-up quanta must be correct, but their times are
+    // reported apart and are not evidence.
+    std::uint64_t warmup_quanta = 0;
+    std::uint64_t measured_quanta = 0;
+    float tolerance = 1e-4f;
+};
+
+struct CellResult {
+    gpu_audio::detail::A2HostCell host;
+    std::uint64_t callbacks = 0; // that ran measured quanta
+    std::map<std::uint64_t, std::uint64_t> delivery_us;
+    std::uint64_t missed = 0;  // never delivered, or refused
+    std::uint64_t late = 0;    // delivered after the callback needed it
+    std::uint64_t invalid = 0; // wrong or non-finite samples, or out of order
+    std::uint64_t warmup_worst_us = 0;
+    std::uint64_t first_delivery_us = 0;
+    std::uint64_t worst_submit_delay_us = 0; // callback start to submission
+    float worst_residual = 0.0f;
+    // Set when the cell could not run at all.
+    std::string error;
+
+    std::uint64_t quanta() const;
+    std::uint64_t percentile_us(std::uint64_t percent) const;
+    bool passed() const;
+};
+
+// When callback `index` starts, from the start of the run, and how many whole
+// quanta the host has supplied once it has started. Whole-run arithmetic, so
+// rounding never accumulates.
+std::uint64_t callback_start_ns(const CellPlan&, std::uint64_t index);
+std::uint64_t quanta_through(const CellPlan&, std::uint64_t index);
+
+// Runs every stream at once at the real callback rate. Every quantum of a
+// callback has the same submission time, and is due when the callback that takes
+// it starts.
+CellResult run_paced_cell(const CellPlan&, std::span<const Stream>, Clock&);
+
+struct RecordResult {
+    std::string json; // empty when refused
+    std::string refusal;
+};
+
+// `synthetic` is for tests of this file. A real record is refused unless every
+// cell came from imported memory on an authenticated GPU and an unmodified SDK.
+RecordResult write_record(const EngineFacts&, std::span<const CellResult>,
+                          const std::string& measured_at, bool synthetic = false);
+
+} // namespace pulp::test::a2

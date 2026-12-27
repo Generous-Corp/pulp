@@ -1,0 +1,319 @@
+// The A2 calibration run, driven by a fake engine on a fake clock. Nothing here
+// measures a GPU, and no record written here is eligible in the product.
+
+#include "support/a2_calibration_run.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <deque>
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace pulp::test::a2;
+using namespace pulp::gpu_audio::detail;
+
+namespace {
+
+class FakeClock final : public Clock {
+  public:
+    std::uint64_t now_ns() override {
+        return now_;
+    }
+    void pause() override {
+        now_ += 20'000;
+    }
+
+  private:
+    std::uint64_t now_ = 1'000'000'000;
+};
+
+// A causal model: each sample depends on the one before it.
+class FakeModel final : public Reference {
+  public:
+    void process(std::span<const float> input, std::span<float> output) override {
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            output[i] = 0.5f * input[i] + 0.25f * previous_;
+            previous_ = input[i];
+        }
+    }
+
+  private:
+    float previous_ = 0.0f;
+};
+
+struct Faults {
+    static constexpr auto kNever = std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t slow = kNever, wrong = kNever, not_a_number = kNever, lost = kNever;
+    std::uint64_t failed = kNever, refused = kNever, skipped = kNever;
+};
+
+class FakeEngine final : public Engine {
+  public:
+    explicit FakeEngine(FakeClock& clock, Faults faults = {}, std::uint64_t latency_ns = 700'000)
+        : clock_(clock), faults_(faults), latency_ns_(latency_ns) {}
+
+    EngineFacts facts() const override {
+        return facts_;
+    }
+    bool submit(std::span<const float> input, std::uint64_t sequence,
+                std::uint64_t deadline_ns) override {
+        if (sequence == faults_.refused)
+            return false;
+        deadlines.push_back(deadline_ns);
+        Work work{.sequence = sequence, .ready_ns = clock_.now_ns() + latency_ns_};
+        work.output.resize(input.size());
+        model_.process(input, work.output);
+        if (sequence == faults_.slow)
+            work.ready_ns += 50'000'000;
+        if (sequence == faults_.wrong)
+            work.output[64] += 0.01f;
+        if (sequence == faults_.not_a_number)
+            work.output[64] = std::numeric_limits<float>::quiet_NaN();
+        if (sequence == faults_.lost)
+            work.ready_ns = Faults::kNever;
+        if (sequence != faults_.skipped)
+            work_.push_back(std::move(work));
+        return true;
+    }
+    void service(std::uint64_t now_ns) override {
+        serviced_ns_ = now_ns;
+    }
+    std::optional<Delivery> receive(std::span<float> output) override {
+        if (work_.empty() || work_.front().ready_ns > serviced_ns_)
+            return std::nullopt;
+        auto work = std::move(work_.front());
+        work_.pop_front();
+        std::copy(work.output.begin(), work.output.end(), output.begin());
+        return Delivery{work.sequence, work.sequence != faults_.failed};
+    }
+
+    std::vector<std::uint64_t> deadlines;
+    EngineFacts facts_{.target = {.sdk_revision = std::string(40, 'a'),
+                                  .dawn_revision = std::string(40, 'b'),
+                                  .program_sha256 = std::string(64, 'c'),
+                                  .hardware_model = "Fake1,1",
+                                  .macos_build = "00A000",
+                                  .gpu_name = "Fake GPU",
+                                  .gpu_vendor_id = 1,
+                                  .native_authenticated = true,
+                                  .model_sample_rate = kModelRate,
+                                  .model_block_size = kQuantumFrames,
+                                  .slots = 2},
+                       .registry_id = "fake"};
+
+  private:
+    struct Work {
+        std::uint64_t sequence = 0;
+        std::uint64_t ready_ns = 0;
+        std::vector<float> output;
+    };
+    FakeClock& clock_;
+    Faults faults_;
+    std::uint64_t latency_ns_;
+    std::uint64_t serviced_ns_ = 0;
+    FakeModel model_;
+    std::deque<Work> work_;
+};
+
+struct Rig {
+    FakeClock clock;
+    std::vector<std::unique_ptr<FakeEngine>> engines;
+    std::vector<std::unique_ptr<FakeModel>> models;
+    std::vector<Stream> streams;
+
+    void add(Faults faults = {}, std::uint64_t latency_ns = 700'000) {
+        engines.push_back(std::make_unique<FakeEngine>(clock, faults, latency_ns));
+        models.push_back(std::make_unique<FakeModel>());
+        streams.push_back({engines.back().get(), models.back().get()});
+    }
+    CellResult run(CellPlan plan) {
+        return run_paced_cell(plan, streams, clock);
+    }
+};
+
+constexpr CellPlan kShort{.warmup_quanta = 8, .measured_quanta = 64};
+
+} // namespace
+
+TEST_CASE("A paced A2 cell keeps the host's rate and shares a callback's deadline",
+          "[gpu_audio][a2][calibration][run]") {
+    SECTION("one quantum per callback") {
+        Rig rig;
+        rig.add();
+        const auto result = rig.run(kShort);
+        CHECK(result.passed());
+        CHECK(result.quanta() == 64);
+        CHECK(result.callbacks == 64);
+        const auto& due = rig.engines[0]->deadlines;
+        REQUIRE(due.size() == 72);
+        // 48,000 / 128 callbacks a second: 375 of them take one second.
+        CHECK(due[1] - due[0] >= 2'666'666);
+        CHECK(due[1] - due[0] <= 2'666'667);
+        CHECK(result.percentile_us(99) >= 700);
+        CHECK(result.percentile_us(99) <= 740);
+    }
+    SECTION("two quanta per callback are due together, at the next callback") {
+        Rig rig;
+        rig.add();
+        const auto result =
+            rig.run({.host_block_size = 256, .warmup_quanta = 0, .measured_quanta = 64});
+        CHECK(result.passed());
+        CHECK(result.callbacks == 32);
+        const auto& due = rig.engines[0]->deadlines;
+        REQUIRE(due.size() == 64);
+        CHECK(due[0] == due[1]);
+        CHECK(due[2] == due[3]);
+        CHECK(due[2] > due[1]);
+    }
+    SECTION("a result due in its own callback is late") {
+        Rig rig;
+        rig.add();
+        const auto result =
+            rig.run({.host_block_size = 512, .warmup_quanta = 0, .measured_quanta = 64});
+        CHECK(result.late == 32);
+        CHECK_FALSE(result.passed());
+    }
+    SECTION("other host rates supply 375 quanta a second") {
+        for (const auto rate : {44'100u, 48'000u, 96'000u}) {
+            for (const auto block : {32u, 64u, 128u}) {
+                CAPTURE(rate, block);
+                const CellPlan plan{.host_sample_rate = rate, .host_block_size = block};
+                const auto hour = std::uint64_t{rate} * 3600 / block;
+                CHECK(callback_start_ns(plan, hour) <= 3'600'000'000'000ull);
+                CHECK(callback_start_ns(plan, hour) > 3'599'990'000'000ull);
+                CHECK(quanta_through(plan, hour) >= 375u * 3600);
+                CHECK(quanta_through(plan, hour) <= 375u * 3600 + 1);
+            }
+        }
+    }
+}
+
+TEST_CASE("One bad quantum fails an A2 cell", "[gpu_audio][a2][calibration][run][negative]") {
+    const auto run = [](Faults faults) {
+        Rig rig;
+        rig.add(faults);
+        return rig.run(kShort);
+    };
+    CHECK(run({}).passed());
+
+    const auto slow = run({.slow = 40});
+    CHECK(slow.late > 0);
+    CHECK_FALSE(slow.passed());
+    // The slow result stays in the evidence.
+    CHECK(slow.delivery_us.rbegin()->first > 50'000);
+
+    CHECK(run({.wrong = 40}).invalid == 1);
+    CHECK_FALSE(run({.wrong = 40}).passed());
+    CHECK(run({.not_a_number = 40}).invalid == 1);
+    CHECK(run({.failed = 40}).missed == 1);
+    CHECK_FALSE(run({.failed = 40}).passed());
+    CHECK(run({.lost = 40}).missed > 0);
+    CHECK_FALSE(run({.refused = 40}).error.empty());
+    CHECK_FALSE(run({.refused = 40}).passed());
+    CHECK_FALSE(run({.skipped = 40}).error.empty());
+    // Warm-up may be slow, never wrong.
+    const auto cold = run({.wrong = 2});
+    CHECK(cold.invalid == 1);
+    CHECK_FALSE(cold.passed());
+}
+
+TEST_CASE("Four A2 streams are checked apart", "[gpu_audio][a2][calibration][run]") {
+    Rig rig;
+    for (int i = 0; i < 4; ++i)
+        rig.add();
+    const auto good = rig.run(kShort);
+    CHECK(good.passed());
+    CHECK(good.quanta() == 4 * 64);
+    CHECK(good.callbacks == 64);
+
+    // Two streams with each other's output: right for the other, wrong here.
+    Rig crossed;
+    for (int i = 0; i < 4; ++i)
+        crossed.add();
+    class Swapped final : public Engine {
+      public:
+        Swapped(FakeEngine& own, FakeEngine& other) : own_(own), other_(other) {}
+        EngineFacts facts() const override {
+            return own_.facts();
+        }
+        bool submit(std::span<const float> in, std::uint64_t sequence, std::uint64_t due) override {
+            return own_.submit(in, sequence, due);
+        }
+        void service(std::uint64_t now) override {
+            own_.service(now);
+            other_.service(now);
+        }
+        std::optional<Delivery> receive(std::span<float> out) override {
+            return other_.receive(out);
+        }
+
+      private:
+        FakeEngine &own_, &other_;
+    };
+    Swapped first(*crossed.engines[0], *crossed.engines[1]);
+    Swapped second(*crossed.engines[1], *crossed.engines[0]);
+    crossed.streams[0].engine = &first;
+    crossed.streams[1].engine = &second;
+    CHECK(crossed.run(kShort).invalid > 0);
+
+    Rig mixed;
+    mixed.add();
+    mixed.add();
+    mixed.engines[1]->facts_.registry_id = "another";
+    CHECK_FALSE(mixed.run(kShort).error.empty());
+}
+
+TEST_CASE("Only a real imported-memory run writes an A2 record",
+          "[gpu_audio][a2][calibration][run][negative]") {
+    Rig rig;
+    rig.add();
+    const std::vector<CellResult> cells{rig.run(kShort)};
+    REQUIRE(cells[0].passed());
+    auto facts = rig.engines[0]->facts();
+    const auto refused = [&](const EngineFacts& from) {
+        const auto result = write_record(from, cells, "test");
+        return result.json.empty() && !result.refusal.empty();
+    };
+    CHECK(refused(facts)); // the CPU
+    facts.real_gpu = true;
+    CHECK(write_record(facts, cells, "test").refusal == "staged memory");
+    facts.imported_memory = true;
+    auto changed = facts;
+    changed.target.native_authenticated = false;
+    CHECK(refused(changed));
+    changed = facts;
+    changed.target.sdk_modified = true;
+    CHECK(refused(changed));
+    changed = facts;
+    changed.target.sdk_revision = "unknown";
+    CHECK(refused(changed));
+    // The flags are what is checked: with all of them good, a record is written.
+    CHECK_FALSE(write_record(facts, cells, "test").json.empty());
+    CHECK(write_record(facts, {}, "test").json.empty());
+}
+
+TEST_CASE("An A2 record is eligible after five paced minutes and not after a smoke run",
+          "[gpu_audio][a2][calibration][run]") {
+    const auto refusal = [](std::uint64_t quanta, Faults faults = {}) {
+        Rig rig;
+        rig.add(faults);
+        const auto facts = rig.engines[0]->facts();
+        const std::vector<CellResult> cells{
+            rig.run({.warmup_quanta = 8, .measured_quanta = quanta})};
+        const auto written = write_record(facts, cells, "synthetic test run", true);
+        INFO(written.refusal);
+        REQUIRE_FALSE(written.json.empty());
+        CHECK(read_a2_calibration(written.json).refusal == A2Refusal::SyntheticRecord);
+        const auto read = read_a2_calibration(written.json, A2SyntheticRecords::Accept);
+        REQUIRE(read.record);
+        return a2_calibration_refusal(read.record.get(), facts.target, {48'000, 128, 1}, 2'000'000);
+    };
+    CHECK(refusal(64) == A2Refusal::TooFewSamples);
+    CHECK(refusal(kA2MinimumPacedQuanta) == A2Refusal::None);
+    CHECK(refusal(kA2MinimumPacedQuanta, {.wrong = 5'000}) == A2Refusal::FailedCell);
+}
