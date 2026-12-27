@@ -19,8 +19,17 @@ std::string aax_validator_download_label();
 bool looks_like_aax_sdk_root(const fs::path& path);
 fs::path find_aax_sdk_root();
 fs::path find_aax_validator_root();
+fs::path aax_validator_commandline_dir(const fs::path& root);
 void print_aax_setup_guidance(bool need_sdk, bool need_validator);
-std::string run_aax_validator_command(const fs::path& validator_root,
-                                     const fs::path& plugin_path,
-                                     bool run_all);
-bool aax_validator_passed(const std::string& output);
+
+struct AaxValidatorResult {
+    bool passed{false};
+    int exit_code{-1};
+    bool timed_out{false};
+    std::string summary;
+};
+
+AaxValidatorResult run_aax_validator(const fs::path& validator_root, const fs::path& plugin_path,
+                                     bool run_all, int timeout_ms = 180000);
+// Empty when the saved result reports a completed pass, otherwise why it does not.
+std::string aax_validator_result_error(const std::string& json);
