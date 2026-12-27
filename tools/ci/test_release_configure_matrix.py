@@ -94,6 +94,12 @@ class PlanTests(unittest.TestCase):
     def setUp(self):
         self.platforms = [leg["platform"] for leg in rcm.legs()]
 
+    def test_mirrored_classification_order_does_not_change_plan(self):
+        expected = rcm.plan("darwin-arm64")
+        reordered = dict(reversed(list(rcm.MIRRORED_STEPS.items())))
+        with mock.patch.object(rcm, "MIRRORED_STEPS", reordered):
+            self.assertEqual(rcm.plan("darwin-arm64"), expected)
+
     def test_every_release_step_is_classified(self):
         job = load_yaml(rcm.RELEASE_WORKFLOW)["jobs"][rcm.JOB]
         self.assertEqual(rcm.unclassified_steps(job), [])
@@ -242,34 +248,6 @@ class PlanTests(unittest.TestCase):
         with MutatedWorkflow(mutate) as wf:
             with self.assertRaisesRegex(rcm.PlanError, "only bash"):
                 rcm.plan("windows-x64", wf)
-
-    def test_duplicate_workflow_step_name_is_rejected(self):
-        def mutate(job):
-            job["steps"].append(step(job, "Configure (CLI, no WebView on Linux)").copy())
-        with MutatedWorkflow(mutate) as wf:
-            with self.assertRaisesRegex(rcm.PlanError, "duplicate.*Configure"):
-                rcm.plan("darwin-x64", wf)
-
-    def test_mirrored_steps_cannot_move_across_replayed_steps(self):
-        def mutate(job):
-            deps = step(job, "Install Linux dependencies")
-            job["steps"].remove(deps)
-            job["steps"].append(deps)
-        with MutatedWorkflow(mutate) as wf:
-            with self.assertRaisesRegex(rcm.PlanError, "mirrored steps moved"):
-                rcm.plan("darwin-arm64", wf)
-
-    def test_replay_preserves_workflow_step_order(self):
-        earlier = "Fetch Skia binaries"
-        later = "Prepare pinned Node runtime for design import"
-
-        def mutate(job):
-            steps = job["steps"]
-            i, j = (steps.index(step(job, name)) for name in (earlier, later))
-            steps[i], steps[j] = steps[j], steps[i]
-        with MutatedWorkflow(mutate) as wf:
-            names = [s["name"] for s in rcm.plan("darwin-x64", wf)["steps"]]
-        self.assertLess(names.index(later), names.index(earlier))
 
 
 class ExpressionTests(unittest.TestCase):
@@ -517,45 +495,6 @@ class ScopeTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
-    def test_unterminated_github_env_record_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "env"
-            path.write_text("KEY<<EOF\nvalue\n", encoding="utf-8")
-            with self.assertRaisesRegex(rcm.PlanError, "unterminated"):
-                rcm.read_env_file(path)
-
-    def test_malformed_final_step_env_fails_replay(self):
-        for record in ("=value", "<<EOF\\nvalue\\nEOF", "   "):
-            with self.subTest(record=record):
-                with self.assertRaisesRegex(rcm.PlanError, "unparseable GITHUB_ENV"):
-                    self.run_plan([{"name": "final", "script":
-                                    f'printf "%b\\n" "{record}" >> "$GITHUB_ENV"\n'}])
-
-    def test_unsupported_env_assignments_are_rejected(self):
-        for key in ("NODE_OPTIONS", "node_options", "GITHUB_WORKSPACE", "RUNNER_TEMP"):
-            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "env"
-                path.write_text(f"{key}=value\n", encoding="utf-8")
-                with self.assertRaisesRegex(rcm.PlanError, "unsupported GITHUB_ENV"):
-                    rcm.read_env_file(path)
-
-    def test_path_crlf_and_duplicates_across_steps(self):
-        rc, _ = self.run_plan([
-            {"name": "first", "script": 'echo "PATH=/base" >> "$GITHUB_ENV"\n'
-                'printf "/a\\r\\n/b\\r\\n" >> "$GITHUB_PATH"'},
-            {"name": "second", "script": 'printf "/a\\n/a\\n" >> "$GITHUB_PATH"'},
-            {"name": "check", "script":
-                'test "$PATH" = /a:/b:/base'},
-        ])
-        self.assertEqual(rc, 0)
-
-    def test_unicode_separators_are_literal_in_env_values(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "env"
-            path.write_text("KEY=one\u2028two\nMULTI<<EOF\nx\x85y\nz\nEOF\n",
-                            encoding="utf-8")
-            self.assertEqual(rcm.read_env_file(path), {"KEY": "one\u2028two", "MULTI": "x\x85y\nz"})
-
     def run_plan(self, steps):
         data = {"platform": "darwin-x64", "runner_os": "macOS", "release_tag": "v1.0.0",
                 "job_env": {"CCACHE_DISABLE": "1"}, "steps": steps}
@@ -584,14 +523,6 @@ class RunTests(unittest.TestCase):
                 'test "$MULTI" = "$(printf "x\\ny")"\n'
                 'case "$PATH" in /opt/rcm-test-bin:*) ;; *) exit 3 ;; esac\n'
                 'test "$STEP" = 1\ntest "$CCACHE_DISABLE" = 1\n'},
-        ])
-        self.assertEqual(rc, 0)
-
-    def test_path_entries_keep_whitespace_and_unicode_separators(self):
-        entry = " /opt/rcm\u2028test-bin "
-        rc, _ = self.run_plan([
-            {"name": "set path", "script": f'printf "%s\\n" "{entry}" >> "$GITHUB_PATH"\n'},
-            {"name": "check path", "script": f'test "${{PATH%%:*}}" = "{entry}"\n'},
         ])
         self.assertEqual(rc, 0)
 

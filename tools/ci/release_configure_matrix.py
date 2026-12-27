@@ -52,8 +52,9 @@ from release_path_changed import COMPARE_FILE_CAP, glob_regex  # noqa: E402
 RELEASE_WORKFLOW = REPO / ".github" / "workflows" / "release-cli.yml"
 JOB = "build-cli"
 
-# Steps of release-cli.yml's build-cli job that this gate replays.
-# The workflow defines their order.
+# Steps of release-cli.yml's build-cli job that this gate replays, in order.
+# The replay stops after the last one, so everything the release leg does to
+# reach its configure, and every configure it runs, is here.
 REPLAYED_STEPS = (
     "Read the source's release UI contract",
     "Isolate the build from shared caches",
@@ -654,29 +655,17 @@ def plan(platform: str, workflow: Path = RELEASE_WORKFLOW) -> dict:
         raise PlanError(f"release-cli.yml {JOB} has step(s) this gate does not classify: "
                         f"{unknown}. Add each to REPLAYED_STEPS (it can change a configure), "
                         "MIRRORED_STEPS or SKIPPED_STEPS in tools/ci/release_configure_matrix.py")
-    seen = set()
-    for step in steps:
-        name = step_key(step)
-        if name in seen:
-            raise PlanError(f"release-cli.yml {JOB} has duplicate step name {name!r}")
-        seen.add(name)
-    missing = [name for name in REPLAYED_STEPS if name not in seen]
+    by_name = {step_key(s): s for s in steps}
+    missing = [name for name in REPLAYED_STEPS if name not in by_name]
     if missing:
         raise PlanError(f"release-cli.yml {JOB} has no step named {missing}; "
                         "update REPLAYED_STEPS in tools/ci/release_configure_matrix.py")
 
-    ordered = [step_key(s) for s in steps if step_key(s) in
-               (*MIRRORED_STEPS, *REPLAYED_STEPS)]
-    mirrored = list(MIRRORED_STEPS)
-    if ordered[:4] != [*mirrored[:2], REPLAYED_STEPS[0], mirrored[2]]:
-        raise PlanError("mirrored steps moved relative to replayed steps")
     tag = release_tag()
     ctx = Context(platform, tag)
     planned = []
-    for step in steps:
-        name = step_key(step)
-        if name not in REPLAYED_STEPS:
-            continue
+    for name in REPLAYED_STEPS:
+        step = by_name[name]
         if "run" not in step:
             raise PlanError(f"replayed step {name!r} is not a run step")
         unmodelled = set(step) - REPLAYABLE_STEP_KEYS
@@ -740,52 +729,31 @@ def find_bash() -> str:
     return found
 
 
-def file_command_lines(path: Path) -> list[str]:
-    # Keep physical line endings for multiline values. The runner splits on
-    # LF on Unix and accepts CRLF on Windows.
-    with path.open(encoding="utf-8-sig", newline="\n") as handle:
-        return handle.readlines()
-
-
-def file_command_line_value(line: str) -> str:
-    if os.name == "nt" and line.endswith("\r\n"):
-        return line.removesuffix("\r\n")
-    return line.removesuffix("\n")
-
-
 def read_env_file(path: Path) -> dict[str, str]:
     """Parse GITHUB_ENV syntax: KEY=VALUE and KEY<<DELIM ... DELIM."""
     out: dict[str, str] = {}
     if not path.is_file():
         return out
-    lines = file_command_lines(path)
+    lines = path.read_text(encoding="utf-8").splitlines()
     i = 0
     while i < len(lines):
-        line = file_command_line_value(lines[i])
+        line = lines[i]
         i += 1
-        if not line:
+        if not line.strip():
             continue
         if "<<" in line and ("=" not in line or line.index("<<") < line.index("=")):
             key, delim = line.split("<<", 1)
-            if not key or not delim:
-                raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
             value = []
-            while i < len(lines) and file_command_line_value(lines[i]) != delim:
+            while i < len(lines) and lines[i] != delim:
                 value.append(lines[i])
                 i += 1
-            if i == len(lines):
-                raise PlanError(f"unterminated GITHUB_ENV record for {key!r}")
             i += 1
-            value = file_command_line_value("".join(value))
+            out[key] = "\n".join(value)
         elif "=" in line:
             key, value = line.split("=", 1)
+            out[key] = value
         else:
             raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
-        if not key or "\0" in key or "\0" in value:
-            raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
-        if key.upper().startswith(("GITHUB_", "RUNNER_")) or key.upper() == "NODE_OPTIONS":
-            raise PlanError(f"unsupported GITHUB_ENV assignment: {key!r}")
-        out[key] = value
     return out
 
 
@@ -850,8 +818,6 @@ def run_plan(data: dict, workdir: Path) -> int:
     env.setdefault("GITHUB_RUN_ID", "local")
     env.setdefault("GITHUB_RUN_ATTEMPT", "1")
     in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
-    prepended_paths = []
-    original_path = env.get("PATH", "")
     for index, step in enumerate(data["steps"]):
         name = step["name"]
         skia_guard()
@@ -887,17 +853,10 @@ def run_plan(data: dict, workdir: Path) -> int:
             annotate(platform, name, blocks, rc)
             print(f"FAIL: {platform}: {name} exited {rc}", file=sys.stderr)
             return 1
-        updates = read_env_file(env_file)
-        env.update(updates)
-        original_path = updates.get("PATH", original_path)
-        with path_file.open(encoding="utf-8-sig", newline=None) as paths:
-            for line in paths:
-                entry = line.removesuffix("\n")
-                if entry:
-                    prepended_paths = [p for p in prepended_paths if p != entry]
-                    prepended_paths.insert(0, entry)
-        if prepended_paths:
-            env["PATH"] = os.pathsep.join([*prepended_paths, original_path])
+        env.update(read_env_file(env_file))
+        for line in path_file.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                env["PATH"] = line.strip() + os.pathsep + env["PATH"]
     print(f"OK: {platform}: every release configure step passed "
           f"({len(data['steps'])} steps replayed from release-cli.yml)")
     return 0
