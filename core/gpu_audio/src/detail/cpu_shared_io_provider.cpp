@@ -165,6 +165,9 @@ struct CpuSharedIoArenaProvider::Impl {
     // capability must still be distinct for the lifetime of this provider.
     std::uint64_t last_slot_generation = 0;
     std::shared_ptr<int> lifetime;
+    // False once the provider is being destroyed. Programs hold it. It is not the
+    // slot token above, which a slot handle can keep past the provider.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool accepting = true;
     bool reusable = true;
     bool busy_fault_consumed = false;
@@ -173,12 +176,26 @@ struct CpuSharedIoArenaProvider::Impl {
 
 namespace {
 
+// The provider that made a program. Null once that provider is gone, even if
+// another one now has its address. Control thread only.
+class ProgramOrigin {
+  public:
+    ProgramOrigin(CpuSharedIoArenaProvider& provider, std::shared_ptr<const bool> alive)
+        : provider_(&provider), alive_(std::move(alive)) {}
+    CpuSharedIoArenaProvider* get() const noexcept {
+        return *alive_ ? provider_ : nullptr;
+    }
+
+  private:
+    CpuSharedIoArenaProvider* provider_;
+    std::shared_ptr<const bool> alive_;
+};
+
 class CpuSharedIoConvolutionProgram final : public SharedIoPreparedProgram,
                                             public CpuSharedIoArenaProvider::Kernel {
   public:
-    CpuSharedIoConvolutionProgram(CpuSharedIoArenaProvider& provider,
-                                  const SharedIoConvolutionProgramSpec& spec)
-        : provider_(&provider), fft_size_(spec.fft_size), channels_(spec.channels),
+    CpuSharedIoConvolutionProgram(ProgramOrigin origin, const SharedIoConvolutionProgramSpec& spec)
+        : origin_(std::move(origin)), fft_size_(spec.fft_size), channels_(spec.channels),
           bytes_(std::size_t(spec.fft_size) * spec.channels * 2u * sizeof(float)),
           ir_(spec.fft_size) {
         for (std::uint32_t bin = 0; bin < spec.fft_size; ++bin)
@@ -201,13 +218,13 @@ class CpuSharedIoConvolutionProgram final : public SharedIoPreparedProgram,
 
     bool prepare(SharedIoArenaProvider& provider,
                  std::span<const SlotBufferHandle> slots) noexcept override {
-        if (prepared_ || &provider != provider_ || slots.empty())
+        if (prepared_ || &provider != origin_.get() || slots.empty())
             return false;
         for (const auto& handle : slots) {
             std::size_t input_bytes = 0;
             std::size_t output_bytes = 0;
-            if (!provider_->validate_slot_buffers(handle) ||
-                !provider_->slot_extent(handle, input_bytes, output_bytes) ||
+            if (!origin_.get()->validate_slot_buffers(handle) ||
+                !origin_.get()->slot_extent(handle, input_bytes, output_bytes) ||
                 input_bytes < bytes_ || output_bytes < bytes_)
                 return false;
         }
@@ -228,12 +245,13 @@ class CpuSharedIoConvolutionProgram final : public SharedIoPreparedProgram,
 
     bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
                 std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
-        return prepared_ && &provider == provider_ &&
-               provider_->submit_kernel(resources, token, std::move(terminal_inbox), *this);
+        return prepared_ && &provider == origin_.get() &&
+               origin_.get()->submit_kernel(resources, token, std::move(terminal_inbox), *this);
     }
 
     bool release() noexcept override {
-        if (provider_ != nullptr && provider_->has_accepted_work())
+        const auto* provider = origin_.get();
+        if (provider != nullptr && provider->has_accepted_work())
             return false;
         prepared_ = false;
         fft_.reset();
@@ -263,7 +281,7 @@ class CpuSharedIoConvolutionProgram final : public SharedIoPreparedProgram,
     }
 
   private:
-    CpuSharedIoArenaProvider* provider_ = nullptr;
+    ProgramOrigin origin_;
     std::uint32_t fft_size_ = 0;
     std::uint32_t channels_ = 0;
     std::size_t bytes_ = 0;
@@ -280,8 +298,8 @@ class CpuSharedIoConvolutionProgram final : public SharedIoPreparedProgram,
 class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
                                         public CpuSharedIoArenaProvider::Kernel {
   public:
-    CpuSharedIoWavenetProgram(CpuSharedIoArenaProvider& provider, std::uint32_t block_size)
-        : provider_(&provider), block_size_(block_size) {}
+    CpuSharedIoWavenetProgram(ProgramOrigin origin, std::uint32_t block_size)
+        : origin_(std::move(origin)), block_size_(block_size) {}
 
     bool configure(const WavenetProgramSpec& spec) {
         if (!model_.configure_program(spec))
@@ -298,15 +316,15 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
 
     bool prepare(SharedIoArenaProvider& provider,
                  std::span<const SlotBufferHandle> slots) noexcept override {
-        if (prepared_ || &provider != provider_ || slots.empty() || !model_.loaded())
+        if (prepared_ || &provider != origin_.get() || slots.empty() || !model_.loaded())
             return false;
         const auto bytes = std::size_t(block_size_) * sizeof(float);
         for (const auto& handle : slots) {
             std::size_t input_bytes = 0;
             std::size_t output_bytes = 0;
-            if (!provider_->validate_slot_buffers(handle) ||
-                !provider_->slot_extent(handle, input_bytes, output_bytes) || input_bytes < bytes ||
-                output_bytes < bytes)
+            if (!origin_.get()->validate_slot_buffers(handle) ||
+                !origin_.get()->slot_extent(handle, input_bytes, output_bytes) ||
+                input_bytes < bytes || output_bytes < bytes)
                 return false;
         }
         model_.reset();
@@ -317,12 +335,12 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
 
     bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
                 std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
-        if (!prepared_ || &provider != provider_)
+        if (!prepared_ || &provider != origin_.get())
             return false;
         if (has_sequence_ && (last_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
                               token.stream_sequence != last_sequence_ + 1u))
             return false;
-        if (!provider_->submit_kernel(resources, token, std::move(terminal_inbox), *this))
+        if (!origin_.get()->submit_kernel(resources, token, std::move(terminal_inbox), *this))
             return false;
         last_sequence_ = token.stream_sequence;
         has_sequence_ = true;
@@ -330,7 +348,8 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
     }
 
     bool reprime_when_quiescent() noexcept override {
-        if (!prepared_ || !provider_->can_resume_after_drain())
+        const auto* provider = origin_.get();
+        if (!prepared_ || provider == nullptr || !provider->can_resume_after_drain())
             return false;
         model_.reset();
         has_sequence_ = false;
@@ -339,7 +358,8 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
     }
 
     bool release() noexcept override {
-        if (provider_ != nullptr && provider_->has_accepted_work())
+        const auto* provider = origin_.get();
+        if (provider != nullptr && provider->has_accepted_work())
             return false;
         prepared_ = false;
         return true;
@@ -357,7 +377,7 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
     }
 
   private:
-    CpuSharedIoArenaProvider* provider_ = nullptr;
+    ProgramOrigin origin_;
     std::uint32_t block_size_ = 0;
     NamTcnArtifact model_;
     std::uint64_t last_sequence_ = 0;
@@ -372,9 +392,9 @@ class CpuSharedIoWavenetProgram final : public SharedIoPreparedProgram,
 class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
                                    private CpuSharedIoArenaProvider::Kernel {
   public:
-    CpuSharedIoA2Program(CpuSharedIoArenaProvider& provider, std::weak_ptr<const void> lifetime,
+    CpuSharedIoA2Program(ProgramOrigin origin, std::weak_ptr<const void> lifetime,
                          const A2ProgramSpec& spec)
-        : provider_(&provider), provider_lifetime_(std::move(lifetime)),
+        : origin_(std::move(origin)), provider_lifetime_(std::move(lifetime)),
           block_size_(spec.block_size), reference_(spec) {}
 
     bool prepare(SharedIoArenaProvider& provider,
@@ -383,13 +403,13 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
         // even if a caller still holds the old token alive through a slot handle.
         const auto origin = provider_lifetime_.lock();
         if (prepared_ || !origin || slots.empty() || slots.front().lifetime.lock() != origin ||
-            &provider != provider_ || !reference_.valid())
+            &provider != origin_.get() || !reference_.valid())
             return false;
         const auto bytes = std::size_t(block_size_) * sizeof(float);
         for (const auto& handle : slots) {
             std::size_t input_bytes = 0;
             std::size_t output_bytes = 0;
-            if (!provider_->slot_extent(handle, input_bytes, output_bytes) ||
+            if (!origin_.get()->slot_extent(handle, input_bytes, output_bytes) ||
                 input_bytes != bytes || output_bytes != bytes)
                 return false;
             for (const auto& prior : slots) {
@@ -413,7 +433,7 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
   private:
     bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
                 std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
-        if (!prepared_ || &provider != provider_)
+        if (!prepared_ || &provider != origin_.get())
             return false;
         if (has_sequence_ && (last_sequence_ == std::numeric_limits<std::uint64_t>::max() ||
                               token.stream_sequence != last_sequence_ + 1u))
@@ -423,9 +443,9 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
         const auto binding =
             std::find_if(prepared_slots_.begin(), prepared_slots_.end(),
                          [&](const auto& slot) { return slot.slot == token.slot; });
-        if (binding == prepared_slots_.end() || !provider_->validate_slot_buffers(*binding))
+        if (binding == prepared_slots_.end() || !origin_.get()->validate_slot_buffers(*binding))
             return false;
-        if (!provider_->submit_kernel(resources, token, std::move(terminal_inbox), *this))
+        if (!origin_.get()->submit_kernel(resources, token, std::move(terminal_inbox), *this))
             return false;
         last_sequence_ = token.stream_sequence;
         has_sequence_ = true;
@@ -433,7 +453,8 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
     }
 
     bool reprime_when_quiescent() noexcept override {
-        if (!prepared_ || (provider_ != nullptr && provider_->has_accepted_work()))
+        const auto* provider = origin_.get();
+        if (!prepared_ || provider == nullptr || provider->has_accepted_work())
             return false;
         reference_.reset();
         has_sequence_ = false;
@@ -459,7 +480,7 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
                                   {reinterpret_cast<float*>(output.data()), block_size_});
     }
 
-    CpuSharedIoArenaProvider* provider_ = nullptr;
+    ProgramOrigin origin_;
     std::weak_ptr<const void> provider_lifetime_;
     std::uint32_t block_size_ = 0;
     A2CpuReference reference_;
@@ -476,14 +497,18 @@ CpuSharedIoArenaProvider::CpuSharedIoArenaProvider() : CpuSharedIoArenaProvider(
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider(const Options& options)
     : impl_(std::make_unique<Impl>(options)), calibration_identity_(provider_identity()) {}
 
-CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() = default;
+CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() {
+    if (impl_)
+        *impl_->alive = false;
+}
 
 std::unique_ptr<SharedIoPreparedProgram> CpuSharedIoArenaProvider::make_convolution_program(
     const SharedIoConvolutionProgramSpec& spec) noexcept {
     if (!CpuSharedIoConvolutionProgram::valid(spec))
         return {};
     try {
-        return std::make_unique<CpuSharedIoConvolutionProgram>(*this, spec);
+        return std::make_unique<CpuSharedIoConvolutionProgram>(ProgramOrigin(*this, impl_->alive),
+                                                               spec);
     } catch (...) {
         return {};
     }
@@ -496,7 +521,8 @@ CpuSharedIoArenaProvider::make_wavenet_program(const WavenetProgramSpec& spec) n
     if (spec.stream_instances != 1 || !validate_wavenet_spec(spec).accepted())
         return {};
     try {
-        auto program = std::make_unique<CpuSharedIoWavenetProgram>(*this, spec.block_size);
+        auto program = std::make_unique<CpuSharedIoWavenetProgram>(
+            ProgramOrigin(*this, impl_->alive), spec.block_size);
         if (!program->configure(spec))
             return {};
         return program;
@@ -510,7 +536,8 @@ CpuSharedIoArenaProvider::make_a2_program(const A2ProgramSpec& spec) noexcept {
     if (!validate_a2_spec(spec).accepted())
         return {};
     try {
-        return std::make_unique<CpuSharedIoA2Program>(*this, impl_->lifetime, spec);
+        return std::make_unique<CpuSharedIoA2Program>(ProgramOrigin(*this, impl_->alive),
+                                                      impl_->lifetime, spec);
     } catch (...) {
         return {};
     }

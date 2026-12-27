@@ -108,12 +108,18 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         CancelReadbackMapping,
         RetireAfterReadbackSuccess,
         FirstDrainFailure,
+        CancelA2ReadbackBeforeQueue,
         FailFirstA2HistoryFence,
         FailA2ResetHistoryFence,
         DestroyA2HistoryBeforeResetSubmit,
         ObserveDeviceLossDuringA2Reset,
         ObserveUncapturedErrorDuringA2Reset,
+        ObserveDeviceLossDuringA2Prepare,
+        ObserveUncapturedErrorDuringA2Prepare,
         DelayLastA2ResetScope,
+        RejectA2Dispatch,
+        RejectA2DispatchDeferred,
+        HoldLastA2SubmissionScope,
         FailA2ResetEncoder,
         FailA2ResetFinish,
     };
@@ -318,6 +324,22 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     std::shared_ptr<const bool> alive() const noexcept;
     // Includes failures still quarantined until the physical drain.
     bool a2_failed() const noexcept;
+    // Deliver Dawn callbacks without consuming them, as synchronous scope collection can.
+    void pump_a2_callbacks_for_testing() noexcept;
+    // Test-only dispatcher observation before the physical drain.
+    // Does not pump callbacks or alter submission state.
+    struct A2CallbackEvidence {
+        bool queue_success = false;
+        bool queue_failed = false;
+        bool scopes_clean = false;
+        bool validation_error = false;
+        bool readback_success = false;
+        bool readback_failed = false;
+        bool terminal_pending = false;
+        bool queue_and_scopes_consumed = false;
+        bool scopes_pending = false;
+    };
+    A2CallbackEvidence a2_callbacks_for_testing(std::uint64_t sequence) const noexcept;
     // Host-only diagnostic. Requires explicit opt-in and zero pending submissions.
     // The budget is capped at two seconds. Zero tests timeout without pumping callbacks.
     std::optional<std::uint32_t>

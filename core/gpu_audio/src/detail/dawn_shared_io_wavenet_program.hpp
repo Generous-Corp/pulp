@@ -52,7 +52,13 @@ class DawnSharedIoWavenetProgram final : public SharedIoPreparedProgram {
   private:
     DawnSharedIoWavenetProgram(DawnSharedIoProvider* provider, const WavenetProgramSpec& spec);
 
+    // Null once the provider that made this program is gone.
+    DawnSharedIoProvider* live_provider() const noexcept {
+        return alive_ && *alive_ ? provider_ : nullptr;
+    }
+
     DawnSharedIoProvider* provider_ = nullptr;
+    std::shared_ptr<const bool> alive_;
     std::uint32_t block_size_ = 0;
     std::uint32_t stream_instances_ = 0;
     std::vector<float> weights_;
