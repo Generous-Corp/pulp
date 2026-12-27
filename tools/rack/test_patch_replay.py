@@ -187,7 +187,22 @@ class PatchResponseReplay(unittest.TestCase):
         self._check_repaired_response({"4:0>2:3": "move the wet level",
                                        "4:0>2:7": "stale knob ID"})
 
-    def _check_repaired_response(self, notes, scanned=False):
+    def test_saved_response_repairs_ambiguous_owners_with_real_lint(self):
+        self._check_repaired_response(
+            {"4:0>2:7": "move the wet level"},
+            vco_alternate_params=[{"id": 0, "name": "Tune", "min": -4.0,
+                                   "max": 4.0}],
+            alternate_delay_inputs=["Time", "Feedback", "Tone", "Mix"],
+            response_vco_plugin="Core", response_delay_plugin="Alternate",
+            prompt="make a simple oscillator with a modulated delay")
+
+    def _check_repaired_response(self, notes, scanned=False,
+                                 vco_alternate_params=None,
+                                 alternate_delay_inputs=None,
+                                 response_vco_plugin="Core",
+                                 response_delay_plugin="Core",
+                                 prompt=("use Fundamental/VCO and Fundamental/Delay "
+                                         "and Fundamental/LFO")):
         def entry(params, inputs, outputs):
             return {
                 "params": params,
@@ -219,6 +234,15 @@ class PatchResponseReplay(unittest.TestCase):
             "Core": {"name": "Core", "modules": {
                 "AudioInterface2": audio}},
         }
+        if vco_alternate_params is not None:
+            inventory["Alternate"]["modules"]["VCO"]["params"] = \
+                vco_alternate_params
+        if alternate_delay_inputs is not None:
+            inventory["Alternate"]["modules"]["Delay"]["inputs"] = \
+                alternate_delay_inputs
+            inventory["Alternate"]["modules"]["Delay"]["inputs_xy"] = [
+                (float(index), 0.0)
+                for index in range(len(alternate_delay_inputs))]
 
         lfo = {"name": "LFO", "roles_out": ["Cv"]}
         inventory["Fundamental"]["modules"]["LFO"] = lfo
@@ -236,9 +260,9 @@ class PatchResponseReplay(unittest.TestCase):
         response_patch = {
             "version": "2.6.6",
             "modules": [
-                {"id": 1, "plugin": "Core", "model": "VCO",
+                {"id": 1, "plugin": response_vco_plugin, "model": "VCO",
                  "params": [{"id": 2, "value": -12.0}]},
-                {"id": 2, "plugin": "Core", "model": "Delay",
+                {"id": 2, "plugin": response_delay_plugin, "model": "Delay",
                  "params": [{"id": 3, "value": 0.5}]},
                 {"id": 3, "plugin": "Core", "model": "AudioInterface2"},
                 {"id": 4, "plugin": "Core" if scanned else "Fundamental", "model": "LFO"},
@@ -263,7 +287,7 @@ class PatchResponseReplay(unittest.TestCase):
                         patch, "audibility",
                         return_value=(patch.AUDIBLE, "audible")):
                 got, why, shortfall = patch.generate(
-                    "use Fundamental/VCO and Fundamental/Delay and Fundamental/LFO",
+                    prompt,
                     inventory, None, retries=0, response_file=str(response))
 
         identities = {(module["plugin"], module["model"])
@@ -462,7 +486,7 @@ class PatchResponseReplay(unittest.TestCase):
                         "make the voice darker", inventory, None, retries=0,
                         response_file=str(response), base_patch=base)
 
-    def test_saved_response_runs_identity_and_cartog_repairs_before_intent(self):
+    def test_saved_response_runs_mocked_lint_identity_and_cartog_repairs(self):
         def entry(params, inputs, outputs):
             return {
                 "params": params,
