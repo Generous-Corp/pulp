@@ -172,12 +172,25 @@ def _root_pattern(root: str):
 
 def _public_symlinks(revision: Revision, roots=()) -> list[str]:
     # Tree listings never descend through a link. Inspect every link before
-    # selecting leaves by suffix, including an include directory itself.
+    # selecting leaves by suffix, including an include directory itself. A
+    # link can also hide an entire registered root when it is an ancestor of
+    # that root, so compare each link component against both literal and
+    # wildcard root components before accepting the inventory.
     registered = [_root_pattern(root) for root in roots]
+
+    def is_root_ancestor(path: str, root: str) -> bool:
+        link_parts = path.split("/")
+        root_parts = root.split("/")
+        if len(link_parts) > len(root_parts):
+            return False
+        return all(expected == "*" or actual == expected
+                   for actual, expected in zip(link_parts, root_parts))
+
     return [f"public include symlink: {path}" for path, entry in revision.entries().items()
             if entry.mode == "120000" and (
                 re.search(r"(?:^|/)include(?:$|/(?:pulp|pulp_tooling)(?:/|$))", path)
-                or any(pattern.match(path) for pattern in registered))]
+                or any(pattern.match(path) for pattern in registered)
+                or any(is_root_ancestor(path, root) for root in roots))]
 
 
 def _headers(revision: Revision, roots, errors: list[str], *, optional=False) -> set[str]:

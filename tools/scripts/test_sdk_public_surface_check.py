@@ -382,12 +382,26 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self._write(gate.POLICY, json.dumps(self.policy))
         self._commit_links("private/release")
         self.assertEqual(self._check(), [])
+        self._commit_links("private/release", "plugin/b")
+        ancestor_errors = self._check()
+        self.assertIn("public include symlink: plugin/b", ancestor_errors)
+        self._git("update-index", "--force-remove", "plugin/b")
+        self._git("commit", "-qm", "remove wildcard ancestor link")
         paths = ("plugin/b/include/shared", "plugin/a/include/shared/nested")
         self._commit_links("private/release", *paths)
         errors = self._check()
         for path in paths:
             self.assertIn("public include symlink: " + path, errors)
         self.assertNotIn("public include symlink: private/release", errors)
+
+    def test_literal_registered_root_ancestor_link_fails_closed(self):
+        root = "fixture/literal/include/pulp"
+        self.policy["public_header_roots"].append(root)
+        self._write(gate.POLICY, json.dumps(self.policy))
+        self._commit("register literal root")
+        self._commit_links("fixture/literal", target="outside")
+        errors = self._check()
+        self.assertIn("public include symlink: fixture/literal", errors)
 
     def test_public_executable_mode_fails(self) -> None:
         self._git("config", "core.filemode", "false")
@@ -451,7 +465,7 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.assertNotEqual(mismatched.returncode, 0)
         self.assertEqual(mismatched.stdout, "")
 
-    def _trusted(self, event, candidate, group_base=None):
+    def _trusted(self, event, candidate, group_base=None, *, git_override=None):
         workflow = (ROOT / ".github/workflows/vellum-trusted-gate.yml").read_text(encoding="utf-8")
         pr, queue = workflow.split("\n  trusted-merge-group:")
         self.assertIn("pull_request_target:", pr)
@@ -470,6 +484,8 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         env = dict(self.env, trusted_root=str(self.root), PR_BASE=self.base, proposed_head=candidate,
                    MERGE_GROUP_BASE_REF="refs/heads/main", MERGE_BASE=group_base or self.base,
                    MERGE_HEAD=candidate, GITHUB_SHA=candidate, PYTHONPATH=str(self.root / "untrusted"))
+        if git_override is not None:
+            env["PATH"] = str(git_override.parent) + os.pathsep + env["PATH"]
         return subprocess.run(["bash", "-euo", "pipefail", "-c", 'run_validator() { "$@"; }\n' + script],
                               cwd=self.root, env=env, capture_output=True, text=True, encoding="utf-8")
 
@@ -527,6 +543,25 @@ class SdkPublicSurfaceCheckTests(unittest.TestCase):
         self.assertIn("inert", ok.stdout)
         for candidate in (active, header, self.base):
             self.assertNotEqual(self._trusted("queue", candidate).returncode, 0)
+
+    def test_trusted_queue_fails_closed_when_tree_read_fails(self):
+        self._trust_base()
+        fake_bin = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fake_bin, ignore_errors=True)
+        fake_git = fake_bin / "git"
+        fake_git.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = ls-tree ]; then\n"
+            "  echo 'synthetic ls-tree failure' >&2\n"
+            "  exit 73\n"
+            "fi\n"
+            "exec /usr/bin/git \"$@\"\n",
+            encoding="utf-8",
+        )
+        fake_git.chmod(0o755)
+        result = self._trusted("queue", self.base, git_override=fake_git)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("synthetic ls-tree failure", result.stderr)
 
     def test_trusted_workflow_fails_if_candidate_removes_checker(self):
         self._trust_base()
