@@ -38,7 +38,8 @@ class CICoverageParityTests(unittest.TestCase):
         # The checker remains a local gate. A protected publisher is a separate
         # change because a merge-group workflow selected from the candidate
         # cannot make its own required status publisher protected.
-        self.assertIn("sdk_public_surface_check.py", (ROOT / "tools/scripts/gates.sh").read_text())
+        self.assertIn("sdk_public_surface_check.py",
+                      (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8"))
 
     def test_sync_job_installs_yaml_before_coverage_suite(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
