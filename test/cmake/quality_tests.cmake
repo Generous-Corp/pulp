@@ -167,7 +167,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_vellum_direction.py")
     set_tests_properties(core-vellum-direction core-vellum-direction-negative-contract
-        PROPERTIES LABELS "pr" TIMEOUT 60)
+        PROPERTIES LABELS "pr" TIMEOUT 60 RESOURCE_LOCK pulp_python_heavy_selftests)
 
     # Nothing outside integrations/legacy-platform-hosts/ includes, names or
     # links the quarantined Windows, Linux, iOS, Android or web UI hosts.
@@ -192,7 +192,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME pulp-ui-deletion-inventory-selftest
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
-    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES
+        TIMEOUT 120 RESOURCE_LOCK pulp_python_heavy_selftests)
 
     # Every file under core/view, core/canvas and core/render has one owner for
     # the Vellum cutover. The self-test checks this checkout and plants each
