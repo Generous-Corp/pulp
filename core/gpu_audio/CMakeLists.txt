@@ -52,6 +52,8 @@ target_sources(pulp-gpu-audio
         src/detail/shared_io_trace.cpp
         # Host-memory shared-I/O provider; Dawn-free, built on every platform.
         src/detail/cpu_shared_io_provider.cpp
+        # Calibration records decide whether A2 may use the GPU; plain C++.
+        src/detail/a2_calibration_record.cpp
         src/detail/a2_cpu_reference.cpp
 )
 
