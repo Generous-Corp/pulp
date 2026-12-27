@@ -3,6 +3,7 @@
 #include "detail/shared_io_transport_bridge.hpp"
 #include "detail/shared_spectral_result.hpp"
 #include "harness/fake_shared_io_provider.hpp"
+#include "harness/rt_allocation_probe.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <thread>
 
 using namespace pulp::gpu_audio::detail;
@@ -509,6 +511,59 @@ TEST_CASE("G3 admission refuses a device ID that only one side reports",
     CHECK_FALSE(plan.acquire_input(1, 0));
     CHECK(plan.telemetry().last_prediction_refusal ==
           SharedIoPredictionRefusal::MissingCalibration);
+    REQUIRE(plan.release());
+}
+
+TEST_CASE("G3 a release records a calibration sample without allocating",
+          "[gpu_audio][shared_io][prediction][g3][allocation]") {
+    REQUIRE(pulp::test::RtAllocationProbe::self_check());
+    FakeProvider provider;
+    // Longer than any small-string buffer, so every copy of them allocates.
+    provider.identity = pulp::test::FakeSharedIoProvider::authenticated_fake_identity();
+    provider.identity.provider_revision.assign(96, 'p');
+    provider.identity.adapter_name.assign(96, 'a');
+    provider.identity.native_runtime_name.assign(96, 'n');
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider, {.slots = 1,
+                                    .input_bytes_per_slot = 16,
+                                    .output_bytes_per_slot = 16,
+                                    .calibration_identity = {.model = 6,
+                                                             .block_frames = 64,
+                                                             .lead_blocks = 1,
+                                                             .slots = 1,
+                                                             .batch_width = 1,
+                                                             .policy = 2,
+                                                             .load = 1},
+                                    .authenticated_calibration = true,
+                                    .calibration_source_revision = std::string(96, 'r')}));
+    plan.set_prediction_policy({.enabled = true, .minimum_samples = 1});
+    // The second round runs on a warmed predictor.
+    for (std::uint64_t sequence = 1; sequence <= 2; ++sequence) {
+        CAPTURE(sequence);
+        const auto input = plan.acquire_input(sequence, 0);
+        REQUIRE(input);
+        REQUIRE(plan.submit({input->token, 0}));
+        REQUIRE(plan.drain(0) == 1);
+        const auto completion = plan.pop_completion();
+        REQUIRE(completion);
+        const auto output = plan.acquire_output(*completion);
+        REQUIRE(output);
+        bool released = false;
+        std::size_t allocations = 1;
+        {
+            pulp::test::RtAllocationProbe probe;
+            released = plan.release_output({output->token});
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(released);
+        CHECK(allocations == 0);
+        CHECK(plan.prediction_estimate().samples == sequence);
+        CHECK(plan.telemetry().calibration_rows == sequence);
+    }
+    const auto receipts = plan.take_lifecycle_receipts();
+    REQUIRE(receipts.size() == 2);
+    CHECK(receipts[1].provenance.valid());
+    CHECK(receipts[1].provenance.adapter_name == provider.identity.adapter_name);
     REQUIRE(plan.release());
 }
 

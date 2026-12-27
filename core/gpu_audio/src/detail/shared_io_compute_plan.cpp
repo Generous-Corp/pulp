@@ -432,7 +432,7 @@ void SharedIoComputePlan::record_calibration(LifecycleReceipt& receipt) noexcept
     }
     SharedIoCalibrationObservation observation;
     observation.identity = receipt.calibration_identity;
-    observation.provenance = receipt.provenance;
+    observation.provenance_ref = &receipt.provenance;
     observation.generation = receipt.generation;
     observation.sequence = receipt.sequence;
     observation.worker_ns =
