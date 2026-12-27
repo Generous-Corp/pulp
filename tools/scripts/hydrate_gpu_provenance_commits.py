@@ -17,6 +17,8 @@ import sys
 from collections.abc import Iterator
 from typing import Any
 
+import gpu_contained_process as contained
+
 
 SHA = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 MAX_COMMITS = 128
@@ -320,24 +322,78 @@ def tree_readable(root: pathlib.Path, revision: str) -> bool:
     ).returncode == 0
 
 
-def fetch_attempts(event_ref: str, deadline: float) -> Iterator[tuple[str, float]]:
-    """Leave time for the event commit even if the queue ref hangs.
+def is_shallow(root: pathlib.Path, timeout: float) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+            text=True, encoding="utf-8", capture_output=True, check=True, timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise HydrationError("could not read the checkout's shallow state") from error
+    if result.stdout.strip() not in ("true", "false"):
+        raise HydrationError("invalid shallow state")
+    return result.stdout.strip() == "true"
 
-    Recompute each share after the last attempt so a fast failure gives its
-    unused time to the remaining candidates, without extending the deadline.
-    """
+
+def fetch_attempts(
+    root: pathlib.Path, event_ref: str, deadline: float,
+) -> Iterator[tuple[str, float, list[str]]]:
+    """Share the remaining deadline, including checkout probes, across candidates."""
     candidates = event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", ""))
     for index, candidate in enumerate(candidates):
-        yield candidate, (deadline - time.monotonic()) / (len(candidates) - index)
+        count = len(candidates) - index
+        share = (deadline - time.monotonic()) / count
+        # A timed-out fetch can already have removed the shallow boundary.
+        # Git rejects --unshallow on a complete repository.
+        options = ["--unshallow"] if share > 0 and is_shallow(root, share) else []
+        yield candidate, (deadline - time.monotonic()) / count, options
+
+
+def run_windows_fetch(
+    command: list[str], *, cwd: pathlib.Path, timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    """A transport may keep Git's output pipes open after the parent exits."""
+    reserve = contained.TERMINATION_GRACE_SECONDS + 2 * contained.TERMINATION_FINAL_SECONDS
+    if timeout <= reserve:
+        raise subprocess.TimeoutExpired(command, timeout)
+    deadline = time.monotonic() + timeout - reserve
+    try:
+        proc = contained.spawn_contained(command, cwd=cwd)
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            stdout, stderr = proc.communicate(timeout=remaining)
+        finally:
+            # Always release the job, including after a normal parent exit.
+            # A second, unbounded communicate() would wait on inherited pipes.
+            contained.terminate_contained(proc)
+    except contained.ProcessTreeTerminationError as error:
+        raise HydrationError(f"cannot contain the fetch process tree: {error}") from error
+    return subprocess.CompletedProcess(
+        command, proc.returncode, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace"),
+    )
+
+
+def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
+    """Let every transport remove its own locks, even if Git exits first."""
+    end = time.monotonic() + grace
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=grace)
+        while (remaining := end - time.monotonic()) > 0:
+            os.killpg(proc.pid, 0)
+            time.sleep(min(0.02, remaining))
+        os.killpg(proc.pid, signal.SIGKILL)
 
 
 def run_fetch(
     command: list[str], *, cwd: pathlib.Path, timeout: float,
 ) -> subprocess.CompletedProcess[str]:
     """Give Git time to release shallow.lock before the next candidate."""
-    if os.name != "posix":
-        return subprocess.run(command, cwd=cwd, text=True, encoding="utf-8",
-                              capture_output=True, check=False, timeout=timeout)
+    if os.name == "nt":
+        return run_windows_fetch(command, cwd=cwd, timeout=timeout)
     # Git's session cannot see cancellation sent to the CI step. Only latch
     # it here: raising from a signal handler can interrupt spawn or cleanup.
     cancelled = 0
@@ -371,14 +427,7 @@ def run_fetch(
                     continue
         finally:
             if result is None:
-                # A hard kill mid-pack strands Git's shallow lock. Give Git
-                # time to remove it, then stop any remaining transport.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGTERM)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=grace)
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                stop_fetch_group(proc, grace)
     if cancelled:
         raise SystemExit(cancelled)
     if result is None:
@@ -396,15 +445,11 @@ def refetch_event_history(root: pathlib.Path, remote: str, deadline: float) -> l
     if not event_ref.startswith("refs/"):
         return ["no exact GITHUB_REF to refetch"]
     failures: list[str] = []
-    shallow = subprocess.run(
-        ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
-        text=True, encoding="utf-8", capture_output=True, check=False,
-    ).stdout.strip() == "true"
-    for candidate, timeout in fetch_attempts(event_ref, deadline):
+    for candidate, timeout, options in fetch_attempts(root, event_ref, deadline):
         if timeout <= 0:
             failures.append(f"{candidate}: the {FETCH_TIMEOUT_SECONDS} s refetch budget is spent")
             break
-        command = ["git", "fetch", "--no-tags", "--refetch", *(["--unshallow"] if shallow else []),
+        command = ["git", "fetch", "--no-tags", "--refetch", *options,
                    remote, f"+{candidate}:refs/pulp-ci/gpu-provenance/event"]
         try:
             completed = run_fetch(command, cwd=root, timeout=timeout)
@@ -420,29 +465,25 @@ def refetch_event_history(root: pathlib.Path, remote: str, deadline: float) -> l
 def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
     revisions = required_commits(root)
     missing = [revision for revision in revisions if not is_commit(root, revision)]
-    shallow = subprocess.run(
-        ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
-        text=True, capture_output=True, check=True,
-    ).stdout.strip() == "true"
     # A warm self-hosted checkout can retain every object while checkout@v5
     # rewrites the shallow boundary. Object presence therefore does not prove
     # ancestry; always reconnect the exact event history when Git says the
     # repository is shallow.
     group_gone = False
     deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
-    if shallow:
+    if is_shallow(root, FETCH_TIMEOUT_SECONDS):
         event_ref = os.environ.get("GITHUB_REF", "")
         if not event_ref.startswith("refs/"):
             raise HydrationError("shallow checkout lacks an exact GITHUB_REF to hydrate")
         failures = []
-        for candidate, timeout in fetch_attempts(event_ref, deadline):
+        for candidate, timeout, options in fetch_attempts(root, event_ref, deadline):
             if timeout <= 0:
                 failures.append(
                     f"{candidate}: not fetched; the {FETCH_TIMEOUT_SECONDS} s fetch budget is spent"
                 )
                 continue
             command = [
-                "git", "fetch", "--no-tags", "--unshallow", remote,
+                "git", "fetch", "--no-tags", *options, remote,
                 f"+{candidate}:refs/pulp-ci/gpu-provenance/event",
             ]
             try:

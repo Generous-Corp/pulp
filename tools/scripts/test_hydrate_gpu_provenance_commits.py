@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -266,6 +267,120 @@ class HydrationTests(unittest.TestCase):
                                 hydration.hydrate(pathlib.Path("/repo"), "origin")
                     self.assertEqual(attempts, ["+" + queue, "+" + sha])
 
+    def test_retry_rechecks_shallow_state_after_timeout(self) -> None:
+        env = {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "b" * 40}
+        for refetch in (False, True):
+            with self.subTest(refetch=refetch):
+                attempts = []
+
+                def run(command, **kwargs):
+                    if command[1] == "rev-parse":
+                        return subprocess.CompletedProcess(command, 0, "false" if attempts else "true", "")
+                    if command[1] == "fetch":
+                        attempts.append(command)
+                        if len(attempts) == 1:
+                            # Git removed its shallow boundary before the timeout.
+                            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+                    return subprocess.CompletedProcess(command, 0, "", "")
+
+                with (
+                    mock.patch.dict(os.environ, env),
+                    mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
+                    fake_git(run),
+                ):
+                    root = pathlib.Path("/repo")
+                    if refetch:
+                        failures = hydration.refetch_event_history(root, "origin", time.monotonic() + 30)
+                        self.assertEqual(failures, [])
+                    else:
+                        self.assertEqual(hydration.hydrate(root, "origin"), (1, 0))
+                self.assertEqual(len(attempts), 2)
+                self.assertIn("--unshallow", attempts[0])
+                self.assertNotIn("--unshallow", attempts[1])
+                self.assertEqual("--refetch" in attempts[1], refetch)
+                self.assertTrue(attempts[1][-1].startswith("+" + env["GITHUB_SHA"] + ":"))
+
+    def test_windows_job_closed_on_exit_or_timeout(self) -> None:
+        command = ["git", "fetch"]
+        for timeout in (False, True):
+            with (
+                self.subTest(timeout=timeout),
+                mock.patch.object(hydration.contained, "spawn_contained") as spawn,
+                mock.patch.object(hydration.contained, "terminate_contained") as stop,
+            ):
+                proc = spawn.return_value
+                proc.returncode = 4
+                if timeout:
+                    proc.communicate.side_effect = subprocess.TimeoutExpired(command, 10)
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        hydration.run_windows_fetch(command, cwd=pathlib.Path("."), timeout=10)
+                else:
+                    proc.communicate.return_value = (b"output", "dérivé".encode())
+                    result = hydration.run_windows_fetch(command, cwd=pathlib.Path("."), timeout=10)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "output", "dérivé"))
+                stop.assert_called_once_with(proc)
+                self.assertEqual(proc.communicate.call_count, 1)
+                seconds = proc.communicate.call_args.kwargs["timeout"]
+                self.assertGreater(seconds, 0)
+                self.assertLess(seconds, 10)
+
+    def test_windows_cleanup_fits_the_candidate_budget(self) -> None:
+        with mock.patch.object(hydration.contained, "spawn_contained") as spawn:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                hydration.run_windows_fetch(["git"], cwd=pathlib.Path("."), timeout=0.5)
+            spawn.assert_not_called()
+
+    def test_failed_job_cleanup_stops_retries(self) -> None:
+        with (
+            mock.patch.object(hydration.contained, "spawn_contained") as spawn,
+            mock.patch.object(hydration.contained, "terminate_contained") as stop,
+        ):
+            spawn.return_value.communicate.side_effect = subprocess.TimeoutExpired(["git"], 15)
+            stop.side_effect = hydration.contained.ProcessTreeTerminationError("cannot close job")
+            with self.assertRaisesRegex(hydration.HydrationError, "cannot close job"):
+                hydration.run_windows_fetch(["git"], cwd=pathlib.Path("."), timeout=15)
+
+    def test_shallow_probe_is_charged_to_deadline(self) -> None:
+        clock = 0.0
+
+        def probe(*args, **kwargs):
+            nonlocal clock
+            self.assertEqual(kwargs["timeout"], 10)
+            clock += 2
+            return subprocess.CompletedProcess(args, 0, "false", "")
+
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_SHA": ""}),
+            mock.patch.object(hydration.time, "monotonic", side_effect=lambda: clock),
+            mock.patch.object(subprocess, "run", side_effect=probe),
+        ):
+            ref = "refs/heads/main"
+            attempts = list(hydration.fetch_attempts(pathlib.Path("."), ref, 10.0))
+            self.assertEqual(attempts, [(ref, 8.0, [])])
+
+    def test_unreadable_boundary_fails_closed(self) -> None:
+        for outcome in (subprocess.TimeoutExpired(["git"], 1),
+                        subprocess.CompletedProcess(["git"], 0, "unknown", "")):
+            with mock.patch.object(subprocess, "run", side_effect=[outcome]):
+                with self.assertRaisesRegex(hydration.HydrationError, "shallow state"):
+                    hydration.is_shallow(pathlib.Path("."), 1)
+
+    @unittest.skipUnless(os.name == "nt", "real Windows Job Object")
+    def test_windows_transport_inheriting_pipes_cannot_hold_up_timeout(self) -> None:
+        child = "from pathlib import Path; import time; Path('ready').touch(); time.sleep(30)"
+        leader = (
+            "import subprocess, sys; "
+            "subprocess.Popen([sys.executable, '-S', '-c', sys.argv[1]], "
+            "stdout=sys.stdout, stderr=sys.stderr)"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            start = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                hydration.run_fetch([sys.executable, "-S", "-c", leader, child], cwd=cwd, timeout=12)
+            self.assertTrue((cwd / "ready").exists())
+            self.assertLess(time.monotonic() - start, 15)
+
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_timed_out_transport_can_release_its_lock(self) -> None:
         # Simulate Git's lockfile cleanup when it is interrupted during a pack.
@@ -288,17 +403,38 @@ signal.pause()
             self.assertEqual((cwd / "state").read_text(encoding="utf-8"), "released")
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_transport_ignoring_term_is_force_stopped(self) -> None:
+        script = """
+import signal
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.alarm(8)
+Path("ready").touch()
+signal.pause()
+"""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(os, "killpg", wraps=os.killpg) as send:
+            cwd = pathlib.Path(tmp)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                hydration.run_fetch([sys.executable, "-S", "-c", script], cwd=cwd, timeout=2)
+            self.assertTrue((cwd / "ready").is_file())
+            self.assertLess(time.monotonic() - started, 6)
+            group = send.call_args_list[0].args[0]
+            send.assert_any_call(group, signal.SIGTERM)
+            send.assert_any_call(group, signal.SIGKILL)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_cancelling_supervisor_stops_fetch_and_transport(self) -> None:
         # Cancel only the supervisor, after both descendants can handle TERM.
         # An alarm bounds the fixture even if cancellation forwarding breaks.
         fetch = """
-import os, signal
+import os, signal, time
 from pathlib import Path
 supervisor = os.getppid()
 role = "fetch"
 def release(*_):
-    if role == "fetch":
-        os.wait()
+    if role == "transport":
+        time.sleep(0.15)
     Path(role).touch()
     raise SystemExit(0)
 signal.signal(signal.SIGTERM, release)
@@ -356,11 +492,15 @@ hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), t
             send.assert_any_call(proc.pid, signal.SIGKILL)
 
     def test_unreadable_trees_cannot_restart_a_spent_fetch_budget(self) -> None:
+        clock = 0.0
+
         def run(command, **kwargs):
+            nonlocal clock
             if command[1] == "rev-parse":
                 return subprocess.CompletedProcess(command, 0, "true", "")
             if command[1] == "fetch":
                 self.assertNotIn("--refetch", command)
+                clock += kwargs["timeout"]
                 raise subprocess.TimeoutExpired(command, kwargs["timeout"])
             return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -369,8 +509,7 @@ hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), t
             mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": ""}),
             mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
             mock.patch.object(hydration, "tree_readable", return_value=False),
-            mock.patch.object(hydration.time, "monotonic",
-                              side_effect=[0, 0, hydration.FETCH_TIMEOUT_SECONDS]),
+            mock.patch.object(hydration.time, "monotonic", side_effect=lambda: clock),
             fake_git(run),
             contextlib.redirect_stderr(err),
             self.assertRaisesRegex(hydration.HydrationError, "unreadable trees"),
