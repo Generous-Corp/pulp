@@ -259,7 +259,7 @@ def spawn_contained(
     try:
         _assign_windows_job(process)
         _resume_windows_process(process)
-    except Exception as error:
+    except BaseException as error:
         cleanup_error: Exception | None = None
         try:
             handle = getattr(process, WINDOWS_JOB_ATTRIBUTE, None)
@@ -292,7 +292,7 @@ def spawn_contained(
                 f"{ProcessTreeTerminationError.code}: suspended adapter cleanup "
                 "did not complete safely within its bounded spawn failure path"
             ) from cleanup_error
-        if isinstance(error, ProcessTreeTerminationError):
+        if not isinstance(error, Exception) or isinstance(error, ProcessTreeTerminationError):
             raise
         raise ProcessTreeTerminationError(
             f"{ProcessTreeTerminationError.code}: adapter Job Object setup failed"
@@ -314,7 +314,8 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is None:
         try:
             process.wait(timeout=TERMINATION_GRACE_SECONDS)
-        except subprocess.TimeoutExpired:
+        except (OSError, subprocess.TimeoutExpired):
+            # A failed grace wait must still reach job termination and close.
             pass
 
     force_error: Exception | None = None

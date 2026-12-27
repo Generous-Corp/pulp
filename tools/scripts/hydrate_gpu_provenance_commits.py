@@ -375,17 +375,39 @@ def run_windows_fetch(
     )
 
 
+def group_gone(pid: int, end: float) -> bool:
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.02, remaining))
+
+
 def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
-    """Let every transport remove its own locks, even if Git exits first."""
+    """Give the group one interval to release locks and another for final reap."""
     end = time.monotonic() + grace
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGTERM)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=grace)
-        while (remaining := end - time.monotonic()) > 0:
-            os.killpg(proc.pid, 0)
-            time.sleep(min(0.02, remaining))
+    try:
+        proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        pass
+    else:
+        if group_gone(proc.pid, end):
+            return
+    end = time.monotonic() + grace
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
+    try:
+        proc.wait(timeout=grace)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise HydrationError("could not reap Git after forced termination") from error
+    if not group_gone(proc.pid, end):
+        raise HydrationError("Git transport group survived forced termination")
 
 
 def run_fetch(
@@ -403,16 +425,21 @@ def run_fetch(
         cancelled = cancelled or 128 + signum
 
     grace = min(1.0, timeout / 10)
-    deadline = time.monotonic() + timeout - grace
+    deadline = time.monotonic() + timeout - 2 * grace
     result = None
     with contextlib.ExitStack() as scope:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             previous = signal.signal(sig, cancel)
             scope.callback(signal.signal, sig, previous)
-        proc = scope.enter_context(subprocess.Popen(
+        # Popen.__exit__ waits without a timeout. Close the pipes separately
+        # and let communicate or bounded cancellation reap the leader.
+        proc = subprocess.Popen(
             command, cwd=cwd, text=True, encoding="utf-8", start_new_session=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        ))
+        )
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                scope.callback(pipe.close)
         try:
             # communicate retains output across timeouts. Bound the time it
             # spends waiting before it can observe a cancellation.
@@ -426,7 +453,7 @@ def run_fetch(
                 except subprocess.TimeoutExpired:
                     continue
         finally:
-            if result is None:
+            if result is None or cancelled:
                 stop_fetch_group(proc, grace)
     if cancelled:
         raise SystemExit(cancelled)

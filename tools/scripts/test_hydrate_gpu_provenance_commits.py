@@ -324,6 +324,40 @@ class HydrationTests(unittest.TestCase):
                 self.assertGreater(seconds, 0)
                 self.assertLess(seconds, 10)
 
+    def test_interrupted_job_assignment_reaps_suspended_process(self) -> None:
+        owned = pathlib.Path(".")
+        helper = hydration.contained
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(subprocess, "Popen") as spawn,
+            mock.patch.object(helper, "_assign_windows_job", side_effect=KeyboardInterrupt),
+            mock.patch.object(helper, "_resume_windows_process") as resume,
+            mock.patch.object(helper, "_close_windows_job") as close,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper.spawn_contained(["git"], cwd=owned)
+        proc = spawn.return_value
+        resume.assert_not_called()
+        proc.kill.assert_called_once_with()
+        proc.wait.assert_called_once_with(timeout=helper.TERMINATION_FINAL_SECONDS)
+        close.assert_called_once_with(proc)
+
+    def test_grace_wait_error_still_terminates_and_closes_job(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = [OSError("grace wait"), 1]
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_terminate_windows_job") as stop,
+            mock.patch.object(helper, "_wait_windows_job_empty") as empty,
+            mock.patch.object(helper, "_close_windows_job") as close,
+        ):
+            helper.terminate_contained(proc)
+        stop.assert_called_once_with(proc)
+        empty.assert_called_once_with(proc, helper.TERMINATION_FINAL_SECONDS)
+        close.assert_called_once_with(proc)
+
     def test_windows_cleanup_fits_the_candidate_budget(self) -> None:
         with mock.patch.object(hydration.contained, "spawn_contained") as spawn:
             with self.assertRaises(subprocess.TimeoutExpired):
@@ -367,7 +401,14 @@ class HydrationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "real Windows Job Object")
     def test_windows_transport_inheriting_pipes_cannot_hold_up_timeout(self) -> None:
-        child = "from pathlib import Path; import time; Path('ready').touch(); time.sleep(30)"
+        child = """
+import msvcrt, time
+from pathlib import Path
+with open("lock", "w+b") as lock:
+    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    Path("ready").touch()
+    time.sleep(30)
+"""
         leader = (
             "import subprocess, sys; "
             "subprocess.Popen([sys.executable, '-S', '-c', sys.argv[1]], "
@@ -380,6 +421,10 @@ class HydrationTests(unittest.TestCase):
                 hydration.run_fetch([sys.executable, "-S", "-c", leader, child], cwd=cwd, timeout=12)
             self.assertTrue((cwd / "ready").exists())
             self.assertLess(time.monotonic() - start, 15)
+            import msvcrt
+            with (cwd / "lock").open("r+b") as lock:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_timed_out_transport_can_release_its_lock(self) -> None:
@@ -462,6 +507,76 @@ hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), t
                 self.assertTrue((pathlib.Path(tmp) / role).is_file(), role)
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_cancel_at_eof_still_releases_descendant_lock(self) -> None:
+        # The leader exits normally and the transport closes both pipes. Its
+        # lock can outlive communicate() unless cancellation reaches the group.
+        fetch = """
+import os, signal, time
+from pathlib import Path
+supervisor = os.getppid()
+def release(*_):
+    Path("lock").unlink()
+    raise SystemExit(0)
+signal.alarm(6)
+if os.fork() == 0:
+    signal.alarm(5)
+    signal.signal(signal.SIGTERM, release)
+    os.close(1)
+    os.close(2)
+    Path("lock").touch()
+    Path("ready").touch()
+    os.kill(supervisor, signal.SIGTERM)
+    signal.pause()
+else:
+    while not Path("ready").exists():
+        time.sleep(0.005)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            with self.assertRaises(SystemExit) as exit_code:
+                hydration.run_fetch([sys.executable, "-S", "-c", fetch], cwd=cwd, timeout=10)
+            self.assertEqual(exit_code.exception.code, 128 + signal.SIGTERM)
+            self.assertTrue((cwd / "ready").exists())
+            self.assertFalse((cwd / "lock").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_cancel_on_completed_communicate_cleans_up_for_any_exit_code(self) -> None:
+        def finish(**kwargs):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return ("", "")
+
+        for status in (0, 128):
+            with (
+                self.subTest(status=status),
+                mock.patch.object(subprocess, "Popen") as popen,
+                mock.patch.object(os, "killpg", side_effect=ProcessLookupError) as send,
+                self.assertRaises(SystemExit),
+            ):
+                proc = popen.return_value
+                proc.__enter__.return_value = proc
+                proc.returncode = status
+                proc.communicate.side_effect = finish
+                hydration.run_fetch(["git"], cwd=pathlib.Path("."), timeout=2)
+            send.assert_any_call(proc.pid, signal.SIGTERM)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_unreapable_leader_fails_without_unbounded_wait(self) -> None:
+        with (
+            mock.patch.object(subprocess, "Popen") as popen,
+            mock.patch.object(os, "killpg") as send,
+            self.assertRaisesRegex(hydration.HydrationError, "reap"),
+        ):
+            proc = popen.return_value
+            proc.__enter__.return_value = proc
+            proc.communicate.side_effect = subprocess.TimeoutExpired(["git"], 0.2)
+            proc.wait.side_effect = subprocess.TimeoutExpired(["git"], 0.02)
+            hydration.run_fetch(["git"], cwd=pathlib.Path("."), timeout=0.2)
+        send.assert_any_call(proc.pid, signal.SIGKILL)
+        self.assertTrue(proc.wait.called)
+        self.assertTrue(all(0 < c.kwargs["timeout"] < 0.2 for c in proc.wait.call_args_list))
+        proc.__exit__.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_cancel_at_timeout_still_reaps_the_process_group(self) -> None:
         # Deliver TERM on the first line after communicate raises, before
         # exception handling can switch the fetch into cleanup mode.
@@ -477,8 +592,10 @@ hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), t
             return on_timeout
 
         with mock.patch.object(subprocess, "Popen") as popen, mock.patch.object(os, "killpg") as send:
-            proc = popen.return_value.__enter__.return_value
+            proc = popen.return_value
             proc.communicate.side_effect = subprocess.TimeoutExpired(["git"], 1)
+            proc.wait.side_effect = [subprocess.TimeoutExpired(["git"], 0.1), -signal.SIGKILL]
+            send.side_effect = [None, None, ProcessLookupError()]
             previous = sys.gettrace()
             try:
                 sys.settrace(on_timeout)
@@ -488,7 +605,7 @@ hydration.run_fetch([sys.executable, "-S", "-c", sys.argv[2]], cwd=Path.cwd(), t
                 sys.settrace(previous)
             self.assertEqual(exit_code.exception.code, 128 + signal.SIGTERM)
             send.assert_any_call(proc.pid, signal.SIGTERM)
-            proc.wait.assert_called_once()
+            self.assertEqual(proc.wait.call_count, 2)
             send.assert_any_call(proc.pid, signal.SIGKILL)
 
     def test_unreadable_trees_cannot_restart_a_spent_fetch_budget(self) -> None:
