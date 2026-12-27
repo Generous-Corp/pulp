@@ -83,8 +83,11 @@ class ClassifyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             programs = {"no-interpreter": ("#!/nonexistent/interpreter\n", 0o755),
-                        "no-execute-bit": ("#!/bin/sh\n", 0o644),
-                        "not-a-program": ("\x01\x02 garbage", 0o755)}
+                        "no-execute-bit": ("#!/bin/sh\n", 0o644)}
+            # Linux retries executable text without a shebang through /bin/sh,
+            # so this fixture starts and fails there instead of remaining unrun.
+            if sys.platform == "darwin":
+                programs["not-a-program"] = ("\x01\x02 garbage", 0o755)
             for name, (text, mode) in programs.items():
                 (root / name).write_text(text, encoding="utf-8")
                 (root / name).chmod(mode)
