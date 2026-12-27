@@ -403,8 +403,10 @@ all of these are recorded against the exact installed bundle:
 
 Keep Avid/PACE SDKs, customer identifiers, signing credentials, and signed
 artifacts outside the public repository. A private machine capsule may store
-restore scripts and Keychain-backed lookup instructions, but never passwords or
-customer numbers in argv, logs, chat, or tracked source.
+restore scripts and Keychain-backed lookup instructions, but never passwords in
+argv, logs, chat, or tracked source. `sign_aax.sh` passes the PACE customer number
+from the Keychain to `wraptool` as an argument, because `wraptool` has no other
+input for it; keep it out of logs, chat, and tracked source.
 
 The SDK-free logic (gesture routing, sizing) lives in
 `core/format/include/pulp/format/aax_editor.hpp` on purpose, so it is testable
@@ -550,7 +552,8 @@ PACE installation does not sign an AAX binary automatically. Treat these as
 separate gates:
 
 1. AAX compile/link against the out-of-tree Avid SDK.
-2. Apple Developer ID signing and, when requested and configured, PACE wrapping.
+2. Developer ID and PACE signing with `sign_aax.sh`. PACE wrapping only when the
+   product owner asks for copy protection.
 3. DigiShell/AAX Validator checks.
 4. Discovery and editor/audio smoke in Pro Tools.
 
@@ -567,10 +570,10 @@ produce a misleading artifact. These checks are deliberately redundant:
 1. **Verify the exact bundle.** For a PACE signing claim, run `wraptool verify`
    on the final bundle. A certified iLok and `wraptool list` only establish
    local PACE authorization.
-2. **Keep secrets out of process arguments.** Never put an iLok password,
-   customer number, wrap password, certificate private key, or receipt JSON in
-   chat, shell history, an environment capture, a repository, or an argv
-   string. Prefer the interactive PACE prompt or a permissions-restricted
+2. **Keep secrets out of process arguments.** Never put an iLok password, wrap
+   password, certificate private key, or receipt JSON in chat, shell history, an
+   environment capture, a repository, or an argv string. The customer number is an
+   argument only in the `wraptool sign` call inside `sign_aax.sh`. Prefer the interactive PACE prompt or a permissions-restricted
    file-backed configuration owned by the developer. If a secret is ever
    pasted into a transcript, rotate it before continuing.
 3. **Refuse unsigned-looking inputs.** Sign only a freshly built bundle from a
@@ -583,7 +586,7 @@ produce a misleading artifact. These checks are deliberately redundant:
    fail if any of those files remain under `Contents/MacOS` (a bundle from an
    older SDK, or a stale copy).
 5. **Verify before packaging.** Build, inspect the bundle shape, sign, verify
-   the Apple signature and any requested PACE wrap, then run the AAX Validator.
+   the Apple signature and the PACE signature, then run the AAX Validator.
    Install the exact verified bundle for any host test.
 6. **Use negative controls when changing the workflow.** Verify that Apple
    signature checks refuse an unsigned bundle or one with an invalid sidecar in
@@ -658,8 +661,8 @@ checkout and never published. It should contain:
   checks, never assets or credentials.
 
 Move the capsule through your private backup channel. Set up Apple Developer ID
-signing on the new Mac. Set up Pro Tools for host tests and iLok and PACE for
-requested wrapping. Keep signing keys, credentials, and installers out of the
+signing, PACE signing and its Keychain item on the new Mac, and Pro Tools for host
+tests. Keep signing keys, credentials, and installers out of the
 capsule.
 
 ## Core Commands

@@ -2223,7 +2223,6 @@ tools/scripts/build_combined_installer.sh \
   --plugin vst3 build/VST3/MyPlugin.vst3 \
   --plugin clap build/CLAP/MyPlugin.clap \
   --plugin aax  signed/MyPlugin.aaxplugin \
-  --allow-unverified-aax-wrap \
   --app "Standalone app" build/examples/myplugin/MyPlugin.app \
   --app "Diagnostics helper" "/path/MyPlugin Diagnostics.app" /path/Kit.entitlements \
   --content "Sample models" "Example .nam captures" \
