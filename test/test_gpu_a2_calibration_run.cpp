@@ -1,9 +1,11 @@
 // The A2 calibration run, driven by a fake engine on a fake clock. Nothing here
 // measures a GPU, and no record written here is eligible in the product.
 
+#include "support/a2_calibration_fixture.hpp"
 #include "support/a2_calibration_run.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <choc/text/choc_JSON.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -386,4 +388,64 @@ TEST_CASE("The A2 calibration run keeps pace on the real clock",
     CHECK(clock.now_ns() - start >= 31 * 2'666'666ull);
     CHECK(result.error.empty());
     CHECK(result.invalid == 0);
+}
+
+TEST_CASE("The A2 calibration models and inputs are valid and the same everywhere",
+          "[gpu_audio][a2][calibration][run]") {
+    const ModelFixture lite(A2Kind::kLite), full(A2Kind::kFull);
+    for (const auto* model : {&lite, &full}) {
+        CHECK(validate_a2_spec(model->spec(kQuantumFrames)).accepted());
+        const auto weights = model->weights();
+        // A zero weight would hide an error in what it multiplies.
+        CHECK(std::none_of(weights.begin(), weights.end(), [](float w) { return w == 0.0f; }));
+        CHECK(std::all_of(weights.begin(), weights.end(),
+                          [](float w) { return w >= -1.0f && w <= 1.0f; }));
+    }
+    CHECK(lite.weights().size() == a2_weight_count(A2Kind::kLite));
+    CHECK(full.weights().size() == a2_weight_count(A2Kind::kFull));
+    // A changed hash means that older reports used another model or input.
+    CHECK(lite.sha256() == "a4a6e10adc8a5f9a5e24d8454e3413e010c0714debcf4e47f054b8915e12c777");
+    CHECK(full.sha256() == "3e90680a71f30772da78946f74e2fea8df5d1e136591cd52ffd1de1b9c133062");
+    CHECK(input_sha256(0, 1024) ==
+          "76d445d055e7142f46fb3cdd2343183d6abfe5ab612a6b00bc67b8c97186b66a");
+    CHECK(input_sha256(1, 1024) != input_sha256(0, 1024));
+
+    // The stream does not depend on how it is cut into blocks.
+    StreamInput whole(3), parts(3);
+    std::vector<float> a(256), b(256);
+    whole.fill(a);
+    parts.fill(std::span(b).first(100));
+    parts.fill(std::span(b).subspan(100));
+    CHECK(a == b);
+    CHECK(std::all_of(a.begin(), a.end(), [](float x) { return x >= -0.5f && x < 0.5f; }));
+}
+
+TEST_CASE("The A2 report names its fixtures and shows failed cells",
+          "[gpu_audio][a2][calibration][run]") {
+    Rig good, bad;
+    good.add();
+    good.add();
+    bad.add({.wrong = 40});
+    Rig fast;
+    fast.add();
+    const ModelFixture model(A2Kind::kLite);
+    const auto text = write_report(
+        {.facts = good.engines[0]->facts(),
+         .model_sha256 = model.sha256(),
+         .cells = {good.run(kShort), bad.run(kShort)},
+         .back_to_back = {{1, run_back_to_back(fast.streams, 50, 2, 1e-4f, fast.clock)}}});
+    const auto report = choc::json::parse(text);
+    CHECK(report["model_sha256"].getString() == model.sha256());
+    REQUIRE(report["input_sha256"].size() == 2);
+    CHECK(report["input_sha256"][0].getString() == input_sha256(0, 1024));
+    CHECK_FALSE(report["real_gpu"].getBool());
+    REQUIRE(report["cells"].size() == 2);
+    CHECK(report["cells"][0]["passed"].getBool());
+    CHECK(report["cells"][0]["cold_start_us"].getInt64() >= 700);
+    CHECK_FALSE(report["cells"][1]["passed"].getBool());
+    CHECK(report["cells"][1]["invalid"].getInt64() == 1);
+    CHECK(report["back_to_back"][0]["quanta"].getInt64() == 50);
+    // A report is not a record.
+    CHECK(read_a2_calibration(text, A2SyntheticRecords::Accept).refusal ==
+          A2Refusal::UnreadableRecord);
 }

@@ -912,6 +912,7 @@ pulp_test_data(pulp-test-gpu-a2-calibration-record
 
 pulp_add_test_suite(pulp-test-gpu-a2-calibration-run GROUP pulp-test-group-core-gpu-audio-private
     SOURCES test_gpu_a2_calibration_run.cpp support/a2_calibration_run.cpp
+            support/a2_calibration_fixture.cpp
     LIBRARIES pulp::gpu-audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 

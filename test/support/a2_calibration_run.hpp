@@ -135,4 +135,18 @@ struct RecordResult {
 RecordResult write_record(const EngineFacts&, std::span<const CellResult>,
                           const std::string& measured_at, bool synthetic = false);
 
+// Everything a person needs to judge a run, including what the record leaves
+// out. It is never read back and decides nothing.
+struct ReportInput {
+    EngineFacts facts;
+    std::string model_sha256;
+    std::vector<CellResult> cells;
+    struct Throughput {
+        std::uint32_t instances = 0;
+        ThroughputResult result;
+    };
+    std::vector<Throughput> back_to_back;
+};
+std::string write_report(const ReportInput&);
+
 } // namespace pulp::test::a2
