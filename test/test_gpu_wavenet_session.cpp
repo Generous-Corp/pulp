@@ -105,6 +105,72 @@ TEST_CASE("public WaveNet session reports provider capability without exposing d
     REQUIRE(session.release());
 }
 
+TEST_CASE("WaveNet session preserves small activation values",
+          "[gpu_audio][wavenet][session][small-activation]") {
+    const bool gated = GENERATE(false, true);
+    Fixture fixture;
+    fixture.layer.gated = gated;
+    // The raw input feeds the tanh preactivation directly. The gated case
+    // adds a separate zero preactivation, so sigmoid contributes exactly 0.5.
+    const std::vector<float> weights =
+        gated ? std::vector<float>{1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1}
+              : std::vector<float>{1, 0, 0, 0, 1, 0, 0, 1, 1};
+    constexpr std::size_t frames = 256;
+    auto descriptor = fixture.descriptor();
+    descriptor.block_size = frames;
+    descriptor.weight_count = weights.size();
+    auto result =
+        GpuWaveNetSession::create({.descriptor = descriptor, .weights = weights, .slots = 2});
+    if (result.error == GpuWaveNetSessionError::ProviderUnavailable)
+        SKIP("physical WaveNet provider unavailable");
+    REQUIRE(result);
+
+    std::array<float, frames> input{}, output{};
+    constexpr int sweepFrames = 247;
+    for (int i = 0; i < sweepFrames; ++i)
+        input[i] = static_cast<float>(i - sweepFrames / 2) / 512.0f;
+    constexpr float cutoff = 0.25f;
+    const float inside = std::nextafter(cutoff, 0.0f);
+    const float outside = std::nextafter(cutoff, 1.0f);
+    const std::array boundary{-outside, -cutoff, -inside, inside, cutoff, outside};
+    std::copy(boundary.begin(), boundary.end(), input.begin() + sweepFrames);
+    input[253] = -30.0f;
+    input[254] = 30.0f;
+    input[255] = 0x1p-20f;
+
+    auto& session = *result.session;
+    REQUIRE(session.submit_block(input, 1));
+    const auto now = [] {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch())
+                                              .count());
+    };
+    const auto stop = now() + 1'000'000'000;
+    std::optional<GpuWaveNetBlockResult> completion;
+    while (!completion && now() < stop) {
+        (void)session.service_until(std::min<std::uint64_t>(stop, now() + 1'000'000));
+        completion = session.receive(output);
+    }
+    REQUIRE(completion);
+    REQUIRE(completion->status == GpuWaveNetBlockStatus::GpuDelivered);
+    REQUIRE(completion->sequence == 1);
+    REQUIRE(session.release());
+
+    const double scale = gated ? 0.5 : 1.0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        CAPTURE(gated, i, input[i]);
+        const double expected = scale * std::tanh(static_cast<double>(input[i]));
+        const double margin = std::abs(input[i]) < 0.25f ? 2e-8 : 2e-7;
+        CHECK(std::abs(output[i] - expected) < scale * margin);
+    }
+    // An ULP-sized reversal can occur when the native branch rounds
+    // differently. Still bound the jump as the input crosses either cutoff.
+    for (int start : {sweepFrames, sweepFrames + 3}) {
+        for (int i = start; i < start + 2; ++i)
+            CHECK(output[i] <= output[i + 1] + scale * 4e-8);
+    }
+}
+
 TEST_CASE("WaveNet session never delivers a non-finite block from finite weights",
           "[gpu_audio][wavenet][session][nonfinite]") {
     // The head weight decides: tanh(0.5) keeps the largest finite scale in
