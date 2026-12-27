@@ -250,6 +250,15 @@ class PlanTests(unittest.TestCase):
             with self.assertRaisesRegex(rcm.PlanError, "duplicate.*Configure"):
                 rcm.plan("darwin-x64", wf)
 
+    def test_mirrored_steps_cannot_move_across_replayed_steps(self):
+        def mutate(job):
+            deps = step(job, "Install Linux dependencies")
+            job["steps"].remove(deps)
+            job["steps"].append(deps)
+        with MutatedWorkflow(mutate) as wf:
+            with self.assertRaisesRegex(rcm.PlanError, "mirrored steps moved"):
+                rcm.plan("darwin-arm64", wf)
+
     def test_replay_preserves_workflow_step_order(self):
         earlier = "Fetch Skia binaries"
         later = "Prepare pinned Node runtime for design import"
@@ -316,8 +325,9 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(rcm.decide(self.files("docs/a.md", "core/x.cpp")), (False, []))
 
     def test_version_line_only_bump_is_out_of_scope(self):
-        bump = "@@ -8,7 +8,7 @@ project(Pulp\n-    VERSION 1.96.0\n+    VERSION 1.97.0\n"
+        bump = "@@ -8,2 +8,2 @@\n project(Pulp\n-    VERSION 1.96.0\n+    VERSION 1.97.0\n"
         files = self.files("CMakeLists.txt", patch=bump)
+        files[0].update(additions=1, deletions=1, changes=2)
         self.assertEqual(rcm.decide(files, project_version="1.97.0"), (False, []))
         other = bump + "+option(PULP_NEW \"x\" ON)\n"
         self.assertTrue(rcm.decide(self.files("CMakeLists.txt", patch=other),
@@ -327,6 +337,31 @@ class ScopeTests(unittest.TestCase):
         # No patch (binary or too large): cannot prove version-only.
         self.assertTrue(rcm.decide(self.files("CMakeLists.txt", patch=None),
                                    project_version="1.97.0")[0])
+
+    def test_incomplete_or_unbound_version_patch_runs_configure(self):
+        valid = "@@ -8,2 +8,2 @@\n project(Pulp\n- VERSION 1.0.0\n+ VERSION 1.1.0\n"
+        for patch, counts in ((valid.replace(",2", ",7"), (1, 1, 2)),
+                              (valid.replace("project(Pulp", "project(Other"), (1, 1, 2)),
+                              (valid, (2, 2, 4)), (valid, (None, None, None))):
+            entry = self.files("CMakeLists.txt", patch=patch)[0]
+            entry.update(zip(("additions", "deletions", "changes"), counts))
+            with self.subTest(patch=patch, counts=counts):
+                self.assertTrue(rcm.decide([entry], set(), "1.1.0")[0])
+
+    def test_compare_rejects_noncanonical_paths(self):
+        for path in ("./pulp.lock", "docs/../pulp.lock", "/pulp.lock", "docs//file"):
+            with self.subTest(path=path), self.assertRaises(rcm.PlanError):
+                rcm.decide(self.files(path), set())
+
+    def test_configure_discovery_keeps_symlink_spelling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmake = root / "CMakeLists.txt"
+            cmake.write_text('file(READ "${PROJECT_SOURCE_DIR}/input.json" data)\n')
+            (root / "actual.json").write_text("{}")
+            (root / "input.json").symlink_to("actual.json")
+            with mock.patch.object(rcm, "_tracked_cmake_files", return_value=[cmake]):
+                self.assertEqual(rcm.configure_inputs(root), {"input.json", "actual.json"})
 
     def test_configure_inputs_scope_in_what_cmake_runs_or_reads(self):
         inputs = rcm.configure_inputs()
@@ -495,6 +530,24 @@ class RunTests(unittest.TestCase):
                 with self.assertRaisesRegex(rcm.PlanError, "unparseable GITHUB_ENV"):
                     self.run_plan([{"name": "final", "script":
                                     f'printf "%b\\n" "{record}" >> "$GITHUB_ENV"\n'}])
+
+    def test_unsupported_env_assignments_are_rejected(self):
+        for key in ("NODE_OPTIONS", "node_options", "GITHUB_WORKSPACE", "RUNNER_TEMP"):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "env"
+                path.write_text(f"{key}=value\n")
+                with self.assertRaisesRegex(rcm.PlanError, "unsupported GITHUB_ENV"):
+                    rcm.read_env_file(path)
+
+    def test_path_crlf_and_duplicates_across_steps(self):
+        rc, _ = self.run_plan([
+            {"name": "first", "script": 'echo "PATH=/base" >> "$GITHUB_ENV"\n'
+                'printf "/a\\r\\n/b\\r\\n" >> "$GITHUB_PATH"'},
+            {"name": "second", "script": 'printf "/a\\n/a\\n" >> "$GITHUB_PATH"'},
+            {"name": "check", "script":
+                'test "$PATH" = /a:/b:/base'},
+        ])
+        self.assertEqual(rc, 0)
 
     def test_unicode_separators_are_literal_in_env_values(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -260,7 +260,15 @@ def configure_inputs(root: Path = REPO) -> set[str]:
                                           "CMAKE_CURRENT_FUNCTION_LIST_DIR") \
                 else [root, cmake.parent]
             for base in bases:
-                candidate = (base / tail).resolve()
+                candidate = base / tail
+                try:
+                    lexical = Path(os.path.abspath(
+                        resolved_root / base.relative_to(root) / tail)).relative_to(resolved_root).as_posix()
+                except ValueError:
+                    continue
+                if not _excluded(lexical) and not candidate.is_dir():
+                    found.add(lexical)
+                candidate = candidate.resolve()
                 try:
                     inside = candidate.relative_to(resolved_root).as_posix()
                 except ValueError:
@@ -299,8 +307,21 @@ def version_line_only(patch: str | None, project_version: str | None = None) -> 
             project_version = release_tag().removeprefix("v")
         except PlanError:
             return False
+    lines = patch.removesuffix("\n").split("\n")
+    hunk = re.fullmatch(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@.*", lines[0])
+    if not hunk:
+        return False
+    body = lines[1:]
+    if any(not line or line[0] not in " +-" for line in body):
+        return False
+    if (sum(line[0] in " -" for line in body) != int(hunk[1] or 1)
+            or sum(line[0] in " +" for line in body) != int(hunk[2] or 1)):
+        return False
     removed, added = [], []
-    for line in patch.removesuffix("\n").split("\n"):
+    prefix = []
+    for line in body:
+        if not removed and not added:
+            prefix.append(line[1:] if line.startswith(" ") else "")
         if line[:1] == "+":
             added.append(line[1:])
         elif line[:1] == "-":
@@ -308,6 +329,8 @@ def version_line_only(patch: str | None, project_version: str | None = None) -> 
         elif not line.startswith(("@@ ", " ", "\\ No newline at end of file")):
             return False
     if len(added) != 1 or len(removed) != 1:
+        return False
+    if not re.search(r"\bproject\(Pulp\s*\Z", "\n".join(prefix), re.I):
         return False
     new, old = VERSION_LINE.match(added[0]), VERSION_LINE.match(removed[0])
     return bool(new and old and new.group(1) == project_version)
@@ -341,9 +364,14 @@ def decide(files: list[dict], inputs: set[str] | None = None,
         if previous_filename:
             names.append(previous_filename)
         for name in names:
+            if name.startswith("/") or "\\" in name or any(
+                    part in ("", ".", "..") for part in name.split("/")):
+                raise PlanError(f"compare returned a noncanonical path: {name!r}")
             if not in_scope(name, inputs, status):
                 continue
             if (name == "CMakeLists.txt" and status == "modified"
+                    and entry.get("additions") == 1 and entry.get("deletions") == 1
+                    and entry.get("changes") == 2
                     and version_line_only(entry.get("patch"), project_version)):
                 continue
             hits.append(name)
@@ -356,7 +384,7 @@ def compare_files(repo: str, base: str, head: str) -> list[dict]:
         raise PlanError("gh is not on PATH")
     out = subprocess.run(
         [gh, "api", f"repos/{repo}/compare/{base}...{head}",
-         "--jq", "[.files[] | {filename, patch, status, previous_filename}]"],
+         "--jq", "[.files[] | {filename, patch, status, previous_filename, additions, deletions, changes}]"],
         check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout
     return json.loads(out or "[]")
@@ -637,6 +665,11 @@ def plan(platform: str, workflow: Path = RELEASE_WORKFLOW) -> dict:
         raise PlanError(f"release-cli.yml {JOB} has no step named {missing}; "
                         "update REPLAYED_STEPS in tools/ci/release_configure_matrix.py")
 
+    ordered = [step_key(s) for s in steps if step_key(s) in
+               (*MIRRORED_STEPS, *REPLAYED_STEPS)]
+    mirrored = list(MIRRORED_STEPS)
+    if ordered[:4] != [*mirrored[:2], REPLAYED_STEPS[0], mirrored[2]]:
+        raise PlanError("mirrored steps moved relative to replayed steps")
     tag = release_tag()
     ctx = Context(platform, tag)
     planned = []
@@ -750,6 +783,8 @@ def read_env_file(path: Path) -> dict[str, str]:
             raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
         if not key or "\0" in key or "\0" in value:
             raise PlanError(f"unparseable GITHUB_ENV line {line!r}")
+        if key.upper().startswith(("GITHUB_", "RUNNER_")) or key.upper() == "NODE_OPTIONS":
+            raise PlanError(f"unsupported GITHUB_ENV assignment: {key!r}")
         out[key] = value
     return out
 
@@ -815,6 +850,8 @@ def run_plan(data: dict, workdir: Path) -> int:
     env.setdefault("GITHUB_RUN_ID", "local")
     env.setdefault("GITHUB_RUN_ATTEMPT", "1")
     in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    prepended_paths = []
+    original_path = env.get("PATH", "")
     for index, step in enumerate(data["steps"]):
         name = step["name"]
         skia_guard()
@@ -850,11 +887,17 @@ def run_plan(data: dict, workdir: Path) -> int:
             annotate(platform, name, blocks, rc)
             print(f"FAIL: {platform}: {name} exited {rc}", file=sys.stderr)
             return 1
-        env.update(read_env_file(env_file))
-        for line in file_command_lines(path_file):
-            entry = file_command_line_value(line)
-            if entry:
-                env["PATH"] = entry + os.pathsep + env["PATH"]
+        updates = read_env_file(env_file)
+        env.update(updates)
+        original_path = updates.get("PATH", original_path)
+        with path_file.open(encoding="utf-8-sig", newline=None) as paths:
+            for line in paths:
+                entry = line.removesuffix("\n")
+                if entry:
+                    prepended_paths = [p for p in prepended_paths if p != entry]
+                    prepended_paths.insert(0, entry)
+        if prepended_paths:
+            env["PATH"] = os.pathsep.join([*prepended_paths, original_path])
     print(f"OK: {platform}: every release configure step passed "
           f"({len(data['steps'])} steps replayed from release-cli.yml)")
     return 0

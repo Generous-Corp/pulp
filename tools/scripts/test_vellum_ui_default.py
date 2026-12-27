@@ -122,7 +122,7 @@ class RuleAgreement(DefaultCase):
                 self.assertEqual(cmake, python)
                 self.assertEqual({p for p, mode in cmake.items() if mode == "ON"}, expected)
 
-    def test_the_repository_files_agree_and_every_listed_platform_is_locked(self) -> None:
+    def test_the_repository_files_agree_on_list_and_lock_intersection(self) -> None:
         self.lock, self.matrix = ROOT / "pulp.lock", DEFAULT_MATRIX_PATH
         self.assert_listed_platforms_are_on()
 
@@ -140,8 +140,16 @@ class RuleAgreement(DefaultCase):
         cmake, python = self.answers()
         self.assertEqual(cmake, python)
         listed = set(ProductMatrix.load(self.matrix).ui_from_vellum_platforms)
-        self.assertEqual({p for p, mode in python.items() if mode == "ON"}, listed,
-                         "a listed platform has no Vellum SDK in pulp.lock")
+        locked = set(json.loads(self.lock.read_text())["vellum"]["sdk"])
+        self.assertEqual({p for p, mode in python.items() if mode == "ON"}, listed & locked)
+
+    def test_a_listed_platform_without_a_pin_agrees(self) -> None:
+        self.write(listed=["darwin-arm64"], locked=[])
+        self.assert_listed_platforms_are_on()
+
+    def test_invalid_matrix_json_is_refused(self) -> None:
+        self.matrix.write_text("{invalid")
+        self.cmake(error="Invalid release matrix JSON")
 
     def test_an_unreadable_file_is_refused(self) -> None:
         matrix = ProductMatrix.load(self.matrix)

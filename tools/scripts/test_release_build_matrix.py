@@ -171,7 +171,8 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
     def test_the_repo_list_drives_the_repo_legs(self) -> None:
         matrix = ProductMatrix.load(DEFAULT_MATRIX_PATH)
         on = {p for p, v in self.policies(matrix).items() if v == "ON"}
-        self.assertEqual(on, set(matrix.ui_from_vellum_platforms) & set(matrix.active_platforms))
+        locked = json.loads((REPO_ROOT / "pulp.lock").read_text())["vellum"]["sdk"]
+        self.assertEqual(on, set(matrix.ui_from_vellum_platforms) & set(matrix.active_platforms) & set(locked))
 
     def test_an_empty_or_absent_list_turns_every_leg_off(self) -> None:
         for ui in ([], None):
@@ -206,6 +207,9 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
 
     def test_malformed_sdk_entry_is_rejected_before_membership(self) -> None:
         lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        lock["vellum"]["sdk"] = {"darwin-arm64": {
+            "url": "https://example.invalid/sdk.tar.gz", "digest": "a" * 64,
+            "manifest_digest": "b" * 64}}
         matrix = matrix_with(FULL_PLATFORMS, ["darwin-arm64"])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pulp.lock"
@@ -392,7 +396,8 @@ class RunnerUiMode(unittest.TestCase):
         matrix = ProductMatrix.load(DEFAULT_MATRIX_PATH)
         for platform, runner in RUNNERS.items():
             with self.subTest(platform=platform):
-                expected = "ON" if platform in matrix.ui_from_vellum_platforms else "OFF"
+                locked = json.loads((REPO_ROOT / "pulp.lock").read_text())["vellum"]["sdk"]
+                expected = "ON" if platform in matrix.ui_from_vellum_platforms and platform in locked else "OFF"
                 self.assertEqual(self.run_main("--runner-ui-mode", *runner), (0, expected))
 
     def test_an_unknown_runner_fails_loudly(self) -> None:
