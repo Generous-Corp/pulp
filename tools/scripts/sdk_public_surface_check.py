@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 POLICY = "docs/policies/sdk-public-surface.json"
+INVENTORY = "docs/status/consumption-profiles.json"
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -98,8 +99,8 @@ def _validate_policy(policy: dict) -> list[str]:
     errors.extend(f"policy unknown field: {k}" for k in sorted(policy.keys() - required))
     if type(policy.get("schema_version")) is not int or policy["schema_version"] != 1:
         errors.append("invalid SDK policy version")
-    if not _safe_exact_relative(policy.get("inventory")):
-        errors.append("invalid inventory path")
+    if policy.get("inventory") != INVENTORY:
+        errors.append(f"inventory path cannot change from {INVENTORY}")
     for key in ("public_header_roots", "inventory_exceptions", "product_terms"):
         values = policy.get(key)
         if (not isinstance(values, list) or not all(isinstance(x, str) for x in values)
@@ -135,17 +136,18 @@ def _inventory_entries(document: dict, inventory_root_aliases: dict | None = Non
         if not _safe_exact_relative(root) or not isinstance(names, list):
             errors.append(f"invalid inventory root or names: {raw}")
             continue
+        # Empty SDK dependency rows need no public include directory. Every
+        # actual destination is already relative to its declared include root.
+        if names and posixpath.basename(root) != "include":
+            errors.append(f"inventory root must be an include directory: {raw}")
+            continue
         for name in names:
             if not _safe_exact_relative(name):
                 errors.append(f"invalid inventory name: {name!r}")
                 continue
             source = f"{root}/{name}"
-            _, marker, destination = source.partition("/include/")
-            if not marker:
-                errors.append(f"inventory entry has no include directory: {source}")
-                continue
-            if owners.setdefault(destination, source) != source:
-                errors.append(f"multiple sources for {destination}: {owners[destination]}, {source}")
+            if owners.setdefault(name, source) != source:
+                errors.append(f"multiple sources for {name}: {owners[name]}, {source}")
             sources.add(source)
     for alias in aliases.keys() - rows.keys():
         errors.append(f"unused inventory root alias: {alias}")
@@ -169,9 +171,8 @@ def _headers(revision: Revision, roots, errors: list[str], *, optional=False) ->
 
 def _continuity(previous: dict, current: dict) -> list[str]:
     errors = []
-    for name in ("inventory", "inventory_root_aliases"):
-        if previous[name] != current[name]:
-            errors.append(f"{name.replace('_', ' ')} path cannot change")
+    if previous["inventory_root_aliases"] != current["inventory_root_aliases"]:
+        errors.append("inventory root aliases path cannot change")
     for name, label in [("public_header_roots", "public root"), ("product_terms", "product term")]:
         for item in set(previous[name]) - set(current[name]):
             errors.append(f"policy removed required {label}: {item}")
@@ -204,15 +205,16 @@ def _compare(revision: Revision, before: Revision) -> list[str]:
     errors = _validate_policy(policy)
     if errors:
         return errors
-    previous = policy
-    if before.entry(POLICY) and before.entry(POLICY) != revision.entry(POLICY):
+    previous_roots = []
+    if before.entry(POLICY):
         previous = before.document(POLICY)
         errors = _validate_policy(previous)
         if errors:
             return errors
+        previous_roots = previous["public_header_roots"]
         errors.extend(_continuity(previous, policy))
 
-    sources, _, problems = _inventory_entries(revision.document(policy["inventory"]),
+    sources, _, problems = _inventory_entries(revision.document(INVENTORY),
                                               policy["inventory_root_aliases"])
     errors.extend(problems)
     headers = _headers(revision, policy["public_header_roots"], errors)
@@ -224,19 +226,16 @@ def _compare(revision: Revision, before: Revision) -> list[str]:
     for path in exceptions - (headers - sources):
         errors.append(f"unused inventory exception: {path}")
 
-    # Classifying a previously private directory as public exposes its existing
-    # files too, even if none of the blobs changed in this PR.
-    original_headers = _headers(before, previous["public_header_roots"], errors, optional=True)
+    # Only registered roots and conventional paths at the base can grandfather a header.
+    original_headers = _headers(before, previous_roots, errors, optional=True)
     errors.extend(_header_changes(revision, before, headers, original_headers, policy["product_terms"]))
     return sorted(errors)
 
 
 def _header_changes(revision: Revision, before: Revision, registered: set[str],
                     previous: set[str], product_terms: list[str]) -> list[str]:
-    # Unregistered include trees keep the structural checks once a policy
-    # lands. A new registration also exposes previously private content.
     headers = _conventional_headers(revision) | registered
-    original_headers = (_conventional_headers(before) - registered) | previous
+    original_headers = _conventional_headers(before) | previous
     errors = []
     groups: dict[str, list[str]] = {}
     changed = set()

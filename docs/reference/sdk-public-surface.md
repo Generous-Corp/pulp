@@ -32,6 +32,11 @@ New public headers must stay out of test and example directories. This
 includes singular and plural directory names in any letter case. Existing
 public test APIs remain supported.
 
+The baseline includes conventional and registered public paths at the
+merge base. Newly public files are checked even when their contents
+are unchanged. The checker reads `docs/status/consumption-profiles.json`
+from the candidate commit and resolves names relative to each include root.
+
 A separately reviewed policy can also register roots for comparison with
 the consumption census and identify product terms to protect. The first
 change that adds a policy must pass its checks. Later changes cannot
