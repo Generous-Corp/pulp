@@ -8,10 +8,21 @@ import io
 import os
 import pathlib
 import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
 import hydrate_gpu_provenance_commits as hydration
+
+
+@contextlib.contextmanager
+def fake_git(run):
+    with (
+        mock.patch.object(hydration.subprocess, "run", side_effect=run),
+        mock.patch.object(hydration, "run_fetch", side_effect=run),
+    ):
+        yield
 
 
 class HydrationTests(unittest.TestCase):
@@ -73,7 +84,7 @@ class HydrationTests(unittest.TestCase):
         with (
             mock.patch.object(hydration, "required_commits", return_value=[revision]),
             mock.patch.object(hydration, "is_commit", return_value=True),
-            mock.patch.object(hydration.subprocess, "run", side_effect=run),
+            fake_git(run),
             mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7882/merge"}),
         ):
             self.assertEqual(hydration.hydrate(pathlib.Path("/repo"), "origin"), (1, 0))
@@ -103,7 +114,7 @@ class HydrationTests(unittest.TestCase):
         with (
             mock.patch.object(hydration, "required_commits", return_value=[revision]),
             mock.patch.object(hydration, "is_commit", return_value=True),
-            mock.patch.object(hydration.subprocess, "run", side_effect=run),
+            fake_git(run),
             mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7882/merge"}),
         ):
             self.assertEqual(hydration.hydrate(pathlib.Path("/repo"), "origin"), (1, 0))
@@ -145,10 +156,7 @@ class HydrationTests(unittest.TestCase):
                 with (
                     mock.patch.object(hydration, "required_commits", return_value=[revision]),
                     mock.patch.object(hydration, "is_commit", return_value=True),
-                    mock.patch.object(
-                        hydration.subprocess, "run",
-                        side_effect=run_with_ancestry(ancestor_rc),
-                    ),
+                    fake_git(run_with_ancestry(ancestor_rc)),
                     mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7882/merge"}),
                 ):
                     if expect_raise:
@@ -188,9 +196,7 @@ class HydrationTests(unittest.TestCase):
                 with (
                     mock.patch.object(hydration, "required_commits", return_value=[revision]),
                     mock.patch.object(hydration, "is_commit", return_value=True),
-                    mock.patch.object(
-                        hydration.subprocess, "run", side_effect=run_with_ancestry(ancestor_rc),
-                    ),
+                    fake_git(run_with_ancestry(ancestor_rc)),
                     mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7882/merge"}),
                     contextlib.redirect_stderr(err),
                 ):
@@ -211,6 +217,97 @@ class HydrationTests(unittest.TestCase):
             all(t is not None and 0 < t <= hydration.FETCH_TIMEOUT_SECONDS
                 for t in seen_timeouts),
             seen_timeouts)
+
+    def test_a_hung_queue_ref_leaves_time_for_the_event_commit(self) -> None:
+        queue = "refs/heads/gh-readonly-queue/main/pr-12-" + "b" * 40
+        sha = "c" * 40
+        env = {"GITHUB_REF": queue, "GITHUB_SHA": sha}
+        for refetch in (False, True):
+            for rescue in (True, False):
+                with self.subTest(refetch=refetch, rescue=rescue):
+                    clock = 0.0
+                    attempts = []
+                    recovered = False
+
+                    def run(command, **kwargs):
+                        nonlocal clock, recovered
+                        if command[1] == "rev-parse":
+                            return subprocess.CompletedProcess(command, 0, str(not refetch).lower(), "")
+                        if command[1] == "fetch":
+                            self.assertEqual("--refetch" in command, refetch)
+                            timeout = kwargs["timeout"]
+                            self.assertGreater(timeout, 0)
+                            self.assertLessEqual(clock + timeout, hydration.FETCH_TIMEOUT_SECONDS)
+                            attempts.append(command[-1].split(":")[0])
+                            if not rescue or attempts[-1] != "+" + sha:
+                                clock += timeout
+                                raise subprocess.TimeoutExpired(command, timeout)
+                            recovered = True
+                        if command[1] == "cat-file" and not (refetch or recovered):
+                            return subprocess.CompletedProcess(command, 1, "", "")
+                        if command[1] == "ls-tree" and not recovered:
+                            return subprocess.CompletedProcess(command, 1, "", "")
+                        return subprocess.CompletedProcess(command, 0, "", "")
+
+                    with (
+                        mock.patch.dict(os.environ, env),
+                        mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
+                        fake_git(run),
+                        mock.patch.object(hydration.time, "monotonic", side_effect=lambda: clock),
+                        contextlib.redirect_stderr(io.StringIO()),
+                    ):
+                        if rescue:
+                            result = hydration.hydrate(pathlib.Path("/repo"), "origin")
+                            self.assertEqual(result, (1, 0 if refetch else 1))
+                        else:
+                            error = "unreadable trees" if refetch else "remain unresolved"
+                            with self.assertRaisesRegex(hydration.HydrationError, error):
+                                hydration.hydrate(pathlib.Path("/repo"), "origin")
+                    self.assertEqual(attempts, ["+" + queue, "+" + sha])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_timed_out_transport_can_release_its_lock(self) -> None:
+        # Simulate Git's lockfile cleanup when it is interrupted during a pack.
+        script = """
+import signal
+import sys
+def release(*_):
+    with open("state", "w") as output:
+        output.write("released")
+    sys.exit(0)
+signal.signal(signal.SIGTERM, release)
+with open("state", "w") as output:
+    output.write("locked")
+signal.pause()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                hydration.run_fetch([sys.executable, "-S", "-c", script], cwd=cwd, timeout=2)
+            self.assertEqual((cwd / "state").read_text(), "released")
+
+    def test_unreadable_trees_cannot_restart_a_spent_fetch_budget(self) -> None:
+        def run(command, **kwargs):
+            if command[1] == "rev-parse":
+                return subprocess.CompletedProcess(command, 0, "true", "")
+            if command[1] == "fetch":
+                self.assertNotIn("--refetch", command)
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        err = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": ""}),
+            mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
+            mock.patch.object(hydration, "tree_readable", return_value=False),
+            mock.patch.object(hydration.time, "monotonic",
+                              side_effect=[0, 0, hydration.FETCH_TIMEOUT_SECONDS]),
+            fake_git(run),
+            contextlib.redirect_stderr(err),
+            self.assertRaisesRegex(hydration.HydrationError, "unreadable trees"),
+        ):
+            hydration.hydrate(pathlib.Path("/repo"), "origin")
+        self.assertIn("refetch budget is spent", err.getvalue())
 
     def test_a_spent_budget_skips_the_remaining_candidates(self) -> None:
         """Once one hung fetch spends the shared budget, no further fetch runs.
@@ -238,7 +335,7 @@ class HydrationTests(unittest.TestCase):
         with (
             mock.patch.object(hydration, "required_commits", return_value=[revision]),
             mock.patch.object(hydration, "is_commit", return_value=True),
-            mock.patch.object(hydration.subprocess, "run", side_effect=run),
+            fake_git(run),
             mock.patch.object(hydration.time, "monotonic", side_effect=lambda: clock[0]),
             mock.patch.dict(
                 os.environ,
@@ -271,7 +368,7 @@ class HydrationTests(unittest.TestCase):
         with (
             mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
             mock.patch.object(hydration, "is_commit", return_value=commits_present),
-            mock.patch.object(hydration.subprocess, "run", side_effect=run),
+            fake_git(run),
             mock.patch.dict(os.environ, {"GITHUB_REF": event_ref, "GITHUB_SHA": event_sha}),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
@@ -405,7 +502,7 @@ class VerifyOnlyTests(unittest.TestCase):
 
         with (
             mock.patch.object(hydration, "load_object", side_effect=[handoff, receipt]),
-            mock.patch.object(hydration.subprocess, "run", side_effect=record),
+            fake_git(record),
         ):
             code, _ = self.run_main(["--root", "/repo", "--verify-only"])
 

@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import pathlib
 import re
 import os
+import signal
 import subprocess
 import time
 import tempfile
 import sys
+from collections.abc import Iterator
 from typing import Any
 
 
@@ -317,7 +320,47 @@ def tree_readable(root: pathlib.Path, revision: str) -> bool:
     ).returncode == 0
 
 
-def refetch_event_history(root: pathlib.Path, remote: str) -> list[str]:
+def fetch_attempts(event_ref: str, deadline: float) -> Iterator[tuple[str, float]]:
+    """Leave time for the event commit even if the queue ref hangs.
+
+    Recompute each share after the last attempt so a fast failure gives its
+    unused time to the remaining candidates, without extending the deadline.
+    """
+    candidates = event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", ""))
+    for index, candidate in enumerate(candidates):
+        yield candidate, (deadline - time.monotonic()) / (len(candidates) - index)
+
+
+def run_fetch(
+    command: list[str], *, cwd: pathlib.Path, timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    """Give Git time to release shallow.lock before the next candidate."""
+    if os.name != "posix":
+        return subprocess.run(command, cwd=cwd, text=True, encoding="utf-8",
+                              capture_output=True, check=False, timeout=timeout)
+    # A hard kill in the middle of a pack strands Git's shallow lock. Ask the
+    # entire transport to exit, reserving cleanup time inside the same budget.
+    grace = min(1.0, timeout / 10)
+    with subprocess.Popen(command, cwd=cwd, text=True, encoding="utf-8",
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout - grace)
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                pass
+            # The transport may outlive Git even after Git has dropped its lock.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            raise
+        return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
+
+def refetch_event_history(root: pathlib.Path, remote: str, deadline: float) -> list[str]:
     """Re-download the event's whole history, ignoring local objects.
 
     `--refetch` negotiates with no haves, so objects the checkout believes it
@@ -331,21 +374,16 @@ def refetch_event_history(root: pathlib.Path, remote: str) -> list[str]:
         ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
         text=True, encoding="utf-8", capture_output=True, check=False,
     ).stdout.strip() == "true"
-    deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
-    for candidate in event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", "")):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+    for candidate, timeout in fetch_attempts(event_ref, deadline):
+        if timeout <= 0:
             failures.append(f"{candidate}: the {FETCH_TIMEOUT_SECONDS} s refetch budget is spent")
             break
         command = ["git", "fetch", "--no-tags", "--refetch", *(["--unshallow"] if shallow else []),
                    remote, f"+{candidate}:refs/pulp-ci/gpu-provenance/event"]
         try:
-            completed = subprocess.run(
-                command, cwd=root, text=True, encoding="utf-8",
-                capture_output=True, check=False, timeout=remaining,
-            )
+            completed = run_fetch(command, cwd=root, timeout=timeout)
         except subprocess.TimeoutExpired:
-            failures.append(f"{candidate}: refetch did not finish within {FETCH_TIMEOUT_SECONDS} s")
+            failures.append(f"{candidate}: refetch did not finish within {timeout:.1f} s")
             continue
         if completed.returncode == 0:
             return []
@@ -365,16 +403,14 @@ def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
     # ancestry; always reconnect the exact event history when Git says the
     # repository is shallow.
     group_gone = False
+    deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
     if shallow:
         event_ref = os.environ.get("GITHUB_REF", "")
         if not event_ref.startswith("refs/"):
             raise HydrationError("shallow checkout lacks an exact GITHUB_REF to hydrate")
         failures = []
-        event_sha = os.environ.get("GITHUB_SHA", "")
-        deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
-        for candidate in event_ref_candidates(event_ref, event_sha):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+        for candidate, timeout in fetch_attempts(event_ref, deadline):
+            if timeout <= 0:
                 failures.append(
                     f"{candidate}: not fetched; the {FETCH_TIMEOUT_SECONDS} s fetch budget is spent"
                 )
@@ -384,13 +420,10 @@ def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
                 f"+{candidate}:refs/pulp-ci/gpu-provenance/event",
             ]
             try:
-                completed = subprocess.run(
-                    command, cwd=root, text=True, capture_output=True, check=False,
-                    timeout=remaining,
-                )
+                completed = run_fetch(command, cwd=root, timeout=timeout)
             except subprocess.TimeoutExpired:
                 failures.append(
-                    f"{candidate}: fetch did not finish within {FETCH_TIMEOUT_SECONDS} s"
+                    f"{candidate}: fetch did not finish within {timeout:.1f} s"
                 )
                 continue
             if completed.returncode == 0:
@@ -438,7 +471,7 @@ def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
             "without local objects",
             file=sys.stderr,
         )
-        for failure in refetch_event_history(root, remote):
+        for failure in refetch_event_history(root, remote, deadline):
             print(f"gpu-provenance-hydration: WARN: refetch failed: {failure}", file=sys.stderr)
         unreadable = [revision for revision in revisions if not tree_readable(root, revision)]
     if unreadable:
