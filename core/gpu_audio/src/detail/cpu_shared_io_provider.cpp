@@ -442,12 +442,9 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
     }
 
     bool release() noexcept override {
-        // A rejected foreign preparation owns no work. Its origin provider
-        // may still be serving a different program.
-        if (!prepared_)
-            return true;
-        if (provider_ != nullptr && provider_->has_accepted_work())
-            return false;
+        // Only the arena can submit. It drains before release, and the CPU
+        // kernel runs synchronously. Rollback of a directly prepared program
+        // must not consult its origin, which may be busy or already gone.
         prepared_slots_.clear();
         prepared_ = false;
         return true;

@@ -701,7 +701,8 @@ TEST_CASE("CPU A2 refuses a program from a previous provider at the same address
           "[gpu_audio][a2][cpu-provider][ownership][a2-lifetime]") {
     const auto kind = GENERATE(A2Kind::kLite, A2Kind::kFull);
     const bool retain_token = GENERATE(false, true);
-    CAPTURE(kind, retain_token);
+    const bool prepare_directly = GENERATE(false, true);
+    CAPTURE(kind, retain_token, prepare_directly);
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(kind, weights, kernels, dilations, offsets);
@@ -717,6 +718,8 @@ TEST_CASE("CPU A2 refuses a program from a previous provider at the same address
     SharedIoArenaProvider::SlotBufferHandle handle;
     REQUIRE(provider->create_slot(0, bytes, bytes, slot));
     REQUIRE(provider->acquire_slot_buffers(slot, handle));
+    if (prepare_directly)
+        REQUIRE(stale->prepare(*provider, std::array{handle}));
     auto token = handle.lifetime.lock();
     REQUIRE(token);
     if (!retain_token)
@@ -755,8 +758,9 @@ TEST_CASE("CPU A2 preserves cross-slot history through foreign preparation rollb
           "[gpu_audio][a2][cpu-provider][a2-slots][golden][a2-rollback]") {
     using namespace pulp::test::a2_golden;
     const auto kind = GENERATE(A2Kind::kLite, A2Kind::kFull);
-    const bool reject_foreign = GENERATE(false, true);
-    CAPTURE(kind, reject_foreign);
+    enum class Transfer { None, Fresh, Prepared };
+    const auto transfer = GENERATE(Transfer::None, Transfer::Fresh, Transfer::Prepared);
+    CAPTURE(kind, transfer);
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(kind, weights, kernels, dilations, offsets);
@@ -795,17 +799,28 @@ TEST_CASE("CPU A2 preserves cross-slot history through foreign preparation rollb
     REQUIRE(impulse.slot == 0);
     REQUIRE(first.has_accepted_work());
 
-    if (reject_foreign) {
+    if (transfer != Transfer::None) {
         // Rollback must finish before destruction or any service of the origin provider.
         SharedIoArena rejected;
         auto foreign = first.make_a2_program(spec);
         REQUIRE(foreign);
+        SharedIoArenaProvider::SlotResources extra;
+        if (transfer == Transfer::Prepared) {
+            SharedIoArenaProvider::SlotBufferHandle handle;
+            REQUIRE(first.create_slot(config.slots, bytes, bytes, extra));
+            REQUIRE(first.acquire_slot_buffers(extra, handle));
+            REQUIRE(foreign->prepare(first, std::array{handle}));
+        }
         REQUIRE_FALSE(rejected.prepare(second, config, std::move(foreign)));
         CHECK_FALSE(rejected.prepared());
         CHECK_FALSE(rejected.retiring());
         REQUIRE(second.stats().slots_created == config.slots);
         REQUIRE(second.stats().slots_destroyed == config.slots);
         REQUIRE(first.has_accepted_work());
+        if (transfer == Transfer::Prepared) {
+            first.retire_slot(extra);
+            first.destroy_slot(extra);
+        }
     }
 
     auto peer = second.make_a2_program(spec);
@@ -823,6 +838,7 @@ TEST_CASE("CPU A2 preserves cross-slot history through foreign preparation rollb
     consume(b, silent, layer0::kSilence);
     REQUIRE(a.release());
     REQUIRE(b.release());
+    CHECK(first.stats().slots_created == first.stats().slots_destroyed);
     CHECK(second.stats().slots_created == second.stats().slots_destroyed);
 }
 
