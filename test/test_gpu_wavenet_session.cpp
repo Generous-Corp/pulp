@@ -430,6 +430,29 @@ TEST_CASE("NAM A1 arithmetic requires both standard histories and the exact seri
     }
 }
 
+namespace {
+// The preceding float below one must also lose a unit bias in the generic
+// head. At 2^24 its product is 16777215, for which adding one is still exact.
+constexpr float kA1HeadCancellationWeight = 0x1p26f;
+} // namespace
+
+TEST_CASE("NAM A1 head fixture distinguishes both native saturation roundings",
+          "[gpu_audio][wavenet][session][a1-arithmetic][a1-portable]") {
+    const auto project = [](float activation, float weight, bool bias_last) {
+        const auto first = std::fma(activation, weight, bias_last ? 0.f : 1.f);
+        const auto sum = std::fma(activation, -weight, first);
+        return bias_last ? sum + 1.f : sum;
+    };
+    const auto below_one = std::nextafter(1.f, 0.f);
+    // Positive control for the ambiguity in a smaller cancellation pair.
+    CHECK(project(below_one, 0x1p24f, false) == 1.f);
+    for (float activation : {below_one, 1.f}) {
+        CAPTURE(activation);
+        CHECK(project(activation, kA1HeadCancellationWeight, false) == 0.f);
+        CHECK(project(activation, kA1HeadCancellationWeight, true) == 1.f);
+    }
+}
+
 TEST_CASE("NAM WaveNet preserves A1 bias after cancellation",
           "[gpu_audio][wavenet][session][a1-arithmetic]") {
     // (1 + 2^24) - 2^24 rounds away the unit bias in float. Isolate the
@@ -519,8 +542,8 @@ TEST_CASE("NAM WaveNet preserves A1 bias after cancellation",
         w[residual + 16 * 16] = w[rechannel] = w[second_conv] = 1;
     } else if (stage == Stage::Head) {
         w[second_bias] = w[second_bias + 1] = 15;
-        w[head] = large;
-        w[head + 1] = -large;
+        w[head] = kA1HeadCancellationWeight;
+        w[head + 1] = -kA1HeadCancellationWeight;
         w[head + 8] = 1;
     } else {
         w[second_bias + 8] = 1; // condition to activation
