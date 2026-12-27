@@ -65,14 +65,12 @@ Layer 3 (PR gate, authoritative)
 
 Every layer calls into the same two Python scripts — `tools/scripts/version_bump_check.py` and `tools/scripts/skill_sync_check.py`. Heuristics live in the scripts; layer differences are only about where and how the exit code is enforced.
 
-For pull requests to `main` and `develop` and each merge group entry, the
-version and skill sync job also exercises the proposed
-[SDK public surface check](../reference/sdk-public-surface.md) on the event
-commit. On `main` the required `Vellum trusted freeze` check independently
-uses protected controls for the proposed merge and the complete queue
-batch. Replay the committed change with
+The [SDK public surface check](../reference/sdk-public-surface.md) is a local
+policy gate in this stage. Replay the committed change with
 `python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
-This check covers public header sources. Test package contents separately.
+It covers public header sources. Test package contents separately. A protected
+publisher or independent required status for this checker is tracked as a
+separate change and is not claimed by the version and skill sync workflow here.
 
 ---
 

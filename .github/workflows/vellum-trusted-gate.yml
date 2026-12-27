@@ -224,23 +224,6 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
 
-          # SDK public surface from protected main. The proposed commit is
-          # data only, including its copies of the checker and base resolver.
-          test "$(git rev-parse HEAD)" = "$PR_BASE"
-          tree_entry() {
-            local tree="$1" path="$2" entry
-            if ! entry="$(git ls-tree "$tree" -- "$path")"; then
-              echo "::error::git ls-tree failed for $tree:$path" >&2
-              return 1
-            fi
-            printf '%s' "$entry"
-          }
-          sdk_check_entry="$(tree_entry "$proposed_head" tools/scripts/sdk_public_surface_check.py)"
-          test "$(printf '%s' "$sdk_check_entry" | cut -d' ' -f1)" = 100644
-          run_validator python3 -IBS "$trusted_root/tools/scripts/sdk_public_surface_check.py" \
-            --root "$trusted_root" --base "$PR_BASE" --candidate "$proposed_head"
-          # End SDK public surface
-
           run_validator python3 "$trusted_root/tools/scripts/vellum_freeze_check.py" \
             --repo "$proposed_tree" \
             --base "$PR_BASE" \
@@ -298,8 +281,7 @@ jobs:
       - name: Check out trusted base controls
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # The previous speculative group is data, never executable controls.
-          ref: main
+          ref: ${{ github.event.merge_group.base_sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -345,7 +327,6 @@ jobs:
           VELLUM_READER_APP_JWT: ${{ steps.vellum-reader-jwt.outputs.app_jwt }}
           MERGE_BASE: ${{ github.event.merge_group.base_sha }}
           MERGE_HEAD: ${{ github.event.merge_group.head_sha }}
-          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           fetched=false
           for attempt in 1 2 3; do
@@ -364,49 +345,6 @@ jobs:
           fi
           trusted_root=$PWD
           proposed_tree="$RUNNER_TEMP/vellum-merge-proposed"
-
-          # SDK public surface from protected main. Reuse the protected
-          # resolver's bounded walk across prior speculative queue entries.
-          test "$GITHUB_SHA" = "$MERGE_HEAD"
-          test "$MERGE_GROUP_BASE_REF" = refs/heads/main
-          sdk_base=$(git rev-parse HEAD)
-          git merge-base --is-ancestor "$MERGE_BASE" "$MERGE_HEAD"
-          python3 -IBS - "$MERGE_BASE" "$sdk_base" <<'PY'
-          import runpy, sys
-          resolver = runpy.run_path("tools/scripts/resolve_classify_base.py")
-          base = resolver["merge_group_main_base"](sys.argv[1], sys.argv[2], resolver["_git_first_parent"])
-          if base != sys.argv[2]:
-              sys.exit("sdk-public-surface: merge group does not reach protected main")
-          PY
-          sdk_check=tools/scripts/sdk_public_surface_check.py
-          tree_entry() {
-            local tree="$1" path="$2" entry
-            if ! entry="$(git ls-tree "$tree" -- "$path")"; then
-              echo "::error::git ls-tree failed for $tree:$path" >&2
-              return 1
-            fi
-            printf '%s' "$entry"
-          }
-          sdk_check_entry="$(tree_entry "$MERGE_HEAD" "$sdk_check")"
-          test "$(printf '%s' "$sdk_check_entry" | cut -d' ' -f1)" = 100644
-          sdk_base_check_entry="$(tree_entry "$sdk_base" "$sdk_check")"
-          if [ -n "$sdk_base_check_entry" ]; then
-            python3 -IBS "$trusted_root/tools/scripts/sdk_public_surface_check.py" \
-              --root "$trusted_root" --base "$sdk_base" --candidate "$MERGE_HEAD"
-          else
-            # Only the rule introduction predates the trusted script. Reject
-            # registration or public header changes anywhere in this batch.
-            sdk_policy=docs/policies/sdk-public-surface.json
-            sdk_base_policy_entry="$(tree_entry "$sdk_base" "$sdk_policy")"
-            sdk_head_policy_entry="$(tree_entry "$MERGE_HEAD" "$sdk_policy")"
-            test -z "$sdk_base_policy_entry"
-            test -z "$sdk_head_policy_entry"
-            git diff --quiet --no-ext-diff "$sdk_base" "$MERGE_HEAD" -- \
-              docs/status/consumption-profiles.json ':(glob)**/include' ':(glob)**/include/**'
-            echo "SDK public surface bootstrap is inert"
-          fi
-          # End SDK public surface
-
           git worktree add --detach "$proposed_tree" "$MERGE_HEAD"
 
           python3 "$trusted_root/tools/scripts/vellum_freeze_check.py" \

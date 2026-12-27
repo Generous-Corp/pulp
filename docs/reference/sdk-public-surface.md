@@ -20,30 +20,21 @@ pointer capture, keyboard focus, accessibility and imported controls.
    python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD
    ```
 
-## What the required check covers
+## What the checker covers
 
-On pull requests to `main`, the required `Vellum trusted freeze` check uses
-the protected branch's SDK checker on the proposed merge. It also checks
-the complete merge group from protected main, including earlier queued
-entries. The proposed files are data. Editing a checker or resolver in
-the change cannot replace the one that judges it. The first group that
-installs the checker must leave headers, the census and registration alone.
-
-The pull-request path runs the protected base workflow. GitHub selects the
-workflow definition from the proposed merge group for a `merge_group` event.
-The merge-group result is therefore an ordinary required status consumed by
-branch protection. This PR cannot make that workflow definition or its status
-publisher protected. A protected publisher or an independent status service is
-tracked in issue 14332. Changes to these workflow definitions still require
-standing review and an exact-head verdict.
-
-The version and skill sync workflow also exercises the proposed checker
-on pull requests to `main` and `develop` and on each merge group entry.
-It compares the event commit with the merge base. The check recognizes
-`.h`, `.hpp` and `.inc` files under `include/pulp` and
+The repository-local checker compares the proposed range with its merge base.
+It recognizes `.h`, `.hpp` and `.inc` files under `include/pulp` and
 `include/pulp_tooling` throughout the repository. It rejects nonregular
-files, symlinks at or under public include roots and changes that
-duplicate another public header byte for byte.
+files, symlinks at or under public include roots and changes that duplicate
+another public header byte for byte.
+
+The required CI publisher is intentionally separate from this policy change.
+GitHub selects the workflow definition from the proposed merge group for a
+`merge_group` event, so a candidate PR cannot make that definition or its
+status publisher protected. Issue 14332 tracks the protected-workflow or
+independent-publisher work needed to make this checker a required merge
+status. Until that work lands, run the checker locally and review workflow
+changes with an exact-head verdict.
 
 New public headers must stay out of test and example directories. This
 includes singular and plural directory names in any letter case. Existing

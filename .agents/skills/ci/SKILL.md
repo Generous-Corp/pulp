@@ -14,15 +14,11 @@ requires:
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
 The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
-explains the public-header check in local gates and required version and skill
-sync. Run `python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
-Preserve the event commit and resolved base when editing the workflow. The
-source fixture replays a clean event, an invalid earlier commit followed by
-unrelated edits, and an event SHA mismatch. The sync job exercises the
-candidate checker for main and develop PRs and each queue entry. The
-required Vellum trusted freeze job checks main PRs and whole queue batches
-with the protected main checker and resolver. Keep the proposed tree data
-only and test that changes to either script cannot change the result.
+explains the public-header check in local gates. Run
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed range before pushing. The checker is deliberately not wired
+into a candidate-controlled required workflow in this policy change. A
+protected publisher or independent status service is a separate change.
 Review semantic duplication, control routing, consumer tests and installed
 contents separately.
 

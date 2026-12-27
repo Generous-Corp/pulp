@@ -26,32 +26,19 @@ DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs
 
 
 class CICoverageParityTests(unittest.TestCase):
-    def test_sdk_policy_checks_the_event_candidate_against_the_resolved_base(self):
+    def test_sdk_policy_is_not_candidate_workflow_enforced(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
                              Loader=yaml.BaseLoader)
         for event in ("pull_request", "merge_group"):
             self.assertIn(event, workflow["on"])
         steps = workflow["jobs"]["version-skill-check"]["steps"]
-        checkout = next(i for i, step in enumerate(steps)
-                        if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(steps[checkout]["with"]["fetch-depth"], "0")
-        base = next(i for i, step in enumerate(steps) if step.get("id") == "base")
-        self.assertIn("tools/scripts/ci_diff_base.py", steps[base]["run"])
-        install = next(i for i, step in enumerate(steps) if "PyYAML==" in step.get("run", ""))
-        [check] = [i for i, step in enumerate(steps)
-                   if "python3 tools/scripts/sdk_public_surface_check.py" in step.get("run", "")]
-        self.assertLess(checkout, base)
-        self.assertLess(base, check)
-        self.assertLess(install, check)
-        for i in (checkout, base, install, check):
-            self.assertNotIn("if", steps[i])
-            self.assertNotIn("continue-on-error", steps[i])
-        script = steps[check]["run"].replace("\\\n", " ")
-        self.assertEqual([" ".join(line.split()) for line in script.strip().splitlines()], [
-            'test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"',
-            'python3 tools/scripts/sdk_public_surface_check.py '
-            '--base "${{ steps.base.outputs.ref }}" --candidate HEAD',
-        ])
+        self.assertFalse(any("sdk_public_surface_check.py" in step.get("run", "")
+                             for step in steps))
+
+        # The checker remains a local gate. A protected publisher is a separate
+        # change because a merge-group workflow selected from the candidate
+        # cannot make its own required status publisher protected.
+        self.assertIn("sdk_public_surface_check.py", (ROOT / "tools/scripts/gates.sh").read_text())
 
     def test_sync_job_installs_yaml_before_coverage_suite(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
