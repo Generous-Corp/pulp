@@ -272,11 +272,11 @@ class HydrationTests(unittest.TestCase):
 import signal
 import sys
 def release(*_):
-    with open("state", "w") as output:
+    with open("state", "w", encoding="utf-8") as output:
         output.write("released")
     sys.exit(0)
 signal.signal(signal.SIGTERM, release)
-with open("state", "w") as output:
+with open("state", "w", encoding="utf-8") as output:
     output.write("locked")
 signal.pause()
 """
@@ -284,7 +284,7 @@ signal.pause()
             cwd = pathlib.Path(tmp)
             with self.assertRaises(subprocess.TimeoutExpired):
                 hydration.run_fetch([sys.executable, "-S", "-c", script], cwd=cwd, timeout=2)
-            self.assertEqual((cwd / "state").read_text(), "released")
+            self.assertEqual((cwd / "state").read_text(encoding="utf-8"), "released")
 
     def test_unreadable_trees_cannot_restart_a_spent_fetch_budget(self) -> None:
         def run(command, **kwargs):
