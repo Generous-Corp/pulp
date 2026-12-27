@@ -137,6 +137,7 @@ verify_sign_only() {
   python3 -I -B - 3<&0 <<'PY'
 import os
 import re
+import unicodedata
 
 verdict = "The binary was signed, but not wrapped."
 messages = {
@@ -162,17 +163,17 @@ with os.fdopen(3, "rb") as output:
             raise SystemExit(1)
         if not line:
             continue
-        if not line.isprintable():
-            raise SystemExit(1)
         if line in messages:
             key = line
-        elif re.fullmatch(r"Using the default wraptool account for this operation: \S+", line):
+        elif line.isprintable() and re.fullmatch(r"Using the default wraptool account for this operation: \S+", line):
             key = "account"
-        elif re.fullmatch(r'  using the installed wrapper binaries located here: "/[^"]+"', line):
+        elif line.isprintable() and re.fullmatch(r'  using the installed wrapper binaries located here: "/[^"]+"', line):
             key = "location"
         else:
             key, sep, value = line.partition(":")
-            if not sep or not key.startswith("  ") or key[2:] not in fields:
+            # A localized date can have a nonbreaking space before AM/PM.
+            if (not sep or not key.startswith("  ") or key[2:] not in fields
+                    or any(not c.isprintable() and unicodedata.category(c) != "Zs" for c in value)):
                 raise SystemExit(1)
         if key in seen:
             raise SystemExit(1)

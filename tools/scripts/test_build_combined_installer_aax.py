@@ -230,10 +230,17 @@ class SignAaxTest(unittest.TestCase):
         self.assertEqual((out / "Contents/Resources/license").read_text(), "canonical")
 
     def test_corrupt_copy_is_rejected_before_signing(self) -> None:
-        (self.input / "Contents/Resources/alias").symlink_to("license")
+        # On macOS a symlink inherits the creating process's umask.
+        # Model the normal 0755 links that the vendor copy will recreate.
+        subprocess.run(["ln", "-s", "license", self.input / "Contents/Resources/alias"],
+                       check=True, umask=0o022)
+        control = self.root / "Symlink.aaxplugin"
+        result = self.run_sign(output=control, mask=0o077)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(control / "Contents/Resources/alias"), "license")
         damages = (
             'chmod 600 "$dst/Contents/Resources/license"',
-            'printf changed >"$dst/Contents/Resources/license"',
+            'printf different >"$dst/Contents/Resources/license"',
             'touch "$dst/Contents/extra"',
             'ln -sf elsewhere "$dst/Contents/Resources/alias"',
             'chmod 700 "$dst"',
@@ -259,7 +266,8 @@ class SignAaxTest(unittest.TestCase):
         response = ("Using the default wraptool account for this operation: example\n"
                     "The digital signature was verified:\n"
                     "  Signature version: 1\n"
-                    "  Product name: Test product\n"
+                    "  Product name: Test\u00a0product\n"
+                    "  Date Signed local: 11:30\u202fPM\n"
                     "  Date signed GMT: example\n\n"
                     "The binary was signed, but not wrapped.")
         self.wraptool.write_text(FAKE_WRAPTOOL.replace(
@@ -277,6 +285,8 @@ class SignAaxTest(unittest.TestCase):
             ok + "\nUnknown status", "The binary was wrapped.\n" + ok,
             ok + "\n  Product name: x\n  Product name: y",
             ok + "\n  Signer name: x\r",
+            ok + "\n  Signer name: x\u2028Signature verification: FAIL",
+            ok.replace("was signed", "was\u00a0signed"),
         )):
             with self.subTest(output=response):
                 output = self.root / f"BadStatus{index}.aaxplugin"
