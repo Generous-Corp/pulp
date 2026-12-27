@@ -60,9 +60,7 @@ inline bool native_runtime_identity_matches_adapter(const NativeRuntimeIdentity&
         return false;
     if (native.vendor_id != 0 && native.vendor_id != adapter_vendor_id)
         return false;
-    if (native.device_id != 0 && adapter_device_id != 0 && native.device_id != adapter_device_id)
-        return false;
-    return true;
+    return native.device_id == adapter_device_id;
 }
 
 // What the macOS observer read from one Metal device. A zero ID means the

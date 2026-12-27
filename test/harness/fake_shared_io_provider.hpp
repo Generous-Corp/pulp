@@ -150,6 +150,7 @@ class FakeSharedIoProvider : public pulp::gpu_audio::detail::SharedIoArenaProvid
         value.native_runtime_name = "fake-native";
         value.native_runtime_backend = "fake";
         value.native_runtime_registry_id = 0x100000001ULL;
+        value.native_runtime_device_id = value.adapter_device_id;
         return value;
     }
 

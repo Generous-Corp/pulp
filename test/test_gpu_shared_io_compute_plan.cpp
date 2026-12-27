@@ -327,6 +327,7 @@ TEST_CASE("G3 calibration packet counts predictor under-estimates",
                                                               .native_runtime_name = "native",
                                                               .native_runtime_backend = "backend",
                                                               .native_runtime_registry_id = 1,
+                                                              .native_runtime_device_id = 1,
                                                               .native_runtime_authenticated = true},
                                                .generation = 1,
                                                .sequence = 1,
@@ -500,6 +501,9 @@ TEST_CASE("G3 provenance accepts a missing device ID only when the native runtim
     row.adapter_device_id = 8;
     CHECK_FALSE(row.valid());
     row = apple;
+    row.adapter_device_id = 7;
+    CHECK_FALSE(row.valid());
+    row = apple;
     row.adapter_vendor_id = 0;
     CHECK_FALSE(row.valid());
     row = apple;
@@ -508,6 +512,34 @@ TEST_CASE("G3 provenance accepts a missing device ID only when the native runtim
     row = apple;
     row.native_runtime_authenticated = false;
     CHECK_FALSE(row.valid());
+}
+
+TEST_CASE("G3 admission refuses a device ID that only one side reports",
+          "[gpu_audio][shared_io][prediction][g3][adversarial]") {
+    const bool native_missing = GENERATE(true, false);
+    CAPTURE(native_missing);
+    FakeProvider provider;
+    provider.identity = pulp::test::FakeSharedIoProvider::authenticated_fake_identity();
+    provider.identity.adapter_device_id = native_missing ? 7 : 0;
+    provider.identity.native_runtime_device_id = native_missing ? 0 : 7;
+    SharedIoComputePlan plan;
+    REQUIRE(plan.prepare(provider, {.slots = 1,
+                                    .input_bytes_per_slot = 16,
+                                    .output_bytes_per_slot = 16,
+                                    .calibration_identity = {.model = 7,
+                                                             .block_frames = 64,
+                                                             .lead_blocks = 1,
+                                                             .slots = 1,
+                                                             .batch_width = 1,
+                                                             .policy = 2,
+                                                             .load = 1},
+                                    .authenticated_calibration = true,
+                                    .calibration_source_revision = "test-g3-one-sided"}));
+    CHECK(plan.telemetry().calibration_invalidated);
+    CHECK_FALSE(plan.acquire_input(1, 0));
+    CHECK(plan.telemetry().last_prediction_refusal ==
+          SharedIoPredictionRefusal::MissingCalibration);
+    REQUIRE(plan.release());
 }
 
 TEST_CASE("G3 calibration admission fails closed when service identity is absent or drifts",
