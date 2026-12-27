@@ -53,6 +53,11 @@ Change the engine in Forge, and test the app-to-generator boundary there
 against these tools. A stub generator in a Forge test must read
 `--prompt-file`, not `sys.argv[2]`, once the engine passes it.
 
+The `tools/rack/test_patch.py` corpus is part of the Forge Modular contract.
+When a fixture changes the installed-plugin inventory or fetch plan, update the
+corpus and this note together so the skill-sync gate records the behavioral
+assumption. Keep both accepting and rejecting cases for the changed rule.
+
 ## Automatic plugin downloads can be held for consent
 
 `ensure_named_installed()` (modules a prompt names) and the lint gap-fill both
@@ -500,6 +505,17 @@ for presence and instance-count checks. Prove this offline with
 `--response-file`, including a retained response that omits the requested
 identity and an identity-only mutation control, before spending another model
 call.
+
+Repair a missing or invalid generic module identity only when exactly one
+allowed installed candidate fits the parameter values and has measured Cartog
+jacks for every connected endpoint. Keep explicitly requested identities
+intact. If zero or multiple candidates fit, leave the identity for lint and
+retry.
+
+Rack parameter IDs and physical jack indices are separate. If a cable targets
+an invalid input index and that index names a `<control> CV` parameter, remap
+it only when exactly one measured input jack has the matching control label.
+Keep valid jack indices and leave ambiguous endpoints for lint.
 
 Rack response replay accepts `patch` and `why` labels on the opening JSON
 fence or on the next line. The retained response remains byte-identical and

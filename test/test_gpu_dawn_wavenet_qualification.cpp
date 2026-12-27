@@ -277,6 +277,9 @@ struct Result {
     std::uint64_t resident_state_copies = 0;
     std::uint64_t generation = 0;
     std::uint64_t reprime_generation = 0;
+    bool zero_pre_reset_audio_transfers = false;
+    bool reset_position_write = false;
+    bool zero_post_reset_audio_transfers = false;
     std::string reason;
 };
 
@@ -356,7 +359,12 @@ void emit(const Result& result, std::string_view status) {
               << result.gpu_delivered << R"(,"cpu_fallback_blocks":)" << result.cpu_fallback
               << R"(,"late_blocks":)" << result.late << R"(,"resident_state_copies":)"
               << result.resident_state_copies << R"(,"generation":)" << result.generation
-              << R"(,"reprime_generation":)" << result.reprime_generation << R"(,"reason":")"
+              << R"(,"reprime_generation":)" << result.reprime_generation
+              << R"(,"zero_pre_reset_audio_transfers":)"
+              << (result.zero_pre_reset_audio_transfers ? "true" : "false")
+              << R"(,"reset_position_write":)" << (result.reset_position_write ? "true" : "false")
+              << R"(,"zero_post_reset_audio_transfers":)"
+              << (result.zero_post_reset_audio_transfers ? "true" : "false") << R"(,"reason":")"
               << result.reason << "\"}" << '\n';
 }
 
@@ -1475,6 +1483,17 @@ Result run() {
                    receipt.terminal_ns >= receipt.submit_ns &&
                    (receipt.output_released || receipt.discarded);
         });
+    const auto pre_reset_transfer = transfer_counter.snapshot();
+    result.resident_state_copies = pre_reset_transfer.copy_buffer_to_buffer_calls;
+    result.history_transfer_contract = result.history_transfer_contract && result.submissions > 0 &&
+                                       pre_reset_transfer.copy_buffer_to_buffer_calls == 0 &&
+                                       pre_reset_transfer.copy_buffer_to_buffer_bytes == 0;
+    result.zero_pre_reset_audio_transfers = pre_reset_transfer.queue_write_buffer_calls == 0 &&
+                                            pre_reset_transfer.buffer_map_async_calls == 0 &&
+                                            pre_reset_transfer.buffer_get_mapped_range_calls == 0 &&
+                                            pre_reset_transfer.buffer_unmap_calls == 0 &&
+                                            result.history_transfer_contract;
+    transfer_counter.reset();
     if (!provider.drain()) {
         result.reason = "provider_drain_failed";
         return result;
@@ -1489,6 +1508,15 @@ Result run() {
     }
     result.reprimed = true;
     result.reprime_generation = plan.preparation_epoch();
+    const auto reset_transfer = transfer_counter.snapshot();
+    result.reset_position_write =
+        reset_transfer.queue_write_buffer_calls == 1 &&
+        reset_transfer.queue_write_buffer_bytes == 4u * sizeof(std::uint32_t) &&
+        reset_transfer.queue_write_buffer_target_size_histogram[4u * sizeof(std::uint32_t)] == 1 &&
+        reset_transfer.copy_buffer_to_buffer_calls == 0 &&
+        reset_transfer.buffer_map_async_calls == 0 &&
+        reset_transfer.buffer_get_mapped_range_calls == 0 && reset_transfer.buffer_unmap_calls == 0;
+    transfer_counter.reset();
 
     const std::array<float, 2> input{5.0f, 5.25f};
     auto write = plan.acquire_input(5, 0);
@@ -1522,15 +1550,18 @@ Result run() {
 
     // The rings keep history in place and the stream position advances on the
     // device, so no submission copies state or writes from the host.
-    const auto transfer = transfer_counter.snapshot();
-    result.resident_state_copies = transfer.copy_buffer_to_buffer_calls;
-    result.history_transfer_contract = result.history_transfer_contract && result.submissions > 0 &&
-                                       transfer.copy_buffer_to_buffer_calls == 0 &&
-                                       transfer.copy_buffer_to_buffer_bytes == 0;
+    const auto post_reset_transfer = transfer_counter.snapshot();
+    result.resident_state_copies += post_reset_transfer.copy_buffer_to_buffer_calls;
+    result.history_transfer_contract = result.history_transfer_contract &&
+                                       post_reset_transfer.copy_buffer_to_buffer_calls == 0 &&
+                                       post_reset_transfer.copy_buffer_to_buffer_bytes == 0;
+    result.zero_post_reset_audio_transfers =
+        post_reset_transfer.queue_write_buffer_calls == 0 &&
+        post_reset_transfer.buffer_map_async_calls == 0 &&
+        post_reset_transfer.buffer_get_mapped_range_calls == 0 &&
+        post_reset_transfer.buffer_unmap_calls == 0 && result.history_transfer_contract;
     result.zero_audio_slot_transfers =
-        transfer.queue_write_buffer_calls == 0 && transfer.buffer_map_async_calls == 0 &&
-        transfer.buffer_get_mapped_range_calls == 0 && transfer.buffer_unmap_calls == 0 &&
-        result.history_transfer_contract;
+        result.zero_pre_reset_audio_transfers && result.zero_post_reset_audio_transfers;
     result.retired = result.retired && plan.release();
     run_device_loss_negative(result, fixture, transfer_counter.deferred_proc_table());
     run_node_faults(result, fixture, transfer_counter.deferred_proc_table());
@@ -1555,17 +1586,18 @@ int main(int argc, char** argv) {
         return strict ? 77 : 0;
     const bool passed =
         result.identity && result.resident_state && result.zero_audio_slot_transfers &&
-        result.cpu_parity && result.cpu_fallback_parity && result.cpu_fallback_delivered &&
-        result.late_result_rejected && result.retired && result.reprimed &&
-        result.immutable_provenance && result.device_loss_negative && result.device_loss_receipt &&
-        result.node_loss_receipt && result.node_hang_receipt && result.neural_loss_receipt &&
-        result.neural_hang_receipt && result.admission_healthy_receipt &&
-        result.admission_loss_receipt && result.admission_reject_receipt &&
-        result.admission_reject_unreachable_slot_receipt && result.admission_skip_control_receipt &&
-        result.admission_reject_midstream_receipt && result.refusal_retry_receipt &&
-        result.node_loss_default_depth_receipt && result.node_hang_default_depth_receipt &&
-        result.reacquire_loss_receipt && result.reacquire_hang_receipt &&
-        result.neural_default_depth_receipt;
+        result.zero_pre_reset_audio_transfers && result.reset_position_write &&
+        result.zero_post_reset_audio_transfers && result.cpu_parity && result.cpu_fallback_parity &&
+        result.cpu_fallback_delivered && result.late_result_rejected && result.retired &&
+        result.reprimed && result.immutable_provenance && result.device_loss_negative &&
+        result.device_loss_receipt && result.node_loss_receipt && result.node_hang_receipt &&
+        result.neural_loss_receipt && result.neural_hang_receipt &&
+        result.admission_healthy_receipt && result.admission_loss_receipt &&
+        result.admission_reject_receipt && result.admission_reject_unreachable_slot_receipt &&
+        result.admission_skip_control_receipt && result.admission_reject_midstream_receipt &&
+        result.refusal_retry_receipt && result.node_loss_default_depth_receipt &&
+        result.node_hang_default_depth_receipt && result.reacquire_loss_receipt &&
+        result.reacquire_hang_receipt && result.neural_default_depth_receipt;
     emit(result, passed ? "passed" : "failed");
     return passed ? 0 : 1;
 }

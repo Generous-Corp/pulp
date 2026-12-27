@@ -3,15 +3,19 @@
 #include "detail/dawn_wavenet_factory.hpp"
 #include "detail/shared_io_arena.hpp"
 #include "detail/shared_io_wavenet_spec.hpp"
+#include "support/destroyed_provider.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -191,6 +195,97 @@ TEST_CASE("staged WaveNet factory exposes authenticated neutral capability recei
                            .storage_kind = SharedIoArenaProvider::StorageKind::Staged},
                           std::move(pair.program)));
     CHECK(arena.release());
+}
+
+TEST_CASE("A Dawn WaveNet program outlives its provider without using it",
+          "[gpu_audio][shared_io][wavenet][ownership]") {
+    using Provider = SharedIoArenaProvider;
+    const bool prepare_first = GENERATE(false, true);
+    CAPTURE(prepare_first);
+    Fixture fixture;
+    const WavenetProgramSpec spec{
+        .block_size = 32,
+        .head_scale = 1.0f,
+        .stream_instances = 1,
+        .arrays = std::span<const WavenetLayerSpec>(&fixture.layer, 1),
+        .weights = fixture.weights,
+    };
+    const auto bytes = spec.block_size * sizeof(float);
+    const auto create = [] {
+        return DawnSharedIoProvider::create({.storage_kind = Provider::StorageKind::Staged});
+    };
+    auto first = create();
+    INFO(first.reason);
+    REQUIRE(first.provider);
+    auto program = DawnSharedIoWavenetProgram::create(*first.provider, spec);
+    REQUIRE(program);
+    Provider::SlotResources slot;
+    Provider::SlotBufferHandle handle;
+    REQUIRE(first.provider->create_slot(0, bytes, bytes, slot));
+    REQUIRE(first.provider->acquire_slot_buffers(slot, handle));
+    if (prepare_first) {
+        REQUIRE(program->prepare(*first.provider, std::array{handle}));
+        REQUIRE(program->reset_history());
+    }
+    first.provider->retire_slot(slot);
+    first.provider->destroy_slot(slot);
+    const pulp::test::DestroyedProvider gone(std::move(first.provider));
+
+    std::uint32_t position = 0;
+    CHECK_FALSE(program->reset_history());
+    CHECK_FALSE(program->recycle_when_quiescent());
+    CHECK_FALSE(program->read_stream_position(position));
+    // Another provider is not the one that made it.
+    auto second = create();
+    REQUIRE(second.provider);
+    REQUIRE(second.provider->create_slot(0, bytes, bytes, slot));
+    REQUIRE(second.provider->acquire_slot_buffers(slot, handle));
+    CHECK_FALSE(program->prepare(*second.provider, std::array{handle}));
+    CHECK(program->release());
+    CHECK_FALSE(program->prepared());
+    CHECK_FALSE(program->prepare(*second.provider, std::array{handle}));
+    second.provider->retire_slot(slot);
+    second.provider->destroy_slot(slot);
+}
+
+TEST_CASE("A Dawn convolution program is released after its provider without using it",
+          "[gpu_audio][shared_io][convolution][ownership]") {
+    using Provider = SharedIoArenaProvider;
+    auto created = DawnSharedIoProvider::create({.storage_kind = Provider::StorageKind::Staged});
+    INFO(created.reason);
+    REQUIRE(created.provider);
+    constexpr std::uint32_t kFft = 4;
+    constexpr std::size_t kBytes = kFft * 2 * sizeof(float);
+    constexpr std::array<float, kFft * 2> kSpectrum{0.25f, 0.0f, 0.25f, 0.0f,
+                                                    0.25f, 0.0f, 0.25f, 0.0f};
+    auto program =
+        created.provider->make_convolution_program({.fft_size = kFft,
+                                                    .channels = 1,
+                                                    .logical_frames = 2,
+                                                    .ir_length = 1,
+                                                    .normalized_ir_spectrum = kSpectrum});
+    REQUIRE(program);
+    Provider::SlotResources slot;
+    Provider::SlotBufferHandle handle;
+    REQUIRE(created.provider->create_slot(0, kBytes, kBytes, slot));
+    REQUIRE(created.provider->acquire_slot_buffers(slot, handle));
+    REQUIRE(program->prepare(*created.provider, std::array{handle}));
+    created.provider->retire_slot(slot);
+    created.provider->destroy_slot(slot);
+    const pulp::test::DestroyedProvider gone(std::move(created.provider));
+
+    // Another provider refuses the program, and the rollback releases it.
+    auto other = DawnSharedIoProvider::create({.storage_kind = Provider::StorageKind::Staged});
+    REQUIRE(other.provider);
+    SharedIoArena arena;
+    CHECK_FALSE(arena.prepare(*other.provider,
+                              {.slots = 1,
+                               .input_bytes_per_slot = kBytes,
+                               .output_bytes_per_slot = kBytes,
+                               .storage_kind = Provider::StorageKind::Staged},
+                              std::move(program)));
+    CHECK_FALSE(arena.prepared());
+    CHECK_FALSE(arena.retiring());
 }
 #endif
 

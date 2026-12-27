@@ -84,8 +84,7 @@ class SplitTests(unittest.TestCase):
 
     def test_a_picked_test_without_a_result_is_reported(self):
         inventory = {"picked": {"1": "alpha", "3": "gamma"}}
-        log = "1/1 Test   #1: alpha ......   Passed    0.10 sec\n      Start   3: gamma\n"
-        self.assertEqual(nightly_shard.not_run(inventory, log), ["gamma"])
+        self.assertEqual(nightly_shard.not_run(inventory, ["alpha"]), ["gamma"])
 
 
 class CommandTests(unittest.TestCase):
@@ -133,11 +132,13 @@ class CommandTests(unittest.TestCase):
                 code, _ = self.run_main("select", "--shard", shard, "--of", "2", "--index", str(index),
                                         "--inventory", str(inventory), stdin=ctest("-N"))
                 self.assertEqual(code, 0)
-                log = root / "log.txt"
-                log.write_text(ctest("-I", str(index)), encoding="utf-8")
-                self.assertEqual(self.run_main("ran", "--inventory", str(inventory), "--log", str(log))[0], 0)
-                seen += nightly_shard.RESULT_NUMBER_RE.findall(log.read_text(encoding="utf-8"))
-            self.assertEqual(sorted(map(int, seen)), list(range(1, 31)))
+                junit = root / f"junit-{shard}.xml"
+                ctest("-I", str(index), "--output-junit", str(junit))
+                self.assertEqual(self.run_main("ran", "--inventory", str(inventory), "--junit", str(junit))[0], 0)
+                seen += [case.name for case in nightly_shard.read_junit(str(junit))]
+                junit.write_text("<testsuite tests='1'>", encoding="utf-8")
+                self.assertEqual(self.run_main("ran", "--inventory", str(inventory), "--junit", str(junit))[0], 1)
+            self.assertEqual(sorted(seen), sorted(f"case {i}, [tag]" for i in range(1, 31)))
 
 
 if __name__ == "__main__":

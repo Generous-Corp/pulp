@@ -13,6 +13,15 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
+explains the public-header check in local gates. Run
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed range before pushing. The checker is deliberately not wired
+into a candidate-controlled required workflow in this policy change. A
+protected publisher or independent status service is a separate change.
+Review semantic duplication, control routing, consumer tests and installed
+contents separately.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;
@@ -253,6 +262,10 @@ on a real PR. Do them in order.
    different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |
@@ -10523,10 +10536,12 @@ outgrew the reaper's 240-minute cutoff):
   input `report_issue` (default true) gating the tracking issue, a concurrency
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
-- A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run, as does a failing test outside the
-  known-failures list (`tools/ci/nightly_ctest_report.py known` per shard,
-  then `decide` with one `--build`/`--test` pair per shard).
+- The nightly reads ctest's JUnit file for each finished shard. When ctest
+  stops before writing JUnit, the report uses the log to name tests still running.
+- A shard fails when a selected test did not run, no test executed, or a failing
+  test lacks a live entry in the known-failures list
+  (`tools/ci/nightly_ctest_report.py known` per shard, then `decide` with one
+  `--build`/`--test` pair per shard).
 - The configure step creates the CMake file-api query first, so tests that read
   the reply do not configure the tree again inside ctest. A failed gallery
   comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference

@@ -8,6 +8,15 @@ requires:
 
 # CLI Maintenance
 
+## SDK reference documentation
+
+When CLI help documents the shared SDK, keep the reusable public-surface
+boundary visible in `docs/reference/sdk-public-surface.md` and link it from the
+`sdk` section of `docs/reference/cli.md`. Product or example behavior belongs
+to the consuming repository. A docs-only CLI reference update still runs the
+CLI maintenance skill-sync check, so update this note when that boundary or its
+navigation changes.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving

@@ -653,7 +653,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 wraptool_path.write_text(
                     "#!/bin/bash\n"
                     'printf "%s\\n" "$*" >> "$CAPTURE_WRAPTOOL_ARGV"\n'
-                    + ("exit 0\n" if wraptool == "pass"
+                    + ("[[ \"$1\" == verify ]] && echo 'The binary was signed, but not wrapped.'\nexit 0\n" if wraptool == "pass"
                        else '[[ "$1" == verify ]] && { echo "wrap invalid" >&2; exit 1; }\nexit 0\n'),
                     encoding="utf-8",
                 )
@@ -1829,8 +1829,6 @@ class CombinedInstallerTest(unittest.TestCase):
         ))
 
     def test_an_aax_that_fails_wraptool_verify_refuses_the_package(self) -> None:
-        # Signed by Apple's standard, but the PACE wrap does not verify: that
-        # AAX would not load in Pro Tools, so nothing is packaged.
         output, _ = self._run_installer(
             [("Kick", "aax")],
             wraptool="fail",
@@ -1838,7 +1836,8 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
         )
         self.assertEqual(self._last_returncode, 2)
-        self.assertIn("fails wraptool verify; Pro Tools will not load it", output)
+        self.assertIn("is not a PACE-signed AAX. Run tools/scripts/sign_aax.sh", output)
+        self.assertIn("reserved for private test packages", output)
         self.assertIn("verify -i", self._last_wraptool_argv)
         self.assertIn("Kick.aaxplugin", self._last_wraptool_argv)
 
@@ -1856,8 +1855,7 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
         )
         self.assertEqual(self._last_returncode, 2)
-        self.assertIn("cannot verify the PACE wrap", output)
-        self.assertIn("--allow-unverified-aax-wrap", output)
+        self.assertIn("wraptool is unavailable. Run tools/scripts/sign_aax.sh", output)
 
     def test_an_aax_without_wraptool_is_packaged_only_when_explicitly_allowed(self) -> None:
         xml, _ = self._run_installer(
@@ -1866,15 +1864,26 @@ class CombinedInstallerTest(unittest.TestCase):
         self.assertEqual(self._last_returncode, 0)
         self.assertIn('choice id="plugin-0-aax"', xml)
 
-    def test_an_unsigned_aax_plugin_refuses_the_package(self) -> None:
+    def test_an_unwrapped_aax_does_not_invoke_installed_wraptool(self) -> None:
+        xml, _ = self._run_installer(
+            [("Kick", "aax")], wraptool="fail", allow_unverified_aax_wrap=True,
+        )
+        self.assertIn('choice id="plugin-0-aax"', xml)
+        self.assertFalse(self._last_wraptool_argv)
+        self.assertIn("--verify --deep --strict", self._last_codesign_argv)
+
+    def test_an_unsigned_aax_plugin_refuses_the_package_even_with_opt_in(self) -> None:
         output, _ = self._run_installer(
             [("Kick", "aax")],
             unsigned_bundles={"Kick.aaxplugin"},
+            allow_unverified_aax_wrap=True,
             expect_success=False,
             refused_after_verification=True,
         )
 
-        self.assertIn("wrap and sign it with wraptool before packaging", output)
+        self.assertEqual(self._last_returncode, 2)
+        self.assertIn("missing or invalid Apple signature", output)
+        self.assertFalse(self._last_wraptool_argv)
 
     def test_intel_installer_declares_x86_64_host_support(self) -> None:
         xml, _ = self._run_installer([], [("Fixture", "Fixture")],
