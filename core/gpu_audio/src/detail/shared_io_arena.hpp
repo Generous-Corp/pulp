@@ -259,6 +259,13 @@ class SharedIoArenaProvider {
     virtual SharedIoProviderIdentity provider_identity() const noexcept {
         return {};
     }
+    // Read-only identity for authenticated calibration during service. The
+    // provider owns the view and keeps it stable through the comparison.
+    // Never allocate, block or call the host-only identity accessor here.
+    // Providers without a service-safe identity cannot authenticate a row.
+    virtual const SharedIoProviderIdentity* calibration_identity_view() const noexcept {
+        return nullptr;
+    }
     virtual SharedIoProviderCapabilities provider_capabilities() const noexcept {
         return {};
     }

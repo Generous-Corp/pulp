@@ -4,7 +4,7 @@
 
 #include "nam_tcn_artifact.hpp"
 
-#include <pulp/gpu_audio/gpu_audio_capability.hpp>
+#include <pulp/gpu_audio/gpu_audio_types.hpp>
 #include <pulp/signal/fft.hpp>
 
 #include <algorithm>
@@ -474,7 +474,7 @@ class CpuSharedIoA2Program final : public SharedIoPreparedProgram,
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider() : CpuSharedIoArenaProvider(Options{}) {}
 
 CpuSharedIoArenaProvider::CpuSharedIoArenaProvider(const Options& options)
-    : impl_(std::make_unique<Impl>(options)) {}
+    : impl_(std::make_unique<Impl>(options)), calibration_identity_(provider_identity()) {}
 
 CpuSharedIoArenaProvider::~CpuSharedIoArenaProvider() = default;
 

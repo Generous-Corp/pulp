@@ -2,6 +2,7 @@
 
 #include "shared_io_wavenet_spec.hpp"
 #include "shared_io_arena.hpp"
+#include "shared_io_provider_identity.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -92,6 +93,13 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         // until the callback runs. A drain timeout also destroys the device
         // and pins every slot until a later drain observes disposal.
         std::uint64_t drain_budget_ns = 0;
+        // Test-only: replace single lookups of the native observer, for an
+        // adapter that reports `adapter_device_id`.
+        struct NativeDeviceOverride {
+            NativeLookupsForTesting lookups;
+            std::uint32_t adapter_device_id = 0;
+        };
+        std::optional<NativeDeviceOverride> native_device_for_testing;
     };
 
     struct CreateResult {
@@ -152,7 +160,10 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
         std::string backend;
         // Native runtime identity is observed independently from AdapterInfo.
         std::string native_runtime_name;
+        std::string native_runtime_backend;
         std::string native_runtime_revision;
+        std::uint64_t native_runtime_registry_id = 0;
+        std::uint64_t native_runtime_device_id = 0;
         std::uint32_t vendor_id = 0;
         std::uint32_t device_id = 0;
     };
@@ -194,6 +205,9 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     AdapterIdentity adapter_identity() const;
     std::string dawn_revision() const;
     SharedIoProviderIdentity provider_identity() const noexcept override;
+    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
+        return &calibration_identity_;
+    }
     SharedIoProviderCapabilities provider_capabilities() const noexcept override;
     // Quiescent only: no slots/programs/futures; failed device cannot be reused.
     bool reconfigure_storage_kind(StorageKind kind) noexcept;
@@ -233,6 +247,8 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     struct Impl;
     explicit DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
+    // This provider is bound to one initialized device for its entire lifetime.
+    const SharedIoProviderIdentity calibration_identity_;
 };
 
 } // namespace pulp::gpu_audio::detail
