@@ -67,6 +67,26 @@ TEST_CASE("release scan gates come only from options the cache recorded", "[ship
     }
 }
 
+TEST_CASE("profile watcher and development environment are independent scan gates",
+          "[ship][artifact-scan]") {
+    for (const bool release : {false, true}) {
+        for (const bool dev_build : {false, true}) {
+            std::string cache =
+                release ? "PULP_PROFILE:STRING=release\n" : "PULP_PROFILE:STRING=dev\n";
+            cache += release ? "PULP_RELOAD_DEV_WATCHER:INTERNAL=0\n"
+                             : "PULP_RELOAD_DEV_WATCHER:INTERNAL=1\n";
+            cache += dev_build ? "PULP_DEV_BUILD:BOOL=ON\n" : "PULP_DEV_BUILD:BOOL=OFF\n";
+            INFO(cache);
+            const auto gates = release_scan_gates_from_cache(cache);
+            CHECK(has(gates, kGateReloadShip) == release);
+            CHECK(has(gates, kGateDevEnvOff) == !dev_build);
+            const auto shipping = release_scan_gates(cache, std::nullopt);
+            CHECK(has(shipping, kGateReloadShip) == (release || !dev_build));
+            CHECK(has(shipping, kGateDevEnvOff) == !dev_build);
+        }
+    }
+}
+
 TEST_CASE("an explicit watcher or bridge-exec entry wins over its profile fallback",
           "[ship][artifact-scan]") {
     // A dev build whose watcher was explicitly compiled out still scans for it.
@@ -74,7 +94,7 @@ TEST_CASE("an explicit watcher or bridge-exec entry wins over its profile fallba
         release_scan_gates_from_cache("PULP_DEV_BUILD:BOOL=ON\nPULP_RELOAD_DEV_WATCHER:STRING=0\n");
     CHECK(has(gates, kGateReloadShip));
     CHECK_FALSE(has(gates, kGateDevEnvOff));
-    // A release build that explicitly re-enabled the watcher must not forbid it.
+    // Legacy caches can specify a watcher independently of development hooks.
     gates = release_scan_gates_from_cache(
         "PULP_DEV_BUILD:BOOL=OFF\nPULP_RELOAD_DEV_WATCHER:STRING=1\n");
     CHECK_FALSE(has(gates, kGateReloadShip));

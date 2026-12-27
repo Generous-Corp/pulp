@@ -4820,6 +4820,10 @@ rules when touching it:
   talked into a weaker gate set; keep `release_scan_gates_from_cache` in step
   with `pulp_release_artifact_active_gates` in
   `tools/cmake/PulpReleaseArtifactScan.cmake` (same precedence rules).
+  `release_scan_gates` also enforces shipping policy. A development
+  profile may record `PULP_RELOAD_DEV_WATCHER=1` with `PULP_DEV_BUILD=OFF`.
+  The CLI still checks `reload-ship` in that case. Exercise both a clean
+  bundle and a planted watcher marker with the `ship check` shellout test.
 - A guard that does not apply (no scanner, no gate, no cache, a Windows
   host) **says so and proceeds**; one that ran and found a marker **refuses**
   as `forbidden-marker`; one that ran and could not reach a verdict (a

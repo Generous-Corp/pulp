@@ -3498,6 +3498,35 @@ void plant_marker(const fs::path& bundle, std::string_view name, std::string_vie
 
 TEST_CASE_METHOD(
     ShipShelloutFixture,
+    "pulp ship check rejects a dev profile watcher even when development hooks are off",
+    "[cli][shellout][ship][artifact-scan]") {
+    if (!binary_exists()) {
+        SKIP("pulp binary not built");
+    }
+    const auto root = make_scannable_project("artifact-scan-watcher", "OFF");
+    {
+        std::ofstream cache(root / "build" / "CMakeCache.txt", std::ios::app);
+        cache << "PULP_PROFILE:STRING=dev\nPULP_DEV_SHARED_UI:BOOL=OFF\n"
+              << "PULP_RELOAD_DEV_WATCHER:INTERNAL=1\n";
+    }
+    const auto bundle = make_module_bundle(root, "VST3", "Watcher", ".vst3");
+    const auto clean = run_pulp_in(root, {"ship", "check"});
+    INFO(clean.stdout_output << clean.stderr_output);
+    REQUIRE_FALSE(clean.timed_out);
+    REQUIRE(clean.exit_code == 0);
+
+    plant_marker(bundle, "Watcher", "PULP_RELOAD_DEV_WATCHER_ACTIVE");
+    const auto dirty = run_pulp_in(root, {"ship", "check"});
+    INFO(dirty.stdout_output << dirty.stderr_output);
+    REQUIRE_FALSE(dirty.timed_out);
+    REQUIRE(dirty.exit_code == 1);
+    CHECK(contains(dirty.stderr_output, "reload.watcher-armed-literal"));
+    CHECK(contains(dirty.stderr_output, "reload-ship"));
+    fs::remove_all(root);
+}
+
+TEST_CASE_METHOD(
+    ShipShelloutFixture,
     "pulp ship check refuses a bundle carrying a forbidden release marker and names it",
     "[cli][shellout][ship][artifact-scan]") {
     if (!binary_exists()) {
