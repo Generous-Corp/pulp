@@ -9,6 +9,19 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13170"></a>
+## [1.317.0] - 2026-12-27
+
+- release/version bump ([#14340](https://github.com/Generous-Corp/pulp/pull/14340))
+- lane/pulp a2 calibration run ([#14338](https://github.com/Generous-Corp/pulp/pull/14338))
+- lane/pulp a2 identity calibration ([#14328](https://github.com/Generous-Corp/pulp/pull/14328))
+- lane/pulp a2 block deadline ([#14331](https://github.com/Generous-Corp/pulp/pull/14331))
+- lane/pulp a2 calibration record ([#14330](https://github.com/Generous-Corp/pulp/pull/14330))
+- lane/pulp group vellum ui rule pr ([#14259](https://github.com/Generous-Corp/pulp/pull/14259))
+- feat/t3k a2 kind 0134 ([#14324](https://github.com/Generous-Corp/pulp/pull/14324))
+- feat/t3k a2 reference 0115 ([#14326](https://github.com/Generous-Corp/pulp/pull/14326))
+- lane/pulp android render markers pr ([#14325](https://github.com/Generous-Corp/pulp/pull/14325))
+
 <a id="v13160"></a>
 ## [1.316.0] - 2026-12-27
 
@@ -15287,6 +15300,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.317.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.317.0
 [1.316.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.316.0
 [1.315.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.315.0
 [1.314.1]: https://github.com/Generous-Corp/pulp/releases/tag/v1.314.1
