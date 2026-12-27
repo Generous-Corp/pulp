@@ -22,8 +22,8 @@
 #     [--architectures arm64|x86_64|arm64,x86_64]
 #     [--plugin au|vst3|clap|aax PATH]... (repeatable; supply an AAX bundle
 #                                          already signed with Developer ID)
-#     [--allow-unverified-aax-wrap]       (package Apple-signed AAX without
-#                                          running PACE wrap verification)
+#     [--allow-unverified-aax-wrap]       (private test packages only; skip
+#                                          PACE wrap verification)
 #     [--product-title BUNDLE "Display Title"]...  (repeatable; renames the
 #                                                   expandable group for that
 #                                                   plugin, e.g. PulpDesignSynth
@@ -424,20 +424,22 @@ verify_presigned_aax() {
     exit 2
   }
   if [[ "$ALLOW_UNVERIFIED_AAX_WRAP" == 1 ]]; then
-    echo "  warning: PACE wrap unverified for $(basename "$b") (--allow-unverified-aax-wrap). Retail Pro Tools compatibility is unverified." >&2
+    echo "  warning: PACE wrap verification skipped for private test package (--allow-unverified-aax-wrap). Use sign_aax.sh for a release bundle." >&2
   else
     local wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
-    local wrap_error=""
+    local wrap_output=""
     if [[ ! -x "$wraptool" ]]; then
-      wrap_error="cannot verify the PACE wrap of $b because wraptool is unavailable"
-    elif ! "$wraptool" verify -i "$b"; then
-      wrap_error="$b fails wraptool verify"
+      echo "error: cannot verify the PACE signature of $b because wraptool is unavailable. Run tools/scripts/sign_aax.sh first." >&2
+      exit 2
+    elif ! wrap_output="$($wraptool verify -i "$b" 2>&1)"; then
+      :
     fi
-    if [[ -n "$wrap_error" ]]; then
-      echo "error: $wrap_error." >&2
-      echo "  Pass --allow-unverified-aax-wrap to package without checking the PACE wrap. No Fusion setup is needed for Apple-signed AAX packaging." >&2
+    if ! grep -Fq 'signed, but not wrapped' <<<"$wrap_output"; then
+      echo "error: $b is not a PACE-signed AAX. Run tools/scripts/sign_aax.sh before packaging." >&2
+      echo "  --allow-unverified-aax-wrap is reserved for private test packages." >&2
       exit 2
     fi
+    echo "  verified PACE signature without copy protection: $(basename "$b")"
   fi
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }

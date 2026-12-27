@@ -653,7 +653,7 @@ class CombinedInstallerTest(unittest.TestCase):
                 wraptool_path.write_text(
                     "#!/bin/bash\n"
                     'printf "%s\\n" "$*" >> "$CAPTURE_WRAPTOOL_ARGV"\n'
-                    + ("exit 0\n" if wraptool == "pass"
+                    + ("[[ \"$1\" == verify ]] && echo 'The binary was signed, but not wrapped.'\nexit 0\n" if wraptool == "pass"
                        else '[[ "$1" == verify ]] && { echo "wrap invalid" >&2; exit 1; }\nexit 0\n'),
                     encoding="utf-8",
                 )
@@ -1836,9 +1836,9 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
         )
         self.assertEqual(self._last_returncode, 2)
-        self.assertIn("fails wraptool verify", output)
-        self.assertIn("Pass --allow-unverified-aax-wrap", output)
-        self.assertIn("No Fusion setup is needed for Apple-signed AAX packaging.", output)
+        self.assertIn("sign_aax.sh", output)
+        self.assertIn("reserved for private test packages", output)
+        self.assertIn("sign_aax.sh", output)
         self.assertIn("verify -i", self._last_wraptool_argv)
         self.assertIn("Kick.aaxplugin", self._last_wraptool_argv)
 
@@ -1856,9 +1856,9 @@ class CombinedInstallerTest(unittest.TestCase):
             refused_after_verification=True,
         )
         self.assertEqual(self._last_returncode, 2)
-        self.assertIn("cannot verify the PACE wrap", output)
-        self.assertIn("Pass --allow-unverified-aax-wrap", output)
-        self.assertIn("No Fusion setup is needed for Apple-signed AAX packaging.", output)
+        self.assertIn("sign_aax.sh", output)
+        self.assertIn("sign_aax.sh", output)
+        self.assertIn("sign_aax.sh", output)
 
     def test_an_aax_without_wraptool_is_packaged_only_when_explicitly_allowed(self) -> None:
         xml, _ = self._run_installer(

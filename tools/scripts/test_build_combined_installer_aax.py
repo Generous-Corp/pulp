@@ -81,14 +81,13 @@ verify_presigned_aax "$1"
     def test_failed_wraptool_verify_is_hard_failure_by_default(self) -> None:
         result = self._run_verify(False)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("fails wraptool verify", result.stderr)
-        self.assertIn("wraptool invoked", result.stderr)
+        self.assertIn("sign_aax.sh", result.stderr)
 
     def test_explicit_flag_does_not_run_wraptool(self) -> None:
         result = self._run_verify(True)
         self.assertEqual(result.returncode, 0)
         self.assertNotIn("wraptool invoked", result.stderr)
-        self.assertIn("PACE wrap unverified", result.stderr)
+        self.assertIn("private test package", result.stderr)
         self.assertIn("--allow-unverified-aax-wrap", result.stderr)
 
     def test_xattrs_are_removed_from_source_and_staged_payload(self) -> None:

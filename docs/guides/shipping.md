@@ -422,15 +422,14 @@ tools/scripts/build_combined_installer.sh \
 `--plugin` and `--app` are **repeatable**, and `--plugin` accumulates per
 format — so a product with three AU plugins, two VST3s and three CLAPs passes
 eight `--plugin` flags and gets one installer with a nested Customize tree.
-Supply the AAX bundle with an Apple Developer ID signature. The recipe verifies
-it with `codesign --verify --deep --strict` and preserves the signature. Pass
-`--allow-unverified-aax-wrap` by default to package without PACE tools.
+Supply the AAX bundle produced by `tools/scripts/sign_aax.sh`. The recipe
+verifies it with `codesign --verify --deep --strict` and preserves the PACE
+signature without copy protection. Never wrap unless the product owner asks
+for copy protection.
 
-Wrap the bundle only when the product owner requests it and the setup is
-available. Omit the flag to require `wraptool verify` for that bundle. If PACE
-setup is missing, continue with the Apple-signed bundle and the flag. Record in
-the release notes that retail Pro Tools loading is unsupported without a PACE
-AAX signature. See [AAX signing](aax.md#signing-copy-protection-and-packaging).
+The helper's `wraptool verify` result must say `signed, but not wrapped`.
+`--allow-unverified-aax-wrap` is reserved for private test packages.
+`PULP_AAX_WRAPTOOL` overrides the verifier path. See [AAX signing](aax.md#signing-copy-protection-and-packaging).
 
 Notarization is **on by default** (`--no-notarize` opts out), and the signing
 preflight runs automatically, so no separate `pulp ship doctor` is needed.

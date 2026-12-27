@@ -15,7 +15,7 @@ AAX is an optional plugin format for Pro Tools. Pulp supports AAX Native targets
 3. Build the AAX target and run `pulp validate`. Use the host parameter strip for a
    first audio test. A product that needs custom file pickers or graphics should
    verify its editor separately in Pro Tools.
-4. For macOS packaging, default to Apple Developer ID signing. See
+4. For macOS packaging, always use the PACE-signing helper. See
    [Signing, copy protection, and packaging](#signing-copy-protection-and-packaging).
 
 ## Platform Scope
@@ -270,23 +270,21 @@ That keeps the day-to-day developer UX clear without bundling any Avid code.
 
 ## Signing, copy protection, and packaging
 
-Sign the macOS AAX bundle with Apple Developer ID and verify it with
-`codesign --verify --deep --strict`. Supply it through the combined installer's
-`--plugin aax` input and pass `--allow-unverified-aax-wrap`. This packages the
-signed bundle without running PACE tools.
+| Decision | Release action |
+| --- | --- |
+| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin`, then package `OUT.aaxplugin`. |
+| Copy protection | Never wrap unless the product owner asks for copy protection. |
 
-Retail Pro Tools requires a PACE AAX code signature. For an Apple-signed
-bundle without that signature, record in the release notes that retail Pro
-Tools loading is unsupported and continue packaging. Avid developer builds of
-Pro Tools can load unsigned AAX for development. Test the exact installed bundle
-before reporting host compatibility.
+`sign_aax.sh` signs nested code and the outer bundle with Developer ID and
+hardened runtime, adds the PACE signature, and verifies the result with
+`wraptool verify` and `codesign --verify --deep --strict`.
 
-Add PACE wrapping only when requested by the product owner. If requested and
-configured, use `wraptool sign`, verify with `wraptool verify` and Apple's
-strict signature check, then package without the flag. Avoid outer
-`codesign --force` after wrapping because it can invalidate the PACE seal.
+| Error | Action |
+| --- | --- |
+| `EdenDsigDataMissing` or `-7054` | The PACE signature is missing. Run `sign_aax.sh`. |
+| `you have to provide a PACE-issued customer number` | The script was not used. Run `sign_aax.sh`. |
+| `MissingFusionToolsLicense` | Wrapping is requested. Use `wraptool sign`. |
 
-If Fusion tooling, a customer number, wrap configuration, iLok state, or a
-PACE entitlement is missing, continue with the Apple-signed bundle and the
-flag. PACE AAX signing is separate from product copy protection and user
-activation.
+Avoid outer `codesign --force` after PACE signing because it can invalidate the
+PACE signature. `--allow-unverified-aax-wrap` is reserved for private test
+packages and is not a release path.

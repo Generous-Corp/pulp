@@ -482,18 +482,20 @@ export PULP_AAX_VALIDATOR_DIR=~/SDKs/avid/aax-validator/current
 
 ## macOS release signing
 
-Default to Apple Developer ID signing. Verify with
-`codesign --verify --deep --strict` and package with
-`--allow-unverified-aax-wrap`.
+| Decision | Release action |
+| --- | --- |
+| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin`. |
+| Copy protection | Never wrap unless the product owner asks for copy protection. |
 
-Add PACE wrapping only when the product owner requests it for that product.
-If Fusion tooling, a customer number, wrap configuration, iLok state, or a PACE
-entitlement is missing, continue with Apple signing and packaging without asking
-the owner for setup. Record any requested wrap you could not complete.
+| Error | Action |
+| --- | --- |
+| `EdenDsigDataMissing` or `-7054` | The PACE signature is missing. Run `sign_aax.sh`. |
+| `you have to provide a PACE-issued customer number` | The script was not used. Run `sign_aax.sh`. |
+| `MissingFusionToolsLicense` | Wrapping is requested. Use `wraptool sign`. |
 
-Retail Pro Tools requires a PACE AAX code signature. For an Apple-signed bundle
-without that signature, state in the release notes that retail Pro Tools load is
-unsupported and continue packaging. Record actual host test results separately.
+The helper verifies the Apple signature and the PACE signature before producing
+the output bundle. `--allow-unverified-aax-wrap` is reserved for private test
+packages.
 
 ### Optional PACE setup and private tool backup
 
