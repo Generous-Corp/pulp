@@ -302,53 +302,65 @@ def spawn_contained(
 
 def terminate_contained(process: subprocess.Popen[bytes]) -> None:
     """Terminate an owned tree with bounded graceful and force waits."""
+    pending: BaseException | None = None
+    force_error: Exception | None = None
+    final_error: subprocess.TimeoutExpired | None = None
     try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGTERM)
-        elif process.poll() is None:
-            process.terminate()
-    except ProcessLookupError:
-        pass
-    except OSError:
-        pass
-    if process.poll() is None:
         try:
-            process.wait(timeout=TERMINATION_GRACE_SECONDS)
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGTERM)
+            elif process.poll() is None:
+                process.terminate()
+        except (ProcessLookupError, OSError):
+            pass
+        except BaseException as error:
+            pending = error
+        try:
+            if process.poll() is None:
+                process.wait(timeout=TERMINATION_GRACE_SECONDS)
         except (OSError, subprocess.TimeoutExpired):
             # A failed grace wait must still reach job termination and close.
             pass
+        except BaseException as error:
+            pending = error
 
-    force_error: Exception | None = None
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
-        elif os.name == "nt":
-            _terminate_windows_job(process)
-        elif process.poll() is None:
-            process.kill()
-    except ProcessLookupError:
-        pass
-    except (OSError, ProcessTreeTerminationError) as error:
-        force_error = error
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            elif os.name == "nt":
+                _terminate_windows_job(process)
+            elif process.poll() is None:
+                process.kill()
+        except ProcessLookupError:
+            pass
+        except (OSError, ProcessTreeTerminationError) as error:
+            force_error = error
+        except BaseException as error:
+            pending = pending or error
 
-    final_error: subprocess.TimeoutExpired | None = None
-    try:
-        if process.poll() is None:
-            process.wait(timeout=TERMINATION_FINAL_SECONDS)
-    except subprocess.TimeoutExpired as error:
-        final_error = error
-    except OSError as error:
-        force_error = force_error or error
+        try:
+            if process.poll() is None:
+                process.wait(timeout=TERMINATION_FINAL_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            final_error = error
+        except OSError as error:
+            force_error = force_error or error
+        except BaseException as error:
+            pending = pending or error
     finally:
         if os.name == "nt":
             try:
                 _wait_windows_job_empty(process, TERMINATION_FINAL_SECONDS)
             except ProcessTreeTerminationError as error:
                 force_error = force_error or error
+            except BaseException as error:
+                pending = pending or error
             try:
                 _close_windows_job(process)
             except ProcessTreeTerminationError as error:
                 force_error = force_error or error
+            except BaseException as error:
+                pending = pending or error
 
     if final_error is not None:
         raise ProcessTreeTerminationError(
@@ -360,3 +372,5 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
             f"{ProcessTreeTerminationError.code}: adapter process-tree termination "
             f"failed: {force_error}"
         ) from force_error
+    if pending is not None:
+        raise pending

@@ -300,6 +300,121 @@ class HydrationTests(unittest.TestCase):
                 self.assertEqual("--refetch" in attempts[1], refetch)
                 self.assertTrue(attempts[1][-1].startswith("+" + env["GITHUB_SHA"] + ":"))
 
+    def test_probe_timeout_skips_to_the_next_candidate(self) -> None:
+        calls: list[list[str]] = []
+
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_REF": "refs/pull/7882/merge"}),
+            mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
+            mock.patch.object(hydration, "is_commit", return_value=True),
+            mock.patch.object(
+                hydration, "is_shallow",
+                side_effect=[True, hydration.ShallowProbeTimeout("probe"), False],
+            ),
+            fake_git(run),
+        ):
+            self.assertEqual(hydration.hydrate(pathlib.Path("/repo"), "origin"), (1, 0))
+        fetches = [command for command in calls if command[:2] == ["git", "fetch"]]
+        self.assertEqual(len(fetches), 1)
+        self.assertIn("+refs/pull/7882/head:refs/pulp-ci/gpu-provenance/event", fetches[0])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX lock recovery")
+    def test_forced_stop_refuses_retry_when_shallow_lock_survives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
+            lock = cwd / ".git" / "shallow.lock"
+            proc = mock.Mock(stdout=None, stderr=None, returncode=-signal.SIGKILL)
+            proc.communicate.side_effect = subprocess.TimeoutExpired(["git"], 0.01)
+            def stop(_proc: object, _grace: float) -> None:
+                lock.touch()
+            with (
+                mock.patch.object(subprocess, "Popen", return_value=proc),
+                mock.patch.object(hydration, "stop_fetch_group", side_effect=stop),
+                self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"),
+            ):
+                hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=0.01)
+            self.assertTrue(lock.exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX lock recovery")
+    def test_preexisting_shallow_lock_is_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
+            lock = cwd / ".git" / "shallow.lock"
+            lock.touch()
+            proc = mock.Mock(stdout=None, stderr=None, returncode=-signal.SIGKILL)
+            proc.communicate.side_effect = subprocess.TimeoutExpired(["git"], 0.01)
+            with (
+                mock.patch.object(subprocess, "Popen", return_value=proc),
+                mock.patch.object(hydration, "stop_fetch_group"),
+                self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"),
+            ):
+                hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=0.01)
+            self.assertTrue(lock.exists())
+
+    def test_refetch_probe_timeout_reaches_event_sha(self) -> None:
+        event_sha = "c" * 40
+        attempts: list[list[str]] = []
+
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if command[:2] == ["git", "fetch"]:
+                attempts.append(command)
+                if event_sha in command[-1]:
+                    return subprocess.CompletedProcess(command, 0, "", "")
+                return subprocess.CompletedProcess(command, 128, "", "unavailable")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GITHUB_REF": "refs/pull/7882/merge", "GITHUB_SHA": event_sha},
+            ),
+            mock.patch.object(
+                hydration, "is_shallow",
+                side_effect=[hydration.ShallowProbeTimeout("probe"), False, False],
+            ),
+            fake_git(run),
+        ):
+            self.assertEqual(
+                hydration.refetch_event_history(pathlib.Path("/repo"), "origin", time.monotonic() + 30),
+                [],
+            )
+        self.assertEqual(len(attempts), 2)
+        self.assertIn(event_sha, attempts[-1][-1])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_posix_grace_wait_error_still_escalates_and_reaps(self) -> None:
+        proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
+        proc.wait.side_effect = [OSError("grace wait"), None]
+        with (
+            mock.patch.object(hydration.os, "killpg") as killpg,
+            mock.patch.object(hydration, "group_gone", return_value=True),
+        ):
+            hydration.stop_fetch_group(proc, 0.1)
+        self.assertEqual(
+            killpg.call_args_list,
+            [mock.call(proc.pid, signal.SIGTERM), mock.call(proc.pid, signal.SIGKILL)],
+        )
+
+    def test_posix_grace_wait_interrupt_still_escalates_and_reaps(self) -> None:
+        proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
+        proc.wait.side_effect = [KeyboardInterrupt(), None]
+        with (
+            mock.patch.object(hydration.os, "killpg") as killpg,
+            mock.patch.object(hydration, "group_gone", return_value=True),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            hydration.stop_fetch_group(proc, 0.1)
+        self.assertEqual(
+            killpg.call_args_list,
+            [mock.call(proc.pid, signal.SIGTERM), mock.call(proc.pid, signal.SIGKILL)],
+        )
+
     def test_windows_job_closed_on_exit_or_timeout(self) -> None:
         command = ["git", "fetch"]
         for timeout in (False, True):
@@ -356,6 +471,41 @@ class HydrationTests(unittest.TestCase):
             helper.terminate_contained(proc)
         stop.assert_called_once_with(proc)
         empty.assert_called_once_with(proc, helper.TERMINATION_FINAL_SECONDS)
+        close.assert_called_once_with(proc)
+
+    def test_windows_initial_poll_interrupt_still_cleans_up(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        proc.poll.side_effect = [KeyboardInterrupt(), None, None]
+        proc.wait.return_value = 1
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_terminate_windows_job") as stop,
+            mock.patch.object(helper, "_wait_windows_job_empty") as empty,
+            mock.patch.object(helper, "_close_windows_job") as close,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper.terminate_contained(proc)
+        stop.assert_called_once_with(proc)
+        self.assertEqual(proc.wait.call_count, 2)
+        proc.wait.assert_has_calls([
+            mock.call(timeout=helper.TERMINATION_GRACE_SECONDS),
+            mock.call(timeout=helper.TERMINATION_FINAL_SECONDS),
+        ])
+        empty.assert_called_once_with(proc, helper.TERMINATION_FINAL_SECONDS)
+        close.assert_called_once_with(proc)
+
+    def test_windows_job_empty_interrupt_still_closes_job(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        proc.poll.return_value = 1
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_wait_windows_job_empty", side_effect=KeyboardInterrupt),
+            mock.patch.object(helper, "_close_windows_job") as close,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper.terminate_contained(proc)
         close.assert_called_once_with(proc)
 
     def test_windows_cleanup_fits_the_candidate_budget(self) -> None:
@@ -558,6 +708,25 @@ else:
                 proc.communicate.side_effect = finish
                 hydration.run_fetch(["git"], cwd=pathlib.Path("."), timeout=2)
             send.assert_any_call(proc.pid, signal.SIGTERM)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_cancel_during_pipe_close_still_reaps_the_process_group(self) -> None:
+        proc = mock.Mock(returncode=0, stderr=None)
+        proc.communicate.return_value = ("", "")
+
+        def cancel_on_close() -> None:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+        proc.stdout.close.side_effect = cancel_on_close
+        with (
+            mock.patch.object(subprocess, "Popen", return_value=proc),
+            mock.patch.object(os, "killpg", side_effect=ProcessLookupError) as send,
+            mock.patch.object(hydration, "group_gone", return_value=True),
+            self.assertRaises(SystemExit) as exit_code,
+        ):
+            hydration.run_fetch(["git"], cwd=pathlib.Path("."), timeout=2)
+        self.assertEqual(exit_code.exception.code, 128 + signal.SIGTERM)
+        send.assert_any_call(proc.pid, signal.SIGTERM)
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_unreapable_leader_fails_without_unbounded_wait(self) -> None:

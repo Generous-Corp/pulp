@@ -35,6 +35,10 @@ class HydrationError(RuntimeError):
     """Checked-in provenance cannot be materialized safely."""
 
 
+class ShallowProbeTimeout(HydrationError):
+    """The bounded shallow-state probe used its share of the fetch budget."""
+
+
 def load_object(path: pathlib.Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -328,6 +332,8 @@ def is_shallow(root: pathlib.Path, timeout: float) -> bool:
             ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
             text=True, encoding="utf-8", capture_output=True, check=True, timeout=timeout,
         )
+    except subprocess.TimeoutExpired as error:
+        raise ShallowProbeTimeout("could not read the checkout's shallow state") from error
     except (OSError, subprocess.SubprocessError) as error:
         raise HydrationError("could not read the checkout's shallow state") from error
     if result.stdout.strip() not in ("true", "false"):
@@ -345,7 +351,18 @@ def fetch_attempts(
         share = (deadline - time.monotonic()) / count
         # A timed-out fetch can already have removed the shallow boundary.
         # Git rejects --unshallow on a complete repository.
-        options = ["--unshallow"] if share > 0 and is_shallow(root, share) else []
+        try:
+            shallow = share > 0 and is_shallow(root, share)
+        except ShallowProbeTimeout as error:
+            # A probe is one candidate's work.  Let the next candidate use its
+            # newly computed share rather than aborting before its fetch runs.
+            print(
+                f"gpu-provenance-hydration: WARN: {candidate}: shallow-state "
+                f"probe timed out; retrying the next candidate",
+                file=sys.stderr,
+            )
+            continue
+        options = ["--unshallow"] if shallow else []
         yield candidate, (deadline - time.monotonic()) / count, options
 
 
@@ -357,17 +374,25 @@ def run_windows_fetch(
     if timeout <= reserve:
         raise subprocess.TimeoutExpired(command, timeout)
     deadline = time.monotonic() + timeout - reserve
+    cleanup_needed = False
     try:
         proc = contained.spawn_contained(command, cwd=cwd)
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                cleanup_needed = True
                 raise subprocess.TimeoutExpired(command, timeout)
-            stdout, stderr = proc.communicate(timeout=remaining)
+            try:
+                stdout, stderr = proc.communicate(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                cleanup_needed = True
+                raise
         finally:
             # Always release the job, including after a normal parent exit.
             # A second, unbounded communicate() would wait on inherited pipes.
             contained.terminate_contained(proc)
+            if cleanup_needed:
+                ensure_shallow_lock_clear(cwd)
     except contained.ProcessTreeTerminationError as error:
         raise HydrationError(f"cannot contain the fetch process tree: {error}") from error
     return subprocess.CompletedProcess(
@@ -389,25 +414,81 @@ def group_gone(pid: int, end: float) -> bool:
 
 def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
     """Give the group one interval to release locks and another for final reap."""
+    pending: BaseException | None = None
     end = time.monotonic() + grace
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, OSError):
         os.killpg(proc.pid, signal.SIGTERM)
     try:
         proc.wait(timeout=grace)
-    except subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired):
         pass
+    except BaseException as error:
+        pending = error
     else:
-        if group_gone(proc.pid, end):
+        try:
+            gone = group_gone(proc.pid, end)
+        except OSError:
+            gone = False
+        except BaseException as error:
+            pending = pending or error
+            gone = False
+        if gone:
             return
     end = time.monotonic() + grace
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, OSError):
         os.killpg(proc.pid, signal.SIGKILL)
     try:
         proc.wait(timeout=grace)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise HydrationError("could not reap Git after forced termination") from error
-    if not group_gone(proc.pid, end):
+    except BaseException as error:
+        pending = pending or error
+    try:
+        gone = group_gone(proc.pid, end)
+    except OSError:
+        gone = False
+    except BaseException as error:
+        pending = pending or error
+        gone = False
+    if not gone:
         raise HydrationError("Git transport group survived forced termination")
+    if pending is not None:
+        raise pending
+
+
+def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path | None:
+    """Locate the shared shallow lock without asking Git to spawn a process."""
+    dotgit = cwd / ".git"
+    if dotgit.is_dir():
+        common = dotgit
+    else:
+        try:
+            marker = dotgit.read_text(encoding="utf-8").strip()
+            prefix, raw_gitdir = marker.split(":", 1)
+            if prefix.strip() != "gitdir":
+                return None
+            gitdir = pathlib.Path(raw_gitdir.strip())
+            if not gitdir.is_absolute():
+                gitdir = (cwd / gitdir).resolve()
+            common_file = gitdir / "commondir"
+            common = gitdir
+            if common_file.is_file():
+                raw_common = common_file.read_text(encoding="utf-8").strip()
+                common = (gitdir / raw_common).resolve()
+        except (OSError, ValueError):
+            return None
+    return common / "shallow.lock"
+
+
+def ensure_shallow_lock_clear(cwd: pathlib.Path) -> None:
+    """Refuse a retry when any Git shallow lock survives process reaping."""
+    lock = shallow_lock_path(cwd)
+    if lock is None:
+        return
+    if lock.exists():
+        raise HydrationError(
+            f"Git left {lock} after forced termination; refusing to retry in this checkout"
+        )
 
 
 def run_fetch(
@@ -427,19 +508,18 @@ def run_fetch(
     grace = min(1.0, timeout / 10)
     deadline = time.monotonic() + timeout - 2 * grace
     result = None
-    with contextlib.ExitStack() as scope:
+    old_handlers: dict[int, Any] = {}
+    proc: subprocess.Popen[str] | None = None
+    try:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             previous = signal.signal(sig, cancel)
-            scope.callback(signal.signal, sig, previous)
+            old_handlers[sig] = previous
         # Popen.__exit__ waits without a timeout. Close the pipes separately
         # and let communicate or bounded cancellation reap the leader.
         proc = subprocess.Popen(
             command, cwd=cwd, text=True, encoding="utf-8", start_new_session=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-        for pipe in (proc.stdout, proc.stderr):
-            if pipe is not None:
-                scope.callback(pipe.close)
         try:
             # communicate retains output across timeouts. Bound the time it
             # spends waiting before it can observe a cancellation.
@@ -453,8 +533,22 @@ def run_fetch(
                 except subprocess.TimeoutExpired:
                     continue
         finally:
-            if result is None or cancelled:
-                stop_fetch_group(proc, grace)
+            # Even a successful leader can leave a transport descendant with
+            # inherited pipes closed. Finish group ownership before restoring
+            # handlers on every return.
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    with contextlib.suppress(OSError):
+                        pipe.close()
+            # The cancellation handler remains installed while pipes close;
+            # cancellation arriving at EOF therefore still enters cleanup.
+            forced_cleanup = result is None or cancelled
+            stop_fetch_group(proc, grace)
+            if forced_cleanup:
+                ensure_shallow_lock_clear(cwd)
+    finally:
+        for sig, previous in old_handlers.items():
+            signal.signal(sig, previous)
     if cancelled:
         raise SystemExit(cancelled)
     if result is None:
