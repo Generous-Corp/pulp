@@ -134,7 +134,7 @@ class InstallShipyardQueueRepair(unittest.TestCase):
             ["bash", str(Path(env["HOME"]) / "tree/tools/install-shipyard.sh")],
             env=env,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             check=False,
         )
 
@@ -164,14 +164,14 @@ class InstallShipyardQueueRepair(unittest.TestCase):
 
             # The queue file must now contain the reinitialized JSON even
             # though the script took the "already installed" short-circuit.
-            body = queue_file.read_text()
+            body = queue_file.read_text(encoding="utf-8")
             self.assertIn("jobs", body,
                           msg=f"queue file was not repaired; contents: {body!r}")
             self.assertIn("→ Shipyard queue file is empty — reinitializing",
                           result.stdout)
             if os.environ.get("INSTALL_SHIPYARD_LIVE") != "1":
                 # Delegated to the pinned tag's installer, not main's.
-                requested = (home / "stub-bin" / "curl-args").read_text()
+                requested = (home / "stub-bin" / "curl-args").read_text(encoding="utf-8")
                 self.assertRegex(
                     requested,
                     r"https://raw\.githubusercontent\.com/danielraffel/Shipyard/refs/tags/v[0-9.]+/install\.sh",
@@ -188,11 +188,11 @@ class InstallShipyardQueueRepair(unittest.TestCase):
             queue_file = state_dir / "queue" / "queue.json"
             queue_file.parent.mkdir(parents=True)
             original = '{"jobs": [{"id": "abc", "status": "running"}]}'
-            queue_file.write_text(original)
+            queue_file.write_text(original, encoding="utf-8")
 
             result = self._run_install(env)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(queue_file.read_text(), original,
+            self.assertEqual(queue_file.read_text(encoding="utf-8"), original,
                              msg="installer clobbered a healthy queue.json")
 
 
@@ -207,7 +207,7 @@ class InstallShipyardCiTokenPreflight(unittest.TestCase):
         env.update(extra)
         result = subprocess.run(
             ["bash", str(home / "tree/tools/install-shipyard.sh")],
-            env=env, capture_output=True, text=True, check=False,
+            env=env, capture_output=True, text=True, encoding="utf-8", check=False,
         )
         return result, home
 
@@ -511,7 +511,7 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
 
     def _run(self, root: Path, outcomes: list[str], sleep_extra: int = 0) -> tuple[subprocess.CompletedProcess[str], Path]:
         env, fixture = self._tree(root, outcomes)
-        (root / "sleep-extra").write_text(str(sleep_extra))
+        (root / "sleep-extra").write_text(str(sleep_extra), encoding="utf-8")
         result = subprocess.run(["bash", "-c", 'export INSTALL_TEST_PID=$$; exec bash "$1"',
                                  "fixture", str(root / "tools/install-shipyard.sh")], env=env,
                                 capture_output=True, text=True, encoding="utf-8", check=False)
@@ -533,7 +533,7 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
         with tempfile.TemporaryDirectory() as td:
             result, root = self._run(Path(td), ["200"])
             self.assertEqual(0, result.returncode, result.stderr)
-            self.assertIn('--max-time 600 ', (root / "curl-args").read_text())
+            self.assertIn('--max-time 600 ', (root / "curl-args").read_text(encoding="utf-8"))
 
     def test_terminal_http_failure_is_not_retried_and_leaves_no_destination(self) -> None:
         for outcome in ("404", "503"):
@@ -548,7 +548,7 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
     def assert_clean(self, root: Path) -> None:
         self.assertFalse((root / "temporary-present").exists())
         self.assertFalse((root / "destination-present").exists())
-        for name in (root / "temporary-paths").read_text().splitlines():
+        for name in (root / "temporary-paths").read_text(encoding="utf-8").splitlines():
             self.assertFalse(Path(name).exists(), name)
             self.assertFalse(Path(name).parent.exists(), name)
 
@@ -559,7 +559,7 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
                     result, root = self._run(Path(td), [f"{status}:{http}:0", "200"])
                     retry = status in (5, 6, 7, 16, 18, 28, 52, 55, 56, 92)
                     self.assertEqual(0 if retry else 2, result.returncode, result.stderr)
-                    self.assertEqual("2" if retry else "1", (root / "count").read_text())
+                    self.assertEqual("2" if retry else "1", (root / "count").read_text(encoding="utf-8"))
                     self.assertEqual(retry, (root / "home/bin").exists())
                     self.assert_clean(root)
         for http in ("000", "", "404", "429", "500", "599", "600"):
@@ -567,7 +567,7 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
                 result, root = self._run(Path(td), [f"22:{http}:0", "200"])
                 retry = http in ("429", "500", "599")
                 self.assertEqual(0 if retry else 2, result.returncode, result.stderr)
-                self.assertEqual("2" if retry else "1", (root / "count").read_text())
+                self.assertEqual("2" if retry else "1", (root / "count").read_text(encoding="utf-8"))
                 self.assert_clean(root)
 
     def test_slow_stall_and_backoff(self) -> None:
@@ -575,8 +575,8 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
             with self.subTest(duration=duration), tempfile.TemporaryDirectory() as td:
                 result, root = self._run(Path(td), [f"28:200:{duration}"] * 4 + ["200"])
                 self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual("5", (root / "count").read_text())
-                self.assertEqual("1\n2\n4\n8\n", (root / "sleeps").read_text())
+                self.assertEqual("5", (root / "count").read_text(encoding="utf-8"))
+                self.assertEqual("1\n2\n4\n8\n", (root / "sleeps").read_text(encoding="utf-8"))
                 self.assert_clean(root)
 
     def test_total_budget(self) -> None:
@@ -586,18 +586,18 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
             with self.subTest(duration=duration), tempfile.TemporaryDirectory() as td:
                 result, root = self._run(Path(td), [f"28:200:{duration}", "28:200:1"])
                 self.assertEqual(2, result.returncode, result.stderr)
-                self.assertEqual(count, (root / "count").read_text())
-                actual = (root / "sleeps").read_text() if (root / "sleeps").exists() else ""
+                self.assertEqual(count, (root / "count").read_text(encoding="utf-8"))
+                actual = (root / "sleeps").read_text(encoding="utf-8") if (root / "sleeps").exists() else ""
                 self.assertEqual(sleeps, actual)
-                self.assertIn(f"--max-time {limit} ", (root / "curl-args").read_text())
+                self.assertIn(f"--max-time {limit} ", (root / "curl-args").read_text(encoding="utf-8"))
                 self.assert_clean(root)
 
     def test_deadline_rechecked_after_sleep(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             result, root = self._run(Path(td), ["28", "200"], sleep_extra=3014)
             self.assertEqual(2, result.returncode, result.stderr)
-            self.assertEqual("1", (root / "count").read_text())
-            self.assertEqual("1\n", (root / "sleeps").read_text())
+            self.assertEqual("1", (root / "count").read_text(encoding="utf-8"))
+            self.assertEqual("1\n", (root / "sleeps").read_text(encoding="utf-8"))
             self.assert_clean(root)
 
     def test_cleanup_on_failure_success_and_signal(self) -> None:
@@ -607,8 +607,8 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
                 result, root = self._run(Path(td), outcomes)
                 self.assertEqual(code, result.returncode, result.stderr)
                 if outcomes == ["28:200:600"] * 5:
-                    self.assertEqual("3015", (root / "clock").read_text())
-                    self.assertEqual("1\n2\n4\n8\n", (root / "sleeps").read_text())
+                    self.assertEqual("3015", (root / "clock").read_text(encoding="utf-8"))
+                    self.assertEqual("1\n2\n4\n8\n", (root / "sleeps").read_text(encoding="utf-8"))
                 self.assertEqual(code == 0, (root / "home/bin").exists())
                 self.assert_clean(root)
 
@@ -618,16 +618,16 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
             with tempfile.TemporaryDirectory() as td:
                 result, root = self._run(Path(td), ["200"])
                 self.assertEqual(0, result.returncode, result.stderr)
-                self.assertEqual("1", (root / "count").read_text())
+                self.assertEqual("1", (root / "count").read_text(encoding="utf-8"))
 
     def test_publication_failure_is_a_download_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             env, _ = self._tree(root, ["200"])
-            (root / "stub/mv").write_text("#!/bin/sh\nexit 1\n")
+            (root / "stub/mv").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             (root / "stub/mv").chmod(0o755)
             result = subprocess.run(["bash", str(root / "tools/install-shipyard.sh")],
-                                    env=env, capture_output=True, text=True, check=False)
+                                    env=env, capture_output=True, text=True, encoding="utf-8", check=False)
             self.assertEqual(2, result.returncode)
             self.assertIn("could not download", result.stderr)
             self.assertNotIn("does not match the pin", result.stderr)
