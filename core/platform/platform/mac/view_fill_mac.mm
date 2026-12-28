@@ -2,6 +2,8 @@
 
 #import <AppKit/AppKit.h>
 
+#include <cmath>
+
 namespace pulp::platform {
 
 namespace {
@@ -13,7 +15,8 @@ class MacSuperviewFill final : public SuperviewFill {
         if (fill)
             view.autoresizingMask = NSViewNotSizable;
         superview.postsFrameChangedNotifications = YES;
-        NSView* filled = view; // retained through view_ while observing
+        NSView* filled = view;          // retained through view_ while observing
+        MacSuperviewFill* owner = this; // its observer is removed before this goes away
 #if __has_feature(objc_arc)
         __unsafe_unretained NSView* target = filled;
 #else
@@ -30,13 +33,16 @@ class MacSuperviewFill final : public SuperviewFill {
                           if (target.superview != parent || parent.bounds.size.width < 1.0 ||
                               parent.bounds.size.height < 1.0)
                               return;
+                          if (owner->restores_host_frame(parent, target)) {
+                              return;
+                          }
                           if (!NSEqualRects(target.frame, parent.bounds))
                               target.frame = parent.bounds;
                         }];
             parent_token_ = CFRetain((__bridge CFTypeRef)token);
         }
         view.postsFrameChangedNotifications = YES;
-        MacSuperviewFill* fit = this; // its observer is removed before this goes away
+        MacSuperviewFill* fit = this;
         id token = [[NSNotificationCenter defaultCenter]
             addObserverForName:NSViewFrameDidChangeNotification
                         object:view
@@ -67,7 +73,31 @@ class MacSuperviewFill final : public SuperviewFill {
         }
     }
 
+    void set_host_size(std::uint32_t host_width, std::uint32_t host_height,
+                       std::uint32_t editor_width, std::uint32_t editor_height) override {
+        last_host_size_ = NSMakeSize(host_width, host_height);
+        last_editor_size_ = NSMakeSize(editor_width, editor_height);
+        has_last_host_size_ = true;
+        NSView* view = (__bridge NSView*)view_;
+        if (view != nil && !NSEqualSizes(view.frame.size, last_editor_size_))
+            [view setFrameSize:last_editor_size_];
+        hang_from_top();
+    }
+
   private:
+    bool restores_host_frame(NSView* parent, NSView* view) {
+        const auto same_size = [](NSSize lhs, NSSize rhs) {
+            return std::abs(lhs.width - rhs.width) <= 1.0 &&
+                   std::abs(lhs.height - rhs.height) <= 1.0;
+        };
+        if (!has_last_host_size_ || !same_size(parent.bounds.size, last_host_size_))
+            return false;
+        if (!NSEqualSizes(view.frame.size, last_editor_size_))
+            [view setFrameSize:last_editor_size_];
+        hang_from_top();
+        return true;
+    }
+
     void hang_from_top() {
         NSView* view = (__bridge NSView*)view_;
         NSView* parent = view.superview;
@@ -88,6 +118,9 @@ class MacSuperviewFill final : public SuperviewFill {
     CFTypeRef view_token_ = nullptr;
     bool larger_ = false;
     bool hanging_ = false;
+    NSSize last_host_size_ = NSZeroSize;
+    NSSize last_editor_size_ = NSZeroSize;
+    bool has_last_host_size_ = false;
 };
 
 } // namespace

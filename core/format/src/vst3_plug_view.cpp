@@ -91,6 +91,8 @@ PulpPlugView::PulpPlugView(Processor& processor, state::StateStore& store,
 }
 
 std::pair<uint32_t, uint32_t> PulpPlugView::initial_size() const {
+    if (current_size_.first != 0 && current_size_.second != 0)
+        return current_size_;
     if (remembered_ && remembered_->width != 0 && remembered_->height != 0)
         return {remembered_->width, remembered_->height};
     const auto& hints = bridge_.size_hints();
@@ -460,11 +462,15 @@ tresult PLUGIN_API PulpPlugView::onSize(ViewRect* newSize) {
 
     uint32_t w = static_cast<uint32_t>(newSize->getWidth());
     uint32_t h = static_cast<uint32_t>(newSize->getHeight());
+    if (w != 0 && h != 0)
+        current_size_ = {w, h};
     bridge_.resize(w, h);
     if (remembered_ && w != 0 && h != 0)
         *remembered_ = {w, h};
     if (editor_host_) {
         editor_host_->set_size(w, h);
+        if (fill_)
+            fill_->set_host_size(w, h, w, h);
     }
 
     return result;

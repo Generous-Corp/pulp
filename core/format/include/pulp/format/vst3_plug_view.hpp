@@ -15,6 +15,7 @@
 #include <pulp/view/plugin_view_host.hpp>
 
 #include <memory>
+#include <cstdint>
 #include <utility>
 
 // VST3 SDK
@@ -25,6 +26,8 @@ class SuperviewFill;
 }
 
 namespace pulp::format::vst3 {
+
+struct RememberedEditorSize;
 
 // IPlugView implementation that owns a ViewBridge. The bridge builds the
 // view tree (custom create_view() or scripted/AutoUi fallback), dispatches
@@ -80,6 +83,7 @@ class PulpPlugView : public Steinberg::CPluginView {
     std::unique_ptr<view::PluginViewHost> editor_host_;
     std::unique_ptr<platform::SuperviewFill> fill_;
     std::shared_ptr<RememberedEditorSize> remembered_;
+    std::pair<uint32_t, uint32_t> current_size_{};
     /// The remembered size, or the editor's preferred one.
     std::pair<uint32_t, uint32_t> initial_size() const;
     // Forwards the host's GPU-surface transitions into the scripted UI session.

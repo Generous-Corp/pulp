@@ -414,8 +414,14 @@ void ContractEditorSession::fill_parent() {
     // A host that states every size has the view filling its own; elsewhere
     // the view sizes as it did and this only keeps its top in place.
     fill_ = platform::fill_superview_on_resize(view, host_states_every_size_);
-    if (fill_)
+    if (fill_) {
         filled_view_ = view;
+        if (has_host_size_) {
+            fill_->set_larger_than_host(editor_width_ > host_width_ + 1 ||
+                                        editor_height_ > host_height_ + 1);
+            fill_->set_host_size(host_width_, host_height_, editor_width_, editor_height_);
+        }
+    }
 }
 
 void ContractEditorSession::unfill_parent() {
@@ -593,13 +599,27 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     snapped = false;
     if (!editor_ || width == 0 || height == 0)
         return false;
+    const std::uint32_t host_width = width;
+    const std::uint32_t host_height = height;
+    const auto remember = [&](std::uint32_t editor_width, std::uint32_t editor_height) {
+        has_host_size_ = true;
+        host_width_ = host_width;
+        host_height_ = host_height;
+        editor_width_ = editor_width;
+        editor_height_ = editor_height;
+    };
     // User resizing and acknowledgment of an editor's request are distinct.
     // In particular, fixed user sizing still permits editor-driven layout changes.
     if (context_->acknowledge_resize(width, height)) {
         cancel_snap_request();
         if (fill_)
             fill_->set_larger_than_host(false);
-        return set_size(width, height);
+        const bool accepted = set_size(width, height);
+        if (accepted)
+            remember(width, height);
+        if (accepted && fill_)
+            fill_->set_host_size(host_width, host_height, width, height);
+        return accepted;
     }
     // One pixel is rounding, not a different size: it is never snapped.
     auto differs = [](std::uint32_t a, std::uint32_t b) { return (a > b ? a - b : b - a) > 1; };
@@ -618,6 +638,9 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
             schedule_snap_request(width, height);
         else
             cancel_snap_request();
+        if (fill_)
+            fill_->set_host_size(host_width, host_height, width, height);
+        remember(width, height);
         return true;
     }
     // The editor always gets the constrained size, even a pixel outside its
@@ -635,6 +658,9 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         fill_->set_larger_than_host(w > width + 1 || h > height + 1);
     if (!set_size(w, h))
         return false;
+    remember(w, h);
+    if (fill_)
+        fill_->set_host_size(host_width, host_height, w, h);
     width = w;
     height = h;
     if (snapped)

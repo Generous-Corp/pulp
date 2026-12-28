@@ -4,6 +4,7 @@
 /// Keeping a plug-in editor's native view the size of the view its host gave
 /// it, on macOS.
 
+#include <cstdint>
 #include <memory>
 
 #if defined(__APPLE__)
@@ -16,6 +17,12 @@ namespace pulp::platform {
 class SuperviewFill {
   public:
     virtual ~SuperviewFill() = default;
+
+    /// Record the host rectangle and the constrained rectangle the editor took.
+    /// A later parent-frame notification for that host rectangle must preserve
+    /// the constrained editor frame instead of expanding it back to the host.
+    virtual void set_host_size(std::uint32_t host_width, std::uint32_t host_height,
+                               std::uint32_t editor_width, std::uint32_t editor_height) = 0;
 
     /// The view is being kept larger than the area its host gave it (a size
     /// below the editor's smallest). While it is, a view taller than its

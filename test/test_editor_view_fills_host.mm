@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -65,7 +66,8 @@ struct Host {
     NSView* parent = nil;
     std::unique_ptr<pulp::format::ContractEditorSession> session;
 
-    explicit Host(HostSize initial_parent, bool states_every_size = true) {
+    explicit Host(HostSize initial_parent, bool states_every_size = true,
+                  std::optional<HostSize> pre_attach_size = std::nullopt) {
         window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 2600, 1700)
                                              styleMask:NSWindowStyleMaskBorderless
                                                backing:NSBackingStoreBuffered
@@ -80,6 +82,11 @@ struct Host {
         session = pulp::format::ContractEditorSession::create(
             processor, store, *pulp::vellum::editor_factory<Root>(), std::move(hooks));
         REQUIRE(session);
+        if (pre_attach_size) {
+            auto size = *pre_attach_size;
+            bool snapped = false;
+            REQUIRE(session->set_host_size(size.width, size.height, snapped));
+        }
         pulp::format::NativeParent native;
         native.kind = pulp::format::NativeParentKind::cocoa_view;
         native.handle = (__bridge void*)parent;
@@ -94,6 +101,9 @@ struct Host {
     }
     void host_resizes_view(HostSize size) {
         [parent setFrameSize:NSMakeSize(size.width, size.height)];
+    }
+    void host_resizes_view_fractional(CGFloat width, CGFloat height) {
+        [parent setFrameSize:NSMakeSize(width, height)];
     }
     /// What VST3 onSize and CLAP set_size reach the session with.
     void host_states_size(HostSize size) {
@@ -112,6 +122,9 @@ struct Host {
                std::to_string(static_cast<int>(f.origin.y)) + " " +
                std::to_string(static_cast<int>(f.size.width)) + "x" +
                std::to_string(static_cast<int>(f.size.height));
+    }
+    NSSize view_size() const {
+        return parent.subviews.firstObject.frame.size;
     }
 };
 
@@ -191,7 +204,7 @@ TEST_CASE("below the editor's smallest size the top left corner stays put",
             CAPTURE(c.states_every_size, c.view_first);
             resize({500, 300});
             CHECK(host.top_cut() == 0.0);
-            CHECK(host.view_frame().rfind("0,", 0) == 0);
+            CHECK(host.view_frame() == "0,-120 760x420");
             resize({1400, 900});
             CHECK(host.view_frame() == filling({1400, 900}));
         }
@@ -208,5 +221,33 @@ TEST_CASE("an editor view is not moved while a larger size is on its way",
         host.host_resizes_view({2600, 1700});
         host.host_states_size({2600, 1700});
         CHECK(host.view_frame() == filling({2400, 1600}));
+    }
+}
+
+TEST_CASE("a constrained editor survives intermediate parent resizes", "[editor-host][view-fill]") {
+    @autoreleasepool {
+        Host host({1000, 620});
+        host.host_states_size({500, 300});
+        host.host_resizes_view({700, 400});
+        host.host_resizes_view({500, 300});
+        CHECK(host.view_frame() == "0,-120 760x420");
+    }
+}
+
+TEST_CASE("a constrained editor replays its size when attached after negotiation",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        Host host({500, 300}, true, HostSize{500, 300});
+        CHECK(host.view_frame() == "0,-120 760x420");
+    }
+}
+
+TEST_CASE("a constrained editor survives fractional parent bounds", "[editor-host][view-fill]") {
+    @autoreleasepool {
+        Host host({1000, 620});
+        host.host_states_size({500, 300});
+        host.host_resizes_view_fractional(500.5, 300.5);
+        CHECK(host.view_size().width == 760.0);
+        CHECK(host.view_size().height == 420.0);
     }
 }

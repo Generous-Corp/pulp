@@ -2897,6 +2897,8 @@ bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) 
         legacy_gui(*p).bridge->resize(width, height);
     if (legacy_gui(*p).editor_host) {
         legacy_gui(*p).editor_host->set_size(width, height);
+        if (legacy_gui(*p).fill)
+            legacy_gui(*p).fill->set_host_size(width, height, width, height);
         return true;
     }
     return false;

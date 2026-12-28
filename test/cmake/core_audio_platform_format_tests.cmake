@@ -807,6 +807,13 @@ if(PULP_HAS_CLAP)
 endif()
 
 if(PULP_HAS_VST3)
+    add_executable(pulp-test-vst3-plug-view-header test_vst3_plug_view_header.cpp)
+    target_link_libraries(pulp-test-vst3-plug-view-header PRIVATE
+        pulp::format Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-vst3-plug-view-header PRIVATE
+        PULP_VST3_GUI=1)
+    catch_discover_tests(pulp-test-vst3-plug-view-header)
+
     # The VST3 adapter opening a processor's editor through the editor-host
     # contract. Links format-core alone: the test defines make_plug_view()
     # itself to tell the create_view() path apart.

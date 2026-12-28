@@ -283,6 +283,11 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     std::unique_ptr<Editor> editor_;
     std::unique_ptr<platform::SuperviewFill> fill_;
     void* filled_view_ = nullptr;
+    bool has_host_size_ = false;
+    std::uint32_t host_width_ = 0;
+    std::uint32_t host_height_ = 0;
+    std::uint32_t editor_width_ = 0;
+    std::uint32_t editor_height_ = 0;
     void fill_parent();
     void unfill_parent();
     bool attached_ = false;
