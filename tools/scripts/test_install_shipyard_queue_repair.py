@@ -256,7 +256,7 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
     not the verified one. Runs as a Linux x64 host through a stub `uname`."""
 
     def _tree(self, root: Path, *, sums: dict[str, str], installed: bytes,
-              previous: bytes | None = None) -> dict[str, str]:
+              previous: bytes | None = None, installer_body: str | None = None) -> dict[str, str]:
         tools = root / "tools"
         (tools / "toolchain").mkdir(parents=True)
         (tools / "install-shipyard.sh").write_bytes(INSTALL_SH.read_bytes())
@@ -270,12 +270,11 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
         (assets / "shipyard-workstream-provider-linux-x64").write_bytes(_PROVIDER)
         (root / "installed").write_bytes(installed)
         installer = stub / "upstream-install.sh"
-        installer.write_text(
+        installer.write_text(installer_body or (
             "#!/bin/sh\nmkdir -p \"$SHIPYARD_INSTALL_DIR\"\n"
             f"cp \"{root / 'installed'}\" \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
             f"cp \"{assets / 'shipyard-workstream-provider-linux-x64'}\" \"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider\"\n"
-            "echo 'stub upstream installer: ran'\n",
-            encoding="utf-8")
+            "echo 'stub upstream installer: ran'\n"), encoding="utf-8")
         (stub / "other-install.sh").write_text("#!/bin/sh\necho 'UNVERIFIED installer ran'\n", encoding="utf-8")
         sums = dict(sums)
         sums.setdefault("install.sh", _sha(installer.read_bytes()))
@@ -307,10 +306,12 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN", "SHIPYARD_SKIP_DOWNLOAD")}
         env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
                     "SHIPYARD_INSTALL_DIR": str(home / "bin")})
+        env.pop("XDG_STATE_HOME", None)
         return env
 
     def _run(self, root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["bash", str(root / "tools/install-shipyard.sh")], env=env,
+        return subprocess.run(["bash", "-c", 'export INSTALL_TEST_PID=$$; exec bash "$1"',
+                               "fixture", str(root / "tools/install-shipyard.sh")], env=env,
                               capture_output=True, text=True, encoding="utf-8", check=False)
 
     def pinned(self) -> dict[str, str]:
@@ -374,6 +375,165 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
             result = self._run(root, self._tree(root, sums=self.pinned(), installed=b"swapped\n"))
             self.assertEqual(2, result.returncode)
             self.assertFalse((root / "home/bin/shipyard").exists())
+
+    def test_nonzero_installer_restores_previous_entries_and_status(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            installer = (
+                "#!/bin/sh\nmkdir -p \"$SHIPYARD_INSTALL_DIR\"\n"
+                "printf 'unverified replacement\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+                "exit 7\n"
+            )
+            env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                             previous=b"previous binary\n", installer_body=installer)
+            result = self._run(root, env)
+            self.assertEqual(7, result.returncode, result.stdout + result.stderr)
+            self.assertEqual(b"previous binary\n", (root / "home/bin/shipyard").read_bytes())
+            self.assertFalse((root / "home/bin/shipyard-workstream-provider").exists())
+
+    def test_failed_install_preserves_existing_symlink_entries(self) -> None:
+        installer = "#!/bin/sh\nexit 9\n"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                             previous=b"previous binary\n", installer_body=installer)
+            bin_dir = Path(env["SHIPYARD_INSTALL_DIR"])
+            live_target = root / "live-target"
+            live_target.write_bytes(b"live target\n")
+            (bin_dir / "shipyard").unlink()
+            (bin_dir / "shipyard").symlink_to(live_target)
+            (bin_dir / "shipyard-workstream-provider").symlink_to("missing-provider")
+            result = self._run(root, env)
+            self.assertEqual(9, result.returncode, result.stdout + result.stderr)
+            self.assertTrue((bin_dir / "shipyard").is_symlink())
+            self.assertEqual(str(live_target), os.readlink(bin_dir / "shipyard"))
+            self.assertTrue((bin_dir / "shipyard-workstream-provider").is_symlink())
+            self.assertEqual("missing-provider", os.readlink(bin_dir / "shipyard-workstream-provider"))
+
+    def test_failed_verification_restores_a_live_symlink_target(self) -> None:
+        for exit_status, expected_status in ((0, 2), (9, 9)):
+            with self.subTest(exit_status=exit_status), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                installer = (
+                    "#!/bin/sh\n"
+                    "printf 'mutated through link\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+                    "cp \"$SHIPYARD_INSTALL_DIR/shipyard\" \"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider\"\n"
+                    f"exit {exit_status}\n"
+                )
+                env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                                 previous=b"previous binary\n", installer_body=installer)
+                bin_dir = Path(env["SHIPYARD_INSTALL_DIR"])
+                target = root / "live-target"
+                target.write_bytes(b"previous target\n")
+                (bin_dir / "shipyard").unlink()
+                (bin_dir / "shipyard").symlink_to(target)
+
+                result = self._run(root, env)
+
+                self.assertEqual(expected_status, result.returncode,
+                                 result.stdout + result.stderr)
+                self.assertTrue((bin_dir / "shipyard").is_symlink())
+                self.assertEqual(str(target), os.readlink(bin_dir / "shipyard"))
+                self.assertEqual(b"previous target\n", target.read_bytes())
+
+    def test_rollback_restores_a_live_link_replaced_by_a_regular_file(self) -> None:
+        installer = (
+            "#!/bin/sh\n"
+            "rm \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+            "printf 'replacement file\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+            "exit 9\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                             previous=b"previous binary\n", installer_body=installer)
+            bin_dir = Path(env["SHIPYARD_INSTALL_DIR"])
+            target = root / "live-target"
+            target.write_bytes(b"previous target\n")
+            (bin_dir / "shipyard").unlink()
+            (bin_dir / "shipyard").symlink_to(target)
+
+            result = self._run(root, env)
+
+            self.assertEqual(9, result.returncode, result.stdout + result.stderr)
+            self.assertTrue((bin_dir / "shipyard").is_symlink())
+            self.assertEqual(str(target), os.readlink(bin_dir / "shipyard"))
+            self.assertEqual(b"previous target\n", target.read_bytes())
+
+    def test_signal_during_rollback_restores_both_rollback_branches(self) -> None:
+        for signal_name, branch in (("INT", "installer"), ("TERM", "installer"),
+                                    ("INT", "digest"), ("TERM", "digest")):
+            with self.subTest(signal=signal_name, branch=branch), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                status = 7 if branch == "installer" else 0
+                installer = (
+                    "#!/bin/sh\nmkdir -p \"$SHIPYARD_INSTALL_DIR\"\n"
+                    "printf 'unverified replacement\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+                    ": > \"$ROLLBACK_MARKER\"\n"
+                    f"exit {status}\n"
+                )
+                env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                                 previous=b"previous binary\n", installer_body=installer)
+                marker = root / "rollback-marker"
+                sent = root / "rollback-signal-sent"
+                env.update({"ROLLBACK_MARKER": str(marker), "ROLLBACK_SIGNAL": signal_name,
+                            "ROLLBACK_SIGNAL_SENT": str(sent)})
+                (root / "stub/rm").write_text(
+                    "#!/bin/sh\n"
+                    "if [ -f \"$ROLLBACK_MARKER\" ] && [ ! -f \"$ROLLBACK_SIGNAL_SENT\" ]; then\n"
+                    "    : > \"$ROLLBACK_SIGNAL_SENT\"\n"
+                    "    kill -$ROLLBACK_SIGNAL \"$INSTALL_TEST_PID\"\n"
+                    "    exit 130\n"
+                    "fi\n"
+                    "exec /bin/rm \"$@\"\n",
+                    encoding="utf-8",
+                )
+                (root / "stub/rm").chmod(0o755)
+                result = self._run(root, env)
+                expected = 7 if branch == "installer" else 2
+                self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(b"previous binary\n", (root / "home/bin/shipyard").read_bytes())
+
+    def test_signal_during_legacy_cleanup_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = self._tree(root, sums=self.pinned(), installed=_ASSET)
+            home = Path(env["HOME"])
+            legacy = home / ".pulp/bin"
+            legacy.mkdir(parents=True)
+            (legacy / "shipyard").symlink_to(root / "legacy-target")
+            (root / "legacy-target").write_bytes(b"legacy\n")
+            (root / "stub/rm").write_text(
+                "#!/bin/sh\n"
+                "if [ \"$2\" = \"$HOME/.pulp/bin/shipyard\" ] && [ ! -f \"$HOME/signal-sent\" ]; then\n"
+                "    : > \"$HOME/signal-sent\"\n"
+                "    kill -INT \"$INSTALL_TEST_PID\"\n"
+                "fi\n"
+                "exec /bin/rm \"$@\"\n",
+                encoding="utf-8",
+            )
+            (root / "stub/rm").chmod(0o755)
+            result = self._run(root, env)
+            self.assertEqual(130, result.returncode, result.stdout + result.stderr)
+            self.assertFalse((legacy / "shipyard").exists())
+
+    def test_signal_during_install_verifies_and_rolls_back(self) -> None:
+        for name, code in (("INT", 130), ("TERM", 143)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                installer = (
+                    "#!/bin/sh\nmkdir -p \"$SHIPYARD_INSTALL_DIR\"\n"
+                    "printf 'unverified replacement\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+                    f"cp \"{root / 'assets/shipyard-workstream-provider-linux-x64'}\" "
+                    "\"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider\"\n"
+                    f"kill -{name} \"$INSTALL_TEST_PID\"\n"
+                )
+                env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                                 previous=b"previous binary\n", installer_body=installer)
+                result = self._run(root, env)
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(b"previous binary\n", (root / "home/bin/shipyard").read_bytes())
+
 
     def test_a_replaced_installer_script_is_refused_before_it_runs(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -290,30 +290,109 @@ fi
 BACKUP_DIR="$VERIFY_DIR/previous"
 mkdir -p "$BACKUP_DIR"
 for binary in "shipyard$EXE" "shipyard-workstream-provider$EXE"; do
-    if [ -f "$INSTALL_DIR/$binary" ]; then
-        cp -p "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary"
+    if [ -e "$INSTALL_DIR/$binary" ] || [ -L "$INSTALL_DIR/$binary" ]; then
+        # Preserve symlinks themselves, including dangling links.  cp -p would
+        # follow a live link and lose the entry type needed for a safe rollback.
+        cp -a "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary"
+        # A failed installer can write through a live link without changing
+        # the link text. Keep the target bytes so rollback restores that file
+        # as well as the directory entry.
+        if [ -f "$INSTALL_DIR/$binary" ]; then
+            cp -pL "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary.target"
+        fi
     fi
 done
 
+entry_matches_backup() {
+    local current="$1"
+    local backup="$2"
+    if [ -L "$current" ] || [ -L "$backup" ]; then
+        [ -L "$current" ] && [ -L "$backup" ] \
+            && [ "$(readlink "$current")" = "$(readlink "$backup")" ]
+    elif [ -f "$current" ] && [ -f "$backup" ]; then
+        cmp -s "$current" "$backup"
+    else
+        [ ! -e "$current" ] && [ ! -e "$backup" ]
+    fi
+}
+
 restore_previous() {
+    local restore_status=0
     for binary in "shipyard$EXE" "shipyard-workstream-provider$EXE"; do
-        rm -f "$INSTALL_DIR/$binary"
-        if [ -f "$BACKUP_DIR/$binary" ]; then
-            cp -p "$BACKUP_DIR/$binary" "$INSTALL_DIR/.$binary.restore.$$"
-            mv -f "$INSTALL_DIR/.$binary.restore.$$" "$INSTALL_DIR/$binary"
-            echo "  restored the previous $INSTALL_DIR/$binary" >&2
+        if [ -e "$BACKUP_DIR/$binary" ] || [ -L "$BACKUP_DIR/$binary" ]; then
+            # Defer signals and keep going through command failures until both
+            # destinations have been restored.  The backup stays in VERIFY_DIR
+            # until EXIT, so a partial rollback never discards the source.
+            trap '' INT TERM
+            set +e
+            if entry_matches_backup "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary"; then
+                echo "  preserved the previous $INSTALL_DIR/$binary" >&2
+                if [ -f "$BACKUP_DIR/$binary.target" ]; then
+                    cp -p "$BACKUP_DIR/$binary.target" "$INSTALL_DIR/$binary" \
+                        || restore_status=1
+                fi
+                set -e
+                continue
+            fi
+            if [ -e "$INSTALL_DIR/$binary" ] || [ -L "$INSTALL_DIR/$binary" ]; then
+                rm -f "$INSTALL_DIR/$binary" || true
+                [ ! -e "$INSTALL_DIR/$binary" ] && [ ! -L "$INSTALL_DIR/$binary" ] \
+                    || rm -f "$INSTALL_DIR/$binary" || true
+            fi
+            cp -a "$BACKUP_DIR/$binary" "$INSTALL_DIR/$binary" \
+                || restore_status=1
+            if [ "$restore_status" -eq 0 ]; then
+                echo "  restored the previous $INSTALL_DIR/$binary" >&2
+            else
+                echo "Error: could not restore $INSTALL_DIR/$binary" >&2
+            fi
+            if [ -f "$BACKUP_DIR/$binary.target" ]; then
+                cp -p "$BACKUP_DIR/$binary.target" "$INSTALL_DIR/$binary" \
+                    || restore_status=1
+            fi
         else
-            echo "  removed $INSTALL_DIR/$binary (there was no previous one)" >&2
+            if [ -e "$INSTALL_DIR/$binary" ] || [ -L "$INSTALL_DIR/$binary" ]; then
+                trap '' INT TERM
+                set +e
+                rm -f "$INSTALL_DIR/$binary" || true
+                [ ! -e "$INSTALL_DIR/$binary" ] && [ ! -L "$INSTALL_DIR/$binary" ] \
+                    || rm -f "$INSTALL_DIR/$binary" || true
+                set -e
+                echo "  removed $INSTALL_DIR/$binary (there was no previous one)" >&2
+            else
+                echo "  left $INSTALL_DIR/$binary untouched (there was no previous one)" >&2
+            fi
         fi
+        set -e
     done
+    return "$restore_status"
 }
 
 # ── Delegate to upstream installer ──────────────────────────────────────────
 
+signal_exit=0
+trap 'signal_exit=130' INT
+trap 'signal_exit=143' TERM
+
 echo "→ Installing Shipyard $VERSION via upstream install.sh"
 echo "    source: $UPSTREAM_INSTALLER"
 
+set +e
 SHIPYARD_VERSION="$VERSION" bash "$INSTALLER_FILE"
+installer_status=$?
+set -e
+
+if [ "$installer_status" -ne 0 ]; then
+    rollback_status=0
+    restore_previous || rollback_status=$?
+    if [ "$rollback_status" -ne 0 ]; then
+        echo "Error: could not completely restore the previous Shipyard installation." >&2
+    fi
+    if [ "$signal_exit" -ne 0 ]; then
+        exit "$signal_exit"
+    fi
+    exit "$installer_status"
+fi
 
 # The installer downloads the assets again; check that what it installed is
 # what was verified above, so a replacement between the two downloads is
@@ -327,13 +406,29 @@ if [ "$VERIFY" = 1 ]; then
             echo "Error: $INSTALL_DIR/$binary is not the pinned Shipyard $VERSION binary." >&2
             echo "  expected sha256: $want" >&2
             echo "  installed sha256: ${installed_sha:-unreadable}" >&2
-            restore_previous
+            rollback_status=0
+            restore_previous || rollback_status=$?
+            if [ "$rollback_status" -ne 0 ]; then
+                echo "Error: could not completely restore the previous Shipyard installation." >&2
+            fi
             echo "  The release changed while installing: report it before accepting any new digest." >&2
+            if [ "$signal_exit" -ne 0 ]; then
+                exit "$signal_exit"
+            fi
             exit 2
         fi
     done <<EOF_EXPECTED
 $EXPECTED_BINARIES
 EOF_EXPECTED
+fi
+
+# Verification and rollback are complete.  Switch from deferred handlers to
+# direct exits before legacy cleanup so a cancellation cannot be recorded after
+# the last status check and then reported as a successful install.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [ "$signal_exit" -ne 0 ]; then
+    exit "$signal_exit"
 fi
 
 # ── Legacy cleanup (post-success only) ──────────────────────────────────────
@@ -354,6 +449,10 @@ fi
 if [ -d "$HOME/.pulp/shipyard" ]; then
     echo "→ Removing legacy install tree $HOME/.pulp/shipyard"
     rm -rf "$HOME/.pulp/shipyard"
+fi
+
+if [ "$signal_exit" -ne 0 ]; then
+    exit "$signal_exit"
 fi
 
 # ── Final report ────────────────────────────────────────────────────────────
