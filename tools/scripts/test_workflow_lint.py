@@ -481,6 +481,12 @@ def _may_be_full(step: dict) -> bool:
     return not all(depth.isdigit() and int(depth) > 0 for depth in depths)
 
 
+def _one_spelling(step: dict) -> bool:
+    """Whether no input is written twice. GitHub takes two spellings for one input; which wins depends on order."""
+    names = [str(name).lower() for name in step.get("with") or {}]
+    return len(names) == len(set(names))
+
+
 def _same_run(step: dict, *own: str) -> str:
     """What GitHub runs for this step, without its `own` keys: the action's owner and name and the
     names of its inputs have no case, its ref has. The loader reads each value as the text GitHub gets."""
@@ -488,7 +494,6 @@ def _same_run(step: dict, *own: str) -> str:
     action, at, ref = str(step.get("uses", "")).strip().partition("@")
     said["uses"] = action.lower() + at + ref
     for key, fold in (("with", str.lower), ("env", str)):
-        # A sorted list, so that two spellings of one input stay two.
         said[key] = sorted([fold(str(name)), value] for name, value in (step.get(key) or {}).items())
     return json.dumps(said, sort_keys=True)
 
@@ -501,7 +506,7 @@ def retried_checkout(steps: list[dict], index: int) -> bool:
         _is_checkout(step) and "if" not in step and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
         and _limit(step) and _limit(again) and "continue-on-error" not in again
         and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
-        and _same_run(again, "name", "if", "timeout-minutes")
+        and _one_spelling(step) and _same_run(again, "name", "if", "timeout-minutes")
         == _same_run(step, "name", "id", "continue-on-error", "timeout-minutes")
     )
 
@@ -613,6 +618,9 @@ class QueueJobLimitTests(unittest.TestCase):
             self.CHECKOUT.replace("{id:", "{env: {A: true}, id:") + self.AGAIN.replace("{if:", "{env: {A: 1}, if:"),
             self.CHECKOUT.replace("fetch-depth: 0", "fetch-depth: 0, lfs: true")
             + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, lfs: 1"),
+            # One input, written twice: the order decides, and the two steps differ in it.
+            self.CHECKOUT.replace("fetch-depth: 0", "fetch-depth: 0, ref: a, REF: b")
+            + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, REF: b, ref: a"),
             # The names of environment variables and refs do have a case.
             self.CHECKOUT.replace("{id:", "{env: {A: 1}, id:") + self.AGAIN.replace("{if:", "{env: {a: 1}, if:"),
             self.CHECKOUT + self.AGAIN.replace("@v7", "@V7"),

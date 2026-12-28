@@ -251,6 +251,9 @@ class WorkflowWiringTest(unittest.TestCase):
                 self.assertEqual(checkout.get("id"), "checkout")
                 self.assertIs(checkout.get("continue-on-error"), True)
                 self.assertGreater(checkout.get("timeout-minutes", 0), 0)
+                # GitHub takes two spellings of an input for one, and their order decides.
+                inputs = [key.lower() for key in checkout.get("with") or {}]
+                self.assertEqual(len(inputs), len(set(inputs)), name)
                 self.assertEqual(step.get("if"),
                                  "steps.checkout.outcome != 'success'")
                 # Apart from the keys that make them a pair, this one frozen pair is
@@ -301,6 +304,11 @@ class WorkflowWiringTest(unittest.TestCase):
                 for which, value in ((at - 1, True), (at, 1)):
                     steps[which][key] = {**(steps[which].get(key) or {}), "lfs": value}
                 self._assert_merge_group_steps_unchanged(steps)
+        with self.assertRaises(AssertionError):
+            steps = [dict(step) for step in self.steps]
+            for which, more in ((at - 1, {"ref": "a", "REF": "b"}), (at, {"REF": "b", "ref": "a"})):
+                steps[which]["with"] = {**(steps[which].get("with") or {}), **more}
+            self._assert_merge_group_steps_unchanged(steps)
         # Moved to the front, with its checkout last: a list index of -1 would call that a pair.
         with self.assertRaises(AssertionError):
             self._assert_merge_group_steps_unchanged(
