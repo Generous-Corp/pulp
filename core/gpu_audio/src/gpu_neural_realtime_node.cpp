@@ -510,6 +510,8 @@ struct GpuNeuralRealtimeNode::Impl {
                        ? detail::SharedIoRecoveryReason::ProviderLost
                        : detail::SharedIoRecoveryReason::ProviderFailure,
                    s.first_undelivered());
+        // Only now may a reader see that the provider has stopped.
+        s.model->backend->provider_revocation().revoke();
     }
     // Callback only.
     void count_results() noexcept {
@@ -519,8 +521,10 @@ struct GpuNeuralRealtimeNode::Impl {
     // Callback or worker. A result counts as on time only if it was there when
     // the host callback began. The worker's clock can show earlier that it was not.
     void late_block(std::uint64_t at) noexcept {
-        if (model->backend->refuse_late_block())
+        if (model->backend->refuse_late_block()) {
             fail(detail::SharedIoRecoveryReason::ProviderFailure, at);
+            close_delivery(this);
+        }
     }
     void latch_loss(std::uint64_t at) noexcept {
         // Delivery closes before any reader can see the loss.
@@ -1059,7 +1063,13 @@ GpuAudioUnavailableReason GpuNeuralRealtimeNode::gpu_unavailable_reason() const 
     const auto& s = *impl_;
     if (!s.prepared)
         return GpuAudioUnavailableReason::NotPrepared;
-    return s.backend_active ? GpuAudioUnavailableReason::None : s.unavailable_reason;
+    if (!s.backend_active)
+        return s.unavailable_reason;
+    // A refusal counts once delivery has closed. A lost device has its own report.
+    const auto* a2 = s.a2_backend();
+    return a2 != nullptr && a2->not_calibrated() && !gpu_kernel_available() && !s.device_lost.load()
+               ? GpuAudioUnavailableReason::NotCalibrated
+               : GpuAudioUnavailableReason::None;
 }
 
 GpuA2Status GpuNeuralRealtimeNode::a2_status() const noexcept {
@@ -1114,9 +1124,8 @@ GpuAudioCapabilityReport GpuNeuralRealtimeNode::capability_report() const noexce
     report.diagnostics_available = true;
     report.prepared_latency_blocks = s.config.lead_blocks;
     report.recovery_policy = GpuAudioRecoveryPolicy::Manual;
-    report.unavailable_reason = s.backend_active || report.gpu_kernel_available
-                                    ? GpuAudioUnavailableReason::None
-                                    : s.unavailable_reason;
+    report.unavailable_reason =
+        report.gpu_kernel_available ? GpuAudioUnavailableReason::None : gpu_unavailable_reason();
     return report;
 }
 
@@ -1409,6 +1418,7 @@ bool GpuNeuralRealtimeNode::health(const void* self, detail::RealtimeGpuHealth& 
     out.fenced = retired || !node.impl_->prepared || (node.impl_->bridge && out.epoch == 0);
     out.delivery_epoch_active = !retired && out.epoch != 0;
     if (node.impl_->prepared) {
+        out.unavailable_reason = node.gpu_unavailable_reason();
         node.impl_->fill_shadow(out);
         // Under ShadowPolicy::None a realtime miss is silent although the
         // descriptor declares CpuFallback; report what is in effect.

@@ -1147,6 +1147,8 @@ GpuAudioCapabilityReport GpuAudioTransport::capability_report() const noexcept {
             report.unavailable_reason = GpuAudioUnavailableReason::DeviceLost;
         else if (health.gpu_kernel_available)
             report.unavailable_reason = GpuAudioUnavailableReason::None;
+        else if (health.unavailable_reason != GpuAudioUnavailableReason::None)
+            report.unavailable_reason = health.unavailable_reason;
     }
     if (diagnostics_->provider->revoked(configuration.provider_ticket)) {
         report.provider = GpuAudioProvider::Unknown;

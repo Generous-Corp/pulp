@@ -62,6 +62,7 @@ struct RealtimeGpuHealth {
     // Provider facts with the meaning of the GpuAudioStatus fields of the same
     // names. Nodes that do not report them leave the defaults.
     bool gpu_kernel_available = false;
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::None;
     GpuAudioCompletionMode completion_mode = GpuAudioCompletionMode::Unknown;
     bool timestamps_available = false;
     std::uint64_t last_delivery_ns = 0;

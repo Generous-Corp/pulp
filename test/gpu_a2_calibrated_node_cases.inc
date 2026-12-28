@@ -38,11 +38,13 @@ using namespace pulp;
 using namespace pulp::gpu_audio;
 using detail::A2CalibrationRecord;
 using detail::A2CalibrationTarget;
+using enum GpuA2Refusal;
 
 namespace {
 
 constexpr std::uint32_t kBlock = 128;
 constexpr std::uint32_t kLead = 2;
+constexpr auto kNotCalibrated = GpuAudioUnavailableReason::NotCalibrated;
 constexpr std::uint64_t kWarmUp = detail::kA2WarmUpBlocks;
 constexpr std::uint64_t kGapNs = 1'000'000'000; // one long callback, never missed here
 constexpr std::string_view kSha =
@@ -206,6 +208,20 @@ struct Rig {
         return std::all_of(output.begin(), output.end(), [&](float x) { return x == want; });
     }
 
+    // The status and every report of the node agree that the GPU stopped, and why.
+    void check_stopped(GpuA2Refusal cause) const {
+        const auto report = node->capability_report();
+        CHECK_FALSE(node->a2_status().gpu_active);
+        CHECK(node->a2_status().refusal == cause);
+        CHECK_FALSE(node->gpu_kernel_available());
+        CHECK(node->gpu_unavailable_reason() == kNotCalibrated);
+        CHECK_FALSE(report.gpu_kernel_available);
+        CHECK(report.unavailable_reason == kNotCalibrated);
+        CHECK(validate_gpu_audio_capability(report).accepted());
+        CHECK_FALSE(transport.capability_report().gpu_kernel_available);
+        CHECK(validate_gpu_audio_capability(transport.capability_report()).accepted());
+    }
+
     // True when the GPU accepted the made-up calibration.
     bool on_gpu() const {
         if (node->a2_status().gpu_active)
@@ -218,7 +234,7 @@ struct Rig {
 };
 
 void check_refused(const Setup& setup, GpuA2Refusal cause,
-                   GpuAudioUnavailableReason reason = GpuAudioUnavailableReason::NotCalibrated) {
+                   GpuAudioUnavailableReason reason = kNotCalibrated) {
     CAPTURE(gpu_a2_refusal_name(cause));
     Rig rig(setup);
     const auto status = rig.node->a2_status();
@@ -273,47 +289,35 @@ TEST_CASE("The node refuses A2 for each cause before it submits anything",
         };
         return setup;
     };
-    using Target = A2CalibrationTarget;
-    check_refused(facts([](Target& t) { t.slots = 3; }), GpuA2Refusal::WrongModelOrSlots);
+    check_refused(facts([](auto& t) { t.slots = 3; }), WrongModelOrSlots);
     // Another model also has another program. The model is the cause to show.
-    check_refused(facts([](Target& t) {
+    check_refused(facts([](auto& t) {
                       t.kind = detail::A2RecordKind::Full;
                       t.program_sha256[0] = '4';
                   }),
-                  GpuA2Refusal::WrongModelOrSlots);
-    check_refused(facts([](Target& t) { t.sdk_revision[0] = '2'; }), GpuA2Refusal::WrongSdkBuild);
-    check_refused(facts([](Target& t) { t.sdk_modified = true; }), GpuA2Refusal::WrongSdkBuild);
-    check_refused(facts([](Target& t) { t.dawn_revision[0] = '3'; }),
-                  GpuA2Refusal::WrongDawnRevision);
-    check_refused(facts([](Target& t) { t.hardware_model = "Synthetic1,2"; }),
-                  GpuA2Refusal::WrongHardwareModel);
-    check_refused(facts([](Target& t) { t.macos_build = "00A001"; }),
-                  GpuA2Refusal::WrongMacosBuild);
+                  WrongModelOrSlots);
+    check_refused(facts([](auto& t) { t.sdk_revision[0] = '2'; }), WrongSdkBuild);
+    check_refused(facts([](auto& t) { t.sdk_modified = true; }), WrongSdkBuild);
+    check_refused(facts([](auto& t) { t.dawn_revision[0] = '3'; }), WrongDawnRevision);
+    check_refused(facts([](auto& t) { t.hardware_model = "Other1,1"; }), WrongHardwareModel);
+    check_refused(facts([](auto& t) { t.macos_build = "00A001"; }), WrongMacosBuild);
 
     const auto host = [](auto change) {
         Setup setup;
         change(setup.host);
         return setup;
     };
-    check_refused(host([](GpuA2HostSetup& h) { h.host_sample_rate = 48'000; }),
-                  GpuA2Refusal::HostCellNotMeasured);
-    check_refused(host([](GpuA2HostSetup& h) { h.host_block_size = 64; }),
-                  GpuA2Refusal::HostCellNotMeasured);
-    check_refused(host([](GpuA2HostSetup& h) { h.instances = 0; }),
-                  GpuA2Refusal::HostCellNotMeasured);
-    check_refused(host([](GpuA2HostSetup& h) { h.instances = 5; }),
-                  GpuA2Refusal::MoreInstancesThanMeasured);
-    check_refused(host([](GpuA2HostSetup& h) { h.min_callback_gap_ns = 0; }),
-                  GpuA2Refusal::NoCallbackTiming);
-    check_refused(host([](GpuA2HostSetup& h) { h.max_blocks_per_callback = 0; }),
-                  GpuA2Refusal::NoCallbackTiming);
+    check_refused(host([](auto& h) { h.host_sample_rate = 48'000; }), HostCellNotMeasured);
+    check_refused(host([](auto& h) { h.host_block_size = 64; }), HostCellNotMeasured);
+    check_refused(host([](auto& h) { h.instances = 0; }), HostCellNotMeasured);
+    check_refused(host([](auto& h) { h.instances = 5; }), MoreInstancesThanMeasured);
+    check_refused(host([](auto& h) { h.min_callback_gap_ns = 0; }), NoCallbackTiming);
+    check_refused(host([](auto& h) { h.max_blocks_per_callback = 0; }), NoCallbackTiming);
     // With two blocks per callback the first one has a single gap. It needs
     // 1,000 us and the 20 % reserve.
-    check_refused(host([](GpuA2HostSetup& h) { h.min_callback_gap_ns = 1'199'999; }),
-                  GpuA2Refusal::DeadlineTooTight);
+    check_refused(host([](auto& h) { h.min_callback_gap_ns = 1'199'999; }), DeadlineTooTight);
     // Three blocks per callback need the first result within that callback.
-    check_refused(host([](GpuA2HostSetup& h) { h.max_blocks_per_callback = 3; }),
-                  GpuA2Refusal::DeadlineTooTight);
+    check_refused(host([](auto& h) { h.max_blocks_per_callback = 3; }), DeadlineTooTight);
 
     const auto record = [](auto change) {
         Setup setup;
@@ -323,12 +327,9 @@ TEST_CASE("The node refuses A2 for each cause before it submits anything",
         return setup;
     };
     // One instance is checked as four, so its own passing cell is not enough.
-    check_refused(record([](A2CalibrationRecord& r) { r.cells.pop_back(); }),
-                  GpuA2Refusal::MoreInstancesThanMeasured);
-    check_refused(record([](A2CalibrationRecord& r) { --r.cells.back().paced_quanta; }),
-                  GpuA2Refusal::TooFewSamples);
-    check_refused(record([](A2CalibrationRecord& r) { r.cells.back().passed = false; }),
-                  GpuA2Refusal::FailedCell);
+    check_refused(record([](auto& r) { r.cells.pop_back(); }), MoreInstancesThanMeasured);
+    check_refused(record([](auto& r) { --r.cells.back().paced_quanta; }), TooFewSamples);
+    check_refused(record([](auto& r) { r.cells.back().passed = false; }), FailedCell);
 }
 
 TEST_CASE("A2 reports a switched-off provider and an unrelated model",
@@ -337,8 +338,7 @@ TEST_CASE("A2 reports a switched-off provider and an unrelated model",
         ScopedGpuAudioForce off(GpuAudioForce::Unavailable);
         if (!off.engaged())
             SKIP("the environment decides the GPU force");
-        check_refused({}, GpuA2Refusal::ProviderDisabled,
-                      GpuAudioUnavailableReason::ForcedUnavailable);
+        check_refused({}, ProviderDisabled, GpuAudioUnavailableReason::ForcedUnavailable);
     }
     GpuNeuralRealtimeNode empty({});
     CHECK_FALSE(empty.a2_status().requested);
@@ -394,14 +394,13 @@ TEST_CASE("A calibrated A2 model runs on the GPU until a block has no time",
     CHECK(rig.transport.delivery_snapshot().gpu_blocks == 6 - kLead);
 
     // One block without timing, then one with too little of it.
-    const std::pair<std::uint64_t, GpuA2Refusal> live[] = {{0, GpuA2Refusal::NoCallbackTiming},
-                                                           {500'000, GpuA2Refusal::DeadlineMissed}};
+    const std::pair<int, GpuA2Refusal> live[] = {{0, NoCallbackTiming}, {500'000, DeadlineMissed}};
     for (const auto& [gap, cause] : live) {
         CAPTURE(gap);
         const auto before = rig.backend().submitted_blocks();
         rig.block(gap);
-        CHECK_FALSE(rig.node->a2_status().gpu_active);
-        CHECK(rig.node->a2_status().refusal == cause);
+        rig.check_stopped(cause);
+        CHECK(rig.transport.capability_report().unavailable_reason == kNotCalibrated);
         // Good timing does not bring the GPU back, and the CPU carries on.
         for (std::uint32_t i = 0; i < kLead + 3; ++i) {
             rig.block();
@@ -425,9 +424,8 @@ TEST_CASE("A calibrated A2 model runs on the GPU until a block has no time",
         CHECK(rig.node->status_snapshot().selected_engine == GpuAudioEngine::Gpu);
         rig.process(kGapNs);
     }
-    CHECK_FALSE(rig.node->a2_status().gpu_active);
+    rig.check_stopped(DeadlineMissed);
     CHECK(rig.node->status_snapshot().selected_engine == GpuAudioEngine::Cpu);
-    CHECK(rig.node->a2_status().refusal == GpuA2Refusal::DeadlineMissed);
     CHECK(rig.cpu_played());
     // The worker then finds out why: the GPU is gone.
     lost = true;
@@ -494,7 +492,7 @@ TEST_CASE("An A2 result that comes back late is dropped and ends GPU delivery",
             return !rig.node->a2_status().gpu_active;
         },
         std::chrono::seconds(5)));
-    CHECK(rig.node->a2_status().refusal == GpuA2Refusal::DeadlineMissed);
+    rig.check_stopped(DeadlineMissed);
     // The callbacks that would take both results, before the worker runs again.
     rig.process(kGapNs);
     rig.process(kGapNs);
@@ -518,8 +516,7 @@ TEST_CASE("A2 is reported on the CPU only once no queued GPU block can play",
     const auto kind = GENERATE(Block::Untimed, Block::TooLittleTime, Block::Late);
     const auto step = GENERATE(CauseNamed, Closed, PassDone);
     CAPTURE(static_cast<int>(kind), static_cast<int>(step));
-    const auto cause =
-        kind == Block::Untimed ? GpuA2Refusal::NoCallbackTiming : GpuA2Refusal::DeadlineMissed;
+    const auto cause = kind == Block::Untimed ? NoCallbackTiming : DeadlineMissed;
     Setup setup;
     setup.host.min_callback_gap_ns = kShortGapNs;
     Rig rig(setup);
@@ -584,8 +581,7 @@ TEST_CASE("A2 is reported on the CPU only once no queued GPU block can play",
     CHECK(held.played == (step == CauseNamed));
     CHECK(held.status.gpu_active == held.played);
     CHECK(held.status.refusal == (held.played ? GpuA2Refusal::None : cause));
-    CHECK_FALSE(rig.node->a2_status().gpu_active);
-    CHECK(rig.node->a2_status().refusal == cause);
+    rig.check_stopped(cause);
     const auto played = rig.transport.delivery_snapshot().gpu_blocks;
     for (int i = 0; i < 4; ++i)
         rig.block();

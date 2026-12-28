@@ -35,8 +35,8 @@ enum class GpuAudioUnavailableReason : std::uint8_t {
     /// configuration), so no adapter could be asked for.
     NoDeviceLayer = 9,
     /// Appended: no calibration proves that the model meets its deadlines here,
-    /// so the GPU was not used. `GpuNeuralRealtimeNode::a2_status()` names the
-    /// exact cause.
+    /// or a block had no known or no sufficient time, so the GPU is not used.
+    /// `GpuNeuralRealtimeNode::a2_status()` names the exact cause.
     NotCalibrated = 10,
 };
 
