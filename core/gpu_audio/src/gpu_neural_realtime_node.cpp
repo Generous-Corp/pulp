@@ -977,6 +977,10 @@ void GpuNeuralRealtimeNode::process_block(const audio::BufferView<const float>&,
     throw std::logic_error("GpuNeuralRealtimeNode requires the stamped transport");
 }
 
+std::uint64_t GpuNeuralRealtimeNode::shadow_double_miss_blocks() const noexcept {
+    return impl_->shadow_double_miss.load(std::memory_order_relaxed);
+}
+
 NeuralFamily GpuNeuralRealtimeNode::family() const noexcept {
     return impl_->config.family;
 }

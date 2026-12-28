@@ -12,6 +12,7 @@
 
 #include <pulp/events/main_thread_dispatcher.hpp>
 #include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/editor_drop_target.hpp>
 #include <pulp/state/store.hpp>
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -47,6 +49,8 @@ struct Run {
             parent.handle = w;
             window = w;
             id = SDL_GetWindowID(w);
+            if (main_id == 0)
+                main_id = id;
             return parent;
         };
         seams.window_scale = [this](SDL_Window*) { return scale; };
@@ -61,9 +65,9 @@ struct Run {
             if (on_frame)
                 on_frame(frame);
             if (frame >= kLastFrame)
-                close();
+                close_app();
         };
-        return run_sdl_contract_editor(processor, store, factory, options, seams);
+        return run_sdl_contract_editor(processor, store, *factory_used, options, seams);
     }
 
     void push(SDL_Event event) {
@@ -72,6 +76,20 @@ struct Run {
     }
     void close() {
         push({.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED});
+    }
+    // `id` is the newest window; the app ends with its first.
+    void close_app() {
+        id = main_id;
+        close();
+    }
+    void drop(SDL_EventType type, const char* data = nullptr, float x = 0, float y = 0) {
+        SDL_Event event{};
+        event.type = type;
+        event.drop.windowID = id;
+        event.drop.data = data;
+        event.drop.x = x;
+        event.drop.y = y;
+        SDL_PushEvent(&event);
     }
     void key(SDL_Scancode scancode, SDL_Keymod mod = SDL_KMOD_NONE, bool down = true,
              bool repeat = false) {
@@ -94,16 +112,65 @@ struct Run {
     test_support::PlainContractProcessor processor;
     state::StateStore store;
     test_support::RecordingContractFactory factory;
+    format::EditorFactory* factory_used = &factory;
     StandaloneContractEditorOptions options;
     SdlStandaloneSeams seams;
     std::function<void(int)> on_frame;
     SDL_Window* window = nullptr;
     SDL_WindowID id = 0;
+    SDL_WindowID main_id = 0;
     double scale = 1.0;
     int frames = 0;
 };
 
 using WindowSize = std::pair<int, int>;
+
+// The recording editor, taking drops as well.
+class DropEditor final : public test_support::RecordingContractEditor,
+                         public format::EditorDropTarget {
+  public:
+    DropEditor(format::EditorContext& context, format::EditorRole role,
+               std::weak_ptr<const void> owner)
+        : RecordingContractEditor(context, role, std::move(owner)),
+          who_(role == format::EditorRole::settings ? "settings " : "") {}
+    void drag_moved(double x, double y) override {
+        note("move " + at(x, y));
+    }
+    bool dropped(const format::EditorDrop& drop, double x, double y) override {
+        std::string what = "drop " + at(x, y);
+        for (const auto& file : drop.files)
+            what += " " + file;
+        if (!drop.text.empty())
+            what += " text:" + drop.text;
+        note(what);
+        return true;
+    }
+    void drag_left() override {
+        note("left");
+    }
+
+  private:
+    static std::string at(double x, double y) {
+        return std::to_string(static_cast<int>(x)) + "," + std::to_string(static_cast<int>(y));
+    }
+    void note(const std::string& call) const {
+        contract_log().calls.push_back(who_ + call);
+    }
+    std::string who_;
+};
+class DropFactory final : public format::EditorFactory {
+  public:
+    bool supports(format::EditorRole role) const override {
+        return role == format::EditorRole::editor || role == format::EditorRole::settings;
+    }
+    std::unique_ptr<format::Editor> create(format::Processor&, format::EditorContext& context,
+                                           format::EditorRole role) override {
+        return std::make_unique<DropEditor>(context, role, alive_);
+    }
+
+  private:
+    std::shared_ptr<const int> alive_ = std::make_shared<int>(0);
+};
 
 #if defined(__APPLE__)
 // The session's resize timer as Windows and Linux run it: over the window's own
@@ -218,6 +285,55 @@ TEST_CASE("an SDL standalone editor follows the window and its request resizes i
     CHECK(accepted);
     // Told once: the window's own echo of the request is not a second resize.
     CHECK(count_calls("set_size:480x360") == 1);
+}
+
+TEST_CASE("an SDL standalone editor keeps drawing and resizing while the user drags the window",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    // What Windows does in a drag: it holds the main thread inside SDL's event
+    // pump, and only event watches hear of the window.
+    struct Drag {
+        Run& run;
+        int frames = 0;
+        std::vector<long> told;
+    } drag{run, 0, {}};
+    const auto hold = [](void* data) {
+        auto& d = *static_cast<Drag*>(data);
+        const int before = d.run.frames;
+        for (const int width : {500, 600, 700}) {
+            const int height = width * 3 / 4; // the shape the editor keeps
+            SDL_SetWindowSize(d.run.window, width, height);
+            SDL_Delay(20);
+            SDL_Event event{.type = SDL_EVENT_WINDOW_EXPOSED};
+            event.window.data1 = 1;
+            d.run.push(event);
+            d.told.push_back(
+                count_calls("set_size:" + std::to_string(width) + "x" + std::to_string(height)));
+        }
+        d.frames = d.run.frames - before;
+    };
+    int nested = -1;
+    std::thread system;
+    run.on_frame = [&](int frame) {
+        if (frame == 2)
+            system = std::thread([&] { SDL_RunOnMainThread(hold, &drag, true); });
+        // The same event from inside the editor's own frame runs no other.
+        if (frame == 10) {
+            SDL_Delay(20);
+            SDL_Event event{.type = SDL_EVENT_WINDOW_EXPOSED};
+            event.window.data1 = 1;
+            run.push(event);
+            nested = run.frames - frame;
+            run.close();
+        }
+    };
+    const bool ran = run();
+    if (system.joinable())
+        system.join();
+    REQUIRE(ran);
+    CHECK(drag.frames == 3);
+    CHECK(drag.told == std::vector<long>{1, 1, 1});
+    CHECK(nested == 0);
 }
 
 TEST_CASE("an SDL standalone window keeps its size when the editor refuses its own request",
@@ -363,8 +479,32 @@ TEST_CASE("the SDL standalone window plays, opens settings and toggles panels by
     };
     REQUIRE(run());
     CHECK(run.frames == 7);
-    CHECK(menu == std::vector<std::string>{"Audio/MIDI Settings\u2026", "Typing", "Quit Plain"});
+    CHECK(menu ==
+          std::vector<std::string>{"Audio/MIDI Settings\xE2\x80\xA6", "Typing", "Quit Plain"});
     CHECK(panel.had_window == std::vector<bool>{true, false});
+}
+
+TEST_CASE("the SDL standalone synchronizes its window before attaching the editor",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    SDL_Window* synced_window = nullptr;
+    run.seams.sync_window = [&](SDL_Window* window) {
+        synced_window = window;
+        return SDL_SyncWindow(window);
+    };
+    contract_config().factory_supports_settings = true;
+    contract_config().on_attach = [&](format::EditorRole) {
+        CHECK(synced_window == run.window);
+        synced_window = nullptr;
+    };
+    run.options.test_open_plugin_settings_frame = 1;
+    run.on_frame = [&](int frame) {
+        if (frame == 3) {
+            CHECK(contract_log().settings_created == 1);
+            run.close_app();
+        }
+    };
+    REQUIRE(run());
 }
 
 TEST_CASE("an SDL standalone editor can close the app and open the host's settings",
@@ -384,6 +524,249 @@ TEST_CASE("an SDL standalone editor can close the app and open the host's settin
     REQUIRE(run());
     CHECK(settings == 1);
     CHECK(contract_log().editor_idles == 3);
+}
+
+TEST_CASE("the SDL standalone opens the plug-in's settings in a window of their own",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    contract_config().factory_supports_settings = true;
+    int host_settings = 0;
+    run.options.on_open_settings = [&] {
+        ++host_settings;
+        return true;
+    };
+    std::vector<std::string> menu;
+    run.options.test_on_app_menu = [&](const auto& items) {
+        for (const auto& item : items)
+            menu.push_back(item.title);
+    };
+    SDL_WindowID first = 0, second = 0;
+    int idles_after_close = -1;
+    const auto shortcut = [&] {
+        run.key(SDL_SCANCODE_COMMA, static_cast<SDL_Keymod>(SDL_KMOD_CTRL | SDL_KMOD_ALT));
+    };
+    const auto ask = [](format::HostAction action) {
+        format::HostActionRequest request;
+        request.action = action;
+        return contract_log().context->host_action(request);
+    };
+    bool minimized = false;
+    std::vector<std::string> window_actions;
+    run.seams.window_flags = [&](SDL_Window* window) {
+        CHECK(window == run.window);
+        return SDL_GetWindowFlags(window) | (minimized ? SDL_WINDOW_MINIMIZED : 0);
+    };
+    run.seams.restore_window = [&](SDL_Window* window) {
+        CHECK(window == run.window);
+        window_actions.push_back("restore");
+        minimized = false;
+        return true;
+    };
+    run.seams.raise_window = [&](SDL_Window* window) {
+        CHECK(window == run.window);
+        window_actions.push_back("raise");
+        return true;
+    };
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            CHECK(contract_log().settings_created == 0);
+            shortcut();
+        }
+        if (frame == 6) {
+            // The seam saw the newest window: the settings window, shown.
+            first = run.id;
+            CHECK(first != run.main_id);
+            CHECK(contract_log().settings_created == 1);
+            CHECK(contract_log().settings_idles > 0);
+            CHECK((SDL_GetWindowFlags(run.window) & SDL_WINDOW_HIDDEN) == 0);
+            CHECK(std::string(SDL_GetWindowTitle(run.window)) == "Plain Settings");
+            // It reaches the host's settings, and resizes its own window only.
+            CHECK(ask(format::HostAction::open_settings));
+            CHECK(host_settings == 1);
+            CHECK(contract_log().context->request_resize({480, 360, 1.0}));
+            CHECK(run.window_size() == WindowSize{480, 360});
+            int width = 0;
+            SDL_GetWindowSize(SDL_GetWindowFromID(run.main_id), &width, nullptr);
+            CHECK(width == 400);
+            // Asked for again, the open window is used.
+            minimized = true;
+            run.id = run.main_id;
+            shortcut();
+            run.id = first;
+        }
+        if (frame == 7) {
+            CHECK(window_actions == std::vector<std::string>{"restore", "raise"});
+            window_actions.clear();
+            run.id = run.main_id;
+            shortcut();
+            run.id = first;
+        }
+        if (frame == 8)
+            CHECK(window_actions == std::vector<std::string>{"raise"});
+        if (frame == 12) {
+            CHECK(contract_log().settings_created == 1);
+            CHECK(run.id == first);
+            run.close(); // the user closes the settings window
+        }
+        if (frame == 16) {
+            CHECK(SDL_GetWindowFromID(first) == nullptr);
+            CHECK(contract_log().detached_roles ==
+                  std::vector<format::EditorRole>{format::EditorRole::settings});
+            idles_after_close = contract_log().settings_idles;
+            run.id = run.main_id;
+            shortcut();
+        }
+        if (frame == 22) {
+            second = run.id;
+            CHECK(contract_log().settings_created == 2);
+            CHECK(contract_log().settings_idles > idles_after_close);
+            CHECK(ask(format::HostAction::close_editor)); // from its own editor
+        }
+        if (frame == 26) {
+            CHECK(SDL_GetWindowFromID(second) == nullptr);
+            run.id = run.main_id;
+            shortcut();
+        }
+        if (frame == 32) {
+            CHECK(contract_log().settings_created == 3);
+            run.close_app(); // with settings still open
+        }
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 32);
+    CHECK(
+        contract_log().detached_roles ==
+        std::vector<format::EditorRole>{format::EditorRole::settings, format::EditorRole::settings,
+                                        format::EditorRole::settings, format::EditorRole::editor});
+    CHECK(contract_log().live == 0);
+    CHECK(menu == std::vector<std::string>{"Audio/MIDI Settings\xE2\x80\xA6",
+                                           "Plain Settings\xE2\x80\xA6", "Quit Plain"});
+}
+
+TEST_CASE("an SDL standalone keeps running when its settings editor cannot open",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    contract_config().factory_supports_settings = true;
+    run.options.test_open_plugin_settings_frame = 1;
+    run.on_frame = [&](int frame) {
+        if (frame == 1) // the main editor is in its window by now
+            contract_config().attach_succeeds = false;
+        if (frame == 6)
+            run.close_app();
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 6);
+    CHECK(contract_log().settings_created == 1);
+    CHECK(contract_log().settings_idles == 0);
+    CHECK(contract_log().live == 0);
+}
+
+TEST_CASE("the SDL standalone hands each drag to an editor that takes drops",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    DropFactory factory;
+    run.factory_used = &factory;
+    run.scale = 2.0; // positions stay in window units
+    const auto seen = [&] { return std::exchange(contract_log().calls, {}); };
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            seen();
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 10, 20);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 30, 40);
+            run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 30, 40);
+            run.drop(SDL_EVENT_DROP_FILE, "/b.wav", 30, 40);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 30, 40);
+        }
+        if (frame == 3) {
+            CHECK(seen() ==
+                  std::vector<std::string>{"move 10,20", "move 30,40", "drop 30,40 /a.wav /b.wav"});
+            // Text of three lines is one drop, with nothing left of the last.
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            for (const char* line : {"one", "two", "three"})
+                run.drop(SDL_EVENT_DROP_TEXT, line, 5, 6);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 5, 6);
+        }
+        if (frame == 5) {
+            CHECK(seen() == std::vector<std::string>{"drop 5,6 text:one\ntwo\nthree"});
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_FILE, "/discarded.wav", 9, 10);
+            run.drop(SDL_EVENT_DROP_TEXT, "kept", 9, 10);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 9, 10);
+            // A drag that leaves, and one over another window.
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 1, 2);
+            run.drop(SDL_EVENT_DROP_COMPLETE);
+            run.id += 1000;
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 3, 4);
+            run.id = run.main_id;
+        }
+        if (frame == 7) {
+            CHECK(seen() == std::vector<std::string>{"drop 9,10 text:kept", "move 1,2", "left"});
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_TEXT, "discarded", 8, 9);
+            run.drop(SDL_EVENT_DROP_FILE, "/kept.wav", 8, 9);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 8, 9);
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 7, 8);
+        }
+        if (frame == 9) {
+            CHECK(seen() == std::vector<std::string>{"drop 8,9 /kept.wav", "move 7,8"});
+            run.close_app(); // in the middle of a drag
+        }
+    };
+    REQUIRE(run());
+    CHECK(count_calls("left") == 1);
+    CHECK(index_of("left") < index_of("detach"));
+}
+
+TEST_CASE("the SDL standalone's settings window takes its own drops and no lost ones",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    DropFactory factory;
+    run.factory_used = &factory;
+    run.options.test_open_plugin_settings_frame = 1;
+    run.on_frame = [&](int frame) {
+        if (frame == 4) {
+            REQUIRE(run.id != run.main_id);
+            contract_log().calls.clear();
+            // The first drag never ends; its file must not join the second.
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_FILE, "/lost.wav", 1, 2);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 1, 2);
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 3, 4);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 3, 4);
+        }
+        if (frame == 6) {
+            CHECK(contract_log().calls == std::vector<std::string>{"settings move 1,2",
+                                                                   "settings left",
+                                                                   "settings drop 3,4 /a.wav"});
+            run.close_app();
+        }
+    };
+    REQUIRE(run());
+}
+
+TEST_CASE("an SDL standalone editor without the drop interface hears nothing of a drag",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.on_frame = [&](int frame) {
+        if (frame == 1) {
+            contract_log().calls.clear();
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 10, 20);
+            run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 10, 20);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 10, 20);
+        }
+        if (frame == 4) {
+            CHECK(contract_log().calls.empty());
+            run.close();
+        }
+    };
+    REQUIRE(run());
+    CHECK(run.frames == 4);
+    CHECK(count_calls("detach") == 1);
 }
 
 TEST_CASE("a headless SDL standalone run captures its frame and ends",

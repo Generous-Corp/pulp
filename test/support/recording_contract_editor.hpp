@@ -86,6 +86,7 @@ struct ContractEditorConfig {
     std::function<void(format::EditorRole)> on_create;
     std::function<void(format::EditorRole)> on_detach;
     std::function<void(format::EditorRole)> on_attach;
+    std::function<void()> on_offer_key;
     std::function<void(format::EditorRole)> on_set_size;
     /// Called from idle() with the editor's role and context.
     std::function<void(format::EditorRole, format::EditorContext&)> on_idle;
@@ -194,7 +195,7 @@ class RecordingAutomationRequests final : public format::EditorAutomation,
 
 /// 400x300 preferred, 200x150 to 800x600, holds 4:3, refuses anything under
 /// 200x150, forwards Space and consumes every other key.
-class RecordingContractEditor final : public format::Editor {
+class RecordingContractEditor : public format::Editor {
   public:
     /// `owner` expires with the factory, a member of the processor.
     explicit RecordingContractEditor(format::EditorContext& context, format::EditorRole role,
@@ -314,6 +315,8 @@ class RecordingContractEditor final : public format::Editor {
         return &automation_;
     }
     format::KeyDisposition offer_key(const format::EditorKeyEvent& event) override {
+        if (contract_config().on_offer_key)
+            contract_config().on_offer_key();
         if (event.key == format::EditorKey::space) {
             contract_log().calls.push_back("offer:space");
             return format::KeyDisposition::forward;
