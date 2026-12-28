@@ -364,8 +364,7 @@ loader paths, SONAME entries and the glibc limit: 2.35 for x64, 2.39 for ARM64,
 the versions the legs build with. It links and runs a
 headless consumer from the extracted SDK archive. The
 [Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
-steps from a clean checkout with the release toolchain installed. Native
-trials will confirm the Linux Vellum-mode archive inventory. UI launch
+steps from a clean checkout with the release toolchain installed. UI launch
 coverage is still open. See the [cutover checklist](vellum-release-cutover-checklist.md).
 
 ### Platform names and Intel testing

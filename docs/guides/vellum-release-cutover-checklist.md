@@ -80,7 +80,8 @@ steps.
   link. Run the [hosted trial](../../tools/scripts/trial_linux_vellum_sdk.sh)
   on both architectures to confirm the observed dependency inventory.
   Vellum v0.2.14 for x64 needs glibc 2.38. The x64 leg builds with 2.35, so
-  the check refuses it there until one of the two changes.
+  the check refuses that release. An x64 SDK built on Ubuntu 22.04 needs 2.35
+  and passes, so x64 waits for a Vellum release built there.
   Keep the verified upstream tree byte-for-byte. A CLI that needs Vellum
   shared libraries will need its own closure beside its executables.
 - [ ] **Run a clean-machine smoke on both architectures.** Check the CLI
