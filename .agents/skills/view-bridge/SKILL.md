@@ -1453,11 +1453,9 @@ closing a project the host believed was clean.
 `Processor::flag_state_dirty()` raises that edge. It is an atomic with the same
 shape as `flag_latency_changed()` / `flag_note_names_changed()` — safe to call
 from `process()`, though an editor or a file load on the main thread is the
-usual caller. The adapter republishes it by whatever route the format
-sanctions; the VST3 adapter is wired (`IComponentHandler2::setDirty(true)`,
-delivered on its main-thread drain), CLAP's equivalent is
-`clap_host_state::mark_dirty`, and the other adapters do not consume the flag
-today — raising it there is harmless but inert.
+usual caller. VST3, CLAP, AU v2, AU v3 and the standalone app deliver it; AAX
+and LV2 do not consume it. `docs/guides/formats.md`, "Marking unsaved state",
+lists what each host is told and when a flag is dropped.
 
 The habit worth forming: whenever an editor writes something that only exists
 in the plugin's own state payload, raise the flag in the same code path. It is

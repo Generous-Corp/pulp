@@ -5970,6 +5970,11 @@ void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory facto
     static std::atomic<int> late{0};
     struct Watched : Adapter {
         using Adapter::Adapter;
+        // A notice sent before the check stops is on time.
+        void PreDestructor() override {
+            Adapter::PreDestructor();
+            disposing = true;
+        }
         void Cleanup() override {
             // Long enough for several polls to come due on the main thread.
             if (disposing)
@@ -5998,7 +6003,6 @@ void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory facto
     REQUIRE(run_main_loop_until([] { return before > 0; }));
 
     last()->flag_state_dirty();
-    disposing = true;
     std::atomic<bool> done{false};
     std::thread worker([&] {
         au->DoPreDestructor();
@@ -6008,6 +6012,7 @@ void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory facto
     const bool finished = run_main_loop_until([&] { return done.load(); });
     worker.join();
     CHECK(finished);
+    CHECK(disposing);
     CHECK(late == 0);
     disposing = false;
 }

@@ -44,6 +44,16 @@ unreported, but a processor that flags its own load marks a project changed as
 soon as it is opened. For the same reason, an edit that was still waiting to be
 reported when a load began is reported after it.
 
+A flag is dropped without a notice when:
+
+- it is raised while the instance is being built, since the host has seen
+  nothing older;
+- it is still waiting when the instance closes;
+- a VST3 host does not implement `IComponentHandler2`.
+
+The standalone app also clears the flag once, after it restores its own file at
+startup.
+
 ## CLAP
 
 **Entry point header:** `<pulp/format/clap_entry.hpp>`

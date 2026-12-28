@@ -13,6 +13,7 @@
 #endif
 
 #include <atomic>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -129,3 +130,31 @@ TEST_CASE("a main-thread timer stopped from another thread never ticks again",
     REQUIRE(ticks.load() == at_stop);
 }
 #endif
+
+TEST_CASE("the unsaved-state check survives a host listener that throws",
+          "[main-thread-timer][state-dirty]") {
+    struct Flag {
+        std::atomic<bool> dirty{false};
+        bool state_dirty_pending() const {
+            return dirty;
+        }
+        bool consume_state_dirty_flag() {
+            return dirty.exchange(false);
+        }
+    } flag;
+    MainLoop loop;
+    pulp::format::detail::StateDirtyWatch watch;
+    int notices = 0;
+    watch.start(flag, [&] {
+        if (!watch.take())
+            return;
+        if (++notices == 1)
+            throw std::runtime_error("host listener");
+    });
+
+    flag.dirty = true;
+    REQUIRE(loop.run_until([&] { return notices == 1; }));
+    flag.dirty = true;
+    CHECK(loop.run_until([&] { return notices == 2; }));
+    watch.stop();
+}

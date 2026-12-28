@@ -5,6 +5,7 @@
 #include <pulp/events/main_thread_dispatcher.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/platform/main_thread.hpp>
+#include <pulp/runtime/log.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -266,12 +267,24 @@ void StateDirtyWatch::end_polls() {
 }
 
 void StateDirtyWatch::schedule(const std::shared_ptr<State>& state) {
-    events::MainThreadDispatcher::call_async_after(
+    const bool posted = events::MainThreadDispatcher::call_async_after(
         [state] {
-            if (poll(*state))
+            bool again = true;
+            try {
+                again = poll(*state);
+            } catch (...) {
+                // A host listener threw. The dispatcher would swallow it and
+                // the chain would end, losing every later change.
+                runtime::log_warn("Unsaved-state check: telling the host threw; still checking");
+            }
+            if (again)
                 schedule(state);
         },
         kPollIntervalMs);
+    // Without a backend no poll is expected and the adapter's own host
+    // callbacks deliver the flag.
+    if (!posted && events::MainThreadDispatcher::has_backend())
+        runtime::log_warn("Unsaved-state check: the main thread refused it, so it has stopped");
 }
 
 } // namespace pulp::format::detail
