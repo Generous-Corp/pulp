@@ -379,6 +379,11 @@ def unregistered_producers(repo: Path, contexts: list[str]) -> list[str]:
     return missing
 
 
+# GitHub drops a queue entry whose checks do not report within 120 minutes, so a
+# longer limit would never act there. A pull request's macOS build may need more.
+MAX_QUEUE_JOB_MINUTES = 150
+
+
 def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
     """Forbidden on.pull_request activity types, raising ValueError on a malformed shape.
 
@@ -422,6 +427,119 @@ def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
 
 def _load(text: str) -> object:
     return yaml.load(text, Loader=yaml.BaseLoader)
+
+
+def queue_jobs(repo: Path, contexts: list[str]) -> dict[tuple[str, str], dict]:
+    """Every merge-queue job a required context waits for: its producers and all they need."""
+    found: dict[tuple[str, str], dict] = {}
+    for path, produced in workflows_producing(repo, contexts).items():
+        workflow = _load((repo / path).read_text(encoding="utf-8"))
+        if "merge_group" not in (workflow.get("on") or {}):
+            continue
+        jobs = workflow["jobs"]
+        waiting = [
+            key for key, job in jobs.items() if any(
+                _job_produces(key, job, context, (path, key) not in REVIEWED_COMPUTED_NAMES)
+                for context in produced)
+        ]
+        while waiting:
+            key = waiting.pop()
+            if (path, key) in found:
+                continue
+            found[path, key] = jobs[key]
+            needs = jobs[key].get("needs") or []
+            waiting += [needs] if isinstance(needs, str) else needs
+    return found
+
+
+def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
+    """Jobs that could hold the merge queue: no time limit, or a full checkout that may hang."""
+    problems = []
+    for (path, key), job in sorted(queue_jobs(repo, contexts).items()):
+        where = f"{path} job {key}"
+        if "uses" in job:
+            continue  # A caller cannot set a limit; the called workflow's jobs do.
+        limit = str(job.get("timeout-minutes", ""))
+        if not (limit.isdigit() and 0 < int(limit) <= MAX_QUEUE_JOB_MINUTES):
+            problems.append(f"{where}: needs timeout-minutes from 1 to {MAX_QUEUE_JOB_MINUTES}")
+        steps = job.get("steps") or []
+        for index, step in enumerate(steps):
+            if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                continue
+            if (step.get("with") or {}).get("fetch-depth") != "0" or "outcome != 'success'" in step.get("if", ""):
+                continue
+            again = steps[index + 1] if index + 1 < len(steps) else {}
+            if not (
+                step.get("id") and step.get("continue-on-error") == "true"
+                and str(step.get("timeout-minutes", "")).isdigit()
+                and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
+                and str(again.get("timeout-minutes", "")).isdigit()
+                and "continue-on-error" not in again
+                and (again.get("uses"), again.get("with")) == (step["uses"], step["with"])
+            ):
+                problems.append(f"{where}: its full checkout needs a time limit and one identical retry")
+    return problems
+
+
+class QueueJobLimitTests(unittest.TestCase):
+    """GitHub lets a job without a limit hang for six hours, and the merge queue waits for it."""
+
+    CHECKOUT = (
+        "      - {id: checkout, continue-on-error: true, timeout-minutes: 5,\n"
+        "         uses: actions/checkout@v7, with: {fetch-depth: 0}}\n"
+    )
+    AGAIN = (
+        "      - {if: \"steps.checkout.outcome != 'success'\", timeout-minutes: 5,\n"
+        "         uses: actions/checkout@v7, with: {fetch-depth: 0}}\n"
+    )
+
+    def problems(self, jobs: str, on: str = "merge_group") -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            workflows = Path(tmp) / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "gate.yml").write_text(f"on: [{on}]\njobs:\n{jobs}", encoding="utf-8")
+            return queue_limit_problems(Path(tmp), ["gate"])
+
+    def test_every_queue_job_behind_a_required_context_is_limited(self) -> None:
+        contexts = required_contexts(REPO_ROOT)
+        jobs = queue_jobs(REPO_ROOT, contexts)
+        self.assertIn((".github/workflows/vellum-trusted-gate.yml", "trusted-merge-group"), jobs)
+        self.assertIn((".github/workflows/version-skill-check.yml", "exclusive-selftests"), jobs)
+        self.assertEqual(queue_limit_problems(REPO_ROOT, contexts), [])
+
+    def test_a_missing_or_useless_limit_is_found(self) -> None:
+        for limit in ("", "    timeout-minutes: 0\n", "    timeout-minutes: 360\n",
+                      "    timeout-minutes: ${{ vars.X }}\n"):
+            with self.subTest(limit=limit):
+                self.assertEqual(len(self.problems("  gate:\n    runs-on: x\n" + limit)), 1)
+        self.assertEqual(self.problems("  gate:\n    runs-on: x\n    timeout-minutes: 5\n"), [])
+
+    def test_a_job_the_gate_needs_counts_and_an_unrelated_one_does_not(self) -> None:
+        gate = "  gate: {needs: middle, timeout-minutes: 5}\n  middle: {needs: [first], timeout-minutes: 5}\n"
+        found = self.problems(gate + "  first: {runs-on: x}\n  other: {runs-on: x}\n")
+        self.assertEqual(len(found), 1)
+        self.assertIn("job first", found[0])
+
+    def test_a_workflow_outside_the_queue_is_not_judged(self) -> None:
+        self.assertEqual(self.problems("  gate:\n    runs-on: x\n", on="pull_request"), [])
+
+    def test_a_full_checkout_needs_a_limit_and_an_identical_retry(self) -> None:
+        head = "  gate:\n    timeout-minutes: 9\n    steps:\n"
+        self.assertEqual(self.problems(head + self.CHECKOUT + self.AGAIN), [])
+        shallow = "      - {uses: actions/checkout@v7}\n"
+        self.assertEqual(self.problems(head + shallow), [])
+        for steps in (
+            self.CHECKOUT,
+            self.CHECKOUT + shallow,
+            self.CHECKOUT.replace("continue-on-error: true, ", "") + self.AGAIN,
+            self.CHECKOUT.replace("timeout-minutes: 5,", "") + self.AGAIN,
+            self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", ""),
+            self.CHECKOUT + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, ref: main"),
+            self.CHECKOUT + self.AGAIN.replace("@v7", "@v6"),
+            self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 5, continue-on-error: true,"),
+        ):
+            with self.subTest(steps=steps):
+                self.assertEqual(len(self.problems(head + steps)), 1)
 
 
 class RequiredWorkflowTriggerTests(unittest.TestCase):
