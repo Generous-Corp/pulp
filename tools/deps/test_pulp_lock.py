@@ -28,11 +28,40 @@ GPU_RUNTIME_RECORD = REPO / "tools/cmake/PulpGpuRuntimeRecord.cmake"
 MANIFEST = REPO / "tools/deps/manifest.json"
 DEPENDENCIES = REPO / "DEPENDENCIES.md"
 NOTICE = REPO / "NOTICE.md"
+RELEASE_EVIDENCE = REPO / "tools/deps/vellum-v0.2.14-release-evidence.json"
 
 
 class PulpLockTests(unittest.TestCase):
     def setUp(self) -> None:
         self.lock = pulp_lock.load(LOCK_FILE)
+
+    def test_trusted_vellum_release_evidence_binds_every_archive(self) -> None:
+        evidence = json.loads(RELEASE_EVIDENCE.read_text(encoding="utf-8"))
+        self.assertEqual(evidence, self.lock["provenance"])
+        self.assertEqual(pulp_lock.validate(self.lock), [])
+        self.assertEqual(evidence["tag_object_type"], "tag")
+        self.assertEqual(evidence["tag_object_sha"], "f9884e319964fe8bc59dea5ab87b3a8c95a2c4c8")
+        self.assertEqual(evidence["peeled_commit"], self.lock["vellum"]["sha"])
+        self.assertTrue(evidence["release_immutable"])
+        self.assertEqual(evidence["archive_count"], 8)
+        self.assertEqual(len(evidence["archives"]), 8)
+        sdk_count = gpu_count = 0
+        for archive in evidence["archives"].values():
+            kind, platform = archive["kind"], archive["platform"]
+            lock_entry = self.lock["vellum"][kind][platform]
+            self.assertEqual(archive["sha256"], lock_entry["digest"])
+            self.assertEqual(archive["github_digest"], f"sha256:{archive['sha256']}")
+            if kind == "sdk":
+                sdk_count += 1
+                self.assertEqual(archive["manifest_digest"], lock_entry["manifest_digest"])
+            else:
+                gpu_count += 1
+        self.assertEqual((sdk_count, gpu_count), (5, 3))
+
+    def test_trusted_vellum_release_evidence_mismatch_fails_closed(self) -> None:
+        lock = copy.deepcopy(self.lock)
+        lock["provenance"]["archives"]["vellum-sdk-0.2.14-darwin-arm64.tar.gz"]["manifest_digest"] = "0" * 64
+        self.assertTrue(any("provenance archive manifest" in error for error in pulp_lock.validate(lock)))
 
     def test_repeated_keys_fail_closed(self) -> None:
         text = LOCK_FILE.read_text(encoding="utf-8")
@@ -133,6 +162,9 @@ class PulpLockTests(unittest.TestCase):
             with tarfile.open(archive, "w:gz") as tar:
                 tar.add(source / "sdk", arcname="sdk")
             lock = copy.deepcopy(self.lock)
+            # This fixture exercises archive staging independently of the
+            # checked-in v0.2.14 release evidence.
+            lock.pop("provenance", None)
             lock["vellum"]["sdk"]["darwin-arm64"]["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
             sys.path.append(str(pulp_lock.SCRIPTS))
             from bundle_vellum_sdk import archive_manifest_digest

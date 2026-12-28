@@ -89,7 +89,7 @@ than the pinned one, since that pairing has not been tested. `latest` never
 falls back to the pinned release: offline, configure stops and names the
 releases already staged.
 
-On Linux, Vellum v0.2.14 cannot take text input in a plug-in editor: you cannot
+On Linux, the pinned Vellum release cannot take text input in a plug-in editor: you cannot
 type into its text fields. Use Pulp's own UI, the default on Linux, for an editor
 that needs them.
 

@@ -179,6 +179,11 @@ class Tree:
         lock = json.loads(path.read_text(encoding="utf-8"))
         for kind in ("sdk", "gpu_runtime"):
             lock["vellum"][kind] = {"darwin-arm64": lock["vellum"][kind]["darwin-arm64"]}
+        # The checked-in lock carries exact release evidence for every
+        # published archive.  These updater fixtures intentionally reduce the
+        # platform maps to a single Darwin entry, so keep them as historical
+        # synthetic locks without stale evidence for the omitted platforms.
+        lock.pop("provenance", None)
         path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
     def read(self, name: str) -> str:
@@ -212,7 +217,10 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(run(self.tree, fetcher), NEW_TAG)
         lock = json.loads(self.tree.read("pulp.lock"))
         version = NEW_TAG.removeprefix("v")
-        self.assertEqual(list(lock), list(OLD_LOCK))
+        # A pin rewrite deliberately drops exact-head provenance.  The next
+        # release lane must attach fresh evidence instead of carrying claims
+        # from the previous Vellum release.
+        self.assertEqual(list(lock), ["schema", "vellum", "render_toolchain"])
         self.assertEqual(list(lock["vellum"]), list(OLD_LOCK["vellum"]))
         self.assertEqual(lock["vellum"], {
             "tag": NEW_TAG, "sha": NEW_SHA,

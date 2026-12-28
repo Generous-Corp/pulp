@@ -224,6 +224,10 @@ def rewrite_lock(lock_text: str, old: dict[str, Any], v: Verified, renderer_dige
         raise Refusal("pulp.lock is not in canonical formatting (2-space JSON, trailing newline); "
                       "refusing to reformat it")
     new = lock_v2(json.loads(lock_text))
+    # Release provenance is exact-head evidence for one immutable release. A
+    # pin update must drop it rather than carry stale tag/asset claims into the
+    # next lock; the next pin lane must add fresh evidence before approval.
+    new.pop("provenance", None)
     new["vellum"].update(tag=v.tag, sha=v.sha, sdk=v.sdk, gpu_runtime=v.gpu_runtime)
     new["render_toolchain"]["lock_digest"] = renderer_digest
     return json.dumps(new, indent=2) + "\n"

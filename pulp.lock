@@ -44,5 +44,94 @@
   },
   "render_toolchain": {
     "lock_digest": "213dce0e4e9324ac16adbe50419d6a4d6377ab78e4f5d8d0c1724882d85091a4"
+  },
+  "provenance": {
+    "schema": "pulp.vellum-release-provenance.v1",
+    "repository": "Generous-Corp/vellum",
+    "tag": "v0.2.14",
+    "tag_object_sha": "f9884e319964fe8bc59dea5ab87b3a8c95a2c4c8",
+    "tag_object_type": "tag",
+    "peeled_commit": "c9a05abaebc79a7f26c1f8990b7ec7b4faee3a8f",
+    "release_immutable": true,
+    "release_assets_verification": {
+      "asset": "release-assets-verification.json",
+      "sha256": "173e30a87af774039d3766075a627ad179b0b8fa196b10c992b4792e1409108e"
+    },
+    "release_trust": {
+      "asset": "release-trust.json",
+      "sha256": "4d3f86a9ff1fd9c6880e3c35a599fe319ecf7a1f9f3cff411d032806e88bb5f6"
+    },
+    "immutable_release_preflight": {
+      "asset": "immutable-release-preflight.json",
+      "sha256": "4ae290a066db6e667b66b9f54f257e7b469772c8ab6cb1792b059124f29a85c3"
+    },
+    "sha256sums": {
+      "asset": "SHA256SUMS",
+      "sha256": "462464523eb8d684308f6a289ac78790a11bc4ed429d5ec2d75b015664e3b6f2"
+    },
+    "archive_count": 8,
+    "archives": {
+      "vellum-gpu-runtime-0.2.14-darwin-arm64.tar.gz": {
+        "kind": "gpu_runtime",
+        "platform": "darwin-arm64",
+        "sha256": "7c5738ab5056ccb76e955b1ae7e192716e6636f5e2e24cf2fb0c8cd49aed611d",
+        "github_digest": "sha256:7c5738ab5056ccb76e955b1ae7e192716e6636f5e2e24cf2fb0c8cd49aed611d",
+        "size": 11191409
+      },
+      "vellum-gpu-runtime-0.2.14-darwin-universal.tar.gz": {
+        "kind": "gpu_runtime",
+        "platform": "darwin-universal",
+        "sha256": "9012440964d35d3067dd6a0faed4a4c4ff06a955f00dae0ab61061875a6b2336",
+        "github_digest": "sha256:9012440964d35d3067dd6a0faed4a4c4ff06a955f00dae0ab61061875a6b2336",
+        "size": 11573469
+      },
+      "vellum-gpu-runtime-0.2.14-darwin-x64.tar.gz": {
+        "kind": "gpu_runtime",
+        "platform": "darwin-x64",
+        "sha256": "ed4af9324676b095d28c58f9d8756555d59f9871cfd98450bb93345fed1145cc",
+        "github_digest": "sha256:ed4af9324676b095d28c58f9d8756555d59f9871cfd98450bb93345fed1145cc",
+        "size": 11206803
+      },
+      "vellum-sdk-0.2.14-darwin-arm64.tar.gz": {
+        "kind": "sdk",
+        "platform": "darwin-arm64",
+        "sha256": "6a6ac2f035ac2d1fe026f888f17bf89d3bf5fc618b4087045d0324088dbadf59",
+        "github_digest": "sha256:6a6ac2f035ac2d1fe026f888f17bf89d3bf5fc618b4087045d0324088dbadf59",
+        "size": 75521785,
+        "manifest_digest": "a3eafb0b06396257ec1002e77a3ecd6e5f1d1d2f1894d89ef727430b1808b6ad"
+      },
+      "vellum-sdk-0.2.14-darwin-universal.tar.gz": {
+        "kind": "sdk",
+        "platform": "darwin-universal",
+        "sha256": "ee792a7c37a4c56e345dfab4787910bc43227ff9b3a8f21db5aa8d6f51d9087a",
+        "github_digest": "sha256:ee792a7c37a4c56e345dfab4787910bc43227ff9b3a8f21db5aa8d6f51d9087a",
+        "size": 171408122,
+        "manifest_digest": "1d2993bc2e8e7850b2e396b614096923c98219c89f4fa241cd52747ef2d7e8d1"
+      },
+      "vellum-sdk-0.2.14-darwin-x64.tar.gz": {
+        "kind": "sdk",
+        "platform": "darwin-x64",
+        "sha256": "af0560eb5d4af3f316e5397bdb401cb5697863058eb30ae9298af2ee3be3a07a",
+        "github_digest": "sha256:af0560eb5d4af3f316e5397bdb401cb5697863058eb30ae9298af2ee3be3a07a",
+        "size": 29677393,
+        "manifest_digest": "db7a64b25a3600d7222282a0cdd4add4a1c9e66e84dfc6e64522ab5b6fc2674e"
+      },
+      "vellum-sdk-0.2.14-linux-arm64.tar.gz": {
+        "kind": "sdk",
+        "platform": "linux-arm64",
+        "sha256": "5000f3b500189d8d6c3850e2c0137212608b8f67eed8179e3ee371219e9b7907",
+        "github_digest": "sha256:5000f3b500189d8d6c3850e2c0137212608b8f67eed8179e3ee371219e9b7907",
+        "size": 42026706,
+        "manifest_digest": "0837a473c6236fd9f80716534033b3cd6b45217152ed5737b593413a11771d36"
+      },
+      "vellum-sdk-0.2.14-linux-x64.tar.gz": {
+        "kind": "sdk",
+        "platform": "linux-x64",
+        "sha256": "b64d1cc30e910bea4e60b162a1e8cfafb9dbf5fdb32355fb97661f344abee90d",
+        "github_digest": "sha256:b64d1cc30e910bea4e60b162a1e8cfafb9dbf5fdb32355fb97661f344abee90d",
+        "size": 43564337,
+        "manifest_digest": "a00a0b4488db6bef90dbfe77500820c4ebf0abfc9ecac2c7912d1d0dbe102862"
+      }
+    }
   }
 }
