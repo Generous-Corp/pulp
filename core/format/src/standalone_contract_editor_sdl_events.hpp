@@ -99,6 +99,23 @@ class SdlAppKeys {
 /// have the keyboard.
 void sdl_window_key(ContractEditorSession& session, SdlAppKeys& keys, const SDL_KeyboardEvent& key);
 
+/// Watch exposes sent while SDL is inside a native resize or menu loop.
+class SdlLiveFrames {
+  public:
+    SdlLiveFrames(const bool& waiting, std::function<void(SDL_WindowID)> frame);
+    ~SdlLiveFrames();
+    SdlLiveFrames(const SdlLiveFrames&) = delete;
+    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
+
+  private:
+    static bool SDLCALL seen(void* self, SDL_Event* event);
+    const bool& waiting_;
+    std::function<void(SDL_WindowID)> frame_;
+};
+
+bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting);
+
 #if defined(_WIN32)
 /// Takes the app's keys on their way to the editor's child window, which keeps
 /// the ones it does not use. It sees each message of this thread before it is
@@ -107,8 +124,8 @@ class SdlChildKeyHook {
   public:
     /// `window` is the app window's HWND. `session` answers null when there is
     /// no editor to ask.
-    SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                    SdlAppKeys& keys, bool& waiting);
+    SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session, SdlAppKeys& keys,
+                    bool& waiting);
     ~SdlChildKeyHook();
     SdlChildKeyHook(const SdlChildKeyHook&) = delete;
     SdlChildKeyHook& operator=(const SdlChildKeyHook&) = delete;
