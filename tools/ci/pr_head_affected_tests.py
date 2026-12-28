@@ -64,8 +64,9 @@ artifact is also NOT CHECKED and returns 77 if nothing else failed.
 
 `--configured-only` is for the macOS lane that configures and does not build.
 It runs only the script-driven tests whose declared inputs the diff touches and
-that need no built target. A failure still has to pass on the base to count, so
-a test that fails for want of a build is not blamed on the pull request. Only a
+that need no built target. A failing test whose command names a script in the
+checkout has to pass on the base to count; one that names no such script cannot
+be compared and counts. Only a
 failure or an unreadable input inventory fails the step; whatever did not run
 is left to the merge queue.
 """

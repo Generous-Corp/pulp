@@ -4307,8 +4307,9 @@ The contract lane configures and does not build, so that step cannot run there.
 needs no build (`--configured-only`): the script-driven tests whose declared
 inputs in `test/ctest_script_inputs/` the diff touches. A test that needs a
 built target is left to the merge queue, and so is what five minutes do not
-reach. A failure counts only if the test passes on the base, so a script that
-fails for want of a build never fails the pull request.
+reach. A failing test whose command names a script in the checkout is run again
+on the base, and only counts if it passes there. A failing test that names no
+such script cannot be compared, so it counts.
 
 ### Approved heads run the deferred tests before admission
 
