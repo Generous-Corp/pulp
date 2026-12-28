@@ -4,12 +4,9 @@
 #include "detail/a2_streaming_backend.hpp"
 
 #include <algorithm>
-#include <cstdio>
-#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 
 namespace pulp::test::a2 {
 namespace {
@@ -144,42 +141,6 @@ ExpectedOutput::ExpectedOutput(const ModelFixture& model, std::uint64_t stream,
 
 std::unique_ptr<Reference> ExpectedOutput::replay() const {
     return std::make_unique<Replay>(first_inputs_, output_);
-}
-
-bool same_file(const std::string& a, const std::string& b) {
-    namespace fs = std::filesystem;
-    std::error_code error;
-    if (fs::equivalent(a, b, error) && !error)
-        return true;
-    std::error_code left, right;
-    const auto first = fs::weakly_canonical(a, left), second = fs::weakly_canonical(b, right);
-    // A path that cannot be resolved is not proven to be another one.
-    return left || right || first == second;
-}
-
-bool save_file(const std::string& path, const std::string& text) {
-    // "x" creates the file or fails, so a file that already has the name stays,
-    // whoever made it, and only a file made here is ever removed.
-    std::string partial;
-    std::FILE* file = nullptr;
-    for (int i = 0; i < 100 && file == nullptr; ++i) {
-        partial = path + ".partial-" + std::to_string(i);
-        file = std::fopen(partial.c_str(), "wbx");
-    }
-    if (file == nullptr)
-        return false;
-    const bool written = std::fwrite(text.data(), 1, text.size(), file) == text.size() &&
-                         std::fputc('\n', file) != EOF;
-    std::error_code error;
-    if (std::fclose(file) == 0 && written)
-        std::filesystem::rename(partial, path, error);
-    else
-        error = std::make_error_code(std::errc::io_error);
-    if (!error)
-        return true;
-    std::error_code ignored;
-    std::filesystem::remove(partial, ignored);
-    return false;
 }
 
 } // namespace pulp::test::a2

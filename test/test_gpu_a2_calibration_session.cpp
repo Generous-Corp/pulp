@@ -128,7 +128,7 @@ TEST_CASE("The calibration run measures the real A2 session",
     // A busy machine may miss a deadline here, so only the output is checked.
     start();
     const std::vector<CellResult> cells{
-        run_paced_cell({.measured_quanta = kQuanta}, streams, clock)};
+        run_paced_cell({.lead_quanta = kLead, .measured_quanta = kQuanta}, streams, clock)};
     INFO("paced run: " << cells[0]->error << " late " << cells[0]->late);
     CHECK(cells[0]->invalid == 0);
     CHECK(cells[0]->quanta() != 0);

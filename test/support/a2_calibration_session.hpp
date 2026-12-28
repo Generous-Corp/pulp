@@ -13,7 +13,9 @@
 
 namespace pulp::test::a2 {
 
-inline constexpr std::uint32_t kSlots = 2;
+// The product's lead. No more blocks than that ever wait for the GPU, because a
+// callback takes its result before it submits the next block.
+inline constexpr std::uint32_t kLead = 3, kSlots = kLead;
 
 struct SessionEngineResult {
     std::unique_ptr<Engine> engine; // null when refused
@@ -35,10 +37,5 @@ class ExpectedOutput {
     std::vector<float> first_inputs_; // one sample per quantum
     std::vector<float> output_;
 };
-
-// Whether two paths name one file, also by a link or another spelling.
-bool same_file(const std::string& a, const std::string& b);
-// Replaces the file in one step, so a failed write keeps the old one.
-bool save_file(const std::string& path, const std::string& text);
 
 } // namespace pulp::test::a2

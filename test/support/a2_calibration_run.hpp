@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -220,5 +221,16 @@ std::string write_report(const ReportInput&);
 // GPU that failed in one of them, or changed, has not earned a record.
 RecordResult write_record(const ReportInput&, const std::string& measured_at,
                           bool synthetic = false);
+
+// Whether two paths name one file, also by a link or another spelling.
+bool same_file(const std::string& a, const std::string& b);
+// Replaces the file in one step, so a failed write keeps the old one.
+bool save_file(const std::string& path, const std::string& text);
+// Saves the report and the record, and only then runs `optional`, which may add
+// cells to the report. Whatever happens in it, both files stay complete. Returns
+// why there is no record, or nothing.
+std::string save_results(ReportInput& report, const std::string& record_path,
+                         const std::string& report_path, const std::string& measured_at,
+                         const std::function<void()>& optional = {}, bool synthetic = false);
 
 } // namespace pulp::test::a2

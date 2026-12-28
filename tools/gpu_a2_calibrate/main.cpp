@@ -31,8 +31,8 @@ namespace {
 constexpr auto kInstances = kA2LeastInstances;
 
 // The most used first, so a run that goes wrong shows it early. One instance runs
-// with 128 frames: at 44.1 kHz that leaves a block the least time, 2.9 ms, and at
-// the other rates every buffer size leaves the same 5.3 ms.
+// with 128 frames: at 44.1 kHz that leaves a block the least time, 5.8 ms, and at
+// the other rates every buffer size leaves the same 8 ms.
 constexpr A2HostCell kCells[] = {
     {48'000, 128, kInstances}, {48'000, 128, 1},         {48'000, 64, kInstances},
     {44'100, 128, kInstances}, {44'100, 128, 1},         {44'100, 64, kInstances},
@@ -117,6 +117,7 @@ int run(GpuA2Kind kind, const std::string& record_path, const std::string& repor
             return streams.refusal;
         cells.push_back(run_paced_cell({.host_sample_rate = host.sample_rate,
                                         .host_block_size = host.block_size,
+                                        .lead_quanta = kLead,
                                         .warmup_quanta = warmup,
                                         .measured_quanta = measured,
                                         .stop_on_failure = true},
@@ -144,21 +145,15 @@ int run(GpuA2Kind kind, const std::string& record_path, const std::string& repor
         report.back_to_back.push_back({instances, run_back_to_back(streams.streams, 375, kSlots,
                                                                    CellPlan{}.tolerance, clock)});
     }
-    // After everything the record needs, and without a say in it.
-    if (all_single)
+    const auto more = [&] {
         for (const auto& host : kOtherSingles)
             if (const auto refusal = measure(host, report.diagnostic); !refusal.empty())
                 std::printf("diagnosis: %s\n", refusal.c_str());
-    if (!save_file(report_path, write_report(report)))
-        return refuse("the report could not be saved");
-    const auto record = write_record(report, utc_now());
-    if (record.json.empty())
-        return refuse(record.refusal);
-    // Two new names can turn out to be one file, for example by letter case.
-    if (same_file(record_path, report_path))
-        return refuse("the record and the report need different files");
-    if (!save_file(record_path, record.json))
-        return refuse("the record could not be saved");
+    };
+    const auto refusal = save_results(report, record_path, report_path, utc_now(),
+                                      all_single ? std::function<void()>(more) : nullptr);
+    if (!refusal.empty())
+        return refuse(refusal);
     std::printf("record written%s\n", smoke ? ", with too few samples to be accepted" : "");
     return 0;
 }

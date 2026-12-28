@@ -10,8 +10,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <new>
+#include <random>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -611,6 +616,53 @@ TEST_CASE("An overloaded A2 cell fails alone and the others stay in the record",
     const auto record = written(cell, true);
     CHECK(refusal(record, 64) == A2Refusal::None);
     CHECK(refusal(record, 128) == A2Refusal::HostCellNotMeasured);
+}
+
+TEST_CASE("Optional A2 cells cannot cost a finished record", "[gpu_audio][a2][calibration][run]") {
+    ReportInput report;
+    for (const int instances : {1, 4}) {
+        Rig rig;
+        for (int i = 0; i < instances; ++i)
+            rig.add();
+        report.facts = rig.engines[0]->facts();
+        report.cells.push_back(rig.run(kShort));
+    }
+    Rig fast;
+    fast.add();
+    report.back_to_back.push_back({1, run_back_to_back(fast.streams, 9, 2, 1e-4f, fast.clock)});
+    const auto folder = std::filesystem::temp_directory_path() /
+                        ("a2-optional-" + std::to_string(std::random_device{}()));
+    REQUIRE(std::filesystem::create_directory(folder));
+    const auto record = (folder / "record.json").string();
+    const auto path = (folder / "report.json").string();
+    const auto read = [](const std::string& name) {
+        std::ifstream file(name);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    // It breaks off in its second cell, and then before its first.
+    for (const bool first : {true, false}) {
+        std::string saved;
+        const auto optional = [&] {
+            saved = read(record);
+            if (first)
+                report.diagnostic.push_back(report.cells.front());
+            throw std::bad_alloc();
+        };
+        CHECK(save_results(report, record, path, "synthetic test run", optional, true).empty());
+        CHECK(read_a2_calibration(saved, A2SyntheticRecords::Accept).record);
+        CHECK(read(record) == saved);
+        CHECK(read(path) == write_report(report) + "\n");
+        std::filesystem::remove(record);
+    }
+    // Without a record the reason stays, and the optional cells still run.
+    bool ran = false;
+    report.back_to_back.clear();
+    CHECK_FALSE(save_results(
+                    report, record, path, "synthetic test run", [&] { ran = true; }, true)
+                    .empty());
+    CHECK(ran);
+    CHECK_FALSE(std::filesystem::exists(record));
+    std::filesystem::remove_all(folder);
 }
 
 TEST_CASE("An A2 cell can end at its first failure with the same verdict",
