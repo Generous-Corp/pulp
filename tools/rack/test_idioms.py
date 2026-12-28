@@ -369,12 +369,19 @@ def check_shelves_output_roles() -> int:
         model = change.get("model", "Shelves")
         inv = {plugin: {"version": change.get("version", "2.0.0"), "modules": {model: module}}}
         patch_mod._infer_port_roles(inv)
-        taps = signal_path.audio_outputs(module)
-        expected = (set(range(7)) if label == "installed" else
-                    set() if "roles_out" in change else {module["outputs"].index("Audio")})
-        if (taps != expected or module.get("roles_in") != ["Cv", "Audio"]
+        # Mixed Audio/Cv taps would also satisfy CV requirements. Check
+        # exact, ordered roles as well as the downstream audio connection set.
+        if label == "installed":
+            expected = ["Audio"] * 7
+        elif "roles_out" in change:
+            expected = ["Cv"] * 7
+        else:
+            expected = ["Audio" if name == "Audio" else "Cv" for name in module["outputs"]]
+        taps = {i for i, role in enumerate(expected) if role == "Audio"}
+        if (module.get("roles_out") != expected or signal_path.audio_outputs(module) != taps
+                or module.get("roles_in") != ["Cv", "Audio"]
                 or bool(module.get("roles_out_inferred")) != ("roles_out" not in change)):
-            print(f"  WRONG  Shelves {label}: {module!r}, expected audio on {expected}")
+            print(f"  WRONG  Shelves {label}: {module!r}, expected outputs {expected}")
             errors += 1
     return errors
 

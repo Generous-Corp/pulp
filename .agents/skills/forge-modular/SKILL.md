@@ -601,11 +601,14 @@ broken arrangement is indistinguishable from the working one.
 AudibleInstruments 2.0.0 Shelves exposes two sets of high-pass, band-pass
 and low-pass taps before the main mix. All seven carry audio. To verify,
 connect a Fundamental 2.6.4 VCO sine to input 12, route outputs 0 through 6
-to separate Core AudioInterface inputs and run the offline patch gate at
-C4 and C5. All seven outputs tracked 261.63 and 523.28 Hz in two six-second
-windows per pitch. Disconnecting the sine produced silence. Keep the
-inference specific to this version and port order. Preserve explicit roles
-and the inferred evidence flag. Run `check_shelves_output_roles()` in
+to separate Core AudioInterface inputs and run the offline patch gate with
+`PATCH_GATE_CHECKPOINTS=0,6`. Set the VCO pitch (parameter 2) to 0 for
+C4 and 12 for C5. Inspect every cable in both six-second windows. One
+audible cable is enough for the overall verdict. Each of the seven must
+track 261.63 Hz then 523.28 Hz within 5% and have mean absolute voltage
+above 0.0001 V. Disconnect the sine and verify that all seven drop below
+0.0001 V in both windows. Keep the inference specific to this version
+and port order. Preserve explicit roles and the inferred evidence flag. Run `check_shelves_output_roles()` in
 `tools/rack/test_idioms.py` when changing this rule.
 
 The snare check recognizes the measured Fundamental 2.6.4 Noise → VCF
