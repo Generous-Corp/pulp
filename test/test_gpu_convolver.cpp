@@ -19,6 +19,7 @@
 #include "support/fake_gpu_compute.hpp"
 #endif
 
+#include "support/gpu_device_expectation.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -36,8 +37,8 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
-#include "support/gpu_device_expectation.hpp"
 
 namespace {
 
@@ -1668,9 +1669,13 @@ constexpr float kGpuMark = 1.01f;
 struct ScriptedClock {
     std::chrono::nanoseconds step;
     std::chrono::steady_clock::time_point time{std::chrono::seconds(1)};
+    // Passes once, right after the next read: work that follows that read.
+    std::chrono::nanoseconds work{0};
     static std::chrono::steady_clock::time_point read(void* self) {
         auto& clock = *static_cast<ScriptedClock*>(self);
-        return clock.time += clock.step;
+        const auto now = clock.time += clock.step;
+        clock.time += std::exchange(clock.work, std::chrono::nanoseconds(0));
+        return now;
     }
 };
 
@@ -2294,11 +2299,12 @@ TEST_CASE("Staged GpuConvolver with a one-block lead decides each block with a b
         }
     }
     // prepare() timed the CPU convolution, so the first wait leaves as much
-    // room for it as the second: one step, plus the fixed 200 us margin.
+    // room for it as the second: one step, plus the fixed 200 us margin. One more
+    // step passes between the start of the block and the submit.
     CHECK(elapsed[1] == elapsed[0]);
     REQUIRE(fake->deadlines().size() == 4u);
     CHECK(fake->deadlines()[0] == std::chrono::floor<std::chrono::microseconds>(
-                                      period - clock.step - std::chrono::microseconds(200)));
+                                      period - 2 * clock.step - std::chrono::microseconds(200)));
     const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 0);
     CHECK(first_mismatch(out, expected) == out.size());
     CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
@@ -2335,13 +2341,39 @@ TEST_CASE("Staged GpuConvolver with a one-block lead fits the CPU cost into its 
         const auto out =
             run_scripted_stream(node, clock, input, BS, std::chrono::nanoseconds(0), elapsed);
         CHECK(fake->async_submits() == 0u);
-        // One read as the block starts and two around the CPU work: no wait.
+        // One read as the block starts, one before the submit it then skips and
+        // two around the CPU work: no wait.
         for (const auto spent : elapsed)
-            CHECK(spent == 3 * clock.step);
+            CHECK(spent == 4 * clock.step);
         const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 0);
         CHECK(first_mismatch(out, expected) == out.size());
         CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::None);
         CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
+    }
+    SECTION("time spent before the submit comes off the wait") {
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        fake->set_async_mode(FakeGpuCompute::AsyncMode::Hang);
+        clock.work = std::chrono::microseconds(300);
+        const auto start = clock.time;
+        const std::vector<float> block(input.begin(), input.begin() + BS);
+        (void)run_staged_stream(node, block, BS, [](std::size_t) {});
+        REQUIRE(fake->deadlines().size() == 1u);
+        // 1333 us less 320 us until the submit, a 20 us CPU cost and the margin.
+        CHECK(fake->deadlines()[0] == std::chrono::microseconds(793));
+        CHECK(clock.time - start < std::chrono::nanoseconds(1'333'333));
+    }
+    SECTION("time spent before the submit can leave no room") {
+        clock.step = std::chrono::microseconds(800);
+        REQUIRE(node.prepare()); // the CPU work costs one step
+        auto* fake = node.adopt_fake(ir);
+        clock.step = std::chrono::microseconds(1);
+        clock.work = std::chrono::microseconds(300);
+        const std::vector<float> block(input.begin(), input.begin() + BS);
+        const auto out = run_staged_stream(node, block, BS, [](std::size_t) {});
+        CHECK(fake->async_submits() == 0u);
+        const auto expected = routed_reference(block, ir, BS, std::vector<bool>(1, true), 0);
+        CHECK(first_mismatch(out, expected) == out.size());
     }
 }
 

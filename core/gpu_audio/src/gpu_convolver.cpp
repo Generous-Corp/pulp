@@ -1643,18 +1643,21 @@ void GpuConvolver::submit_staged_readback(StagedReadbackState& staged, std::size
 bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest) {
     // One-block lead: the block must be decided inside this call. Reserve what
     // a miss would cost on the CPU plus a margin, and give the readback what is
-    // left of one period, so even a missed block fits in a period. Time already
-    // spent on this block comes out of the wait.
+    // left of one period, so even a missed block fits in a period. The time that
+    // sanitizing and packing this block took is gone from both the wait and the
+    // provider's deadline, which starts at the submit.
     const auto period_ns = static_cast<std::uint64_t>(block_) * 1'000'000'000ull / sample_rate_;
-    const auto reserve_ns = staged.cpu_block_ns + kStagedWaitMarginNs;
+    const auto submit_at = staged.now();
+    const auto spent_ns = static_cast<std::uint64_t>(
+        std::chrono::nanoseconds(submit_at - staged.block_start).count());
+    const auto used_ns = spent_ns + staged.cpu_block_ns + kStagedWaitMarginNs;
     staged.done = false;
     staged.status = render::GpuCompute::ReadbackStatus::Failed;
-    if (period_ns < reserve_ns + kStagedWaitFloorNs)
+    if (period_ns < used_ns + kStagedWaitFloorNs)
         return false; // no room to wait: a miss, served by the CPU at once
-    const auto deadline_ns = period_ns - reserve_ns;
+    const auto deadline_ns = period_ns - used_ns;
     const auto deadline = std::chrono::microseconds(deadline_ns / 1000ull);
-    const auto give_up =
-        staged.block_start + std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
+    const auto give_up = submit_at + std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
 
     StagedReadbackState* state = &staged;
     std::uint64_t id = 0;
