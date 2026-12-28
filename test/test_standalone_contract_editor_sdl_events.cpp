@@ -72,6 +72,36 @@ TEST_CASE("a delayed main-thread task never runs early and work after the end is
     CHECK_FALSE(MainThreadDispatcher::has_backend());
 }
 
+TEST_CASE("a flood of events cannot keep the SDL standalone from its next tick",
+          "[standalone][standalone-sdl-events]") {
+    format::detail::SdlVideo video("dummy");
+    REQUIRE(video.ok());
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    const auto push = [] {
+        SDL_Event event{.type = SDL_EVENT_USER};
+        SDL_PushEvent(&event);
+    };
+    bool closed = false;
+    int handled = 0;
+    const auto late = SdlMainThreadTasks::Clock::now() - 1s;
+
+    // A late frame still takes everything that was waiting.
+    for (int i = 0; i < 200; ++i)
+        push();
+    format::detail::sdl_pump_until(late, closed, [&](const SDL_Event&) { ++handled; });
+    CHECK(handled == 200);
+
+    // Each event brings another. `closed` only ends a run that has failed.
+    handled = 0;
+    push();
+    format::detail::sdl_pump_until(late, closed, [&](const SDL_Event&) {
+        push();
+        closed = ++handled > 100000;
+    });
+    CHECK_FALSE(closed);
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+}
+
 TEST_CASE("an SDL key becomes the contract's key event", "[standalone][standalone-sdl-events]") {
     using format::detail::sdl_contract_key_event;
     REQUIRE(SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"));
@@ -187,6 +217,84 @@ TEST_CASE("the SDL standalone takes Space and the menu shortcuts and leaves ever
     keys.run_pending(closed);
     CHECK(ran == std::vector<std::string>{"panel", "plugin", "audio"});
     session->detach();
+}
+
+TEST_CASE("native child key callbacks defer SDL live frames",
+          "[standalone][standalone-sdl-events]") {
+    format::detail::SdlVideo video("dummy");
+    REQUIRE(video.ok());
+    test_support::reset_contract_recording();
+    test_support::PlainContractProcessor processor;
+    state::StateStore store;
+    test_support::RecordingContractFactory factory;
+    auto session = format::ContractEditorSession::create(
+        processor, store, factory, {}, format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    REQUIRE(session->attach({.kind = format::NativeParentKind::x11_window, .window_id = 1}));
+    int frames = 0;
+    bool waiting = true;
+    const format::detail::SdlLiveFrames live(waiting, [&](SDL_WindowID) { ++frames; });
+    const auto expose = [&] {
+        SDL_Event event{.type = SDL_EVENT_WINDOW_EXPOSED};
+        event.window.data1 = 1;
+        REQUIRE(SDL_PushEvent(&event));
+    };
+    test_support::contract_config().on_offer_key = expose;
+    int transports = 0;
+    SdlAppKeys keys({}, [&] {
+        ++transports;
+        expose();
+    });
+    auto space = press(U' ', 0);
+    space.is_down = true;
+    expose();
+    REQUIRE(frames == 1);
+    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    CHECK(transports == 1);
+    CHECK(contract_log().calls.back() == "offer:space");
+    CHECK(frames == 1);
+    CHECK(waiting);
+    expose();
+    CHECK(frames == 2);
+    waiting = false;
+    CHECK(format::detail::sdl_child_key(*session, keys, space, U' ', false, waiting));
+    CHECK_FALSE(waiting);
+    CHECK(frames == 2);
+    test_support::contract_config().on_offer_key = {};
+    session->detach();
+}
+
+TEST_CASE("the SDL standalone leaves the editing shortcuts to the editor",
+          "[standalone][standalone-sdl-events]") {
+    test_support::reset_contract_recording();
+    test_support::PlainContractProcessor processor;
+    state::StateStore store;
+    test_support::RecordingContractFactory factory;
+    auto session = format::ContractEditorSession::create(
+        processor, store, factory, {}, format::ContractEditorSession::IdleSource::host_driven);
+    REQUIRE(session);
+    int ran = 0;
+    std::vector<format::detail::StandaloneContractMenuItem> items;
+    for (const std::string key : {"a", "C", "v", "x", "y", "Z", "k"})
+        items.push_back({Role::panel, key, key, false, [&ran] { ++ran; }});
+    items.push_back({Role::panel, "with alt", "c", true, [&ran] { ++ran; }});
+    SdlAppKeys keys(std::move(items), {});
+    for (const char32_t letter : U"acvxyz")
+        if (letter != 0)
+            CHECK_FALSE(
+                keys.take(*session, press(letter, format::editor_modifier_control), letter, false));
+    CHECK(keys.take(*session, press(U'k', format::editor_modifier_control), U'k', false));
+    CHECK(keys.take(*session,
+                    press(U'c', format::editor_modifier_control | format::editor_modifier_alt),
+                    U'c', false));
+    bool closed = false;
+    keys.run_pending(closed);
+    CHECK(ran == 2);
+    // The menu model says so too.
+    for (std::size_t i = 0; i < 6; ++i)
+        CHECK(keys.items()[i].key.empty());
+    CHECK(keys.items()[6].key == "k");
+    CHECK(keys.items()[7].key == "c");
 }
 
 TEST_CASE("the SDL standalone opens only the display it needs and gives back only its own use",

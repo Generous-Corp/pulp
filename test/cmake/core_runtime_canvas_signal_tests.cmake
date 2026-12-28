@@ -1468,7 +1468,11 @@ if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
             ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
             ${_pulp_sdl_standalone}_window.cpp
         LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
-        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src
+        TEST_SPEC "[standalone-sdl-events]")
+    catch_discover_tests(pulp-test-standalone-contract-editor-sdl
+        TEST_SPEC "[standalone-sdl-window]"
+        PROPERTIES LABELS gui)
 endif()
 
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or
