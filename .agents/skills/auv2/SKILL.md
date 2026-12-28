@@ -333,6 +333,9 @@ per plug-in, and the factory class is exported. Things to keep straight:
   The request is the session's pending editor-origin request, so the transaction
   acknowledges it through `set_host_size()`: an editor-asked size is exempt from
   the editor's own limits, and the frame follows only if the editor took it.
+- The host may drop the view, or destroy the plug-in, while it resizes. The
+  `request_resize` hook therefore keeps the view until the caller's autorelease
+  pool drains, and the session checks that it still exists after the hook.
 - A host that resizes the container by hand goes through
   `ContractEditorSession::set_host_size()` in `-setFrameSize:`, as VST3
   `onSize` and CLAP `set_size` do: the editor takes a size inside its
