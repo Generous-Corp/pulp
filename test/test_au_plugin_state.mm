@@ -5556,8 +5556,7 @@ TEST_CASE("AU v2 reports what a class-info owner flags while restoring its own k
     pulp::format::au::PulpAUEffect saver(nullptr);
     CFPropertyListRef saved = nullptr;
     REQUIRE(saver.SaveState(&saved) == noErr);
-    auto* with_own =
-        CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(saved));
+    auto* with_own = CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(saved));
     CFDictionarySetValue(with_own, CFSTR("own-key"), CFSTR("payload"));
     // Only the owner's key: the Pulp blob is missing.
     auto* only_own = CFDictionaryCreateMutableCopy(nullptr, 0, with_own);
