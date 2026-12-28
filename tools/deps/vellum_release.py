@@ -224,7 +224,8 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
 
     The release must be immutable. SHA256SUMS must list the SDK archive. The
     gpu-runtime archive's digest comes from SHA256SUMS or a checksum file of
-    its own (gpu_checksum_names), and all that list it must agree. Every
+    its own (gpu_checksum_names), and all that list it must agree. A file named
+    for the platform must list that platform's archive. Every
     asset used must be served from the release's own download URL and carry the
     sha256 digest GitHub records for it; the checksum files must hash to theirs,
     and each archive's must equal the checksum the release publishes.
@@ -279,6 +280,8 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
             side = parse_sums(text_of(sidecar))
             if gpu_name in side:
                 expected_gpu.add(side[gpu_name])
+            elif sidecar != GPU_SIDECAR:
+                raise Refusal(f"{sidecar} does not list {gpu_name}")
     if len(expected_gpu) > 1:
         raise Refusal(f"SHA256SUMS and {' or '.join(sidecars)} disagree on {gpu_name}")
     if expected_gpu:
@@ -287,5 +290,6 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         raise Refusal(f"neither SHA256SUMS nor {' or '.join(sidecars)} lists {gpu_name}")
     for name, digest in digests.items():
         if name in assets and recorded(name) != digest:
-            raise Refusal(f"{name}: SHA256SUMS says {digest}, GitHub records {recorded(name)}")
+            source = "SHA256SUMS" if name in sums else "its checksum file"
+            raise Refusal(f"{name}: {source} says {digest}, GitHub records {recorded(name)}")
     return Release(tag, assets, digests)

@@ -793,11 +793,11 @@ python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 It reads the release read-only (`--ghread` routes the API calls through the
 `ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
 downloads the SDK and gpu-runtime archives into a temporary directory and hashes
-them (never extracting), dereferences the tag to its commit, and hashes
+them (it unpacks only the SDK, for its manifest digest), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
 `SHA256SUMS` or the archive's own checksum file (`vellum-gpu-runtime.sha256` for
-darwin-arm64, `vellum-gpu-runtime-<platform>.sha256` for the others); if none lists
-it, or two disagree, it refuses. The release must be immutable and
+darwin-arm64, `vellum-gpu-runtime-<platform>.sha256` for the others). It refuses if
+none lists the archive, two disagree, or a platform's file omits its archive. The release must be immutable and
 GitHub's per-asset SHA-256 digests must agree with the published checksums. The
 reviewer still verifies release authorship. Drop `--dry-run` after the preview
 passes to write the coordinated pin. Only after every check passes does it
