@@ -598,6 +598,7 @@ std::unique_ptr<pulp::format::Processor> create_many_param_processor() {
 class OwnedRestoreEffect : public pulp::format::au::PulpAUEffect {
   public:
     using PulpAUEffect::PulpAUEffect;
+    bool owned_restore_called = false;
 
   protected:
     OSStatus restore_owned_plugin_state(CFPropertyListRef) override {
@@ -606,6 +607,8 @@ class OwnedRestoreEffect : public pulp::format::au::PulpAUEffect {
                             &context) == noErr);
         REQUIRE(context.processor != nullptr);
         auto* processor = static_cast<pulp::format::Processor*>(context.processor);
+        owned_restore_called = true;
+        static_cast<TestAUManyParamProcessor*>(processor)->plugin_state = "owned-restored";
         processor->flag_state_dirty();
         return noErr;
     }
@@ -5523,6 +5526,19 @@ TEST_CASE("AU compact state omits the payload for a processor that owns its clas
         CFRelease(again);
     }
 
+    SECTION("an omitted payload loaded by a non-owning processor preserves dirty state") {
+        g_many_owns_class_info_payload = false;
+        pulp::format::au::PulpAUEffect loader(nullptr);
+        auto* proc = g_last_effect_processor;
+        proc->plugin_state = "live-payload";
+        proc->flag_state_dirty();
+        REQUIRE(loader.RestoreState(saved) == noErr);
+        CHECK(proc->plugin_state == "live-payload");
+        CHECK(proc->state_dirty_pending());
+        proc->consume_state_dirty_flag();
+        g_many_owns_class_info_payload = true;
+    }
+
     CFRelease(saved);
     g_many_owns_class_info_payload = false;
 }
@@ -5539,11 +5555,13 @@ TEST_CASE("AU v2 class-info owner restore suppresses its post-base dirty flag",
 
     OwnedRestoreEffect loader(nullptr, create_many_param_processor);
     REQUIRE(loader.RestoreState(saved) == noErr);
+    CHECK(loader.owned_restore_called);
     pulp::format::au::PulpEditorContext context{};
     REQUIRE(loader.GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global,
                                0, &context) == noErr);
     REQUIRE(context.processor != nullptr);
     auto* processor = static_cast<pulp::format::Processor*>(context.processor);
+    CHECK(static_cast<TestAUManyParamProcessor*>(processor)->plugin_state == "owned-restored");
     CHECK_FALSE(processor->state_dirty_pending());
     processor->flag_state_dirty();
     CHECK(processor->state_dirty_pending());

@@ -833,7 +833,9 @@ struct Decoded {
 /// Pulp `RestoreState` sees the parameters already applied, which is the order
 /// the tests pin.
 /// The adapter invokes the subclass's owned-state hook before the scope ends,
-/// so flags raised by that restore stay suppressed.
+/// so flags raised by that restore stay suppressed. Existing subclasses that
+/// override `RestoreState` remain source-compatible; migrate that override's
+/// owned-payload work into this hook to receive the in-scope suppression.
 ///
 /// Attach Pulp's serialized state to the AU class-info dictionary the base
 /// class produced. Takes ownership semantics identical to `AUBase::SaveState`:

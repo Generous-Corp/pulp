@@ -1009,7 +1009,7 @@ OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, Stat
                 return owner_result;
         }
         if (out_applied)
-            *out_applied = true;
+            *out_applied = !decoded.payload_omitted || processor.class_info_owns_plugin_state();
         return noErr;
     }
 

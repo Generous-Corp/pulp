@@ -364,7 +364,7 @@ public:
     }
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
-    OSStatus RestoreState(CFPropertyListRef plist) final;
+    OSStatus RestoreState(CFPropertyListRef plist) override;
     /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
     void publish_state_dirty() {
         state_dirty_.poll();
