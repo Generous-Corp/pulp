@@ -246,6 +246,9 @@ exec /usr/bin/find "$@"
         framework = contents / "Frameworks/three\nfour.framework"
         library.touch()
         framework.mkdir()
+        # Match the other fixtures even under a group-writable umask.
+        library.chmod(0o644)
+        framework.chmod(0o755)
         self._tool("codesign", r"""
 printf '%s\0' "${!#}" >> "$CALLS"
 # A signer that reads stdin must not consume the remaining paths.
