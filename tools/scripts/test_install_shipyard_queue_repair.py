@@ -493,7 +493,7 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
             with self.subTest(outcomes=outcomes), tempfile.TemporaryDirectory() as td:
                 result, root = self._run(Path(td), list(outcomes))
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                self.assertEqual("2", (root / "count").read_text())
+                self.assertEqual("2", (root / "count").read_text(encoding="utf-8"))
                 self.assertFalse((root / "destination-present").exists())
 
     def test_terminal_http_failure_is_not_retried_and_leaves_no_destination(self) -> None:
@@ -502,7 +502,7 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
                 attempts = [outcome] if outcome == "404" else [outcome] * 5
                 result, root = self._run(Path(td), attempts)
                 self.assertEqual(2, result.returncode)
-                self.assertEqual(str(len(attempts)), (root / "count").read_text())
+                self.assertEqual(str(len(attempts)), (root / "count").read_text(encoding="utf-8"))
                 self.assertFalse((root / "destination-present").exists())
                 self.assertNotIn("stub upstream installer", result.stdout)
 
