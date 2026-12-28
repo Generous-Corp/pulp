@@ -1,7 +1,9 @@
 #include "detail/gpu_neural_model.hpp"
+#include "detail/gpu_a2_session_access.hpp"
 
 #include <pulp/gpu_audio/gpu_neural_model.hpp>
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -142,6 +144,27 @@ GpuNeuralModelResult make_gpu_neural_model(const GpuNeuralModelRequest& request)
             inner.backend = detail::make_wavenet_streaming_backend(
                 *request.wavenet_gpu, static_cast<std::uint32_t>(seams.size()),
                 request.gpu_max_inflight);
+        }
+        if (request.a2_gpu != nullptr) {
+            if (request.wavenet_gpu != nullptr || request.family != NeuralFamily::Custom ||
+                seams.size() != 1 || request.a2_gpu->sample_rate != m.sample_rate_hz ||
+                request.a2_gpu->block_size != request.block_size ||
+                !detail::GpuA2SessionAccess::valid_weight_storage(request.a2_gpu->kind,
+                                                                  request.a2_gpu->weights.data(),
+                                                                  request.a2_gpu->weights.size()) ||
+                request.a2_gpu->slots < 2 || request.a2_gpu->slots > 64)
+                return {{}, GpuNeuralModelError::UnsupportedBackend};
+            for (const auto weight : request.a2_gpu->weights)
+                if (!std::isfinite(weight))
+                    return {{}, GpuNeuralModelError::UnsupportedBackend};
+            inner.backend =
+                std::make_unique<detail::A2StreamingBackend>(detail::A2StreamingBackend::Config{
+                    .session = *request.a2_gpu,
+                    .max_inflight = request.gpu_max_inflight,
+                    .model_id = std::string(m.model_id),
+                    .architecture = std::string(m.architecture),
+                    .model_version = std::string(m.model_version),
+                    .artifact_sha256 = std::string(m.artifact_sha256)});
         }
         auto build = detail::make_neural_model(std::move(inner));
         if (!build)

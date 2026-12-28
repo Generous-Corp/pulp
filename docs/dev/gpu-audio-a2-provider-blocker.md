@@ -38,6 +38,9 @@ Most of the other fault cases use staged memory only.
 
 `GpuA2Session` runs one A2 stream over this provider. It is a diagnostic,
 uncalibrated interface: it accepts work without knowing whether the GPU can
-meet a realtime deadline. There is no dispatcher, no realtime qualification,
-and no product selects this program. The CPU model stays the default
-everywhere.
+meet a realtime deadline.
+
+`GpuNeuralModelRequest::a2_gpu` connects that session to the neural node. No
+calibration exists yet, so the node always runs its CPU model and reports
+Degraded. Only tests can run A2 on the GPU through the node. There is no
+realtime qualification, and no product selects A2 on the GPU.
