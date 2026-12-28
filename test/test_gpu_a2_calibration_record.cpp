@@ -182,7 +182,7 @@ TEST_CASE("An A2 record from another build, machine or model is refused with its
     CHECK(device_ids("7", "7", 7, 7) == A2Refusal::None);
     // With several things wrong, the first cause in the enum is reported.
     CHECK(refusal([](Target& t) {
-              t.slots = 3;
+              t.gpu_name = "Another GPU";
               t.macos_build = "00A001";
           }) == A2Refusal::WrongMacosBuild);
 

@@ -139,7 +139,7 @@ validate_gpu_audio_capability(const GpuAudioCapabilityReport& capability) noexce
         static_cast<std::uint8_t>(capability.recovery_policy) >
             static_cast<std::uint8_t>(GpuAudioRecoveryPolicy::AutoReacquire) ||
         static_cast<std::uint8_t>(capability.unavailable_reason) >
-            static_cast<std::uint8_t>(GpuAudioUnavailableReason::NoDeviceLayer))
+            static_cast<std::uint8_t>(GpuAudioUnavailableReason::NotCalibrated))
         return {Error::InvalidEnumValue};
 
     if (!capability.prepared) {
