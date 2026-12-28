@@ -572,6 +572,23 @@ yaml_unavailable() {
 
 echo "gates: base = $BASE" >&2
 
+# First, because it takes seconds and the exact check runs minutes later
+# ("generated test manifests" below, which stays the authority). It fails only
+# for a script the change maps or unmaps, as that stage and the pre-push hook
+# do, and prints the command that regenerates the files.
+SURFACE_FAMILIES="$ROOT/tools/scripts/changed_surface_script_families.py"
+if [ -f "$SURFACE_FAMILIES" ]; then
+    echo "" >&2
+    stage_begin "changed-surface families, quick prediction"
+    echo "▸ changed-surface script families, quick prediction (no build)" >&2
+    # Exit 2 means that it could not predict: the later stage decides then.
+    families_rc=0
+    "$PYTHON" "$SURFACE_FAMILIES" --repo-root "$ROOT" --static --base "$BASE" >&2 || families_rc=$?
+    if [ "$families_rc" -eq 1 ]; then
+        gate_fail "changed-surface script families"
+    fi
+fi
+
 echo "" >&2
 stage_begin "shipyard PR stall-watchdog self-tests"
 echo "▸ shipyard PR stall-watchdog self-tests" >&2

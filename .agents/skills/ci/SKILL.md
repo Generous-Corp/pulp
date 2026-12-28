@@ -75,6 +75,10 @@ on a real PR. Do them in order.
    it build-free; its families prediction can still fail.
    The refused heavy half is listed as NOT CHECKED, so the verdict reads "not a
    full pass" rather than "safe to push". The cheap gates still run.
+   The first gate is the build-free families prediction (seconds). It fails for a
+   script the change maps or unmaps, and prints the command that regenerates the
+   files; for a script with other readers it prints the command and goes on. The
+   configured check in "generated test manifests" stays the authority.
    Before any gate runs, `gates_preflight.py` checks every prerequisite once and
    prints one list with the exact fix command for each: a shallow clone
    (`git fetch --unshallow`), the `pulp-gpu-ledger` merge driver and hooks path
