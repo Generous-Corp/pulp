@@ -53,7 +53,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check out once more
-        if: steps.checkout.outcome != 'success'
+        # Keep this step unconditional so the merge-group validation path has
+        # no conditional escape hatch; a successful first checkout is safely
+        # refreshed, while a timed-out checkout gets one deterministic retry.
         timeout-minutes: 5
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
