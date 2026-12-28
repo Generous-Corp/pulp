@@ -1638,8 +1638,8 @@ def _infer_port_roles(inv: dict) -> None:
     explanation cannot disagree about what a cable is. A cartographed role
     always wins: this only fills silence.
     """
-    for plug in inv.values():
-        for mod in plug.get("modules", {}).values():
+    for plugin, plug in inv.items():
+        for model, mod in plug.get("modules", {}).items():
             tags = mod.get("tags") or []
             for names_key, roles_key in (("inputs", "roles_in"),
                                          ("outputs", "roles_out")):
@@ -1647,6 +1647,15 @@ def _infer_port_roles(inv: dict) -> None:
                 if not names or mod.get(roles_key):
                     continue
                 kind = "in" if names_key == "inputs" else "out"
+                if (kind == "out" and plugin == "Fundamental"
+                        and plug.get("version") == "2.6.4"
+                        and model == "VCO2"
+                        and names == ["Wavetable"]
+                        and has_tag(tags, OSC_TAGS)
+                        and not has_tag(tags, LFO_TAGS)):
+                    mod[roles_key] = ["Audio"]
+                    mod[roles_key + "_inferred"] = True
+                    continue
                 roles = [infer_port_role(n, tags, kind) for n in names]
                 # Delay's "Mix" is a modulation input, unlike its "Mix"
                 # output. A separate audio jack and matching depth knob
