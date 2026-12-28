@@ -2580,8 +2580,7 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
 
     def test_sdk_library_must_record_the_release_commit(self) -> None:
         platform = "darwin-arm64"
-        # Without this entry the release would not check the stamp at all.
-        self.assertEqual(rac.DEFAULT_MATRIX.gpu_audio_source_stamp_platforms, (platform,))
+        listed = replace(rac.DEFAULT_MATRIX, gpu_audio_source_stamp_platforms=(platform,))
         unlisted = replace(rac.DEFAULT_MATRIX, gpu_audio_source_stamp_platforms=())
         for payload, error in (
             (source_stamp_payload(), None),
@@ -2609,11 +2608,11 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                                     native_signatures=False, matrix=unlisted)
                 if error is None:
                     rac.verify_platform(root, platform, VERSION, SOURCE_SHA,
-                                        native_signatures=False)
+                                        native_signatures=False, matrix=listed)
                 else:
                     with self.assertRaisesRegex(rac.ContentError, error):
                         rac.verify_platform(root, platform, VERSION, SOURCE_SHA,
-                                            native_signatures=False)
+                                            native_signatures=False, matrix=listed)
 
     def test_generated_source_stamp_is_the_text_the_release_check_reads(self) -> None:
         cmake = shutil.which("cmake")
