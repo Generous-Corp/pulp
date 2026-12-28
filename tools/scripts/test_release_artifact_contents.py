@@ -5133,7 +5133,7 @@ class ProductionVellumModeSdk(unittest.TestCase):
     PLATFORM = "darwin-arm64"
     # The libraries PULP_UI_FROM_VELLUM_IN_TREE leaves out of the SDK.
     STEMS = {
-        "pulp-bundled-fonts", "pulp-canvas", "pulp-design-import",
+        "pulp-bundled-fonts", "pulp-bundled-noto-color-emoji", "pulp-canvas", "pulp-design-import",
         "pulp-design-import-audio-pack", "pulp-render", "pulp-standalone",
         "pulp-standalone-native", "pulp-view", "pulp-view-audio", "pulp-view-core",
         "pulp-view-graph-editor", "pulp-view-native", "pulp-view-platform",
@@ -5176,6 +5176,40 @@ class ProductionVellumModeSdk(unittest.TestCase):
         self.assertIn(dropped, members)
         with self.assertRaisesRegex(rac.ContentError, "missing SDK product.*libpulp-format"):
             self.verify(members - {dropped})
+
+    def test_linux_requires_bridge_archives_only_for_vellum_mode(self) -> None:
+        bridges = {f"pulp-sdk/lib/libpulp-vellum{suffix}.a"
+                   for suffix in ("", "-audio", "-components", "-scripted")}
+        for platform in ("linux-x64", "linux-arm64"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                _, legacy_members = make_platform(root, platform)
+                self.assertTrue(bridges.isdisjoint(legacy_members))
+                rac.verify_cli_archive(root / rac.cli_asset_name(platform), platform, VERSION)
+                archive = root / rac.sdk_asset_name(platform)
+                rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA)
+
+                members = set(rac.required_sdk_members(platform, rac.DEFAULT_MATRIX, VERSION, True))
+                self.assertTrue(bridges <= members)
+                self.assertNotIn("pulp-sdk/lib/libpulp-bundled-noto-color-emoji.a", members)
+                mode = vellum_mode_sdk_overrides(platform)
+                write_archive(archive, members, as_zip=False, platform=platform, payload_overrides=mode)
+                rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA)
+
+                dropped = "pulp-sdk/lib/libpulp-vellum-scripted.a"
+                write_archive(archive, members - {dropped}, as_zip=False, platform=platform,
+                              payload_overrides=mode)
+                with self.assertRaisesRegex(rac.ContentError, "missing SDK product.*libpulp-vellum-scripted"):
+                    rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA)
+
+                old_doc = json.loads(rac.DEFAULT_MATRIX_PATH.read_text(encoding="utf-8"))
+                del old_doc["ui_from_vellum_platform_library_stems"]
+                old_doc["ui_from_vellum_absent_library_stems"].remove("pulp-bundled-noto-color-emoji")
+                old_path = root / "old-matrix.json"
+                old_path.write_text(json.dumps(old_doc), encoding="utf-8")
+                old = rac.ProductMatrix.load(old_path)
+                write_archive(archive, legacy_members, as_zip=False, platform=platform)
+                rac.verify_sdk_archive(archive, platform, VERSION, SOURCE_SHA, old)
 
 
 class StandaloneHostCapabilityMarkers(unittest.TestCase):

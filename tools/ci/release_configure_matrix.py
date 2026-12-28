@@ -181,6 +181,8 @@ SCOPE_GLOBS = (
     "tools/scripts/fetch_skia_for_release.py",
     "tools/scripts/prepare_node_runtime.py",
     "tools/scripts/release_build_matrix.py",
+    "tools/scripts/release_vellum_sdk.sh",
+    "tools/scripts/bundle_vellum_sdk.py",
     "tools/scripts/release_product_matrix.json",
     "tools/scripts/release_artifact_contents.py",
 )

@@ -321,6 +321,10 @@ configured capability-handoff floor. The surface ledger, surface schema, legacy
 baseline, and contract history are maintenance artifacts and must not be
 installed.
 
+The Vellum SDK install check uses the lock selected at configure time. Keep
+that lock available through install so a hosted Linux trial can verify its
+pin from a clean checkout.
+
 When adding an installed SDK library in `PulpInstallRules.cmake`, register its
 archive stem in `release_product_matrix.json` and classify every newly covered
 public header here in the same change. A successful CMake export alone does not

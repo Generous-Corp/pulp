@@ -353,6 +353,19 @@ including the Intel `darwin-x64` CLI+SDK pair, which is now a REQUIRED leg
 | `pulp-sdk-windows-x64.tar.gz` | " |
 | `SHA256SUMS` | SHA-256 manifest for every user-facing release asset above; `pulp upgrade` and `pulp sdk install` fetch it and refuse to extract an archive whose digest differs (see `checksum_manifest_floor` in `release_product_matrix.json`) |
 
+Both Linux SDK legs have a Vellum recipe,
+[release_vellum_sdk.sh](../../tools/scripts/release_vellum_sdk.sh), and use it
+when their source matrix and lock opt in. They currently ship Pulp UI. CMake
+resolves the platform pin and stages the verified SDK, the bundle step adds the
+integrations and merged notice, and the staging check compares all paths, bytes,
+modes and links with the pinned archive. The recipe also checks ELF
+loader paths, SONAME entries and the glibc limit: 2.35 for x64, 2.39 for ARM64,
+the versions the legs build with. It links and runs a
+headless consumer from the extracted SDK archive. The
+[Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
+steps from a clean checkout with the release toolchain installed. UI launch
+coverage is still open. See the [cutover checklist](vellum-release-cutover-checklist.md).
+
 ### Platform names and Intel testing
 
 The platform token is part of the public filename and is deliberately stable:
