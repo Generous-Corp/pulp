@@ -663,7 +663,7 @@ no-op and exits 0 so cross-platform scripts do not need OS conditionals.
 
 Checks are platform-gated — only relevant checks run on each OS:
 - **macOS**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, AudioUnitSDK, optional AAX SDK/validator, build state
-- **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, build state
+- **Linux**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, ALSA dev headers, X11 and fontconfig dev headers, build state
 - **Windows**: git, compiler, CMake, git-lfs, LFS files, VST3 SDK, optional AAX SDK/validator, build state
 
 Mode-specific checks:
@@ -1456,8 +1456,10 @@ pulp design --build-dir /tmp/pulp-design-parity-build
 ```
 
 `pulp design` now configures/builds `pulp-design-tool` on demand before launch. When run inside
-a Pulp checkout it loads `examples/design-tool/design-tool-core.js` from that checkout and builds
-into that checkout's `build/` directory. The design-tool UI is split across `design-tool-*.js`
+a Pulp checkout it loads `examples/design-tool/design-tool-core.js` from that checkout. It builds in
+that checkout's `build/` when that is already configured with Pulp's own UI, and otherwise in
+`build-design/`, configured with `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF`, because the tool cannot be
+built on Vellum's UI. The design-tool UI is split across `design-tool-*.js`
 concern modules; the entry module is the path you pass, and the host loads its sibling modules in
 order from the same directory.
 
@@ -2489,11 +2491,15 @@ positive-octave ratio may select an available mip. Loop, reverse, non-exact, and
 missing-level cases stay on the base source and use the normal interpolation or
 ratio-tracking-sinc policy.
 
+For CLAP, `plugin-inspect` reports the selected descriptor's instrument and effect flags. The input and output counts are the channel widths of the first declared audio ports. A synth with no audio input reports zero inputs. A synth that also accepts external audio reports its declared input width. When the instance lacks an audio ports extension, the host retains the supplied channel counts, which default to stereo. When a missing ID falls back to the first descriptor, the host discards the previous plug-in's cached channel counts.
+
+Routing tools should read `PluginSlot::info()` after loading. Even when the ID matches, Pulp refreshes MIDI input, MIDI output and sidechain flags from the selected plug-in. A note-effect descriptor can supply MIDI flags when note ports are unavailable. If the instance exposes note ports, the first port in each direction must support CLAP notes or MIDI for that direction to be available.
+
 `plugin-inspect` and `render` load arbitrary vendor code only in disposable child processes with bounded timeouts. This is crash/hang containment, not a security sandbox for malicious software. `plugin-inspect` is the discovery step; its parameter IDs and plain-domain ranges feed `render`.
 
 `render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]` or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
 
-**`--param` and `--initial-param` values are in the PLAIN parameter domain** (the parameter's native `min..max`), **not normalized `[0,1]`**. An `@frame` suffix on `--param` delivers the change sample-accurately (LV2 control ports remain block-rate by format contract). Use `--in-channels 0` for instruments.
+**`--param` and `--initial-param` values are in the PLAIN parameter domain** (the parameter's native `min..max`), **not normalized `[0,1]`**. An `@frame` suffix on `--param` delivers the change sample-accurately (LV2 control ports remain block-rate by format contract). For CLAP instruments without an audio input, `render` selects zero input channels automatically when the input signal is silence. This includes MIDI-only renders. An explicit `--in-channels` or an audio source still has to match the plug-in. Use `--in-channels 0` to request a zero-input render explicitly.
 
 #### Proving reported latency (`--latency-report`)
 
@@ -2730,6 +2736,11 @@ samples.
 **Status**: usable
 
 Manage the pinned Pulp SDK installation at `~/.pulp/sdk*/` used by standalone projects. `pulp create` and `pulp build` already pull the SDK in transparently when needed; `pulp sdk` is the explicit control surface.
+
+The SDK public-surface policy explains what belongs in the shared SDK and what
+belongs in a consumer repository. Read
+[`SDK public surface`](sdk-public-surface.md) before adding an installed public
+header or changing the consumption inventory.
 
 ```bash
 pulp sdk                                      # Show help

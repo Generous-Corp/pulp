@@ -200,11 +200,18 @@ TEST_CASE("PluginScanner default paths match platform format support",
     REQUIRE(lv2.empty());
 #elif defined(_WIN32)
     auto vst3 = PluginScanner::default_paths(PluginFormat::VST3);
+    auto clap = PluginScanner::default_paths(PluginFormat::CLAP);
     auto au = PluginScanner::default_paths(PluginFormat::AudioUnit);
 
+    // The user's own folder first, then the one for all users.
     REQUIRE(vst3.size() == 2);
-    REQUIRE(vst3[0].find("VST3") != std::string::npos);
-    REQUIRE(au.size() == 2);
+    REQUIRE(vst3[0].ends_with("\\Programs\\Common\\VST3"));
+    REQUIRE(vst3[1] == "C:\\Program Files\\Common Files\\VST3");
+    REQUIRE(clap.size() == 2);
+    REQUIRE(clap[0].ends_with("\\Programs\\Common\\CLAP"));
+    REQUIRE(clap[1] == "C:\\Program Files\\Common Files\\CLAP");
+    // Audio Units exist on Apple systems only.
+    REQUIRE(au.empty());
 #elif defined(__linux__)
     auto vst3 = PluginScanner::default_paths(PluginFormat::VST3);
     auto clap = PluginScanner::default_paths(PluginFormat::CLAP);

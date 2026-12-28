@@ -27,7 +27,7 @@ class WidgetBridgeApiGeneratorTest(unittest.TestCase):
         self.assertIn("var exec: PulpBridgeExecGlobals['exec'] | undefined;", dts)
         self.assertIn("export type PulpBridgeGlobals<C extends PulpBridgeCapability = never>", dts)
         self.assertRegex(dts, r"loadFont:\s+\(path: string\) => boolean;")
-        self.assertRegex(dts, r"registerFont:\s+\(family: string, path: string\) => boolean;")
+        self.assertRegex(dts, r"registerFont:\s+\(family: string, path: string, weightMin\?: number, weightMax\?: number\) => boolean;")
         self.assertRegex(dts, r"setSvgViewBox:\s+\(id: string, width: number, height: number\) => void;")
         self.assertRegex(dts, r"setCornerRadius:\s+\(id: string, corner: 'All' \| 'TopLeft' \| 'TopRight' \| 'BottomLeft' \| 'BottomRight' \| string, radius: number\) => void;")
         self.assertRegex(dts, r"setKnobSpriteCore:\s+\(id: string, coreX: number, coreY: number, coreWidth: number, coreHeight: number\) => void;")

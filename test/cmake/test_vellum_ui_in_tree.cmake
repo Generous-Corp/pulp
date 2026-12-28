@@ -783,6 +783,22 @@ if(SCENARIO STREQUAL "guards")
     _expect("${_text}" "gpu-device owner=static" "the GPU owner mark on the alias's real target")
     _expect("${_text}" "view provider=vellum" "the Vellum UI provider mark on pulp::view")
 
+    set(_wrong_root "${FIXTURE_DIR}/wrong-root")
+    file(REMOVE_RECURSE "${_wrong_root}")
+    file(WRITE "${_wrong_root}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.25)\n"
+        "project(pulp_vellum_ui_in_tree_wrong_root LANGUAGES NONE)\n"
+        "set(PULP_ROOT_DIR \"/not/pulp\")\n"
+        "set(PULP_UI_FROM_VELLUM_IN_TREE ON)\n"
+        "include(\"${_module}\")\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${_wrong_root}" -B "${_wrong_root}/build"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _text ERROR_VARIABLE _err)
+    string(APPEND _text "${_err}")
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "guards: accepted an include from outside PULP_ROOT_DIR:\n${_text}")
+    endif()
+    _expect("${_text}" "must be included from PULP_ROOT_DIR" "the module's include-root assertion")
+
     _fixture(view-core "${_vellum}${_in_tree}add_library(pulp-view-core INTERFACE)\n${_define}" _rc _text)
     if(_rc EQUAL 0)
         message(FATAL_ERROR "guards: configured with pulp-view-core defined:\n${_text}")
@@ -1194,6 +1210,33 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     if(NOT _recorded_manifest STREQUAL _manifest_digest)
         message(FATAL_ERROR "sdk-provenance: the record names manifest ${_recorded_manifest}, not the anchored ${_manifest_digest}")
     endif()
+    # The same steps as an install runs them: from a script that sets no
+    # policies, as a generated cmake_install.cmake does. This file sets them, so
+    # the calls above cannot see a step that needs one on CMake 3.
+    set(_plain "${_root}/installs/plain/0.9.1")
+    file(REMOVE_RECURSE "${_plain}")
+    file(COPY "${_staged}/" DESTINATION "${_plain}/sdk")
+    set(_steps "${PULP_SOURCE_DIR}/integrations/pulp-vellum/cmake/PulpVellumSdkInstall")
+    file(WRITE "${_root}/plain-install.cmake"
+        "set(PULP_VELLUM_SDK_ROOT \"${_staged}\")\n"
+        "set(PULP_VELLUM_SDK_VERSION 0.9.1)\n"
+        "set(PULP_VELLUM_SDK_DEST \"${_plain}\")\n"
+        "set(PULP_VELLUM_LOCK_PLATFORM darwin-arm64)\n"
+        "set(PULP_VELLUM_LOCK_FILE \"${_root}/pulp.lock\")\n"
+        "include(\"${_steps}Check.cmake\")\n"
+        "include(\"${_steps}Archive.cmake\")\n"
+        "include(\"${_steps}Record.cmake\")\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_root}/plain-install.cmake"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "sdk-provenance: the install steps failed without policies set:\n${_out}${_err}")
+    endif()
+    file(READ "${_plain}/pulp-vellum-provenance.json" _json)
+    string(JSON _got GET "${_json}" source)
+    if(NOT _got STREQUAL "pinned-release")
+        message(FATAL_ERROR "sdk-provenance: the install steps recorded ${_got}:\n${_json}")
+    endif()
+    message(STATUS "sdk-provenance: the install steps run without policies set")
     _provenance_expect("a lock without the manifest anchor" "${_staged}" "${_copy}" "${_root}/unanchored.lock" local OFF "no vellum.sdk_manifest_digest")
     # The forgery the anchor closes: a staging whose file and manifest line were
     # changed together, so the copy matches the manifest beside it exactly.
@@ -1228,9 +1271,18 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     file(WRITE "${_root}/elsewhere/core.hpp" "#pragma once\n")
     file(REMOVE_RECURSE "${_linked_copy}/sdk/include/vellum")
     file(CREATE_LINK "${_root}/elsewhere" "${_linked_copy}/sdk/include/vellum" SYMBOLIC)
-    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "resolves outside the installed tree")
+    # Windows refuses the same copy one check later, because the link itself is
+    # not an entry of the release.
+    set(_linked_reason "resolves outside the installed tree")
+    if(CMAKE_HOST_WIN32)
+        set(_linked_reason "sdk/include/vellum is not part of the staged release")
+    endif()
+    _provenance_expect("a symlinked parent directory" "${_staged}" "${_linked_copy}" "${_root}/other.lock" local OFF "${_linked_reason}")
     _provenance_expect("a staged release that is not the pin" "${_staged}" "${_copy}" "${_root}/other.lock" release ON)
 
+    # Windows files have no such permission bits, so the policy and its cases
+    # apply to the other systems only.
+    if(NOT CMAKE_HOST_WIN32)
     # Modes: the manifest records none, so the copy's permissions are checked
     # against a policy.
     # Each forbidden bit on its own, on an entry whose owner-execute bit
@@ -1304,6 +1356,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: a group-writable file among bracket-named directories was not found (reason '${_bracket_reason}')")
     endif()
     message(STATUS "sdk-provenance: bracket-named directories do not hide a later entry's mode")
+    endif() # NOT CMAKE_HOST_WIN32
     # Every control character in a reason's path stays valid JSON.
     set(_ctl "")
     foreach(_code RANGE 1 31)
@@ -1318,6 +1371,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: control characters did not round-trip through JSON (${_ctl_error})")
     endif()
     message(STATUS "sdk-provenance: every control character round-trips through JSON")
+    if(NOT CMAKE_HOST_WIN32)
     _provenance_copy("${_staged}" exec-header _copy)
     file(CHMOD "${_copy}/sdk/include/vellum/core.hpp" FILE_PERMISSIONS OWNER_READ OWNER_WRITE
         OWNER_EXECUTE GROUP_READ WORLD_READ)
@@ -1362,6 +1416,7 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
         message(FATAL_ERROR "sdk-provenance: the umask 002 install failed:\n${_out}${_err}")
     endif()
     _provenance_expect("an install under umask 002" "${_staged}" "${_umask_proj}/prefix/v/0.9.1" "${_root}/pulp.lock" pinned-release ON)
+    endif() # NOT CMAKE_HOST_WIN32
 
     _provenance_copy("${_staged}" dylib _copy)
     file(APPEND "${_copy}/sdk/lib/libvellum-core.1.dylib" "patched\n")
@@ -1433,6 +1488,19 @@ elseif(SCENARIO STREQUAL "sdk-provenance")
     pulp_vellum_sdk_dedicated_root("${_shared}" _why)
     if(NOT _why MATCHES "lib/libfoo.dylib")
         message(FATAL_ERROR "sdk-provenance: a prefix that also holds libfoo was not refused (${_why})")
+    endif()
+    # A Windows Vellum SDK keeps Skia's text data beside its executables. Any
+    # other file there is still foreign.
+    file(REMOVE "${_shared}/lib/libfoo.dylib")
+    file(WRITE "${_shared}/bin/icudtl.dat" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(_why)
+        message(FATAL_ERROR "sdk-provenance: a Vellum SDK with bin/icudtl.dat was refused: ${_why}")
+    endif()
+    file(WRITE "${_shared}/bin/foo.dat" "\n")
+    pulp_vellum_sdk_dedicated_root("${_shared}" _why)
+    if(NOT _why MATCHES "bin/foo.dat")
+        message(FATAL_ERROR "sdk-provenance: a prefix that also holds bin/foo.dat was not refused (${_why})")
     endif()
     message(STATUS "sdk-provenance: a shared prefix is refused, the staged SDK is not")
 
@@ -2302,8 +2370,8 @@ elseif(SCENARIO STREQUAL "real")
     message(STATUS "real: the mode registers ${_mode_count} of the default ${_default_count} tests; every other one is on the retired list")
 
     # The mode with the tests on and the GPU off: the GPU-only registrations
-    # are compiled out, so their entries (those ending in |PULP_ENABLE_GPU) are
-    # not in force and must neither be held stale nor be asked about, while
+    # are compiled out, so their entries (those whose options, joined with "+",
+    # name PULP_ENABLE_GPU) are not in force and must neither be held stale nor be asked about, while
     # every other entry still is.
     file(REMOVE_RECURSE "${FIXTURE_DIR}/real-on-tests-nogpu")
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${PULP_SOURCE_DIR}"
@@ -2319,7 +2387,7 @@ elseif(SCENARIO STREQUAL "real")
     set(_nogpu_listed "")
     set(_gpu_only 0)
     foreach(_entry IN LISTS PULP_VELLUM_IN_TREE_RETIRED_TESTS)
-        if(_entry MATCHES "\\|PULP_ENABLE_GPU$")
+        if(_entry MATCHES "\\|([A-Z0-9_]+\\+)*PULP_ENABLE_GPU(\\+[A-Z0-9_]+)*$")
             math(EXPR _gpu_only "${_gpu_only} + 1")
             continue()
         endif()

@@ -146,6 +146,11 @@ An AUv3 plugin on iOS ships as an **App Extension** bundled inside a **host app*
 > multi-minute iOS build. Regression test:
 > `test/cmake/test_ios_hostapp_bundle_guard.sh`.
 
+Both helpers put `ThirdPartyNotices.{json,txt}` at the root of their bundle. The
+app links none of the plug-in's code, so `pulp_add_ios_host_app()` names the
+extension in the target's `PULP_NOTICES_EMBEDS` property; the app's list then
+covers it. `test_ios_auv3_configure.sh` checks both lists.
+
 Minimal structure:
 
 ```

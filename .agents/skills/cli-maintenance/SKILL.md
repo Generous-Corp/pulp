@@ -8,6 +8,15 @@ requires:
 
 # CLI Maintenance
 
+## SDK reference documentation
+
+When CLI help documents the shared SDK, keep the reusable public-surface
+boundary visible in `docs/reference/sdk-public-surface.md` and link it from the
+`sdk` section of `docs/reference/cli.md`. Product or example behavior belongs
+to the consuming repository. A docs-only CLI reference update still runs the
+CLI maintenance skill-sync check, so update this note when that boundary or its
+navigation changes.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -22,6 +31,10 @@ exit code. Verify strict import against a Vellum CLI that provides
 Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
+
+For AAX validation, use the shared runner and require a fresh result JSON for
+each selected test. The process exit code and console banner alone cannot
+confirm completion.
 
 ## Plugin benchmark delegation
 
@@ -49,6 +62,9 @@ opposite failure modes:
 - **`optional`** — advisory everywhere, including `pulp doctor`'s exit code. For
   things that are a speedup, not a requirement (e.g. the Google Android CLI
   accelerator).
+  `git-lfs` is optional only outside a source checkout: a project made from an
+  installed SDK has no LFS files, so `pulp create` must work without it. Before
+  adding a required check, ask whether such a project needs the tool.
 - **`release_only`** — still gates `pulp doctor`, but must NOT gate commands
   that merely build or scaffold. For credentials and capabilities needed to
   PUBLISH.
@@ -85,6 +101,12 @@ So a new environment check goes in `cli_doctor_helpers.cpp`, and adding one to
 the Rust crate would ship a check nobody reaches. Verify the split rather than
 assuming it: run the built `./build/pulp doctor` and confirm the C++ check names
 appear in its output.
+
+The Linux development packages an SDK user needs are one table there,
+`kDevPackages`. Each row is checked by preprocessing its headers with the
+compiler, not with `pkg-config`, which a machine with only the documented
+packages does not have. Keep the table and the install lines of
+`docs/guides/platforms/linux.md` the same; the install consumer smoke runs both.
 
 The WidgetBridge doctor row keeps its own list of the generator's input files
 (`input_rels`). When the generator reads a capability table from a new header,
@@ -616,6 +638,15 @@ creates no targets, so link-graph assertions there are vacuous; a link-closure
 proof belongs in an in-tree fixture that calls the real `pulp_add_plugin` (see
 `test/fixtures/no_editor_link_floor`).
 
+### Unpack with the platform tar helper
+
+Git Bash on Windows puts GNU tar first on `PATH`. GNU tar treats
+`C:\x.tar.gz` as a remote path. In C++, pass `pulp::cli::tar_executable()`
+from `tools/cli/tar_program.hpp` to the process API with arguments from
+`pulp::cli::tar_extract_arguments()`. In Rust, use `install::tar_program()`.
+These helpers select `System32\tar.exe` when available on Windows and `tar`
+elsewhere. `chrome_for_testing.rs` still runs a bare `tar`.
+
 ### `pulp graph` is split across `tools/cli/cmd_graph*.cpp`
 
 `cmd_graph.cpp` is the dispatcher, the single-document handlers (inspect,
@@ -829,6 +860,16 @@ failing to compile or linking around it; all but `pulp doctor gpu` and
   become `md-lint`/`md-diff`), and the live tool exits 2 naming `vellum dev`.
 - `pulp validate --screenshot` (`PULP_CLI_VIEW_CAPTURE=0`), which counts as a
   failed check and names `vellum screenshot --bundle B --output editor.png`.
+
+A configure the CLI runs either names the UI or follows the platform's default
+on purpose. `pulp build`, `pulp dev`, `pulp loop`, an in-tree `pulp create`,
+`setup.sh` and `tools/scripts/setup.sh` follow it: they build the developer's
+tree. `pulp ship` carries the UI over from the build directory's cache. These
+name `-DPULP_UI_FROM_VELLUM_IN_TREE=OFF` because what they build needs Pulp's own
+UI: the checkout SDK (`ensure_checkout_sdk`), the `forge-dev` and `trace` SDK
+profiles, and `pulp design`, which uses `build/` only when that already has
+Pulp's own UI and otherwise makes `build-design/`. A new configure of a Pulp
+checkout needs the same choice.
 
 The macros are only defined when 0, and each source defaults it to 1, so the
 default build's compile lines do not change. `cmake-vellum-ui-in-tree-real`
@@ -2317,6 +2358,12 @@ output until the child exits, regressing streaming and parent memory use. The
 shell-out coverage pins both the release-smoke `import-design --help` invocation
 and a literal `%PULP_DELEGATE_EXPAND%` argument so a return to `cmd.exe` fails.
 
+**Close a file before you replace it.** Windows refuses to rename onto a file
+that is still open, even when only this process has it open. An `std::ifstream`
+holds the file until it is destroyed or closed, so call `close()` before
+`std::filesystem::rename` puts the new version in its place. macOS and Linux
+accept the rename, so only a Windows run shows the mistake.
+
 ### A CLI subcommand that renders shells out to `pulp-screenshot`
 
 `pulp design gallery` renders each tagged card by spawning the sibling
@@ -3789,10 +3836,13 @@ Key layout:
   because no released CLI can be upgraded to it yet.
 - **`tools/scripts/build_migration_index.py`** — standalone Python
   codegen. Parses the TOML frontmatter, escapes the Markdown body for
-  a C++ string literal, sorts entries by parsed semver, and writes
+  C++ string literals, sorts entries by parsed semver, and writes
   `tools/cli/generated/migration_index.cpp`. Runs from
   `tools/cli/CMakeLists.txt` via `add_custom_command`; also invokable
-  directly for iteration.
+  directly for iteration. A long text becomes several adjacent literals:
+  MSVC before 14.51 (all of Visual Studio 2022) rejects one of more than
+  16380 bytes, and the hosted release runner has a newer compiler, so CI
+  would not notice.
 - **`tools/cli/migration_index.hpp`** — schema (`MigrationEntry`),
   `EvalContext`, `evaluate_applies_if`, `entries_for_hop`,
   `applicable_entries`, `render_notes_text`, `render_notes_json`.
@@ -3882,6 +3932,13 @@ Plumbing:
 
 Gotchas:
 
+- **Download on Windows through `powershell_download()`**
+  (`tools/cli/powershell_download.hpp`). A plain `Invoke-WebRequest` draws a
+  progress bar that made the SDK take about eight minutes instead of seconds.
+- **Move an unpacked SDK, do not copy it.** `move_directory_contents()`
+  (`tools/cli/move_directory.hpp`) renames it into `~/.pulp/sdk/<version>`, which
+  is on the same volume. A copy writes thousands of files a second time, and on
+  Windows that is a large part of a first `pulp create`.
 - **Don't compare the local filename against the URL filename.** They're
   intentionally different — local pins the version (so cache lookup
   misses on stale tarballs), URL doesn't (because that's the GitHub
@@ -3907,7 +3964,9 @@ Gotchas:
 - **`--profile forge-dev-vellum` is forge-dev in Vellum UI mode.** It passes the six
   Vellum UI mode options (the set CMakeLists.txt requires together) plus
   `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF` and `PULP_VELLUM=pinned`, under its
-  own `forge-vellum-v1` root. Two traps: `PulpVellumResolve.cmake` prefers a
+  own `forge-vellum-v1` root. The other profiles pass
+  `PULP_UI_FROM_VELLUM_IN_TREE=OFF` explicitly, because their validator refuses
+  the mode and the source default can differ per platform. Two traps: `PulpVellumResolve.cmake` prefers a
   Vellum from the caller's `CMAKE_PREFIX_PATH` or `Vellum_DIR` over the pinned
   release, so the configure runs under `env -u` for those (and `PULP_UI`,
   `PULP_VELLUM`); and the C++ validator only reads markers, so the install also
@@ -4585,6 +4644,18 @@ you which one you shipped.
 
 ## `pulp audio render --in-channels/--out-channels` must reach the slot before prepare()
 
+For CLAP, preserve the difference between an omitted input width and an
+explicit `--in-channels 2`. After loading the slot in the worker, a silent
+source with no declared audio inputs can use zero inputs automatically.
+Verify that MIDI renders then match explicit `--in-channels 0` and that
+explicit stereo and non-silent sources still fail on a zero-input plug-in.
+
+When `plugin-inspect` disagrees with cached MIDI or sidechain flags, compare
+the loaded instance with a fresh scan of the same descriptor. Test a matching
+ID with absent port extensions as well as fallback to a different ID. The
+matching load preserves supplied channel widths but clears stale routing
+flags before reading the descriptor and the instance's extensions.
+
 These flags are not just buffer sizing. An AU negotiates its stream format when it is initialized,
 so the requested widths have to be handed to the slot via
 `set_preferred_channel_layout(inputs, outputs)` *before* `slot->prepare(...)`. Without that the AU
@@ -4753,6 +4824,10 @@ rules when touching it:
   talked into a weaker gate set; keep `release_scan_gates_from_cache` in step
   with `pulp_release_artifact_active_gates` in
   `tools/cmake/PulpReleaseArtifactScan.cmake` (same precedence rules).
+  `release_scan_gates` also enforces shipping policy. A development
+  profile may record `PULP_RELOAD_DEV_WATCHER=1` with `PULP_DEV_BUILD=OFF`.
+  The CLI still checks `reload-ship` in that case. Exercise both a clean
+  bundle and a planted watcher marker with the `ship check` shellout test.
 - A guard that does not apply (no scanner, no gate, no cache, a Windows
   host) **says so and proceeds**; one that ran and found a marker **refuses**
   as `forbidden-marker`; one that ran and could not reach a verdict (a

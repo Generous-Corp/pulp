@@ -311,11 +311,8 @@
     {
       "name": "clean-worktree-builds-selftest",
       "argv": [
-        "-m",
-        "unittest",
-        "test_clean_worktree_builds"
+        "{repo}/tools/scripts/test_clean_worktree_builds.py"
       ],
-      "cwd": "{repo}/tools/scripts",
       "timeout": 600.0
     },
     {
@@ -527,6 +524,13 @@
       "name": "deps-cmake-commands-selftest",
       "argv": [
         "{repo}/tools/deps/test_cmake_commands.py"
+      ],
+      "timeout": 120.0
+    },
+    {
+      "name": "deps-license-texts-selftest",
+      "argv": [
+        "{repo}/tools/deps/test_license_texts.py"
       ],
       "timeout": 120.0
     },
@@ -1363,6 +1367,12 @@
       "timeout": 60.0
     },
     {
+      "name": "parallel-unittest-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_parallel_unittest.py"
+      ]
+    },
+    {
       "name": "patched-os-name-path-lint-selftest",
       "argv": [
         "{repo}/tools/scripts/test_patched_os_name_path_lint.py"
@@ -1527,7 +1537,10 @@
       "argv": [
         "{repo}/tools/scripts/test_pulp_ui_deletion_inventory.py"
       ],
-      "timeout": 120.0
+      "timeout": 120.0,
+      "resource_lock": [
+        "pulp_python_heavy_selftests"
+      ]
     },
     {
       "name": "pulp-view-core-include-boundary",
@@ -1678,6 +1691,13 @@
         "{repo}/test/../tools/rack/test_generation_eligibility.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "rack-generation-reliability-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_generation_reliability.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "rack-generator-endings",
@@ -1895,6 +1915,18 @@
       "timeout": 120.0
     },
     {
+      "name": "resolve-runs-on-extra-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_runs_on_extra.py"
+      ]
+    },
+    {
+      "name": "resolve-runs-on-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_resolve_runs_on.py"
+      ]
+    },
+    {
       "name": "review-verdict-workflow-sha-selftest",
       "argv": [
         "{repo}/tools/scripts/test_review_verdict_workflow_sha.py"
@@ -1944,6 +1976,13 @@
       "argv": [
         "{repo}/tools/scripts/test_sdk_consumer_update.py"
       ]
+    },
+    {
+      "name": "sdk-public-surface-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_sdk_public_surface_check.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "sequencer-control-skill-coverage-selftest",

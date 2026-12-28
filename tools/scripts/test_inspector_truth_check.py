@@ -9,6 +9,9 @@ from unittest import mock
 
 import inspector_truth_check
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 class InspectorAuthorityDeletionTests(unittest.TestCase):
     def setUp(self) -> None:

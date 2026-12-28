@@ -61,7 +61,9 @@ message(STATUS "wgpu_runtime_expected=${_expected}")
 
 add_library(InstalledPlugin MODULE plugin.cpp)
 set_target_properties(InstalledPlugin PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugin")
+    # One folder for every generator: Visual Studio would add the configuration
+    # name, and the stale copy planted below would not lie beside the module.
+    LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/plugin>")
 pulp_stage_runtime_dependencies(InstalledPlugin)
 pulp_verify_runtime_dependencies_staged(InstalledPlugin)
 ]=])

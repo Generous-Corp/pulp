@@ -51,6 +51,32 @@ class CrossPlatformCheckConcurrencyTests(unittest.TestCase):
         script = next(s["run"] for s in steps if s.get("id") == "range")
         self.assertIn("runs?status=success&branch=main", script)
 
+    def test_only_linux_arm64_skips_on_the_other_days_cron(self) -> None:
+        document = load()
+        # PyYAML reads the bare `on:` key as True.
+        triggers = document.get("on", document.get(True))
+        crons = [entry["cron"] for entry in triggers["schedule"]]
+        self.assertEqual(crons, ["17 7 * * 1", "17 7 * * 0,2-6"])
+        others = crons[1]
+        skip = f"github.event.schedule != '{others}'"
+        jobs = document["jobs"]
+        self.assertIn(skip, jobs["linux-arm64"]["if"])
+        for name in ("linux", "android", "windows-runner", "windows"):
+            self.assertNotIn("github.event.schedule", jobs[name]["if"], name)
+        # A run that skipped legs must not become the last-green anchor.
+        self.assertIn(f"github.event.schedule == '{others}'", document["run-name"])
+        script = next(
+            s["run"] for s in jobs["tracking-issues"]["steps"] if s.get("id") == "range"
+        )
+        self.assertIn("Cross-platform check [(]without", script)
+
+    def test_a_skipped_leg_leaves_its_tracking_issue_alone(self) -> None:
+        steps = load()["jobs"]["tracking-issues"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Maintain tracking issues")
+        skipped = script.index('if [ "$result" = "skipped" ]; then')
+        self.assertLess(skipped, script.index("gh issue close"))
+        self.assertLess(skipped, script.index("gh issue create"))
+
 
 if __name__ == "__main__":
     unittest.main()

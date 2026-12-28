@@ -3,6 +3,7 @@
 // SharedIoConvolutionProgramSpec lives in the Dawn provider header, which
 // declares no Dawn type and so compiles on every platform.
 #include "dawn_shared_io_provider.hpp"
+#include "shared_io_a2_spec.hpp"
 #include "shared_io_arena.hpp"
 #include "shared_io_convolution_session.hpp"
 #include "shared_io_wavenet_spec.hpp"
@@ -108,6 +109,12 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     // causal history resident in the program, contiguous submit sequences.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
+    // One mono stream per arena-owned program. Reject other instance counts
+    // because the arena identifies a single stream, with contiguous blocks
+    // across all its slots. The scalar reference's causal state resets on
+    // prepare, runtime reprime, and release. Explicit next-position seeding is
+    // deferred with Dawn A2 and is separate from Dawn WaveNet reset_history().
+    std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
     // Diagnostic: the CPU kernel a WaveNet program from this provider runs
     // (block SIMD where the engine covers the topology, else the reference);
     // nullopt for any other program.
@@ -131,6 +138,9 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     bool device_lost() const noexcept override;
     bool can_resume_after_drain() const noexcept override;
     SharedIoProviderIdentity provider_identity() const noexcept override;
+    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
+        return &calibration_identity_;
+    }
     SharedIoProviderCapabilities provider_capabilities() const noexcept override;
     bool drain() noexcept override;
 
@@ -150,6 +160,7 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    const SharedIoProviderIdentity calibration_identity_;
 };
 
 struct CpuSharedIoConvolutionSessionOptions {

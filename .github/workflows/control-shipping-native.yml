@@ -171,7 +171,7 @@ jobs:
           # The release profile (tools/cmake/PulpProfiles.cmake) is the
           # shipped option set release-cli.yml installs its SDK with; the
           # GPU and inspector flags are site-specific and stay beside it.
-          cmake -S . -B build-sdk \
+          cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release \
             -DPULP_ENABLE_GPU=OFF \

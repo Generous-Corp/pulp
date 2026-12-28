@@ -14,8 +14,9 @@ Help users discover, evaluate, and add third-party audio libraries to their Pulp
 Package and license audits read `dependencies` in `tools/deps/manifest.json`.
 Render toolchain candidates live under `render_toolchain_candidates` until
 their provider and lock proofs are ready. The record names the same attested
-releases as the active entries once a candidate is pinned. Use the active dependency entries
-for package attribution.
+releases as the active entries once a candidate is pinned. Use the active
+dependency entries for package attribution. `tools/deps/v8_notices.py --write`
+writes the list of code bundled in V8, so do not edit that part of `NOTICE.md`.
 
 ## When to Use
 
@@ -328,6 +329,19 @@ downloading the assets yourself; a release that publishes no digest of its own
 means the download you hash is the only evidence, so download twice into
 separate empty directories and compare.
 
+### A system library a finished plug-in may not find
+
+The "Pulp Boundary" column in the system-library table of `DEPENDENCIES.md` says
+whether Pulp links the library or opens it at run time. This decides whether a
+plug-in loads on a machine without the library, so keep it true to the CMake.
+
+- A linked library, such as ALSA, must be installed on every user's machine. If
+  it is missing, the plug-in or app does not start.
+- For an optional library, use its headers at build time and `dlopen` it by
+  soname at run time, as `core/audio/platform/linux/jack_api.cpp` does for
+  JACK. Do not also pass it to `target_link_libraries`, even `PRIVATE`: a
+  static Pulp library hands private link dependencies on to SDK users.
+
 ### Writing a NOTICE entry
 
 Copy the license **verbatim from the dependency's own tree or pinned upstream
@@ -572,6 +586,13 @@ project `packages.lock.json` dependencies.
 
 ## Managed tools must declare an update/override path
 
+For a managed Python tool, distinguish the selected version from the installed
+package. An older environment can still have a working launcher. After a pin
+change, verify the tool's own version receipt or distribution metadata in the
+environment behind `pulp tool path <id>`. For Audio Quality Lab, keep the registry
+pin, package version, lock and exported version in sync. File comparisons from
+0.1.3 onward report `provenance.quality_lab_version`.
+
 `tools/packages/validate_registry.py` also validates `tool-registry.json`: its
 `validate_tool_registry` rule fails if any `managed_by_pulp` tool ships without
 a non-empty `pinned_version`. That pin is the anchor for `pulp tool update` and
@@ -662,6 +683,14 @@ claimed by `pulp-runtime`, not by a target name that never exists.
 (`<build>/pulp-notices/<format target>/ThirdPartyNotices.report.json`, never in the
 bundle) shows closure targets no entry claims.
 
+Copy a license text whole, from the pinned revision. The strict audit fails on a
+BSD, zlib or MIT text that stops early, also when a whole one follows in the same
+section. Skia, Dawn and SDL3 contain more libraries than NOTICE.md lists; their
+`notice_texts` files (`tools/deps/NOTICE-<name>.txt`) are written by
+`python3 tools/deps/bundled_license_texts.py --write`, never by hand.
+The release verifier regenerates the notices from the release checkout and
+refuses libraries outside its first-party and third-party inventories.
+
 ## Prebuilt platform slices
 
 When a prebuilt Skia release gains a Windows platform slice, keep the exact
@@ -681,7 +710,8 @@ boundary when the dependency row changes.
 
 The `vellum-gpu-runtime` row is derived from `pulp.lock`: its version and commit
 must match the lock's Vellum tag and sha, and `audit.py --strict` fails when they
-differ. Edit the lock and the row together.
+differ. `tools/deps/pulp_lock_update.py` writes the lock, both Vellum rows and the
+`NOTICE.md` commit together; do not edit them by hand.
 
 ## Commit IDs are 40 or 64 hex
 

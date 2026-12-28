@@ -56,6 +56,21 @@ const WG : u32 = 64u;                    // lanes per workgroup
 var<workgroup> zbuf : array<f32, 128>;   // S*Z <= 128 (Zmax = 2*Cmax at S = 1)
 var<workgroup> abuf : array<f32, 64>;    // S*C <= 64
 
+fn wavenet_tanh(x : f32) -> f32 {
+    // The native tanh loses float precision near zero on Metal. Use the
+    // Taylor polynomial through x^9 there and keep the native function
+    // outside this interval. The x^11 term is below 2.2e-9 at |x| < 0.25.
+    if (abs(x) < 0.25) {
+        let x2 = x * x;
+        let c = fma(x2, fma(x2, fma(x2, 0.0218694885361552, -0.05396825396825397),
+                            0.13333333333333333), -0.3333333333333333);
+        return fma(x * x2, c, x);
+    }
+    // Metal tanh can return NaN for large |x|. Float tanh is already
+    // saturated at these limits.
+    return tanh(clamp(x, -15.0, 15.0));
+}
+
 @compute @workgroup_size(WG)
 fn main(@builtin(workgroup_id) wid : vec3u,
         @builtin(local_invocation_id) lid : vec3u) {
@@ -100,16 +115,14 @@ fn main(@builtin(workgroup_id) wid : vec3u,
         let s = i / C;
         let c = i - s * C;
         if (t0 + s < p.B) {
-            // WGSL tanh may return NaN for large |x| (Metal does); float tanh is
-            // already exactly +-1 at |x| = 15, so the clamp changes no finite result.
             // Keep the sigmoid a named reciprocal multiplied after tanh: written
             // as a * (1 / x) the shader compiler contracts it differently and
             // gated outputs move by a few ULP.
             if (p.gated == 0u) {
-                abuf[i] = tanh(clamp(zbuf[s * Z + c], -15.0, 15.0));
+                abuf[i] = wavenet_tanh(zbuf[s * Z + c]);
             } else {
                 let g = 1.0 / (1.0 + exp(-zbuf[s * Z + C + c]));
-                abuf[i] = tanh(clamp(zbuf[s * Z + c], -15.0, 15.0)) * g;
+                abuf[i] = wavenet_tanh(zbuf[s * Z + c]) * g;
             }
         }
     }

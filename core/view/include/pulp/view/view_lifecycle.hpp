@@ -27,7 +27,14 @@
 /// and the retirement chain is intrusive, so retiring inside a `noexcept`
 /// walker allocates nothing.
 ///
+/// A whole editor can also be closed from inside one of its own calls: a host
+/// may close it in the callback of a parameter the editor's script just set.
+/// `EditorCallScope` covers that case.
+///
 /// See docs/reference/view-lifecycle.md for the full contract.
+
+#include <memory>
+#include <utility>
 
 namespace pulp::view {
 
@@ -87,6 +94,46 @@ private:
     View* view_ = nullptr;
     View* root_ = nullptr;
     Drain drain_ = Drain::at_exit;
+};
+
+/// Open for as long as a call from the host is running inside an editor: an
+/// input event, a frame, an idle tick.
+///
+/// Closing an editor cuts it off from its parameters, its processor and its
+/// window at once. But if the close came from inside such a call, the script
+/// engine and the views are still on the stack, so what the close hands to
+/// `release()` is destroyed only when the outermost scope on this thread ends.
+/// Nothing waits and nothing is posted. Outside any scope `release()` destroys
+/// at once.
+///
+/// What is handed over must not use the processor, the parameter store or the
+/// host's window when it is destroyed: the host may have destroyed all three by
+/// then. The code itself must still be loaded, so a host may not unload the
+/// plug-in's binary before its own call into the editor has returned.
+///
+/// UI thread only. Declare it first in the function that takes the host's call.
+class EditorCallScope {
+  public:
+    EditorCallScope() noexcept;
+    ~EditorCallScope();
+
+    EditorCallScope(const EditorCallScope&) = delete;
+    EditorCallScope& operator=(const EditorCallScope&) = delete;
+
+    /// True while a scope is open on the calling thread.
+    static bool active() noexcept;
+
+    /// Destroy `owned` when the outermost scope on this thread ends, or now
+    /// when none is open. Released objects are destroyed in the order they
+    /// were handed over.
+    static void release(std::shared_ptr<void> owned) noexcept;
+    template <typename T> static void release(std::unique_ptr<T> owned) noexcept {
+        // Running out of memory here destroys the object at once.
+        try {
+            release(std::shared_ptr<void>(std::move(owned)));
+        } catch (...) {
+        }
+    }
 };
 
 } // namespace pulp::view

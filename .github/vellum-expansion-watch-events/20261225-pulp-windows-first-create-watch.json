@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261225-pulp-windows-first-create-watch",
+  "created_at": "2026-12-25T10:26:23Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-source-ingest"
+  ],
+  "rationale": "The C++ command line downloads without the PowerShell progress bar and moves an unpacked SDK into its cache folder instead of copying it, and a project without a Vellum-enabled SDK gets a clearer message. No design import, Chromium, rendering or Vellum packaging authority moves.",
+  "tests": [
+    "ctest --test-dir build -R pulp-test-cli-create-shellout",
+    "ctest --test-dir build -R pulp-test-cli-fetchcontent-cache",
+    "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
+    "vellum-expansion-watch"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

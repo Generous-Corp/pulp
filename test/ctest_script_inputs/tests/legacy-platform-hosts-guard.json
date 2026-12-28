@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/legacy_platform_hosts_guard.py",
   "inputs": [
+   "CMakeLists.txt",
    "core",
    "core/gpu_audio/CMakeLists.txt",
    "core/platform",
@@ -26,6 +27,7 @@
    "integrations/legacy-platform-hosts",
    "ship",
    "test",
+   "test/cmake/cli_tests.cmake",
    "test/cmake/motion_tests.cmake",
    "test/cmake/script_canvas_render_tests.cmake",
    "test/cmake/test_pulp_install_format_sources.cmake",

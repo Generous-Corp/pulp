@@ -47,8 +47,12 @@ bool is_local_signing_identity(std::string_view identity);
 // ..."), or nullopt when the text does not carry one.
 std::optional<std::uintmax_t> zipinfo_uncompressed_bytes(std::string_view zipinfo_totals);
 // The bytes a flat package's payload expands to, from the installKBytes of
-// the <payload> element in one PackageInfo document; nullopt when absent.
+// the <payload> element in one PackageInfo document. A package with no
+// payload installs zero bytes. Malformed and out-of-range sizes return nullopt.
 std::optional<std::uintmax_t> pkg_payload_install_bytes(std::string_view package_info);
+// Size of a shallow-expanded flat package and the payloads it declares.
+std::optional<std::uintmax_t> pkg_expanded_install_bytes(const std::filesystem::path& shallow,
+                                                         std::uintmax_t archive_bytes);
 // Empty when `needed` bytes fit in `available` with a fixed safety margin;
 // otherwise the reason the container is not extracted.
 std::string container_space_refusal(std::uintmax_t needed, std::uintmax_t available);

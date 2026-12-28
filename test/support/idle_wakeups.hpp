@@ -97,8 +97,8 @@ inline double wakeups_per_second(std::chrono::milliseconds window) {
     return static_cast<double>(*after - *before) * 1000.0 / static_cast<double>(window.count());
 }
 
-// The positive control: a thread that wakes every 10 ms must be visible.
-inline bool instrument_sees_polling(double minimum_per_second = 50.0) {
+// The positive control's reading: a thread that wakes every 10 ms, seen by this instrument.
+inline double polling_control_wakeups_per_second() {
     std::atomic<bool> run{true};
     std::thread poller([&] {
         // unbounded-wait: allow the control poller; this function clears run after 1 s
@@ -108,7 +108,12 @@ inline bool instrument_sees_polling(double minimum_per_second = 50.0) {
     const double rate = wakeups_per_second(std::chrono::milliseconds(1000));
     run = false;
     poller.join();
-    return rate >= minimum_per_second;
+    return rate;
+}
+
+// The positive control: a thread that wakes every 10 ms must be visible.
+inline bool instrument_sees_polling(double minimum_per_second = 50.0) {
+    return polling_control_wakeups_per_second() >= minimum_per_second;
 }
 
 // The process's own idle rate before the component exists.

@@ -8,6 +8,7 @@
 // latency, state, and restart needs.
 
 #include "plugin_slot_clap_internal.hpp"
+#include "clap_descriptor_metadata.hpp"
 #include "plugin_identity_internal.hpp"
 #include "plugin_slot_process_request.hpp"
 
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <thread>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -74,6 +76,12 @@ std::string resolve_clap_binary(const std::string& path) {
     }
 #endif
     return path;
+}
+
+int audio_port_channels(const clap_audio_port_info_t& port) {
+    if (port.channel_count > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+        return -1;
+    return static_cast<int>(port.channel_count);
 }
 
 class ClapSlot final : public detail::RequestDrivenSlot {
@@ -130,6 +138,37 @@ class ClapSlot final : public detail::RequestDrivenSlot {
     void attach_plugin(const clap_plugin_t* plugin, PluginInfo filled) {
         plugin_ = plugin;
         info_ = std::move(filled);
+        // Scanner/cache rows are caller-owned estimates. Clear capabilities
+        // before asking the initialized instance so a valid load with a stale
+        // row cannot retain MIDI or sidechain claims when the instance has no
+        // corresponding extension. apply_clap_descriptor() may restore the
+        // descriptor-level NOTE_EFFECT claim below, and an available extension
+        // then replaces it with the actual port dialects.
+        info_.supports_midi_in = false;
+        info_.supports_midi_out = false;
+        info_.supports_sidechain = false;
+        if (plugin_->desc)
+            detail::apply_clap_descriptor(info_, *plugin_->desc);
+        // The descriptor tells us the category. Only the initialized instance
+        // can distinguish a zero-input instrument from one with audio inputs.
+        const int inputs = declared_port_channels(true, &info_.supports_sidechain);
+        const int outputs = declared_port_channels(false);
+        if (inputs >= 0)
+            info_.num_inputs = inputs;
+        if (outputs >= 0)
+            info_.num_outputs = outputs;
+        auto* notes = static_cast<const clap_plugin_note_ports_t*>(
+            plugin_->get_extension(plugin_, CLAP_EXT_NOTE_PORTS));
+        if (notes && notes->count && notes->get) {
+            constexpr uint32_t kBridgedDialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+            const auto has_note_port = [&](bool input) {
+                clap_note_port_info_t port{};
+                return notes->count(plugin_, input) > 0 && notes->get(plugin_, 0, input, &port) &&
+                       (port.supported_dialects & kBridgedDialects) != 0;
+            };
+            info_.supports_midi_in = has_note_port(true);
+            info_.supports_midi_out = has_note_port(false);
+        }
         cache_params();
         cache_gui();
         // PluginInfo::has_editor is part of the scanned descriptor, so report
@@ -147,6 +186,11 @@ class ClapSlot final : public detail::RequestDrivenSlot {
     const PluginInfo& info() const override { return info_; }
     bool is_loaded() const override { return plugin_ != nullptr; }
 
+    bool declares_no_audio_inputs() const override {
+        const auto* ports = audio_ports();
+        return ports && ports->count(plugin_, true) == 0;
+    }
+
     // A CLAP plugin declares its audio ports statically, so unlike the AU path
     // the host cannot renegotiate the width. Record what the caller wants and
     // let prepare refuse a request the plugin cannot serve, rather than handing
@@ -156,18 +200,26 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         preferred_out_ = outputs;
     }
 
-    // Declared channel count of the plugin's first audio port, or -1 when the
-    // plugin exposes no audio-ports extension (in which case nothing is known
-    // and nothing is policed).
-    int declared_port_channels(bool is_input) const {
-        if (!plugin_) return -1;
-        auto* ext = (const clap_plugin_audio_ports_t*)plugin_->get_extension(
-            plugin_, CLAP_EXT_AUDIO_PORTS);
-        if (!ext || !ext->count || !ext->get) return -1;
-        if (ext->count(plugin_, is_input) == 0) return 0;
+    const clap_plugin_audio_ports_t* audio_ports() const {
+        if (!plugin_)
+            return nullptr;
+        const auto* ext = static_cast<const clap_plugin_audio_ports_t*>(
+            plugin_->get_extension(plugin_, CLAP_EXT_AUDIO_PORTS));
+        return ext && ext->count && ext->get ? ext : nullptr;
+    }
+
+    // Width of the first audio port, or -1 when the declaration is unavailable.
+    int declared_port_channels(bool is_input, bool* has_aux = nullptr) const {
+        const auto* ext = audio_ports();
+        if (!ext)
+            return -1;
+        const auto count = ext->count(plugin_, is_input);
+        if (has_aux)
+            *has_aux = count > 1;
+        if (count == 0)
+            return 0;
         clap_audio_port_info_t port{};
-        if (!ext->get(plugin_, 0, is_input, &port)) return -1;
-        return (int)port.channel_count;
+        return ext->get(plugin_, 0, is_input, &port) ? audio_port_channels(port) : -1;
     }
 
     bool prepare(double sample_rate, int max_block_size) override {
@@ -183,8 +235,8 @@ class ClapSlot final : public detail::RequestDrivenSlot {
             const int want_out = preferred_out_;
             const int have_in = declared_port_channels(/*is_input=*/true);
             const int have_out = declared_port_channels(/*is_input=*/false);
-            const bool in_bad = want_in > 0 && have_in >= 0 && want_in != have_in;
-            const bool out_bad = want_out > 0 && have_out >= 0 && want_out != have_out;
+            const bool in_bad = want_in >= 0 && have_in >= 0 && want_in != have_in;
+            const bool out_bad = want_out >= 0 && have_out >= 0 && want_out != have_out;
             if (in_bad || out_bad) {
                 runtime::log_error(
                     "ClapSlot: '{}' declares {} input / {} output channel(s) and cannot "
@@ -201,7 +253,8 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         main_thread_.store(std::this_thread::get_id());
         const format::ProcessMode mode = apply_render_mode();
         cache_note_dialect();
-        configure_buses(max_block_size);
+        if (!configure_buses(max_block_size))
+            return false;
         if (!plugin_->activate(plugin_, sample_rate, 1, (uint32_t)max_block_size)) {
             runtime::log_error("ClapSlot: activate failed for '{}'", info_.name);
             return false;
@@ -1109,13 +1162,12 @@ class ClapSlot final : public detail::RequestDrivenSlot {
 
     // Every declared audio port becomes a bus. 64-bit processing needs every
     // port to support it; otherwise the whole plugin runs 32-bit.
-    void configure_buses(int max_block_size) {
+    bool configure_buses(int max_block_size) {
         std::vector<detail::SlotBusDecl> ins;
         std::vector<detail::SlotBusDecl> outs;
         bool all_64 = true;
-        auto* ports =
-            (const clap_plugin_audio_ports_t*)plugin_->get_extension(plugin_, CLAP_EXT_AUDIO_PORTS);
-        host_width_buses_ = !(ports && ports->count && ports->get);
+        const auto* ports = audio_ports();
+        host_width_buses_ = ports == nullptr;
         if (host_width_buses_) {
             ins.push_back({detail::SlotBusDecl::kHostWidth, true});
             outs.push_back({detail::SlotBusDecl::kHostWidth, true});
@@ -1129,10 +1181,17 @@ class ClapSlot final : public detail::RequestDrivenSlot {
                     clap_audio_port_info_t port{};
                     if (!ports->get(plugin_, i, is_input, &port))
                         port.channel_count = 0;
+                    const int channels = audio_port_channels(port);
+                    if (channels < 0) {
+                        runtime::log_error("ClapSlot: '{}' declares an invalid {} port width: {}",
+                                           info_.name, is_input ? "input" : "output",
+                                           port.channel_count);
+                        return false;
+                    }
                     const bool is_main = (port.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0 && !saw_main;
                     saw_main = saw_main || is_main;
                     all_64 = all_64 && (port.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS) != 0;
-                    decls.push_back({(int)port.channel_count, is_main});
+                    decls.push_back({channels, is_main});
                 }
                 // A plugin that flags no main port still has one: the first.
                 if (!saw_main && !decls.empty())
@@ -1144,6 +1203,7 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         binder_.prepare(ins, outs, max_block_size, use_double);
         in_buffers_.assign(ins.size(), clap_audio_buffer_t{});
         out_buffers_.assign(outs.size(), clap_audio_buffer_t{});
+        return true;
     }
 
     // clap_host_gui. Every callback is [main-thread] per clap/ext/gui.h.
@@ -1504,8 +1564,9 @@ std::unique_ptr<PluginSlot> load_clap_plugin(const PluginInfo& info) {
         if (!wanted_id) { desc = d; break; }
         if (d->id && std::strcmp(d->id, wanted_id) == 0) { desc = d; break; }
     }
+    const bool fallback = !desc && wanted_id;
     if (!desc && count > 0) desc = factory->get_plugin_descriptor(factory, 0);
-    if (!desc) {
+    if (!desc || !desc->id || !*desc->id) {
         runtime::log_error("CLAP load: no plugin descriptor available in '{}'", info.path);
         entry->deinit();
         dlclose(handle);
@@ -1524,15 +1585,24 @@ std::unique_ptr<PluginSlot> load_clap_plugin(const PluginInfo& info) {
         plugin->destroy(plugin);
         return nullptr;
     }
+    if (!plugin->desc || !plugin->desc->id || std::strcmp(plugin->desc->id, desc->id) != 0) {
+        runtime::log_error("CLAP load: instance descriptor does not match '{}' in '{}'", desc->id,
+                           info.path);
+        plugin->destroy(plugin);
+        return nullptr;
+    }
 
-    PluginInfo filled = info;
+    // An ID fallback may land on a different instrument with no port extensions.
+    // Never attribute the missing descriptor's cached settings to that instance.
+    PluginInfo filled = fallback ? PluginInfo{} : info;
+    filled.format = PluginFormat::CLAP;
+    filled.path = info.path;
     if (filled.name.empty() && desc->name) filled.name = desc->name;
     if (filled.manufacturer.empty() && desc->vendor) filled.manufacturer = desc->vendor;
     if (filled.version.empty() && desc->version) filled.version = desc->version;
     // The slot reports the descriptor that actually loaded, which differs
     // from the requested id when the bundle no longer lists it.
-    if (desc->id)
-        filled.unique_id = desc->id;
+    filled.unique_id = desc->id;
     slot->attach_plugin(plugin, std::move(filled));
     return slot;
 }

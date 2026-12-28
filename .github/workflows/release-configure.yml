@@ -196,3 +196,20 @@ jobs:
           RUN: ${{ needs.scope.outputs.run }}
           CONFIGURE_RESULT: ${{ needs.configure.result }}
         run: python3 tools/ci/release_configure_matrix.py verdict
+
+  # One tracking issue for a red run on main (offgate-report.yml). Advisory:
+  # nothing requires this workflow, so this is how a red result gets noticed.
+  offgate-report:
+    name: Off-gate report
+    needs: [release-configure]
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    uses: ./.github/workflows/offgate-report.yml
+    with:
+      lane: release-configure
+      severity: release
+      platform: any
+      conclusion: ${{ needs.release-configure.result }}

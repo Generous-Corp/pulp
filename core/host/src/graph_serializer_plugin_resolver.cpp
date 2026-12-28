@@ -6,14 +6,14 @@
 
 #include <pulp/host/graph_serializer.hpp>
 
-// The web DSP builds (Emscripten for WAM, plain clang targeting wasm32 for
-// WebCLAP) compile this serializer without the plugin scanner and have no
-// plugin bundles to load; the resolver below has a stub for them.
+// The web DSP builds (Emscripten for WAM, clang targeting wasm32 for WebCLAP)
+// have no plugin scanner and no bundles to load; they get the stub below.
 #if defined(__EMSCRIPTEN__) || defined(__wasm__) || defined(__wasm32__)
 #define PULP_GRAPH_SERIALIZER_WITHOUT_PLUGIN_SCANNER 1
 #endif
 
 #if !defined(PULP_GRAPH_SERIALIZER_WITHOUT_PLUGIN_SCANNER)
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/scan_blacklist.hpp>
 #include <pulp/host/scan_cache.hpp>
 #include <pulp/host/scanner.hpp>
@@ -113,11 +113,11 @@ class PluginNodeResolver::Impl {
 
     bool path_within_known_root(const std::string& path, PluginFormat format) const {
         std::error_code ec;
-        const auto real = std::filesystem::canonical(path, ec);
+        const auto real = std::filesystem::canonical(plugin_path_from_utf8(path), ec);
         if (ec)
             return false;
         for (const auto& root : roots_for(format)) {
-            const auto real_root = std::filesystem::canonical(root, ec);
+            const auto real_root = std::filesystem::canonical(plugin_path_from_utf8(root), ec);
             if (ec || real_root.empty())
                 continue;
             if (runtime::is_within_directory(real_root, real))

@@ -197,9 +197,9 @@ static bool reject_missing_installed_vellum(const std::string& ui, const fs::pat
             continue;
         if (installed_pulp_package_has_vellum(prefix))
             return false;
-        std::cerr
-            << "Error: --ui vellum needs the Pulp SDK's optional pulp-vellum integration; "
-               "the installed SDK has no Pulp::vellum target. Install a Vellum-enabled SDK.\n";
+        std::cerr << "Error: the installed Pulp SDK for " << detect_platform()
+                  << " does not include the Vellum UI. Run the same command without --ui to use "
+                     "Pulp's own UI.\n";
         return true;
     }
     return false;

@@ -371,7 +371,7 @@ jobs:
           touch build-closure/.cmake/api/v1/query/codemodel-v2
           # The default configure with Skia and the GPU backend: the same
           # shape the Darwin closures were exported from.
-          cmake -S . -B build-closure \
+          cmake -S . -B build-closure -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DPULP_BUILD_EXAMPLES=OFF -DPULP_ENABLE_GPU=ON \
             ${args[@]+"${args[@]}"} \
             -DSKIA_DIR:PATH="$SKIA_DIR" \

@@ -582,11 +582,10 @@ static int enforce_no_vellum_d15(const std::vector<fs::path>& artifacts) {
         const auto offender = pulp::cli::vellum_d15_artifact_offender(artifact);
         if (offender.empty())
             continue;
-        std::cerr << "Error: refusing to ship a development-only Vellum D15 "
-                     "GPU-audio artifact.\n"
+        std::cerr << "Error: cannot rule out a development-only Vellum D15 GPU-audio runtime.\n"
                   << "  Offending artifact: " << offender.string() << "\n"
-                  << "  Rebuild the selected product without D15 before signing, "
-                     "packaging, sharing, notarizing, or releasing it.\n";
+                  << "  Rebuild without D15 and use the released Vellum provider before "
+                     "distributing this artifact.\n";
         return 1;
     }
     return 0;
@@ -826,7 +825,9 @@ static std::string capture_ship_tool(const std::string& cmd) {
         char buf[4096];
         while (size_t n = fread(buf, 1, sizeof(buf), pipe))
             out.append(buf, n);
-        pclose(pipe);
+        const bool read_failed = ferror(pipe) != 0;
+        if (pclose(pipe) != 0 || read_failed)
+            out.clear();
     }
     return out;
 }
@@ -863,26 +864,13 @@ static std::optional<std::uintmax_t> ship_container_expanded_bytes(const fs::pat
         if (run_ship_tool({"/usr/sbin/pkgutil", "--expand", artifact.string(), shallow.string()}) !=
             0)
             return std::nullopt;
-        std::uintmax_t total = 0;
-        bool found = false;
-        std::error_code ec;
-        for (fs::recursive_directory_iterator it(shallow, ec), end; !ec && it != end;
-             it.increment(ec)) {
-            if (it->path().filename() != "PackageInfo" || !it->is_regular_file(ec))
-                continue;
-            std::ifstream in(it->path(), std::ios::binary);
-            std::ostringstream text;
-            text << in.rdbuf();
-            // A component without a payload (scripts only) installs nothing.
-            found = true;
-            if (const auto bytes = pulp::cli::pkg_payload_install_bytes(text.str()))
-                total += *bytes;
-        }
-        fs::remove_all(shallow, ec);
-        if (!found)
-            return std::nullopt;
         // pkgutil --expand-full keeps the shallow layout beside the payloads.
-        return total + static_cast<std::uintmax_t>(fs::file_size(artifact, ec));
+        std::error_code ec;
+        const auto archive_size = fs::file_size(artifact, ec);
+        const auto size =
+            ec ? std::nullopt : pulp::cli::pkg_expanded_install_bytes(shallow, archive_size);
+        fs::remove_all(shallow, ec);
+        return size;
     }
     return std::uintmax_t{0};
 }
@@ -964,14 +952,14 @@ static int scan_ship_container(const fs::path& artifact, ShipContainer kind,
     if (offender == contents)
         return refuse("its contents could not be read");
     if (!offender.empty()) {
-        std::cerr << "Error: refusing to distribute " << chain << ": it contains "
-                  << (d15          ? "a development-only Vellum D15 GPU-audio runtime"
-                      : automation ? "a plug-in built with the editor-automation test seam "
-                                     "(PULP_EDITOR_AUTOMATION_EXTENSION=ON)"
-                                   : "a development-only dev-shared build (PULP_DEV_SHARED_UI=ON)")
-                  << ".\n"
-                  << "  Offending file inside it: " << fs::relative(offender, contents).string()
-                  << "\n";
+        std::cerr
+            << "Error: refusing to distribute " << chain << ": it contains "
+            << (d15 ? "an unverified Vellum GPU runtime (possibly development-only Vellum D15)"
+                : automation ? "a plug-in built with the editor-automation test seam "
+                               "(PULP_EDITOR_AUTOMATION_EXTENSION=ON)"
+                             : "a development-only dev-shared build (PULP_DEV_SHARED_UI=ON)")
+            << ".\n"
+            << "  Offending file inside it: " << fs::relative(offender, contents).string() << "\n";
         if (d15)
             std::cerr << "  Rebuild what it packages without D15 before shipping it.\n";
         else if (automation)
@@ -1736,7 +1724,7 @@ static int ship_package_impl(const std::vector<std::string>& args,
         // first-party helper in ship/platform/linux/package_linux.cpp. The
         // macOS pkgbuild/dmg path below is Apple-only (`pkgbuild`/`hdiutil`
         // don't exist on Linux), so falling through to it previously yielded
-        // nothing usable. `.tar.gz` is the fallback when `dpkg-deb` is absent.
+        // nothing usable. `.tar.gz` is the fallback when that fails.
         {
             // AppImage path (`--format appimage`): wraps a standalone
             // executable, not the plugin bundles. The caller points at the
@@ -1782,14 +1770,17 @@ static int ship_package_impl(const std::vector<std::string>& args,
 
             auto deb_path = artifacts / (product_name + "-" + version + ".deb");
             std::cout << "Packaging " << product_name << " (Linux → .deb)...\n";
+            std::string deb_message;
             if (pulp::ship::create_deb(product_name, version, build_dir.string(), deb_path.string(),
-                                       "Pulp", linux_bundle_args)) {
+                                       "Pulp", linux_bundle_args, &deb_message)) {
+                if (!deb_message.empty())
+                    std::cerr << "  Warning: " << deb_message << "\n";
                 std::cout << "  Created " << deb_path.string() << "\n";
                 return 0;
             }
 
-            std::cerr << "  .deb creation failed (is dpkg-deb installed?) — "
-                         "writing .tar.gz fallback\n";
+            std::cerr << "  .deb creation failed: " << deb_message
+                      << "\n  Writing a .tar.gz instead\n";
             auto tar_path = artifacts / (product_name + "-" + version + ".tar.gz");
             if (pulp::ship::create_tar_gz(product_name, build_dir.string(), tar_path.string(),
                                           linux_bundle_args)) {

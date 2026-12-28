@@ -448,6 +448,18 @@ class VersionBumpSurfacesTests(GateFixtureTestCase):
                 "patch",
             )
 
+    def test_the_mcp_server_is_an_sdk_release_surface(self) -> None:
+        """pulp-mcp ships in the SDK, so a fix to any of its sources is released."""
+        vbc = self._import_gate_module("version_bump_check")
+        root = VBC.parents[2]
+        surface = next(s for s in vbc.load_config(root / "tools/scripts/versioning.json").surfaces if s.name == "sdk")
+        code, listing = _run(["git", "ls-files", "tools/mcp"], cwd=root)
+        self.assertEqual(code, 0, listing)
+        self.assertIn("tools/mcp/mcp_shell.hpp", listing.split())
+        with mock.patch.object(vbc, "git_diff_ignore_whitespace_nonempty", return_value=True):
+            for path in listing.split():
+                self.assertEqual(vbc.heuristic_for_surface(surface, [path], "base", "head"), "patch", path)
+
     def test_vendored_sources_are_an_sdk_release_surface(self) -> None:
         # Vendored sources compiled into the SDK libraries, and the patches
         # carried on them, ship in the SDK even though they sit outside
@@ -565,6 +577,7 @@ COMPILED_SDK_MODULES = {
     "tools/cmake/PulpSdl3Linux.cmake": "sets the SDL3 options the Linux SDK links",
     "tools/cmake/PulpSimdSupport.cmake": "selects the SIMD target pulp-runtime compiles for",
     "tools/cmake/PulpSkiaCache.cmake": "selects the Skia cache generation the SDK links",
+    "tools/cmake/PulpSourceStamp.cmake": "compiles the source commit into pulp-gpu-audio when that option is on",
     "tools/cmake/PulpTracing.cmake": "defines pulp-tracing, which pulp-runtime links publicly and the SDK exports",
     "tools/cmake/PulpV8ConsumerDefines.cmake": "applies the V8 consumer defines the V8 engine compiles with",
     "tools/cmake/PulpV8Windows.cmake": "applies the Windows V8 consumer ABI contract",
@@ -584,6 +597,8 @@ NON_SDK_MODULES = {
     "tools/cmake/PulpCheckForgeCatalog.cmake": "packaging guard comparing the installed Forge catalog",
     "tools/cmake/PulpCheckoutLocation.cmake": "refuses checkouts under a temporary directory",
     "tools/cmake/PulpTestGitMaintenance.cmake": "switches off background git maintenance in tests",
+    "tools/cmake/PulpTestOffscreen.cmake": "keeps test windows off the user's screen",
+    "tools/cmake/PulpVellumUiDefault.cmake": "picks the UI of a source build that names none; release legs name theirs",
     "tools/cmake/PulpTestsAllBuilt.cmake": "registers a test-tree check that every registered test has an executable",
     "tools/cmake/PulpGpuNeutralSources.cmake": "checks renderer sources for provider-neutral GPU spellings",
     "tools/cmake/PulpCollectTargets.cmake": "lists configured targets for build tooling",

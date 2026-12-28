@@ -75,7 +75,7 @@ def layer_patch(two_sources: bool) -> dict:
         {"id": 4, "plugin": "Core", "model": "AudioInterface2"},
     ]
     cables = [
-        {"outputModuleId": 1, "outputId": 0,
+        {"id": 1, "outputModuleId": 1, "outputId": 0,
          "inputModuleId": 4, "inputId": 0},
     ]
     if two_sources:
@@ -83,7 +83,7 @@ def layer_patch(two_sources: bool) -> dict:
         right_source = 2
     else:
         right_source = 1
-    cables.append({"outputModuleId": right_source, "outputId": 0,
+    cables.append({"id": 2, "outputModuleId": right_source, "outputId": 0,
                    "inputModuleId": 4, "inputId": 1})
     return {"modules": modules, "cables": cables}
 

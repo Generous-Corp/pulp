@@ -13,6 +13,10 @@
 #include <limits>
 #include <memory>
 
+namespace pulp::gpu_audio {
+struct GpuAudioCallbackTiming;
+}
+
 namespace pulp::gpu_audio::detail {
 
 inline constexpr std::uint8_t kRealtimeGpuInactive = 0;
@@ -58,6 +62,7 @@ struct RealtimeGpuHealth {
     // Provider facts with the meaning of the GpuAudioStatus fields of the same
     // names. Nodes that do not report them leave the defaults.
     bool gpu_kernel_available = false;
+    GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::None;
     GpuAudioCompletionMode completion_mode = GpuAudioCompletionMode::Unknown;
     bool timestamps_available = false;
     std::uint64_t last_delivery_ns = 0;
@@ -80,6 +85,12 @@ using RealtimeGpuReprepareFn = bool (*)(void*, std::uint64_t budget_ns) noexcept
 // thread at the first realtime callback after the run, before that callback
 // touches the node, so it must not allocate, lock or wait.
 using RealtimeGpuOfflineRenderFn = void (*)(void*, bool offline) noexcept;
+// Audio thread, immediately before `process`: the host-callback timing of that
+// one call. A call without it has no known deadline.
+using RealtimeGpuCallbackTimingFn = void (*)(void*, const GpuAudioCallbackTiming&) noexcept;
+// Worker thread, once and before its first service step: the transport's worker
+// got neither the host's audio workgroup nor the interactive priority.
+using RealtimeGpuWorkerPriorityMissingFn = void (*)(void*) noexcept;
 // Host only, while no service step runs: route the node's provider completion
 // events to `notifier`, or clear with {}. False when the provider has no event
 // source; the transport then relies on its timed poll.
@@ -102,6 +113,11 @@ struct RealtimeGpuNodePath {
     RealtimeGpuOfflineRenderFn offline_render = nullptr;
     // Optional, not part of active(): provider completion events.
     RealtimeGpuNotifierFn set_completion_notifier = nullptr;
+    // Optional, not part of active(): a node that schedules by time.
+    RealtimeGpuCallbackTimingFn callback_timing = nullptr;
+    // Optional, not part of active(): a node whose timing was measured at the
+    // worker's normal priority.
+    RealtimeGpuWorkerPriorityMissingFn worker_priority_missing = nullptr;
 
     bool active() const noexcept {
         return context != nullptr && process != nullptr && service != nullptr && fence != nullptr &&
@@ -114,6 +130,7 @@ using RealtimeGpuIdentityFn = SharedIoProviderIdentity (*)(const void*) noexcept
 // What a node tells the transport about its realtime path. Filled by
 // GpuAudioNode::bind_realtime_path(), so the transport never names node types.
 class WorkerPipelineLink;
+class ProviderRevocation;
 
 struct RealtimeGpuNodeBinding {
     // Active only once the node is ready to run on the realtime path.
@@ -126,6 +143,8 @@ struct RealtimeGpuNodeBinding {
     // Control thread, no worker running: the transport's worker-pipelining
     // opt-in (see worker_pipeline_hosting.hpp). Null for a node without one.
     std::shared_ptr<WorkerPipelineLink> pipeline;
+    // Borrowed only during host-side prepare. No reader retains this pointer.
+    ProviderRevocation* provider_revocation = nullptr;
 };
 
 RealtimeGpuNodeBinding realtime_gpu_node_binding(GpuAudioNode* node) noexcept;

@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_android_surface_runtime_contract.py",
   "inputs": [
+   "CMakeLists.txt",
    "core/audio/platform/android/audio_jni.cpp",
    "core/audio/platform/android/tone_generator.cpp",
    "core/midi/platform/android/android_midi.cpp",

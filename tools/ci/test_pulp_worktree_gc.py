@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import time
 import unittest
 
 
@@ -37,7 +36,8 @@ class GcContractTests(unittest.TestCase):
         slash_build = self.slash_worktree / "build"
         slash_build.mkdir(parents=True)
         (self.slash_worktree / "source.txt").write_text("preserve nested worktree\n")
-        old = time.time() - (3 * 24 * 60 * 60)
+        # Age it against the filesystem's clock, which is the one `find` reads.
+        old = slash_build.stat().st_mtime - (3 * 24 * 60 * 60)
         os.utime(slash_build, (old, old))
 
         fake_git = self.bin / "git"

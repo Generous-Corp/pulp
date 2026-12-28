@@ -25,7 +25,6 @@
 #include <limits>
 #include <map>
 #include <random>
-#include <regex>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -675,14 +674,14 @@ int ensure_repo_build_configured(const fs::path& project_root, const fs::path& b
         || fs::last_write_time(project_root / "CMakeLists.txt") > fs::last_write_time(cache)
         || (examples && build_dir_has_examples_off(build_dir));
     if (!needs_configure) return 0;
-    std::string configure_cmd = "cmake -B " + shell_quote(build_dir) + " -S " + shell_quote(project_root)
-                              + configure_default_flags(build_dir, /*source_checkout=*/true, examples);
+    std::string configure_cmd =
+        "cmake -B " + shell_quote(build_dir) + " -S " + shell_quote(project_root) +
+        configure_default_flags(build_dir, /*source_checkout=*/true, examples) +
+        " -DPULP_UI_FROM_VELLUM_IN_TREE=OFF";
     append_windows_visual_studio_generator_args(configure_cmd);
     return run_with_spinner(configure_cmd, "Configuring");
 }
-
 // AAX Helpers
-
 bool aax_supported_on_host() {
 #if defined(__APPLE__) || defined(_WIN32)
     return true;
@@ -736,7 +735,7 @@ fs::path find_aax_sdk_root() {
     return {};
 }
 
-static fs::path aax_validator_commandline_dir(const fs::path& root) {
+fs::path aax_validator_commandline_dir(const fs::path& root) {
     if (root.empty()) return {};
     auto commandline = root / "CommandLineTools";
     if (fs::exists(platform_executable(commandline / "dsh"))) {
@@ -828,65 +827,6 @@ bool bundle_contains_payload(const fs::path& bundle_path) {
         if (filename == stem || filename == stem + ext) {
             return true;
         }
-    }
-
-    return false;
-}
-
-std::string run_aax_validator_command(const fs::path& validator_root,
-                                     const fs::path& plugin_path,
-                                     bool run_all)
-{
-    auto tool_dir = aax_validator_commandline_dir(validator_root);
-    if (tool_dir.empty()) return {};
-
-    auto dsh = platform_executable(tool_dir / "dsh");
-    if (!fs::exists(dsh)) return {};
-
-    std::ostringstream script;
-    script << "load_dish aaxval\n";
-    if (run_all) {
-        script << "runtests \"" << plugin_path.string() << "\"\n";
-    } else {
-        script << "runtest [test.describe_validation, \"" << plugin_path.string() << "\"]\n";
-    }
-    script << "quit\n";
-
-    auto script_path = write_temp_text_file("pulp-aaxval", script.str());
-#ifdef _WIN32
-    auto command = "cd /d " + shell_quote(tool_dir)
-#else
-    auto command = "cd " + shell_quote(tool_dir)
-#endif
-                 + " && " + shell_quote(dsh)
-                 + " < " + shell_quote(script_path)
-                 + " 2>&1";
-    auto output = sanitize_process_output(exec_output(command));
-    std::error_code ec;
-    fs::remove(script_path, ec);
-    return output;
-}
-
-bool aax_validator_passed(const std::string& output) {
-    if (output.find("result_status: E_COMPLETED_PASS") != std::string::npos) {
-        return true;
-    }
-
-    static const std::regex summary_re(R"((\d+)\s+passed,\s+(\d+)\s+failed,\s+(\d+)\s+warnings,\s+(\d+)\s+cancelled)",
-                                       std::regex::icase);
-    std::smatch match;
-    if (std::regex_search(output, match, summary_re) && match.size() == 5) {
-        const auto failed = std::stoi(match[2].str());
-        const auto cancelled = std::stoi(match[4].str());
-        return failed == 0 && cancelled == 0;
-    }
-
-    if (output.find("result_status: E_COMPLETED_FAIL") != std::string::npos
-        || output.find("result_status: E_FAILED") != std::string::npos
-        || output.find("result_status: E_CANCELED") != std::string::npos
-        || output.find("FAILED:") != std::string::npos
-        || output.find("failed to complete") != std::string::npos) {
-        return false;
     }
 
     return false;

@@ -308,17 +308,26 @@ release_build_cov_lock() {
     rm -rf "${BUILD_COV_LOCK}" >/dev/null 2>&1 || true
 }
 
+# A refused signal still proves the process exists: another user's run, or a
+# caller whose sandbox denies signals, answers "Operation not permitted".
+build_cov_lock_owner_is_gone() {
+    case "$(LC_ALL=C; kill -0 "$1" 2>&1)" in
+        ""|*"ot permitted"*) return 1 ;;
+    esac
+    return 0
+}
+
 acquire_build_cov_lock() {
     local announced=0 owner recheck
     mkdir -p "$(dirname "${BUILD_COV_LOCK}")"
     while ! mkdir "${BUILD_COV_LOCK}" 2>/dev/null; do
         owner="$(cat "${BUILD_COV_LOCK}/pid" 2>/dev/null || true)"
-        if [ -n "${owner}" ] && ! kill -0 "${owner}" 2>/dev/null; then
+        if [ -n "${owner}" ] && build_cov_lock_owner_is_gone "${owner}"; then
             # Reclaim only after re-reading: if another waiter won the lock in
             # between, the pid changes and we must not delete its live lock.
             sleep 1
             recheck="$(cat "${BUILD_COV_LOCK}/pid" 2>/dev/null || true)"
-            if [ "${recheck}" = "${owner}" ] && ! kill -0 "${owner}" 2>/dev/null; then
+            if [ "${recheck}" = "${owner}" ] && build_cov_lock_owner_is_gone "${owner}"; then
                 echo "[local_diff_cover] reclaiming stale lock left by dead pid ${owner}" >&2
                 rm -rf "${BUILD_COV_LOCK}"
             fi

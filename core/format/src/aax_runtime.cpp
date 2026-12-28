@@ -16,13 +16,17 @@
 #include <pulp/format/host_quirks.hpp>
 #include <pulp/format/max_block_contract.hpp>
 #include <pulp/format/parameter_text.hpp>
+#include <pulp/format/plugin_state_io.hpp>
+#include <pulp/format/state_restore_gate.hpp>
 #include <pulp/signal/scoped_flush_denormals.hpp>
+#include <choc/memory/choc_Endianness.h>
 #include <pulp/runtime/exceptions.hpp>
 #include <pulp/runtime/scoped_no_alloc.hpp>
 
 #include <AAX_CEffectParameters.h>
 #include <AAX_CParameter.h>
 #include <AAX_CString.h>
+#include <AAX_Errors.h>
 #include <AAX_ICollection.h>
 #include <AAX_IComponentDescriptor.h>
 #include <AAX_IController.h>
@@ -329,6 +333,69 @@ void read_transport(AAX_ITransport* transport, ProcessContext* context) {
 // reachable by the SDK-gated unit test test/test_aax_midi_node.cpp. The
 // SDK-free reassembly/fragmentation stays in aax_midi_packets.hpp. #239.
 
+// ── Processor-state chunk ──────────────────────────────────────────────────
+//
+// A second chunk beside the SDK's controls chunk. It carries ONLY the bytes of
+// Processor::serialize_plugin_state(), not the shared plugin_state_io
+// envelope: the controls chunk already owns the parameters, and a second copy
+// of them here would apply them twice, in whichever order the host happens to
+// restore the two chunks. Sessions without this chunk load as they always did.
+//
+// Little-endian: magic, version, manufacturer, product, payload size, payload,
+// CRC-32 of everything before it. The plug-in ID is deliberately not recorded:
+// it differs per stem layout.
+constexpr AAX_CTypeID kPluginStateChunkID = 0x506C7053; // "PlpS"
+constexpr std::uint32_t kPluginStateMagic = 0x53584150; // "PAXS"
+constexpr std::int32_t kPluginStateVersion = 1;
+constexpr std::size_t kPluginStateHeaderBytes = 20;
+constexpr std::size_t kPluginStateFooterBytes = 4;
+constexpr std::size_t kMaxPluginStatePayload = std::size_t{256} * 1024 * 1024;
+
+std::vector<std::uint8_t> encode_plugin_state_chunk(const PluginCodes& codes,
+                                                    std::span<const std::uint8_t> payload) {
+    std::vector<std::uint8_t> out(kPluginStateHeaderBytes + payload.size() +
+                                  kPluginStateFooterBytes);
+    choc::memory::writeLittleEndian(out.data(), kPluginStateMagic);
+    choc::memory::writeLittleEndian(out.data() + 4,
+                                    static_cast<std::uint32_t>(kPluginStateVersion));
+    choc::memory::writeLittleEndian(out.data() + 8,
+                                    static_cast<std::uint32_t>(codes.manufacturer_id));
+    choc::memory::writeLittleEndian(out.data() + 12, static_cast<std::uint32_t>(codes.product_id));
+    choc::memory::writeLittleEndian(out.data() + 16, static_cast<std::uint32_t>(payload.size()));
+    std::copy(payload.begin(), payload.end(), out.begin() + kPluginStateHeaderBytes);
+    const auto body = out.size() - kPluginStateFooterBytes;
+    choc::memory::writeLittleEndian(out.data() + body, plugin_state_io::crc32({out.data(), body}));
+    return out;
+}
+
+/// The payload inside a host chunk, or nullopt when the chunk is truncated,
+/// oversized, damaged or belongs to another plug-in. `chunk.fSize` is the only
+/// bound the host gives for `fData`, so it is checked before any read.
+std::optional<std::span<const std::uint8_t>>
+decode_plugin_state_chunk(const PluginCodes& codes, const AAX_SPlugInChunk& chunk) {
+    constexpr auto kOverhead = kPluginStateHeaderBytes + kPluginStateFooterBytes;
+    if (chunk.fChunkID != kPluginStateChunkID || chunk.fVersion != kPluginStateVersion ||
+        chunk.fSize < static_cast<std::int32_t>(kOverhead) ||
+        static_cast<std::size_t>(chunk.fSize) > kMaxPluginStatePayload + kOverhead) {
+        return std::nullopt;
+    }
+    const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(chunk.fData),
+                                              static_cast<std::size_t>(chunk.fSize));
+    const auto word = [&](std::size_t offset) {
+        return choc::memory::readLittleEndian<std::uint32_t>(bytes.data() + offset);
+    };
+    const auto body = bytes.size() - kPluginStateFooterBytes;
+    if (word(0) != kPluginStateMagic ||
+        word(4) != static_cast<std::uint32_t>(kPluginStateVersion) ||
+        word(8) != static_cast<std::uint32_t>(codes.manufacturer_id) ||
+        word(12) != static_cast<std::uint32_t>(codes.product_id) ||
+        word(16) != bytes.size() - kOverhead ||
+        word(body) != plugin_state_io::crc32(bytes.first(body))) {
+        return std::nullopt;
+    }
+    return bytes.subspan(kPluginStateHeaderBytes, bytes.size() - kOverhead);
+}
+
 struct FloatTaperDelegate final : AAX_ITaperDelegate<float> {
     explicit FloatTaperDelegate(state::ParamRange in_range) : range(in_range) {}
 
@@ -618,6 +685,10 @@ struct InstanceState {
     // about to join. Reversing these two lines hands that thread a freed store.
     state::StateStore store;
     std::unique_ptr<Processor> processor;
+    /// Keeps the render callback out of the Processor while a state chunk is
+    /// restored into it. Pro Tools may set chunks while audio runs, and
+    /// deserialize_plugin_state() requires the audio thread to be stopped.
+    StateRestoreGate restore_gate;
     /// The data model whose editor is bound to `processor`, or null. Written
     /// and read under `binding_mutex()`.
     EffectParameters* owner_model = nullptr;
@@ -751,6 +822,8 @@ public:
             }
             drop_editor_binding();
         }
+        std::lock_guard<std::recursive_mutex> state_lock(state_mutex_);
+        retain_state_of(instance);
         std::lock_guard<std::mutex> lock(binding_mutex());
         instance.owner_model = nullptr;
         algorithm_ = nullptr;
@@ -988,14 +1061,117 @@ public:
                 block->config = nullptr;
                 return AAX_ERROR_NULL_OBJECT;
             }
-            const_cast<EffectParameters*>(this)->bind_algorithm(*block->instance);
+            auto* self = const_cast<EffectParameters*>(this);
+            std::lock_guard<std::recursive_mutex> state_lock(state_mutex_);
+            self->bind_algorithm(*block->instance);
             adopt_controller_layout(*block->instance);
+            // A chunk may have arrived before this instance existed.
+            self->restore_retained_state(*block->instance);
             return AAX_SUCCESS;
         }
         return AAX_CEffectParameters::ResetFieldData(field_index, data, data_size);
     }
 
+    // ── Chunks ─────────────────────────────────────────────────────────────
+    //
+    // The SDK's controls chunk, plus the processor-state chunk once the plug-in
+    // has shown it has state of its own. A processor that never produced any
+    // keeps the single chunk it always had.
+
+    AAX_Result GetNumberOfChunks(int32_t* count) const override {
+        if (!count) {
+            return AAX_ERROR_NULL_ARGUMENT;
+        }
+        const auto result = AAX_CEffectParameters::GetNumberOfChunks(count);
+        if (result == AAX_SUCCESS && has_state_chunk()) {
+            ++*count;
+        }
+        return result;
+    }
+
+    AAX_Result GetChunkIDFromIndex(int32_t index, AAX_CTypeID* chunk_id) const override {
+        if (!chunk_id) {
+            return AAX_ERROR_NULL_ARGUMENT;
+        }
+        int32_t controls = 0;
+        if (AAX_CEffectParameters::GetNumberOfChunks(&controls) == AAX_SUCCESS &&
+            index == controls && has_state_chunk()) {
+            *chunk_id = kPluginStateChunkID;
+            return AAX_SUCCESS;
+        }
+        return AAX_CEffectParameters::GetChunkIDFromIndex(index, chunk_id);
+    }
+
+    AAX_Result GetChunkSize(AAX_CTypeID chunk_id, uint32_t* size) const override {
+        if (chunk_id != kPluginStateChunkID) {
+            return AAX_CEffectParameters::GetChunkSize(chunk_id, size);
+        }
+        if (!size) {
+            return AAX_ERROR_NULL_ARGUMENT;
+        }
+        *size = 0;
+        std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+        saved_chunk_.clear();
+        const auto payload = current_plugin_state();
+        if (!payload) {
+            return AAX_ERROR_INVALID_CHUNK_ID;
+        }
+        if (payload->size() > kMaxPluginStatePayload) {
+            runtime::log_error("AAX state: {} byte processor state exceeds the {} byte limit",
+                               payload->size(), kMaxPluginStatePayload);
+            return AAX_ERROR_INCORRECT_CHUNK_SIZE;
+        }
+        // The host allocates from this answer and then calls GetChunk, so the
+        // bytes are fixed now: a processor whose state changes in between must
+        // not write past the host's buffer.
+        saved_chunk_ = encode_plugin_state_chunk(definition_.codes, *payload);
+        *size = static_cast<uint32_t>(saved_chunk_.size());
+        return AAX_SUCCESS;
+    }
+
+    AAX_Result GetChunk(AAX_CTypeID chunk_id, AAX_SPlugInChunk* chunk) const override {
+        if (chunk_id != kPluginStateChunkID) {
+            return AAX_CEffectParameters::GetChunk(chunk_id, chunk);
+        }
+        if (!chunk) {
+            return AAX_ERROR_NULL_ARGUMENT;
+        }
+        std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+        if (saved_chunk_.empty()) {
+            return AAX_ERROR_INCORRECT_CHUNK_SIZE; // no preceding GetChunkSize
+        }
+        chunk->fVersion = kPluginStateVersion;
+        chunk->fSize = static_cast<int32_t>(saved_chunk_.size());
+        std::memset(chunk->fName, 0, sizeof(chunk->fName));
+        std::memcpy(chunk->fName, "Processor State", sizeof("Processor State"));
+        std::memcpy(chunk->fData, saved_chunk_.data(), saved_chunk_.size());
+        return AAX_SUCCESS;
+    }
+
+    AAX_Result CompareActiveChunk(const AAX_SPlugInChunk* chunk,
+                                  AAX_CBoolean* is_equal) const override {
+        if (!chunk || !is_equal) {
+            return AAX_ERROR_NULL_ARGUMENT;
+        }
+        if (chunk->fChunkID != kPluginStateChunkID) {
+            return AAX_CEffectParameters::CompareActiveChunk(chunk, is_equal);
+        }
+        // Like the SDK for a chunk it cannot read: never light Compare for it.
+        *is_equal = true;
+        const auto saved = decode_plugin_state_chunk(definition_.codes, *chunk);
+        if (saved) {
+            if (const auto current = current_plugin_state()) {
+                *is_equal =
+                    std::equal(saved->begin(), saved->end(), current->begin(), current->end());
+            }
+        }
+        return AAX_SUCCESS;
+    }
+
     AAX_Result SetChunk(AAX_CTypeID chunk_id, const AAX_SPlugInChunk* chunk) override {
+        if (chunk_id == kPluginStateChunkID) {
+            return set_plugin_state_chunk(chunk);
+        }
         const auto result = AAX_CEffectParameters::SetChunk(chunk_id, chunk);
         if (result == AAX_SUCCESS) {
             return GenerateCoefficients();
@@ -1051,9 +1227,164 @@ private:
                 "destroyed first, unsubscribing from the store before the "
                 "mirror and Processor the callback touches go away");
 
+  // ── Processor state ────────────────────────────────────────────────────
+  //
+  // Lock order: state_mutex_, then binding_mutex(). state_mutex_ is per model,
+  // is never taken by the render callback, and is held while the instance's
+  // Processor is in use, so on_algorithm_destroyed() cannot free it meanwhile.
+
+  InstanceState* bound_instance() const {
+      std::lock_guard<std::mutex> lock(binding_mutex());
+      return algorithm_;
+  }
+
+  /// Make `store` hold what the parameter manager holds.
+  void seed_store_from_parameters(state::StateStore& store) const {
+      for (const auto& binding : definition_.parameters) {
+          if (const auto* parameter = mParameterManager.GetParameterByID(binding.aax_id.c_str())) {
+              float value = binding.range.default_value;
+              parameter->GetValueAsFloat(&value);
+              store.set_value(binding.id, value);
+          }
+      }
+  }
+
+  /// Hand `payload` to a Processor. Parameters stay with the parameter manager:
+  /// the restore sees the current values, and any it writes are put back.
+  bool apply_plugin_state(state::StateStore& store, Processor& processor,
+                          std::span<const std::uint8_t> payload) {
+      const bool was_restoring = restoring_state_;
+      restoring_state_ = true;
+      seed_store_from_parameters(store);
+      const bool ok =
+          plugin_state_io::deserialize_parts(store.serialize(), payload, store, processor);
+      seed_store_from_parameters(store);
+      restoring_state_ = was_restoring;
+      return ok;
+  }
+
+  bool apply_to_instance(InstanceState& instance, std::span<const std::uint8_t> payload) {
+      bool ok = false;
+      {
+          const auto restore_lock = instance.restore_gate.lock_for_restore();
+          ok = apply_plugin_state(instance.store, *instance.processor, payload);
+      }
+      // Outside the gate, as in the CLAP adapter: derived state the processor
+      // rebuilds here must not hold the audio thread out.
+      instance.processor->on_non_realtime_tick();
+      return ok;
+  }
+
+  /// Latched, so enumeration stops serializing once the answer is known.
+  bool has_state_chunk() const {
+      std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+      return has_plugin_state_ || current_plugin_state().has_value();
+  }
+
+  /// What a save writes: the audio-side Processor's state when it exists,
+  /// otherwise the last restored or captured state. nullopt means this
+  /// plug-in has never had any, so there is no chunk.
+  std::optional<std::vector<std::uint8_t>> current_plugin_state() const {
+      std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+      const InstanceState* instance = bound_instance();
+      if (instance && instance->processor) {
+          auto payload = plugin_state_io::plugin_state_payload(*instance->processor);
+          if (!still_refusing(*payload)) {
+              has_plugin_state_ = has_plugin_state_ || !payload->empty();
+              if (!has_plugin_state_) {
+                  return std::nullopt;
+              }
+              return *payload;
+          }
+      }
+      if (retained_state_) {
+          return retained_state_;
+      }
+      if (editor_ && !editor_->bound) {
+          auto payload = plugin_state_io::plugin_state_payload(*editor_->processor);
+          has_plugin_state_ = has_plugin_state_ || !payload->empty();
+          if (has_plugin_state_) {
+              return *payload;
+          }
+      }
+      return std::nullopt;
+  }
+
+  /// A Processor that refused the session's state is still on what it held
+  /// then, and saving that would destroy what the session holds. Once its
+  /// state moves on, it is the user's work and is saved instead.
+  bool still_refusing(const std::vector<std::uint8_t>& live) const {
+      return rejected_baseline_ && *rejected_baseline_ == live;
+  }
+
+  AAX_Result set_plugin_state_chunk(const AAX_SPlugInChunk* chunk) {
+      if (!chunk) {
+          return AAX_ERROR_NULL_ARGUMENT;
+      }
+      const auto payload = decode_plugin_state_chunk(definition_.codes, *chunk);
+      if (!payload) {
+          runtime::log_error("AAX state: rejected a malformed or foreign processor-state chunk");
+          return AAX_ERROR_MALFORMED_CHUNK;
+      }
+      std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+      InstanceState* instance = bound_instance();
+      if (instance && instance->processor && !apply_to_instance(*instance, *payload)) {
+          runtime::log_error("AAX state: the processor rejected the saved state");
+          return AAX_ERROR_MALFORMED_CHUNK;
+      }
+      if (editor_ && !editor_->bound &&
+          !apply_plugin_state(*editor_->store, *editor_->processor, *payload)) {
+          runtime::log_error("AAX state: the editor processor rejected the saved state");
+          if (!instance) {
+              return AAX_ERROR_MALFORMED_CHUNK;
+          }
+      }
+      retained_state_.emplace(payload->begin(), payload->end());
+      rejected_baseline_.reset();
+      has_plugin_state_ = true;
+      ++mNumPlugInChanges; // the host re-runs CompareActiveChunk on a change
+      return AAX_SUCCESS;
+  }
+
+  /// A new algorithm instance takes the state the session holds.
+  void restore_retained_state(InstanceState& instance) {
+      if (!retained_state_ || !instance.processor) {
+          return;
+      }
+      const bool ok = apply_to_instance(instance, *retained_state_);
+      if (!ok) {
+          runtime::log_error("AAX state: a new processor rejected the saved state; "
+                             "it is kept and saved unchanged");
+      }
+      if (bound_instance() == &instance) {
+          rejected_baseline_.reset();
+          if (!ok) {
+              rejected_baseline_ = *plugin_state_io::plugin_state_payload(*instance.processor);
+          }
+      }
+  }
+
+  /// Capture the audio-side state before its Processor is destroyed.
+  void retain_state_of(InstanceState& instance) {
+      if (!instance.processor) {
+          return;
+      }
+      auto payload = plugin_state_io::plugin_state_payload(*instance.processor);
+      const bool refusing = still_refusing(*payload);
+      rejected_baseline_.reset();
+      if (refusing) {
+          return;
+      }
+      has_plugin_state_ = has_plugin_state_ || !payload->empty();
+      if (has_plugin_state_) {
+          retained_state_ = *payload;
+      }
+  }
+
   /// Forget the editor pair. A bound store belongs to the instance and keeps
   /// living, so the callbacks that capture `this` are removed from it first.
   void drop_editor_binding() {
+      std::lock_guard<std::recursive_mutex> state_lock(state_mutex_);
       if (!editor_)
           return;
       if (editor_->bound && editor_->store) {
@@ -1067,6 +1398,7 @@ private:
             return;
         }
 
+        std::lock_guard<std::recursive_mutex> state_lock(state_mutex_);
         auto model = std::make_unique<EditorBinding>();
         {
             std::lock_guard<std::mutex> lock(binding_mutex());
@@ -1097,12 +1429,12 @@ private:
 
         // Seed the mirror from the parameter manager so an editor opened after
         // automation or a session recall shows the current values, not defaults.
-        for (const auto& binding : definition_.parameters) {
-            if (auto* parameter = mParameterManager.GetParameterByID(binding.aax_id.c_str())) {
-                float value = binding.range.default_value;
-                parameter->GetValueAsFloat(&value);
-                model->store->set_value(binding.id, value);
-            }
+        seed_store_from_parameters(*model->store);
+        // A fallback Processor also takes the session's own state; the bound one
+        // already has it.
+        if (!model->bound && retained_state_ &&
+            !apply_plugin_state(*model->store, *model->processor, *retained_state_)) {
+            runtime::log_error("AAX state: the editor processor rejected the saved state");
         }
 
         // Editor gesture → AAX automation touch/release. Without this pair a
@@ -1154,7 +1486,8 @@ private:
             });
         model->value_listener = model->store->add_listener(
             [this](state::ParamID id, float value) {
-                if (editor_)
+                // A state restore's writes are not user edits.
+                if (editor_ && !restoring_state_)
                     editor_->mirror->on_store_value_changed(id, value);
             },
             state::ListenerThread::Main);
@@ -1184,6 +1517,16 @@ private:
     InstanceState* algorithm_ = nullptr;           ///< under binding_mutex()
     std::array<uint32_t, 8> host_update_counts_{}; ///< per AAX_EUpdateSource
     std::function<void()> editor_invalidation_;    ///< EditorHost hook
+
+    // Processor state, under state_mutex_ (recursive: a restore can re-enter
+    // through the Processor's own parameter writes).
+    mutable std::recursive_mutex state_mutex_;
+    std::optional<std::vector<std::uint8_t>> retained_state_;
+    mutable std::vector<std::uint8_t> saved_chunk_; ///< sized by GetChunkSize
+    mutable bool has_plugin_state_ = false;         ///< latched: a chunk exists
+    /// The bound processor's state when it refused retained_state_.
+    std::optional<std::vector<std::uint8_t>> rejected_baseline_;
+    bool restoring_state_ = false;
 
     friend void on_algorithm_instance_destroyed(EffectParameters&, InstanceState&);
 };
@@ -1263,6 +1606,18 @@ void AAX_CALLBACK process_callback(AlgorithmContext* const instances_begin[],
         const double sample_rate = context->sample_rate ? static_cast<double>(*context->sample_rate) : 48000.0;
 
         const auto& component = state.layout();
+        // One atomic, never a wait. While a state restore holds the gate this
+        // block passes through like a bypassed one.
+        const auto render_lock = state.restore_gate.lock_for_render();
+        if (!render_lock) {
+            if (component.main_output_channels > 0 && context->audio_output) {
+                boundary::render_bypass_passthrough(
+                    state.bypass, context->audio_output, component.main_output_channels,
+                    context->audio_input, component.main_input_channels,
+                    static_cast<std::uint32_t>(sample_count));
+            }
+            continue;
+        }
         state.sync_from_packet(definition, context->parameter_packet);
         state.ensure_prepared(sample_rate,
                               sample_count,
@@ -1602,6 +1957,15 @@ int pending_latency_report_for_test(IACFUnknown* model) {
 }
 
 EditorHost* editor_host(IACFUnknown* model) {
+    return static_cast<EffectParameters*>(model);
+}
+
+AAX_Result effect_init_for_test(IACFUnknown* model) {
+    auto* parameters = static_cast<EffectParameters*>(model);
+    return parameters ? parameters->EffectInit() : AAX_ERROR_NULL_OBJECT;
+}
+
+AAX_IEffectParameters* effect_parameters(IACFUnknown* model) {
     return static_cast<EffectParameters*>(model);
 }
 

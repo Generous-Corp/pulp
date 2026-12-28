@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)" tests="4" failures="1" disabled="0" skipped="2" hostname="" time="3858" timestamp="2026-12-24T21:24:25"><testcase name="Installed aggregate exact-instance CLI MCP revocation and disconnect E2E" classname="Installed aggregate exact-instance CLI MCP revocation and disconnect E2E" time="1.63468" status="run">
+        <properties>
+            <property name="cmake_labels" value="inspect" />
+        </properties>
+        </testcase>
+    <testcase name="changed-surface-script-families-drift" classname="changed-surface-script-families-drift" time="7.3166" status="notrun">
+        <skipped message="SKIP_RETURN_CODE=77" />
+        <properties>
+            <property name="cmake_labels" value="gate-inventory" />
+        </properties>
+        </testcase>
+    <testcase name="cmake-vellum-ui-compat-wrong-version" classname="cmake-vellum-ui-compat-wrong-version" time="0.023527" status="notrun">
+        <skipped message="SKIP_REGULAR_EXPRESSION_MATCHED" />
+        <properties>
+            <property name="cmake_labels" value="cmake;sdk" />
+        </properties>
+        </testcase>
+    <testcase name="cmake-g2-processor-restore-sdk-consumer" classname="cmake-g2-processor-restore-sdk-consumer" time="99.0679" status="fail">
+        <failure message="Failed" />
+        <properties>
+            <property name="cmake_labels" value="cmake;host;needs-build;sdk" />
+        </properties>
+        <system-out>-- G2 stage: passed
+-- G2 configure: passed
+-- G2 build: passed
+-- G2 consumer: passed
+CMake Error at /w/test/cmake/test_g2_processor_restore_sdk_consumer.cmake:21 (message):
+  G2 ctest failed: Test project
+  /w/build-nightly/g2-processor-restore-143c28078e38/consumer-build
+
+      Start 1: processor-restore-consumer
+
+  1/1 Test #1: processor-restore-consumer .......***Timeout 30.05 sec
+
+
+
+
+
+  0% tests passed, 1 tests failed out of 1
+
+
+
+  Label Time Summary:
+
+  examples = 30.05 sec*proc (1 test)
+
+  host = 30.05 sec*proc (1 test)
+
+  installed-sdk = 30.05 sec*proc (1 test)
+
+
+
+  Total Test time (real) = 30.05 sec
+
+
+
+  The following tests FAILED:
+
+     1 - processor-restore-consumer (Timeout) examples host installed-sdk
+
+
+
+  Errors while running CTest
+
+
+
+
+  fixture=/w/build-nightly/g2-processor-restore-143c28078e38
+Call Stack (most recent call first):
+  /w/test/cmake/test_g2_processor_restore_sdk_consumer.cmake:68 (run_step)
+
+
+</system-out>
+    </testcase>
+    </testsuite>

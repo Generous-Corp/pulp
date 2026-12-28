@@ -844,6 +844,13 @@ that check runs before `has_editor()`. Things to keep straight:
 
 ## Gotchas
 
+### A processor with no output bus must still be processed
+
+`main_output_active` stays true when the processor declares no output, with zero
+channels; otherwise the default `process(ProcessBuffers&)` returns before the
+plugin runs and a MIDI effect emits nothing. See the `clap` skill.
+
+
 ### Linux: the VST3 is a bundle, not a bare `.so`
 
 `_pulp_add_vst3` assembles `VST3/<Name>.vst3/Contents/<machine>-linux/<Name>.so`

@@ -422,15 +422,17 @@ void AudioInspectorPanel::update(Status status, const audio::AudioProbeSnapshot&
         }
     }
 
-    // Drive the visual meters with the snapshot levels (instantaneous, no
-    // ballistics decay needed for a live readout). Map amplitude through the
-    // same dBFS transform the labels use so the bar height matches the dBFS text.
+    // Drive the visual meters with the snapshot levels. The panel is refreshed
+    // on every frame, so the meters advance one frame and hold their peaks. Map
+    // amplitude through the same dBFS transform the labels use so the bar height
+    // matches the dBFS text.
+    constexpr float kFrameSeconds = 1.0f / 60.0f;
     const float peak_fill = dbfs_meter_fill(snapshot_.peak_max);
     const float rms_fill = dbfs_meter_fill(snapshot_.rms_max);
     if (peak_meter_)
-        peak_meter_->set_levels(rms_fill, peak_fill);
+        peak_meter_->advance_levels(rms_fill, peak_fill, kFrameSeconds);
     if (rms_meter_)
-        rms_meter_->set_levels(rms_fill, rms_fill);
+        rms_meter_->advance_levels(rms_fill, rms_fill, kFrameSeconds);
 
     refresh_labels();
 }
