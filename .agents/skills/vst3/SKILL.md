@@ -411,6 +411,11 @@ Three things that are easy to get wrong:
   restart pending would never reach delivery through a host entrypoint if that
   check did not also test `state_dirty_pending()`.
 
+`setState` neither clears nor ignores the flag. Do not add code that tells a
+load's own flags from the user's: a load can run beside `process()`, and every
+version of that lost an edit in some order. The processor must not flag state it
+was just given.
+
 Regression: `[vst3][state][dirty]`, which covers both the v2 host and the
 v1-only host that drops the edge.
 

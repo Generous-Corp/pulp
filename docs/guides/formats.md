@@ -8,6 +8,57 @@ Each format is activated by including a single entry-point header and calling a 
 
 ---
 
+## Marking unsaved state
+
+Hosts learn about parameter edits from the parameter system. State outside it (a
+loaded sample, a generated patch, anything in `serialize_plugin_state()`) is
+invisible to them, so call `Processor::flag_state_dirty()` after changing it.
+The call takes no lock and is safe from any thread, including the audio thread.
+Changes raised close together are reported once.
+
+| Format | What the host is told |
+|--------|-----------------------|
+| VST3 | `IComponentHandler2::setDirty(true)` |
+| CLAP | `clap_host_state::mark_dirty` on the main thread, editor open or closed (outside macOS, only while the host is calling `process()`) |
+| AU v2 | `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and `kAudioUnitProperty_PresentPreset` |
+| AU v3 | KVO change notifications for `fullState`, `fullStateForDocument` and `currentPreset` |
+| Standalone | The settings file is saved |
+| AAX, LV2 | Nothing |
+
+Apple documents no "state is dirty" notification for Audio Units. The AU rows
+tell the host that the state it read before is stale; whether it then offers to
+save is the host's decision. Both AU adapters wait while a parameter gesture is
+open, because a preset notification during a gesture can stop a host recording
+its automation. They stop waiting after about ten seconds, so a gesture that
+never ends, such as a drag whose editor the host closed, cannot silence later
+changes.
+
+REAPER does not act on the Audio Unit notices: it subscribes to neither
+property, so an AU project is not marked unsaved there (measured in REAPER
+7.86). Its VST3 and CLAP versions are marked. This is a known limit: the only
+signals REAPER takes from an AU name a parameter, and they write automation in
+touch and latch modes and add an undo step, so Pulp sends none of them.
+
+Do not call it for state the host has just given you, in
+`deserialize_plugin_state()` or in work that starts there. A load neither clears
+the flag nor ignores one raised meanwhile, so no edit made around a load goes
+unreported, but a processor that flags its own load marks a project changed as
+soon as it is opened. For the same reason, an edit that was still waiting to be
+reported when a load began is reported after it.
+
+A flag is dropped without a notice when:
+
+- it is raised while a CLAP or Audio Unit instance is being built, since the
+  host has seen nothing older;
+- it is still waiting when the instance closes;
+- the host cannot hear it at that moment: a VST3 host that has not set its
+  component handler, or whose handler lacks `IComponentHandler2`; a CLAP host
+  without `clap.state`; an Audio Unit host that has not yet registered its
+  listener.
+
+The standalone app also clears the flag once, after it restores its own file at
+startup.
+
 ## CLAP
 
 **Entry point header:** `<pulp/format/clap_entry.hpp>`

@@ -51,6 +51,13 @@ namespace {
 
 constexpr pulp::state::ParamID kGain = 1;
 bool g_processor_has_factory = true;
+bool g_flag_dirty_on_restore = false;
+int g_restores = 0;
+bool g_flag_dirty_on_teardown = false;
+bool g_flag_dirty_in_process = false;
+// Runs inside on_non_realtime_tick(), which state.load calls once rendering is
+// allowed again.
+std::function<void()> g_during_tick;
 
 class ContractProcessor final : public pulp::format::Processor {
   public:
@@ -76,9 +83,32 @@ class ContractProcessor final : public pulp::format::Processor {
                  pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
                  const pulp::format::ProcessContext&) override {
         out.clear();
+        if (g_flag_dirty_in_process)
+            flag_state_dirty();
+    }
+    void on_non_realtime_tick() override {
+        if (g_during_tick)
+            g_during_tick();
     }
     pulp::format::EditorFactory* editor_factory() override {
         return has_factory_ ? &factory_ : nullptr;
+    }
+    ~ContractProcessor() override {
+        if (g_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
+    void release() override {
+        if (g_flag_dirty_on_teardown)
+            flag_state_dirty();
+    }
+    std::vector<std::uint8_t> serialize_plugin_state() const override {
+        return {'s'};
+    }
+    bool deserialize_plugin_state(std::span<const std::uint8_t>) override {
+        ++g_restores;
+        if (g_flag_dirty_on_restore)
+            flag_state_dirty();
+        return true;
     }
 
   private:
@@ -297,6 +327,192 @@ const char* platform_api() {
 }
 
 } // namespace
+
+TEST_CASE("CLAP marks its state dirty with the editor closed", "[clap][state-dirty]") {
+    reset_contract_recording();
+    g_processor_has_factory = false;
+    MainLoop loop;
+    static int callbacks = 0;
+    callbacks = 0;
+    FakeHost host;
+    host.host.request_callback = [](const clap_host_t*) { ++callbacks; };
+    OpenPlugin p(host);
+    auto& processor =
+        *static_cast<pulp::format::clap_adapter::PulpClapPlugin*>(p.plugin->plugin_data)->processor;
+    CHECK(host.dirty_marks == 0);
+
+    // Raised off the main thread, with the plug-in not processing: the poll
+    // asks for the callback, and the callback marks the project once.
+    std::thread([&] {
+        processor.flag_state_dirty();
+        processor.flag_state_dirty();
+    }).join();
+    REQUIRE(loop.run_until([] { return callbacks > 0; }));
+    CHECK(host.dirty_marks == 0); // only on_main_thread talks to the host
+    p.plugin->on_main_thread(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+
+    // Teardown with a change waiting and more raised from release() and the
+    // destructor: nothing is asked of the host.
+    processor.flag_state_dirty();
+    g_flag_dirty_on_teardown = true;
+    const int before = callbacks;
+    p.destroy();
+    g_flag_dirty_on_teardown = false;
+    loop.run_for(0.3);
+    CHECK(callbacks == before);
+    CHECK(host.dirty_marks == 1);
+}
+
+namespace {
+
+// One block, as a CLAP host's audio thread runs it.
+void render_block(const clap_plugin_t* plugin) {
+    std::array<float, 64> silence{};
+    std::array<float, 64> left{};
+    std::array<float, 64> right{};
+    float* in[2] = {silence.data(), silence.data()};
+    float* out[2] = {left.data(), right.data()};
+    clap_audio_buffer_t input{};
+    input.data32 = in;
+    input.channel_count = 2;
+    clap_audio_buffer_t output{};
+    output.data32 = out;
+    output.channel_count = 2;
+    clap_process_t block{};
+    block.frames_count = 64;
+    block.audio_inputs = &input;
+    block.audio_inputs_count = 1;
+    block.audio_outputs = &output;
+    block.audio_outputs_count = 1;
+    plugin->process(plugin, &block);
+}
+
+struct Rendering {
+    const clap_plugin_t* plugin;
+    explicit Rendering(const clap_plugin_t* p) : plugin(p) {
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        REQUIRE(plugin->start_processing(plugin));
+    }
+    ~Rendering() {
+        g_flag_dirty_in_process = false;
+        g_during_tick = nullptr;
+        plugin->stop_processing(plugin);
+        plugin->deactivate(plugin);
+    }
+};
+
+} // namespace
+
+TEST_CASE("CLAP asks for its dirty callback from process() when nothing polls",
+          "[clap][state-dirty]") {
+    reset_contract_recording();
+    g_processor_has_factory = false;
+    static int callbacks = 0;
+    FakeHost host;
+    host.host.request_callback = [](const clap_host_t*) { ++callbacks; };
+    OpenPlugin p(host);
+    Rendering rendering(p.plugin);
+
+    // No main loop runs in this case, so the poll cannot deliver anything, as
+    // on a platform without a main-thread dispatcher backend.
+    callbacks = 0;
+    render_block(p.plugin);
+    REQUIRE(callbacks == 0);
+    g_flag_dirty_in_process = true;
+    render_block(p.plugin);
+    g_flag_dirty_in_process = false;
+    CHECK(callbacks == 1);
+    CHECK(host.dirty_marks == 0); // never from process()
+    p.plugin->on_main_thread(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+    render_block(p.plugin);
+    CHECK(callbacks == 1);
+}
+
+TEST_CASE("CLAP state loads leave the dirty flag alone", "[clap][state-dirty]") {
+    reset_contract_recording();
+    g_processor_has_factory = false;
+    FakeHost host;
+    OpenPlugin p(host);
+    auto& processor =
+        *static_cast<pulp::format::clap_adapter::PulpClapPlugin*>(p.plugin->plugin_data)->processor;
+    const auto* state =
+        static_cast<const clap_plugin_state_t*>(p.plugin->get_extension(p.plugin, CLAP_EXT_STATE));
+    REQUIRE(state != nullptr);
+
+    std::vector<std::uint8_t> bytes;
+    clap_ostream_t out{&bytes, [](const clap_ostream_t* s, const void* data, uint64_t n) {
+                           auto* to = static_cast<std::vector<std::uint8_t>*>(s->ctx);
+                           const auto* from = static_cast<const std::uint8_t*>(data);
+                           to->insert(to->end(), from, from + n);
+                           return static_cast<int64_t>(n);
+                       }};
+    REQUIRE(state->save(p.plugin, &out));
+    struct Reader {
+        const std::vector<std::uint8_t>* bytes;
+        std::size_t at = 0;
+    } reader{&bytes};
+    clap_istream_t in{&reader, [](const clap_istream_t* s, void* data, uint64_t n) {
+                          auto* from = static_cast<Reader*>(s->ctx);
+                          const auto count =
+                              std::min<std::size_t>(n, from->bytes->size() - from->at);
+                          std::memcpy(data, from->bytes->data() + from->at, count);
+                          from->at += count;
+                          return static_cast<int64_t>(count);
+                      }};
+    REQUIRE(state->load(p.plugin, &in));
+    REQUIRE(g_restores == 1);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 0);
+
+    // An edit still waiting when a load begins is reported after it.
+    processor.flag_state_dirty();
+    reader = {&bytes};
+    REQUIRE(state->load(p.plugin, &in));
+    p.plugin->on_main_thread(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+    // So is a flag the processor raises for the load itself.
+    g_flag_dirty_on_restore = true;
+    reader = {&bytes};
+    REQUIRE(state->load(p.plugin, &in));
+    g_flag_dirty_on_restore = false;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 2);
+    host.dirty_marks = 0;
+
+    // A refused load keeps an edit that had not been reported yet.
+    processor.flag_state_dirty();
+    bytes.assign(8, 0xFF);
+    reader = {&bytes};
+    REQUIRE_FALSE(state->load(p.plugin, &in));
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+
+    // So is an edit made by rendering while a load finishes, whether the load is
+    // taken or refused.
+    Rendering rendering(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    host.dirty_marks = 0;
+    g_flag_dirty_in_process = true;
+    g_during_tick = [&] { std::thread([&] { render_block(p.plugin); }).join(); };
+    reader = {&bytes};
+    REQUIRE_FALSE(state->load(p.plugin, &in));
+    g_during_tick = nullptr;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+    bytes.clear();
+    REQUIRE(state->save(p.plugin, &out));
+    g_during_tick = [&] { std::thread([&] { render_block(p.plugin); }).join(); };
+    reader = {&bytes};
+    REQUIRE(state->load(p.plugin, &in));
+    g_during_tick = nullptr;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 2);
+}
 
 TEST_CASE("CLAP opens, sizes and closes a contract editor, twice",
           "[clap][editor-host][clap-contract]") {

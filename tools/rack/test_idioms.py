@@ -341,6 +341,50 @@ def check_fundamental_vco2_wavetable_role() -> int:
             print(f"  ok     {name}")
     return bad
 
+
+def check_shelves_output_roles() -> int:
+    """The six measured Shelves band taps carry audio just like the mix."""
+    import patch as patch_mod
+    import signal_path
+
+    names = [f"Parametric {n} {band}-pass"
+             for n in (1, 2) for band in ("high", "band", "low")] + ["Audio"]
+    errors = 0
+    for label, change in (
+        ("installed", {}),
+        ("different pack", {"plugin": "Other"}),
+        ("different model", {"model": "Other"}),
+        ("different release", {"version": "2.0.1"}),
+        ("missing release", {"version": None}),
+        ("different layout", {"outputs": list(reversed(names))}),
+        ("extra output", {"outputs": names + ["Gain CV"]}),
+        ("nonfilter", {"tags": ["Utility"]}),
+        ("also an LFO", {"tags": ["Filter", "LFO"]}),
+        ("declared roles", {"roles_out": ["Cv"] * 7}),
+    ):
+        module = {"outputs": names, "inputs": ["Parametric 1 gain", "Audio"],
+                  "tags": ["Equalizer", "Filter", "Polyphonic"]}
+        module.update({k: v for k, v in change.items() if k in ("outputs", "tags", "roles_out")})
+        plugin = change.get("plugin", "AudibleInstruments")
+        model = change.get("model", "Shelves")
+        inv = {plugin: {"version": change.get("version", "2.0.0"), "modules": {model: module}}}
+        patch_mod._infer_port_roles(inv)
+        # Mixed Audio/Cv taps would also satisfy CV requirements. Check
+        # exact, ordered roles as well as the downstream audio connection set.
+        if label == "installed":
+            expected = ["Audio"] * 7
+        elif "roles_out" in change:
+            expected = ["Cv"] * 7
+        else:
+            expected = ["Audio" if name == "Audio" else "Cv" for name in module["outputs"]]
+        taps = {i for i, role in enumerate(expected) if role == "Audio"}
+        if (module.get("roles_out") != expected or signal_path.audio_outputs(module) != taps
+                or module.get("roles_in") != ["Cv", "Audio"]
+                or bool(module.get("roles_out_inferred")) != ("roles_out" not in change)):
+            print(f"  WRONG  Shelves {label}: {module!r}, expected outputs {expected}")
+            errors += 1
+    return errors
+
 # An unremarkable output on a clock is a clock; a jack that names itself keeps
 # what it said; and nothing about being a clock changes an INPUT.
 CLOCK_INFERENCE = [
@@ -1972,6 +2016,7 @@ def main() -> int:
     bad += check_sequenced_voice(idioms)
     bad += check_role_fixes()
     bad += check_fundamental_vco2_wavetable_role()
+    bad += check_shelves_output_roles()
     bad += check_unknown_ports(idioms)
     bad += check_vendor_freshness()
 

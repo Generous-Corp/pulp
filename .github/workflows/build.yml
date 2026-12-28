@@ -2956,6 +2956,7 @@ jobs:
         run: npm ci --prefix tools/import-design/jsx-runtime --no-audit --no-fund
 
       - name: Configure
+        id: configure
         # On PR and Shipyard workflow_dispatch validation, skip the examples tree
         # (PulpDrums / PulpSynth / PulpMpeSynth / PulpPluck /
         # AraPitchTracker × VST3/AU/CLAP format variants — the heavy
@@ -3622,6 +3623,31 @@ jobs:
             1) exit 1 ;;  # a test this diff reaches failed on its own head
             2) echo "::warning title=pr-head-affected-tests::could not read the diff or the ctest inventory, so nothing was selected; this is not a verdict on the pull request" ;;
             *) echo "::error title=pr-head-affected-tests::selector exited $rc"; exit "$rc" ;;
+          esac
+
+      - name: Test the scripts this pull request reaches (contract lane)
+        # The contract lane has no build, so the step above cannot run. The
+        # script-driven tests need none: this runs those whose declared inputs
+        # the diff touches, and leaves the rest to the merge queue
+        # (tools/ci/pr_head_affected_tests.py, --configured-only).
+        id: pr_script_tests
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' && github.event_name == 'pull_request' && matrix.key == 'macos' && matrix.lane == 'contract' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate_args="$(python3 tools/ci/ctest_gate_args.py \
+            --event-name "$GITHUB_EVENT_NAME" --runner-os "$RUNNER_OS")"
+          eval "$gate_args"
+          : "${label_exclude:?ctest gate arguments did not resolve}"
+          rc=0
+          python3 tools/ci/pr_head_affected_tests.py --configured-only \
+            --build-dir "$PULP_BUILD_DIR" --base HEAD^1 --head HEAD \
+            --budget-secs 180 --jobs 4 --label-exclude "$label_exclude" \
+            --junit-dir "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/pr-script-junit" || rc=$?
+          case "$rc" in
+            0) ;;
+            2) echo "::warning title=pr-head-affected-tests::could not read the diff or the ctest inventory, so nothing was selected; this is not a verdict on the pull request" ;;
+            *) exit "$rc" ;;
           esac
 
       - name: Upload the affected-test summary (pull request head)

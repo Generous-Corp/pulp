@@ -363,9 +363,17 @@ class TestVst3Processor : public pulp::format::Processor {
             data = data.first(data.size() - sizeof(gain));
         }
         plugin_state.assign(data.begin(), data.end());
-        return true;
+        if (flag_dirty_on_restore)
+            flag_state_dirty();
+        if (edit_during_restore)
+            std::thread([this] { flag_state_dirty(); }).join();
+        return !refuse_restore;
     }
 
+    bool flag_dirty_on_restore = false;
+    bool refuse_restore = false;
+    // An edit made on another thread while the host is loading.
+    bool edit_during_restore = false;
     std::function<void()> during_process;
     bool normalize_gain_writes = false;
     pulp::state::ListenerToken normalizer;
@@ -7524,6 +7532,54 @@ TEST_CASE("VST3 marks the host project dirty for non-parameter state changes",
     REQUIRE(processor.getLatencySamples() >= 0);
     backend.run_immediate();
     REQUIRE(handler.set_dirty_calls == 2);
+
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 state loads leave the dirty flag alone", "[vst3][state][dirty]") {
+    reset_test_processor(TestVst3Config{});
+
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+    ScopedMainThreadBackend backend;
+    auto* test_processor = TestVst3Processor::g_last_processor;
+    REQUIRE(test_processor != nullptr);
+    test_processor->plugin_state = "sample";
+
+    DirtyRecordingComponentHandler handler;
+    REQUIRE(processor.setComponentHandler(&handler) == Steinberg::kResultOk);
+
+    VectorStream saved;
+    REQUIRE(processor.getState(&saved) == Steinberg::kResultOk);
+    saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+    REQUIRE(processor.setState(&saved) == Steinberg::kResultOk);
+    REQUIRE(processor.getLatencySamples() >= 0);
+    backend.run_immediate();
+    REQUIRE(handler.set_dirty_calls == 0);
+
+    // Whatever is raised before the load, inside it or on another thread
+    // meanwhile reaches the host once, whether the load is taken or refused.
+    enum class Raised { before, inside, elsewhere };
+    for (const bool refuse : {false, true}) {
+        for (const auto raised : {Raised::before, Raised::inside, Raised::elsewhere}) {
+            CAPTURE(refuse, static_cast<int>(raised));
+            REQUIRE_FALSE(test_processor->state_dirty_pending());
+            handler.set_dirty_calls = 0;
+            test_processor->refuse_restore = refuse;
+            test_processor->flag_dirty_on_restore = raised == Raised::inside;
+            test_processor->edit_during_restore = raised == Raised::elsewhere;
+            if (raised == Raised::before)
+                test_processor->flag_state_dirty();
+            saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+            REQUIRE((processor.setState(&saved) == Steinberg::kResultOk) == !refuse);
+            for (int drain = 0; drain < 2; ++drain) {
+                REQUIRE(processor.getLatencySamples() >= 0);
+                backend.run_immediate();
+            }
+            REQUIRE(handler.set_dirty_calls == 1);
+        }
+    }
 
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }

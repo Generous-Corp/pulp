@@ -424,12 +424,21 @@ bool clap_init(const clap_plugin_t* plugin) {
         runtime::log_info("CLAP: UMP sidecar enabled for '{}'", desc.name);
     }
 
+    // Last, so a flag raised while the processor was being built or wired up is
+    // not reported to the host as an edit. request_callback is thread-safe in
+    // CLAP; mark_dirty then happens in clap_on_main_thread.
+    self->state_dirty.start(*self->processor, [self] {
+        if (self->host && self->host->request_callback)
+            self->host->request_callback(self->host);
+    });
+
     runtime::log_debug("CLAP: initialized '{}'", desc.name);
     return true;
 }
 
 void clap_destroy(const clap_plugin_t* plugin) {
     auto* self = get_self(plugin);
+    self->state_dirty.stop();
     if (self->processor)
         self->param_events_monitor.report(*self->processor);
     self->owner_alive.retire();
@@ -1795,7 +1804,8 @@ static void clap_phase_request_callback(PulpClapPlugin* self) {
     if (self->host && self->host->request_callback && self->processor &&
         (self->processor->latency_change_pending() || self->processor->tail_change_pending() ||
          self->processor->note_names_change_pending() ||
-         self->processor->non_realtime_tick_pending() || self->program_router.has_pending())) {
+         self->processor->non_realtime_tick_pending() || self->processor->state_dirty_pending() ||
+         self->program_router.has_pending())) {
         self->host->request_callback(self->host);
     }
 }
@@ -2507,6 +2517,13 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
         auto* ext = static_cast<const clap_host_note_name_t*>(
             self->host->get_extension(self->host, CLAP_EXT_NOTE_NAME));
         if (ext && ext->changed) ext->changed(self->host);
+    }
+
+    if (self->state_dirty.take()) {
+        const auto* ext = static_cast<const clap_host_state_t*>(
+            self->host->get_extension(self->host, CLAP_EXT_STATE));
+        if (ext && ext->mark_dirty)
+            ext->mark_dirty(self->host);
     }
 
     // This IS the control thread. Give a worker-less processor its non-RT pass

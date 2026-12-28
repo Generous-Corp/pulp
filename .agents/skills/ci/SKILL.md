@@ -837,7 +837,12 @@ macOS.
   approval and a full macOS run"); remove auto-merge and get a trusted APPROVE.
   `macos-ci-deferred-disarm.yml` also disarms any PR still armed when a
   `deferred` run completes, and dequeues it if it is already queued.
-- **A red contract lane is a real failure** of a pr-fast or pr-guard check.
+- **The contract lane also runs the script tests the diff reaches**
+  (`Test the scripts this pull request reaches`, `pr_head_affected_tests.py
+  --configured-only`, no build, three minutes). The job's summary page names
+  each test it left out. A failure marked `may already fail on main; check main
+  first` could not be compared with the base: check it there before you edit.
+- **A red contract lane is a real failure** of a pr-fast, pr-guard or script check.
   Fix it on the PR; it is exactly what would otherwise eject a batch. If the
   failing check needs a built target, add it to `PULP_PR_FAST_NEEDS_BUILD` in
   `test/cmake/pr_fast_tests.cmake`.
@@ -14986,6 +14991,21 @@ concurrency group keeps at most one pending run, so bursts do not pile up. A
 push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
+
+A reviewer of a pull request that changes `pulp.lock` runs
+`python3 tools/ci/vellum_pin_check.py evidence --pr <n> --ghread` from a checkout
+of `main` and approves the pin only when it exits 0. It finds the run of
+`vellum-pin-check.yml` for the exact current head. That workflow is
+`pull_request_target`, so its definition and scripts are main's; it merges the
+head into main, reads the committed lock from the merge, and proves each pin
+against the immutable release. Do not go by the name `vellum-pin-matches-release`
+in the check list: a workflow in the pull request can post a check of any name.
+Missing evidence is a hold, and so is release evidence copied into the lock or
+the pull request. A pull request older than the workflow gets its first run at
+its next push or when it is reopened.
+
+The check refuses a lock that drops a platform main pins. If that is meant, a
+maintainer adds the label `vellum-platform-removal` and re-runs the job.
 
 ## Commit IDs are 40 or 64 hex
 

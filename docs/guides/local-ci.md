@@ -4302,6 +4302,16 @@ after ten minutes, listing the rest as skipped. Its annotation is
 `pr-head-affected-tests` (`pulp-pr-head-affected-tests/v1`): selected, passed,
 failed, skipped-for-budget and minutes, which is the per-PR extra cost to watch.
 
+The contract lane configures and does not build, so that step cannot run there.
+`Test the scripts this pull request reaches (contract lane)` runs the part that
+needs no build (`--configured-only`): the script-driven tests whose declared
+inputs in `test/ctest_script_inputs/` the diff touches. A test that needs a
+built target is left to the merge queue, and so is what three minutes do not
+reach; the summary names each of them. A failing test whose command names a script in the checkout is run again
+on the base, and only counts if it passes there. A failing test that names no
+such script cannot be compared, so it counts, and its message says to check
+main first.
+
 ### Approved heads run the deferred tests before admission
 
 When the budget defers tests, the first place they run is otherwise the merge

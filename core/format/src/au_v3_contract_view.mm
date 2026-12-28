@@ -58,6 +58,13 @@
     hooks.request_resize = [view](const pulp::format::EditorSize& requested) {
         return [view requestEditorSize:CGSizeMake(requested.width, requested.height)];
     };
+    // Same route as a processor's own flag: the adapter tells the host.
+    hooks.host_action = [processor](const pulp::format::HostActionRequest& request) {
+        if (request.action != pulp::format::HostAction::mark_state_dirty)
+            return false;
+        processor->flag_state_dirty();
+        return true;
+    };
     auto session =
         pulp::format::ContractEditorSession::create(*processor, *store, *factory, std::move(hooks));
     if (!session) {
