@@ -35,15 +35,18 @@ inline std::vector<StandaloneContractMenuItem>
 build_standalone_menu(const StandaloneContractEditorOptions& options, bool plugin_settings,
                       const std::string& name, StandaloneWindowActions actions) {
     using Role = StandaloneContractMenuItem::Role;
+    // Spelled as bytes: a compiler told of no source encoding, as on Windows, may
+    // write the character itself in the system's code page.
+    const std::string ellipsis = "\xE2\x80\xA6";
     std::vector<StandaloneContractMenuItem> items;
     if (options.on_check_for_updates)
-        items.push_back(
-            {Role::updates, "Check for Updates\u2026", "", false, options.on_check_for_updates});
+        items.push_back({Role::updates, "Check for Updates" + ellipsis, "", false,
+                         options.on_check_for_updates});
     if (options.on_open_settings)
-        items.push_back({Role::audio_settings, "Audio/MIDI Settings\u2026", ",", false,
+        items.push_back({Role::audio_settings, "Audio/MIDI Settings" + ellipsis, ",", false,
                          [open = options.on_open_settings] { open(); }});
     if (plugin_settings)
-        items.push_back({Role::plugin_settings, name + " Settings\u2026", ",", true,
+        items.push_back({Role::plugin_settings, name + " Settings" + ellipsis, ",", true,
                          std::move(actions.open_plugin_settings)});
     for (auto* panel : options.panels) {
         const char shortcut = panel->shortcut();

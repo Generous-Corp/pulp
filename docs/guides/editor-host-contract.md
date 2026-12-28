@@ -28,6 +28,7 @@ choose at run time.
 | `VisualPort` | Read access to the lock-free values and meters the audio thread publishes. |
 | `EditorAutomation` | Optional `capture_png` / `inject_input` / `observe` provider, so tooling can see and drive any editor. |
 | `EditorAutomationRequests` | Optional status-reporting form of `observe` and `inject_input` on the same object (`editor_automation_requests.hpp`): each returns an `AutomationResult` with a status, a JSON reply, and a reason. Found with `automation_requests_of()`. |
+| `EditorDropTarget` | Optional interface on the same object as `Editor` (`editor_drop_target.hpp`) for files and text that a host's own window receives: `drag_moved`, then one `dropped` or `drag_left`. Found with `editor_drop_target_of()`. The standalone's SDL window uses it. |
 
 Roles are `editor`, `inspector` and `settings`; several editors, of one role or
 several, can be alive at once over one processor.

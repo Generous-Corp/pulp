@@ -51,7 +51,8 @@ class SdlMainThreadTasks {
 };
 
 /// Handle events until `frame_end`, or until `closed`, so the editor ticks at an
-/// even rate however many events arrive.
+/// even rate however many events arrive. Past `frame_end` it still handles what
+/// is waiting, once: SDL ends a poll at the events that came after it began.
 void sdl_pump_until(SdlMainThreadTasks::Clock::time_point frame_end, const bool& closed,
                     const std::function<void(const SDL_Event&)>& handle);
 
@@ -65,11 +66,11 @@ EditorKeyEvent sdl_contract_key_event(const SDL_KeyboardEvent& key);
 /// The keys the app acts on: Space is the transport key once the editor
 /// forwards it, and Ctrl (with Alt for some) plus a menu item's key is that
 /// item. There is no menu bar on these platforms, so the shortcut is the only
-/// way to an item.
+/// way to an item. Ctrl with A, C, V, X, Y or Z always stays with the editor: it
+/// edits text there, so an item that asks for one of them gets no shortcut.
 class SdlAppKeys {
   public:
-    SdlAppKeys(std::vector<StandaloneContractMenuItem> items, std::function<void()> on_transport)
-        : items_(std::move(items)), on_transport_(std::move(on_transport)) {}
+    SdlAppKeys(std::vector<StandaloneContractMenuItem> items, std::function<void()> on_transport);
 
     /// Act on a key if it is the app's. True when it is: nothing else may act
     /// on it. `base` is the character of the key without modifiers, 0 for
@@ -98,6 +99,23 @@ class SdlAppKeys {
 /// have the keyboard.
 void sdl_window_key(ContractEditorSession& session, SdlAppKeys& keys, const SDL_KeyboardEvent& key);
 
+/// Watch exposes sent while SDL is inside a native resize or menu loop.
+class SdlLiveFrames {
+  public:
+    SdlLiveFrames(const bool& waiting, std::function<void(SDL_WindowID)> frame);
+    ~SdlLiveFrames();
+    SdlLiveFrames(const SdlLiveFrames&) = delete;
+    SdlLiveFrames& operator=(const SdlLiveFrames&) = delete;
+
+  private:
+    static bool SDLCALL seen(void* self, SDL_Event* event);
+    const bool& waiting_;
+    std::function<void(SDL_WindowID)> frame_;
+};
+
+bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting);
+
 #if defined(_WIN32)
 /// Takes the app's keys on their way to the editor's child window, which keeps
 /// the ones it does not use. It sees each message of this thread before it is
@@ -106,8 +124,8 @@ class SdlChildKeyHook {
   public:
     /// `window` is the app window's HWND. `session` answers null when there is
     /// no editor to ask.
-    SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                    SdlAppKeys& keys);
+    SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session, SdlAppKeys& keys,
+                    bool& waiting);
     ~SdlChildKeyHook();
     SdlChildKeyHook(const SdlChildKeyHook&) = delete;
     SdlChildKeyHook& operator=(const SdlChildKeyHook&) = delete;
@@ -117,6 +135,7 @@ class SdlChildKeyHook {
     void* window_;
     std::function<ContractEditorSession*()> session_;
     SdlAppKeys& keys_;
+    bool& waiting_;
 };
 #endif
 

@@ -9,6 +9,23 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13210"></a>
+## [1.321.0] - 2026-12-28
+
+- release/version bump ([#14412](https://github.com/Generous-Corp/pulp/pull/14412))
+- lane/pulp a2 stamp ([#14397](https://github.com/Generous-Corp/pulp/pull/14397))
+- test/t3k a2 dawn full 0307 ([#14406](https://github.com/Generous-Corp/pulp/pull/14406))
+- lane/pulp a2 calibrate ([#14407](https://github.com/Generous-Corp/pulp/pull/14407))
+- lane/pulp a2 worker priority ([#14405](https://github.com/Generous-Corp/pulp/pull/14405))
+- fix/t3k hydration cancel 0444 ([#14334](https://github.com/Generous-Corp/pulp/pull/14334))
+- fix/forge headless readiness 20261227 ([#14396](https://github.com/Generous-Corp/pulp/pull/14396))
+- lane/pulp a2 admission ([#14400](https://github.com/Generous-Corp/pulp/pull/14400))
+- fix/tone3000 aax copy 2244 ([#14394](https://github.com/Generous-Corp/pulp/pull/14394))
+- lane/pulp a1 reductions ([#14391](https://github.com/Generous-Corp/pulp/pull/14391))
+- lane/pulp must not be red ([#14399](https://github.com/Generous-Corp/pulp/pull/14399))
+- lane/pulp a2 backend ([#14392](https://github.com/Generous-Corp/pulp/pull/14392))
+- fix/forge offset proof 20261227 ([#14389](https://github.com/Generous-Corp/pulp/pull/14389))
+
 <a id="v13200"></a>
 ## [1.320.0] - 2026-12-28
 
@@ -15344,6 +15361,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.321.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.321.0
 [1.320.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.320.0
 [1.319.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.319.0
 [1.318.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.318.0

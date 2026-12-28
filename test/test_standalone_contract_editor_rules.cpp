@@ -97,12 +97,12 @@ TEST_CASE("the standalone menu lists every offered item in order",
     REQUIRE(roles(items) == std::vector<Role>{Role::updates, Role::audio_settings,
                                               Role::plugin_settings, Role::panel, Role::panel,
                                               Role::quit});
-    CHECK(items[0].title == "Check for Updates\u2026");
+    CHECK(items[0].title == "Check for Updates\xE2\x80\xA6");
     CHECK(items[0].key.empty());
-    CHECK(items[1].title == "Audio/MIDI Settings\u2026");
+    CHECK(items[1].title == "Audio/MIDI Settings\xE2\x80\xA6");
     CHECK(items[1].key == ",");
     CHECK_FALSE(items[1].option_modifier);
-    CHECK(items[2].title == "Synth Settings\u2026");
+    CHECK(items[2].title == "Synth Settings\xE2\x80\xA6");
     CHECK(items[2].key == ",");
     CHECK(items[2].option_modifier);
     CHECK(items[3].title == "Musical Typing");
