@@ -74,11 +74,13 @@ steps.
 
 - [ ] **Check the ELF dependency chain and loader paths.** The Vellum SDK
   recipe checks each staged ELF for its architecture, direct dependencies,
-  SONAME entries, relocatable loader paths, and glibc 2.34 ceiling. It repeats
+  SONAME entries, relocatable loader paths, and glibc limit. It repeats
   the checks after extraction and links a headless consumer against the
   relocated SDK. Fixtures cover a missing shared object and a removed SONAME
   link. Run the [hosted trial](../../tools/scripts/trial_linux_vellum_sdk.sh)
   on both architectures to confirm the observed dependency inventory.
+  Vellum v0.2.14 for x64 needs glibc 2.38. The x64 leg builds with 2.35, so
+  the check refuses it there until one of the two changes.
   Keep the verified upstream tree byte-for-byte. A CLI that needs Vellum
   shared libraries will need its own closure beside its executables.
 - [ ] **Run a clean-machine smoke on both architectures.** Check the CLI

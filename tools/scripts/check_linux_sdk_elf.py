@@ -10,7 +10,9 @@ import re
 import subprocess
 
 MACHINES = {"linux-x64": 62, "linux-arm64": 183}
-GLIBC_MAX = (2, 34)
+# The glibc of the system each release leg builds on: linux-x64 in an
+# ubuntu:22.04 container, linux-arm64 on Ubuntu 24.04.
+GLIBC_MAX = {62: (2, 35), 183: (2, 39)}
 INTERPRETERS = {62: "/lib64/ld-linux-x86-64.so.2", 183: "/lib/ld-linux-aarch64.so.1"}
 SYSTEM_LIBRARIES = frozenset("""
 ld-linux-aarch64.so.1 ld-linux-x86-64.so.2
@@ -61,8 +63,8 @@ def audit(path: Path, root: Path, machine: int) -> None:
     versions = report.partition("Version needs section")[2]
     for version in re.findall(r"Name: GLIBC_(\S+)", versions):
         if (not re.fullmatch(r"\d+(?:\.\d+)+", version)
-                or tuple(map(int, version.split("."))) > GLIBC_MAX):
-            raise ValueError(f"{path}: GLIBC_{version} exceeds the 2.34 floor")
+                or tuple(map(int, version.split("."))) > GLIBC_MAX[machine]):
+            raise ValueError(f"{path}: GLIBC_{version} exceeds the {'.'.join(map(str, GLIBC_MAX[machine]))} limit")
 
     for soname in tags.get("SONAME", []):
         link = path.with_name(soname)

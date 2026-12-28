@@ -162,14 +162,23 @@ Version needs section '.gnu.version_r' contains 1 entry:
                 check(prefix, "linux-arm64", self.consumer)
 
     def test_newer_glibc_and_absolute_runpath_fail(self):
-        prefix = self.packed_sdk("linux-x64")
-        for old, new, error in (
-            ("GLIBC_2.34", "GLIBC_2.35", "GLIBC_2.35 exceeds"),
-            ("$ORIGIN/pulp-sdk/lib", "/tmp/pulp-sdk/lib", "non-relocatable RUNPATH"),
+        for platform, allowed, newer in (
+            ("linux-x64", "GLIBC_2.35", "GLIBC_2.36"), ("linux-arm64", "GLIBC_2.39", "GLIBC_2.40"),
         ):
-            with patch("check_linux_sdk_elf.metadata", side_effect=lambda p: self.report(p).replace(old, new)):
-                with self.assertRaisesRegex(ValueError, error):
-                    check(prefix, "linux-x64", self.consumer)
+            prefix = self.packed_sdk(platform)
+            for old, new, error in (
+                ("GLIBC_2.34", allowed, None),
+                ("GLIBC_2.34", newer, f"{newer} exceeds"),
+                ("$ORIGIN/pulp-sdk/lib", "/tmp/pulp-sdk/lib", "non-relocatable RUNPATH"),
+            ):
+                with self.subTest(platform=platform, new=new), patch(
+                    "check_linux_sdk_elf.metadata", side_effect=lambda p: self.report(p).replace(old, new)
+                ):
+                    if error is None:
+                        check(prefix, platform, self.consumer)
+                        continue
+                    with self.assertRaisesRegex(ValueError, error):
+                        check(prefix, platform, self.consumer)
 
 
 if __name__ == "__main__":

@@ -360,7 +360,8 @@ bytes, modes, and links with the pinned archive.
 
 Both Linux SDK legs can use the recipe when their source matrix and lock opt
 in. They currently ship Pulp UI. In Vellum mode the Linux recipe checks ELF
-loader paths, SONAME entries and the glibc 2.34 ceiling. It links and runs a
+loader paths, SONAME entries and the glibc limit: 2.35 for x64, 2.39 for ARM64,
+the versions the legs build with. It links and runs a
 headless consumer from the extracted SDK archive. The
 [Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
 steps from a clean checkout with the release toolchain installed. Native
