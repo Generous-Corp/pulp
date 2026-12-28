@@ -322,16 +322,21 @@ class GpuConvolver : public GpuAudioNode {
 
     struct StagedReadbackState;
     // One-block-lead fallback: submit the packed block and wait, bounded, for
-    // its completion into `dest`. True only for a Success readback.
+    // its completion into `dest`; staged.done and staged.status hold the outcome.
+    // False if too little of the period was left to submit at all.
     bool wait_staged_readback(StagedReadbackState& staged, float* dest);
     // Pipelined path: submit the packed block into slot `slot_index` without
     // waiting; it is judged when due, pipeline_blocks calls later.
     void submit_staged_readback(StagedReadbackState& staged, std::size_t slot_index);
     // The clock the staged worker reads for its in-block wait, its due times and
-    // its CPU cost: steady_clock, unless a test replaces it after prepare() to
-    // run those decisions in scripted time. `now` receives `context`.
+    // its CPU cost: steady_clock, unless a test replaces it to run those
+    // decisions in scripted time. Survives prepare(). `now` receives `context`.
     using StagedClockFn = std::chrono::steady_clock::time_point (*)(void* context);
     void set_staged_clock(StagedClockFn now, void* context) noexcept;
+    // Time what a missed block costs the worker on the CPU at the prepared size,
+    // so the first in-block wait already leaves room for it. prepare() only: it
+    // runs and then clears the worker's convolvers.
+    void measure_staged_cpu_cost();
     // Choose the staged pipeline depth from the prepared device and policy and
     // size its slots. Called at the end of prepare(); a test that swaps in a
     // scripted device calls it again before the node is attached.
