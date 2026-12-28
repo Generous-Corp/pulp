@@ -213,7 +213,7 @@ class SignAaxTest(unittest.TestCase):
                 winner.mkdir()
                 inode = winner.stat().st_ino
                 if populated:
-                    (winner / "marker").write_text("first")
+                    (winner / "marker").write_text("first", encoding="utf-8")
                 with mock.patch.dict(os.environ, {"WINNER": str(winner), "DEST": str(output)}):
                     result = self.run_sign(output=output)
                 self.assertNotEqual(result.returncode, 0)
@@ -221,7 +221,7 @@ class SignAaxTest(unittest.TestCase):
                 self.assertEqual(output.stat().st_ino, inode)
                 self.assertEqual(list(output.iterdir()), [output / "marker"] if populated else [])
                 if populated:
-                    self.assertEqual((output / "marker").read_text(), "first")
+                    self.assertEqual((output / "marker").read_text(encoding="utf-8"), "first")
 
     def test_failed_traversal_discards_partial_results_before_signing(self) -> None:
         for kind in ("f", "d"):
@@ -271,7 +271,7 @@ if [[ ${!#} == *.dylib ]]; then cat >/dev/null; fi
         result = self.run_sign()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PACE signing failed", result.stderr)
-        self.assertNotIn("wraptool verify", self.log.read_text())
+        self.assertNotIn("wraptool verify", self.log.read_text(encoding="utf-8"))
         self.assertFalse((self.root / "Output.aaxplugin").exists())
 
     def test_failures_leave_no_output_and_do_not_wrap_after_codesign_failure(self) -> None:
