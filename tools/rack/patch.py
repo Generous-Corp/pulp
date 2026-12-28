@@ -1656,6 +1656,19 @@ def _infer_port_roles(inv: dict) -> None:
                     mod[roles_key] = ["Audio"]
                     mod[roles_key + "_inferred"] = True
                     continue
+                # All six Shelves band taps followed a C4/C5 stimulus and
+                # fell silent without input. Limit the correction to the
+                # measured layout. Explicit port roles already won above.
+                if (kind == "out" and plugin == "AudibleInstruments"
+                        and plug.get("version") == "2.0.0" and model == "Shelves"
+                        and has_tag(tags, {"Filter"}) and not has_tag(tags, LFO_TAGS)
+                        and names == ["Parametric 1 high-pass", "Parametric 1 band-pass",
+                                      "Parametric 1 low-pass", "Parametric 2 high-pass",
+                                      "Parametric 2 band-pass", "Parametric 2 low-pass",
+                                      "Audio"]):
+                    mod[roles_key] = ["Audio"] * len(names)
+                    mod[roles_key + "_inferred"] = True
+                    continue
                 roles = [infer_port_role(n, tags, kind) for n in names]
                 # Delay's "Mix" is a modulation input, unlike its "Mix"
                 # output. A separate audio jack and matching depth knob

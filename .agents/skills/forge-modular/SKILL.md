@@ -598,6 +598,16 @@ broken arrangement is indistinguishable from the working one.
 
 ## The idiom checker rejects correct patches, and it fails intermittently
 
+AudibleInstruments 2.0.0 Shelves exposes two sets of high-pass, band-pass
+and low-pass taps before the main mix. All seven carry audio. To verify,
+connect a Fundamental 2.6.4 VCO sine to input 12, route outputs 0 through 6
+to separate Core AudioInterface inputs and run the offline patch gate at
+C4 and C5. All seven outputs tracked 261.63 and 523.28 Hz in two six-second
+windows per pitch. Disconnecting the sine produced silence. Keep the
+inference specific to this version and port order. Preserve explicit roles
+and the inferred evidence flag. Run `check_shelves_output_roles()` in
+`tools/rack/test_idioms.py` when changing this rule.
+
 The snare check recognizes the measured Fundamental 2.6.4 Noise → VCF
 low-pass → VCA path when an ADSR shapes the same VCA and a clocked SEQ3
 row carries explicit nonadjacent 0/10 V steps. Keep continuous CV rows
