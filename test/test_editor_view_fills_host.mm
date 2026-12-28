@@ -5,6 +5,7 @@
 // twice.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #import <AppKit/AppKit.h>
 
@@ -19,7 +20,26 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
+
+namespace {
+// Runs once, inside the next size that a LayoutView takes.
+std::function<void()> on_layout;
+} // namespace
+
+// Lays out in setFrameSize:, as an editor's native view does.
+@interface LayoutView : NSView
+@end
+@implementation LayoutView
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    if (const auto run = std::exchange(on_layout, {})) {
+        [[self retain] autorelease];
+        run();
+    }
+}
+@end
 
 namespace {
 
@@ -91,6 +111,10 @@ class FakeEditor final : public pulp::format::Editor, public pulp::format::Edito
         if (refuse)
             return false;
         size_ = clamped(size);
+        if (const auto run = std::exchange(on_set_size, {})) {
+            run(); // may destroy this editor
+            return false;
+        }
         return true;
     }
     pulp::format::ViewSize size_hints() const override {
@@ -124,10 +148,13 @@ class FakeEditor final : public pulp::format::Editor, public pulp::format::Edito
     bool refuse = false;
     bool reload = false;
     bool shrink = false;
+    double stale_width = 0; // how much narrower than the editor a new view starts
+    std::function<void()> on_set_size;
 
   private:
     void add_view() {
-        view_ = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size_.width, size_.height)];
+        view_ = [[LayoutView alloc]
+            initWithFrame:NSMakeRect(0, 0, size_.width - stale_width, size_.height)];
         [parent_ addSubview:view_];
     }
     pulp::format::EditorSize clamped(pulp::format::EditorSize size) const {
@@ -431,5 +458,84 @@ TEST_CASE("a reload that keeps the view places the editor's new size", "[editor-
         host.session->tick();
         CHECK(host.view_size().width == 1200.0);
         CHECK(host.view_size().height == 800.0);
+    }
+}
+
+TEST_CASE("a host may close the editor while it takes a size", "[editor-host][view-fill]") {
+    const bool destroy = GENERATE(true, false);
+    const bool asked_by_editor = GENERATE(true, false);
+    const bool in_layout = GENERATE(true, false);
+    CAPTURE(destroy, asked_by_editor, in_layout);
+    @autoreleasepool {
+        FakeFactory factory;
+        Host host({1000, 620}, true, std::nullopt, &factory);
+        auto* const session = host.session.get();
+        int closes = 0;
+        const auto close = [&] {
+            ++closes;
+            if (destroy)
+                host.session.reset();
+            else
+                host.session->close_for_owner();
+        };
+        if (in_layout)
+            on_layout = close;
+        else
+            factory.last->on_set_size = close;
+        bool taken = true;
+        const auto state_size = [&](std::uint32_t width, std::uint32_t height) {
+            bool snapped = false;
+            return taken = session->set_host_size(width, height, snapped);
+        };
+        if (asked_by_editor) {
+            host.on_request_resize = [&](const pulp::format::EditorSize& size) {
+                return state_size(size.width, size.height);
+            };
+            CHECK_FALSE(factory.last->context.request_resize({1400, 900, 1.0}));
+        } else {
+            state_size(1400, 900);
+        }
+        on_layout = {};
+        CHECK(closes == 1);
+        CHECK_FALSE(taken);
+        CHECK(host.parent.subviews.count == 0);
+    }
+}
+
+TEST_CASE("a host may close the editor while its view is put back in place",
+          "[editor-host][view-fill]") {
+    const char when = GENERATE('p', 't', 'a'); // parent resize, tick, attach
+    CAPTURE(when);
+    @autoreleasepool {
+        FakeFactory factory;
+        Host host({1000, 620}, true, std::nullopt, &factory);
+        host.host_states_size({1400, 900});
+        auto* const session = host.session.get();
+        int closes = 0;
+        const auto close = [&] {
+            ++closes;
+            host.session.reset();
+        };
+        if (when == 'p') {
+            [host.parent.subviews.firstObject setFrameSize:NSMakeSize(900, 600)];
+            on_layout = close;
+            host.host_resizes_view({1400, 900});
+        } else if (when == 't') {
+            factory.last->stale_width = 10;
+            factory.last->reload = true;
+            on_layout = close;
+            session->tick();
+        } else {
+            session->detach();
+            factory.last->stale_width = 10;
+            pulp::format::NativeParent native;
+            native.kind = pulp::format::NativeParentKind::cocoa_view;
+            native.handle = (__bridge void*)host.parent;
+            on_layout = close;
+            CHECK_FALSE(session->attach(native));
+        }
+        on_layout = {};
+        CHECK(closes == 1);
+        CHECK(host.parent.subviews.count == 0);
     }
 }
