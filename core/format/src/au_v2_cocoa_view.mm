@@ -80,6 +80,11 @@ struct PulpAUEditorOwnership {
     ~PulpAUEditorOwnership() {
         teardown_lease = pulp::runtime::AliveToken::try_acquire(processor_alive);
         const bool owner_alive = static_cast<bool>(teardown_lease);
+        // Closed mid-drag, the knob never sees its mouse-up. End the gesture for
+        // it: the host's automation record and the unsaved-state notice both
+        // wait for open gestures.
+        if (processor && owner_alive)
+            processor->state().release_open_gestures();
         // Remove the owner-scoped handler before host/bridge member teardown.
         // The adapter can outlive the Cocoa view, but the callback captures
         // both objects and the returned NSView.

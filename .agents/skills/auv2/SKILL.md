@@ -946,6 +946,8 @@ three adapters call `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and
 found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
 open, because
 [PresentPreset during a gesture stops Logic writing its automation](https://github.com/free-audio/clap-wrapper/pull/612).
+So a gesture left open would silence every later notice: `PulpAUEditorOwnership`
+releases held gestures when an editor closes mid-drag.
 `RestoreState` leaves the flag alone, in the base and in a subclass that
 restores its own key. `PreDestructor()` stops the check: AUSDK calls it before
 `Cleanup()` on disposal, on whichever thread the host closes the unit, and a

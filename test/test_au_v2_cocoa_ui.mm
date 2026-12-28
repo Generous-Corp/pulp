@@ -469,12 +469,13 @@ void pump_main(double seconds) {
 struct OwnerLifetimeResult {
     bool deallocated = false;
     int closed = -1; // on_view_closed count, read before any dispose
+    std::size_t open_gestures = 0; // after the view is freed, before any dispose
 };
 
 // Open one editor on a fresh fake audio unit, then dispose the instance and
 // free the view in the requested order.
-OwnerLifetimeResult run_owner_lifetime(OwnerProbeCounts* counts, bool dispose_first,
-                                       OSType subtype) {
+OwnerLifetimeResult run_owner_lifetime(OwnerProbeCounts* counts, bool dispose_first, OSType subtype,
+                                       bool mid_drag = false) {
     OwnerLifetimeResult result;
     auto* instance = new DisposableInstance(counts);
     FakeEditorAU source;
@@ -507,6 +508,10 @@ OwnerLifetimeResult run_owner_lifetime(OwnerProbeCounts* counts, bool dispose_fi
     }
     pump_main(0.05);
     REQUIRE(instance->processor().opened == 1);
+    if (mid_drag) {
+        instance->processor().state().begin_gesture(1);
+        REQUIRE(instance->processor().state().open_gesture_count() == 1);
+    }
     const auto free_view = [&] {
         @autoreleasepool {
             [view removeFromSuperview];
@@ -522,6 +527,7 @@ OwnerLifetimeResult run_owner_lifetime(OwnerProbeCounts* counts, bool dispose_fi
     } else {
         free_view();
         result.closed = instance->processor().closed;
+        result.open_gestures = instance->processor().state().open_gesture_count();
         instance->dispose();
         pump_main(0.05);
     }
@@ -566,6 +572,18 @@ TEST_CASE("AU v2 default editor bound to the store is released after its audio u
     EditorEnvironment env;
     CHECK(run_owner_lifetime(nullptr, /*dispose_first=*/true, 'OwD2').deallocated);
     CHECK(run_owner_lifetime(nullptr, /*dispose_first=*/false, 'OwR2').deallocated);
+}
+
+TEST_CASE("AU v2 editor closed mid-drag ends the gesture its knob held",
+          "[auv2][cocoa][editor][lifetime][state-dirty]") {
+    // An open gesture holds back every later unsaved-state notice.
+    EditorEnvironment env;
+    OwnerProbeCounts counts;
+    const auto result = run_owner_lifetime(&counts, /*dispose_first=*/false, 'OwG1', true);
+    CHECK(result.deallocated);
+    CHECK(result.open_gestures == 0);
+    // Nothing is touched when the unit went first.
+    CHECK(run_owner_lifetime(&counts, /*dispose_first=*/true, 'OwG2', true).deallocated);
 }
 
 namespace {

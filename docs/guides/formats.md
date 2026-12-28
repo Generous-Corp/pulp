@@ -46,10 +46,13 @@ reported when a load began is reported after it.
 
 A flag is dropped without a notice when:
 
-- it is raised while the instance is being built, since the host has seen
-  nothing older;
+- it is raised while a CLAP or Audio Unit instance is being built, since the
+  host has seen nothing older;
 - it is still waiting when the instance closes;
-- a VST3 host does not implement `IComponentHandler2`.
+- the host cannot hear it at that moment: a VST3 host that has not set its
+  component handler, or whose handler lacks `IComponentHandler2`; a CLAP host
+  without `clap.state`; an Audio Unit host that has not yet registered its
+  listener.
 
 The standalone app also clears the flag once, after it restores its own file at
 startup.

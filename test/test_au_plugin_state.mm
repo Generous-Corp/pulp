@@ -5968,17 +5968,25 @@ void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory facto
     static std::atomic<bool> disposing{false};
     static std::atomic<int> before{0};
     static std::atomic<int> late{0};
+    static std::atomic<bool> still_waiting{false};
+    static pulp::format::Processor* (*last_processor)() = nullptr;
+    last_processor = last;
+    still_waiting = false;
     struct Watched : Adapter {
         using Adapter::Adapter;
         // A notice sent before the check stops is on time.
         void PreDestructor() override {
             Adapter::PreDestructor();
+            // Something for a check that had not stopped to find.
+            last_processor()->flag_state_dirty();
             disposing = true;
         }
         void Cleanup() override {
             // Long enough for several polls to come due on the main thread.
-            if (disposing)
+            if (disposing) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(350));
+                still_waiting = last_processor()->state_dirty_pending();
+            }
             Adapter::Cleanup();
         }
         void PropertyChanged(AudioUnitPropertyID id, AudioUnitScope, AudioUnitElement) override {
@@ -6002,7 +6010,6 @@ void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory facto
     last()->flag_state_dirty();
     REQUIRE(run_main_loop_until([] { return before > 0; }));
 
-    last()->flag_state_dirty();
     std::atomic<bool> done{false};
     std::thread worker([&] {
         au->DoPreDestructor();
@@ -6012,7 +6019,7 @@ void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory facto
     const bool finished = run_main_loop_until([&] { return done.load(); });
     worker.join();
     CHECK(finished);
-    CHECK(disposing);
+    CHECK(still_waiting);
     CHECK(late == 0);
     disposing = false;
 }

@@ -793,9 +793,14 @@ struct PulpWeakUnit {
     // observers a unit that is already deallocating.
     auto weakUnit = std::make_shared<PulpWeakUnit>(self);
     _stateDirty.start(*_bridge.processor, [weakUnit] {
-        id unit = objc_loadWeakRetained(&weakUnit->slot);
-        [unit pulpReportStateDirty];
-        [unit release];
+        // Released even when an observer throws.
+        struct Retained {
+            PulpAudioUnit* unit;
+            ~Retained() {
+                [unit release];
+            }
+        } const strong{objc_loadWeakRetained(&weakUnit->slot)};
+        [strong.unit pulpReportStateDirty];
     });
     return self;
 }

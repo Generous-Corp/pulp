@@ -810,10 +810,11 @@ public:
     /// `deserialize_plugin_state()` was just given, there or on a worker it
     /// starts, or opening a project marks it changed.
     ///
-    /// Dropped without a notice: a flag raised while the instance is being
-    /// built, one still waiting when it closes, and in VST3 any raised under a
-    /// host without `IComponentHandler2`. The standalone app also clears the
-    /// flag once, after restoring its own file at startup.
+    /// Dropped without a notice: a flag raised while a CLAP or AU instance is
+    /// being built, one still waiting when it closes, and one the host has no
+    /// way to hear yet (docs/guides/formats.md lists these). Outside macOS,
+    /// CLAP delivers only while the host calls `process()`. The standalone app
+    /// clears the flag once, after restoring its own file at startup.
     ///
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.
