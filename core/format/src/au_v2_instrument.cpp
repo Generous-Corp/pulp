@@ -879,9 +879,15 @@ OSStatus PulpAUInstrument::RestoreState(CFPropertyListRef plist)
     // store_ is the source of truth (GetParameter reads it) — no Globals
     // mirror to update.
     StateLoadScope loading(*processor_);
-    result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+    bool applied = false;
+    bool payload_omitted = false;
+    result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist, &applied,
+                                &payload_omitted,
+                                [this, plist] { return restore_owned_plugin_state(plist); });
     if (result != noErr)
         loading.failed();
+    else if (applied)
+        loading.applied();
     return result;
 }
 

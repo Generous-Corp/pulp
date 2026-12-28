@@ -3425,6 +3425,7 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
             loading.failed();
             return kResultFalse;
         }
+        loading.applied();
     }
 
     // Sync the VST3 parameter objects to the restored values. Only the

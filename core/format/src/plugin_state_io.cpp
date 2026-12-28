@@ -605,8 +605,12 @@ bool state_loads_on_this_thread(const void* processor) noexcept {
 
 } // namespace detail
 
-StateLoadScope::StateLoadScope(Processor& processor) noexcept
-    : processor_(processor), was_pending_(processor.consume_state_dirty_flag()) {
+StateLoadScope::StateLoadScope(Processor& processor) noexcept : processor_(processor) {
+    if (detail::state_load_count.load(std::memory_order_relaxed) != 0 &&
+        detail::state_loads_on_this_thread(&processor)) {
+        nested_ = true;
+        return;
+    }
     for (auto& slot : detail::state_load_slots) {
         const void* expected = nullptr;
         if (slot.processor.compare_exchange_strong(expected, &processor,
@@ -614,23 +618,31 @@ StateLoadScope::StateLoadScope(Processor& processor) noexcept
             slot.thread.store(std::this_thread::get_id(), std::memory_order_relaxed);
             detail::state_load_count.fetch_add(1, std::memory_order_relaxed);
             slot_ = &slot;
+            const auto generation = processor.state_dirty_generation();
+            was_pending_ = processor.consume_state_dirty_flag();
+            concurrent_pending_ = processor.state_dirty_generation() != generation;
             return;
         }
     }
 }
 
 StateLoadScope::~StateLoadScope() {
+    if (nested_)
+        return;
     if (slot_ != nullptr) {
         // The thread goes first, so the next load to take this slot is never
         // paired with it.
         slot_->thread.store(std::thread::id{}, std::memory_order_relaxed);
         slot_->processor.store(nullptr, std::memory_order_release);
         detail::state_load_count.fetch_sub(1, std::memory_order_relaxed);
-    } else {
-        // More loads at once than slots: nothing told the flags apart.
-        processor_.consume_state_dirty_flag();
     }
-    if (failed_ && was_pending_)
+    // If tracking capacity was exhausted, leave the dirty edge alone. We
+    // cannot distinguish the load's own flag from an independent edit, so
+    // consuming it would lose user work. A pending edge is also preserved
+    // when the input contained no Pulp state at all.
+    if ((!applied_ || failed_) && was_pending_)
+        processor_.flag_state_dirty();
+    if (concurrent_pending_)
         processor_.flag_state_dirty();
 }
 

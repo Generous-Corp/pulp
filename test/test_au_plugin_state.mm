@@ -595,6 +595,25 @@ std::unique_ptr<pulp::format::Processor> create_many_param_processor() {
     return std::make_unique<TestAUManyParamProcessor>();
 }
 
+class OwnedRestoreEffect : public pulp::format::au::PulpAUEffect {
+  public:
+    using PulpAUEffect::PulpAUEffect;
+    bool owned_restore_called = false;
+
+  protected:
+    OSStatus restore_owned_plugin_state(CFPropertyListRef) override {
+        pulp::format::au::PulpEditorContext context{};
+        REQUIRE(GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global, 0,
+                            &context) == noErr);
+        REQUIRE(context.processor != nullptr);
+        auto* processor = static_cast<pulp::format::Processor*>(context.processor);
+        owned_restore_called = true;
+        static_cast<TestAUManyParamProcessor*>(processor)->plugin_state = "owned-restored";
+        processor->flag_state_dirty();
+        return noErr;
+    }
+};
+
 std::unique_ptr<pulp::format::Processor> create_effect_processor() {
     return std::make_unique<TestAUEffectProcessor>();
 }
@@ -5507,6 +5526,47 @@ TEST_CASE("AU compact state omits the payload for a processor that owns its clas
         CFRelease(again);
     }
 
+    SECTION("an omitted payload loaded by a non-owning processor preserves dirty state") {
+        g_many_owns_class_info_payload = false;
+        pulp::format::au::PulpAUEffect loader(nullptr);
+        auto* proc = g_last_effect_processor;
+        proc->plugin_state = "live-payload";
+        proc->flag_state_dirty();
+        REQUIRE(loader.RestoreState(saved) == noErr);
+        CHECK(proc->plugin_state == "live-payload");
+        CHECK(proc->state_dirty_pending());
+        proc->consume_state_dirty_flag();
+        g_many_owns_class_info_payload = true;
+    }
+
+    CFRelease(saved);
+    g_many_owns_class_info_payload = false;
+}
+
+TEST_CASE("AU v2 class-info owner restore suppresses its post-base dirty flag",
+          "[au][auv2][state][dirty]") {
+    g_many_param_count = 24;
+    g_many_owns_class_info_payload = true;
+    ScopedFactoryRegistration registration(create_many_param_processor);
+
+    pulp::format::au::PulpAUEffect saver(nullptr);
+    CFPropertyListRef saved = nullptr;
+    REQUIRE(saver.SaveState(&saved) == noErr);
+
+    OwnedRestoreEffect loader(nullptr, create_many_param_processor);
+    REQUIRE(loader.RestoreState(saved) == noErr);
+    CHECK(loader.owned_restore_called);
+    pulp::format::au::PulpEditorContext context{};
+    REQUIRE(loader.GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global,
+                               0, &context) == noErr);
+    REQUIRE(context.processor != nullptr);
+    auto* processor = static_cast<pulp::format::Processor*>(context.processor);
+    CHECK(static_cast<TestAUManyParamProcessor*>(processor)->plugin_state == "owned-restored");
+    CHECK_FALSE(processor->state_dirty_pending());
+    processor->flag_state_dirty();
+    CHECK(processor->state_dirty_pending());
+    processor->consume_state_dirty_flag();
+
     CFRelease(saved);
     g_many_owns_class_info_payload = false;
 }
@@ -6044,6 +6104,13 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
         CHECK(document->changes == 2);
 
         NSDictionary<NSString*, id>* saved = [unit fullState];
+        // An AUv3 dictionary from another producer carries no Pulp payload;
+        // that must not consume an unrelated dirty edge.
+        processor->flag_state_dirty();
+        [unit setFullState:@{}];
+        CHECK(processor->state_dirty_pending());
+        processor->consume_state_dirty_flag();
+
         g_au_flag_dirty_on_restore = true;
         [unit setFullState:saved];
         CHECK_FALSE(processor->state_dirty_pending());

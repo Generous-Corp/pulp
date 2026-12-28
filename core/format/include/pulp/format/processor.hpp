@@ -824,6 +824,7 @@ public:
         if (detail::state_load_count.load(std::memory_order_relaxed) != 0 &&
             detail::state_loads_on_this_thread(this))
             return;
+        state_dirty_generation_.fetch_add(1, std::memory_order_relaxed);
         state_dirty_.store(true, std::memory_order_release);
     }
     bool consume_state_dirty_flag() noexcept {
@@ -831,6 +832,9 @@ public:
     }
     bool state_dirty_pending() const noexcept {
         return state_dirty_.load(std::memory_order_acquire);
+    }
+    std::uint64_t state_dirty_generation() const noexcept {
+        return state_dirty_generation_.load(std::memory_order_relaxed);
     }
 
     /// Process one buffer of audio. Called on the real-time audio thread.
@@ -1710,6 +1714,7 @@ public:
     std::atomic<bool> tail_changed_{false};
     std::atomic<bool> note_names_changed_{false};
     std::atomic<bool> state_dirty_{false};
+    std::atomic<std::uint64_t> state_dirty_generation_{0};
 };
 
 /// Records, for one adapter, whether an opted-out processor read
@@ -1799,11 +1804,21 @@ class StateLoadScope {
         failed_ = true;
     }
 
+    /// The load replaced the processor's state. A pending dirty edge that
+    /// existed before the load belongs to that state and may be consumed.
+    /// Loads that find no Pulp payload leave the edge untouched.
+    void applied() noexcept {
+        applied_ = true;
+    }
+
   private:
     Processor& processor_;
     detail::StateLoadSlot* slot_ = nullptr;
     bool was_pending_ = false;
     bool failed_ = false;
+    bool applied_ = false;
+    bool nested_ = false;
+    bool concurrent_pending_ = false;
 };
 
 /// Factory function type — plugins provide this to create processor instances.

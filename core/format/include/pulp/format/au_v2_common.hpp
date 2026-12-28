@@ -832,6 +832,10 @@ struct Decoded {
 /// AU class restores its own key; a subclass that does so after calling the
 /// Pulp `RestoreState` sees the parameters already applied, which is the order
 /// the tests pin.
+/// The adapter invokes the subclass's owned-state hook before the scope ends,
+/// so flags raised by that restore stay suppressed. Existing subclasses that
+/// override `RestoreState` remain source-compatible; migrate that override's
+/// owned-payload work into this hook to receive the in-scope suppression.
 ///
 /// Attach Pulp's serialized state to the AU class-info dictionary the base
 /// class produced. Takes ownership semantics identical to `AUBase::SaveState`:
@@ -853,10 +857,10 @@ OSStatus save_pulp_state(state::StateStore& store,
 /// while the unit is initialized and rendering, and
 /// `Processor::deserialize_plugin_state()` is documented as running with the
 /// audio thread stopped.
-OSStatus restore_pulp_state(state::StateStore& store,
-                            Processor& processor,
-                            StateRestoreGate& gate,
-                            CFPropertyListRef plist);
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            CFPropertyListRef plist, bool* out_applied = nullptr,
+                            bool* out_payload_omitted = nullptr,
+                            std::function<OSStatus()> owned_restore = {});
 
 // ── MIDI output callback publishing ──────────────────────────────────────
 
