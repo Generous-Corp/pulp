@@ -2,7 +2,7 @@
 """Check the pulp.lock a pull request proposes against the published Vellum release.
 
     python3 tools/ci/vellum_pin_check.py route --pr N --head SHA --github-output FILE
-    python3 tools/ci/vellum_pin_check.py judge --pr N --head SHA
+    python3 tools/ci/vellum_pin_check.py judge --pr N --head SHA --github-output FILE
     python3 tools/ci/vellum_pin_check.py evidence --pr N [--ghread]
 
 ``route`` and ``judge`` run in vellum-pin-check.yml, in a checkout of protected
@@ -14,8 +14,9 @@ blob, refuses a platform that main pins and the merge does not, and runs
 puts the label vellum-platform-removal on the pull request and re-runs the job.
 
 ``evidence`` is for the reader of a pin pull request. It exits 0 only when main's
-workflow judged the pull request's current head and accepted its lock. A check
-run's name proves nothing: any workflow in the pull request can post one.
+workflow accepted the lock of the pull request's current head, merged with the
+pulp.lock main has now. A check run's name proves nothing: any
+workflow in the pull request can post one.
 """
 
 from __future__ import annotations
@@ -39,6 +40,9 @@ WORKFLOW = ".github/workflows/vellum-pin-check.yml"
 JOB = "vellum-pin-matches-release"
 JUDGE_STEP = "Check every pin against the published release"
 LOCK = "pulp.lock"
+# The run uploads an artifact named for the main lock it judged against. Only a
+# run's own job can add an artifact to it, so the name is as good as the run.
+BASE_LOCK_ARTIFACT = "vellum-pin-main-lock-"
 REMOVAL_LABEL = "vellum-platform-removal"
 Refusal = plu.Refusal
 
@@ -87,7 +91,8 @@ def pull(fetcher: Any, number: int) -> dict:
     return answer
 
 
-def judge(repo: Path, fetcher: Any, number: int, head: str, *, log: Callable[[str], None] = print) -> None:
+def judge(repo: Path, fetcher: Any, number: int, head: str, *, log: Callable[[str], None] = print) -> str:
+    """Accept the lock of <head> merged into the checkout, and return the checkout's lock blob."""
     live = pull(fetcher, number)
     if live["head"].get("sha") != head:
         raise Refusal(f"pull request {number} is now at {live['head'].get('sha')}, not {head}")
@@ -109,6 +114,7 @@ def judge(repo: Path, fetcher: Any, number: int, head: str, *, log: Callable[[st
     with tempfile.TemporaryDirectory(prefix="vellum-pin-") as scratch:
         (Path(scratch) / LOCK).write_bytes(text.encode("utf-8"))
         plu.anchor_only(Path(scratch), fetcher, check=True, log=log)
+    return lock_entry(repo, base).split()[2]
 
 
 def evidence(fetcher: Any, number: int) -> str:
@@ -122,7 +128,8 @@ def evidence(fetcher: Any, number: int) -> str:
     found = [run for run in (runs or {}).get("workflow_runs", [])
              # GitHub loads a pull_request_target workflow from protected main.
              if (run.get("event"), run.get("path"), run.get("head_sha")) == ("pull_request_target", WORKFLOW, head)
-             and (run.get("repository") or {}).get("full_name") == REPOSITORY]
+             and (run.get("repository") or {}).get("full_name") == REPOSITORY
+             and run.get("conclusion") != "skipped"]  # a title or body edit
     if not found:
         raise Refusal(f"main's {WORKFLOW} has no run for {head}")
     run = max(found, key=lambda item: item["id"])
@@ -134,6 +141,11 @@ def evidence(fetcher: Any, number: int) -> str:
     if steps.get(JUDGE_STEP) != "success":
         raise Refusal(f"{run['html_url']} did not judge a changed {LOCK}: "
                       f"its step '{JUDGE_STEP}' is {steps.get(JUDGE_STEP) or 'missing'}")
+    listed = fetcher.api(f"repos/{REPOSITORY}/actions/runs/{run['id']}/artifacts?per_page=100")
+    judged = {artifact.get("name") for artifact in (listed or {}).get("artifacts", [])}
+    now = (fetcher.api(f"repos/{REPOSITORY}/contents/{LOCK}?ref=main") or {}).get("sha")
+    if not now or f"{BASE_LOCK_ARTIFACT}{now}" not in judged:
+        raise Refusal(f"{run['html_url']} did not judge against main's current {LOCK} ({now}); re-run its job")
     return f"{head}: {LOCK} accepted by main's workflow in {run['html_url']}"
 
 
@@ -147,7 +159,6 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--ghread", action="store_true", help="read the API through the ghread wrapper")
         else:
             command.add_argument("--head", required=True, help="full commit id of the pull request's head")
-        if name == "route":
             command.add_argument("--github-output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
@@ -157,13 +168,14 @@ def main(argv: list[str] | None = None) -> int:
         if not re.fullmatch(r"[0-9a-f]{64}|[0-9a-f]{40}", args.head):
             raise Refusal(f"{args.head!r} is not a full commit id")
         if args.command == "judge":
-            judge(ROOT, plu.Fetcher(), args.pr, args.head)
-            return 0
-        changed = changes_lock(ROOT, args.head)
-        print(f"pull request {args.pr} at {args.head} {'changes' if changed else 'leaves'} {LOCK}"
-              f"{'' if changed else ' alone'}")
+            output = f"artifact={BASE_LOCK_ARTIFACT}{judge(ROOT, plu.Fetcher(), args.pr, args.head)}\n"
+        else:
+            changed = changes_lock(ROOT, args.head)
+            print(f"pull request {args.pr} at {args.head} {'changes' if changed else 'leaves'} {LOCK}"
+                  f"{'' if changed else ' alone'}")
+            output = f"changed={str(changed).lower()}\n"
         with args.github_output.open("a", encoding="utf-8") as handle:
-            handle.write(f"changed={str(changed).lower()}\n")
+            handle.write(output)
     except Refusal as error:
         print(f"vellum_pin_check: refused: {error}", file=sys.stderr)
         return 1

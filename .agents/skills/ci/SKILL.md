@@ -14996,7 +14996,8 @@ head into main, reads the committed lock from the merge, and proves each pin
 against the immutable release. Do not go by the name `vellum-pin-matches-release`
 in the check list: a workflow in the pull request can post a check of any name.
 Missing evidence is a hold, and so is release evidence copied into the lock or
-the pull request.
+the pull request. A pull request older than the workflow gets its first run at
+its next push or when it is reopened.
 
 The check refuses a lock that drops a platform main pins. If that is meant, a
 maintainer adds the label `vellum-platform-removal` and re-runs the job.

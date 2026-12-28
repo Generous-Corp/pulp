@@ -36,12 +36,17 @@ class Fetcher(release.FakeFetcher):
         super().__init__()
         self.pull = {"head": {"sha": head}, "base": {"ref": "main"}, "labels": [{"name": n} for n in labels]}
         self.runs: list[dict] = []
+        self.main_lock = "c" * 40
         self.steps: dict[int, list[dict]] = {}
 
     def api(self, path: str):
         prefix = f"repos/{check.REPOSITORY}/"
         if path == f"{prefix}pulls/{PR}":
             return self.pull
+        if path == f"{prefix}contents/pulp.lock?ref=main":
+            return {"sha": self.main_lock}
+        if path.endswith("/artifacts?per_page=100"):
+            return {"artifacts": [{"name": "vellum-pin-main-lock-" + "c" * 40}]}
         if path.startswith(f"{prefix}actions/workflows/"):
             return {"workflow_runs": self.runs}
         if path.startswith(f"{prefix}actions/runs/"):
@@ -86,8 +91,8 @@ class JudgeTests(unittest.TestCase):
         self.git("checkout", "-q", "main")
         return head
 
-    def judge(self, head: str, fetcher: Fetcher | None = None, **kwargs) -> None:
-        check.judge(self.repo, fetcher or Fetcher(head, **kwargs), PR, head, log=self.lines.append)
+    def judge(self, head: str, fetcher: Fetcher | None = None, **kwargs) -> str:
+        return check.judge(self.repo, fetcher or Fetcher(head, **kwargs), PR, head, log=self.lines.append)
 
     def refuses(self, message: str, *args, **kwargs) -> None:
         with self.assertRaisesRegex(check.Refusal, message):
@@ -96,7 +101,7 @@ class JudgeTests(unittest.TestCase):
     def test_a_lock_that_matches_the_release_is_accepted(self) -> None:
         head = self.propose({"pulp.lock": dump(self.good)})
         self.assertTrue(check.changes_lock(self.repo, head))
-        self.judge(head)
+        self.assertEqual(self.judge(head), self.git("rev-parse", "main:pulp.lock"))
         text = "\n".join(self.lines)
         for value in (head, self.base, release.NEW_SHA, release.sha(release.SDK_BYTES)):
             self.assertIn(value, text)
@@ -197,6 +202,15 @@ class EvidenceTests(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(check.Refusal, message):
                 check.evidence(fetcher, PR)
 
+    def test_a_title_edit_after_the_run_does_not_hide_it(self) -> None:
+        self.assertIn("run 1", check.evidence(self.fetcher({}, {"conclusion": "skipped"}), PR))
+
+    def test_a_run_against_a_lock_main_no_longer_has_is_stale(self) -> None:
+        fetcher = self.fetcher({})
+        fetcher.main_lock = "d" * 40
+        with self.assertRaisesRegex(check.Refusal, "re-run its job"):
+            check.evidence(fetcher, PR)
+
     def test_a_pull_request_to_another_branch_has_none(self) -> None:
         fetcher = self.fetcher({})
         fetcher.pull["base"]["ref"] = "side"
@@ -213,7 +227,10 @@ class WorkflowTests(unittest.TestCase):
     def test_only_mains_definition_runs_and_every_pull_request_is_routed(self) -> None:
         triggers = self.doc.get("on", self.doc.get(True))
         self.assertEqual(triggers, {"pull_request_target": {
-            "branches": ["main"], "types": ["opened", "synchronize", "reopened"]}})
+            "branches": ["main"], "types": ["opened", "synchronize", "reopened", "edited"]}})
+        self.assertEqual(self.job["if"], "github.event.action != 'edited' || github.event.changes.base")
+        self.assertIn("github.event.action == 'edited' && !github.event.changes.base && github.run_id",
+                      self.doc["concurrency"]["group"])
         self.assertEqual(self.doc["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertNotIn("secrets.", WORKFLOW.read_text(encoding="utf-8"))
 
@@ -227,10 +244,11 @@ class WorkflowTests(unittest.TestCase):
     def test_the_evidence_reader_names_this_workflows_job_and_step(self) -> None:
         self.assertEqual(REPO / check.WORKFLOW, WORKFLOW)
         self.assertEqual(self.job["name"], check.JOB)
-        judge = self.job["steps"][-1]
+        judge, upload = self.job["steps"][-2:]
         self.assertEqual((judge["name"], judge["if"]),
                          (check.JUDGE_STEP, "steps.route.outputs.changed == 'true'"))
         self.assertIn("set -euo pipefail", judge["run"])
+        self.assertEqual(upload["with"]["name"], "${{ steps.%s.outputs.artifact }}" % judge["id"])
 
 
 if __name__ == "__main__":

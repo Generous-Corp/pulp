@@ -1,9 +1,10 @@
 name: Vellum pin check
 
 # Proves the pulp.lock a pull request proposes against the published Vellum
-# release: the tag's commit, the immutable release, every SDK and gpu-runtime
-# archive, every staging manifest, and the renderer lock. The lock's own fields
-# cannot vouch for themselves, and neither can the pull request's scripts.
+# release: the tag's commit, the immutable release, every pinned SDK and
+# gpu-runtime archive with its staging manifest, and the renderer lock. The
+# lock's own fields cannot vouch for themselves, and neither can the pull
+# request's scripts.
 #
 # pull_request_target runs this definition and the scripts of protected main.
 # The pull request's head is only read as Git objects. There is no paths filter:
@@ -13,19 +14,23 @@ name: Vellum pin check
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    # `edited` covers a pull request retargeted to main.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: vellum-pin-check-${{ github.event.pull_request.number }}
+  # A title or body edit starts a run whose job is skipped; it gets its own group,
+  # so that it does not cancel the run that judges the head.
+  group: vellum-pin-check-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || 'head' }}
   cancel-in-progress: true
 
 jobs:
   check:
     name: vellum-pin-matches-release
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -49,9 +54,20 @@ jobs:
           python3 tools/ci/vellum_pin_check.py route --pr "$PR_NUMBER" --head "$PR_HEAD" --github-output "$GITHUB_OUTPUT"
 
       - name: Check every pin against the published release
+        id: judge
         if: steps.route.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 tools/ci/vellum_pin_check.py judge --pr "$PR_NUMBER" --head "$PR_HEAD" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/ci/vellum_pin_check.py judge --pr "$PR_NUMBER" --head "$PR_HEAD" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/accepted.txt"
+
+      - name: Name the main lock this run judged against
+        if: steps.route.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.judge.outputs.artifact }}
+          path: ${{ runner.temp }}/accepted.txt
+          if-no-files-found: error
+          overwrite: true
