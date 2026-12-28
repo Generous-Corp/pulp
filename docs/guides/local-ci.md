@@ -2883,7 +2883,9 @@ bundler never launches npm under `PULP_OFFLINE_BUILD`.
 Two clocks end a hung job. The job's own limit is six hours by default, and the
 job holds its runner until then. The merge queue drops an entry whose required
 checks have not reported within 120 minutes. A job limit makes the check fail
-sooner and names the job that hung. Set it well above the slowest green run.
+sooner and names the job that hung. Set it well above the slowest green run. A
+limit above 120 minutes acts only on a pull request's run, where the macOS build
+may need it.
 `tools/scripts/test_workflow_lint.py` refuses such a job without a limit of at
 most 150 minutes, a step limit that is not a plain number, and a full-history
 checkout without its own limit and one retry. It reads the jobs of a called

@@ -483,7 +483,7 @@ def retried_checkout(steps: list[dict], index: int) -> bool:
     """Whether this checkout is limited and the next step is its one identical, limited retry."""
     step, again = steps[index], steps[index + 1] if index + 1 < len(steps) else {}
     return bool(
-        _is_checkout(step) and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
+        _is_checkout(step) and "if" not in step and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
         and _limit(step) and _limit(again) and "continue-on-error" not in again
         and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
         and (again.get("uses"), again.get("with")) == (step["uses"], step.get("with"))
@@ -584,6 +584,8 @@ class QueueJobLimitTests(unittest.TestCase):
             self.CHECKOUT + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, ref: main"),
             self.CHECKOUT + self.AGAIN.replace("@v7", "@v6"),
             self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 5, continue-on-error: true,"),
+            # A first checkout that may be skipped leaves the retry as the only try.
+            self.CHECKOUT.replace("{id: checkout,", "{if: false, id: checkout,") + self.AGAIN,
             # A retry that belongs to no checkout, and one that follows another step.
             self.AGAIN,
             self.CHECKOUT + "      - {run: ls}\n" + self.AGAIN,

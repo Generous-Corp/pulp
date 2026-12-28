@@ -244,6 +244,7 @@ class WorkflowWiringTest(unittest.TestCase):
             if name == "Check out once more":
                 checkout = steps[index - 1]
                 self.assertTrue(str(checkout.get("uses")).startswith("actions/checkout@"), name)
+                self.assertNotIn("if", checkout)
                 self.assertEqual(checkout.get("id"), "checkout")
                 self.assertIs(checkout.get("continue-on-error"), True)
                 self.assertGreater(checkout.get("timeout-minutes", 0), 0)
