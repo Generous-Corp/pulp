@@ -242,6 +242,8 @@ class WorkflowWiringTest(unittest.TestCase):
             if name == STEP_NAME:
                 continue
             if name == "Check out once more":
+                # The first step has no step before it; -1 would name the last one.
+                self.assertGreater(index, 0, name)
                 checkout = steps[index - 1]
                 self.assertTrue(str(checkout.get("uses")).startswith("actions/checkout@"), name)
                 self.assertNotIn("if", checkout)
@@ -250,11 +252,11 @@ class WorkflowWiringTest(unittest.TestCase):
                 self.assertGreater(checkout.get("timeout-minutes", 0), 0)
                 self.assertEqual(step.get("if"),
                                  "steps.checkout.outcome != 'success'")
-                self.assertEqual(step.get("timeout-minutes"),
-                                 checkout.get("timeout-minutes"))
-                self.assertEqual(step.get("uses"), checkout.get("uses"))
-                self.assertEqual(step.get("with"), checkout.get("with"))
-                self.assertNotIn("continue-on-error", step)
+                # Apart from the keys that make them a pair, both say the same.
+                self.assertEqual(
+                    {key: value for key, value in step.items() if key not in ("name", "if")},
+                    {key: value for key, value in checkout.items()
+                     if key not in ("name", "id", "continue-on-error")})
                 continue
             if name == ADVISORY_STEP_NAME:
                 self.assertEqual(
@@ -280,6 +282,20 @@ class WorkflowWiringTest(unittest.TestCase):
                     for key, value in change.items():
                         step.pop(key) if value is None else step.update({key: value})
                 self._assert_merge_group_steps_unchanged(steps)
+
+    def test_a_retry_is_the_same_checkout_and_follows_it(self) -> None:
+        at = next(i for i, step in enumerate(self.steps) if step.get("name") == "Check out once more")
+        for which in (at - 1, at):
+            for key, value in (("env", {"GIT_CONFIG_COUNT": "1"}), ("with", {"ref": "main"}),
+                               ("timeout-minutes", 1), ("shell", "bash")):
+                with self.subTest(which=which, key=key), self.assertRaises(AssertionError):
+                    steps = [dict(step) for step in self.steps]
+                    steps[which][key] = value
+                    self._assert_merge_group_steps_unchanged(steps)
+        # Moved to the front, with its checkout last: a list index of -1 would call that a pair.
+        with self.assertRaises(AssertionError):
+            self._assert_merge_group_steps_unchanged(
+                [self.steps[at], *self.steps[at + 1:], self.steps[at - 1]])
 
     def test_a_real_freeze_step_cannot_gain_a_condition(self) -> None:
         # Negative control: a condition on the durable freeze validation still

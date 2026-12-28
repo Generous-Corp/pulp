@@ -470,23 +470,31 @@ def _limit(step: dict) -> int:
 
 
 def _is_checkout(step: dict) -> bool:
-    return str(step.get("uses", "")).startswith("actions/checkout@")
+    # GitHub finds a repository whatever the case of its name.
+    return str(step.get("uses", "")).strip().lower().startswith("actions/checkout@")
 
 
 def _may_be_full(step: dict) -> bool:
     """Whether a checkout may fetch the whole history. A depth that is not a plain number may."""
-    depth = str((step.get("with") or {}).get("fetch-depth", "1"))
-    return not (depth.isdigit() and int(depth) > 0)
+    # An input's name has no case for GitHub either; with two spellings, either may win.
+    depths = [str(value) for name, value in (step.get("with") or {}).items() if name.lower() == "fetch-depth"]
+    return not all(depth.isdigit() and int(depth) > 0 for depth in depths)
+
+
+def _without(step: dict, *keys: str) -> dict:
+    return {key: value for key, value in step.items() if key not in keys}
 
 
 def retried_checkout(steps: list[dict], index: int) -> bool:
-    """Whether this checkout is limited and the next step is its one identical, limited retry."""
+    """Whether this checkout is limited and the next step is its one identical, limited retry. Apart
+    from the keys that make them a pair, both steps must say the same, `env` and `with` included."""
     step, again = steps[index], steps[index + 1] if index + 1 < len(steps) else {}
     return bool(
         _is_checkout(step) and "if" not in step and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
         and _limit(step) and _limit(again) and "continue-on-error" not in again
         and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
-        and (again.get("uses"), again.get("with")) == (step["uses"], step.get("with"))
+        and _without(again, "name", "if", "timeout-minutes")
+        == _without(step, "name", "id", "continue-on-error", "timeout-minutes")
     )
 
 
@@ -571,6 +579,9 @@ class QueueJobLimitTests(unittest.TestCase):
     def test_a_full_checkout_needs_a_limit_and_an_identical_retry(self) -> None:
         head = "  gate:\n    timeout-minutes: 11\n    steps:\n"
         self.assertEqual(self.problems(head + self.CHECKOUT + self.AGAIN), [])
+        same = "{env: {GIT_LFS_SKIP_SMUDGE: 1}, "
+        self.assertEqual(self.problems(head + self.CHECKOUT.replace("{id:", same + "id:")
+                                       + self.AGAIN.replace("{if:", same + "if:")), [])
         shallow = "      - {uses: actions/checkout@v7}\n"
         self.assertEqual(self.problems(head + shallow), [])
         for steps in (
@@ -584,6 +595,9 @@ class QueueJobLimitTests(unittest.TestCase):
             self.CHECKOUT + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, ref: main"),
             self.CHECKOUT + self.AGAIN.replace("@v7", "@v6"),
             self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 5, continue-on-error: true,"),
+            # Another Git environment makes it another checkout, on either side.
+            self.CHECKOUT + self.AGAIN.replace("{if:", "{env: {GIT_CONFIG_COUNT: 1}, if:"),
+            self.CHECKOUT.replace("{id:", "{env: {GIT_LFS_SKIP_SMUDGE: 1}, id:") + self.AGAIN,
             # A first checkout that may be skipped leaves the retry as the only try.
             self.CHECKOUT.replace("{id: checkout,", "{if: false, id: checkout,") + self.AGAIN,
             # A retry that belongs to no checkout, and one that follows another step.
@@ -595,6 +609,10 @@ class QueueJobLimitTests(unittest.TestCase):
             # A depth that cannot be read here may be the whole history.
             "      - {uses: actions/checkout@v7, with: {fetch-depth: \"${{ inputs.depth }}\"}}\n",
             "      - {uses: actions/checkout@v7, with: {fetch-depth: \"00\"}}\n",
+            # GitHub reads the action's name and its inputs whatever their case.
+            "      - {uses: Actions/Checkout@v7, with: {fetch-depth: 0}}\n",
+            "      - {uses: actions/checkout@v7, with: {Fetch-Depth: 0}}\n",
+            "      - {uses: actions/checkout@v7, with: {fetch-depth: 1, FETCH-DEPTH: 0}}\n",
         ):
             with self.subTest(steps=steps):
                 self.assertTrue([p for p in self.problems(head + steps) if "its full checkout needs" in p])
