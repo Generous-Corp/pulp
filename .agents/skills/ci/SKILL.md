@@ -11941,6 +11941,20 @@ The 2026-05-18 Pulp #2374 lesson: `PULP_SKIP_PREPUSH=1` on a NEW commit (not a r
 
 **Gotcha:** changing anything under `.github/workflows/**`, `tools/shipyard.toml`, `.shipyard/**`, `.githooks/**`, `tools/install-shipyard.sh`, or `tools/scripts/install-githooks.sh` triggers the skill-sync gate for the `ci` skill — keep this file in sync when those paths move. The map lives at `tools/scripts/skill_path_map.json`.
 
+**Download retry:** Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
+
 **Compat-sync:** `tools/scripts/compat_sync_check.py` mirrors the skill-sync / version-bump shape for the populated `compat.json` matrix at the repo root. The bypass trailer is `Compat-Update: skip prefix=<section|*> reason="..."` (multiple lines allowed). Path map: `tools/scripts/compat_path_map.json`. A compat-json requirement is satisfied when `compat.json` changed in the same diff or the mapped section is already populated; empty sections are scaffolds and should fail until real matrix entries are added. `tools/scripts/compat_aggregate.py check` separately keeps the aggregate byte-identical to the split `compat/` parts. See `docs/guides/compat-sync.md` for the full design.
 
 **CLI ↔ MCP parity (pulp #1997):** `tools/scripts/check_cli_mcp_parity.py` is the fourth invariant gate, added by pulp #1997. It enforces that every top-level CLI command added to `tools/cli/pulp_cli.cpp` either gets a matching `pulp_<command>` tool in `tools/mcp/pulp_mcp.cpp` OR an entry in `tools/scripts/cli_mcp_parity_baseline.json` with a one-line reason. Whole-tree check (no diff base needed) — runs as the `CLI ↔ MCP parity check` step in `version-skill-check.yml` in `--mode=report` (hard fail) and as a hint in `hooks/scripts/cli-plugin-sync.sh`. There is no commit-trailer bypass — the baseline file is itself the bypass mechanism. To intentionally defer MCP exposure for a new CLI command, add an entry to `cli_mcp_parity_baseline.json` in the same PR. The full guidance lives in the `cli-maintenance` skill ("Decide: does this need an MCP tool?").
