@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO / "tools/ci"), str(REPO / "tools/deps")]
+sys.path.insert(0, str(REPO / "tools/deps"))
 import test_pulp_lock_update as release  # noqa: E402
 import vellum_pin_check as check  # noqa: E402
 

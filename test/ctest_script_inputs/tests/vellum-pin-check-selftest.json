@@ -1,0 +1,16 @@
+{
+ "name": "vellum-pin-check-selftest",
+ "record": {
+  "entry": "tools/ci/test_vellum_pin_check.py",
+  "inputs": [
+   ".github/workflows/vellum-pin-check.yml",
+   "pulp.lock",
+   "tools/ci/test_vellum_pin_check.py",
+   "tools/ci/vellum_pin_check.py",
+   "tools/deps",
+   "tools/scripts",
+   "tools/scripts/vellum_trusted_merge.py"
+  ],
+  "kind": "python"
+ }
+}
