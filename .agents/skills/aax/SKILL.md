@@ -599,15 +599,35 @@ produce a misleading artifact. These checks are deliberately redundant:
 8. **Report release evidence.** Include the source commit, artifact path and
    SHA-256, signing and validator receipts, and any install and host results.
    Record an untested Pro Tools result when no host test ran.
-9. **Drive DigiShell through DTT.** `CommandLineTools/dsh` is an interactive
-   shell, not a conventional `--help` command. Do not invoke it with empty
-   stdin or a pipe that can close early; that can leave a high-CPU process
-   emitting unbounded `Got empty command` failures. Use the supplied
-   `DTT/run_test.command --script ...` entry point, put logs in a disposable
+9. **Never leave DigiShell at end of input.** `CommandLineTools/dsh` is an
+   interactive shell, not a conventional `--help` command. Empty stdin, or
+   input that does not end with `quit`, can leave a high-CPU process emitting
+   unbounded output. For a manual run, use the supplied
+   `DTT/run_test.command --script ...` entry point. Put logs in a disposable
    private directory, and bound the run with an external timeout. A failed or
    timed-out harness is an inconclusive validator result and must be reported
    as such.
-10. **Interpret validator coverage honestly.** `test.describe_validation`,
+10. **Trust only the saved result.** `runtest` writes no result file, and the
+   console banner can say `PASSED` with exit code zero for an aborted test. Send
+   each `dsh` process these lines, one test per process, with a new result path:
+
+   ```text
+   load_dish [aaxval]
+   runtest {test: test.load_unload, path: /abs/My Plug.aaxplugin/, detail: all, stringformat: yaml, runmode: serial}
+   saveresult {result_ref: r1, result_path: /abs/fresh/result.json, stringformat: json}
+   quit
+   ```
+
+   Keep `quit`: without it `dsh` prints blanks at end of input until it is
+   killed. A pass requires exit code zero, a regular result file,
+   `result_status` of `E_COMPLETED_PASS`, and `summary.total` above zero and
+   equal to `summary.successful` (both are written as strings). The file names
+   neither the test nor the bundle, so the fresh path is what binds a result to
+   its run. An aborted result has no `summary`. In our runs
+   `test.data_model` reported `E_ABORTED` while HFS+ disk images were mounted,
+   and it passed in an earlier run. The cause is not confirmed. The `dsh` output
+   shows the validator's system survey error.
+11. **Interpret validator coverage honestly.** `test.describe_validation`,
     `test.data_model`, `test.load_unload`, `test.parameter_traversal.random.fast`,
     and `test.parameters` are useful core gates. `test.page_table.automation_list`
     may pass with a message that no page tables are registered; that is valid

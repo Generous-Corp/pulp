@@ -236,6 +236,20 @@ Behavior:
 - If the validator is missing, the CLI reports `SKIPPED` and prints the Avid
   download guidance
 
+Each test runs in its own `dsh` process, which is told to save the result to a
+new file in a fresh directory. A pass requires exit code zero, that result file,
+`E_COMPLETED_PASS`, and a successful count equal to a nonzero total. A missing
+or invalid result, or a run longer than 180 seconds, fails validation. The
+console banner is not used.
+
+A bundle path that contains a line break, braces, brackets, a comma, `: ` or
+` #` cannot be written into the validator command and is refused. Spaces are
+fine.
+
+In our runs on macOS, `test.data_model` reported `E_ABORTED` while HFS+ disk
+images were mounted, and it passed in an earlier run. The cause is not
+confirmed. The `dsh` output shows the validator's system survey error.
+
 On macOS, you may need to remove quarantine attributes from the extracted
 validator tools if the shell refuses to execute them.
 

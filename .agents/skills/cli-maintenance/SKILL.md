@@ -32,6 +32,10 @@ Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
 
+For AAX validation, use the shared runner and require a fresh result JSON for
+each selected test. The process exit code and console banner alone cannot
+confirm completion.
+
 ## Plugin benchmark delegation
 
 `pulp bench` is C++-owned. Both front ends dispatch it before update or broker

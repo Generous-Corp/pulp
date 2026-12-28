@@ -126,6 +126,18 @@ bool SharedIoStampedBridge::current_callback(const Callback& callback) const noe
     return prepared_ && callback_open_ && callback.valid() && callback.stamp == current_;
 }
 
+bool SharedIoStampedBridge::output_visible(std::uint64_t published) const noexcept {
+    const auto epoch = delivery_epoch();
+    if (epoch == 0 || next_sequence_ - epoch_first_sequence_ < lead_blocks_)
+        return true;
+    const Stamp due{epoch, next_sequence_ - lead_blocks_};
+    // An earlier block may already have taken results newer than `published`.
+    for (auto read = egress_.read.load(std::memory_order_relaxed); read < published; ++read)
+        if (egress_.stamps[read % capacity_] == due)
+            return true;
+    return false;
+}
+
 SharedIoStampedBridge::Claim
 SharedIoStampedBridge::claim_output(const Callback& callback) noexcept {
     if (!current_callback(callback) || egress_.claimed != kNoLease)

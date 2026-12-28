@@ -32,6 +32,7 @@ target_sources(pulp-gpu-audio
         src/gpu_audio_availability.cpp
         src/gpu_convolution_reverb.cpp
         src/gpu_wavenet.cpp
+        src/gpu_a2.cpp
         src/gpu_spectral_mask.cpp
         src/gpu_wavenet_realtime_node.cpp
         src/gpu_audio_provider_pool.cpp

@@ -32,6 +32,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace pulp;
@@ -565,8 +566,12 @@ TEST_CASE("WaveNet family stays continuous across provider faults",
 TEST_CASE("neural node whose GPU results all arrive late reads as not GPU-delivering",
           "[gpu_audio][neural][realtime][status]") {
     Rig rig(kWaveNetGpu);
-    REQUIRE(rig.prepare());
+    rig.plan.identity = {.provider = GpuAudioProvider::Dawn,
+                         .authenticated = true,
+                         .provider_revision = "test-binding"};
+    REQUIRE(rig.node->prepare());
     detail::NeuralRealtimeTestAccess::assume_authenticated(*rig.node);
+    REQUIRE(rig.transport.prepare(rig.node.get(), {}));
     // Priming blocks are no evidence: the window stays empty until delivery.
     rig.render(kLead);
     CHECK_FALSE(detail::NeuralRealtimeTestAccess::gpu_lagging(*rig.node));
@@ -590,8 +595,22 @@ TEST_CASE("neural node whose GPU results all arrive late reads as not GPU-delive
     CHECK(status.provider_state == GpuAudioProviderState::Degraded);
     CHECK(status.selected_engine == GpuAudioEngine::Cpu);
     CHECK(validated(rig.transport.status_snapshot()).selected_engine != GpuAudioEngine::Gpu);
-    // Recovery: the GPU carries the window again.
+    // A block that is back in time already waits for its callback, while the
+    // window still favors the shadow. The engine is an estimate of the recent
+    // blocks; nothing that says the GPU has stopped may appear, and it plays.
     rig.plan.late = false;
+    rig.render(kLead + 1);
+    CHECK(detail::NeuralRealtimeTestAccess::gpu_lagging(*rig.node));
+    for (const auto& now : {rig.node->status_snapshot(), rig.transport.status_snapshot()}) {
+        CHECK(validated(now).selected_engine == GpuAudioEngine::Cpu);
+        CHECK(now.recovery_reason == GpuAudioRecoveryReason::None);
+        CHECK(now.delivery_epoch_active);
+        CHECK(now.gpu_kernel_available);
+    }
+    const auto waiting = rig.transport.delivery_snapshot().gpu_blocks;
+    rig.block(false);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks == waiting + 1);
+    // Recovery: the GPU carries the window again.
     rig.render(40);
     CHECK_FALSE(detail::NeuralRealtimeTestAccess::gpu_lagging(*rig.node));
     CHECK(rig.node->recovery_reason() == GpuAudioRecoveryReason::None);
@@ -1015,6 +1034,263 @@ TEST_CASE("a failed GPU prewarm degrades to the CPU-only contract",
     rig.render(8);
     CHECK(max_abs_difference(rig.output, direct_reference(kWaveNetGpu, 8ull * kBlock, kBlock, 1)) ==
           0.0f);
+}
+
+TEST_CASE("failed prewarm retains the backend until a drain succeeds",
+          "[gpu_audio][neural][lifecycle]") {
+    Rig rig(kWaveNetGpu, kBlock, false, false, /*prewarm=*/1);
+    rig.plan.fail_completions = true;
+    rig.plan.release_ok = false;
+    REQUIRE_FALSE(rig.node->prepare());
+    REQUIRE(rig.node->last_prepare_error() == GpuNeuralRealtimeNode::PrepareError::ReleaseFailed);
+    REQUIRE(rig.plan.submissions == kChannels);
+    REQUIRE(rig.plan.releases == kChannels);
+    CHECK_FALSE(rig.node->gpu_kernel_available());
+    CHECK_FALSE(rig.node->cpu_fallback_prepared());
+    rig.plan.fail_completions = false;
+
+    SECTION("explicit release retries the retained channels exactly once per call") {
+        rig.plan.release_ok = true;
+        REQUIRE(rig.node->release());
+        CHECK(rig.plan.releases == 2 * kChannels);
+        REQUIRE(rig.node->release());
+        CHECK(rig.plan.releases == 2 * kChannels);
+    }
+    SECTION("reprepare must drain before acquiring another backend") {
+        CHECK_FALSE(rig.node->release());
+        CHECK(rig.plan.releases == 2 * kChannels);
+        CHECK_FALSE(rig.node->prepare());
+        CHECK(rig.node->last_prepare_error() == GpuNeuralRealtimeNode::PrepareError::ReleaseFailed);
+        CHECK(rig.plan.releases == 3 * kChannels);
+        CHECK(rig.plan.submissions == kChannels);
+        rig.plan.release_ok = true;
+    }
+    REQUIRE(rig.prepare());
+    REQUIRE(rig.node->gpu_kernel_available());
+    CHECK(rig.plan.submissions == 2 * kChannels);
+}
+
+TEST_CASE("the neural node revokes its published provider identity until reprepare",
+          "[gpu_audio][neural][lifecycle]") {
+    Rig rig(kWaveNetGpu);
+    const auto prepare = [&](const char* revision) {
+        rig.plan.identity = {.provider = GpuAudioProvider::Dawn,
+                             .authenticated = true,
+                             .provider_revision = revision};
+        REQUIRE(rig.node->prepare());
+        // A scripted channel alone cannot establish production provenance.
+        REQUIRE_FALSE(detail::realtime_gpu_provider_identity(rig.node.get()).authenticated);
+        detail::NeuralRealtimeTestAccess::assume_authenticated(*rig.node);
+        REQUIRE(rig.transport.prepare(rig.node.get(), {}));
+        const auto identity = detail::realtime_gpu_provider_identity(rig.node.get());
+        REQUIRE(identity.authenticated);
+        REQUIRE(identity.provider == GpuAudioProvider::Dawn);
+        REQUIRE(identity.provider_revision == revision);
+        REQUIRE(rig.transport.capability_report().provider == GpuAudioProvider::Dawn);
+    };
+    prepare("first");
+    rig.render(4);
+    REQUIRE(rig.transport.delivery_snapshot().gpu_blocks > 0);
+    REQUIRE(validated(rig.node->status_snapshot()).selected_engine == GpuAudioEngine::Gpu);
+    const auto check_revoked = [&] {
+        CHECK_FALSE(rig.model->backend->provider_identity().authenticated);
+        const auto identity = detail::realtime_gpu_provider_identity(rig.node.get());
+        CHECK_FALSE(identity.authenticated);
+        CHECK(identity.provider == GpuAudioProvider::Unknown);
+        CHECK(identity.provider_revision.empty());
+        CHECK(rig.node->capability_report().provider == GpuAudioProvider::Unknown);
+        const auto status = validated(rig.node->status_snapshot());
+        CHECK(status.provider == GpuAudioProvider::Unknown);
+        CHECK(status.selected_engine != GpuAudioEngine::Gpu);
+        CHECK(validated(rig.transport.status_snapshot()).selected_engine != GpuAudioEngine::Gpu);
+    };
+    SECTION("device loss") {
+        rig.plan.lost = true;
+        // The backend observes loss before the node's next collect pass. Its
+        // atomic revocation must close the cached-identity read window.
+        (void)rig.model->backend->service_until(0);
+        const auto check_capability = [&] {
+            const auto capability = rig.transport.capability_report();
+            CHECK(capability.provider == GpuAudioProvider::Unknown);
+            CHECK_FALSE(capability.gpu_kernel_available);
+            CHECK(capability.path == GpuAudioExecutionPath::Staged);
+        };
+        const auto check_status = [&] {
+            const auto status = validated(rig.transport.status_snapshot());
+            CHECK(status.provider == GpuAudioProvider::Unknown);
+            CHECK_FALSE(status.gpu_kernel_available);
+            CHECK_FALSE(status.delivery_epoch_active);
+            CHECK(status.selected_engine == GpuAudioEngine::Cpu);
+        };
+        SECTION("capability before status") {
+            check_capability();
+            check_status();
+        }
+        SECTION("status before capability") {
+            check_status();
+            check_capability();
+        }
+        CHECK_FALSE(detail::realtime_gpu_provider_identity(rig.node.get()).authenticated);
+        CHECK(detail::realtime_gpu_provider(rig.node.get()) == GpuAudioProvider::Unknown);
+        const auto window_status = validated(rig.node->status_snapshot());
+        CHECK(window_status.provider == GpuAudioProvider::Unknown);
+        CHECK(window_status.selected_engine == GpuAudioEngine::Cpu);
+        CHECK_FALSE(window_status.gpu_kernel_available);
+        CHECK_FALSE(window_status.delivery_epoch_active);
+        rig.block();
+        REQUIRE(validated(rig.transport.status_snapshot()).provider_state ==
+                GpuAudioProviderState::Unavailable);
+        check_revoked();
+        rig.block();
+    }
+    SECTION("offline quiescence") {
+        const audio::Buffer<float> input(kChannels, kBlock);
+        audio::Buffer<float> output(kChannels, kBlock);
+        auto result = output.view();
+        rig.transport.process_offline(input.view(), result, kBlock);
+        REQUIRE_FALSE(rig.node->gpu_kernel_available());
+        check_revoked();
+        rig.transport.process_offline(input.view(), result, kBlock);
+        rig.block();
+    }
+    check_revoked();
+    // A fresh transport binding must not pick up the old provider.
+    rig.transport.release();
+    REQUIRE(rig.transport.prepare(rig.node.get(), {}));
+    CHECK(rig.transport.capability_report().provider == GpuAudioProvider::Unknown);
+    rig.transport.release();
+    rig.plan.lost = false;
+    prepare("second");
+}
+
+TEST_CASE("no worker step says CPU while a queued GPU block can still play",
+          "[gpu_audio][neural][lifecycle]") {
+    // The worker is held at one step per run, because the probe's callback
+    // takes the waiting block. The gate is entered twice for a lost device: by
+    // the backend that sees the loss, and by the node that names it.
+    enum Step { BeforeClose, AfterClose, IdentityRevoked, StillRevoked, PassDone };
+    const auto step = GENERATE(BeforeClose, AfterClose, IdentityRevoked, StillRevoked, PassDone);
+    const bool lost = GENERATE(true, false);
+    CAPTURE(static_cast<int>(step), lost);
+    Rig rig(kWaveNetGpu);
+    rig.plan.identity = {.provider = GpuAudioProvider::Dawn,
+                         .authenticated = true,
+                         .provider_revision = "test-binding"};
+    REQUIRE(rig.node->prepare());
+    detail::NeuralRealtimeTestAccess::assume_authenticated(*rig.node);
+    REQUIRE(rig.transport.prepare(rig.node.get(), {}));
+    rig.render(kLead + 2);
+    auto& backend = *rig.model->backend;
+    struct Held {
+        Rig& rig;
+        detail::StreamingDeliveryGate gate;
+        int stop_at, seen = 0;
+        bool probed = false, says_gpu = false, played = false;
+        void at() {
+            if (seen++ != stop_at)
+                return;
+            probed = true;
+            const auto& node = *rig.node;
+            const auto status = node.status_snapshot();
+            says_gpu = status.selected_engine == GpuAudioEngine::Gpu &&
+                       node.gpu_kernel_available() &&
+                       !rig.model->backend->provider_identity_revoked() &&
+                       node.recovery_reason() == GpuAudioRecoveryReason::None &&
+                       rig.transport.capability_report().provider == GpuAudioProvider::Dawn;
+            const auto before = rig.transport.delivery_snapshot();
+            rig.block(false);
+            const auto after = rig.transport.delivery_snapshot();
+            played = after.gpu_blocks == before.gpu_blocks + 1;
+            CHECK(after.gpu_blocks + after.cpu_fallback_blocks ==
+                  before.gpu_blocks + before.cpu_fallback_blocks + 1);
+        }
+    } held{rig, backend.delivery_gate(), step};
+    REQUIRE(held.gate.close != nullptr);
+    backend.set_delivery_gate({&held, [](void* self) noexcept {
+                                   auto& h = *static_cast<Held*>(self);
+                                   h.at();
+                                   h.gate.close(h.gate.owner);
+                                   h.at();
+                               }});
+    if (lost) {
+        rig.plan.lost = true;
+        rig.transport.pump();
+    } else {
+        backend.revoke_provider_identity();
+        held.at();
+        backend.revoke_provider_identity();
+    }
+    while (!held.probed)
+        held.at();
+    // The first step is the control: a block was waiting, and it plays.
+    CHECK(held.says_gpu == (step == BeforeClose));
+    CHECK(held.played == (step == BeforeClose));
+    CHECK(rig.callback_allocations == 0);
+    backend.set_delivery_gate(held.gate);
+    const auto played = rig.transport.delivery_snapshot().gpu_blocks;
+    rig.render(3);
+    CHECK(rig.transport.delivery_snapshot().gpu_blocks == played);
+    CHECK(rig.node->recovery_reason() ==
+          (lost ? GpuAudioRecoveryReason::ProviderLost : GpuAudioRecoveryReason::ProviderFailure));
+}
+
+TEST_CASE("an old backend cannot revoke its replacement transport binding",
+          "[gpu_audio][neural][lifecycle]") {
+    Rig old(kWaveNetGpu), fresh(kWaveNetGpu);
+    for (auto* rig : {&old, &fresh}) {
+        rig->plan.identity = {.provider = GpuAudioProvider::Dawn,
+                              .authenticated = true,
+                              .provider_revision = "test-binding"};
+        REQUIRE(rig->node->prepare());
+        detail::NeuralRealtimeTestAccess::assume_authenticated(*rig->node);
+    }
+    auto& transport = old.transport;
+    REQUIRE(transport.prepare(old.node.get(), {}));
+    REQUIRE(transport.capability_report().provider == GpuAudioProvider::Dawn);
+    transport.release();
+    REQUIRE(transport.prepare(fresh.node.get(), {}));
+
+    // The original node still owns its provider. Its later teardown must not
+    // retire a different node's registration in the same transport.
+    REQUIRE(old.node->release());
+    old.node.reset();
+    CHECK(transport.capability_report().provider == GpuAudioProvider::Dawn);
+    CHECK(validated(transport.status_snapshot()).selected_engine == GpuAudioEngine::Gpu);
+    REQUIRE(fresh.node->release());
+    fresh.node.reset();
+    const auto status = validated(transport.status_snapshot());
+    CHECK(status.provider == GpuAudioProvider::Unknown);
+    CHECK_FALSE(status.gpu_kernel_available);
+    CHECK(status.selected_engine == GpuAudioEngine::Cpu);
+    CHECK_FALSE(transport.capability_report().gpu_kernel_available);
+    transport.release();
+}
+
+TEST_CASE("failed offline quiescence revokes identity before retry",
+          "[gpu_audio][neural][lifecycle]") {
+    Rig rig(kWaveNetGpu);
+    rig.plan.identity = {.provider = GpuAudioProvider::Dawn,
+                         .authenticated = true,
+                         .provider_revision = "offline-fence"};
+    REQUIRE(rig.node->prepare());
+    detail::NeuralRealtimeTestAccess::assume_authenticated(*rig.node);
+    REQUIRE(rig.transport.prepare(rig.node.get(), {}));
+    REQUIRE(detail::realtime_gpu_provider_identity(rig.node.get()).authenticated);
+
+    const audio::Buffer<float> input(kChannels, kBlock);
+    audio::Buffer<float> output(kChannels, kBlock);
+    auto result = output.view();
+    rig.plan.release_ok = false;
+    rig.transport.process_offline(input.view(), result, kBlock);
+
+    // The failed drain retains cleanup ownership, but the provider proof is
+    // revoked before the attempt and cannot be reported from cached state.
+    CHECK_FALSE(detail::realtime_gpu_provider_identity(rig.node.get()).authenticated);
+    CHECK(detail::realtime_gpu_provider(rig.node.get()) == GpuAudioProvider::Unknown);
+    CHECK_FALSE(rig.node->gpu_kernel_available());
+
+    rig.plan.release_ok = true;
+    rig.transport.process_offline(input.view(), result, kBlock);
 }
 
 TEST_CASE("a node whose release fails keeps its model bound", "[gpu_audio][neural][negative]") {
@@ -1543,6 +1819,74 @@ TEST_CASE("the WaveNet backend prepares on the session path only when create suc
     }
 }
 
+TEST_CASE("the WaveNet backend revokes identity before admitting after device loss",
+          "[gpu_audio][neural][wavenet-backend]") {
+    const BackendContext ctx;
+    ChannelPlan plan;
+    plan.identity = {.provider = GpuAudioProvider::Dawn,
+                     .authenticated = true,
+                     .provider_revision = "scripted-revision"};
+    const WaveNetShape shape;
+    auto backend = make_fake_wavenet_backend(plan, shape, kChannels, kBlock, 2);
+    REQUIRE(backend->prepare(ctx.context()));
+    const auto identity = backend->provider_identity();
+    REQUIRE(identity.authenticated);
+    CHECK(identity.provider == GpuAudioProvider::Dawn);
+    CHECK(identity.provider_revision == "scripted-revision");
+    REQUIRE(backend->begin_epoch(1, detail::StreamingResetReason::TransportRestart));
+
+    std::vector<float> input(kChannels * kBlock, 0.0f);
+    std::vector<float> output(kChannels * kBlock, 0.0f);
+    const auto block = [&](std::uint64_t sequence) {
+        return detail::StreamingBlock{.stamp = {.epoch = 1, .sequence = sequence},
+                                      .input = std::span<const float>{input},
+                                      .output = std::span<float>{output},
+                                      .input_channels = kChannels,
+                                      .output_channels = kChannels,
+                                      .frames = kBlock,
+                                      .input_channel_stride = kBlock,
+                                      .output_channel_stride = kBlock};
+    };
+
+    plan.lost = true;
+    CHECK(backend->enqueue(block(0)) == detail::StreamingAdmission::Rejected);
+    CHECK_FALSE(backend->provider_identity().authenticated);
+    CHECK(backend->provider_identity().provider == GpuAudioProvider::Unknown);
+    CHECK(backend->provider_identity().provider_revision.empty());
+    CHECK(backend->enqueue(block(1)) == detail::StreamingAdmission::Rejected);
+    CHECK(plan.submissions == 0);
+    REQUIRE(backend->release());
+}
+
+TEST_CASE("the WaveNet backend retains only cleanup ownership after a failed quiescence",
+          "[gpu_audio][neural][wavenet-backend]") {
+    const BackendContext ctx;
+    ChannelPlan plan;
+    plan.identity = {.provider = GpuAudioProvider::Dawn,
+                     .authenticated = true,
+                     .provider_revision = "quiescence-revision"};
+    const WaveNetShape shape;
+    auto backend = make_fake_wavenet_backend(plan, shape, kChannels, kBlock, 2);
+    REQUIRE(backend->prepare(ctx.context()));
+    REQUIRE(backend->provider_identity().authenticated);
+
+    plan.release_ok = false;
+    CHECK_FALSE(backend->quiesce());
+    CHECK_FALSE(backend->prepared());
+    CHECK(backend->channel_count() == kChannels);
+    CHECK_FALSE(backend->provider_identity().authenticated);
+    CHECK(backend->provider_identity().provider == GpuAudioProvider::Unknown);
+    CHECK(backend->provider_identity().provider_revision.empty());
+    detail::StreamingTerminal terminal;
+    CHECK_FALSE(backend->receive(terminal));
+
+    plan.release_ok = true;
+    REQUIRE(backend->release());
+    CHECK(backend->channel_count() == 0);
+    CHECK_FALSE(backend->prepared());
+    CHECK(plan.releases == 2 * kChannels);
+}
+
 /// A WaveNet node over a substituted session creator, prepared.
 template <class Session> struct SessionNode {
     FamilyFixture fixture{NeuralFamily::WaveNet, kChannels, kBlock};
@@ -1663,11 +2007,17 @@ TEST_CASE("the neural WaveNet node keeps two blocks in flight by default when it
 namespace {
 
 /// Passes everything to the node's own backend and keeps each block's deadline.
+/// A test can also run code while the worker holds a completed block, and make
+/// this a provider that may not miss a block.
 class DeadlineRecorder final : public detail::StreamingBackend {
   public:
     DeadlineRecorder(std::unique_ptr<detail::StreamingBackend> inner,
                      std::vector<std::uint64_t>& seen)
-        : inner_(std::move(inner)), seen_(seen) {}
+        : inner_(std::move(inner)), seen_(seen) {
+        // This one is now the node's backend, so the gate moves with it.
+        set_delivery_gate(inner_->delivery_gate());
+        inner_->set_delivery_gate({});
+    }
     bool prepare(const detail::StreamingPrepareContext& context) noexcept override {
         return inner_->prepare(context);
     }
@@ -1675,7 +2025,14 @@ class DeadlineRecorder final : public detail::StreamingBackend {
         return inner_->service_until(deadline_ns);
     }
     bool receive(detail::StreamingTerminal& terminal) noexcept override {
-        return inner_->receive(terminal);
+        const bool received = inner_->receive(terminal);
+        if (received && holding)
+            std::exchange(holding, nullptr)();
+        return received;
+    }
+    bool refuse_late_block() noexcept override {
+        ++late_blocks;
+        return needs_every_block;
     }
     bool begin_epoch(std::uint64_t epoch, detail::StreamingResetReason reason) noexcept override {
         return inner_->begin_epoch(epoch, reason);
@@ -1692,6 +2049,9 @@ class DeadlineRecorder final : public detail::StreamingBackend {
     bool device_lost() const noexcept override {
         return inner_->device_lost();
     }
+    std::function<void()> holding;
+    bool needs_every_block = false;
+    int late_blocks = 0;
 
   protected:
     detail::StreamingAdmission
@@ -1781,6 +2141,123 @@ TEST_CASE("the node gives its backend the time each block's result is due",
     }
     CHECK(rig.callback_allocations == 0);
     CHECK(rig.node->recovery_reason() == GpuAudioRecoveryReason::None);
+}
+
+TEST_CASE("a block its callback did not find in time ends a GPU that needs every block",
+          "[gpu_audio][neural][realtime][deadline]") {
+    // The backend has already accepted the block as on time. The worker, or the
+    // callback that needs the block, is then held at each place between that
+    // decision and the copy.
+    // Two orders put the block before the one that needs it in the same callback:
+    // the result is then published before both of them, or between the two.
+    enum Order {
+        OnTime,
+        OnTimeForSecondBlock,
+        CallbackEndsFirst,
+        CallbackBeganFirst,
+        BetweenBlocksOfCallback,
+        PublishedPastDeadline
+    };
+    const auto order = GENERATE(OnTime, OnTimeForSecondBlock, CallbackEndsFirst, CallbackBeganFirst,
+                                BetweenBlocksOfCallback, PublishedPastDeadline);
+    const bool needs_every_block = GENERATE(true, false);
+    CAPTURE(static_cast<int>(order), needs_every_block);
+    std::vector<std::uint64_t> seen;
+    Rig rig(kWaveNetGpu);
+    REQUIRE(rig.node->prepare());
+    auto owned = std::make_unique<DeadlineRecorder>(std::move(rig.model->backend), seen);
+    auto& backend = *owned;
+    rig.model->backend = std::move(owned);
+    backend.needs_every_block = needs_every_block;
+    const auto path = detail::NeuralRealtimeTestAccess::path(*rig.node);
+    REQUIRE(path.process != nullptr);
+
+    std::vector<float> in(kBlock * kChannels, 0.25f), out(kBlock * kChannels);
+    const std::array<const float*, kChannels> in_ptrs{in.data(), in.data() + kBlock};
+    const std::array<float*, kChannels> out_ptrs{out.data(), out.data() + kBlock};
+    const audio::BufferView<const float> input(in_ptrs.data(), kChannels, kBlock);
+    audio::BufferView<float> output(out_ptrs.data(), kChannels, kBlock);
+    std::size_t allocations = 0;
+    const auto begin = [&](std::uint64_t gap = 10'000'000'000,
+                           std::uint64_t start = steady_now_ns()) {
+        pulp::test::RtAllocationProbe probe;
+        path.callback_timing(path.context,
+                             {.callback_start_ns = start, .min_callback_gap_ns = gap});
+        rig.node->prime_fallback(input, kBlock);
+        allocations += probe.allocation_count();
+    };
+    const auto finish = [&] {
+        using Disposition = detail::SharedIoDeliveryDisposition;
+        pulp::test::RtAllocationProbe probe;
+        const auto sequence = path.next_sequence(path.context);
+        const auto result =
+            path.process(path.context, input, output, kBlock, sequence, true, steady_now_ns());
+        const auto played = result == detail::kRealtimeGpuReady ? Disposition::GpuDelivered
+                            : result == detail::kRealtimeGpuPriming
+                                ? Disposition::Priming
+                                : Disposition::CpuFallbackDelivered;
+        path.delivered(path.context, sequence, static_cast<std::uint8_t>(played), steady_now_ns(),
+                       steady_now_ns());
+        allocations += probe.allocation_count();
+        return result;
+    };
+    std::uint32_t published = 0;
+    const auto work = [&] { published += path.service(path.context, 0); };
+
+    // Block 0 waits for the worker; block kLead is the one that needs it.
+    begin(order == PublishedPastDeadline ? 1 : 10'000'000'000);
+    REQUIRE(finish() == detail::kRealtimeGpuPriming);
+    if (order == OnTimeForSecondBlock)
+        work();
+    const auto start = steady_now_ns();
+    begin(10'000'000'000, start);
+    REQUIRE(finish() == detail::kRealtimeGpuPriming);
+    std::uint8_t taken = detail::kRealtimeGpuPriming;
+    if (order == CallbackEndsFirst) {
+        backend.holding = [&] {
+            begin();
+            taken = finish();
+        };
+        work();
+        REQUIRE_FALSE(backend.holding);
+    } else if (order == CallbackBeganFirst) {
+        begin();
+        work();
+        taken = finish();
+    } else if (order == OnTimeForSecondBlock || order == BetweenBlocksOfCallback) {
+        if (order == BetweenBlocksOfCallback)
+            work();
+        begin(10'000'000'000, start);
+        taken = finish();
+    } else {
+        work();
+        begin();
+        taken = finish();
+    }
+    const bool on_time = order == OnTime || order == OnTimeForSecondBlock;
+    const bool stops = !on_time && needs_every_block;
+    if (order == PublishedPastDeadline) {
+        // Known to be late, so it is not even published. A backend that can miss
+        // a block is asked before and after the worker publishes it.
+        CHECK(published == (needs_every_block ? 0u : 1u));
+        CHECK(backend.late_blocks == (needs_every_block ? 1 : 2));
+    }
+    const bool there = order != CallbackEndsFirst;
+    CHECK(taken == (there && !stops ? detail::kRealtimeGpuReady : detail::kRealtimeGpuMissed));
+    CHECK((backend.late_blocks == 0) == on_time);
+    CHECK(rig.node->recovery_reason() ==
+          (stops ? GpuAudioRecoveryReason::ProviderFailure : GpuAudioRecoveryReason::None));
+    if (stops)
+        CHECK(rig.node->recovery_sequence() == 0);
+    // The blocks after it play only while the GPU was allowed to go on.
+    bool any_ready = false;
+    for (int block = 0; block < 6; ++block) {
+        work();
+        begin();
+        any_ready = finish() == detail::kRealtimeGpuReady || any_ready;
+    }
+    CHECK(any_ready != stops);
+    CHECK(allocations == 0);
 }
 
 TEST_CASE("a WaveNet node delivers the same GPU audio with and without callback timing",

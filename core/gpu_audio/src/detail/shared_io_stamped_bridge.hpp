@@ -121,6 +121,15 @@ class SharedIoStampedBridge {
     bool complete_callback_delivery(const Callback&, SharedIoDeliveryDisposition,
                                     std::uint64_t callback_end_ns = 0,
                                     std::uint64_t result_visible_ns = 0) noexcept;
+    // Callback only: how many results the worker has published so far.
+    std::uint64_t outputs_published() const noexcept {
+        return egress_.write.load(std::memory_order_acquire);
+    }
+    // Callback only, before begin_callback(): whether the result that the next
+    // block needs is among the first `published` ones. True while none is due.
+    // Blocks of one host callback use one outputs_published() value, so a result
+    // that arrives while the host callback runs does not count for any of them.
+    bool output_visible(std::uint64_t published) const noexcept;
     Claim claim_output(const Callback&) noexcept;
     Delivery finish_output(const Lease&, std::span<float> output) noexcept;
     Delivery consume_output(const Callback&, std::span<float> output, bool* finalized = nullptr,

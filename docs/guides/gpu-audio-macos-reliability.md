@@ -38,7 +38,8 @@ number of blocks later and falls back when the result is not there.
 A host that runs several fixed-size blocks in one callback can pass
 `GpuAudioCallbackTiming` to `GpuAudioTransport::process()`. The neural node then
 tells its GPU backend the earliest time each result can be due. Blocks of one
-callback share that callback's time. `min_callback_gap_ns` must hold for every gap
+callback share that callback's time, and a result counts as on time for them only
+if it was there when the callback began. `min_callback_gap_ns` must hold for every gap
 until the result is taken, not only for the next one. A host that cannot promise
 that leaves the timing out, and the block has no deadline. The WaveNet backend does not use the deadline.
 
@@ -273,6 +274,8 @@ a valid combination.
 - `missed_blocks` counts genuine GPU misses. It is not a synonym for
   `fallback_blocks`. A CPU-only node's blocks count under `fallback_blocks` and
   never under `missed_blocks`, because the CPU model is its primary path.
+  It is also not a count of missed deadlines: a result that came after its
+  deadline still plays when the host was late too, and is not counted.
 - `terminal_counts[]` counts admitted blocks by `GpuAudioTerminalDisposition`
   (index 1 is `GpuDelivered`, index 2 is `CpuFallback`). A block is counted
   once its audio is certain. Only `GpuWaveNetRealtimeNode` and the shared

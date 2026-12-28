@@ -27,7 +27,10 @@ class WorkerWake;
 
 /// Where one process() call sits in its host callback. A caller that runs
 /// several fixed-size blocks per host callback passes the same start and gap
-/// for each of them: they share the callback's time and do not get a gap each. Times are std::chrono::steady_clock nanoseconds.
+/// for each of them: they share the callback's time and do not get a gap each.
+/// The start also says which blocks belong together: a GPU result counts as on
+/// time for any of them only if it was there at the first one, so give every
+/// callback its own start. Times are std::chrono::steady_clock nanoseconds.
 struct GpuAudioCallbackTiming {
     std::uint64_t callback_start_ns = 0;
     /// Shortest time between the starts of any two neighbouring callbacks that
