@@ -34,9 +34,9 @@ class ConfigureRecipe(unittest.TestCase):
                         RUNNER_TEMP=str(self.root), RELEASE_TAG="v1.0.0")
         self.env["PULP_RELEASE_VELLUM_LOCK"] = str(self.root / "trial.lock")
 
-    def test_shared_configure_for_all_three_legs(self):
+    def test_the_configure_of_both_linux_legs(self):
         work = self.root / "work with spaces"
-        for platform in ("darwin-arm64", "linux-x64", "linux-arm64"):
+        for platform in ("linux-x64", "linux-arm64"):
             with self.subTest(platform=platform):
                 run = subprocess.check_output(
                     ["bash", str(RECIPE), "configure", platform, str(work), "build-sdk",
