@@ -400,11 +400,13 @@ inline ParamEventsOptOutSlot* param_events_opt_out_find(const void* queue) noexc
 
 struct StateLoadSlot;
 /// Host state loads in progress. Usually none, so flag_state_dirty() pays one
-/// relaxed load.
+/// load.
 inline std::atomic<std::size_t> state_load_count{0};
-/// Whether the calling thread is loading state into `processor`. Atomics on
-/// static storage only, for the audio thread.
-bool state_loads_on_this_thread(const void* processor) noexcept;
+/// Whether the calling thread is loading state into `processor`, so that its
+/// flag is not an edit. A flag from any other thread is noted as an edit for
+/// that load to keep. Atomics on static storage only, for the audio thread; not
+/// a `Processor` member, whose layout is frozen.
+bool state_load_ignores_flag(const void* processor) noexcept;
 } // namespace detail
 
 class Processor {
@@ -820,11 +822,10 @@ public:
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.
     void flag_state_dirty() noexcept {
-        // A load on this thread was counted by this thread, so relaxed suffices.
-        if (detail::state_load_count.load(std::memory_order_relaxed) != 0 &&
-            detail::state_loads_on_this_thread(this))
+        // Acquire, so a flag that sees the count also sees whose load it is.
+        if (detail::state_load_count.load(std::memory_order_acquire) != 0 &&
+            detail::state_load_ignores_flag(this))
             return;
-        state_dirty_generation_.fetch_add(1, std::memory_order_relaxed);
         state_dirty_.store(true, std::memory_order_release);
     }
     bool consume_state_dirty_flag() noexcept {
@@ -832,9 +833,6 @@ public:
     }
     bool state_dirty_pending() const noexcept {
         return state_dirty_.load(std::memory_order_acquire);
-    }
-    std::uint64_t state_dirty_generation() const noexcept {
-        return state_dirty_generation_.load(std::memory_order_relaxed);
     }
 
     /// Process one buffer of audio. Called on the real-time audio thread.
@@ -1714,7 +1712,6 @@ public:
     std::atomic<bool> tail_changed_{false};
     std::atomic<bool> note_names_changed_{false};
     std::atomic<bool> state_dirty_{false};
-    std::atomic<std::uint64_t> state_dirty_generation_{0};
 };
 
 /// Records, for one adapter, whether an opted-out processor read

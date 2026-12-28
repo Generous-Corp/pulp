@@ -13,8 +13,10 @@ Each format is activated by including a single entry-point header and calling a 
 Hosts learn about parameter edits from the parameter system. State outside it (a
 loaded sample, a generated patch, anything in `serialize_plugin_state()`) is
 invisible to them, so call `Processor::flag_state_dirty()` after changing it.
-The call is a single atomic store and is safe from any thread. Changes raised
-close together are reported once.
+The call takes no lock and is safe from any thread, including the audio thread.
+While a host is loading state it also checks which thread it is on: a flag raised
+by the loading thread is ignored, and one raised by any other thread is kept.
+Changes raised close together are reported once.
 
 | Format | What the host is told |
 |--------|-----------------------|

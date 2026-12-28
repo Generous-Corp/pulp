@@ -21,6 +21,7 @@
 #endif
 
 #include <array>
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <thread>
@@ -1839,6 +1840,32 @@ TEST_CASE("Nested state-load scopes leave independent edits to the outer scope",
     }
     CHECK(processor.state_dirty_pending());
     processor.consume_state_dirty_flag();
+}
+
+TEST_CASE("An edit made as a state load starts is kept", "[format][processor][state][dirty]") {
+    // The other thread flags its edit the moment it sees the load, which can
+    // fall before or after the load clears the earlier flag.
+    PlainProcessor processor;
+    int lost = 0;
+    for (int i = 0; i < 2000; ++i) {
+        processor.flag_state_dirty();
+        std::atomic<bool> ready{false};
+        std::thread edit([&] {
+            ready = true;
+            while (pulp::format::detail::state_load_count.load(std::memory_order_acquire) == 0) {
+            }
+            processor.flag_state_dirty();
+        });
+        while (!ready) {
+        }
+        {
+            StateLoadScope loading(processor);
+            edit.join();
+            loading.applied();
+        }
+        lost += processor.consume_state_dirty_flag() ? 0 : 1;
+    }
+    CHECK(lost == 0);
 }
 
 TEST_CASE("Successful state loads keep a concurrent edit over a pending edge",
