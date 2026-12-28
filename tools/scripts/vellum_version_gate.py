@@ -4,7 +4,10 @@
 pulp.lock is the one place the Vellum version lives. setup.sh, CMake and the
 project templates read it from there, and docs describe the mechanism rather
 than a number, so a release bump is a one-file change. This gate reads the tag
-pulp.lock pins and looks for it in those surfaces.
+pulp.lock pins and looks for it in those surfaces. In docs, the README and the
+skills it refuses every Vellum version of the pinned major, not only the pinned
+one: a sentence about the next release would otherwise pass until the pull
+request that pins that release, and fail there.
 
     python3 tools/scripts/vellum_version_gate.py [--root <repo>]
 
@@ -41,6 +44,8 @@ SCANNED = (
     "docs/*.md",
     ".agents/skills/*",
 )
+# Of those, the prose: here any Vellum version is a finding, pinned or not.
+PROSE = ("README.md", "docs/*.md", ".agents/skills/*")
 # History and records of past states, which may name a version.
 EXCLUDED = (
     "docs/reports/*",
@@ -62,14 +67,18 @@ def pinned(root: Path) -> str:
     return tag
 
 
-def patterns(tag: str) -> list[re.Pattern[str]]:
+def patterns(tag: str, *, any_release: bool = False) -> list[re.Pattern[str]]:
     """A line names the pin only when it also names Vellum.
+
+    With any_release, every version of the pinned major counts.
 
     Other dependencies share version numbers (Yoga v3.2.1, SheenBidi v3.0.0),
     so the tag or bare version alone is not a finding. A Vellum release URL
     contains "vellum", so it still counts.
     """
     version = re.escape(tag.removeprefix("v"))
+    if any_release:
+        version = tag.removeprefix("v").split(".")[0] + r"\.[0-9]+\.[0-9]+"
     token = rf"(?<![0-9A-Za-z.])v?{version}(?![0-9])"
     near = r"[^\n]*"
     return [
@@ -94,13 +103,17 @@ def in_scope(path: str) -> bool:
     return any(fnmatch.fnmatch(path, pattern) for pattern in SCANNED)
 
 
+def is_prose(path: str) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in PROSE)
+
+
 def reads_path(path: str) -> bool:
     return path == LOCK_PATH or in_scope(path)
 
 
 def scan(root: Path, files: list[str] | None = None) -> list[str]:
     tag = pinned(root)
-    checks = patterns(tag)
+    pinned_only, any_release = patterns(tag), patterns(tag, any_release=True)
     findings: list[str] = []
     for path in files if files is not None else tracked(root):
         if not in_scope(path):
@@ -111,8 +124,11 @@ def scan(root: Path, files: list[str] | None = None) -> list[str]:
             findings.append(f"{path}: cannot read as UTF-8 text ({error}); the scan cannot check it")
             continue
         for number, line in enumerate(text.splitlines(), 1):
-            if any(check.search(line) for check in checks):
+            if any(check.search(line) for check in pinned_only):
                 findings.append(f"{path}:{number}: names Vellum {tag}; read it from pulp.lock instead")
+            elif is_prose(path) and any(check.search(line) for check in any_release):
+                findings.append(f"{path}:{number}: names a Vellum version; say \"the release pulp.lock pins\" "
+                                "or describe the behavior instead")
     return findings
 
 
@@ -132,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
         print(finding)
     if findings:
         print(f"vellum-version-gate: {len(findings)} finding(s): the pinned Vellum version is "
-              "named outside pulp.lock, or an in-scope file could not be read")
+              "named outside pulp.lock, prose names another Vellum version, or an in-scope file "
+              "could not be read")
         return 1
     return 0
 

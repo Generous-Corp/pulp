@@ -15091,3 +15091,8 @@ Local gates on reserved hosts require a live background caller lease. Job counts
 `min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse, floor grants count as background. Run
 `~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
 share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.
+
+A workflow with a required check runs all its jobs on every event it listens to, an edit of the
+description included. The merge queue looks for the check in the newest run at the head; a run that
+skips or renames the job hides the earlier success, and the queue refuses the pull request.
+`edit_skip_problems` in `tools/scripts/test_workflow_lint.py` finds such a job.

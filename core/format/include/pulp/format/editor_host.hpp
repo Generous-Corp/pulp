@@ -212,6 +212,12 @@ class StateStoreParamPort final : public ParamPort {
     /// the port goes away mid-gesture.
     void release_all();
 
+    /// While refused, `begin()` and `set()` do nothing, so the host hears of no
+    /// new edit. An edit that is already running still gets its end. A host
+    /// refuses them while the editor is out of its window: input the window had
+    /// already queued can still reach the editor.
+    void refuse_edits(bool refused);
+
     /// Release every gesture, remove every listener this port registered, and
     /// let go of the store, which may be destroyed once this returns. Waits
     /// for a store call already in progress on another thread to finish; the
@@ -226,7 +232,7 @@ class StateStoreParamPort final : public ParamPort {
     /// longer than about a second is logged once, so such a hang can be told
     /// apart.
     void disconnect();
-    /// False after `disconnect()`.
+    /// False after `disconnect()`, or once the store is gone.
     bool connected() const;
 
     /// Gestures this port currently holds open on `id` (0 when none).

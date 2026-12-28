@@ -122,10 +122,11 @@ class MotionControlSourceTest {
         assertTrue(source.start())
         verify(manager).registerListener(callbacks.capture(), eq(sensor), eq(SensorManager.SENSOR_DELAY_GAME), any<Handler>())
         val firstEpochCallback = callbacks.firstValue
-        val staleEvent = mock<android.hardware.SensorEvent>()
-        whenever(staleEvent.sensor).thenReturn(sensor)
-        whenever(staleEvent.values).thenReturn(floatArrayOf(0.0f, 0.0f))
-        whenever(staleEvent.timestamp).thenReturn(99L)
+        val staleEvent = android.hardware.SensorEvent(2)
+        staleEvent.sensor = sensor
+        staleEvent.values[0] = 0.0f
+        staleEvent.values[1] = 0.0f
+        staleEvent.timestamp = 99L
 
         val releaseStaleCallback = CountDownLatch(1)
         val staleThread = Thread {

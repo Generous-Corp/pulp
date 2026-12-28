@@ -166,7 +166,8 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     /// editor refuses it.
     bool attach(const NativeParent& parent);
     /// Stop the tick, release every gesture this session holds, then detach
-    /// the editor. A no-op when not attached.
+    /// the editor. A no-op when not attached. Until the next attach() the
+    /// session's port refuses the editor's edits.
     void detach();
     /// The processor is going away while the host's window still exists:
     /// stop the tick, release every gesture, detach the editor if attached,

@@ -384,10 +384,9 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
 - (void)dealloc {
     // The host dropped the view: an orderly close, so the container is still
     // a valid parent while the editor detaches.
-    if (_session) {
-        _session->detach();
-        _session.reset();
-    }
+    // Taken first: a view that is deallocating answers no resize request.
+    if (const auto session = std::move(_session))
+        session->detach();
     [super dealloc];
 }
 
@@ -442,6 +441,10 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
     // The view owns the session, so it outlives every hook call.
     hooks.request_resize = [view](const format::EditorSize& requested) {
         // AU v2 has no resize request: the host follows the view's frame.
+        if ([view session] == nullptr)
+            return false;
+        // The host may drop the view while it resizes.
+        [[view retain] autorelease];
         return [view requestEditorSize:requested];
     };
     // Same route as a processor's own flag: the adapter tells the host.
