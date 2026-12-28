@@ -1040,6 +1040,12 @@ TEST_CASE("VST3 opens an editor again at the size the host last gave it",
     ScopedEnv headless("PULP_HEADLESS");
     ScopedEnv test_mode("PULP_TEST_MODE");
     ScopedEnv ci("CI");
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    ScopedEnv display("DISPLAY");
+    ScopedEnv wayland("WAYLAND_DISPLAY");
+    display.set(":99");
+    wayland.unset();
+#endif
     disable_editor.unset();
     headless.unset();
     test_mode.unset();
@@ -1072,6 +1078,12 @@ TEST_CASE("VST3 keeps each open editor at its own size", "[vst3][editor][view-fi
     ScopedEnv headless("PULP_HEADLESS");
     ScopedEnv test_mode("PULP_TEST_MODE");
     ScopedEnv ci("CI");
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    ScopedEnv display("DISPLAY");
+    ScopedEnv wayland("WAYLAND_DISPLAY");
+    display.set(":99");
+    wayland.unset();
+#endif
     disable_editor.unset();
     headless.unset();
     test_mode.unset();
@@ -1146,6 +1158,12 @@ TEST_CASE("VST3 reports an editor's own resize while and after the host takes it
     ScopedEnv headless("PULP_HEADLESS");
     ScopedEnv test_mode("PULP_TEST_MODE");
     ScopedEnv ci("CI");
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    ScopedEnv display("DISPLAY");
+    ScopedEnv wayland("WAYLAND_DISPLAY");
+    display.set(":99");
+    wayland.unset();
+#endif
     disable_editor.unset();
     headless.unset();
     test_mode.unset();
@@ -1158,7 +1176,7 @@ TEST_CASE("VST3 reports an editor's own resize while and after the host takes it
     auto* raw = processor.createView(Steinberg::Vst::ViewType::kEditor);
     REQUIRE(raw != nullptr);
     auto* view = static_cast<pulp::format::vst3::PulpPlugView*>(raw);
-    Steinberg::ViewRect given(0, 0, 700, 500);
+    Steinberg::ViewRect given(0, 0, 500, 380);
     REQUIRE(view->onSize(&given) == Steinberg::kResultTrue);
 
     const id parent = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(
@@ -1168,20 +1186,20 @@ TEST_CASE("VST3 reports an editor's own resize while and after the host takes it
     REQUIRE(view->attached(parent, Steinberg::kPlatformTypeNSView) == Steinberg::kResultTrue);
     auto& editor = pulp::format::vst3::PulpPlugViewTestAccess::processor(*view);
 
-    REQUIRE(editor.request_editor_resize(820, 560));
-    CHECK(frame.seen == std::pair{820, 560});
-    CHECK(reported_size(*view) == std::pair{820, 560});
+    REQUIRE(editor.request_editor_resize(560, 420));
+    CHECK(frame.seen == std::pair{560, 420});
+    CHECK(reported_size(*view) == std::pair{560, 420});
 
     frame.accept = false;
-    CHECK_FALSE(editor.request_editor_resize(900, 600));
-    CHECK(frame.seen == std::pair{900, 600});
-    CHECK(reported_size(*view) == std::pair{820, 560});
+    CHECK_FALSE(editor.request_editor_resize(600, 450));
+    CHECK(frame.seen == std::pair{600, 450});
+    CHECK(reported_size(*view) == std::pair{560, 420});
 
     // A size the host states from inside resizeView is the one that holds.
     frame.accept = true;
-    frame.states = std::pair{760, 520};
-    REQUIRE(editor.request_editor_resize(900, 600));
-    CHECK(reported_size(*view) == std::pair{760, 520});
+    frame.states = std::pair{520, 400};
+    REQUIRE(editor.request_editor_resize(600, 450));
+    CHECK(reported_size(*view) == std::pair{520, 400});
 
     REQUIRE(view->removed() == Steinberg::kResultOk);
     view->setFrame(nullptr);

@@ -286,9 +286,6 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     bool has_host_size_ = false;
     std::uint32_t host_width_ = 0;
     std::uint32_t host_height_ = 0;
-    // The editor size the frame was last placed with.
-    std::uint32_t placed_width_ = 0;
-    std::uint32_t placed_height_ = 0;
     void place_in_parent();
     void fill_parent();
     void unfill_parent();

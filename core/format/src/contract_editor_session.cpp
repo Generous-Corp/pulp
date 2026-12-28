@@ -412,23 +412,17 @@ void ContractEditorSession::place_in_parent() {
     fill_->set_larger_than_host(editor.width > host_width_ + 1 ||
                                 editor.height > host_height_ + 1);
     fill_->set_host_size(host_width_, host_height_, editor.width, editor.height);
-    placed_width_ = editor.width;
-    placed_height_ = editor.height;
 }
 
-// The editor's view, its size or its limits can be replaced under the session
-// (a logic reload), so this also runs on every tick.
+// The editor's view can be replaced under the session (a logic reload), so
+// this also runs on every tick.
 void ContractEditorSession::fill_parent() {
     if (!attached_ || !(host_states_every_size_ || host_sizes_parent_view_))
         return;
     const auto* native = dynamic_cast<const EditorNativeView*>(editor_.get());
     void* const view = native != nullptr ? native->native_view() : nullptr;
-    if (view == filled_view_) {
-        const auto editor = size();
-        if (editor.width != placed_width_ || editor.height != placed_height_)
-            place_in_parent();
+    if (view == filled_view_)
         return;
-    }
     unfill_parent();
     // A host that states every size has the view filling its own; elsewhere
     // the view sizes as it did and this only keeps its top in place.
@@ -525,11 +519,15 @@ void ContractEditorSession::tick() {
     // tick is skipped until the host shows it again.
     if (!visible_)
         return;
+    const auto before = size();
     editor_->idle();
-    // A reload happens inside idle(): place what it left before the next frame.
+    // A reload happens inside idle(): place what it left before the next
+    // frame, also when it kept the view and only its size changed.
     if (alive.expired() || !open())
         return;
     fill_parent();
+    if (const auto after = size(); after.width != before.width || after.height != before.height)
+        place_in_parent();
 }
 
 EditorSize ContractEditorSession::size() const {
@@ -633,11 +631,17 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         place_in_parent();
         if (!accepted)
             return false;
-        // The editor may have clamped its own request: report what it is.
-        const auto applied = size();
-        if (applied.width != 0 && applied.height != 0) {
+        // The editor may have clamped its own request: report what it is, and
+        // ask the host to take its window back to that.
+        if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
+            const auto off = [](std::uint32_t a, std::uint32_t b) {
+                return (a > b ? a - b : b - a) > 1;
+            };
+            snapped = off(applied.width, width) || off(applied.height, height);
             width = applied.width;
             height = applied.height;
+            if (snapped)
+                schedule_snap_request(width, height);
         }
         return true;
     }

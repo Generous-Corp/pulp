@@ -106,6 +106,8 @@ class FakeEditor final : public pulp::format::Editor, public pulp::format::Edito
     }
     // A reload happens inside idle(), as the reloadable shell's does.
     void idle() override {
+        if (shrink)
+            size_ = clamped(size_);
         if (!reload)
             return;
         reload = false;
@@ -121,6 +123,7 @@ class FakeEditor final : public pulp::format::Editor, public pulp::format::Edito
     std::uint32_t max_height = 1600;
     bool refuse = false;
     bool reload = false;
+    bool shrink = false;
 
   private:
     void add_view() {
@@ -379,6 +382,7 @@ TEST_CASE("an editor that clamps its own resize request keeps that size in the f
         factory.last->max_height = 800;
         std::uint32_t reported_width = 0;
         std::uint32_t reported_height = 0;
+        bool reported_snapped = false;
         host.on_request_resize = [&](const pulp::format::EditorSize& size) {
             host.host_resizes_view({size.width, size.height});
             std::uint32_t width = size.width;
@@ -387,11 +391,13 @@ TEST_CASE("an editor that clamps its own resize request keeps that size in the f
             const bool applied = host.session->set_host_size(width, height, snapped);
             reported_width = width;
             reported_height = height;
+            reported_snapped = snapped;
             return applied;
         };
         REQUIRE(factory.last->context.request_resize({1400, 900, 1.0}));
         CHECK(reported_width == 1200);
         CHECK(reported_height == 800);
+        CHECK(reported_snapped); // the host's window is asked back
         CHECK(host.view_size().width == 1200.0);
         CHECK(host.view_size().height == 800.0);
     }
@@ -410,5 +416,20 @@ TEST_CASE("an editor view keeps the editor's size when the editor refuses the ho
         CHECK_FALSE(host.session->set_host_size(width, height, snapped));
         CHECK(host.view_size().width == 1000.0);
         CHECK(host.view_size().height == 620.0);
+    }
+}
+
+TEST_CASE("a reload that keeps the view places the editor's new size", "[editor-host][view-fill]") {
+    @autoreleasepool {
+        FakeFactory factory;
+        Host host({1000, 620}, true, std::nullopt, &factory);
+        host.host_resizes_view({1400, 900});
+        host.host_states_size({1400, 900});
+        factory.last->max_width = 1200;
+        factory.last->max_height = 800;
+        factory.last->shrink = true;
+        host.session->tick();
+        CHECK(host.view_size().width == 1200.0);
+        CHECK(host.view_size().height == 800.0);
     }
 }
