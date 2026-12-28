@@ -88,8 +88,7 @@ struct RememberedEditorSize {
     std::uint32_t height = 0;
 };
 
-Steinberg::IPlugView* make_plug_view(Processor& processor,
-                                     state::StateStore& store,
+Steinberg::IPlugView* make_plug_view(Processor& processor, state::StateStore& store,
                                      runtime::AliveToken::Handle owner_alive,
                                      std::shared_ptr<RememberedEditorSize> remembered = nullptr);
 

@@ -82,13 +82,9 @@ IPlugView* make_plug_view(Processor& processor, state::StateStore& store,
 PulpPlugView::PulpPlugView(Processor& processor, state::StateStore& store,
                            runtime::AliveToken::Handle owner_alive,
                            std::shared_ptr<RememberedEditorSize> remembered)
-    : CPluginView(nullptr)
-    , processor_(processor)
-    , store_(store)
-    , bridge_(processor, store, std::move(owner_alive),
-              ViewBridge::Options::hosted_editor())
-    , remembered_(std::move(remembered))
-{
+    : CPluginView(nullptr), processor_(processor), store_(store),
+      bridge_(processor, store, std::move(owner_alive), ViewBridge::Options::hosted_editor()),
+      remembered_(std::move(remembered)) {
     const auto size = initial_size();
     ViewRect r(0, 0, static_cast<int32>(size.first), static_cast<int32>(size.second));
     setRect(r);

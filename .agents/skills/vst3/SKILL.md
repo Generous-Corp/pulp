@@ -1460,6 +1460,15 @@ Things that fixture learned the hard way, if you extend it:
   controller-read case; without that case a refactor that drops it ships green while the
   host UI and host-side automation reads show a stale value.
 
+## `onSize` and the host's own view resize must not add up (macOS)
+
+A VST3 host calls `onSize` and also resizes its parent view, in either order.
+An autoresizing editor view took the last step twice and ended up larger than
+its window, so `PulpPlugView` and `ContractPlugView` fill the parent instead
+(`platform::fill_superview_on_resize`, `HostHooks::host_states_every_size`).
+The last size given to `onSize` is kept on the `PulpVst3Processor`
+(`remembered_editor_size()`), because a reopened editor is a new `IPlugView`.
+
 ## Editor parameter edits need `performEdit`
 
 The adapter's `process()` snapshot-diff reports parameter changes to the host,

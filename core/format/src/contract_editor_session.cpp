@@ -344,8 +344,7 @@ ContractEditorSession::create(Processor& processor, state::StateStore& store,
 
 ContractEditorSession::ContractEditorSession(Processor& processor, state::StateStore& store,
                                              HostHooks hooks, IdleSource idle)
-    : idle_source_(idle), store_(store),
-      host_states_every_size_(hooks.host_states_every_size),
+    : idle_source_(idle), store_(store), host_states_every_size_(hooks.host_states_every_size),
       host_sizes_parent_view_(hooks.host_sizes_parent_view),
       port_(std::make_unique<StateStoreParamPort>(store)),
       context_(std::make_unique<Context>(*this, *port_, processor.editor_host_kind(),
