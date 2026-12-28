@@ -412,6 +412,56 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
             self.assertTrue((bin_dir / "shipyard-workstream-provider").is_symlink())
             self.assertEqual("missing-provider", os.readlink(bin_dir / "shipyard-workstream-provider"))
 
+    def test_failed_verification_restores_a_live_symlink_target(self) -> None:
+        for exit_status, expected_status in ((0, 2), (9, 9)):
+            with self.subTest(exit_status=exit_status), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                installer = (
+                    "#!/bin/sh\n"
+                    "printf 'mutated through link\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+                    "cp \"$SHIPYARD_INSTALL_DIR/shipyard\" \"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider\"\n"
+                    f"exit {exit_status}\n"
+                )
+                env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                                 previous=b"previous binary\n", installer_body=installer)
+                bin_dir = Path(env["SHIPYARD_INSTALL_DIR"])
+                target = root / "live-target"
+                target.write_bytes(b"previous target\n")
+                (bin_dir / "shipyard").unlink()
+                (bin_dir / "shipyard").symlink_to(target)
+
+                result = self._run(root, env)
+
+                self.assertEqual(expected_status, result.returncode,
+                                 result.stdout + result.stderr)
+                self.assertTrue((bin_dir / "shipyard").is_symlink())
+                self.assertEqual(str(target), os.readlink(bin_dir / "shipyard"))
+                self.assertEqual(b"previous target\n", target.read_bytes())
+
+    def test_rollback_restores_a_live_link_replaced_by_a_regular_file(self) -> None:
+        installer = (
+            "#!/bin/sh\n"
+            "rm \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+            "printf 'replacement file\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+            "exit 9\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                             previous=b"previous binary\n", installer_body=installer)
+            bin_dir = Path(env["SHIPYARD_INSTALL_DIR"])
+            target = root / "live-target"
+            target.write_bytes(b"previous target\n")
+            (bin_dir / "shipyard").unlink()
+            (bin_dir / "shipyard").symlink_to(target)
+
+            result = self._run(root, env)
+
+            self.assertEqual(9, result.returncode, result.stdout + result.stderr)
+            self.assertTrue((bin_dir / "shipyard").is_symlink())
+            self.assertEqual(str(target), os.readlink(bin_dir / "shipyard"))
+            self.assertEqual(b"previous target\n", target.read_bytes())
+
     def test_signal_during_rollback_restores_both_rollback_branches(self) -> None:
         for signal_name, branch in (("INT", "installer"), ("TERM", "installer"),
                                     ("INT", "digest"), ("TERM", "digest")):

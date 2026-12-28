@@ -359,6 +359,12 @@ for binary in "shipyard$EXE" "shipyard-workstream-provider$EXE"; do
         # Preserve symlinks themselves, including dangling links.  cp -p would
         # follow a live link and lose the entry type needed for a safe rollback.
         cp -a "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary"
+        # A failed installer can write through a live link without changing
+        # the link text. Keep the target bytes so rollback restores that file
+        # as well as the directory entry.
+        if [ -f "$INSTALL_DIR/$binary" ]; then
+            cp -pL "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary.target"
+        fi
     fi
 done
 
@@ -386,6 +392,10 @@ restore_previous() {
             set +e
             if entry_matches_backup "$INSTALL_DIR/$binary" "$BACKUP_DIR/$binary"; then
                 echo "  preserved the previous $INSTALL_DIR/$binary" >&2
+                if [ -f "$BACKUP_DIR/$binary.target" ]; then
+                    cp -p "$BACKUP_DIR/$binary.target" "$INSTALL_DIR/$binary" \
+                        || restore_status=1
+                fi
                 set -e
                 continue
             fi
@@ -400,6 +410,10 @@ restore_previous() {
                 echo "  restored the previous $INSTALL_DIR/$binary" >&2
             else
                 echo "Error: could not restore $INSTALL_DIR/$binary" >&2
+            fi
+            if [ -f "$BACKUP_DIR/$binary.target" ]; then
+                cp -p "$BACKUP_DIR/$binary.target" "$INSTALL_DIR/$binary" \
+                    || restore_status=1
             fi
         else
             if [ -e "$INSTALL_DIR/$binary" ] || [ -L "$INSTALL_DIR/$binary" ]; then
