@@ -795,8 +795,10 @@ It reads the release read-only (`--ghread` routes the API calls through the
 downloads the SDK and gpu-runtime archives into a temporary directory and hashes
 them (never extracting), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
-`SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. The release must be immutable and
+`SHA256SUMS`, a platform-specific `vellum-gpu-runtime-<platform>.sha256` sidecar,
+or the legacy generic `vellum-gpu-runtime.sha256` sidecar. If multiple sources
+name the target archive, they must agree. A target-specific sidecar must name its
+own archive, and a missing or conflicting digest refuses the release. The release must be immutable and
 GitHub's per-asset SHA-256 digests must agree with the published checksums. The
 reviewer still verifies release authorship. Drop `--dry-run` after the preview
 passes to write the coordinated pin. Only after every check passes does it

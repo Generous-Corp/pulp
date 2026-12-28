@@ -3,7 +3,7 @@
 
 The read-only half of moving to a Vellum release: list releases, pick the
 highest published non-prerelease tag, read the release's SHA256SUMS (and the
-vellum-gpu-runtime.sha256 sidecar for the gpu-runtime archive), and download an
+platform-specific or generic gpu-runtime checksum sidecar), and download an
 asset only if its bytes match the published digest. pulp.lock's updater and the
 configure-time SDK fetch (tools/scripts/bundle_vellum_sdk.py) both use it, so a
 release is judged the same way wherever it is consumed.
@@ -46,6 +46,11 @@ SUMS_LINE = re.compile(r"^([0-9a-f]{64}) [ *]([A-Za-z0-9._-]+)$")
 MAX_RELEASE_PAGES = 10
 CHUNK = 1 << 20
 GPU_SIDECAR = "vellum-gpu-runtime.sha256"
+
+
+def gpu_sidecar_name(platform: str) -> str:
+    """Return the target-specific gpu-runtime checksum sidecar name."""
+    return f"vellum-gpu-runtime-{platform}.sha256"
 
 
 class Refusal(Exception):
@@ -214,11 +219,12 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
     """Read a release and its published checksums; downloads only the checksum files.
 
     The release must be immutable. SHA256SUMS must list the SDK archive. The
-    gpu-runtime archive's digest comes from SHA256SUMS, from the
-    vellum-gpu-runtime.sha256 sidecar, or both, and the two must agree. Every
-    asset used must be served from the release's own download URL and carry the
-    sha256 digest GitHub records for it; the checksum files must hash to theirs,
-    and each archive's must equal the checksum the release publishes.
+    gpu-runtime archive's digest comes from SHA256SUMS, from a
+    platform-specific or generic checksum sidecar, or both, and the sources
+    must agree. Every asset used must be served from the release's own download
+    URL and carry the sha256 digest GitHub records for it; the checksum files
+    must hash to theirs, and each archive's must equal the checksum the release
+    publishes.
     """
     semver(tag)
     release = fetcher.api(f"repos/{REPOSITORY}/releases/tags/{tag}")
@@ -235,7 +241,9 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         if name not in assets:
             raise Refusal(f"release {tag} has no {name} asset")
     canonical = download_url(tag, "")
-    for name in ("SHA256SUMS", sdk_name, gpu_name, GPU_SIDECAR):
+    platform_sidecar = gpu_sidecar_name(platform)
+    sidecars = (platform_sidecar, GPU_SIDECAR) if platform_sidecar != GPU_SIDECAR else (GPU_SIDECAR,)
+    for name in ("SHA256SUMS", sdk_name, gpu_name, *sidecars):
         asset = assets.get(name)
         if asset is not None and asset.get("browser_download_url") != canonical + name:
             raise Refusal(f"{name} is not served from {canonical}")
@@ -264,12 +272,16 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
             raise Refusal(f"SHA256SUMS does not list {sdk_name}")
         digests[sdk_name] = sums[sdk_name]
     expected_gpu = {sums[gpu_name]} if gpu_name in sums else set()
-    if GPU_SIDECAR in assets:
-        side = parse_sums(text_of(GPU_SIDECAR))
+    for sidecar_name in sidecars:
+        if sidecar_name not in assets:
+            continue
+        side = parse_sums(text_of(sidecar_name))
+        if sidecar_name == platform_sidecar and gpu_name not in side:
+            raise Refusal(f"{sidecar_name} does not list {gpu_name}")
         if gpu_name in side:
             expected_gpu.add(side[gpu_name])
     if len(expected_gpu) > 1:
-        raise Refusal(f"SHA256SUMS and {GPU_SIDECAR} disagree on {gpu_name}")
+        raise Refusal(f"published gpu-runtime checksums disagree on {gpu_name}")
     if expected_gpu:
         digests[gpu_name] = next(iter(expected_gpu))
     elif need_gpu:

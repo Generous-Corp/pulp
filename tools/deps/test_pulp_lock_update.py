@@ -104,6 +104,9 @@ class FakeFetcher(plu.Fetcher):
         self.drop_sums: set[str] = set()
         self.drop_assets: set[str] = set()
         self.side_digest: str | None = None  # vellum-gpu-runtime.sha256 content override
+        self.platform_side_digest: str | None = None
+        self.platform_sidecar_filename: str | None = None
+        self.include_platform_sidecar = False
         self.sums_text: str | None = None
         self.prerelease = False
         self.immutable = True
@@ -130,8 +133,14 @@ class FakeFetcher(plu.Fetcher):
             side = f"{self.side_digest}  {gpu_name}\n"
         text = self.sums_text if self.sums_text is not None else "".join(
             f"{digest}  {name}\n" for name, digest in sums.items() if name not in self.drop_sums)
-        return {"SHA256SUMS": text.encode(), sdk_name: self.sdk, gpu_name: self.gpu,
-                "vellum-gpu-runtime.sha256": side.encode()}
+        files = {"SHA256SUMS": text.encode(), sdk_name: self.sdk, gpu_name: self.gpu,
+                 "vellum-gpu-runtime.sha256": side.encode()}
+        if self.include_platform_sidecar:
+            platform_name = "vellum-gpu-runtime-darwin-arm64.sha256"
+            target = self.platform_sidecar_filename or gpu_name
+            digest = self.platform_side_digest if self.platform_side_digest is not None else sha(self.gpu)
+            files[platform_name] = f"{digest}  {target}\n".encode()
+        return files
 
     def api(self, path: str):
         self.api_calls.append(path)
@@ -281,6 +290,40 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(vellum["gpu_runtime"], {"darwin-arm64": {"digest": sha(b"gpu bytes")},
                                                  "darwin-universal": {"digest": sha(b"universal gpu")}})
         self.assertEqual(pulp_lock.validate(lock), [])
+
+    def test_published_platform_gpu_sidecars_are_selected(self) -> None:
+        version = NEW_TAG.removeprefix("v")
+        universal_sdk = sdk_archive_bytes(STAGEABLE + (("sdk/lib/darwin-universal.a", b"universal"),))
+        universal_gpu = b"universal gpu"
+        x64_sdk = sdk_archive_bytes(STAGEABLE + (("sdk/lib/darwin-x64.a", b"x64"),))
+        x64_gpu = b"x64 gpu"
+        names = {
+            f"vellum-sdk-{version}-darwin-universal.tar.gz": universal_sdk,
+            f"vellum-gpu-runtime-{version}-darwin-universal.tar.gz": universal_gpu,
+            f"vellum-sdk-{version}-darwin-x64.tar.gz": x64_sdk,
+            f"vellum-gpu-runtime-{version}-darwin-x64.tar.gz": x64_gpu,
+        }
+
+        class MultiPlatformRelease(FakeFetcher):
+            def files(self):
+                files = {**super().files(), **names}
+                files["vellum-gpu-runtime-darwin-universal.sha256"] = (
+                    f"{sha(universal_gpu)}  vellum-gpu-runtime-{version}-darwin-universal.tar.gz\n"
+                ).encode()
+                files["vellum-gpu-runtime-darwin-x64.sha256"] = (
+                    f"{sha(x64_gpu)}  vellum-gpu-runtime-{version}-darwin-x64.tar.gz\n"
+                ).encode()
+                return files
+
+        fetcher = MultiPlatformRelease()
+        fetcher.sums_extra.update({
+            f"vellum-sdk-{version}-darwin-universal.tar.gz": sha(universal_sdk),
+            f"vellum-sdk-{version}-darwin-x64.tar.gz": sha(x64_sdk),
+        })
+        run(self.tree, fetcher)
+        gpu_runtime = json.loads(self.tree.read("pulp.lock"))["vellum"]["gpu_runtime"]
+        self.assertEqual(gpu_runtime["darwin-universal"], {"digest": sha(universal_gpu)})
+        self.assertEqual(gpu_runtime["darwin-x64"], {"digest": sha(x64_gpu)})
 
     def test_naming_the_pinned_tag_adds_the_platforms_it_left_out(self) -> None:
         run(self.tree, FakeFetcher())
@@ -512,6 +555,24 @@ class UpdaterTests(unittest.TestCase):
         fetcher = FakeFetcher()
         fetcher.drop_assets = {"vellum-gpu-runtime.sha256"}
         self.assertRefused(fetcher, "neither SHA256SUMS nor")
+
+    def test_platform_gpu_sidecar_is_accepted(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.include_platform_sidecar = True
+        fetcher.drop_assets = {"vellum-gpu-runtime.sha256"}
+        run(self.tree, fetcher, dry_run=True)
+
+    def test_platform_gpu_sidecar_must_name_the_target_archive(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.include_platform_sidecar = True
+        fetcher.platform_sidecar_filename = "vellum-gpu-runtime-other.tar.gz"
+        self.assertRefused(fetcher, "does not list")
+
+    def test_platform_gpu_sidecar_disagreement_refuses(self) -> None:
+        fetcher = FakeFetcher()
+        fetcher.include_platform_sidecar = True
+        fetcher.sums_extra = {f"vellum-gpu-runtime-{fetcher.version}-darwin-arm64.tar.gz": sha(b"x")}
+        self.assertRefused(fetcher, "checksums disagree")
 
     def test_sums_and_sidecar_disagreement_refuses(self) -> None:
         fetcher = FakeFetcher()
