@@ -134,7 +134,7 @@ struct ProcessContext {
 
     /// Bar index derived from `position_beats` + the active time
     /// signature. Hosts may already publish a precomputed bar index (CLAP
-    /// `bar_number`, LV2 `time:bar`) — in that case the adapter uses the
+    /// `bar_number`, LV2 `time:bar`). In that case the adapter uses the
     /// host value directly. Otherwise the adapter
     /// derives `bar = floor(position_beats * (time_sig_denominator /
     /// 4) / time_sig_numerator)` and writes it here so processors that
