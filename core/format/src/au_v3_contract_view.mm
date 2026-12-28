@@ -56,6 +56,10 @@
 #endif
     // The view owns the session, so it outlives every hook call.
     hooks.request_resize = [view](const pulp::format::EditorSize& requested) {
+        if (view->_resizeRequest == nil)
+            return false;
+        // The host may drop the view, or close it, while it resizes.
+        [[view retain] autorelease];
         return [view requestEditorSize:CGSizeMake(requested.width, requested.height)];
     };
     // Same route as a processor's own flag: the adapter tells the host.
@@ -107,12 +111,11 @@
 }
 
 - (void)closeEditor {
-    if (_session) {
-        _session->detach();
-        _session.reset();
-    }
+    // First: a view that is closing answers no resize request.
     [_resizeRequest release];
     _resizeRequest = nil;
+    if (const auto session = std::move(_session))
+        session->detach();
 }
 
 - (void)dealloc {
@@ -156,7 +159,10 @@
         return NO;
     const BOOL previous = _applyingEditorSize;
     _applyingEditorSize = YES;
-    const BOOL accepted = _resizeRequest(size);
+    // Kept while it runs: the host may close this view in it.
+    PulpAUv3ContractResizeRequest request = [_resizeRequest retain];
+    const BOOL accepted = request(size);
+    [request release];
     _applyingEditorSize = previous;
     if (accepted) {
         // The host decides the view's size: follow its container once it has

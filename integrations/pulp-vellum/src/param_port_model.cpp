@@ -3,6 +3,8 @@
 #include <pulp/vellum/mapping.hpp>
 #include <pulp/runtime/log.hpp>
 
+#include <vellum/view/view_lifecycle.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -28,8 +30,8 @@ struct ParamPortModel::ListenerSet {
 };
 
 ParamPortModel::ParamPortModel(format::ParamPort& port, Options options)
-    : port_(port), options_(std::move(options)), listeners_(std::make_shared<ListenerSet>()) {
-    const auto params = port_.params();
+    : port_(&port), options_(std::move(options)), listeners_(std::make_shared<ListenerSet>()) {
+    const auto params = port_->params();
     entries_.reserve(params.size());
     for (const auto& info : params) {
         const auto index = static_cast<std::uint32_t>(entries_.size());
@@ -58,28 +60,39 @@ ParamPortModel::ParamPortModel(format::ParamPort& port, Options options)
         }
     }
     port_subscription_ =
-        port_.add_listener([this](state::ParamID id, float value) { on_port_change(id, value); });
+        port_->add_listener([this](state::ParamID id, float value) { on_port_change(id, value); });
 }
 
 ParamPortModel::~ParamPortModel() {
+    cut_off();
+}
+
+void ParamPortModel::cut_off() {
+    // Taken first: an end can reach the host, which may call back in here.
+    auto* const port = std::exchange(port_, nullptr);
+    if (port == nullptr)
+        return;
     // Close what this model opened, so a destroyed editor never leaves the host
     // with an open gesture. A disconnected port ignores the call.
     for (auto& entry : entries_) {
-        if (entry.gesture_depth > 0) {
-            entry.gesture_depth = 0;
-            port_.end(entry.info->id);
-        }
+        if (std::exchange(entry.gesture_depth, 0) > 0)
+            port->end(entry.info->id);
     }
+    port_subscription_ = {};
 }
 
 ParamPortModel::Entry* ParamPortModel::find(ParamHandle param) noexcept {
-    return param.valid() && param.owner == this && param.id < entries_.size() ? &entries_[param.id]
-                                                                              : nullptr;
+    // The entries point into the port's parameter list.
+    return port_ != nullptr && param.valid() && param.owner == this && param.id < entries_.size()
+               ? &entries_[param.id]
+               : nullptr;
 }
 
 const ParamPortModel::Entry* ParamPortModel::find(ParamHandle param) const noexcept {
-    return param.valid() && param.owner == this && param.id < entries_.size() ? &entries_[param.id]
-                                                                              : nullptr;
+    // The entries point into the port's parameter list.
+    return port_ != nullptr && param.valid() && param.owner == this && param.id < entries_.size()
+               ? &entries_[param.id]
+               : nullptr;
 }
 
 ParamHandle ParamPortModel::resolve(std::string_view key) {
@@ -108,7 +121,7 @@ std::optional<state::ParamID> ParamPortModel::param_id(ParamHandle param) const 
 
 double ParamPortModel::normalized(ParamHandle param) {
     const Entry* e = find(param);
-    return e ? to_normalized(*e->info, port_.get(e->info->id)) : 0.0;
+    return e ? to_normalized(*e->info, port_->get(e->info->id)) : 0.0;
 }
 
 void ParamPortModel::set_normalized(ParamHandle param, double normalized) {
@@ -118,9 +131,9 @@ void ParamPortModel::set_normalized(ParamHandle param, double normalized) {
     const float plain = to_plain(*e->info, normalized);
     // The subscriber being told about a host change set the value it was
     // handed; writing it back would record the host's value as an editor edit.
-    if (delivering_ == param.id && plain == port_.get(e->info->id))
+    if (delivering_ == param.id && plain == port_->get(e->info->id))
         return;
-    port_.set(e->info->id, plain);
+    port_->set(e->info->id, plain);
 }
 
 void ParamPortModel::begin(ParamHandle param) {
@@ -128,7 +141,7 @@ void ParamPortModel::begin(ParamHandle param) {
     if (!e)
         return;
     if (e->gesture_depth++ == 0)
-        port_.begin(e->info->id);
+        port_->begin(e->info->id);
 }
 
 void ParamPortModel::end(ParamHandle param) {
@@ -136,7 +149,7 @@ void ParamPortModel::end(ParamHandle param) {
     if (!e || e->gesture_depth == 0)
         return;
     if (--e->gesture_depth == 0)
-        port_.end(e->info->id);
+        port_->end(e->info->id);
 }
 
 std::string ParamPortModel::display_text(ParamHandle param, double normalized) {
@@ -144,7 +157,7 @@ std::string ParamPortModel::display_text(ParamHandle param, double normalized) {
     if (!e)
         return {};
     const float plain =
-        std::isnan(normalized) ? port_.get(e->info->id) : to_plain(*e->info, normalized);
+        std::isnan(normalized) ? port_->get(e->info->id) : to_plain(*e->info, normalized);
     return format_plain(*e->info, plain);
 }
 
@@ -198,6 +211,9 @@ void ParamPortModel::on_port_change(state::ParamID id, float plain_value) {
         return;
     const std::uint32_t index = it->second;
     const double value = to_normalized(*entries_[index].info, plain_value);
+    // A subscriber can write a parameter, and the host may close the editor in
+    // that callback. This model then lives until the delivery has returned.
+    const ::vellum::view::EditorCallScope call;
 
     // Deliver to a snapshot so a listener may subscribe or unsubscribe during
     // delivery; one removed mid-delivery is not called afterwards.
@@ -205,6 +221,8 @@ void ParamPortModel::on_port_change(state::ParamID id, float plain_value) {
     const std::vector<ListenerSet::Entry> snapshot = keep_alive->entries;
     const auto previous = std::exchange(delivering_, index);
     for (const auto& entry : snapshot) {
+        if (port_ == nullptr)
+            break;
         if (keep_alive->contains(entry.id))
             (*entry.listener)(ParamHandle{index, this}, value);
     }

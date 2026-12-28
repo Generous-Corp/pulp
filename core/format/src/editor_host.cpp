@@ -103,9 +103,15 @@ struct StateStoreParamPort::Link {
     mutable std::recursive_mutex mutex;
     mutable std::condition_variable_any idle;
     state::StateStore* store = nullptr;
+    // A host that closes the editor first and then destroys the plug-in leaves
+    // no session to disconnect the port, so a call still running must learn from
+    // the store itself that it is gone.
+    std::weak_ptr<const void> store_lifetime;
     mutable int users = 0;
     // The port is gone. Its store may live on.
     bool closed = false;
+    // The editor is out of its window (refuse_edits()).
+    bool refused = false;
     std::unordered_map<state::ParamID, int> held;
     std::vector<std::shared_ptr<Registration>> tokens;
     // The parameter list as it was when the port was made, so the pointers
@@ -120,7 +126,7 @@ struct StateStoreParamPort::Link {
         state::StateStore* current = nullptr;
         {
             std::lock_guard lock(mutex);
-            if (store == nullptr)
+            if (!connected())
                 return false;
             current = store;
             ++users;
@@ -138,17 +144,23 @@ struct StateStoreParamPort::Link {
     }
 
     // Whether the store may still be used. False inside a store call whose host
-    // callback disconnected the port: the store may be gone by then.
+    // callback disconnected the port or destroyed the store.
     bool connected() const {
         std::lock_guard lock(mutex);
-        return store != nullptr;
+        return store != nullptr && !store_lifetime.expired();
+    }
+
+    // Whether a new edit may not start: the port or its editor went away.
+    bool refuses() const {
+        std::lock_guard lock(mutex);
+        return closed || refused || !connected();
     }
 
     // Take one gesture lease off the ledger. Nothing once disconnected: then
     // disconnect() ends them.
     std::optional<state::ParamID> take_held() {
         std::lock_guard lock(mutex);
-        if (store == nullptr || held.empty())
+        if (!connected() || held.empty())
             return std::nullopt;
         const auto first = held.begin();
         const state::ParamID id = first->first;
@@ -166,6 +178,7 @@ struct StateStoreParamPort::Link {
 StateStoreParamPort::StateStoreParamPort(state::StateStore& store)
     : link_(std::make_shared<Link>()) {
     link_->store = &store;
+    link_->store_lifetime = store.lifetime();
     const auto all = store.all_params();
     link_->infos.assign(all.begin(), all.end());
     const auto groups = store.all_groups();
@@ -208,7 +221,7 @@ float StateStoreParamPort::get(state::ParamID id) const {
 
 void StateStoreParamPort::begin(state::ParamID id) {
     const auto link = link_;
-    if (!link->known(id))
+    if (!link->known(id) || link->refuses())
         return;
     link->with_store([&](state::StateStore& store) {
         // The store counts leases across every port and binding on this
@@ -221,7 +234,7 @@ void StateStoreParamPort::begin(state::ParamID id) {
         store.flush_deferred_gesture_release(id);
         {
             std::lock_guard lock(link->mutex);
-            if (link->closed || link->store == nullptr)
+            if (link->refuses())
                 return;
             ++link->held[id];
         }
@@ -231,7 +244,7 @@ void StateStoreParamPort::begin(state::ParamID id) {
 
 void StateStoreParamPort::set(state::ParamID id, float plain_value) {
     const auto link = link_;
-    if (!link->known(id))
+    if (!link->known(id) || link->refuses())
         return;
     const bool in_gesture = open_gestures(id) > 0;
     link->with_store([&](state::StateStore& store) {
@@ -239,6 +252,10 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
             store.set_value(id, plain_value);
             return;
         }
+        // As in begin(): the host may close the editor in a queued end.
+        store.flush_deferred_gesture_release(id);
+        if (link->refuses())
+            return;
         // A write outside a gesture is a complete edit. Hosts expect every
         // editor value change inside a begin/end bracket (VST3 performEdit is
         // only valid between beginEdit and endEdit), so bracket it here.
@@ -257,7 +274,7 @@ void StateStoreParamPort::set(state::ParamID id, float plain_value) {
         // playback or a preset). If so, the bracket is closed unreported and
         // the write is made bare, as the default editor makes it, so the
         // guard hides it like any other echo. An earlier gesture's queued end,
-        // flushed by acquire_gesture before this begin, reaches the guard
+        // flushed above before this begin, reaches the guard
         // while nothing is decided and is reported as it always was.
         bool echo = false;
         {
@@ -329,6 +346,11 @@ void StateStoreParamPort::release_all() {
     });
 }
 
+void StateStoreParamPort::refuse_edits(bool refused) {
+    std::lock_guard lock(link_->mutex);
+    link_->refused = refused;
+}
+
 void StateStoreParamPort::disconnect() {
     state::StateStore* store = nullptr;
     std::unordered_map<state::ParamID, int> ledger;
@@ -362,7 +384,7 @@ void StateStoreParamPort::disconnect() {
         tokens = std::move(link->tokens);
         link->tokens.clear();
     }
-    if (store == nullptr)
+    if (store == nullptr || link->store_lifetime.expired())
         return;
     // The host may destroy the plug-in, and with it the store, in an end
     // callback.
@@ -375,8 +397,7 @@ void StateStoreParamPort::disconnect() {
 }
 
 bool StateStoreParamPort::connected() const {
-    std::lock_guard lock(link_->mutex);
-    return link_->store != nullptr;
+    return link_->connected();
 }
 
 int StateStoreParamPort::open_gestures(state::ParamID id) const {

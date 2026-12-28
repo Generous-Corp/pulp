@@ -30,8 +30,13 @@ class VisualPortFeed final : public ::vellum::value::ValueFeed {
     /// bound of Pulp's events channels (`dataplane::EventFrame::kMaxEvents`).
     static constexpr std::size_t kMaxEventsPerRead = 1024;
 
-    /// The port must outlive the feed.
-    explicit VisualPortFeed(format::VisualPort& port) noexcept : port_(port) {}
+    /// The port must outlive the feed, or the call to `cut_off()`.
+    explicit VisualPortFeed(format::VisualPort& port) noexcept : port_(&port) {}
+
+    /// Let go of the port. The feed then has no channels.
+    void cut_off() noexcept {
+        port_ = nullptr;
+    }
 
     [[nodiscard]] std::size_t channel_count() const noexcept override;
     [[nodiscard]] ::vellum::value::ChannelInfo channel(std::size_t index) const noexcept override;
@@ -44,7 +49,7 @@ class VisualPortFeed final : public ::vellum::value::ValueFeed {
     [[nodiscard]] std::uint32_t publish_count(std::size_t index) const noexcept override;
 
   private:
-    format::VisualPort& port_;
+    format::VisualPort* port_; // null once cut off
 };
 
 } // namespace pulp::vellum
