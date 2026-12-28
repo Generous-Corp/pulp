@@ -1341,10 +1341,14 @@ void GpuConvolver::process_block(const audio::BufferView<const float>& input,
             submit_slot.status = submit_slot.done ? render::GpuCompute::ReadbackStatus::Success
                                                   : render::GpuCompute::ReadbackStatus::Failed;
         } else {
-            submit_slot.done = wait_staged_readback(staged, submit_slot.result.data());
+            // A block with no time to wait never reaches the GPU, so it is not
+            // a miss for the breaker, and a probe skipped that way is still due.
+            submit_slot.attempted = wait_staged_readback(staged, submit_slot.result.data());
             submit_slot.status =
                 staged.done ? staged.status : render::GpuCompute::ReadbackStatus::Expired;
             submit_slot.done = staged.done;
+            if (!submit_slot.attempted && staged.tripped)
+                staged.probe_countdown = 1;
         }
     }
 
@@ -1654,7 +1658,7 @@ bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest
     staged.done = false;
     staged.status = render::GpuCompute::ReadbackStatus::Failed;
     if (period_ns < used_ns + kStagedWaitFloorNs)
-        return false; // no room to wait: a miss, served by the CPU at once
+        return false; // no room to wait: the CPU serves the block at once
     const auto deadline_ns = period_ns - used_ns;
     const auto deadline = std::chrono::microseconds(deadline_ns / 1000ull);
     const auto give_up = submit_at + std::chrono::nanoseconds(deadline_ns + kStagedGiveUpSlackNs);
@@ -1673,7 +1677,7 @@ bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest
         id = 0;
     }
     if (id == 0)
-        return false;
+        return true; // rejected by the provider: a miss
     staged.pending_id = id;
 
     while (!staged.done) {
@@ -1681,12 +1685,11 @@ bool GpuConvolver::wait_staged_readback(StagedReadbackState& staged, float* dest
         if (staged.done || staged.now() >= give_up)
             break;
     }
-    const bool ok = staged.done && staged.status == render::GpuCompute::ReadbackStatus::Success;
     // An abandoned request may still complete later. Its completion is ignored
     // by id, and GpuCompute writes `dest` only for a request that succeeded, so
     // a late success is overwritten by the next readback before it is read.
     staged.pending_id = 0;
-    return ok;
+    return true;
 }
 
 void GpuConvolver::latch_staged_recovery(GpuAudioRecoveryReason reason) noexcept {

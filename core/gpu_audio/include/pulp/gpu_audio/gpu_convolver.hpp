@@ -322,7 +322,8 @@ class GpuConvolver : public GpuAudioNode {
 
     struct StagedReadbackState;
     // One-block-lead fallback: submit the packed block and wait, bounded, for
-    // its completion into `dest`. True only for a Success readback.
+    // its completion into `dest`; staged.done and staged.status hold the outcome.
+    // False if too little of the period was left to submit at all.
     bool wait_staged_readback(StagedReadbackState& staged, float* dest);
     // Pipelined path: submit the packed block into slot `slot_index` without
     // waiting; it is judged when due, pipeline_blocks calls later.

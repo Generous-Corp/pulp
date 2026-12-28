@@ -2298,6 +2298,9 @@ TEST_CASE("Staged GpuConvolver with a one-block lead decides each block with a b
             CHECK(elapsed[b] < period / 10);
         }
     }
+    // A rejected submit is a miss like an expired one: four of each trip the breaker.
+    CHECK(node.staged_breaker_trips() == 1u);
+    CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::SustainedDeadlineMisses);
     // prepare() timed the CPU convolution, so the first wait leaves as much
     // room for it as the second: one step, plus the fixed 200 us margin. One more
     // step passes between the start of the block and the submit.
@@ -2336,16 +2339,18 @@ TEST_CASE("Staged GpuConvolver with a one-block lead fits the CPU cost into its 
     }
     SECTION("a cost that leaves no room is served by the CPU at once") {
         clock.step = std::chrono::microseconds(1100);
-        REQUIRE(node.prepare());
+        REQUIRE(node.prepare()); // the CPU work costs one step
         auto* fake = node.adopt_fake(ir);
+        // Short steps from here, so only the prepared cost can take the room.
+        clock.step = std::chrono::microseconds(1);
+        const std::vector<float> block(input.begin(), input.begin() + BS);
         const auto out =
-            run_scripted_stream(node, clock, input, BS, std::chrono::nanoseconds(0), elapsed);
+            run_scripted_stream(node, clock, block, BS, std::chrono::nanoseconds(0), elapsed);
         CHECK(fake->async_submits() == 0u);
         // One read as the block starts, one before the submit it then skips and
         // two around the CPU work: no wait.
-        for (const auto spent : elapsed)
-            CHECK(spent == 4 * clock.step);
-        const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 0);
+        CHECK(elapsed.at(0) == 4 * clock.step);
+        const auto expected = routed_reference(block, ir, BS, std::vector<bool>(1, true), 0);
         CHECK(first_mismatch(out, expected) == out.size());
         CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::None);
         CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
@@ -2374,6 +2379,60 @@ TEST_CASE("Staged GpuConvolver with a one-block lead fits the CPU cost into its 
         CHECK(fake->async_submits() == 0u);
         const auto expected = routed_reference(block, ir, BS, std::vector<bool>(1, true), 0);
         CHECK(first_mismatch(out, expected) == out.size());
+    }
+}
+
+TEST_CASE("Staged GpuConvolver does not count a block it had no time to submit as a GPU miss",
+          "[gpu_audio][convolver][staged]") {
+    constexpr std::uint32_t BS = 64, SR = 48000;
+    const auto ir = staged_test_ir();
+    InjectableConvolver node(1, BS, SR, ir, /*latency_blocks=*/1);
+    ScriptedClock clock{std::chrono::microseconds(1)};
+    node.script_time(clock);
+    // Work after a block's first clock read that uses up almost all of its period.
+    const auto no_room = std::chrono::microseconds(1300);
+
+    SECTION("skips never trip the breaker, and the GPU is used once there is time") {
+        const std::size_t skipped = 2u * GpuConvolverStagedBreaker{}.trip_after_misses;
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        const auto input = staged_test_input(BS * (skipped + 1));
+        const auto out = run_staged_stream(node, input, BS, [&](std::size_t b) {
+            if (b < skipped)
+                clock.work = no_room;
+            else
+                CHECK(fake->async_submits() == 0u);
+        });
+        CHECK(fake->async_submits() == 1u);
+        CHECK(node.staged_gpu_blocks() == 1u);
+        CHECK(node.staged_breaker_trips() == 0u);
+        CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::None);
+        const auto cpu = blocks_where(skipped + 1, [&](std::size_t b) { return b < skipped; });
+        CHECK(first_mismatch(out, routed_reference(input, ir, BS, cpu, 0)) == out.size());
+    }
+    SECTION("a skipped probe is retried on the next block") {
+        REQUIRE(node.configure_staged_breaker(
+            {.trip_after_misses = 2, .probe_interval_blocks = 4, .recover_after_hits = 1}));
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        fake->set_async_mode(FakeGpuCompute::AsyncMode::Expire);
+        // Blocks 0 and 1 miss and trip the breaker. The probe is due on block 5.
+        const auto input = staged_test_input(BS * 7);
+        const auto out = run_staged_stream(node, input, BS, [&](std::size_t b) {
+            if (b == 2)
+                CHECK(node.staged_breaker_trips() == 1u);
+            if (b == 5) {
+                fake->set_async_mode(FakeGpuCompute::AsyncMode::Resolve);
+                clock.work = no_room;
+            }
+            if (b >= 2)
+                CHECK(fake->async_submits() == 2u);
+        });
+        CHECK(fake->async_submits() == 3u);
+        CHECK(node.staged_gpu_blocks() == 1u);
+        CHECK(node.staged_breaker_trips() == 1u);
+        const auto cpu = blocks_where(7, [](std::size_t b) { return b < 6; });
+        CHECK(first_mismatch(out, routed_reference(input, ir, BS, cpu, 0)) == out.size());
     }
 }
 
