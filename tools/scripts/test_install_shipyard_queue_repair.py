@@ -65,7 +65,7 @@ def _install_fixture(home: Path) -> tuple[Path, dict[str, str]]:
     for name in _INSTALLED_BINARIES:
         binary = bin_dir / f"{name}{suffix}"
         # Upstream's post-install smoke reads `<name> <semver>` from --version.
-        binary.write_text(f"#!/bin/sh\necho '{name} 0.0.0-test'\n")
+        binary.write_text(f"#!/bin/sh\necho '{name} 0.0.0-test'\n", encoding="utf-8")
         binary.chmod(0o755)
 
     env = os.environ.copy()
@@ -74,12 +74,13 @@ def _install_fixture(home: Path) -> tuple[Path, dict[str, str]]:
         stub_dir = home / "stub-bin"
         stub_dir.mkdir()
         installer = stub_dir / "upstream-install.sh"
-        installer.write_text(_STUB_UPSTREAM_INSTALLER)
+        installer.write_text(_STUB_UPSTREAM_INSTALLER, encoding="utf-8")
         curl = stub_dir / "curl"
         curl.write_text(
             f'#!/bin/sh\nprintf \'%s\\n\' "$@" >> "{stub_dir / "curl-args"}"\n'
             'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
-            f'if [ -n "$out" ]; then cat "{installer}" > "$out"; else cat "{installer}"; fi\n'
+            f'if [ -n "$out" ]; then cat "{installer}" > "$out"; else cat "{installer}"; fi\n',
+            encoding="utf-8",
         )
         curl.chmod(0o755)
         path = f"{stub_dir}{os.pathsep}{path}"
@@ -257,7 +258,7 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
     not the verified one. Runs as a Linux x64 host through a stub `uname`."""
 
     def _tree(self, root: Path, *, sums: dict[str, str], installed: bytes,
-              previous: bytes | None = None) -> dict[str, str]:
+              previous: bytes | None = None, installer_body: str | None = None) -> dict[str, str]:
         tools = root / "tools"
         (tools / "toolchain").mkdir(parents=True)
         (tools / "install-shipyard.sh").write_bytes(INSTALL_SH.read_bytes())
@@ -271,12 +272,11 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
         (assets / "shipyard-workstream-provider-linux-x64").write_bytes(_PROVIDER)
         (root / "installed").write_bytes(installed)
         installer = stub / "upstream-install.sh"
-        installer.write_text(
+        installer.write_text(installer_body or (
             "#!/bin/sh\nmkdir -p \"$SHIPYARD_INSTALL_DIR\"\n"
             f"cp \"{root / 'installed'}\" \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
             f"cp \"{assets / 'shipyard-workstream-provider-linux-x64'}\" \"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider\"\n"
-            "echo 'stub upstream installer: ran'\n",
-            encoding="utf-8")
+            "echo 'stub upstream installer: ran'\n"), encoding="utf-8")
         (stub / "other-install.sh").write_text("#!/bin/sh\necho 'UNVERIFIED installer ran'\n", encoding="utf-8")
         sums = dict(sums)
         sums.setdefault("install.sh", _sha(installer.read_bytes()))
@@ -307,11 +307,14 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
             (home / "bin/shipyard").write_bytes(previous)
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN", "SHIPYARD_SKIP_DOWNLOAD")}
         env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
-                    "SHIPYARD_INSTALL_DIR": str(home / "bin")})
+                    "SHIPYARD_INSTALL_DIR": str(home / "bin"),
+                    "PULP_INSTALL_SHIPYARD_TEST_CLOCK": str(root / "clock")})
+        (root / "clock").write_text("0", encoding="utf-8")
         return env
 
     def _run(self, root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["bash", str(root / "tools/install-shipyard.sh")], env=env,
+        return subprocess.run(["bash", "-c", 'export INSTALL_TEST_PID=$$; exec bash "$1"',
+                               "fixture", str(root / "tools/install-shipyard.sh")], env=env,
                               capture_output=True, text=True, encoding="utf-8", check=False)
 
     def pinned(self) -> dict[str, str]:
@@ -375,6 +378,23 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
             result = self._run(root, self._tree(root, sums=self.pinned(), installed=b"swapped\n"))
             self.assertEqual(2, result.returncode)
             self.assertFalse((root / "home/bin/shipyard").exists())
+
+    def test_signal_during_install_verifies_and_rolls_back(self) -> None:
+        for name, code in (("INT", 130), ("TERM", 143)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                installer = (
+                    "#!/bin/sh\nmkdir -p \"$SHIPYARD_INSTALL_DIR\"\n"
+                    "printf 'unverified replacement\\n' > \"$SHIPYARD_INSTALL_DIR/shipyard\"\n"
+                    f"cp \"{root / 'assets/shipyard-workstream-provider-linux-x64'}\" "
+                    "\"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider\"\n"
+                    f"kill -{name} \"$INSTALL_TEST_PID\"\n"
+                )
+                env = self._tree(root, sums=self.pinned(), installed=_ASSET,
+                                 previous=b"previous binary\n", installer_body=installer)
+                result = self._run(root, env)
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(b"previous binary\n", (root / "home/bin/shipyard").read_bytes())
 
     def test_a_replaced_installer_script_is_refused_before_it_runs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -456,22 +476,22 @@ if Path(str(out).removesuffix(".download")).exists():
 status, http, elapsed = 0, "200", 0
 if url.endswith("/shipyard-linux-x64"):
     count_file = root / "count"
-    count = int(count_file.read_text()) + 1 if count_file.exists() else 1
-    count_file.write_text(str(count))
-    outcomes = (root / "outcomes").read_text().splitlines()
+    count = int(count_file.read_text(encoding="utf-8")) + 1 if count_file.exists() else 1
+    count_file.write_text(str(count), encoding="utf-8")
+    outcomes = (root / "outcomes").read_text(encoding="utf-8").splitlines()
     outcome = outcomes[count - 1] if count <= len(outcomes) else "503"
     if ":" in outcome:
         status, http, elapsed = outcome.split(":")
         status, elapsed = int(status), int(elapsed)
     elif outcome in ("TERM", "INT"):
-        out.write_text("partial")
+        out.write_text("partial", encoding="utf-8")
         os.kill(int(os.environ["INSTALL_TEST_PID"]), getattr(signal, "SIG" + outcome))
         sys.exit(28)
     else:
         status, http = {"200": (0, "200"), "000": (7, "000"),
                         "28": (28, "200")}.get(outcome, (22, outcome))
 clock = root / "clock"
-clock.write_text(str(int(clock.read_text()) + elapsed))
+clock.write_text(str(int(clock.read_text(encoding="utf-8")) + elapsed), encoding="utf-8")
 out.write_bytes((root / "assets" / url.rsplit("/", 1)[1]).read_bytes()
                if status == 0 else b"partial")
 print(http, end="")
@@ -491,8 +511,8 @@ root = Path(__file__).resolve().parent.parent
 with (root / "sleeps").open("a") as log:
     log.write(sys.argv[1] + "\n")
 clock = root / "clock"
-extra = int((root / "sleep-extra").read_text()) if (root / "sleep-extra").exists() else 0
-clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
+extra = int((root / "sleep-extra").read_text(encoding="utf-8")) if (root / "sleep-extra").exists() else 0
+clock.write_text(str(int(clock.read_text(encoding="utf-8")) + int(sys.argv[1]) + extra), encoding="utf-8")
 ''', encoding="utf-8",
         )
         (stub / "sleep").chmod(0o755)
@@ -506,7 +526,9 @@ clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
         env = {k: v for k, v in os.environ.items()
                if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN", "SHIPYARD_SKIP_DOWNLOAD")}
         env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
-                    "SHIPYARD_INSTALL_DIR": str(home / "bin"), "TMPDIR": str(root / "tmp")})
+                    "SHIPYARD_INSTALL_DIR": str(home / "bin"), "TMPDIR": str(root / "tmp"),
+                    "PULP_INSTALL_SHIPYARD_TEST_CLOCK": str(root / "clock")})
+        env.pop("XDG_STATE_HOME", None)
         return env, root
 
     def _run(self, root: Path, outcomes: list[str], sleep_extra: int = 0) -> tuple[subprocess.CompletedProcess[str], Path]:

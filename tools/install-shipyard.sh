@@ -175,7 +175,7 @@ download_asset() {
     local destination="$2"
     local attempt=1
     local delay=1
-    local started=$(date +%s)
+    local elapsed
     local remaining attempt_limit transient
     # Five ten-minute attempts plus backoff (1 + 2 + 4 + 8 seconds).
     local budget=3015
@@ -184,7 +184,8 @@ download_asset() {
 
     error_file="${destination}.error"
     while [ "$attempt" -le 5 ]; do
-        remaining=$((budget - $(date +%s) + started))
+        elapsed="$(elapsed_seconds)"
+        remaining=$((budget - elapsed))
         [ "$remaining" -gt 0 ] || break
         attempt_limit=600
         [ "$remaining" -ge "$attempt_limit" ] || attempt_limit=$remaining
@@ -210,7 +211,8 @@ download_asset() {
                 case "$response_code" in 429|5[0-9][0-9]) transient=1 ;; esac ;;
         esac
         if [ "$transient" -eq 1 ]; then
-            remaining=$((budget - $(date +%s) + started))
+            elapsed="$(elapsed_seconds)"
+            remaining=$((budget - elapsed))
             if [ "$attempt" -lt 5 ] && [ "$remaining" -gt "$delay" ]; then
                 sleep "$delay"
                 delay=$((delay * 2))
@@ -230,6 +232,14 @@ download_asset() {
     echo "Error: could not download $url within $budget seconds (attempts=$((attempt - 1)))." >&2
     rm -f "$temporary" "$error_file"
     return 1
+}
+
+elapsed_seconds() {
+    if [ -n "${PULP_INSTALL_SHIPYARD_TEST_CLOCK:-}" ]; then
+        cat "$PULP_INSTALL_SHIPYARD_TEST_CLOCK"
+    else
+        printf '%s\n' "$SECONDS"
+    fi
 }
 
 case "$(uname -s)" in
@@ -374,10 +384,25 @@ restore_previous() {
 
 # ── Delegate to upstream installer ──────────────────────────────────────────
 
+signal_exit=0
+trap 'signal_exit=130' INT
+trap 'signal_exit=143' TERM
+
 echo "→ Installing Shipyard $VERSION via upstream install.sh"
 echo "    source: $UPSTREAM_INSTALLER"
 
+set +e
 SHIPYARD_VERSION="$VERSION" bash "$INSTALLER_FILE"
+installer_status=$?
+set -e
+
+if [ "$installer_status" -ne 0 ]; then
+    restore_previous
+    if [ "$signal_exit" -ne 0 ]; then
+        exit "$signal_exit"
+    fi
+    exit "$installer_status"
+fi
 
 # The installer downloads the assets again; check that what it installed is
 # what was verified above, so a replacement between the two downloads is
@@ -393,11 +418,18 @@ if [ "$VERIFY" = 1 ]; then
             echo "  installed sha256: ${installed_sha:-unreadable}" >&2
             restore_previous
             echo "  The release changed while installing: report it before accepting any new digest." >&2
+            if [ "$signal_exit" -ne 0 ]; then
+                exit "$signal_exit"
+            fi
             exit 2
         fi
     done <<EOF_EXPECTED
 $EXPECTED_BINARIES
 EOF_EXPECTED
+fi
+
+if [ "$signal_exit" -ne 0 ]; then
+    exit "$signal_exit"
 fi
 
 # ── Legacy cleanup (post-success only) ──────────────────────────────────────
