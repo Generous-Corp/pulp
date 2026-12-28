@@ -631,6 +631,7 @@ set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
 add_test(NAME cmake-gpu-audio-sdk-consumer
     COMMAND ${CMAKE_COMMAND}
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+        "-DNM=${CMAKE_NM}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_sdk_consumer.cmake)
 set_tests_properties(cmake-gpu-audio-sdk-consumer PROPERTIES
     LABELS "cmake;sdk;gpu-audio;clap;slow"
