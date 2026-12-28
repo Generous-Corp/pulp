@@ -236,14 +236,28 @@ class HostWindow {
 
     // Takes the window off the screen, or puts it back on top.
     void set_mapped(bool mapped) {
-        if (mapped)
-            XMapRaised(display_, window_);
-        else
-            XUnmapWindow(display_, window_);
-        XEvent event;
-        do {
-            XNextEvent(display_, &event);
-        } while (event.type != (mapped ? MapNotify : UnmapNotify));
+        // A window manager that is still starting can lose the request, so it is
+        // repeated, and the wait ends.
+        const auto end = Clock::now() + std::chrono::seconds(20);
+        auto ask = Clock::now();
+        bool done = false;
+        while (!done && Clock::now() < end) {
+            if (Clock::now() >= ask) {
+                if (mapped)
+                    XMapRaised(display_, window_);
+                else
+                    XUnmapWindow(display_, window_);
+                XSync(display_, False);
+                ask += std::chrono::seconds(1);
+            }
+            XEvent event;
+            done = XCheckTypedWindowEvent(display_, window_, mapped ? MapNotify : UnmapNotify,
+                                          &event) != False;
+            if (!done)
+                ::poll(nullptr, 0, 5);
+        }
+        INFO("the window manager did not " << (mapped ? "show" : "hide") << " the window");
+        REQUIRE(done);
     }
 
     void resize(int width, int height) {
