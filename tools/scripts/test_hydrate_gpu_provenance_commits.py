@@ -538,6 +538,240 @@ class HydrationTests(unittest.TestCase):
             ):
                 hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
 
+    def test_git_dir_override_and_relative_marker_use_effective_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            os.environ.pop("GIT_COMMON_DIR", None)
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
+            actual = cwd / "other" / "repo"
+            actual.mkdir(parents=True)
+            (actual.parent / "pointer").write_text("gitdir: repo\n", encoding="utf-8")
+            for value in (str(actual), "other/repo", "other/pointer"):
+                with self.subTest(value=value):
+                    os.environ["GIT_DIR"] = value
+                    hydration.ensure_shallow_lock_clear(cwd)
+                    lock = actual / "shallow.lock"
+                    lock.touch()
+                    try:
+                        with self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"):
+                            hydration.ensure_shallow_lock_clear(cwd)
+                    finally:
+                        lock.unlink()
+            os.environ["GIT_DIR"] = ""
+            with self.assertRaisesRegex(hydration.HydrationError, "GIT_DIR"):
+                hydration.shallow_lock_path(cwd)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX significant path spaces")
+    def test_git_marker_and_commondir_preserve_path_spaces(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            for folder in ("repo", " repo ", "common", "common "):
+                (cwd / folder).mkdir()
+            (cwd / ".git").write_bytes(b"gitdir:  repo \r\n")
+            (cwd / " repo " / "commondir").write_bytes(b"../common \n")
+            lock = cwd / "common " / "shallow.lock"
+            self.assertEqual(hydration.shallow_lock_path(cwd), lock.resolve())
+            lock.touch()
+            with self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"):
+                hydration.ensure_shallow_lock_clear(cwd)
+            for bad in (b"gitdir:repo\n", b"gitdir : repo\n", b"gitdir: repo\nextra\n"):
+                (cwd / ".git").write_bytes(bad)
+                with self.assertRaisesRegex(hydration.HydrationError, "invalid Git dir marker"):
+                    hydration.shallow_lock_path(cwd)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_signal_during_spawn_or_communication_preserves_both_failures(self) -> None:
+        def fail(*_args, **_kwargs):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            raise OSError("transport failure")
+
+        previous = signal.getsignal(signal.SIGTERM)
+        for spawn_failure in (True, False):
+            with (
+                self.subTest(spawn=spawn_failure),
+                mock.patch.object(subprocess, "Popen") as spawn,
+                mock.patch.object(hydration, "stop_fetch_group", side_effect=RuntimeError("reap failure")) as stop,
+                mock.patch.object(hydration, "ensure_shallow_lock_clear"),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                spawn.side_effect = fail if spawn_failure else None
+                spawn.return_value.communicate.side_effect = fail
+                hydration.run_fetch(["git"], cwd=pathlib.Path("."), timeout=1)
+            self.assertEqual(raised.exception.code, 128 + signal.SIGTERM)
+            self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+            self.assertEqual(stop.call_count, int(not spawn_failure))
+            notes = " ".join(raised.exception.__notes__)
+            self.assertIn("transport failure", notes)
+            if not spawn_failure:
+                self.assertIn("reap failure", notes)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_final_reap_preserves_interrupt_and_other_error_in_either_order(self) -> None:
+        for reverse in (False, True):
+            failures = [KeyboardInterrupt(), OSError("reap failure")]
+            proc = mock.Mock(pid=123)
+            proc.wait.side_effect = [None, *(failures[::-1] if reverse else failures)]
+            with (
+                self.subTest(reverse=reverse),
+                mock.patch.object(os, "killpg"),
+                mock.patch.object(hydration, "group_gone", side_effect=[False, False]) as gone,
+                self.assertRaises(KeyboardInterrupt) as raised,
+            ):
+                hydration.stop_fetch_group(proc, 0.1)
+            self.assertEqual(gone.call_count, 2)
+            self.assertEqual(proc.wait.call_count, 3)
+            notes = " ".join(raised.exception.__notes__)
+            self.assertIn("reap failure", notes)
+            self.assertIn("survived", notes)
+
+    def test_lock_interruption_outranks_earlier_cleanup_failure(self) -> None:
+        with mock.patch.object(hydration, "ensure_shallow_lock_clear", side_effect=SystemExit(31)):
+            error = hydration._fetch_cleanup_error(
+                pathlib.Path("."), mock.Mock(side_effect=RuntimeError("stop failure"))
+            )
+        self.assertIsInstance(error, SystemExit)
+        self.assertEqual(error.code, 31)
+        self.assertIn("stop failure", " ".join(error.__notes__))
+
+    def test_windows_interrupted_job_setup_reaps_unassigned_root_and_closes(self) -> None:
+        helper = hydration.contained
+        cwd = pathlib.Path(".")
+        for phase in ("SetInformationJobObject", "AssignProcessToJobObject"):
+            kernel = mock.Mock()
+            kernel.CreateJobObjectW.return_value = 456
+            getattr(kernel, phase).side_effect = KeyboardInterrupt()
+            proc = mock.Mock(_handle=123)
+            with (
+                self.subTest(phase=phase),
+                mock.patch.object(helper.os, "name", "nt"),
+                mock.patch.object(helper, "_windows_kernel32", return_value=kernel),
+                mock.patch.object(helper, "_resume_windows_process") as resume,
+                mock.patch.object(subprocess, "Popen", return_value=proc),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                helper.spawn_contained(["git"], cwd=cwd)
+            resume.assert_not_called()
+            proc.kill.assert_called_once_with()
+            proc.wait.assert_called_once_with(timeout=helper.TERMINATION_FINAL_SECONDS)
+            kernel.CloseHandle.assert_called_once_with(mock.ANY)
+            self.assertEqual(kernel.CloseHandle.call_args.args[0].value, 456)
+
+    def test_windows_close_preparation_interruption_retries_owned_handle(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        setattr(proc, helper.WINDOWS_JOB_ATTRIBUTE, 456)
+        kernel = mock.Mock()
+        with (
+            mock.patch.object(helper, "_windows_kernel32", side_effect=[KeyboardInterrupt(), kernel]),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper._close_windows_job_bounded(proc)
+        self.assertIsNone(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE))
+        kernel.CloseHandle.assert_called_once_with(mock.ANY)
+
+    def test_windows_known_close_failure_then_interrupt_preserves_both(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        setattr(proc, helper.WINDOWS_JOB_ATTRIBUTE, 456)
+        kernel = mock.Mock()
+        kernel.CloseHandle.side_effect = [0, KeyboardInterrupt()]
+        with (
+            mock.patch.object(helper, "_windows_kernel32", return_value=kernel),
+            mock.patch.object(helper.ctypes, "get_last_error", return_value=73, create=True),
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            helper._close_windows_job_bounded(proc)
+        self.assertIn("Windows error 73", " ".join(raised.exception.__notes__))
+        self.assertEqual(kernel.CloseHandle.call_count, 2)
+
+    def test_windows_control_signal_deferred_until_job_ownership_recorded(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock(_handle=123)
+        kernel = mock.Mock()
+        cwd = pathlib.Path(".")
+        previous = signal.default_int_handler
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, previous))
+
+        def interrupt(*_args):
+            signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+            return 456
+
+        kernel.CreateJobObjectW.side_effect = interrupt
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_windows_kernel32", return_value=kernel),
+            mock.patch.object(helper, "_resume_windows_process") as resume,
+            mock.patch.object(subprocess, "Popen", return_value=proc),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper.spawn_contained(["git"], cwd=cwd)
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+        resume.assert_not_called()
+        kernel.CloseHandle.assert_called_once_with(mock.ANY)
+        self.assertIsNone(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE))
+        kernel.CloseHandle.reset_mock()
+        kernel.CloseHandle.side_effect = interrupt
+        setattr(proc, helper.WINDOWS_JOB_ATTRIBUTE, 456)
+        with (
+            mock.patch.object(helper, "_windows_kernel32", return_value=kernel),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper._close_windows_job_bounded(proc)
+        kernel.CloseHandle.assert_called_once_with(mock.ANY)
+        self.assertIsNone(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE))
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+
+    def test_windows_setup_failure_followed_by_cleanup_interrupt(self) -> None:
+        helper = hydration.contained
+        cwd = pathlib.Path(".")
+        proc = mock.Mock()
+        proc.wait.side_effect = SystemExit(63)
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(subprocess, "Popen", return_value=proc),
+            mock.patch.object(helper, "_assign_windows_job", side_effect=OSError("setup failure")),
+            mock.patch.object(helper, "_close_windows_job", side_effect=OSError("close failure")),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            helper.spawn_contained(["git"], cwd=cwd)
+        self.assertEqual(raised.exception.code, 63)
+        notes = " ".join(raised.exception.__notes__)
+        self.assertIn("setup failure", notes)
+        self.assertIn("close failure", notes)
+
+    def test_windows_fetch_retains_communication_error_on_cleanup_interrupt(self) -> None:
+        proc = mock.Mock()
+        proc.communicate.side_effect = OSError("pipe failure")
+        with (
+            mock.patch.object(hydration.contained, "spawn_contained", return_value=proc),
+            mock.patch.object(hydration.contained, "terminate_contained", side_effect=KeyboardInterrupt),
+            mock.patch.object(hydration, "ensure_shallow_lock_clear", side_effect=OSError("lock failure")),
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            hydration.run_windows_fetch(["git"], cwd=pathlib.Path("."), timeout=10)
+        notes = " ".join(raised.exception.__notes__)
+        self.assertIn("pipe failure", notes)
+        self.assertIn("lock failure", notes)
+
+    def test_windows_termination_prioritizes_interrupt_over_force_and_timeout(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock(pid=123)
+        proc.poll.return_value = None
+        proc.wait.side_effect = [KeyboardInterrupt(), subprocess.TimeoutExpired(["git"], 2)]
+        with (
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_terminate_windows_job", side_effect=OSError("force failure")),
+            mock.patch.object(helper, "_wait_windows_job_empty"),
+            mock.patch.object(helper, "_close_windows_job") as close,
+            self.assertRaises(KeyboardInterrupt) as raised,
+        ):
+            helper.terminate_contained(proc)
+        close.assert_called_once_with(proc)
+        notes = " ".join(raised.exception.__notes__)
+        self.assertIn("force failure", notes)
+        self.assertIn("final termination bound", notes)
+
     def test_linked_worktree_common_lock_is_verified(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = pathlib.Path(tmp)

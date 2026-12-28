@@ -397,12 +397,10 @@ def run_windows_fetch(
                 cwd, lambda: contained.terminate_contained(proc)
             )
             if cleanup_error is not None:
-                if operation_error is not None and isinstance(
-                    operation_error, (KeyboardInterrupt, SystemExit)
-                ):
-                    operation_error.add_note(f"fetch cleanup also failed: {cleanup_error}")
-                else:
-                    raise cleanup_error
+                if operation_error is not None:
+                    # Failed cleanup must not become an ordinary retryable timeout.
+                    cleanup_error = contained.primary_failure(cleanup_error, operation_error)
+                raise cleanup_error
     except contained.ProcessTreeTerminationError as error:
         raise HydrationError(f"cannot contain the fetch process tree: {error}") from error
     return subprocess.CompletedProcess(
@@ -426,58 +424,51 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
     """Give the group one interval to release locks and another for final reap."""
     pending: BaseException | None = None
     end = time.monotonic() + grace
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGTERM)
     try:
-        proc.wait(timeout=grace)
-    except (OSError, subprocess.TimeoutExpired):
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
         pass
     except BaseException as error:
         pending = error
-    else:
-        try:
-            gone = group_gone(proc.pid, end)
-        except OSError:
-            gone = False
-        except BaseException as error:
-            pending = pending or error
-            gone = False
-        if gone:
-            return
-    end = time.monotonic() + grace
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    final_wait_error: BaseException | None = None
-    reaped = False
     try:
         proc.wait(timeout=grace)
-    except BaseException as error:
-        final_wait_error = error
-        try:
-            # An interrupted wait may leave the leader unreaped. Retry within
-            # the same bounded final interval before trusting group liveness.
-            proc.wait(timeout=max(0.0, end - time.monotonic()))
-        except BaseException as retry_error:
-            final_wait_error = retry_error
-        else:
-            reaped = True
-    else:
-        reaped = True
-    try:
         gone = group_gone(proc.pid, end)
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         gone = False
     except BaseException as error:
-        pending = pending or error
+        pending = contained.primary_failure(pending, error)
         gone = False
-    if not reaped:
-        raise HydrationError("could not reap Git after forced termination") from final_wait_error
     if not gone:
-        raise HydrationError("Git transport group survived forced termination")
-    if final_wait_error is not None and not isinstance(
-        final_wait_error, (OSError, subprocess.TimeoutExpired)
-    ):
-        pending = pending or final_wait_error
+        end = time.monotonic() + grace
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except BaseException as error:
+            pending = contained.primary_failure(pending, error)
+        try:
+            proc.wait(timeout=grace)
+        except BaseException as first:
+            # Preserve an interrupted wait even when the bounded retry fails.
+            try:
+                proc.wait(timeout=max(0.0, end - time.monotonic()))
+            except BaseException as retry:
+                failure = HydrationError("could not reap Git after forced termination")
+                for cause in (first, retry):
+                    failure = contained.primary_failure(failure, cause)
+                pending = contained.primary_failure(pending, failure)
+            else:
+                if not isinstance(first, (OSError, subprocess.TimeoutExpired)) or pending is not None:
+                    pending = contained.primary_failure(pending, first)
+        try:
+            gone = group_gone(proc.pid, end)
+        except BaseException as error:
+            pending = contained.primary_failure(pending, error)
+            gone = False
+        if not gone:
+            pending = contained.primary_failure(
+                pending, HydrationError("Git transport group survived forced termination")
+            )
     if pending is not None:
         raise pending
 
@@ -505,7 +496,8 @@ def _read_git_metadata(path: pathlib.Path, *, missing_ok: bool) -> str | None:
         raise HydrationError(f"Git metadata has invalid encoding: {path}") from error
     if "\x00" in text:
         raise HydrationError(f"Git metadata contains NUL: {path}")
-    return text.strip()
+    # Spaces are path bytes. Git removes only the trailing line ending.
+    return text.removesuffix("\n").removesuffix("\r")
 
 
 def _require_git_directory(path: pathlib.Path, label: str) -> None:
@@ -519,7 +511,10 @@ def _require_git_directory(path: pathlib.Path, label: str) -> None:
 
 def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
     """Locate the shared shallow lock without asking Git to spawn a process."""
-    dotgit = cwd / ".git"
+    raw_dir = os.environ.get("GIT_DIR", ".git")
+    if not raw_dir or "\n" in raw_dir or "\r" in raw_dir:
+        raise HydrationError("GIT_DIR metadata is invalid")
+    dotgit = cwd / raw_dir
     try:
         dotgit_metadata = dotgit.lstat()
     except (FileNotFoundError, OSError) as error:
@@ -530,16 +525,12 @@ def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
         gitdir = dotgit
     elif linked:
         marker = _read_git_metadata(dotgit, missing_ok=False) or ""
-        try:
-            prefix, raw_gitdir = marker.split(":", 1)
-        except ValueError as error:
-            raise HydrationError(f"invalid Git dir marker at {dotgit}") from error
-        if prefix.strip() != "gitdir" or not raw_gitdir.strip() or "\n" in raw_gitdir or "\r" in raw_gitdir:
+        raw_gitdir = marker.removeprefix("gitdir: ")
+        if raw_gitdir == marker or not raw_gitdir or "\n" in raw_gitdir or "\r" in raw_gitdir:
             raise HydrationError(f"invalid Git dir marker at {dotgit}")
         try:
-            gitdir = pathlib.Path(raw_gitdir.strip())
-            if not gitdir.is_absolute():
-                gitdir = (cwd / gitdir).resolve()
+            # A relative path starts at the marker, including a GIT_DIR file.
+            gitdir = (dotgit.parent / raw_gitdir).resolve()
         except (OSError, RuntimeError, ValueError) as error:
             raise HydrationError(f"invalid Git dir marker at {dotgit}") from error
     else:
@@ -556,7 +547,7 @@ def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
     else:
         raw_common = _read_git_metadata(common_file, missing_ok=True)
         common_base = gitdir
-        if raw_common is None and linked:
+        if raw_common is None:
             worktree_marker = gitdir / "gitdir"
             try:
                 worktree_marker.lstat()
@@ -593,8 +584,6 @@ def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
 def ensure_shallow_lock_clear(cwd: pathlib.Path) -> None:
     """Refuse a retry when any Git shallow lock survives process reaping."""
     lock = shallow_lock_path(cwd)
-    if lock is None:
-        return
     try:
         lock.lstat()
     except FileNotFoundError:
@@ -607,7 +596,7 @@ def ensure_shallow_lock_clear(cwd: pathlib.Path) -> None:
 
 
 def _fetch_cleanup_error(cwd: pathlib.Path, stop: Any) -> BaseException | None:
-    """Run both cleanup checks while retaining the first failure."""
+    """Run both checks, preserving an interrupt even if stopping failed."""
     first: BaseException | None = None
     try:
         stop()
@@ -616,10 +605,7 @@ def _fetch_cleanup_error(cwd: pathlib.Path, stop: Any) -> BaseException | None:
     try:
         ensure_shallow_lock_clear(cwd)
     except BaseException as error:
-        if first is None:
-            first = error
-        else:
-            first.add_note(f"shallow-lock verification also failed: {error}")
+        first = contained.primary_failure(first, error)
     return first
 
 
@@ -642,6 +628,8 @@ def run_fetch(
     result = None
     old_handlers: dict[int, Any] = {}
     proc: subprocess.Popen[str] | None = None
+    operation_error: BaseException | None = None
+    cleanup_error: BaseException | None = None
     try:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             previous = signal.signal(sig, cancel)
@@ -652,43 +640,49 @@ def run_fetch(
             command, cwd=cwd, text=True, encoding="utf-8", start_new_session=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-        try:
-            # communicate retains output across timeouts. Bound the time it
-            # spends waiting before it can observe a cancellation.
-            while not cancelled:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                try:
-                    result = proc.communicate(timeout=min(remaining, 0.25))
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-        finally:
-            # Even a successful leader can leave a transport descendant with
-            # inherited pipes closed. Finish group ownership before restoring
-            # handlers on every return.
+        # communicate retains output across timeouts. Bound the time it
+        # spends waiting before it can observe a cancellation.
+        while not cancelled:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result = proc.communicate(timeout=min(remaining, 0.25))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException as error:
+        operation_error = error
+    finally:
+        if proc is not None:
+            # A successful leader can still leave a transport descendant.
             for pipe in (proc.stdout, proc.stderr):
                 if pipe is not None:
-                    with contextlib.suppress(OSError):
+                    try:
                         pipe.close()
-            # The cancellation handler remains installed while pipes close;
-            # cancellation arriving at EOF therefore still enters cleanup.
-            cleanup_error = _fetch_cleanup_error(
-                cwd, lambda: stop_fetch_group(proc, grace)
-            )
-            if cleanup_error is not None and not cancelled:
-                raise cleanup_error
-    finally:
+                    except BaseException as error:
+                        cleanup_error = contained.primary_failure(cleanup_error, error)
+            stopped = _fetch_cleanup_error(cwd, lambda: stop_fetch_group(proc, grace))
+            if stopped is not None:
+                cleanup_error = contained.primary_failure(cleanup_error, stopped)
         for sig, previous in old_handlers.items():
-            signal.signal(sig, previous)
+            try:
+                signal.signal(sig, previous)
+            except BaseException as error:
+                cleanup_error = contained.primary_failure(cleanup_error, error)
     if cancelled:
         cancellation = SystemExit(cancelled)
+        if operation_error is not None:
+            contained.primary_failure(cancellation, operation_error)
         if cleanup_error is not None:
+            contained.primary_failure(cancellation, cleanup_error)
             message = f"fetch cleanup failed while preserving cancellation: {cleanup_error}"
             print(f"gpu-provenance-hydration: ERROR: {message}", file=sys.stderr)
-            cancellation.add_note(message)
         raise cancellation
+    if operation_error is not None:
+        raise contained.primary_failure(cleanup_error, operation_error)
+    if cleanup_error is not None:
+        raise cleanup_error
     if result is None:
         raise subprocess.TimeoutExpired(command, timeout)
     return subprocess.CompletedProcess(command, proc.returncode, *result)
