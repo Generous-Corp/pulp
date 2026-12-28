@@ -93,8 +93,7 @@ def _find_uses_step(text: str, uses: str) -> str:
 
 
 FORBIDDEN_PULL_REQUEST_TYPES = {"edited", "labeled"}
-# The version gate revalidates the title and the base branch on edits; its jobs
-# skip an edit of only the description.
+# The version gate runs again on every edit.
 EDITED_EXCEPTIONS = {".github/workflows/version-skill-check.yml"}
 
 
@@ -538,6 +537,40 @@ def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
     return problems
 
 
+def edit_skip_problems(repo: Path, contexts: list[str]) -> list[str]:
+    """Required checks that an edit of a pull request can skip or rename.
+
+    The merge queue looks for the check in the newest run at the head, so such a run hides an
+    earlier success, and an approved pull request cannot enter the queue."""
+    problems = []
+    for path, produced in workflows_producing(repo, contexts).items():
+        workflow = _load((repo / path).read_text(encoding="utf-8"))
+        events = workflow["on"] if isinstance(workflow["on"], dict) else {}
+        types = [(events.get(event) or {}).get("types") or [] for event in ("pull_request", "pull_request_target")]
+        if not any("edited" in listed for listed in types):
+            continue
+        jobs = workflow["jobs"]
+        waiting = []
+        for key, job in jobs.items():
+            if any(_job_produces(key, job, context) for context in produced):
+                waiting.append(key)
+                if "${{" in str(job.get("name", "")):
+                    problems.append(f"{path} job {key}: its required name must not depend on the event")
+        seen: set[str] = set()
+        while waiting:
+            key = waiting.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            needs = jobs[key].get("needs") or []
+            needs = [needs] if isinstance(needs, str) else needs
+            waiting += needs
+            # A job for the queue alone is skipped on every pull request event, so an edit hides nothing.
+            if jobs[key].get("if", "always()" if not needs else "") not in ("always()", "github.event_name == 'merge_group'"):
+                problems.append(f"{path} job {key}: an edit may skip it; leave out its `if`, or use always()")
+    return problems
+
+
 class QueueJobLimitTests(unittest.TestCase):
     """Without a limit, a hung job reports nothing until GitHub ends it or the queue drops the entry."""
 
@@ -901,49 +934,39 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
             {"labeled"},
         )
 
-    def test_an_edit_of_only_the_description_keeps_the_version_result(self) -> None:
-        # A skipped job counts as green under a required name, and one waiting
-        # run per concurrency group is kept, so all three places must agree.
-        only_description = (
-            "github.event_name == 'pull_request' && github.event.action == 'edited' "
-            "&& github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
-        )
+    def test_an_edit_runs_every_required_check_again(self) -> None:
+        contexts = required_contexts(REPO_ROOT)
+        self.assertEqual(edit_skip_problems(REPO_ROOT, contexts), [])
+        # The version gate is judged, so an empty result is not an empty search.
         path = ".github/workflows/version-skill-check.yml"
-        workflow = _load((REPO_ROOT / path).read_text(encoding="utf-8"))
-        self.assertEqual(
-            workflow["concurrency"]["group"],
-            "version-skill-check-${{ github.ref }}"
-            f"${{{{ {only_description} && '-description' || '' }}}}",
-        )
-        required = "Enforce version & skill sync"
-        for key, job in workflow["jobs"].items():
-            with self.subTest(job=key):
-                guard = "always() && " if key == "enforce" else ""
-                self.assertEqual(job["if"], f"${{{{ {guard}!({only_description}) }}}}")
-                if _job_produces(key, job, required):
-                    self.assertEqual(
-                        job["name"],
-                        f"${{{{ {only_description} && 'version-check-description-edit' || '{required}' }}}}",
-                    )
-        self.assertTrue(_job_produces("enforce", workflow["jobs"]["enforce"], required))
-        # Read the condition as GitHub does: a missing property is falsy.
-        source = only_description.replace("&&", "and").replace("!g", "not g")
-        for name in ("title", "base", "body"):
-            source = source.replace(f"github.event.changes.{name}", f"changes.get({name!r})")
-        source = source.replace("github.event_name", "event").replace("github.event.action", "action")
-        old = {"from": ""}
-        for event, action, changes, skips in (
-            ("pull_request", "edited", {"body": old}, True),
-            ("pull_request", "edited", {"title": old}, False),
-            ("pull_request", "edited", {"base": old}, False),
-            ("pull_request", "edited", {"body": old, "title": old}, False),
-            ("pull_request", "edited", {"body": old, "base": old}, False),
-            ("pull_request", "edited", {}, False),
-            ("pull_request", "synchronize", {"body": old}, False),
-            ("merge_group", "checks_requested", {}, False),
+        self.assertIn(path, workflows_producing(REPO_ROOT, contexts))
+        self.assertIn("edited", _load((REPO_ROOT / path).read_text(encoding="utf-8"))["on"]["pull_request"]["types"])
+
+    def test_a_required_check_that_an_edit_can_skip_is_found(self) -> None:
+        def problems(jobs: str, on: str = "pull_request: {types: [opened, edited]}") -> list[str]:
+            with tempfile.TemporaryDirectory() as tmp:
+                workflows = Path(tmp) / ".github" / "workflows"
+                workflows.mkdir(parents=True)
+                (workflows / "gate.yml").write_text(f"on:\n  {on}\njobs:\n{jobs}", encoding="utf-8")
+                return edit_skip_problems(Path(tmp), ["gate"])
+
+        skip = "if: \"${{ github.event.action != 'edited' }}\""
+        self.assertEqual(problems("  gate: {if: always(), needs: part}\n  part: {runs-on: x}\n"), [])
+        self.assertEqual(problems("  gate: {runs-on: x}\n  other: {" + skip + "}\n"), [])
+        for jobs in (
+            "  gate: {" + skip + "}\n",
+            "  gate: {needs: part}\n  part: {" + skip + "}\n",
+            # Without always(), GitHub skips a job when one that it needs fails.
+            "  gate: {if: success(), needs: part}\n  part: {runs-on: x}\n",
+            "  gate: {needs: part}\n  part: {runs-on: x}\n",
+            # The renamed check of 2026-12-28.
+            "  g: {name: \"${{ github.event.changes.body && 'unused' || 'gate' }}\"}\n",
         ):
-            with self.subTest(event=event, action=action, changes=changes):
-                self.assertIs(bool(eval(source, {}, {"event": event, "action": action, "changes": changes})), skips)
+            for event in ("pull_request", "pull_request_target"):
+                with self.subTest(jobs=jobs, event=event):
+                    self.assertTrue(problems(jobs, f"{event}: {{types: [opened, edited]}}"))
+        self.assertEqual(problems("  gate: {" + skip + "}\n", "pull_request: {types: [opened]}"), [])
+        self.assertEqual(problems("  gate: {if: github.event_name == 'merge_group'}\n"), [])
 
 
 class VellumProductSmokeWiringTests(unittest.TestCase):
