@@ -121,6 +121,7 @@ struct GpuNeuralRealtimeNode::Impl {
     bool saturation_classified = false;
     // Ingress ring capacity in effect (see size_provider_watchdog()).
     std::uint32_t ring_capacity = 0;
+    detail::SteadyHost steady_host;
     // Written by the worker once: the input ring saturated while the oldest
     // in-flight block had seen no completion since its admission, so the node
     // reports ProviderUnresponsive at that block.
@@ -471,6 +472,7 @@ struct GpuNeuralRealtimeNode::Impl {
         pending_head = pending_count = 0;
         results_at_start = results_start_ns = 0;
         results_counted = false;
+        steady_host = model->backend->steady_host(c.lead_blocks);
         next_input = sequence;
         callback_next.store(sequence, std::memory_order_relaxed);
         watchdog_limit = sizing.window_blocks;
@@ -1045,7 +1047,8 @@ bool GpuNeuralRealtimeNode::bind_realtime_path(detail::RealtimeGpuNodeBinding& b
                         .next_sequence = &GpuNeuralRealtimeNode::next_sequence,
                         .health = &GpuNeuralRealtimeNode::health,
                         .offline_render = &GpuNeuralRealtimeNode::offline_render,
-                        .callback_timing = &GpuNeuralRealtimeNode::callback_timing};
+                        .callback_timing = &GpuNeuralRealtimeNode::callback_timing,
+                        .worker_priority_missing = &GpuNeuralRealtimeNode::worker_priority_missing};
     return true;
 }
 
@@ -1274,9 +1277,9 @@ std::uint8_t GpuNeuralRealtimeNode::process(void* self, const audio::BufferView<
     s.results_counted = false; // the next block counts again unless its timing says otherwise
     if (sequence == s.bridge->next_sequence() && !s.bridge->output_visible(s.results_at_start))
         s.late_block(sequence - s.config.lead_blocks);
-    s.callback =
-        s.bridge->begin_callback(s.callback_input, sequence, start,
-                                 detail::delivery_deadline_ns(timing, s.config.lead_blocks, start));
+    s.callback = s.bridge->begin_callback(
+        s.callback_input, sequence, start,
+        detail::delivery_deadline_ns(timing, s.config.lead_blocks, start, s.steady_host));
     const auto delivery = s.bridge->consume_output(s.callback, s.callback_output, nullptr, true);
     // Consumption is over: the watchdog may count this block.
     s.callback_next.store(sequence + 1, std::memory_order_release);
@@ -1389,6 +1392,12 @@ void GpuNeuralRealtimeNode::offline_render(void* self, bool offline) noexcept {
     else if (!offline && s.shadow_mode.load(std::memory_order_relaxed) == ShadowPolicy::Inline &&
              s.realtime_mode != ShadowPolicy::Inline)
         s.switch_inline_to_worker();
+}
+
+void GpuNeuralRealtimeNode::worker_priority_missing(void* self) noexcept {
+    auto& s = *static_cast<GpuNeuralRealtimeNode*>(self)->impl_;
+    if (s.bridge && s.backend_active && s.model->backend->refuse_worker_priority())
+        Impl::close_delivery(&s);
 }
 
 bool GpuNeuralRealtimeNode::fence(void* self) noexcept {
