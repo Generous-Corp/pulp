@@ -972,7 +972,8 @@ OSStatus save_pulp_state(state::StateStore& store,
 }
 
 OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
-                            CFPropertyListRef plist, bool* out_applied, bool* out_payload_omitted) {
+                            CFPropertyListRef plist, bool* out_applied, bool* out_payload_omitted,
+                            std::function<OSStatus()> owned_restore) {
     if (out_applied)
         *out_applied = false;
     if (out_payload_omitted)
@@ -1002,6 +1003,11 @@ OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, Stat
                                                      store, processor);
         if (!restored)
             return kAudioUnitErr_InvalidPropertyValue;
+        if (decoded.payload_omitted && processor.class_info_owns_plugin_state() && owned_restore) {
+            const auto owner_result = owned_restore();
+            if (owner_result != noErr)
+                return owner_result;
+        }
         if (out_applied)
             *out_applied = true;
         return noErr;

@@ -1714,6 +1714,7 @@ public:
     std::atomic<bool> tail_changed_{false};
     std::atomic<bool> note_names_changed_{false};
     std::atomic<bool> state_dirty_{false};
+    std::atomic<std::uint64_t> state_dirty_generation_{0};
 };
 
 /// Records, for one adapter, whether an opted-out processor read

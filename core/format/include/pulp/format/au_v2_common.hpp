@@ -857,7 +857,8 @@ OSStatus save_pulp_state(state::StateStore& store,
 /// audio thread stopped.
 OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
                             CFPropertyListRef plist, bool* out_applied = nullptr,
-                            bool* out_payload_omitted = nullptr);
+                            bool* out_payload_omitted = nullptr,
+                            std::function<OSStatus()> owned_restore = {});
 
 // ── MIDI output callback publishing ──────────────────────────────────────
 

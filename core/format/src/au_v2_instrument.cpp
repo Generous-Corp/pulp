@@ -882,9 +882,8 @@ OSStatus PulpAUInstrument::RestoreState(CFPropertyListRef plist)
     bool applied = false;
     bool payload_omitted = false;
     result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist, &applied,
-                                &payload_omitted);
-    if (result == noErr && applied && payload_omitted && processor_->class_info_owns_plugin_state())
-        result = restore_owned_plugin_state(plist);
+                                &payload_omitted,
+                                [this, plist] { return restore_owned_plugin_state(plist); });
     if (result != noErr)
         loading.failed();
     else if (applied)

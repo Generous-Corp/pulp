@@ -1779,12 +1779,16 @@ TEST_CASE("Arming one opted-out monitor keeps another monitor's recorded read",
 
 TEST_CASE("State-load slot exhaustion preserves an independent dirty edge",
           "[format][processor][state][dirty]") {
-    PlainProcessor processor;
+    std::vector<std::unique_ptr<PlainProcessor>> processors;
     std::vector<std::unique_ptr<StateLoadScope>> scopes;
+    processors.reserve(64);
     scopes.reserve(64);
-    for (int i = 0; i < 64; ++i)
-        scopes.push_back(std::make_unique<StateLoadScope>(processor));
+    for (int i = 0; i < 64; ++i) {
+        processors.push_back(std::make_unique<PlainProcessor>());
+        scopes.push_back(std::make_unique<StateLoadScope>(*processors.back()));
+    }
 
+    PlainProcessor processor;
     {
         StateLoadScope exhausted(processor);
         std::thread independent_edit([&] { processor.flag_state_dirty(); });
