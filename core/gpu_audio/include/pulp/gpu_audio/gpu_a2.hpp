@@ -165,13 +165,15 @@ enum class GpuA2Refusal : std::uint8_t {
     WrongHardwareModel,
     /// Another macOS build. An update turns A2 off until it is measured again.
     WrongMacosBuild,
-    /// This host rate and buffer size were not measured, or the caller stated
-    /// no instance count.
+    /// This host rate and buffer size were not measured, the record has no
+    /// single instance at this rate, or the caller stated no instance count.
     HostCellNotMeasured,
     MoreInstancesThanMeasured,
-    TooFewSamples,
-    /// The measurement of this host cell found wrong, late or missing output.
+    /// The measurement of this host cell, or of a single instance at this rate,
+    /// found wrong, late or missing output, or the GPU fell so far behind that it
+    /// took no further block.
     FailedCell,
+    TooFewSamples,
     /// The setup states no callback gap, or a running block came without its
     /// GpuAudioCallbackTiming.
     NoCallbackTiming,
@@ -192,6 +194,13 @@ enum class GpuA2Refusal : std::uint8_t {
     DeliveryStopped,
     /// The node is not prepared.
     NotPrepared,
+    /// The transport's worker thread got neither the host's audio workgroup nor
+    /// the user-interactive class. A calibration does not cover a slower thread.
+    /// The worker tries once, when it starts. The CPU model then plays until the
+    /// next prepare() of the node, also if a workgroup becomes available.
+    /// A caller that drives GpuAudioTransport::pump() itself has to run it at
+    /// one of these priorities; the library does not check that.
+    NoWorkerPriority,
 };
 
 /// A stable name for logs, such as "wrong_macos_build", or "unknown". Text for
@@ -222,11 +231,19 @@ struct GpuA2HostSetup {
     /// Pulp cannot see instances in other processes. Any count below four is
     /// checked as four. Zero means unknown and is refused.
     std::uint32_t instances = 0;
-    /// Shortest time between two neighbouring host callbacks, and the most
-    /// model blocks that one callback runs. The GpuAudioCallbackTiming of each
+    /// Shortest time between two neighbouring callbacks that run blocks, and the
+    /// most model blocks that one callback runs. The GpuAudioCallbackTiming of each
     /// block must keep both promises.
     std::uint64_t min_callback_gap_ns = 0;
     std::uint32_t max_blocks_per_callback = 0;
+    /// Shortest time between two neighbouring host callbacks, also those that run
+    /// no block. Zero, or a promise that each block runs in the callback that
+    /// brings its last sample, at exactly this rate and buffer size, also after a
+    /// reset. The delay of a resampler may shift that callback, but by the same
+    /// amount for each block. An adapter that holds a full block back, or runs
+    /// several to catch up, must leave this zero. A block then has only the time
+    /// that the two values above allow, which can be half as long.
+    std::uint64_t steady_callback_gap_ns = 0;
 };
 
 struct GpuA2Status {

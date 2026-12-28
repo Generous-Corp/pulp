@@ -4,6 +4,7 @@
   "entry": "tools/scripts/test_hydrate_real_git.py",
   "inputs": [
    "docs/status/gpu-vellum-handoff.yaml",
+   "tools/scripts/gpu_contained_process.py",
    "tools/scripts/hydrate_gpu_provenance_commits.py",
    "tools/scripts/test_hydrate_real_git.py"
   ],

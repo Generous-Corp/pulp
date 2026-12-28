@@ -17,6 +17,12 @@
 
 namespace pulp::gpu_audio::detail {
 
+// What runs here now, as a record must name it. The node and the calibration
+// command both use this, so they cannot disagree. Without an identity the GPU
+// fields stay empty. Host thread.
+A2CalibrationTarget a2_running_target(const GpuA2Session::Config&,
+                                      const GpuA2SessionAccess::Identity* gpu);
+
 /// Serialized worker-side adapter for one provider-owned A2 causal stream.
 /// The node remains responsible for CPU shadow priming and realtime delivery.
 /// This class never runs on the audio callback and never performs a blocking
@@ -63,6 +69,11 @@ class A2StreamingBackend : public StreamingBackend {
     std::uint32_t max_inflight() const noexcept override {
         return config_.max_inflight;
     }
+    SteadyHost steady_host(std::uint32_t lead_blocks) const noexcept override {
+        return detail::steady_host(config_.host.host_sample_rate, config_.host.host_block_size,
+                                   config_.session.sample_rate, config_.session.block_size,
+                                   lead_blocks, config_.host.steady_callback_gap_ns);
+    }
     bool production_provider() const noexcept override;
     SharedIoProviderIdentity provider_identity() const noexcept override;
     // Any thread, except during prepare. Why A2 is not on the GPU. It survives
@@ -87,6 +98,11 @@ class A2StreamingBackend : public StreamingBackend {
     // The model's state runs through every block, so none may be missed.
     bool refuse_late_block() noexcept override {
         refuse(A2Refusal::DeadlineMissed);
+        return true;
+    }
+    // The calibration was measured at the worker's interactive priority.
+    bool refuse_worker_priority() noexcept override {
+        refuse(A2Refusal::NoWorkerPriority);
         return true;
     }
 

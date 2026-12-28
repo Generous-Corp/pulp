@@ -284,6 +284,7 @@ bool GpuAudioTransport::prepare(GpuAudioNode* node, const Config& config) {
         realtime_gpu_health_ = realtime_path.health;
         realtime_gpu_offline_render_ = realtime_path.offline_render;
         realtime_gpu_callback_timing_ = realtime_path.callback_timing;
+        realtime_gpu_worker_priority_missing_ = realtime_path.worker_priority_missing;
         realtime_gpu_reprepare_ = realtime_path.reprepare;
         realtime_gpu_set_notifier_ = realtime_path.set_completion_notifier;
         callback_sequence_ = realtime_path.next_sequence(realtime_path.context);
@@ -427,6 +428,11 @@ void GpuAudioTransport::worker_loop() noexcept {
 #else
     (void)joined_workgroup;
 #endif
+    if (!joined_workgroup && !worker_interactive_qos_.load(std::memory_order_relaxed) &&
+        realtime_gpu_worker_priority_missing_ != nullptr) {
+        std::lock_guard<std::mutex> lock(pump_mutex_);
+        realtime_gpu_worker_priority_missing_(realtime_gpu_context_);
+    }
     while (worker_running_.load(std::memory_order_acquire)) {
         // Consume the posts this pump will cover. A post that lands during the
         // pump stays pending and wakes the next wait at once, so coalesced
@@ -515,6 +521,7 @@ void GpuAudioTransport::release() noexcept {
     realtime_gpu_health_ = nullptr;
     realtime_gpu_offline_render_ = nullptr;
     realtime_gpu_callback_timing_ = nullptr;
+    realtime_gpu_worker_priority_missing_ = nullptr;
     realtime_gpu_reprepare_ = nullptr;
     recovery_policy_ = GpuAudioRecoveryPolicy::Manual;
     sample_staged_health_ = false;

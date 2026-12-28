@@ -1052,6 +1052,8 @@ pulp_add_test_suite(pulp-test-gpu-neural-realtime-node
 # The public neural model factory. The A2 cases also need private headers.
 pulp_add_test_suite(pulp-test-gpu-neural-model-factory
     SOURCES test_gpu_neural_model_factory.cpp
+            test_gpu_a2_calibration_session.cpp support/a2_calibration_session.cpp
+            support/a2_calibration_run.cpp support/a2_calibration_fixture.cpp
     LIBRARIES pulp::gpu-audio pulp::audio
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
