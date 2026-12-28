@@ -10,6 +10,7 @@ import pathlib
 import re
 import os
 import signal
+import stat
 import subprocess
 import time
 import tempfile
@@ -348,11 +349,15 @@ def fetch_attempts(
     candidates = event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", ""))
     for index, candidate in enumerate(candidates):
         count = len(candidates) - index
-        share = (deadline - time.monotonic()) / count
+        started = time.monotonic()
+        share = max(0.0, (deadline - started) / count)
+        candidate_deadline = started + share
         # A timed-out fetch can already have removed the shallow boundary.
         # Git rejects --unshallow on a complete repository.
         try:
-            shallow = share > 0 and is_shallow(root, share)
+            shallow = share > 0 and is_shallow(
+                root, max(0.0, candidate_deadline - time.monotonic())
+            )
         except ShallowProbeTimeout as error:
             # A probe is one candidate's work.  Let the next candidate use its
             # newly computed share rather than aborting before its fetch runs.
@@ -363,7 +368,7 @@ def fetch_attempts(
             )
             continue
         options = ["--unshallow"] if shallow else []
-        yield candidate, (deadline - time.monotonic()) / count, options
+        yield candidate, max(0.0, candidate_deadline - time.monotonic()), options
 
 
 def run_windows_fetch(
@@ -374,25 +379,33 @@ def run_windows_fetch(
     if timeout <= reserve:
         raise subprocess.TimeoutExpired(command, timeout)
     deadline = time.monotonic() + timeout - reserve
-    cleanup_needed = False
+    operation_error: BaseException | None = None
     try:
         proc = contained.spawn_contained(command, cwd=cwd)
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                cleanup_needed = True
                 raise subprocess.TimeoutExpired(command, timeout)
             try:
                 stdout, stderr = proc.communicate(timeout=remaining)
             except subprocess.TimeoutExpired:
-                cleanup_needed = True
                 raise
+        except BaseException as error:
+            operation_error = error
+            raise
         finally:
             # Always release the job, including after a normal parent exit.
             # A second, unbounded communicate() would wait on inherited pipes.
-            contained.terminate_contained(proc)
-            if cleanup_needed:
-                ensure_shallow_lock_clear(cwd)
+            cleanup_error = _fetch_cleanup_error(
+                cwd, lambda: contained.terminate_contained(proc)
+            )
+            if cleanup_error is not None:
+                if operation_error is not None and isinstance(
+                    operation_error, (KeyboardInterrupt, SystemExit)
+                ):
+                    operation_error.add_note(f"fetch cleanup also failed: {cleanup_error}")
+                else:
+                    raise cleanup_error
     except contained.ProcessTreeTerminationError as error:
         raise HydrationError(f"cannot contain the fetch process tree: {error}") from error
     return subprocess.CompletedProcess(
@@ -437,12 +450,22 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
     end = time.monotonic() + grace
     with contextlib.suppress(ProcessLookupError, OSError):
         os.killpg(proc.pid, signal.SIGKILL)
+    final_wait_error: BaseException | None = None
+    reaped = False
     try:
         proc.wait(timeout=grace)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise HydrationError("could not reap Git after forced termination") from error
     except BaseException as error:
-        pending = pending or error
+        final_wait_error = error
+        try:
+            # An interrupted wait may leave the leader unreaped. Retry within
+            # the same bounded final interval before trusting group liveness.
+            proc.wait(timeout=max(0.0, end - time.monotonic()))
+        except BaseException as retry_error:
+            final_wait_error = retry_error
+        else:
+            reaped = True
+    else:
+        reaped = True
     try:
         gone = group_gone(proc.pid, end)
     except OSError:
@@ -450,33 +473,96 @@ def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
     except BaseException as error:
         pending = pending or error
         gone = False
+    if not reaped:
+        raise HydrationError("could not reap Git after forced termination") from final_wait_error
     if not gone:
         raise HydrationError("Git transport group survived forced termination")
+    if final_wait_error is not None and not isinstance(
+        final_wait_error, (OSError, subprocess.TimeoutExpired)
+    ):
+        pending = pending or final_wait_error
     if pending is not None:
         raise pending
 
 
-def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path | None:
+def _read_git_metadata(path: pathlib.Path, *, missing_ok: bool) -> str | None:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise HydrationError(f"Git metadata is missing: {path}")
+    except OSError as error:
+        raise HydrationError(f"cannot inspect Git metadata at {path}") from error
+    if not stat.S_ISREG(metadata.st_mode):
+        if path.name == "commondir":
+            raise HydrationError(f"Git common dir metadata is not a regular file: {path}")
+        raise HydrationError(f"Git metadata is not a regular file: {path}")
+    try:
+        raw = path.read_bytes()
+    except (OSError, ValueError) as error:
+        raise HydrationError(f"cannot read Git metadata at {path}") from error
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError as error:
+        raise HydrationError(f"Git metadata has invalid encoding: {path}") from error
+    if "\x00" in text:
+        raise HydrationError(f"Git metadata contains NUL: {path}")
+    return text.strip()
+
+
+def _require_git_directory(path: pathlib.Path, label: str) -> None:
+    try:
+        metadata = path.lstat()
+    except (FileNotFoundError, OSError) as error:
+        raise HydrationError(f"{label} is unavailable: {path}") from error
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise HydrationError(f"{label} is not a directory: {path}")
+
+
+def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
     """Locate the shared shallow lock without asking Git to spawn a process."""
     dotgit = cwd / ".git"
-    if dotgit.is_dir():
-        common = dotgit
-    else:
+    try:
+        dotgit_metadata = dotgit.lstat()
+    except (FileNotFoundError, OSError) as error:
+        raise HydrationError(f"Git metadata is unavailable: {dotgit}") from error
+
+    linked = stat.S_ISREG(dotgit_metadata.st_mode)
+    if stat.S_ISDIR(dotgit_metadata.st_mode):
+        gitdir = dotgit
+    elif linked:
+        marker = _read_git_metadata(dotgit, missing_ok=False) or ""
         try:
-            marker = dotgit.read_text(encoding="utf-8").strip()
             prefix, raw_gitdir = marker.split(":", 1)
-            if prefix.strip() != "gitdir":
-                return None
+        except ValueError as error:
+            raise HydrationError(f"invalid Git dir marker at {dotgit}") from error
+        if prefix.strip() != "gitdir" or not raw_gitdir.strip() or "\n" in raw_gitdir or "\r" in raw_gitdir:
+            raise HydrationError(f"invalid Git dir marker at {dotgit}")
+        try:
             gitdir = pathlib.Path(raw_gitdir.strip())
             if not gitdir.is_absolute():
                 gitdir = (cwd / gitdir).resolve()
-            common_file = gitdir / "commondir"
-            common = gitdir
-            if common_file.is_file():
-                raw_common = common_file.read_text(encoding="utf-8").strip()
-                common = (gitdir / raw_common).resolve()
-        except (OSError, ValueError):
-            return None
+        except (OSError, RuntimeError, ValueError) as error:
+            raise HydrationError(f"invalid Git dir marker at {dotgit}") from error
+    else:
+        raise HydrationError(f"Git metadata is not a directory or regular file: {dotgit}")
+
+    _require_git_directory(gitdir, "Git dir")
+    common_file = gitdir / "commondir"
+    raw_common = _read_git_metadata(pathlib.Path(common_file), missing_ok=not linked)
+    if raw_common is None:
+        common = gitdir
+    else:
+        if not raw_common or "\n" in raw_common or "\r" in raw_common:
+            raise HydrationError(f"Git common dir metadata is invalid: {common_file}")
+        try:
+            common = (gitdir / raw_common).resolve()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise HydrationError(
+                f"cannot resolve Git common dir metadata at {common_file}"
+            ) from error
+    _require_git_directory(common, "Git common directory")
     return common / "shallow.lock"
 
 
@@ -485,10 +571,32 @@ def ensure_shallow_lock_clear(cwd: pathlib.Path) -> None:
     lock = shallow_lock_path(cwd)
     if lock is None:
         return
-    if lock.exists():
-        raise HydrationError(
-            f"Git left {lock} after forced termination; refusing to retry in this checkout"
-        )
+    try:
+        lock.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise HydrationError(f"cannot verify whether Git lock exists at {lock}") from error
+    raise HydrationError(
+        f"Git left {lock} after process cleanup; refusing to retry in this checkout"
+    )
+
+
+def _fetch_cleanup_error(cwd: pathlib.Path, stop: Any) -> BaseException | None:
+    """Run both cleanup checks while retaining the first failure."""
+    first: BaseException | None = None
+    try:
+        stop()
+    except BaseException as error:
+        first = error
+    try:
+        ensure_shallow_lock_clear(cwd)
+    except BaseException as error:
+        if first is None:
+            first = error
+        else:
+            first.add_note(f"shallow-lock verification also failed: {error}")
+    return first
 
 
 def run_fetch(
@@ -542,10 +650,14 @@ def run_fetch(
                         pipe.close()
             # The cancellation handler remains installed while pipes close;
             # cancellation arriving at EOF therefore still enters cleanup.
-            forced_cleanup = result is None or cancelled
-            stop_fetch_group(proc, grace)
-            if forced_cleanup:
-                ensure_shallow_lock_clear(cwd)
+            cleanup_error = _fetch_cleanup_error(
+                cwd, lambda: stop_fetch_group(proc, grace)
+            )
+            if cleanup_error is not None:
+                if cancelled and not isinstance(cleanup_error, (KeyboardInterrupt, SystemExit)):
+                    cleanup_error.add_note("fetch cleanup failed while preserving cancellation")
+                else:
+                    raise cleanup_error
     finally:
         for sig, previous in old_handlers.items():
             signal.signal(sig, previous)

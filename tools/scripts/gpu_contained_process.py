@@ -175,12 +175,33 @@ def _close_windows_job(process: subprocess.Popen[bytes]) -> None:
     handle = getattr(process, WINDOWS_JOB_ATTRIBUTE, None)
     if not isinstance(handle, int) or handle <= 0:
         return
-    setattr(process, WINDOWS_JOB_ATTRIBUTE, None)
-    if not _windows_kernel32().CloseHandle(ctypes.c_void_p(handle)):
+    closed = False
+    try:
+        closed = bool(_windows_kernel32().CloseHandle(ctypes.c_void_p(handle)))
+    finally:
+        # Clear only after the native close reported success. This also makes
+        # an interrupt after CloseHandle return unable to recycle the handle.
+        if closed:
+            setattr(process, WINDOWS_JOB_ATTRIBUTE, None)
+    if not closed:
         raise ProcessTreeTerminationError(
             f"{ProcessTreeTerminationError.code}: closing the adapter Job Object "
             f"failed with Windows error {ctypes.get_last_error()}"
         )
+
+
+def _close_windows_job_bounded(process: subprocess.Popen[bytes]) -> None:
+    """Retry only when the first close did not establish native success."""
+    try:
+        _close_windows_job(process)
+    except BaseException as error:
+        if not isinstance(getattr(process, WINDOWS_JOB_ATTRIBUTE, None), int):
+            raise
+        try:
+            _close_windows_job(process)
+        except BaseException:
+            raise
+        raise error
 
 
 def _terminate_windows_job(process: subprocess.Popen[bytes]) -> None:
@@ -260,7 +281,7 @@ def spawn_contained(
         _assign_windows_job(process)
         _resume_windows_process(process)
     except BaseException as error:
-        cleanup_error: Exception | None = None
+        cleanup_error: BaseException | None = None
         try:
             handle = getattr(process, WINDOWS_JOB_ATTRIBUTE, None)
             if isinstance(handle, int) and handle > 0:
@@ -284,10 +305,16 @@ def spawn_contained(
             cleanup_error = terminate_error
         finally:
             try:
-                _close_windows_job(process)
-            except ProcessTreeTerminationError as close_error:
-                cleanup_error = cleanup_error or close_error
+                _close_windows_job_bounded(process)
+            except BaseException as close_error:
+                if cleanup_error is None:
+                    cleanup_error = close_error
+                else:
+                    cleanup_error.add_note(f"job close also failed: {close_error}")
         if cleanup_error is not None:
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                error.add_note(f"suspended adapter cleanup also failed: {cleanup_error}")
+                raise error
             raise ProcessTreeTerminationError(
                 f"{ProcessTreeTerminationError.code}: suspended adapter cleanup "
                 "did not complete safely within its bounded spawn failure path"
@@ -356,7 +383,7 @@ def terminate_contained(process: subprocess.Popen[bytes]) -> None:
             except BaseException as error:
                 pending = pending or error
             try:
-                _close_windows_job(process)
+                _close_windows_job_bounded(process)
             except ProcessTreeTerminationError as error:
                 force_error = force_error or error
             except BaseException as error:

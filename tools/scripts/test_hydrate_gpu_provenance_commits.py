@@ -401,6 +401,194 @@ class HydrationTests(unittest.TestCase):
             [mock.call(proc.pid, signal.SIGTERM), mock.call(proc.pid, signal.SIGKILL)],
         )
 
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_posix_final_wait_error_checks_liveness_before_returning(self) -> None:
+        proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
+        proc.wait.side_effect = [None, OSError("final wait"), None]
+        with (
+            mock.patch.object(hydration.os, "killpg") as killpg,
+            mock.patch.object(
+                hydration, "group_gone", side_effect=[False, True]
+            ) as group_gone,
+        ):
+            hydration.stop_fetch_group(proc, 0.1)
+        self.assertEqual(group_gone.call_count, 2)
+        self.assertEqual(proc.wait.call_count, 3)
+        self.assertEqual(
+            killpg.call_args_list,
+            [mock.call(proc.pid, signal.SIGTERM), mock.call(proc.pid, signal.SIGKILL)],
+        )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_posix_final_wait_interrupt_reaps_before_propagating(self) -> None:
+        proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
+        proc.wait.side_effect = [None, KeyboardInterrupt(), None]
+        with (
+            mock.patch.object(hydration.os, "killpg") as killpg,
+            mock.patch.object(
+                hydration, "group_gone", side_effect=[False, True]
+            ) as group_gone,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            hydration.stop_fetch_group(proc, 0.1)
+        self.assertEqual(group_gone.call_count, 2)
+        self.assertEqual(proc.wait.call_count, 3)
+        self.assertEqual(
+            killpg.call_args_list,
+            [mock.call(proc.pid, signal.SIGTERM), mock.call(proc.pid, signal.SIGKILL)],
+        )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_completed_failed_fetch_refuses_retry_when_shallow_lock_survives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
+            lock = cwd / ".git" / "shallow.lock"
+            proc = mock.Mock(stdout=None, stderr=None, returncode=128)
+            proc.communicate.return_value = ("", "fetch failed")
+
+            def stop(_proc: object, _grace: float) -> None:
+                lock.touch()
+
+            with (
+                mock.patch.object(subprocess, "Popen", return_value=proc),
+                mock.patch.object(hydration, "stop_fetch_group", side_effect=stop),
+                self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"),
+            ):
+                hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
+
+    def test_linked_worktree_common_lock_is_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            gitdir = cwd / "gitdir"
+            common = cwd / "common"
+            gitdir.mkdir()
+            common.mkdir()
+            (cwd / ".git").write_text("gitdir: gitdir\n", encoding="utf-8")
+            (gitdir / "commondir").write_text("../common\n", encoding="utf-8")
+            (common / "shallow.lock").touch()
+            with self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"):
+                hydration.ensure_shallow_lock_clear(cwd)
+
+    def test_regular_git_dir_common_lock_is_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            common = cwd / "common"
+            (cwd / ".git").mkdir()
+            common.mkdir()
+            (cwd / ".git" / "commondir").write_text("../common\n", encoding="utf-8")
+            (common / "shallow.lock").touch()
+            with self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"):
+                hydration.ensure_shallow_lock_clear(cwd)
+
+    def test_malformed_git_metadata_fails_on_real_fetch_cleanup(self) -> None:
+        cases = (
+            ("missing .git", lambda cwd: None, "Git metadata is unavailable"),
+            ("invalid encoding", lambda cwd: (cwd / ".git").write_bytes(b"\xff"), "invalid encoding"),
+            ("NUL", lambda cwd: (cwd / ".git").write_bytes(b"gitdir: x\x00\n"), "contains NUL"),
+        )
+        for name, prepare, message in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cwd = pathlib.Path(tmp)
+                if name != "missing .git":
+                    (cwd / ".git").touch()
+                prepare(cwd)
+                proc = mock.Mock(stdout=None, stderr=None, returncode=128)
+                proc.communicate.return_value = ("", "fetch failed")
+                with (
+                    mock.patch.object(subprocess, "Popen", return_value=proc),
+                    mock.patch.object(hydration, "stop_fetch_group"),
+                    self.assertRaisesRegex(hydration.HydrationError, message),
+                ):
+                    hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink metadata")
+    def test_broken_git_symlink_fails_on_real_fetch_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            os.symlink(cwd / "missing-git", cwd / ".git")
+            proc = mock.Mock(stdout=None, stderr=None, returncode=128)
+            proc.communicate.return_value = ("", "fetch failed")
+            with (
+                mock.patch.object(subprocess, "Popen", return_value=proc),
+                mock.patch.object(hydration, "stop_fetch_group"),
+                self.assertRaisesRegex(hydration.HydrationError, "not a directory or regular file"),
+            ):
+                hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
+
+    def test_missing_linked_gitdir_or_commondir_fails_on_real_fetch_cleanup(self) -> None:
+        cases = (
+            ("gitdir", "gitdir: missing\n", "Git dir is unavailable"),
+            ("commondir", "gitdir: gitdir\n", "Git metadata is missing"),
+        )
+        for name, marker, message in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cwd = pathlib.Path(tmp)
+                (cwd / ".git").write_text(marker, encoding="utf-8")
+                if name == "commondir":
+                    (cwd / "gitdir").mkdir()
+                proc = mock.Mock(stdout=None, stderr=None, returncode=128)
+                proc.communicate.return_value = ("", "fetch failed")
+                with (
+                    mock.patch.object(subprocess, "Popen", return_value=proc),
+                    mock.patch.object(hydration, "stop_fetch_group"),
+                    self.assertRaisesRegex(hydration.HydrationError, message),
+                ):
+                    hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink metadata")
+    def test_malformed_linked_commondir_fails_on_real_fetch_cleanup(self) -> None:
+        cases = (
+            ("encoding", b"\xff", "invalid encoding"),
+            ("NUL", b"../common\x00\n", "contains NUL"),
+            ("broken symlink", None, "not a regular file"),
+        )
+        for name, contents, message in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cwd = pathlib.Path(tmp)
+                gitdir = cwd / "gitdir"
+                gitdir.mkdir()
+                (cwd / ".git").write_text("gitdir: gitdir\n", encoding="utf-8")
+                commondir = gitdir / "commondir"
+                if contents is None:
+                    os.symlink(cwd / "missing-common", commondir)
+                else:
+                    commondir.write_bytes(contents)
+                proc = mock.Mock(stdout=None, stderr=None, returncode=128)
+                proc.communicate.return_value = ("", "fetch failed")
+                with (
+                    mock.patch.object(subprocess, "Popen", return_value=proc),
+                    mock.patch.object(hydration, "stop_fetch_group"),
+                    self.assertRaisesRegex(hydration.HydrationError, message),
+                ):
+                    hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
+
+    def test_cleanup_preserves_earlier_failure_when_lock_metadata_is_bad(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").write_bytes(b"\xff")
+            proc = mock.Mock(stdout=None, stderr=None, returncode=128)
+            proc.communicate.return_value = ("", "fetch failed")
+            with (
+                mock.patch.object(subprocess, "Popen", return_value=proc),
+                mock.patch.object(
+                    hydration, "stop_fetch_group", side_effect=RuntimeError("earlier cleanup")
+                ),
+                self.assertRaisesRegex(RuntimeError, "earlier cleanup"),
+            ):
+                hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
+
+    def test_invalid_linked_worktree_common_metadata_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            gitdir = cwd / "gitdir"
+            gitdir.mkdir()
+            (cwd / ".git").write_text("gitdir: gitdir\n", encoding="utf-8")
+            (gitdir / "commondir").mkdir()
+            with self.assertRaisesRegex(hydration.HydrationError, "common dir metadata"):
+                hydration.ensure_shallow_lock_clear(cwd)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_posix_grace_wait_interrupt_still_escalates_and_reaps(self) -> None:
         proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
         proc.wait.side_effect = [KeyboardInterrupt(), None]
@@ -420,24 +608,82 @@ class HydrationTests(unittest.TestCase):
         for timeout in (False, True):
             with (
                 self.subTest(timeout=timeout),
+                tempfile.TemporaryDirectory() as tmp,
                 mock.patch.object(hydration.contained, "spawn_contained") as spawn,
                 mock.patch.object(hydration.contained, "terminate_contained") as stop,
             ):
+                cwd = pathlib.Path(tmp)
+                (cwd / ".git").mkdir()
                 proc = spawn.return_value
                 proc.returncode = 4
                 if timeout:
                     proc.communicate.side_effect = subprocess.TimeoutExpired(command, 10)
                     with self.assertRaises(subprocess.TimeoutExpired):
-                        hydration.run_windows_fetch(command, cwd=pathlib.Path("."), timeout=10)
+                        hydration.run_windows_fetch(command, cwd=cwd, timeout=10)
                 else:
                     proc.communicate.return_value = (b"output", "dérivé".encode())
-                    result = hydration.run_windows_fetch(command, cwd=pathlib.Path("."), timeout=10)
+                    result = hydration.run_windows_fetch(command, cwd=cwd, timeout=10)
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (4, "output", "dérivé"))
                 stop.assert_called_once_with(proc)
                 self.assertEqual(proc.communicate.call_count, 1)
                 seconds = proc.communicate.call_args.kwargs["timeout"]
                 self.assertGreater(seconds, 0)
                 self.assertLess(seconds, 10)
+
+    def test_windows_termination_retries_close_after_interruption(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        proc.poll.return_value = 1
+        setattr(proc, helper.WINDOWS_JOB_ATTRIBUTE, 123)
+        kernel32 = mock.Mock()
+        kernel32.TerminateJobObject.return_value = 1
+        kernel32.CloseHandle.side_effect = [KeyboardInterrupt(), 1]
+        with (
+            mock.patch.object(helper, "_windows_kernel32", return_value=kernel32),
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_wait_windows_job_empty"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            helper.terminate_contained(proc)
+        self.assertIsNone(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE))
+        self.assertEqual(kernel32.CloseHandle.call_count, 2)
+
+    def test_windows_termination_closes_a_successful_job_once(self) -> None:
+        helper = hydration.contained
+        proc = mock.Mock()
+        proc.poll.return_value = 1
+        setattr(proc, helper.WINDOWS_JOB_ATTRIBUTE, 456)
+        kernel32 = mock.Mock()
+        kernel32.TerminateJobObject.return_value = 1
+        kernel32.CloseHandle.return_value = 1
+        with (
+            mock.patch.object(helper, "_windows_kernel32", return_value=kernel32),
+            mock.patch.object(helper.os, "name", "nt"),
+            mock.patch.object(helper, "_wait_windows_job_empty"),
+        ):
+            helper.terminate_contained(proc)
+        self.assertIsNone(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE))
+        kernel32.CloseHandle.assert_called_once_with(mock.ANY)
+
+    def test_windows_completed_failed_fetch_checks_shallow_lock(self) -> None:
+        command = ["git", "fetch"]
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
+            lock = cwd / ".git" / "shallow.lock"
+            with (
+                mock.patch.object(hydration.contained, "spawn_contained") as spawn,
+                mock.patch.object(
+                    hydration.contained,
+                    "terminate_contained",
+                    side_effect=lambda _proc: lock.touch(),
+                ),
+            ):
+                proc = spawn.return_value
+                proc.returncode = 128
+                proc.communicate.return_value = (b"", b"fetch failed")
+                with self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"):
+                    hydration.run_windows_fetch(command, cwd=cwd, timeout=10)
 
     def test_interrupted_job_assignment_reaps_suspended_process(self) -> None:
         owned = pathlib.Path(".")
@@ -542,6 +788,35 @@ class HydrationTests(unittest.TestCase):
             attempts = list(hydration.fetch_attempts(pathlib.Path("."), ref, 10.0))
             self.assertEqual(attempts, [(ref, 8.0, [])])
 
+    def test_probe_and_fetch_share_one_candidate_budget(self) -> None:
+        clock = 0.0
+        probe_count = 0
+
+        def monotonic() -> float:
+            return clock
+
+        def probe(_root: pathlib.Path, timeout: float) -> bool:
+            nonlocal clock, probe_count
+            self.assertEqual(timeout, 150.0)
+            if probe_count == 0:
+                clock += 80.0
+            probe_count += 1
+            return False
+
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_SHA": ""}),
+            mock.patch.object(hydration.time, "monotonic", side_effect=monotonic),
+            mock.patch.object(hydration, "is_shallow", side_effect=probe),
+        ):
+            attempts = hydration.fetch_attempts(
+                pathlib.Path("."), "refs/pull/7882/merge", 300.0
+            )
+            first = next(attempts)
+            clock += first[1]
+            second = next(attempts)
+        self.assertEqual(first[1], 70.0)
+        self.assertEqual(second[1], 150.0)
+
     def test_unreadable_boundary_fails_closed(self) -> None:
         for outcome in (subprocess.TimeoutExpired(["git"], 1),
                         subprocess.CompletedProcess(["git"], 0, "unknown", "")):
@@ -593,6 +868,7 @@ signal.pause()
 """
         with tempfile.TemporaryDirectory() as tmp:
             cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
             with self.assertRaises(subprocess.TimeoutExpired):
                 hydration.run_fetch([sys.executable, "-S", "-c", script], cwd=cwd, timeout=2)
             self.assertEqual((cwd / "state").read_text(encoding="utf-8"), "released")
@@ -609,6 +885,7 @@ signal.pause()
 """
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(os, "killpg", wraps=os.killpg) as send:
             cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
             started = time.monotonic()
             with self.assertRaises(subprocess.TimeoutExpired):
                 hydration.run_fetch([sys.executable, "-S", "-c", script], cwd=cwd, timeout=2)
