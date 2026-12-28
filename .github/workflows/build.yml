@@ -195,6 +195,7 @@ jobs:
     # on-demand), or the required gate just starves on a different pool. See
     # planning/2026-07-06-ci-queue-saturation-watchdog.md.
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     outputs:
       provider: ${{ steps.resolve.outputs.provider }}
       matrix_json: ${{ steps.resolve.outputs.matrix_json }}
@@ -1922,6 +1923,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true') }}
     needs: [resolve-provider, classify]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 25
     outputs:
       matrix_json: ${{ steps.reuse.outputs.matrix_json }}
       build_required: ${{ steps.reuse.outputs.build_required }}
@@ -2205,6 +2207,9 @@ jobs:
       matrix: ${{ fromJSON(needs.protected-receipt-reuse.outputs.matrix_json || needs.resolve-provider.outputs.matrix_json || '{"include":[]}') }}
 
     runs-on: ${{ fromJSON(matrix.runs_on_json) }}
+    # Bounds the hosted legs. A self-hosted macOS leg ends earlier: its host
+    # stops a job after 120 minutes, and its slowest green run took 89.
+    timeout-minutes: 150
     # In a merge group only the macOS child is a required context; the Linux
     # child is advisory and the queue never waits on it. Without this, a red
     # advisory leg turns the whole run's conclusion to `failure` while every
@@ -5054,6 +5059,7 @@ jobs:
     name: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]')) && (needs.resolve-provider.result != 'success' || needs.classify.result != 'success' || needs.classify.outputs.native_build_required != 'true') && 'macos' || 'macos-pr-unused' }}
     needs: [resolve-provider, classify]
     runs-on: ${{ fromJSON(vars.PULP_ALIAS_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
@@ -5181,6 +5187,7 @@ jobs:
     name: ${{ (((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))) || github.event_name == 'merge_group') && (needs.resolve-provider.result == 'success' && needs.classify.result == 'success' && needs.classify.outputs.native_build_required == 'true' && (needs.protected-receipt-reuse.result != 'success' || needs.protected-receipt-reuse.outputs.build_required == 'true') && needs.protected-receipt-reuse.outputs.macos_reused != 'true' && needs.cheap-first.outputs.verdict == 'block') && 'macos' || 'macos-cheap-first-unused' }}
     needs: [resolve-provider, classify, protected-receipt-reuse, cheap-first]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
@@ -5203,6 +5210,7 @@ jobs:
     name: ${{ github.event_name == 'merge_group' && (needs.resolve-provider.result != 'success' || needs.classify.result != 'success' || needs.classify.outputs.native_build_required != 'true' || needs.protected-receipt-reuse.outputs.macos_reused == 'true') && 'macos' || 'macos-merge-unused' }}
     needs: [resolve-provider, classify, protected-receipt-reuse]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()

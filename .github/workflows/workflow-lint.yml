@@ -298,6 +298,7 @@ jobs:
           # The active_platforms shipping knob: matrix-leg derivation and the
           # subset-staleness allowance that keeps a platform pause temporary.
           python3 tools/scripts/test_release_build_matrix.py
+          python3 tools/scripts/test_release_vellum_sdk.py
           # Release runner routing: the build map and the smoke map.
           python3 tools/scripts/test_resolve_release_runners.py
           python3 tools/scripts/test_release_platform_subset_check.py

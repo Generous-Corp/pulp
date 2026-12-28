@@ -2879,6 +2879,19 @@ bundler never launches npm under `PULP_OFFLINE_BUILD`.
 
 ## Lane timeouts — and why a timeout looks like a broken PR
 
+**Every merge-queue job a required check waits for has a `timeout-minutes`.**
+Two clocks end a hung job. The job's own limit is six hours by default, and the
+job holds its runner until then. The merge queue drops an entry whose required
+checks have not reported within 120 minutes. A job limit makes the check fail
+sooner and names the job that hung. Set it well above the slowest green run. The
+job limit applies to every event that runs the job: pull request, push, manual
+run and queue. In the queue, a limit above 120 minutes has no effect, because
+the queue's own clock ends first.
+`tools/scripts/test_workflow_lint.py` refuses such a job without a limit of at
+most 150 minutes, a step limit that is not a plain number, and a full-history
+checkout without its own limit and one retry. It reads the jobs of a called
+workflow in this repository too, and refuses a call it cannot read.
+
 **Gate-VM job timeouts are a different clock.** On the self-hosted macOS gate
 the host's tartci `job_timeout` (2 h) is what finally ends a hung job, and it
 ends as `failure`, not `timed_out`, because the VM is torn down under the
@@ -3950,7 +3963,8 @@ and `darwin-arm64`.
   - any `CMakeLists.txt` or `*.cmake` outside `test/` and `examples/` (the
     release profile turns both off), `tools/cmake/`, `tools/deps/`,
     `external/`, `setup.sh`, the toolchain pins, `pulp.lock`, the release
-    workflow and matrix scripts;
+    workflow and matrix scripts, and the shared Vellum SDK configure recipe
+    and bundler;
   - every file a configure-reachable CMake file names through
     `${CMAKE_SOURCE_DIR}/`, `${PROJECT_SOURCE_DIR}/` and the other source-dir
     variables (scripts it `execute_process`es, data it `file(READ)`s,

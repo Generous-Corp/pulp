@@ -75,6 +75,10 @@ on a real PR. Do them in order.
    it build-free; its families prediction can still fail.
    The refused heavy half is listed as NOT CHECKED, so the verdict reads "not a
    full pass" rather than "safe to push". The cheap gates still run.
+   The first gate is the build-free families prediction (seconds). It fails for a
+   script the change maps or unmaps, and prints the command that regenerates the
+   files; for a script with other readers it prints the command and goes on. The
+   configured check in "generated test manifests" stays the authority.
    Before any gate runs, `gates_preflight.py` checks every prerequisite once and
    prints one list with the exact fix command for each: a shallow clone
    (`git fetch --unshallow`), the `pulp-gpu-ledger` merge driver and hooks path
@@ -492,6 +496,13 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
+## Configure the Linux Vellum SDK recipe
+
+The Linux Vellum SDK configure uses the shared `release_vellum_sdk.sh`
+recipe. List the platform in the source matrix and pin its SDK before
+expecting an ON result. The configure replay runs the same recipe as the
+release. Native loader checks run against the packed SDK.
+
 ## The arm64 release SDK build needs a clean checkout
 
 `release-cli.yml` configures the darwin-arm64 SDK with
@@ -645,6 +656,15 @@ ejected #9846. The shared apt installer now bounds every attempt (apt's 30 s
 connection timeout plus a wall-clock `timeout`) so a stalled mirror is retried
 instead of spending the job. Read the job's `runner_name`, step count and the
 step that was running before calling such a cancel a failure.
+
+**Every queue job behind a required check has a time limit, and a full
+checkout has one retry.** On 2026-12-27 and 2026-12-28 `Vellum freeze` and
+`Vellum trusted freeze` hung in `actions/checkout` for 55 and 37 minutes, with
+no limit to end them. A job limit alone ejects the pull request, as it did
+#9846, so a full-history checkout stops after 5 minutes and runs once more. `QueueJobLimitTests`
+in `tools/scripts/test_workflow_lint.py` finds the jobs from the required
+contexts and fails without either. If one hangs elsewhere, cancel it and rerun
+the failed jobs at once: the queue entry survived that on 2026-12-28.
 
 **Every download needs a limit on silence, or its retries never start.** A
 server that accepts a connection and then sends nothing holds curl, git and
@@ -4534,9 +4554,9 @@ adding a shellout test, reuse the shared helper rather than picking a number.
 
 ### A gate job that "failed" after ~2 hours hung; it did not fail
 
-A self-hosted `macos` job has no step or job `timeout-minutes` of its own for
-most steps, so a hung step runs until the host's tartci `job_timeout` (7200 s)
-tears the VM down. GitHub then records `failure`, never `timed_out`, so a query
+A self-hosted `macos` job has no step `timeout-minutes` of its own for most
+steps, and its job limit (150 minutes) is longer than the host's tartci
+`job_timeout` (7200 s), so a hung step runs until the host tears the VM down. GitHub then records `failure`, never `timed_out`, so a query
 for timed-out jobs finds nothing. Read the job's `steps`: the last step still
 `in_progress` is the one that hung (on 2026-09-26 it was "Bootstrap repository
 dependencies", which normally takes 0.3 min). Bound a setup step that can only

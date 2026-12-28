@@ -1389,6 +1389,14 @@ The rule is `free = (min>0 && aspect_ratio==0)`. VST3's `PulpPlugView` mirrors i
 directly from a controlled `view_size()` (the `ViewBridge` ctor copies `view_size()` into
 `size_hints_`, so no `gui_create`/attach is needed to exercise the negotiation math).
 
+## `set_size` and the host's own view resize must not add up (macOS)
+
+A CLAP host calls `gui.set_size` and also resizes its parent view, in either
+order. An autoresizing editor view took the last step twice and ended up larger
+than its window. Both GUI paths fill the parent instead: the contract path sets
+`HostHooks::host_states_every_size`, and the legacy path holds a
+`platform::SuperviewFill`. A new GUI path needs one of them.
+
 ## Editor-INITIATED resize (`request_editor_resize` → `gui.request_resize`)
 
 The resize contract above is HOST→plugin (the DAW dragged the window). The

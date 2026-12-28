@@ -204,6 +204,156 @@ foreach(_case "Darwin=Resources" "=Resources" "iOS=" "tvOS=" "watchOS=" "visionO
     _expect("bundle resource subdir for '${_system}'" "${_subdir}" "${_expected}")
 endforeach()
 
+# 9a. A record inside an SDK cannot describe the hash of the enclosing
+# archive. Only a release SDK with Vellum UI can report the bundled pin.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk")
+set(PULP_SDK_DIR "${_sdk_fixture}")
+file(MAKE_DIRECTORY "${_sdk_fixture}")
+file(WRITE "${_sdk_fixture}/sdk-provenance.json"
+    "{\"archive_sha256\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}\n")
+set(PULP_SDK_PROVENANCE_KIND release)
+set(PULP_SDK_UI_FROM_VELLUM OFF)
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("Pulp UI has no Vellum version" "${_vellum_version}" "")
+_expect("Pulp UI has no Vellum archive" "${_vellum_archive}" "")
+_expect("a marker cannot supply its archive hash" "${_sdk_archive}" "")
+
+set(_vellum_dir "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7")
+file(MAKE_DIRECTORY "${_vellum_dir}")
+set(_record "${_vellum_dir}/pulp-vellum-provenance.json")
+file(WRITE "${_record}" [=[{
+    "schema":"pulp.vellum-sdk-provenance.v1","source":"local",
+    "verified":false,"version":"9.8.7","reason":"development install"
+}]=])
+set(PULP_SDK_UI_FROM_VELLUM ON)
+foreach(_kind IN ITEMS development unmarked)
+    set(PULP_SDK_PROVENANCE_KIND "${_kind}")
+    _pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+    _expect("${_kind} SDK archive" "${_sdk_archive}" "")
+    _expect("${_kind} Vellum version" "${_vellum_version}" "")
+    _expect("${_kind} Vellum archive" "${_vellum_archive}" "")
+endforeach()
+
+set(PULP_SDK_PROVENANCE_KIND release)
+string(REPEAT "b" 64 _archive)
+string(REPEAT "c" 64 _manifest)
+file(WRITE "${_record}"
+    "{\"schema\":\"pulp.vellum-sdk-provenance.v1\",\"source\":\"pinned-release\","
+    "\"verified\":true,\"tag\":\"v9.8.7\",\"version\":\"9.8.7\",\"bundled\":\".\","
+    "\"archive_sha256\":\"${_archive}\",\"manifest_sha256\":\"${_manifest}\","
+    "\"lock_tag\":\"v9.8.7\",\"lock_sdk_digest\":\"${_archive}\","
+    "\"lock_sdk_manifest_digest\":\"${_manifest}\"}\n")
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("installed SDK archive is pending external verification" "${_sdk_archive}" "")
+_expect("installed Vellum version" "${_vellum_version}" "9.8.7")
+_expect("installed Vellum archive identity" "${_vellum_archive}" "${_archive}")
+# Cross-check each distinguishing field of an otherwise valid release record.
+file(READ "${_record}" _pinned_json)
+set(_probe "${WORK_DIR}/probe-pinned-vellum.cmake")
+file(WRITE "${_probe}"
+    "cmake_minimum_required(VERSION 3.24)\n"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "set(PULP_SDK_PROVENANCE_KIND release)\n"
+    "set(PULP_SDK_UI_FROM_VELLUM ON)\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_probe}" COMMAND_ERROR_IS_FATAL ANY)
+foreach(_key IN ITEMS verified schema source version tag lock_tag lock_sdk_digest
+                      lock_sdk_manifest_digest bundled archive_sha256 manifest_sha256)
+    string(JSON _changed SET "${_pinned_json}" "${_key}" "\"wrong\"")
+    file(WRITE "${_record}" "${_changed}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_probe}"
+        RESULT_VARIABLE _result ERROR_VARIABLE _diagnostic)
+    if(_result EQUAL 0 OR NOT _diagnostic MATCHES "Vellum")
+        message(FATAL_ERROR "inconsistent Vellum ${_key} was not rejected: ${_diagnostic}")
+    endif()
+endforeach()
+file(WRITE "${_record}" "${_pinned_json}")
+unset(PULP_SDK_UI_FROM_VELLUM)
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("no UI mode cannot claim bundled Vellum" "${_vellum_archive}" "")
+unset(PULP_SDK_PROVENANCE_KIND)
+unset(PULP_SDK_DIR)
+file(REMOVE_RECURSE "${_sdk_fixture}")
+
+# A record with the wrong schema/source/verification state is rejected rather
+# than silently producing a partially trusted build-info record.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-invalid-vellum")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.json"
+    "{\"schema\":\"wrong.schema\",\"source\":\"local\",\"verified\":false,\"tag\":\"v9.8.7\",\"version\":\"9.8.7\",\"archive_sha256\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"manifest_sha256\":\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\"}\n")
+set(_invalid_script "${WORK_DIR}/invalid-vellum.cmake")
+file(WRITE "${_invalid_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "set(PULP_SDK_PROVENANCE_KIND release)\n"
+    "set(PULP_SDK_UI_FROM_VELLUM ON)\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_invalid_script}"
+    RESULT_VARIABLE _invalid_result OUTPUT_QUIET ERROR_QUIET)
+if(_invalid_result EQUAL 0)
+    message(FATAL_ERROR "invalid Vellum provenance record was accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}")
+unset(PULP_SDK_DIR)
+
+# A second version directory cannot be ignored as stale data.  The installed
+# SDK must have one authoritative Vellum release record.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-stale-vellum")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.6")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7/pulp-vellum-provenance.json" "{}\n")
+file(WRITE "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.6/pulp-vellum-provenance.json" "{}\n")
+set(_stale_script "${WORK_DIR}/stale-vellum.cmake")
+file(WRITE "${_stale_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "set(PULP_SDK_PROVENANCE_KIND release)\n"
+    "set(PULP_SDK_UI_FROM_VELLUM ON)\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_stale_script}"
+    RESULT_VARIABLE _stale_result OUTPUT_QUIET ERROR_QUIET)
+if(_stale_result EQUAL 0)
+    message(FATAL_ERROR "stale Vellum version directories were accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}")
+unset(PULP_SDK_DIR)
+
+# A symlinked version directory cannot smuggle a record from outside the SDK.
+set(_sdk_fixture "${WORK_DIR}/installed-sdk-symlink-vellum")
+set(_vellum_real "${WORK_DIR}/vellum-real-record")
+file(MAKE_DIRECTORY "${_sdk_fixture}/share/pulp/vellum-sdk" "${_vellum_real}")
+file(WRITE "${_vellum_real}/pulp-vellum-provenance.json" "{}\n")
+file(CREATE_LINK "${_vellum_real}" "${_sdk_fixture}/share/pulp/vellum-sdk/9.8.7" SYMBOLIC)
+set(_symlink_script "${WORK_DIR}/symlink-vellum.cmake")
+file(WRITE "${_symlink_script}"
+    "include(\"${PULP_SOURCE_DIR}/tools/cmake/PulpBuildInfo.cmake\")\n"
+    "set(PULP_SDK_DIR \"${_sdk_fixture}\")\n"
+    "set(PULP_SDK_PROVENANCE_KIND release)\n"
+    "set(PULP_SDK_UI_FROM_VELLUM ON)\n"
+    "_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${_symlink_script}"
+    RESULT_VARIABLE _symlink_result OUTPUT_QUIET ERROR_QUIET)
+if(_symlink_result EQUAL 0)
+    message(FATAL_ERROR "symlinked Vellum version directory was accepted")
+endif()
+file(REMOVE_RECURSE "${_sdk_fixture}" "${_vellum_real}")
+unset(PULP_SDK_DIR)
+
+# Source-tree builds have no installed archive marker.  They remain valid and
+# emit null identities instead of borrowing a digest from another checkout.
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("source SDK archive identity is empty" "${_sdk_archive}" "")
+_expect("source Vellum archive identity is empty" "${_vellum_archive}" "")
+
+# An external Vellum installation can set an ABI version even though no
+# bundled and verified Vellum release is involved.
+set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION "9.8.7")
+_pulp_build_info_sdk_provenance(_sdk_archive _vellum_version _vellum_archive)
+_expect("external Vellum is not a bundled SDK version" "${_vellum_version}" "")
+_expect("external Vellum has no bundled archive identity" "${_vellum_archive}" "")
+set_property(GLOBAL PROPERTY PULP_VELLUM_SDK_VERSION)
+
 # 10. Retiring an earlier layout's Resources/ in a shallow bundle: Pulp's own
 #     records are deleted, the directory goes once that leaves it empty, and
 #     anything else the bundle put there is kept.

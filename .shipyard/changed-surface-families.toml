@@ -7,7 +7,6 @@
 name = "script-readers-action_pin_lint"
 paths = [
   "tools/scripts/action_pin_lint.py",
-  "tools/scripts/archive_sdk.py",
   "tools/scripts/audio_inspect_crosscheck.py",
   "tools/scripts/build_speed_proxies.py",
   "tools/scripts/build_speed_scorecard.py",
@@ -212,6 +211,7 @@ paths = [
   "tools/scripts/test_release_platform_subset_check.py",
   "tools/scripts/test_release_reconcile.py",
   "tools/scripts/test_release_step_timeouts.py",
+  "tools/scripts/test_release_vellum_sdk.py",
   "tools/scripts/test_release_workflow_test_step.py",
   "tools/scripts/test_required_check_machinery.py",
   "tools/scripts/test_required_gate_liveness.py",
@@ -12898,7 +12898,6 @@ name = "script-surface-whole-tree"
 paths = [
   ".agents/skills/*/SKILL.md",
   "tools/scripts/action_pin_lint.py",
-  "tools/scripts/archive_sdk.py",
   "tools/scripts/audio_inspect_crosscheck.py",
   "tools/scripts/build_speed_proxies.py",
   "tools/scripts/build_speed_scorecard.py",
@@ -13285,6 +13284,7 @@ paths = [
   "tools/scripts/test_release_reconcile.py",
   "tools/scripts/test_release_step_timeouts.py",
   "tools/scripts/test_release_trailer_guard.py",
+  "tools/scripts/test_release_vellum_sdk.py",
   "tools/scripts/test_release_workflow_test_step.py",
   "tools/scripts/test_render_upward_edge_check.py",
   "tools/scripts/test_repo_source_scan.py",
@@ -13592,7 +13592,6 @@ name = "script-surface-environment-bound"
 paths = [
   ".agents/skills/*/SKILL.md",
   "tools/scripts/action_pin_lint.py",
-  "tools/scripts/archive_sdk.py",
   "tools/scripts/audio_inspect_crosscheck.py",
   "tools/scripts/build_speed_proxies.py",
   "tools/scripts/build_speed_scorecard.py",
@@ -13979,6 +13978,7 @@ paths = [
   "tools/scripts/test_release_reconcile.py",
   "tools/scripts/test_release_step_timeouts.py",
   "tools/scripts/test_release_trailer_guard.py",
+  "tools/scripts/test_release_vellum_sdk.py",
   "tools/scripts/test_release_workflow_test_step.py",
   "tools/scripts/test_render_upward_edge_check.py",
   "tools/scripts/test_repo_source_scan.py",
