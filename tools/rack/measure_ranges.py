@@ -49,6 +49,9 @@ import crash_watch
 import param_units
 
 
+_COREMIDI_ATTEMPTS = 3
+
+
 class CoreMidiUnavailable(RuntimeError):
     """CoreMIDI could not be acquired before launching Rack."""
 
@@ -87,12 +90,18 @@ def _create_coremidi_client():
         raise CoreMidiUnavailable(f"CoreMIDI client name failed: {exc}") from exc
     if not name:
         raise CoreMidiUnavailable("CoreMIDI client name could not be created")
-    ref = c.c_uint32(0)
     try:
-        try:
-            result = midi.MIDIClientCreate(name, None, None, c.byref(ref))
-        except Exception as exc:  # noqa: BLE001 - third-party platform boundary
-            raise CoreMidiUnavailable(f"CoreMIDI client creation raised: {exc}") from exc
+        for attempt in range(1, _COREMIDI_ATTEMPTS + 1):
+            ref = c.c_uint32(0)
+            try:
+                result = midi.MIDIClientCreate(name, None, None, c.byref(ref))
+            except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+                raise CoreMidiUnavailable(
+                    f"CoreMIDI client creation raised on attempt {attempt}: {exc}") from exc
+            if result == 0 and ref.value != 0:
+                break
+            if attempt < _COREMIDI_ATTEMPTS:
+                time.sleep(0.5 * attempt)
     finally:
         try:
             cf.CFRelease(name)
@@ -100,7 +109,10 @@ def _create_coremidi_client():
             raise CoreMidiUnavailable(f"CoreMIDI client name cleanup failed: {exc}") from exc
     if result != 0 or ref.value == 0:
         raise CoreMidiUnavailable(
-            f"CoreMIDI client creation failed ({result}, client={ref.value})")
+            f"CoreMIDI client creation failed after {attempt} attempts "
+            f"({result}, client={ref.value})")
+    if attempt > 1:
+        print(f"CoreMIDI client acquired after {attempt} attempts", file=sys.stderr)
     return midi, ref.value
 
 

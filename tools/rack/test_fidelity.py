@@ -800,32 +800,41 @@ def test_coremidi_client_spans_fidelity_launches() -> int:
     captured = F.Run({}, {"sampleRate": 44100}, [[0.1]], "", "")
     events = []
     outcomes = iter((failed, captured))
+    clients = iter((0, 19))
     stderr = io.StringIO()
 
     def dispose(client):
         events.append(("dispose", client))
         return 1
 
-    def acquire():
-        events.append(("acquire", 19))
-        return Mock(MIDIClientDispose=dispose), 19
+    def acquire(name, notify, data, ref):
+        client = next(clients)
+        events.append(("acquire", client))
+        ref._obj.value = client
+        return 0
 
     def launch(*args):
         events.append(("launch",))
         return next(outcomes)
 
+    cf = Mock(CFStringCreateWithCString=Mock(return_value=1))
+    midi = Mock(MIDIClientCreate=Mock(side_effect=acquire),
+                MIDIClientDispose=Mock(side_effect=dispose))
     with (patch.object(mr, "_coremidi_supported", new=lambda: True),
-          patch.object(mr, "_create_coremidi_client", side_effect=acquire),
+          patch.object(mr, "_load_coremidi_frameworks", return_value=(cf, midi)),
           patch.object(F, "launch_once", side_effect=launch),
           patch.object(F.time, "sleep"),
           redirect_stderr(stderr)):
         result = F.run("/fake/Rack", "fixture.vcv", "probe", 1, attempts=2)
-    bad = check(events == [("acquire", 19), ("launch",), ("launch",), ("dispose", 19)],
-                "one fidelity client stays live across both launches", str(events))
+    bad = check(events == [("acquire", 0), ("acquire", 19),
+                           ("launch",), ("launch",), ("dispose", 19)],
+                "fidelity recovers before launch and holds one client across both launches",
+                str(events))
     bad += check(result is captured, "cleanup failure preserves the fidelity capture",
                  result.why)
-    bad += check(stderr.getvalue() == "CoreMIDI client cleanup failed (1, client=19)\n",
-                 "fidelity reports cleanup failure on stderr", stderr.getvalue())
+    bad += check(stderr.getvalue() == "CoreMIDI client acquired after 2 attempts\n"
+                 "CoreMIDI client cleanup failed (1, client=19)\n",
+                 "fidelity reports the retry and cleanup failure on stderr", stderr.getvalue())
     return bad
 
 
