@@ -935,7 +935,10 @@ lifting the mouse off a knob) leaves a `begin_gesture` with no matching
 (VST3 `beginEdit` with no `endEdit`, and the equivalent for AU/CLAP). The
 adapter's editor-teardown path (VST3 `IPlugView::removed()`, an AU view
 controller's teardown) must call `StateStore::release_open_gestures()`
-**before** it tears the view down, so every host begin-edit is balanced.
+**before** it tears the view down, so every host begin-edit is balanced. Only
+VST3 does so today. In an AU editor do not make that call while holding the
+owner's teardown lease: a host that disposes of the unit from the callback
+would wait on the lease forever.
 The store tracks open gestures itself and keeps begin/end 1:1 (a duplicate
 begin is suppressed, a stray end is a no-op); it also resets that tracking
 whenever `set_gesture_callbacks()` is reinstalled, so an editor that clears

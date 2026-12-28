@@ -802,7 +802,7 @@ public:
     ///     a given host then offers to save is up to that host.
     ///   * Standalone: saves its state file.
     ///   * AAX and LV2 do not consume the flag.
-    /// The AU adapters wait up to ten seconds for open parameter gestures to end.
+    /// The AU adapters wait about ten seconds for open parameter gestures to end.
     ///
     /// A host loading state neither clears this flag nor hides one raised
     /// meanwhile, so an edit made around a load is always reported. That

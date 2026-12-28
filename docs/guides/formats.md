@@ -29,8 +29,9 @@ Apple documents no "state is dirty" notification for Audio Units. The AU rows
 tell the host that the state it read before is stale; whether it then offers to
 save is the host's decision. Both AU adapters wait while a parameter gesture is
 open, because a preset notification during a gesture can stop a host recording
-its automation. They wait ten seconds at most, so a gesture that never ends,
-such as a drag whose editor the host closed, cannot silence later changes.
+its automation. They stop waiting after about ten seconds, so a gesture that
+never ends, such as a drag whose editor the host closed, cannot silence later
+changes.
 
 REAPER does not act on the Audio Unit notices: it subscribes to neither
 property, so an AU project is not marked unsaved there (measured in REAPER
