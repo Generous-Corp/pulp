@@ -7,6 +7,7 @@
 #include <deque>
 #include <fstream>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -198,6 +199,21 @@ EditorKeyEvent sdl_contract_key_event(const SDL_KeyboardEvent& key) {
     return event;
 }
 
+SdlAppKeys::SdlAppKeys(std::vector<StandaloneContractMenuItem> items,
+                       std::function<void()> on_transport)
+    : items_(std::move(items)), on_transport_(std::move(on_transport)) {
+    constexpr std::string_view kEditingKeys = "acvxyz";
+    for (auto& item : items_) {
+        if (item.option_modifier || item.key.size() != 1 ||
+            kEditingKeys.find(static_cast<char>(lowercase_ascii(
+                static_cast<unsigned char>(item.key[0])))) == std::string_view::npos)
+            continue;
+        runtime::log_warn("Standalone: \"{}\" gets no shortcut, because Ctrl+{} edits text",
+                          item.title, item.key);
+        item.key.clear();
+    }
+}
+
 bool SdlAppKeys::take(ContractEditorSession& session, const EditorKeyEvent& event, char32_t base,
                       bool alt_graph) {
     if (event.key == EditorKey::space && event.modifiers == 0) {
@@ -239,6 +255,37 @@ void sdl_window_key(ContractEditorSession& session, SdlAppKeys& keys,
         session.offer_key(event);
 }
 
+SdlLiveFrames::SdlLiveFrames(const bool& waiting, std::function<void(SDL_WindowID)> frame)
+    : waiting_(waiting), frame_(std::move(frame)) {
+    SDL_AddEventWatch(&SdlLiveFrames::seen, this);
+}
+
+SdlLiveFrames::~SdlLiveFrames() {
+    SDL_RemoveEventWatch(&SdlLiveFrames::seen, this);
+}
+
+bool SDLCALL SdlLiveFrames::seen(void* self, SDL_Event* event) {
+    const auto& live = *static_cast<SdlLiveFrames*>(self);
+    // SDL sets data1 to 1 for an expose from its native modal loop.
+    if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 && SDL_IsMainThread() &&
+        live.waiting_)
+        live.frame_(event->window.windowID);
+    return true;
+}
+
+bool sdl_child_key(ContractEditorSession& session, SdlAppKeys& keys, const EditorKeyEvent& event,
+                   char32_t base, bool alt_graph, bool& waiting) {
+    struct RestoreWaiting {
+        bool& waiting;
+        bool previous;
+        ~RestoreWaiting() {
+            waiting = previous;
+        }
+    };
+    const RestoreWaiting restore{waiting, std::exchange(waiting, false)};
+    return keys.take(session, event, base, alt_graph);
+}
+
 #if defined(_WIN32)
 struct SdlChildKeyHook::Message {
     // False drops the message.
@@ -274,13 +321,13 @@ struct SdlChildKeyHook::Message {
         event.character = base;
         // A Space is dropped even when the editor used it: it has had its one
         // look, and the child would offer it again.
-        return !hook.keys_.take(*session, event, base, held(VK_RMENU));
+        return !sdl_child_key(*session, hook.keys_, event, base, held(VK_RMENU), hook.waiting_);
     }
 };
 
 SdlChildKeyHook::SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                                 SdlAppKeys& keys)
-    : window_(window), session_(std::move(session)), keys_(keys) {
+                                 SdlAppKeys& keys, bool& waiting)
+    : window_(window), session_(std::move(session)), keys_(keys), waiting_(waiting) {
     SDL_SetWindowsMessageHook(&Message::seen, this);
 }
 
