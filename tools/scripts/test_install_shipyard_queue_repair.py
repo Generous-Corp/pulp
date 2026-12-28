@@ -307,9 +307,7 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
             (home / "bin/shipyard").write_bytes(previous)
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN", "SHIPYARD_SKIP_DOWNLOAD")}
         env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
-                    "SHIPYARD_INSTALL_DIR": str(home / "bin"),
-                    "PULP_INSTALL_SHIPYARD_TEST_CLOCK": str(root / "clock")})
-        (root / "clock").write_text("0", encoding="utf-8")
+                    "SHIPYARD_INSTALL_DIR": str(home / "bin")})
         return env
 
     def _run(self, root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -526,8 +524,7 @@ clock.write_text(str(int(clock.read_text(encoding="utf-8")) + int(sys.argv[1]) +
         env = {k: v for k, v in os.environ.items()
                if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN", "SHIPYARD_SKIP_DOWNLOAD")}
         env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
-                    "SHIPYARD_INSTALL_DIR": str(home / "bin"), "TMPDIR": str(root / "tmp"),
-                    "PULP_INSTALL_SHIPYARD_TEST_CLOCK": str(root / "clock")})
+                    "SHIPYARD_INSTALL_DIR": str(home / "bin"), "TMPDIR": str(root / "tmp")})
         env.pop("XDG_STATE_HOME", None)
         return env, root
 

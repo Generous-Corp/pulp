@@ -175,7 +175,8 @@ download_asset() {
     local destination="$2"
     local attempt=1
     local delay=1
-    local elapsed
+    # Wall clock: a clock step while downloading changes the remaining budget.
+    local started=$(date +%s)
     local remaining attempt_limit transient
     # Five ten-minute attempts plus backoff (1 + 2 + 4 + 8 seconds).
     local budget=3015
@@ -184,8 +185,7 @@ download_asset() {
 
     error_file="${destination}.error"
     while [ "$attempt" -le 5 ]; do
-        elapsed="$(elapsed_seconds)"
-        remaining=$((budget - elapsed))
+        remaining=$((budget - $(date +%s) + started))
         [ "$remaining" -gt 0 ] || break
         attempt_limit=600
         [ "$remaining" -ge "$attempt_limit" ] || attempt_limit=$remaining
@@ -211,8 +211,7 @@ download_asset() {
                 case "$response_code" in 429|5[0-9][0-9]) transient=1 ;; esac ;;
         esac
         if [ "$transient" -eq 1 ]; then
-            elapsed="$(elapsed_seconds)"
-            remaining=$((budget - elapsed))
+            remaining=$((budget - $(date +%s) + started))
             if [ "$attempt" -lt 5 ] && [ "$remaining" -gt "$delay" ]; then
                 sleep "$delay"
                 delay=$((delay * 2))
@@ -232,14 +231,6 @@ download_asset() {
     echo "Error: could not download $url within $budget seconds (attempts=$((attempt - 1)))." >&2
     rm -f "$temporary" "$error_file"
     return 1
-}
-
-elapsed_seconds() {
-    if [ -n "${PULP_INSTALL_SHIPYARD_TEST_CLOCK:-}" ]; then
-        cat "$PULP_INSTALL_SHIPYARD_TEST_CLOCK"
-    else
-        printf '%s\n' "$SECONDS"
-    fi
 }
 
 case "$(uname -s)" in

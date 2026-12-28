@@ -11937,7 +11937,8 @@ with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
 stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
 can retry while attempts remain. The total transfer and backoff budget is 3015
 seconds per asset; each attempt is capped at the remaining budget, and no retry
-starts if its delay would exhaust that budget. Every attempt starts with a
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
 clean temporary file. Only a completed download is published for digest checking,
 and both pinned digest checks still precede installer execution.
 
