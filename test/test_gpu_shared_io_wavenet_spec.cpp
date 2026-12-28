@@ -2,6 +2,7 @@
 #include "detail/dawn_shared_io_wavenet_program.hpp"
 #include "detail/dawn_wavenet_factory.hpp"
 #include "detail/shared_io_arena.hpp"
+#include "detail/shared_io_program_session.hpp"
 #include "detail/shared_io_wavenet_spec.hpp"
 #include "support/destroyed_provider.hpp"
 
@@ -168,14 +169,16 @@ TEST_CASE("WaveNet shared spec authenticates the serialized head scale",
 
 #if defined(PULP_GPU_AUDIO_WAVENET_RUNTIME)
 namespace {
-// Route one conditioned activation to the output unchanged. The history
-// variant instead reads the oldest tap of the first array's last layer.
+// Route one activation through both heads unchanged so the output isolates
+// the selected operation.
 struct A1Device {
     static constexpr unsigned frames = 128;
     using Block = std::array<float, frames>;
     SharedIoProgramSession session;
 
-    void prepare(bool history) {
+    enum class Path { Activation, History, TapReduction };
+
+    void prepare(Path path) {
         constexpr std::array<std::uint32_t, 10> dilations{1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
         const std::array layers{WavenetLayerSpec{1, 1, 16, 3, 8, 0, 0, dilations},
                                 WavenetLayerSpec{16, 1, 8, 3, 1, 0, 1, dilations}};
@@ -184,8 +187,17 @@ struct A1Device {
         constexpr unsigned head = second_conv + 10 * 280;
         std::vector<float> weights(head + 10);
         weights.back() = weights[head] = 1.0f;
-        if (history) {
+        if (path == Path::History) {
             weights[0] = weights[16 + 9 * 1072] = weights[first_head] = 1.0f;
+        } else if (path == Path::TapReduction) {
+            // Feed two identical channels into output 0 of the dilation-1 layer.
+            // Conv1d stores all three taps of each input channel together.
+            weights[0] = weights[1] = weights[first_head] = 1.0f;
+            constexpr unsigned conv = 16;
+            weights[conv] = weights[conv + 3] = 0.125f;
+            weights[conv + 1] = 0x1p24f;
+            weights[conv + 4] = -0x1p24f;
+            weights[conv + 2] = weights[conv + 5] = 0.0625f;
         } else {
             weights[second_conv + 8 * 8 * 3 + 8] = 1.0f;
         }
@@ -267,7 +279,7 @@ TEST_CASE("NAM A1 device activation tracks double tanh across the float range",
         return std::signbit(x) ? -magnitude : magnitude;
     };
     A1Device device;
-    device.prepare(false);
+    device.prepare(A1Device::Path::Activation);
     std::int64_t max_ulp = 0;
     float worst_input = 0;
     for (std::size_t start = 0; start < inputs.size(); start += A1Device::frames) {
@@ -297,10 +309,30 @@ TEST_CASE("NAM A1 device activation tracks double tanh across the float range",
     REQUIRE(device.session.release());
 }
 
+TEST_CASE("NAM A1 device reduces channels within each convolution tap",
+          "[gpu_audio][shared_io][wavenet][a1-arithmetic][a1-tap-reduction]") {
+    const float sample = GENERATE(1.f, -1.f);
+    A1Device device;
+    device.prepare(A1Device::Path::TapReduction);
+    A1Device::Block input{};
+    input.fill(sample);
+    const auto output = device.run(1, input);
+    REQUIRE(device.session.release());
+
+    // With unit input the oldest, middle and current taps sum to 1/4, 0 and
+    // 1/8. A flat f32 accumulator loses the oldest tap at 1/4 + 2^24 before
+    // cancellation. Only the first two frames should lack the oldest tap.
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        const auto expected = static_cast<float>(std::tanh(sample * (i < 2 ? 0.125 : 0.375)));
+        CAPTURE(sample, i, output[i], expected);
+        REQUIRE(std::abs(output[i] - expected) <= 1.e-6f);
+    }
+}
+
 TEST_CASE("NAM A1 device reset clears a filled history",
           "[gpu_audio][shared_io][wavenet][a1-arithmetic][a1-reset]") {
     A1Device device;
-    device.prepare(true);
+    device.prepare(A1Device::Path::History);
     A1Device::Block input{};
     input.fill(1.f);
     // 4096 samples exceed the 4092-sample history. The first 1024 outputs
