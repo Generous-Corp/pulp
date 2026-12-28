@@ -30,7 +30,8 @@ DawnSharedIoWavenetProgram::DawnSharedIoWavenetProgram(DawnSharedIoProvider* pro
                                                        const WavenetProgramSpec& spec)
     : provider_(provider), alive_(provider ? provider->alive() : nullptr),
       block_size_(spec.block_size), stream_instances_(spec.stream_instances),
-      weights_(spec.weights.begin(), spec.weights.end()), head_scale_(spec.head_scale) {
+      weights_(spec.weights.begin(), spec.weights.end()), head_scale_(spec.head_scale),
+      nam_manifest_(spec.nam_manifest) {
     arrays_.reserve(spec.arrays.size());
     dilations_.reserve(spec.arrays.size());
     for (const auto& array : spec.arrays) {
@@ -82,7 +83,8 @@ bool DawnSharedIoWavenetProgram::prepare(SharedIoArenaProvider& provider,
                                                     .head_scale = head_scale_,
                                                     .stream_instances = stream_instances_,
                                                     .arrays = arrays_,
-                                                    .weights = weights_},
+                                                    .weights = weights_,
+                                                    .nam_manifest = nam_manifest_},
                                                    slots);
     return prepared_;
 }

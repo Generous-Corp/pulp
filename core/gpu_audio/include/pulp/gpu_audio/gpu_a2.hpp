@@ -145,4 +145,96 @@ class GpuA2Session {
     std::unique_ptr<Impl> impl_;
 };
 
+/// Why the A2 model does not run on the GPU. A check at prepare() reports the
+/// first cause in this order. The CPU model plays in every case.
+enum class GpuA2Refusal : std::uint8_t {
+    None = 0,
+    /// The caller passed no record.
+    NoRecord,
+    /// Damaged, truncated, an unknown or missing field, or a summary that
+    /// disagrees with its samples. A record is never repaired.
+    UnreadableRecord,
+    /// The record is a made-up example.
+    SyntheticRecord,
+    /// Lite or Full, model rate, block size, or slots.
+    WrongModelOrSlots,
+    /// Another SDK revision, a modified SDK tree, or another A2 shader or
+    /// program layout.
+    WrongSdkBuild,
+    WrongDawnRevision,
+    WrongHardwareModel,
+    /// Another macOS build. An update turns A2 off until it is measured again.
+    WrongMacosBuild,
+    /// This host rate and buffer size were not measured, or the caller stated
+    /// no instance count.
+    HostCellNotMeasured,
+    MoreInstancesThanMeasured,
+    TooFewSamples,
+    /// The measurement of this host cell found wrong, late or missing output.
+    FailedCell,
+    /// The setup states no callback gap, or a running block came without its
+    /// GpuAudioCallbackTiming.
+    NoCallbackTiming,
+    /// The slowest measured block plus the reserve does not fit.
+    DeadlineTooTight,
+    /// Checked last, because only an open device can name its GPU.
+    WrongGpu,
+    /// The GPU provider could not start, was lost, or cannot share memory with
+    /// the GPU. A record describes shared memory only.
+    ProviderUnavailable,
+    /// GPU audio is switched off for this process.
+    ProviderDisabled,
+    /// A running block had too little time left, or came back late. The CPU
+    /// model then plays until the next prepare().
+    DeadlineMissed,
+    /// GPU delivery stopped for a cause outside A2, such as an invalid
+    /// callback or an offline render. See the node's recovery_reason().
+    DeliveryStopped,
+    /// The node is not prepared.
+    NotPrepared,
+};
+
+/// A stable name for logs, such as "wrong_macos_build", or "unknown". Text for
+/// users belongs to the plug-in.
+const char* gpu_a2_refusal_name(GpuA2Refusal) noexcept;
+
+/// A calibration record that was read and checked. Immutable; all instances
+/// may share one.
+class GpuA2Calibration;
+
+struct GpuA2CalibrationResult {
+    /// Null unless refusal is None.
+    std::shared_ptr<const GpuA2Calibration> calibration;
+    /// None, NoRecord, UnreadableRecord or SyntheticRecord.
+    GpuA2Refusal refusal = GpuA2Refusal::NoRecord;
+};
+
+/// Reads one JSON record from memory. Pulp opens no file and chooses no path.
+/// Allocates and parses: never call it from the audio thread. The bytes may be
+/// freed when it returns. Never throws.
+GpuA2CalibrationResult read_gpu_a2_calibration(std::span<const std::byte> json) noexcept;
+
+/// How the host will run the model. Prepare a new model when a value changes.
+struct GpuA2HostSetup {
+    std::uint32_t host_sample_rate = 0;
+    std::uint32_t host_block_size = 0;
+    /// Every A2 instance that will run at the same time, this one included.
+    /// Pulp cannot see instances in other processes. Any count below four is
+    /// checked as four. Zero means unknown and is refused.
+    std::uint32_t instances = 0;
+    /// Shortest time between two neighbouring host callbacks, and the most
+    /// model blocks that one callback runs. The GpuAudioCallbackTiming of each
+    /// block must keep both promises.
+    std::uint64_t min_callback_gap_ns = 0;
+    std::uint32_t max_blocks_per_callback = 0;
+};
+
+struct GpuA2Status {
+    /// The model request had `a2_gpu`.
+    bool requested = false;
+    /// The GPU delivers this instance. False whenever `refusal` is not None.
+    bool gpu_active = false;
+    GpuA2Refusal refusal = GpuA2Refusal::NotPrepared;
+};
+
 } // namespace pulp::gpu_audio

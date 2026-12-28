@@ -4238,6 +4238,16 @@ breakage carried by one queue entry fails every group behind it. A same-head
 re-enqueue after a test failure is also a retry of the kind row 14 rules out.
 Running it in `"apply"` again needs its own contract row first.
 
+### A red release configure keeps a pull request out of the queue
+
+`[auto_merge] must_not_be_red` names the `Release configure (<platform>)`
+jobs. While the newest run of one is red on a head, the steward does not
+enqueue that head, although `main` does not require the job. A passing
+rerun clears it, and a job that did not run has no effect. An unfinished
+one, which includes a pending rerun of a red one, holds the head for at
+most `must_not_be_red_wait_minutes` (20) from when the steward first sees
+it; then the head is enqueued anyway.
+
 ### One same-head retry after a network ejection
 
 `.shipyard/config.toml` also opts Pulp into Shipyard's environment re-enqueue:

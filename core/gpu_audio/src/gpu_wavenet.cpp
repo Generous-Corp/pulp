@@ -36,7 +36,13 @@ GpuWaveNetSession::~GpuWaveNetSession() {
 }
 
 GpuWaveNetSession::CreateResult GpuWaveNetSession::create(const Config& config) noexcept {
-    CreateResult result;
+    return detail::GpuWaveNetSessionAccess::create(config, false);
+}
+
+GpuWaveNetSession::CreateResult
+detail::GpuWaveNetSessionAccess::create(const GpuWaveNetSession::Config& config,
+                                        [[maybe_unused]] bool nam_manifest) noexcept {
+    GpuWaveNetSession::CreateResult result;
     const auto validation = validate_gpu_wavenet_descriptor(config.descriptor);
     if (!validation.accepted()) {
         result.error = GpuWaveNetSessionError::InvalidDescriptor;
@@ -81,6 +87,7 @@ GpuWaveNetSession::CreateResult GpuWaveNetSession::create(const Config& config) 
             .stream_instances = config.descriptor.stream_instances,
             .arrays = arrays,
             .weights = config.weights,
+            .nam_manifest = nam_manifest,
         };
         if (!detail::validate_wavenet_spec(spec).accepted()) {
             result.error = GpuWaveNetSessionError::InvalidDescriptor;
@@ -99,7 +106,7 @@ GpuWaveNetSession::CreateResult GpuWaveNetSession::create(const Config& config) 
             return result;
         }
 
-        auto impl = std::make_unique<Impl>();
+        auto impl = std::make_unique<GpuWaveNetSession::Impl>();
         impl->block_size = config.descriptor.block_size;
         // Preserve both sides of the capability contract: callers can inspect
         // what they requested, while support reports the provider's actual

@@ -520,8 +520,10 @@ path-switching controls.
 
 The report's `unavailable_reason` says why no GPU provider is in use:
 `NoAdapter`, `SoftwareAdapterOnly`, `DeviceInitFailed`, `DeviceLost`,
-`ForcedUnavailable`, `ForcedSoftware` or `NoDeviceLayer` (a build with no GPU
-device layer); `DisabledByEnv` is reserved. It is `NotPrepared` before
+`ForcedUnavailable`, `ForcedSoftware`, `NoDeviceLayer` (a build with no GPU
+device layer) or `NotCalibrated` (an A2 model without a calibration that covers
+this machine and host setup; `GpuNeuralRealtimeNode::a2_status()` has the exact
+cause); `DisabledByEnv` is reserved. It is `NotPrepared` before
 preparation and `None` while a GPU kernel is prepared.
 
 **The GPU is doing the work only when `gpu_kernel_available` is true and
