@@ -873,6 +873,18 @@ def junit_case_outputs(path: Path) -> dict[str, str]:
     return outputs
 
 
+def write_left_out(deferred: list[str], unbuilt: list[str]) -> None:
+    """Name every selected test this lane did not run on the job's summary page."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    lines = [f"- `{test}`: {why}" for tests, why in (
+        (deferred, "the time limit was reached"), (unbuilt, "needs a build")) for test in tests]
+    if not target or not lines:
+        return
+    with open(target, "a", encoding="utf-8") as out:
+        out.write("### Script tests not run on this pull request head\n\n"
+                  "The merge queue runs them.\n\n" + "\n".join(lines) + "\n\n")
+
+
 def select_configured(paths: list[str], names: dict[str, set[str]],
                       root: Path = REPO_ROOT) -> dict:
     """The tests a tree that was configured and not built can run for this diff."""
@@ -1157,6 +1169,7 @@ def priority_count(plan: dict, tests: list[str]) -> int:
 # PULP_DIFF_SCOPED where it is registered, or its base re-run is believed.
 DIFF_SCOPED_TESTS = ("script-test-inputs-drift", "changed-surface-script-families-drift",
                      "hotspot-edit-guard")
+NO_CHECKOUT_FILE = "its command names no checkout file to take from the base"
 NOT_COMPARABLE = ("base verdict not comparable (diff-scoped check): its base re-run sees an "
                   "empty diff and passes by construction")
 
@@ -1202,7 +1215,7 @@ def label_base_failures(build: Path, failed: list[str], base_ref: str) -> dict[s
         elif executable is not None and executable.resolve().is_relative_to(build.resolve()):
             verdicts[name] = (False, "a compiled test; its binary comes from this build")
         elif not any("{repo}" in arg for arg in entry["argv"][1:]):
-            verdicts[name] = (False, "its command names no checkout file to take from the base")
+            verdicts[name] = (False, NO_CHECKOUT_FILE)
         else:
             scripts.append(entry)
     if scripts:
@@ -1462,6 +1475,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pr-head-affected-tests: NOT CHECKED (unbuilt prerequisite): {test} needs "
               f"{artifact}, which this tree has not built; build it or let {elsewhere} run it.")
     pre_existing: list[str] = []
+    uncompared: set[str] = set()
     if results["failed"]:
         try:
             verdicts = label_base_failures(build, results["failed"], args.base)
@@ -1477,6 +1491,8 @@ def main(argv: list[str] | None = None) -> int:
                       f"on the base too — not caused by this pull request ({why})")
             else:
                 print(f"pr-head-affected-tests: {test}: {why}")
+                if why == NO_CHECKOUT_FILE:
+                    uncompared.add(test)
         results["failed"] = [t for t in results["failed"] if t not in pre_existing]
     # A merge-only check the budget pushed out has not run anywhere yet, so it
     # fails the step. An ordinary affected test is deferred to the merge queue.
@@ -1543,6 +1559,8 @@ def main(argv: list[str] | None = None) -> int:
               f"tests): {shown}{f' and {more} more' if more > 0 else ''}")
         print(f"::warning title=pr-head-affected-tests::{len(deferred)} affected test(s) deferred "
               f"to merge queue (budget spent): {', '.join(deferred[:10])}")
+    if args.configured_only:
+        write_left_out(deferred, sorted({*deferred_targets, *unbuilt}))
     if results["notrun"]:
         shown = ", ".join(results["notrun"][:40])
         more = len(results["notrun"]) - 40
@@ -1554,6 +1572,8 @@ def main(argv: list[str] | None = None) -> int:
         message = (f"test={test}; evidence={annotation_escape(evidence)}; cause_class=CTEST_FAILURE; "
                    f"reproduce=`{reproduce}`; safe_to_auto_apply=no; "
                    f"verify=`{reproduce}` passes")
+        if test in uncompared:
+            message = f"{test} may already fail on main; check main first. {message}"
         print(f"::error title=pr-head-affected-tests::{message}")
     if (results["failed"] or blocking or excluded_required
             or plan.get("empty_required_families") or inputs_error

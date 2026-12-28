@@ -1142,6 +1142,7 @@ class MacosApprovalGateTest(unittest.TestCase):
                 self.assertFalse(_evaluate_if(step["if"], {**ready, **off}))
         self.assertEqual(self.steps["Configure"]["id"], "configure")
         self.assertIn("pr_head_affected_tests.py --configured-only", step["run"])
+        self.assertIn("--budget-secs 180", step["run"])
         self.assertNotIn("continue-on-error", step)
 
     def test_the_contract_lanes_green_is_marked_deferred(self) -> None:

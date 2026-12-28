@@ -1918,6 +1918,27 @@ class ConfiguredOnlyTests(unittest.TestCase):
         self.assertIn("NOT CHECKED here: b (needs targets pulp-cli built; the merge queue runs it)",
                       self.output)
 
+    def test_a_failure_that_cannot_be_compared_says_to_check_main_first(self) -> None:
+        self.assertEqual(self._main(self.PLAN, {"failed": ["a"]}, {"a": (False, step.NO_CHECKOUT_FILE)}), 1)
+        self.assertIn("::a may already fail on main; check main first.", self.output)
+        self._main(self.PLAN, {"failed": ["a"]}, {"a": (False, "passes on base")})
+        self.assertNotIn("check main first", self.output)
+
+    def test_the_job_summary_names_every_test_left_out(self) -> None:
+        late = [f"late-{n}" for n in range(60)]
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "summary.md"
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(page)}):
+                self._main(self.PLAN, {"passed": ["a"], "skipped": late}, deferred={"b": {"pulp-cli"}})
+                text = page.read_text(encoding="utf-8")
+                for test in late:
+                    self.assertIn(f"- `{test}`: the time limit was reached\n", text)
+                self.assertIn("- `b`: needs a build\n", text)
+                self.assertNotIn("`a`", text)
+                page.unlink()
+                self._main(self.PLAN, {"passed": ["a", "b"]})
+                self.assertFalse(page.exists())
+
     def test_an_unreadable_inventory_fails_the_step(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             plan = step.select_configured(["x.py"], self.NAMES, Path(tmp))

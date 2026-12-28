@@ -3642,7 +3642,7 @@ jobs:
           rc=0
           python3 tools/ci/pr_head_affected_tests.py --configured-only \
             --build-dir "$PULP_BUILD_DIR" --base HEAD^1 --head HEAD \
-            --budget-secs 300 --jobs 4 --label-exclude "$label_exclude" \
+            --budget-secs 180 --jobs 4 --label-exclude "$label_exclude" \
             --junit-dir "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/pr-script-junit" || rc=$?
           case "$rc" in
             0) ;;
