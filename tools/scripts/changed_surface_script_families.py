@@ -85,6 +85,7 @@ CONFIG = Path(".shipyard") / "config.toml"
 SCRIPT_INPUTS = script_inputs_store.FRAGMENT_DIR
 FAMILIES_FILE = Path(inventory.LEGACY_FAMILIES_FILE)
 FAMILIES_DIR = Path(inventory.FAMILIES_DIR)
+REGENERATE = "python3 tools/scripts/changed_surface_script_families.py --configure-only --write"
 SHARD_MAX_LINES = 1000
 SHARD_MAX_BYTES = 60_000
 # A shard that fills past this share of either cap fails the headroom check
@@ -758,6 +759,9 @@ def static_main(root: Path, base: str | None, head: str = "HEAD") -> int:
     for line in advisory:
         print(f"changed-surface script families (static): note: {line} (a regeneration may "
               "differ; the configured --check decides)")
+    if advisory and not blocking:
+        print("changed-surface script families (static): the tests that read the script(s) above "
+              f"changed. Regenerate now and commit the result:\n  {REGENERATE}")
     if not blocking:
         print(f"changed-surface script families (static): OK, {examined} affected script(s) "
               f"predicted against {base}")
@@ -768,7 +772,7 @@ def static_main(root: Path, base: str | None, head: str = "HEAD") -> int:
         print(f"  {line}", file=sys.stderr)
     print("  `git add` the new scripts first (the generator maps tracked files only), then "
           "regenerate on any fleet host, gate hosts included, and commit the file:\n"
-          "  python3 tools/scripts/changed_surface_script_families.py --configure-only --write\n"
+          f"  {REGENERATE}\n"
           "  (or --build-dir <configured dir> --write)",
           file=sys.stderr)
     if script_test_inputs.advisory_here():
