@@ -282,6 +282,29 @@ class UpdaterTests(unittest.TestCase):
                                                  "darwin-universal": {"digest": sha(b"universal gpu")}})
         self.assertEqual(pulp_lock.validate(lock), [])
 
+    def release_with_platform_checksum_file(self, listed: bytes) -> FakeFetcher:
+        """A release that lists its universal gpu-runtime only in that platform's own file."""
+        archive = f"vellum-gpu-runtime-{NEW_TAG[1:]}-darwin-universal.tar.gz"
+        extra = {archive: b"universal gpu",
+                 "vellum-gpu-runtime-darwin-universal.sha256": f"{sha(listed)}  {archive}\n".encode()}
+
+        class PlatformChecksumRelease(FakeFetcher):
+            def files(self):
+                return {**super().files(), **extra}
+
+        return PlatformChecksumRelease()
+
+    def test_gpu_digest_in_the_platforms_own_checksum_file_is_accepted(self) -> None:
+        run(self.tree, self.release_with_platform_checksum_file(b"universal gpu"))
+        gpu = json.loads(self.tree.read("pulp.lock"))["vellum"]["gpu_runtime"]
+        self.assertEqual(gpu["darwin-universal"], {"digest": sha(b"universal gpu")})
+
+    def test_the_platforms_own_checksum_file_must_match_the_release(self) -> None:
+        self.assertRefused(self.release_with_platform_checksum_file(b"other"), "GitHub records")
+        fetcher = self.release_with_platform_checksum_file(b"other")
+        fetcher.sums_extra[f"vellum-gpu-runtime-{NEW_TAG[1:]}-darwin-universal.tar.gz"] = sha(b"universal gpu")
+        self.assertRefused(fetcher, "disagree")
+
     def test_naming_the_pinned_tag_adds_the_platforms_it_left_out(self) -> None:
         run(self.tree, FakeFetcher())
         before = self.tree.snapshot()
