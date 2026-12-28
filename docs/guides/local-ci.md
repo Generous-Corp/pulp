@@ -3950,7 +3950,8 @@ and `darwin-arm64`.
   - any `CMakeLists.txt` or `*.cmake` outside `test/` and `examples/` (the
     release profile turns both off), `tools/cmake/`, `tools/deps/`,
     `external/`, `setup.sh`, the toolchain pins, `pulp.lock`, the release
-    workflow and matrix scripts;
+    workflow and matrix scripts, and the shared Vellum SDK configure recipe
+    and bundler;
   - every file a configure-reachable CMake file names through
     `${CMAKE_SOURCE_DIR}/`, `${PROJECT_SOURCE_DIR}/` and the other source-dir
     variables (scripts it `execute_process`es, data it `file(READ)`s,

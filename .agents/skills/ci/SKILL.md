@@ -492,6 +492,13 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
+## Configure the Linux Vellum SDK recipe
+
+The Linux Vellum SDK configure uses the shared `release_vellum_sdk.sh`
+recipe. List the platform in the source matrix and pin its SDK before
+expecting an ON result. The configure replay runs the same recipe as the
+release. Native loader checks run against the packed SDK.
+
 ## The arm64 release SDK build needs a clean checkout
 
 `release-cli.yml` configures the darwin-arm64 SDK with

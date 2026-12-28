@@ -1320,15 +1320,22 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DPULP_PROFILE=release \
-            -DPULP_ENABLE_SCENE3D=OFF \
-            -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
-            $INSPECTOR \
-            $REQUIRE_GPU \
-            -DPULP_ENABLE_PULP_NATIVE=ON \
-            -DPULP_BUILD_WEBVIEW=ON
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            bash tools/scripts/release_vellum_sdk.sh configure "${{ matrix.platform }}" \
+              "$RUNNER_TEMP/pulp-vellum-release" build-sdk \
+              "$INSPECTOR"
+          else
+            cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DPULP_PROFILE=release \
+              -DPULP_ENABLE_SCENE3D=OFF \
+              -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
+              $INSPECTOR \
+              $REQUIRE_GPU \
+              -DPULP_ENABLE_PULP_NATIVE=ON \
+              -DPULP_BUILD_WEBVIEW=ON
+          fi
           # Build everything the SDK install step needs. This is a full
           # second build on Linux, but it's required to keep the CLI
           # binary (built in `build/` with WebView=OFF) portable.
@@ -1528,7 +1535,11 @@ jobs:
                 --expect-ui-from-vellum OFF
             fi
           fi
-          if [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
+          if [[ "$MATRIX_PLATFORM" == linux-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            bash tools/scripts/release_vellum_sdk.sh stage "$MATRIX_PLATFORM" \
+              "$RUNNER_TEMP/pulp-vellum-release" sdk-staging
+          elif [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
             python3 tools/scripts/bundle_vellum_sdk.py \
               --lock pulp.lock \
               --prefix sdk-staging \
@@ -1668,6 +1679,12 @@ jobs:
           python3 "$PULP_SDK_ARCHIVE_MTIME_CHECK" \
             "pulp-sdk-${{ matrix.platform }}.tar.gz" \
             --max-mtime "$SOURCE_DATE_EPOCH"
+          if [[ "$MATRIX_PLATFORM" == linux-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            relocated="$(mktemp -d "$RUNNER_TEMP/pulp-sdk-relocated.XXXXXX")"
+            tar -xzf "pulp-sdk-$MATRIX_PLATFORM.tar.gz" -C "$relocated"
+            bash tools/scripts/release_vellum_sdk.sh smoke "$MATRIX_PLATFORM" \
+              "$RUNNER_TEMP/pulp-vellum-release" "$relocated/pulp-sdk"
+          fi
           rm -rf pulp-sdk
         shell: bash
 
