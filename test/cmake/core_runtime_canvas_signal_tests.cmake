@@ -1472,7 +1472,7 @@ if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
         TEST_SPEC "[standalone-sdl-events]")
     catch_discover_tests(pulp-test-standalone-contract-editor-sdl
         TEST_SPEC "[standalone-sdl-window]"
-        LABELS gui)
+        PROPERTIES LABELS gui)
 endif()
 
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or
