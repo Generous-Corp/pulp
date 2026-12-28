@@ -3,8 +3,8 @@
 
 The read-only half of moving to a Vellum release: list releases, pick the
 highest published non-prerelease tag, read the release's SHA256SUMS (and the
-vellum-gpu-runtime.sha256 sidecar for the gpu-runtime archive), and download an
-asset only if its bytes match the published digest. pulp.lock's updater and the
+gpu-runtime archive's own checksum file), and download an asset only if its
+bytes match the published digest. pulp.lock's updater and the
 configure-time SDK fetch (tools/scripts/bundle_vellum_sdk.py) both use it, so a
 release is judged the same way wherever it is consumed.
 
@@ -65,6 +65,15 @@ def sdk_asset_name(tag: str, platform: str = PLATFORM) -> str:
 
 def gpu_asset_name(tag: str, platform: str = PLATFORM) -> str:
     return f"vellum-gpu-runtime-{tag.removeprefix('v')}-{platform}.tar.gz"
+
+
+def gpu_checksum_names(platform: str = PLATFORM) -> tuple[str, str]:
+    """The checksum files that can list a gpu-runtime archive.
+
+    vellum-gpu-runtime.sha256 lists the darwin-arm64 archive. Each other
+    platform's archive has a checksum file named for that platform.
+    """
+    return GPU_SIDECAR, f"vellum-gpu-runtime-{platform}.sha256"
 
 
 def published_platforms(names: Iterable[str], tag: str) -> tuple[list[str], list[str]]:
@@ -214,8 +223,9 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
     """Read a release and its published checksums; downloads only the checksum files.
 
     The release must be immutable. SHA256SUMS must list the SDK archive. The
-    gpu-runtime archive's digest comes from SHA256SUMS, from the
-    vellum-gpu-runtime.sha256 sidecar, or both, and the two must agree. Every
+    gpu-runtime archive's digest comes from SHA256SUMS or a checksum file of
+    its own (gpu_checksum_names), and all that list it must agree. A file named
+    for the platform must list that platform's archive. Every
     asset used must be served from the release's own download URL and carry the
     sha256 digest GitHub records for it; the checksum files must hash to theirs,
     and each archive's must equal the checksum the release publishes.
@@ -235,7 +245,8 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         if name not in assets:
             raise Refusal(f"release {tag} has no {name} asset")
     canonical = download_url(tag, "")
-    for name in ("SHA256SUMS", sdk_name, gpu_name, GPU_SIDECAR):
+    sidecars = gpu_checksum_names(platform)
+    for name in ("SHA256SUMS", sdk_name, gpu_name, *sidecars):
         asset = assets.get(name)
         if asset is not None and asset.get("browser_download_url") != canonical + name:
             raise Refusal(f"{name} is not served from {canonical}")
@@ -264,17 +275,21 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
             raise Refusal(f"SHA256SUMS does not list {sdk_name}")
         digests[sdk_name] = sums[sdk_name]
     expected_gpu = {sums[gpu_name]} if gpu_name in sums else set()
-    if GPU_SIDECAR in assets:
-        side = parse_sums(text_of(GPU_SIDECAR))
-        if gpu_name in side:
-            expected_gpu.add(side[gpu_name])
+    for sidecar in sidecars:
+        if sidecar in assets:
+            side = parse_sums(text_of(sidecar))
+            if gpu_name in side:
+                expected_gpu.add(side[gpu_name])
+            elif sidecar != GPU_SIDECAR:
+                raise Refusal(f"{sidecar} does not list {gpu_name}")
     if len(expected_gpu) > 1:
-        raise Refusal(f"SHA256SUMS and {GPU_SIDECAR} disagree on {gpu_name}")
+        raise Refusal(f"SHA256SUMS and {' or '.join(sidecars)} disagree on {gpu_name}")
     if expected_gpu:
         digests[gpu_name] = next(iter(expected_gpu))
     elif need_gpu:
-        raise Refusal(f"neither SHA256SUMS nor {GPU_SIDECAR} lists {gpu_name}")
+        raise Refusal(f"neither SHA256SUMS nor {' or '.join(sidecars)} lists {gpu_name}")
     for name, digest in digests.items():
         if name in assets and recorded(name) != digest:
-            raise Refusal(f"{name}: SHA256SUMS says {digest}, GitHub records {recorded(name)}")
+            source = "SHA256SUMS" if name in sums else "its checksum file"
+            raise Refusal(f"{name}: {source} says {digest}, GitHub records {recorded(name)}")
     return Release(tag, assets, digests)

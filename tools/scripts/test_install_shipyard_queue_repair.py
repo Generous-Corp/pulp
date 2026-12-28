@@ -658,7 +658,3 @@ printf '%s' "$((clock + $1 + extra))" > "$root/clock"
 
 if __name__ == "__main__":
     unittest.main()
-
-
-if __name__ == "__main__":
-    unittest.main()
