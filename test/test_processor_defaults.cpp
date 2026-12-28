@@ -1836,3 +1836,17 @@ TEST_CASE("Nested state-load scopes leave independent edits to the outer scope",
     CHECK(processor.state_dirty_pending());
     processor.consume_state_dirty_flag();
 }
+
+TEST_CASE("Successful state loads keep a concurrent edit over a pending edge",
+          "[format][processor][state][dirty]") {
+    PlainProcessor processor;
+    processor.flag_state_dirty();
+    {
+        StateLoadScope loading(processor);
+        std::thread concurrent_edit([&] { processor.flag_state_dirty(); });
+        concurrent_edit.join();
+        loading.applied();
+    }
+    CHECK(processor.state_dirty_pending());
+    processor.consume_state_dirty_flag();
+}

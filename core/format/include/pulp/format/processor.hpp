@@ -824,6 +824,7 @@ public:
         if (detail::state_load_count.load(std::memory_order_relaxed) != 0 &&
             detail::state_loads_on_this_thread(this))
             return;
+        state_dirty_generation_.fetch_add(1, std::memory_order_relaxed);
         state_dirty_.store(true, std::memory_order_release);
     }
     bool consume_state_dirty_flag() noexcept {
@@ -831,6 +832,9 @@ public:
     }
     bool state_dirty_pending() const noexcept {
         return state_dirty_.load(std::memory_order_acquire);
+    }
+    std::uint64_t state_dirty_generation() const noexcept {
+        return state_dirty_generation_.load(std::memory_order_relaxed);
     }
 
     /// Process one buffer of audio. Called on the real-time audio thread.
@@ -1813,6 +1817,7 @@ class StateLoadScope {
     bool failed_ = false;
     bool applied_ = false;
     bool nested_ = false;
+    bool concurrent_pending_ = false;
 };
 
 /// Factory function type — plugins provide this to create processor instances.

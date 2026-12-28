@@ -76,7 +76,9 @@ StateLoadScope::StateLoadScope(Processor& processor) noexcept : processor_(proce
             slot.thread.store(std::this_thread::get_id(), std::memory_order_relaxed);
             detail::state_load_count.fetch_add(1, std::memory_order_relaxed);
             slot_ = &slot;
+            const auto generation = processor.state_dirty_generation();
             was_pending_ = processor.consume_state_dirty_flag();
+            concurrent_pending_ = processor.state_dirty_generation() != generation;
             return;
         }
     }
@@ -97,6 +99,8 @@ StateLoadScope::~StateLoadScope() {
     // consuming it would lose user work. A pending edge is also preserved
     // when the input contained no Pulp state at all.
     if ((!applied_ || failed_) && was_pending_)
+        processor_.flag_state_dirty();
+    if (concurrent_pending_)
         processor_.flag_state_dirty();
 }
 
