@@ -13,7 +13,9 @@
 #include <pulp/state/store.hpp>
 #include <pulp/vellum/editor.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,6 +61,97 @@ struct HostSize {
     std::uint32_t height;
 };
 
+// An editor whose limits, view and answers the test controls.
+class FakeEditor final : public pulp::format::Editor, public pulp::format::EditorNativeView {
+  public:
+    explicit FakeEditor(pulp::format::EditorContext& context) : context(context) {}
+    ~FakeEditor() override {
+        detach();
+    }
+    bool supports_parent(pulp::format::NativeParentKind) const override {
+        return true;
+    }
+    bool attach(const pulp::format::NativeParent& parent) override {
+        parent_ = (__bridge NSView*)parent.handle;
+        add_view();
+        return true;
+    }
+    void detach() override {
+        [view_ removeFromSuperview];
+        [view_ release];
+        view_ = nil;
+    }
+    void invalidate() override {
+        detach();
+    }
+    pulp::format::EditorSize size() const override {
+        return size_;
+    }
+    bool set_size(const pulp::format::EditorSize& size) override {
+        if (refuse)
+            return false;
+        size_ = clamped(size);
+        return true;
+    }
+    pulp::format::ViewSize size_hints() const override {
+        return {.preferred_width = 1000,
+                .preferred_height = 620,
+                .min_width = 100,
+                .min_height = 100,
+                .max_width = max_width,
+                .max_height = max_height};
+    }
+    void* native_view() const noexcept override {
+        return (__bridge void*)view_;
+    }
+    // A reload happens inside idle(), as the reloadable shell's does.
+    void idle() override {
+        if (!reload)
+            return;
+        reload = false;
+        NSView* const old = view_;
+        add_view();
+        [old removeFromSuperview];
+        [old release];
+        size_ = clamped(size_);
+    }
+
+    pulp::format::EditorContext& context;
+    std::uint32_t max_width = 2400;
+    std::uint32_t max_height = 1600;
+    bool refuse = false;
+    bool reload = false;
+
+  private:
+    void add_view() {
+        view_ = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size_.width, size_.height)];
+        [parent_ addSubview:view_];
+    }
+    pulp::format::EditorSize clamped(pulp::format::EditorSize size) const {
+        size.width = std::min(size.width, max_width);
+        size.height = std::min(size.height, max_height);
+        return size;
+    }
+    pulp::format::EditorSize size_{1000, 620, 1.0};
+    NSView* parent_ = nil;
+    NSView* view_ = nil;
+};
+
+class FakeFactory final : public pulp::format::EditorFactory {
+  public:
+    bool supports(pulp::format::EditorRole) const override {
+        return true;
+    }
+    std::unique_ptr<pulp::format::Editor> create(pulp::format::Processor&,
+                                                 pulp::format::EditorContext& context,
+                                                 pulp::format::EditorRole) override {
+        auto editor = std::make_unique<FakeEditor>(context);
+        last = editor.get();
+        return editor;
+    }
+    FakeEditor* last = nullptr;
+};
+
 struct Host {
     pulp::state::StateStore store;
     Processor processor;
@@ -66,8 +159,11 @@ struct Host {
     NSView* parent = nil;
     std::unique_ptr<pulp::format::ContractEditorSession> session;
 
+    std::function<bool(const pulp::format::EditorSize&)> on_request_resize;
+
     explicit Host(HostSize initial_parent, bool states_every_size = true,
-                  std::optional<HostSize> pre_attach_size = std::nullopt) {
+                  std::optional<HostSize> pre_attach_size = std::nullopt,
+                  pulp::format::EditorFactory* factory = nullptr) {
         window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, 2600, 1700)
                                              styleMask:NSWindowStyleMaskBorderless
                                                backing:NSBackingStoreBuffered
@@ -79,8 +175,12 @@ struct Host {
         pulp::format::ContractEditorSession::HostHooks hooks;
         hooks.host_states_every_size = states_every_size;
         hooks.host_sizes_parent_view = !states_every_size;
+        hooks.request_resize = [this](const pulp::format::EditorSize& size) {
+            return on_request_resize && on_request_resize(size);
+        };
         session = pulp::format::ContractEditorSession::create(
-            processor, store, *pulp::vellum::editor_factory<Root>(), std::move(hooks));
+            processor, store, factory ? *factory : *pulp::vellum::editor_factory<Root>(),
+            std::move(hooks));
         REQUIRE(session);
         if (pre_attach_size) {
             auto size = *pre_attach_size;
@@ -249,5 +349,66 @@ TEST_CASE("a constrained editor survives fractional parent bounds", "[editor-hos
         host.host_resizes_view_fractional(500.5, 300.5);
         CHECK(host.view_size().width == 760.0);
         CHECK(host.view_size().height == 420.0);
+    }
+}
+
+TEST_CASE("a replaced editor view takes the size the new editor can hold",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        FakeFactory factory;
+        Host host({1000, 620}, true, std::nullopt, &factory);
+        host.host_resizes_view({1400, 900});
+        host.host_states_size({1400, 900});
+        REQUIRE(host.view_frame() == filling({1400, 900}));
+        factory.last->max_width = 1200;
+        factory.last->max_height = 800;
+        factory.last->reload = true;
+        host.session->tick();
+        REQUIRE(host.parent.subviews.count == 1);
+        CHECK(host.view_size().width == 1200.0);
+        CHECK(host.view_size().height == 800.0);
+    }
+}
+
+TEST_CASE("an editor that clamps its own resize request keeps that size in the frame",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        FakeFactory factory;
+        Host host({1000, 620}, true, std::nullopt, &factory);
+        factory.last->max_width = 1200;
+        factory.last->max_height = 800;
+        std::uint32_t reported_width = 0;
+        std::uint32_t reported_height = 0;
+        host.on_request_resize = [&](const pulp::format::EditorSize& size) {
+            host.host_resizes_view({size.width, size.height});
+            std::uint32_t width = size.width;
+            std::uint32_t height = size.height;
+            bool snapped = false;
+            const bool applied = host.session->set_host_size(width, height, snapped);
+            reported_width = width;
+            reported_height = height;
+            return applied;
+        };
+        REQUIRE(factory.last->context.request_resize({1400, 900, 1.0}));
+        CHECK(reported_width == 1200);
+        CHECK(reported_height == 800);
+        CHECK(host.view_size().width == 1200.0);
+        CHECK(host.view_size().height == 800.0);
+    }
+}
+
+TEST_CASE("an editor view keeps the editor's size when the editor refuses the host's",
+          "[editor-host][view-fill]") {
+    @autoreleasepool {
+        FakeFactory factory;
+        Host host({1000, 620}, true, std::nullopt, &factory);
+        factory.last->refuse = true;
+        host.host_resizes_view({1400, 900});
+        std::uint32_t width = 1400;
+        std::uint32_t height = 900;
+        bool snapped = false;
+        CHECK_FALSE(host.session->set_host_size(width, height, snapped));
+        CHECK(host.view_size().width == 1000.0);
+        CHECK(host.view_size().height == 620.0);
     }
 }
