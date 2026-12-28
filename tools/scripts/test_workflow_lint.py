@@ -481,8 +481,16 @@ def _may_be_full(step: dict) -> bool:
     return not all(depth.isdigit() and int(depth) > 0 for depth in depths)
 
 
-def _without(step: dict, *keys: str) -> dict:
-    return {key: value for key, value in step.items() if key not in keys}
+def _same_run(step: dict, *own: str) -> str:
+    """What GitHub runs for this step, without its `own` keys: the action's owner and name and the
+    names of its inputs have no case, its ref has. The loader reads each value as the text GitHub gets."""
+    said = {key: value for key, value in step.items() if key not in own}
+    action, at, ref = str(step.get("uses", "")).strip().partition("@")
+    said["uses"] = action.lower() + at + ref
+    for key, fold in (("with", str.lower), ("env", str)):
+        # A sorted list, so that two spellings of one input stay two.
+        said[key] = sorted([fold(str(name)), value] for name, value in (step.get(key) or {}).items())
+    return json.dumps(said, sort_keys=True)
 
 
 def retried_checkout(steps: list[dict], index: int) -> bool:
@@ -493,8 +501,8 @@ def retried_checkout(steps: list[dict], index: int) -> bool:
         _is_checkout(step) and "if" not in step and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
         and _limit(step) and _limit(again) and "continue-on-error" not in again
         and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
-        and _without(again, "name", "if", "timeout-minutes")
-        == _without(step, "name", "id", "continue-on-error", "timeout-minutes")
+        and _same_run(again, "name", "if", "timeout-minutes")
+        == _same_run(step, "name", "id", "continue-on-error", "timeout-minutes")
     )
 
 
@@ -582,6 +590,9 @@ class QueueJobLimitTests(unittest.TestCase):
         same = "{env: {GIT_LFS_SKIP_SMUDGE: 1}, "
         self.assertEqual(self.problems(head + self.CHECKOUT.replace("{id:", same + "id:")
                                        + self.AGAIN.replace("{if:", same + "if:")), [])
+        for said, again in (("actions/checkout@v7", "Actions/Checkout@v7"), ("fetch-depth: 0", "Fetch-Depth: '0'")):
+            with self.subTest(again=again):
+                self.assertEqual(self.problems(head + self.CHECKOUT + self.AGAIN.replace(said, again)), [])
         shallow = "      - {uses: actions/checkout@v7}\n"
         self.assertEqual(self.problems(head + shallow), [])
         for steps in (
@@ -598,6 +609,13 @@ class QueueJobLimitTests(unittest.TestCase):
             # Another Git environment makes it another checkout, on either side.
             self.CHECKOUT + self.AGAIN.replace("{if:", "{env: {GIT_CONFIG_COUNT: 1}, if:"),
             self.CHECKOUT.replace("{id:", "{env: {GIT_LFS_SKIP_SMUDGE: 1}, id:") + self.AGAIN,
+            # GitHub hands over "true" and "1"; Python calls the two values equal.
+            self.CHECKOUT.replace("{id:", "{env: {A: true}, id:") + self.AGAIN.replace("{if:", "{env: {A: 1}, if:"),
+            self.CHECKOUT.replace("fetch-depth: 0", "fetch-depth: 0, lfs: true")
+            + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, lfs: 1"),
+            # The names of environment variables and refs do have a case.
+            self.CHECKOUT.replace("{id:", "{env: {A: 1}, id:") + self.AGAIN.replace("{if:", "{env: {a: 1}, if:"),
+            self.CHECKOUT + self.AGAIN.replace("@v7", "@V7"),
             # A first checkout that may be skipped leaves the retry as the only try.
             self.CHECKOUT.replace("{id: checkout,", "{if: false, id: checkout,") + self.AGAIN,
             # A retry that belongs to no checkout, and one that follows another step.

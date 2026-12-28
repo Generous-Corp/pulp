@@ -9,6 +9,7 @@ own-branch ignore is exercised exactly as in CI.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -252,11 +253,13 @@ class WorkflowWiringTest(unittest.TestCase):
                 self.assertGreater(checkout.get("timeout-minutes", 0), 0)
                 self.assertEqual(step.get("if"),
                                  "steps.checkout.outcome != 'success'")
-                # Apart from the keys that make them a pair, both say the same.
+                # Apart from the keys that make them a pair, this one frozen pair is
+                # written alike. JSON keeps `true` and `1` apart, which Python's == does not.
                 self.assertEqual(
-                    {key: value for key, value in step.items() if key not in ("name", "if")},
-                    {key: value for key, value in checkout.items()
-                     if key not in ("name", "id", "continue-on-error")})
+                    json.dumps({key: value for key, value in step.items()
+                                if key not in ("name", "if")}, sort_keys=True),
+                    json.dumps({key: value for key, value in checkout.items()
+                                if key not in ("name", "id", "continue-on-error")}, sort_keys=True))
                 continue
             if name == ADVISORY_STEP_NAME:
                 self.assertEqual(
@@ -292,6 +295,12 @@ class WorkflowWiringTest(unittest.TestCase):
                     steps = [dict(step) for step in self.steps]
                     steps[which][key] = value
                     self._assert_merge_group_steps_unchanged(steps)
+        for key in ("env", "with"):
+            with self.subTest(typed=key), self.assertRaises(AssertionError):
+                steps = [dict(step) for step in self.steps]
+                for which, value in ((at - 1, True), (at, 1)):
+                    steps[which][key] = {**(steps[which].get(key) or {}), "lfs": value}
+                self._assert_merge_group_steps_unchanged(steps)
         # Moved to the front, with its checkout last: a list index of -1 would call that a pair.
         with self.assertRaises(AssertionError):
             self._assert_merge_group_steps_unchanged(
