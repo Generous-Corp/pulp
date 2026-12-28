@@ -837,7 +837,12 @@ macOS.
   approval and a full macOS run"); remove auto-merge and get a trusted APPROVE.
   `macos-ci-deferred-disarm.yml` also disarms any PR still armed when a
   `deferred` run completes, and dequeues it if it is already queued.
-- **A red contract lane is a real failure** of a pr-fast or pr-guard check.
+- **The contract lane also runs the script tests the diff reaches**
+  (`Test the scripts this pull request reaches`, `pr_head_affected_tests.py
+  --configured-only`, no build, three minutes). The job's summary page names
+  each test it left out. A failure marked `may already fail on main; check main
+  first` could not be compared with the base: check it there before you edit.
+- **A red contract lane is a real failure** of a pr-fast, pr-guard or script check.
   Fix it on the PR; it is exactly what would otherwise eject a batch. If the
   failing check needs a built target, add it to `PULP_PR_FAST_NEEDS_BUILD` in
   `test/cmake/pr_fast_tests.cmake`.
