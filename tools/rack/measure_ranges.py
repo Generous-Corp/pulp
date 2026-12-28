@@ -50,7 +50,7 @@ import param_units
 
 
 class CoreMidiUnavailable(RuntimeError):
-    """CoreMIDI could not be held for the complete headless run."""
+    """CoreMIDI could not be acquired before launching Rack."""
 
 
 def _load_coremidi_frameworks():
@@ -110,10 +110,14 @@ def coremidi_hold():
     try:
         yield
     finally:
-        result = midi.MIDIClientDispose(client)
-        if result != 0:
-            raise CoreMidiUnavailable(
-                f"CoreMIDI client cleanup failed ({result}, client={client})")
+        try:
+            result = midi.MIDIClientDispose(client)
+        except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+            print(f"CoreMIDI client cleanup raised: {exc}", file=sys.stderr)
+        else:
+            if result != 0:
+                print(f"CoreMIDI client cleanup failed ({result}, client={client})",
+                      file=sys.stderr)
 
 # Pro before Free, because a machine with both is a machine where Pro is the
 # one being used. Overridable, because neither is guaranteed to be the build
@@ -773,12 +777,9 @@ def _run_rack_attempts(rack: str, patch: str, scan_window: float,
 
 def run_rack(rack: str, patch: str, scan_window: float,
              attempts: int = ATTEMPTS) -> tuple[str, str]:
-    """Preflight CoreMIDI, then run the existing bounded launch policy."""
-    try:
-        with coremidi_hold():
-            return _run_rack_attempts(rack, patch, scan_window, attempts)
-    except CoreMidiUnavailable as exc:
-        return "", f"CoreMIDI preflight failed before Rack launch: {exc}"
+    """Run Rack with a CoreMIDI client, or raise CoreMidiUnavailable before launch."""
+    with coremidi_hold():
+        return _run_rack_attempts(rack, patch, scan_window, attempts)
 
 
 def round_trip_faults(portmap: dict, tolerance: float = 1e-4) -> list[str]:
@@ -894,7 +895,12 @@ def main(argv: list[str]) -> int:
         before = measured(read_portmap(), plugin)
         print(f"{plugin}: placing {len(models)} modules and the scanner "
               f"— headless Rack opens an audio device briefly", flush=True)
-        batch = measure_batch(rack, plugin, models, scan_window)
+        try:
+            batch = measure_batch(rack, plugin, models, scan_window)
+        except CoreMidiUnavailable as exc:
+            print(f"{plugin}: CoreMIDI preflight failed before Rack launch: {exc}",
+                  file=sys.stderr)
+            return 2
 
         if batch.skipped:
             failures.append(f"{plugin}: crashed Rack and were written to the "
