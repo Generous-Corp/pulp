@@ -1356,8 +1356,10 @@ class Lv2Slot final : public PluginSlot {
     }
 
     // time:Position goes out on the first block, when the play state, tempo,
-    // or meter changes, and when the position is not where the previous block
-    // left it (a locate or a loop wrap).
+    // or meter changes, when the host's bar start moves or comes and goes, and
+    // when the position is not where the previous block left it (a locate or a
+    // loop wrap). A plug-in cannot count on to the next bar line by itself: the
+    // host may have changed meter there.
     bool transport_needs_send(const format::ProcessContext& t) const {
         if (!transport_sent_ || t.transport_jump || t.transport_changed || t.tempo_changed ||
             t.time_sig_changed)
@@ -1365,7 +1367,16 @@ class Lv2Slot final : public PluginSlot {
         if (t.is_playing != last_playing_ || t.tempo_bpm != last_tempo_ ||
             t.time_sig_numerator != last_num_ || t.time_sig_denominator != last_den_)
             return true;
+        const bool has_bar_start = has_host_bar_start(t);
+        if (has_bar_start != last_has_bar_start_ ||
+            (has_bar_start && std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6))
+            return true;
         return t.position_samples != expected_frame_;
+    }
+
+    static bool has_host_bar_start(const format::ProcessContext& t) {
+        return t.has_transport(format::TransportField::BarStart) &&
+               std::isfinite(t.bar_start_beats);
     }
 
     void note_transport_sent(const format::ProcessContext& t, int num_samples) {
@@ -1374,6 +1385,8 @@ class Lv2Slot final : public PluginSlot {
         last_tempo_ = t.tempo_bpm;
         last_num_ = t.time_sig_numerator;
         last_den_ = t.time_sig_denominator;
+        last_has_bar_start_ = has_host_bar_start(t);
+        last_bar_start_ = last_has_bar_start_ ? t.bar_start_beats : 0.0;
         expected_frame_ = t.position_samples + (t.is_playing ? num_samples : 0);
     }
 
@@ -1393,7 +1406,7 @@ class Lv2Slot final : public PluginSlot {
         const double unit_beats = t.position_beats * static_cast<double>(den) / 4.0;
         const double bar = std::floor(unit_beats / num);
         const double bar_beat =
-            t.has_transport(F::BarStart) && std::isfinite(t.bar_start_beats)
+            has_host_bar_start(t)
                 ? unit_beats - t.bar_start_beats * static_cast<double>(den) / 4.0
                 : unit_beats - bar * num;
         LV2_Atom_Forge_Frame obj;
@@ -1558,6 +1571,8 @@ class Lv2Slot final : public PluginSlot {
     double last_tempo_ = 0.0;
     int last_num_ = 0;
     int last_den_ = 0;
+    bool last_has_bar_start_ = false;
+    double last_bar_start_ = 0.0;
     std::int64_t expected_frame_ = 0;
 };
 

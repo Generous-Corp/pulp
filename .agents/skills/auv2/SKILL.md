@@ -1879,8 +1879,9 @@ beat 0. A scheduled-parameter slice advances `position_beats`, so
 `apply_host_callbacks_to_process_context` drops `TransportField::BarStart` once
 a slice may have left that bar; it never computes the next bar line.
 
-REAPER (7.86) counts this downbeat in denominator beats: in 7/8 it moves on by
-7 quarter notes per bar, not 3.5, so from the second bar it is ahead of the
-playhead. `au_current_bar_start` steps it back by whole bars for denominators
-above 4. Do not widen that to quarter or half meters: there the excess is not a
-whole number of bars. AU v3 is not adjusted; REAPER's AU v3 was not measured.
+REAPER (7.86) sends the sum of the numerators of all earlier bars, as if each
+beat were a quarter note. After any 7/8 or 2/2 bar the value is off for the rest
+of the song, 4/4 included, and it can still land inside the current bar, where
+the containment check accepts it. Do not fold it back by whole bars: that is
+wrong once a second such meter follows. The adapter drops the field when the
+runtime context names REAPER. AU v3 is not adjusted; REAPER's AU v3 was not measured.

@@ -28,6 +28,7 @@
 #include <mach/mach_time.h>
 #include <pulp/format/au_factory_presets.hpp>
 #include <pulp/format/detail/host_sample_position.hpp>
+#include <pulp/format/host_type.hpp>
 
 #include <pulp/format/processor.hpp>
 #include <pulp/format/state_restore_gate.hpp>
@@ -211,28 +212,6 @@ private:
     std::atomic<bool> written_since_session_start_{false};
 };
 
-/// The start of the current bar from a downbeat that may be miscounted.
-///
-/// REAPER moves the AU downbeat on by the meter's numerator for each bar: in
-/// 7/8 by 7 quarter notes where a bar is 3.5. From the second bar on, the value
-/// is ahead of the playhead, which no bar start can be. For a denominator above
-/// 4 the excess is a whole number of bars, so the current bar's line is that
-/// many bars below the value sent. Anything else is returned as it came.
-inline double au_current_bar_start(const ProcessContext& ctx, double downbeat) noexcept {
-    const int numerator = ctx.time_sig_numerator;
-    const int denominator = ctx.time_sig_denominator;
-    if (!std::isfinite(downbeat) || !ctx.has_transport(TransportField::BeatPosition) ||
-        !ctx.has_transport(TransportField::TimeSignature) || numerator <= 0 || denominator <= 4 ||
-        denominator % 4 != 0)
-        return downbeat;
-    constexpr double kTolerance = 1.0e-5;
-    const double ahead = downbeat - ctx.position_beats;
-    if (!(ahead > kTolerance))
-        return downbeat;
-    const double bar_length = 4.0 * numerator / denominator;
-    return downbeat - std::ceil((ahead - kTolerance) / bar_length) * bar_length;
-}
-
 /// Populate AU v2 render-context transport metadata from host callbacks and
 /// derive per-block playhead change flags. The AU v2 SDK only exposes these
 /// callbacks through AUBase during render, but keeping the mapping here lets
@@ -245,9 +224,13 @@ inline double au_current_bar_start(const ProcessContext& ctx, double downbeat) n
 /// is known) before the playhead diff runs; a stopped transport stays where the
 /// host left it. An effect that splits a render into scheduled-parameter
 /// slices therefore reports each slice as following the one before it.
+///
+/// REAPER's downbeat is not used, so `bar_start_beats` stays unavailable when
+/// `host` is REAPER.
 inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const ausdk::AUBase& unit,
                                                     detail::PlayheadSnapshot& previous,
-                                                    UInt32 slice_offset = 0) noexcept {
+                                                    UInt32 slice_offset = 0,
+                                                    HostType host = HostType::Unknown) noexcept {
     Float64 beat = 0.0;
     Float64 tempo = 0.0;
     if (unit.CallHostBeatAndTempo(&beat, &tempo) == noErr) {
@@ -277,7 +260,12 @@ inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const a
             ctx.time_sig_denominator = static_cast<int>(ts_denom);
             ctx.transport_validity.set(TransportField::TimeSignature);
         }
-        detail::set_host_bar_start(ctx, au_current_bar_start(ctx, current_measure_downbeat));
+        // REAPER adds the meter's numerator, taken as quarter notes, for every
+        // bar since the start of the song. After any bar of 7/8 or 2/2 its
+        // downbeat is off, in later 4/4 bars too, and it can still fall inside
+        // the current bar. One block cannot tell a right value from a wrong one.
+        if (host != HostType::Reaper)
+            detail::set_host_bar_start(ctx, current_measure_downbeat);
     }
 
     Boolean is_playing = false;

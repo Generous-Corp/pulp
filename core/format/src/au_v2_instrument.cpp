@@ -688,7 +688,8 @@ OSStatus PulpAUInstrument::Render(AudioUnitRenderActionFlags& ioActionFlags,
         GetOutput(0)->GetStreamFormat().mSampleRate,
         static_cast<int>(inNumberFrames), offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, 0,
+                                            processor_->runtime_context().host.type);
     block_timing_.publish(ctx, &inTimeStamp, 0);
 
     // Input bus views from the cached descriptor: the main input (index 0)

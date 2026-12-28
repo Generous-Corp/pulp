@@ -1731,11 +1731,12 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
     REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0,
                                        &callbacks, sizeof(callbacks)) == noErr);
     using pulp::format::TransportField;
+    auto host = pulp::format::HostType::Unknown;
     const auto render = [&](UInt32 slice_offset) {
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, 64);
         pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  slice_offset);
+                                                                  slice_offset, host);
         return ctx;
     };
 
@@ -1767,12 +1768,36 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
         transport.measure_downbeat = stale;
         REQUIRE_FALSE(render(0).has_transport(TransportField::BarStart));
     }
-    // REAPER's eighths-counted downbeat, through the callbacks.
+    // Values REAPER 7.86 sends an AU. It counts each bar as its numerator in
+    // quarter notes, and the error stays after the meter changes back.
+    struct Sent {
+        float numerator;
+        UInt32 denominator;
+        double beat, downbeat;
+    };
+    host = pulp::format::HostType::Reaper;
+    for (const auto& sent : {Sent{2, 2, 21.0, 18.0},   // true line 20, yet inside the bar
+                             Sent{7, 8, 20.0, 23.0},   // true line 19.5
+                             Sent{5, 8, 33.75, 49.0},  // true line 32.5
+                             Sent{4, 4, 41.0, 64.0},   // true line 40
+                             Sent{4, 4, 5.0, 4.0}}) {  // right, but not provably
+        CAPTURE(sent.numerator, sent.denominator, sent.beat);
+        transport.time_sig_numerator = sent.numerator;
+        transport.time_sig_denominator = sent.denominator;
+        transport.beat = sent.beat;
+        transport.measure_downbeat = sent.downbeat;
+        const auto unknown = render(0);
+        REQUIRE_FALSE(unknown.has_transport(TransportField::BarStart));
+        REQUIRE(unknown.bar_start_beats == 0.0);
+    }
+    // The same fields from a host that counts correctly.
+    host = pulp::format::HostType::LogicPro;
     transport.time_sig_numerator = 7.0f;
     transport.time_sig_denominator = 8;
-    transport.beat = 20.097333;
-    transport.measure_downbeat = 23.0;
+    transport.beat = 20.0;
+    transport.measure_downbeat = 19.5;
     REQUIRE(render(0).bar_start_beats == 19.5);
+    host = pulp::format::HostType::Unknown;
     transport.time_sig_numerator = 3.0f;
     transport.time_sig_denominator = 4;
 
@@ -1794,33 +1819,6 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
     REQUIRE(crossed.position_beats > 7.0);
     REQUIRE_FALSE(crossed.has_transport(TransportField::BarStart));
     REQUIRE(crossed.bar_start_beats == 0.0);
-}
-
-// Values REAPER 7.86 sends an AU with 4/4 changing to 7/8 at beat 16: the
-// downbeat moves on by 7 per bar.
-TEST_CASE("AU downbeat counted in eighths still gives the current bar's line",
-          "[au][auv2][transport][bar-start]") {
-    using pulp::format::TransportField;
-    pulp::format::ProcessContext ctx;
-    ctx.time_sig_numerator = 7;
-    ctx.time_sig_denominator = 8;
-    ctx.transport_validity.set(TransportField::BeatPosition);
-    ctx.transport_validity.set(TransportField::TimeSignature);
-    const auto start = [&](double beat, double downbeat) {
-        ctx.position_beats = beat;
-        return pulp::format::au::au_current_bar_start(ctx, downbeat);
-    };
-    CHECK(start(16.5, 16.0) == 16.0);      // the bar of the change is right
-    CHECK(start(20.097333, 23.0) == 19.5); // bar 6
-    CHECK(start(19.5, 23.0) == 19.5);      // on its line
-    CHECK(start(31.0, 44.0) == 30.0);      // bar 9
-    CHECK(start(20.097333, 19.5) == 19.5); // a host that counts correctly
-    CHECK(start(20.097333, 16.0) == 16.0); // stale: left for the caller to refuse
-    ctx.time_sig_numerator = 6;
-    CHECK(start(19.5, 22.0) == 19.0);
-    ctx.time_sig_numerator = 3;
-    ctx.time_sig_denominator = 4;
-    CHECK(start(5.0, 8.0) == 8.0); // quarter meters are never adjusted
 }
 
 TEST_CASE("AU v3 publishes the bar start the musical context reports",

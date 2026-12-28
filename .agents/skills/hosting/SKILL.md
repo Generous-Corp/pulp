@@ -3885,4 +3885,6 @@ data member for it. Reference: `docs/reference/runtime-environment.md`.
 Each slot sends `bar_start_beats` when `TransportField::BarStart` is set, and
 otherwise keeps counting bars of the current meter from beat 0. The formats
 have no way to say which it was, so a Pulp plug-in nested in a Pulp host marks
-either one as host-supplied.
+either one as host-supplied. LV2 sends `time:Position` only on a change, so
+`transport_needs_send` must count a moved bar start as one; otherwise the
+plug-in loses it at the next bar line.

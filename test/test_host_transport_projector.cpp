@@ -755,6 +755,12 @@ TEST_CASE("host bar start survives projection back into a ProcessContext",
     const auto nested = project();
     REQUIRE(nested.has_transport(format::TransportField::BarStart));
     REQUIRE(nested.bar_start_beats == 4.0);
+
+    // No tempo, so no host beat clock: the nested position comes from the
+    // session tempo map and the host's bar start is on another timeline.
+    context.transport_validity.set(format::TransportField::Tempo, false);
+    context.position_samples += 64;
+    REQUIRE_FALSE(project().has_transport(format::TransportField::BarStart));
 }
 
 TEST_CASE("host bar start follows a loop wrap only into the reported bar",

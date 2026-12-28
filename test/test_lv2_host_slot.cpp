@@ -876,3 +876,42 @@ TEST_CASE("LV2 slot sends time:barBeat from the host bar start when it has one",
     block.run(*slot, ctx);
     REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(5.0f, 1e-4f));
 }
+
+TEST_CASE("LV2 slot resends time:Position when the host bar start moves",
+          "[host][lv2][slot][lilv][transport][bar-start]") {
+    auto slot = load();
+    REQUIRE(slot->prepare(kRate, kFrames));
+    Block block;
+    using F = fmt::TransportField;
+    std::int64_t frame = 48000;
+    auto ctx = transport(5.0, true, frame);
+    for (auto field : {F::Playing, F::BeatPosition, F::TimeSignature, F::SamplePosition})
+        ctx.transport_validity.set(field);
+    // Continuous playback: each block starts where the last one ended.
+    const auto play = [&](double beats) {
+        ctx.position_beats = beats;
+        ctx.position_samples = frame;
+        block.run(*slot, ctx);
+        frame += kFrames;
+        return slot->get_parameter(kTimeMessages);
+    };
+
+    REQUIRE_THAT(play(5.0), WithinAbs(1.0f, 1e-6f));
+    REQUIRE_THAT(play(5.1), WithinAbs(1.0f, 1e-6f));
+
+    // The host starts to report it, then holds it for the rest of the bar.
+    ctx.transport_validity.set(F::BarStart);
+    ctx.bar_start_beats = 5.0;
+    REQUIRE_THAT(play(5.2), WithinAbs(2.0f, 1e-6f));
+    REQUIRE_THAT(play(7.9), WithinAbs(2.0f, 1e-6f));
+
+    // The next bar line.
+    ctx.bar_start_beats = 8.0;
+    REQUIRE_THAT(play(8.5), WithinAbs(3.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(1.0f, 1e-4f));
+    REQUIRE_THAT(play(8.6), WithinAbs(3.0f, 1e-6f));
+
+    // The host stops reporting it.
+    ctx.transport_validity.set(F::BarStart, false);
+    REQUIRE_THAT(play(8.7), WithinAbs(4.0f, 1e-6f));
+}

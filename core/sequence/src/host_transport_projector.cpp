@@ -288,10 +288,11 @@ HostTransportProjector::project(const format::ProcessContext& context,
         range.bar_start = bar_at_tick(range.timeline_tick_start, meter);
         // The host described the block's first frame. A range that starts
         // later (after a loop wrap) keeps it only if it begins in that bar.
-        if (context.has_transport(format::TransportField::BarStart) &&
+        // Without the host's beat clock this range's position comes from the
+        // session tempo map, a timeline the host's bar start is not on.
+        if (use_host_beat_clock && context.has_transport(format::TransportField::BarStart) &&
             std::isfinite(context.bar_start_beats)) {
             const double into_bar = host_beat_start - context.bar_start_beats;
-            // False for the NaN a projection without a host beat clock passes.
             const bool in_bar =
                 into_bar > -1.0e-9 && into_bar < 4.0 * meter.numerator / meter.denominator - 1.0e-9;
             if (offset == 0 || in_bar) {

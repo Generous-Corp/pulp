@@ -1243,7 +1243,8 @@ OSStatus PulpAUEffect::ProcessBufferLists(AudioUnitRenderActionFlags& ioActionFl
         GetSampleRate(), static_cast<int>(inFramesToProcess),
         offline_render_.offline());
 
-    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, slice_frame_offset_);
+    apply_host_callbacks_to_process_context(ctx, *this, playhead_prev_, slice_frame_offset_,
+                                            processor_->runtime_context().host.type);
     block_timing_.publish(ctx, has_render_time_ ? &render_time_ : nullptr, slice_frame_offset_);
 
     // A normal AU render has no scheduled events, while ProcessScheduledSlice

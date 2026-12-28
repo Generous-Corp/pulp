@@ -259,7 +259,8 @@ struct ProcessContext {
     /// pre-roll. Meaningful only when `has_transport(TransportField::BarStart)`
     /// is true, and only ever set from what the host reported: unlike `bar`,
     /// no adapter derives it from the meter, so it stays correct after a
-    /// time-signature change the processor never saw. A value the playhead does
+    /// time-signature change the processor never saw. (A Pulp host that has no
+    /// bar start itself sends hosted plug-ins one counted from beat 0.) A value the playhead does
     /// not lie in, when position and meter are known, is left unavailable.
     /// Sources: VST3
     /// `barPositionMusic`; AU `currentMeasureDownBeat`; CLAP `bar_start`; LV2

@@ -1087,6 +1087,10 @@ computes it from the meter. When position and meter are known, a reported value
 is accepted only if the playhead lies in the bar it starts, so a stale or
 unfilled downbeat is left unavailable.
 
+REAPER sends Audio Units a wrong downbeat after any bar that is not counted in
+quarter notes, such as 7/8 or 2/2. One block cannot show whether it is right, so
+AU v2 leaves the bar start unavailable in REAPER.
+
 | Format | Source |
 |--------|--------|
 | VST3 | `barPositionMusic`, while `kBarPositionValid` is set |

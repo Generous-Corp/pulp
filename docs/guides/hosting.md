@@ -470,7 +470,9 @@ CLAP plugin gets a null transport and a VST3 plug-in gets a free-running sample
 clock with no musical fields. The bar start sent to CLAP, VST3, LV2
 (`time:barBeat`) and AU v3 plug-ins is `bar_start_beats` when the context marks
 `TransportField::BarStart`. Without it the slot counts bars of the current
-meter from beat 0, and a hosted plug-in cannot tell the two apart.
+meter from beat 0, and a hosted plug-in cannot tell the two apart. The bar number
+is always counted from beat 0, so after a meter change it does not match the bar
+start; place bar lines from the bar start alone.
 
 ### Buses and sidechain
 
