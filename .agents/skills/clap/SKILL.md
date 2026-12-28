@@ -445,8 +445,8 @@ round-trip parity is trivial to test.
 can be raised with no `process()` running and no editor, so
 `detail::StateDirtyWatch` (`main_thread_timer.hpp`) polls it on the main thread
 and calls `request_callback`; `clap_on_main_thread` consumes it and marks.
-`state_load` runs inside a `RestoreScope` so a flag raised while loading is
-dropped. `clap_destroy` stops the watch first. The posted block cannot be
+`state_load` runs inside a `StateLoadScope`, so a flag raised on the loading
+thread is ignored and one raised by `process()` meanwhile is kept. `clap_destroy` stops the watch first. The posted block cannot be
 withdrawn; it is safe after unload only because dyld keeps a binary with thread
 locals mapped (`test_clap_unload.cpp`). Without a main-thread dispatcher
 backend (non-mac today) delivery depends on `process()` asking for the callback.

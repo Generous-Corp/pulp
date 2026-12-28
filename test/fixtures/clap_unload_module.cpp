@@ -17,7 +17,10 @@ class UnloadProbeProcessor final : public pulp::format::Processor {
         return d;
     }
     void define_parameters(pulp::state::StateStore&) override {}
-    void prepare(const pulp::format::PrepareContext&) override {}
+    // A change to report, so the test can see the unsaved-state check run.
+    void prepare(const pulp::format::PrepareContext&) override {
+        flag_state_dirty();
+    }
     void process(pulp::audio::BufferView<float>& out, const pulp::audio::BufferView<const float>&,
                  pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
                  const pulp::format::ProcessContext&) override {

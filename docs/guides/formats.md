@@ -37,10 +37,11 @@ property, so an AU project is not marked unsaved there (measured in REAPER
 signals REAPER takes from an AU name a parameter, and they write automation in
 touch and latch modes and add an undo step, so Pulp sends none of them.
 
-A flag raised while the host is loading state is dropped, so opening a project
-does not mark it modified. A load that fails keeps an earlier unreported change.
-The adapters cannot recognise a flag raised later by work that a load started,
-so do not raise it there.
+While the host is loading state, a flag raised on the loading thread is ignored,
+so opening a project does not mark it modified. One raised on another thread
+meanwhile, such as from `process()`, counts as an edit and is kept. The adapters
+cannot tell when another thread is only finishing work that a load started, so
+do not raise it there. A load that fails keeps an earlier unreported change.
 
 ## CLAP
 

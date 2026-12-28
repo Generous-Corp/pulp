@@ -97,6 +97,10 @@ public:
 
     OSStatus Initialize() override;
     void Cleanup() override;
+    /// The last call before a host disposes of the unit, on whichever thread
+    /// it uses: the unsaved-state check on the main thread ends here, before
+    /// Cleanup() and the destructors take the unit apart under it.
+    void PreDestructor() override;
 
     /// A host reset breaks the timeline the Processor last saw, so the next
     /// observed block reports `ProcessContext::timing.discontinuity`.

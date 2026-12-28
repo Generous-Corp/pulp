@@ -365,11 +365,15 @@ class TestVst3Processor : public pulp::format::Processor {
         plugin_state.assign(data.begin(), data.end());
         if (flag_dirty_on_restore)
             flag_state_dirty();
+        if (edit_during_restore)
+            std::thread([this] { flag_state_dirty(); }).join();
         return !refuse_restore;
     }
 
     bool flag_dirty_on_restore = false;
     bool refuse_restore = false;
+    // An edit made on another thread while the host is loading.
+    bool edit_during_restore = false;
     std::function<void()> during_process;
     bool normalize_gain_writes = false;
     pulp::state::ListenerToken normalizer;
@@ -7482,6 +7486,17 @@ TEST_CASE("VST3 does not mark the project dirty for a state load", "[vst3][state
     saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
     REQUIRE(processor.setState(&saved) == Steinberg::kResultFalse);
     REQUIRE(test_processor->state_dirty_pending());
+
+    // An edit made on another thread meanwhile is kept, taken load or not.
+    test_processor->edit_during_restore = true;
+    for (const bool refuse : {true, false}) {
+        CAPTURE(refuse);
+        (void)test_processor->consume_state_dirty_flag();
+        test_processor->refuse_restore = refuse;
+        saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+        REQUIRE((processor.setState(&saved) == Steinberg::kResultOk) == !refuse);
+        REQUIRE(test_processor->state_dirty_pending());
+    }
 
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }

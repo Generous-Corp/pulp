@@ -68,6 +68,7 @@
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
+#include <optional>
 #include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
@@ -2530,7 +2531,9 @@ struct PulpWeakUnit {
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {
-    pulp::format::detail::StateDirtyWatch::RestoreScope loading(_stateDirty);
+    std::optional<pulp::format::StateLoadScope> loading;
+    if (_bridge.processor)
+        loading.emplace(*_bridge.processor);
     [super setFullState:fullState];
     NSData *nsData = fullState[@"pulpState"];
     if (nsData && _bridge.processor) {
@@ -2543,7 +2546,7 @@ struct PulpWeakUnit {
         if (!pulp::format::plugin_state_io::deserialize({bytes, nsData.length},
                                                         _bridge.store,
                                                         *_bridge.processor)) {
-            loading.failed();
+            loading->failed();
             pulp::runtime::log_warn("AU: failed to restore plugin state");
         }
     }

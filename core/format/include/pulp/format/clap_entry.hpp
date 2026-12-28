@@ -36,6 +36,7 @@
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -372,7 +373,7 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     // thread for the length of that work.
     bool ok = false;
     // Covers the reconcile tick below too: neither is an edit by the user.
-    std::optional<detail::StateDirtyWatch::RestoreScope> loading(std::in_place, self->state_dirty);
+    std::optional<StateLoadScope> loading(std::in_place, *self->processor);
     {
         auto restore_lock = self->state_restore_gate.lock_for_restore();
         ok = plugin_state_io::deserialize(data, self->store, *self->processor);

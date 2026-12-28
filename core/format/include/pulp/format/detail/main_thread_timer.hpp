@@ -80,8 +80,6 @@ class StateDirtyWatch {
         std::mutex dirty; ///< never held across a host call
         std::function<bool()> pending;
         std::function<bool()> consume;
-        std::function<void()> raise;
-        int restoring = 0;
         std::uint64_t backend = 0;
     };
 
@@ -103,7 +101,6 @@ class StateDirtyWatch {
         processor.consume_state_dirty_flag();
         state_->pending = [&processor] { return processor.state_dirty_pending(); };
         state_->consume = [&processor] { return processor.consume_state_dirty_flag(); };
-        state_->raise = [&processor] { processor.flag_state_dirty(); };
         state_->tick = std::move(tick);
         state_->active = true;
         begin_polls();
@@ -116,7 +113,6 @@ class StateDirtyWatch {
             std::lock_guard<std::mutex> dirty(state_->dirty);
             state_->pending = nullptr;
             state_->consume = nullptr;
-            state_->raise = nullptr;
         }
         end_polls();
     }
@@ -126,44 +122,11 @@ class StateDirtyWatch {
         poll(*state_);
     }
 
-    /// Clear the flag and report whether the host should hear of it. False
-    /// while a restore is running.
+    /// Clear the flag and report whether the host should hear of it.
     bool take() {
         std::lock_guard<std::mutex> lock(state_->dirty);
-        return state_->restoring == 0 && state_->consume && state_->consume();
+        return state_->consume && state_->consume();
     }
-
-    /// Held while the host loads state: what a Processor flags while taking it
-    /// is not an edit, and reporting it would mark every opened project changed.
-    class RestoreScope {
-      public:
-        explicit RestoreScope(StateDirtyWatch& watch) : state_(watch.state_) {
-            std::lock_guard<std::mutex> lock(state_->dirty);
-            ++state_->restoring;
-            was_pending_ = state_->pending && state_->pending();
-        }
-        ~RestoreScope() {
-            std::lock_guard<std::mutex> lock(state_->dirty);
-            if (state_->consume) {
-                state_->consume();
-                if (failed_ && was_pending_)
-                    state_->raise();
-            }
-            --state_->restoring;
-        }
-        RestoreScope(const RestoreScope&) = delete;
-        RestoreScope& operator=(const RestoreScope&) = delete;
-
-        /// The load was refused, so an edit not yet reported still stands.
-        void failed() {
-            failed_ = true;
-        }
-
-      private:
-        std::shared_ptr<State> state_;
-        bool was_pending_ = false;
-        bool failed_ = false;
-    };
 
   private:
     /// Returns false once stopped.
@@ -173,7 +136,7 @@ class StateDirtyWatch {
             return false;
         {
             std::lock_guard<std::mutex> dirty(state.dirty);
-            if (state.restoring != 0 || !state.pending || !state.pending())
+            if (!state.pending || !state.pending())
                 return true;
         }
         if (state.tick)

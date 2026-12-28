@@ -31,6 +31,10 @@ const void* no_extension(const clap_host_t*, const char*) {
     return nullptr;
 }
 void ignore(const clap_host_t*) {}
+int g_callbacks_asked = 0;
+void count_callback(const clap_host_t*) {
+    ++g_callbacks_asked;
+}
 
 } // namespace
 
@@ -45,7 +49,7 @@ TEST_CASE("Unload detection sees a module that macOS does unmap", "[clap][state-
 TEST_CASE("CLAP binary closed right after its last instance stays safe to call into",
           "[clap][state-dirty][unload]") {
     const clap_host_t host{CLAP_VERSION, nullptr,      "unload-host", "Pulp", "",
-                           "1",          no_extension, ignore,        ignore, ignore};
+                           "1",          no_extension, ignore,        ignore, count_callback};
     for (int round = 0; round < 10; ++round) {
         void* module = dlopen(PULP_CLAP_UNLOAD_MODULE, RTLD_NOW | RTLD_LOCAL);
         REQUIRE(module != nullptr);
@@ -60,8 +64,14 @@ TEST_CASE("CLAP binary closed right after its last instance stays safe to call i
         const clap_plugin_t* plugin = factory->create_plugin(factory, &host, descriptor->id);
         REQUIRE(plugin != nullptr);
         REQUIRE(plugin->init(plugin));
-        // Let the check run at least once, then destroy and close at once.
-        run_main_loop_for(std::chrono::milliseconds(120));
+        // Wait until the check has run: it asks for a callback, then posts its
+        // next block. Then destroy and close at once.
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        g_callbacks_asked = 0;
+        for (int i = 0; i < 100 && g_callbacks_asked == 0; ++i)
+            run_main_loop_for(std::chrono::milliseconds(20));
+        REQUIRE(g_callbacks_asked > 0);
+        plugin->deactivate(plugin);
         plugin->destroy(plugin);
         entry->deinit();
         REQUIRE(dlclose(module) == 0);

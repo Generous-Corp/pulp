@@ -39,6 +39,7 @@
 #include <unistd.h>
 #include <cstring>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include "support/unoptimised_build.hpp"
@@ -65,6 +66,8 @@ bool g_au_mpe_declare = true;
 // Raise flag_state_dirty() from inside a restore, as a processor that flags
 // every state change would.
 bool g_au_flag_dirty_on_restore = false;
+// Raise it on another thread during a restore, as an edit made meanwhile would.
+bool g_au_edit_during_restore = false;
 // Raise it from release() and the destructor, while the adapter is going away.
 bool g_au_flag_dirty_on_teardown = false;
 
@@ -156,6 +159,8 @@ public:
         plugin_state.assign(data.begin(), data.end());
         if (g_au_flag_dirty_on_restore)
             flag_state_dirty();
+        if (g_au_edit_during_restore)
+            std::thread([this] { flag_state_dirty(); }).join();
         return true;
     }
 
@@ -265,6 +270,8 @@ public:
         plugin_state.assign(data.begin(), data.end());
         if (g_au_flag_dirty_on_restore)
             flag_state_dirty();
+        if (g_au_edit_during_restore)
+            std::thread([this] { flag_state_dirty(); }).join();
         return true;
     }
 
@@ -3847,6 +3854,8 @@ public:
         plugin_state.assign(data.begin(), data.end());
         if (g_au_flag_dirty_on_restore)
             flag_state_dirty();
+        if (g_au_edit_during_restore)
+            std::thread([this] { flag_state_dirty(); }).join();
         return true;
     }
 
@@ -5769,9 +5778,14 @@ void require_au_v2_dirty_notices(pulp::format::ProcessorFactory factory) {
     REQUIRE(au.SaveState(&saved) == noErr);
     g_au_flag_dirty_on_restore = true;
     REQUIRE(au.RestoreState(saved) == noErr);
+    CHECK_FALSE(processor->state_dirty_pending());
+    // An edit made on another thread meanwhile is.
+    g_au_edit_during_restore = true;
+    REQUIRE(au.RestoreState(saved) == noErr);
+    g_au_edit_during_restore = false;
     g_au_flag_dirty_on_restore = false;
     CFRelease(saved);
-    CHECK_FALSE(processor->state_dirty_pending());
+    CHECK(processor->consume_state_dirty_flag());
     // AUBase::RestoreState announces PresentPreset itself; count only what
     // follows the load.
     au.class_info = au.present_preset = 0;
@@ -5853,6 +5867,81 @@ TEST_CASE("AU v2 instrument raising a state change during teardown notifies nobo
 TEST_CASE("AU v2 MIDI processor raising a state change during teardown notifies nobody",
           "[au][auv2][state-dirty]") {
     require_au_v2_teardown_silent<pulp::format::au::PulpAUMidiProcessor>(
+        create_instrument_processor, last_instrument);
+}
+
+namespace {
+
+// Disposes of a unit the way AUSDK's Close does, on a worker, while the main
+// thread runs its loop with a change waiting to be reported.
+template <typename Adapter>
+void require_au_v2_off_main_disposal_silent(pulp::format::ProcessorFactory factory,
+                                            pulp::format::Processor* (*last)()) {
+    ScopedFactoryRegistration registration(factory);
+    static std::atomic<bool> disposing{false};
+    static std::atomic<int> before{0};
+    static std::atomic<int> late{0};
+    struct Watched : Adapter {
+        using Adapter::Adapter;
+        void Cleanup() override {
+            // Long enough for several polls to come due on the main thread.
+            if (disposing)
+                std::this_thread::sleep_for(std::chrono::milliseconds(350));
+            Adapter::Cleanup();
+        }
+        void PropertyChanged(AudioUnitPropertyID id, AudioUnitScope, AudioUnitElement) override {
+            if (id == kAudioUnitProperty_PresentPreset || id == kAudioUnitProperty_ClassInfo)
+                ++(disposing ? late : before);
+        }
+    };
+    disposing = false;
+    late = 0;
+    auto au = std::make_unique<Watched>(nullptr);
+    au->DoPostConstructor();
+    REQUIRE(au->DoInitialize() == noErr);
+
+    // Cleaning up and initializing again is not disposal: edits still arrive.
+    au->DoCleanup();
+    before = 0;
+    last()->flag_state_dirty();
+    REQUIRE(run_main_loop_until([] { return before > 0; }));
+    REQUIRE(au->DoInitialize() == noErr);
+    before = 0;
+    last()->flag_state_dirty();
+    REQUIRE(run_main_loop_until([] { return before > 0; }));
+
+    last()->flag_state_dirty();
+    disposing = true;
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        au->DoPreDestructor();
+        au.reset();
+        done = true;
+    });
+    const bool finished = run_main_loop_until([&] { return done.load(); });
+    worker.join();
+    CHECK(finished);
+    CHECK(late == 0);
+    disposing = false;
+}
+
+} // namespace
+
+TEST_CASE("AU v2 effect disposed off the main thread stops its state check first",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_off_main_disposal_silent<pulp::format::au::PulpAUEffect>(create_effect_processor,
+                                                                           last_effect);
+}
+
+TEST_CASE("AU v2 instrument disposed off the main thread stops its state check first",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_off_main_disposal_silent<pulp::format::au::PulpAUInstrument>(
+        create_instrument_processor, last_instrument);
+}
+
+TEST_CASE("AU v2 MIDI processor disposed off the main thread stops its state check first",
+          "[au][auv2][state-dirty]") {
+    require_au_v2_off_main_disposal_silent<pulp::format::au::PulpAUMidiProcessor>(
         create_instrument_processor, last_instrument);
 }
 
@@ -5957,8 +6046,12 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
         NSDictionary<NSString*, id>* saved = [unit fullState];
         g_au_flag_dirty_on_restore = true;
         [unit setFullState:saved];
-        g_au_flag_dirty_on_restore = false;
         CHECK_FALSE(processor->state_dirty_pending());
+        g_au_edit_during_restore = true;
+        [unit setFullState:saved];
+        g_au_edit_during_restore = false;
+        g_au_flag_dirty_on_restore = false;
+        CHECK(processor->consume_state_dirty_flag());
         const int after_load = document->changes; // setFullState: itself notifies
         [unit pulpPublishStateDirty];
         CHECK(document->changes == after_load);

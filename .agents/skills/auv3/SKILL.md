@@ -341,7 +341,7 @@ dictionary, and the round-trip must preserve it.
 `Processor::flag_state_dirty()` is raised, the adapter sends KVO change
 notifications for `fullState`, `fullStateForDocument` and `currentPreset`
 (`-pulpReportStateDirty`), waiting out open parameter gestures. `setFullState:`
-runs inside `detail::StateDirtyWatch::RestoreScope` so a load is not reported,
+runs inside `StateLoadScope` so a load is not reported,
 and `dealloc` stops the watch first.
 
 ### Presets: `factoryPresets` + `currentPreset`

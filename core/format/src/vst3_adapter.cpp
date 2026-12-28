@@ -3414,21 +3414,17 @@ tresult PLUGIN_API PulpVst3Processor::setState(IBStream* stream) {
     // What the processor flags while loading is not an edit; delivering it
     // would mark every opened project modified. A refused load keeps an
     // edit that was still waiting to be reported.
-    const bool was_dirty = processor_->state_dirty_pending();
-    bool loaded = false;
+    StateLoadScope loading(*processor_);
     {
         // Hosts call setState while the plug-in is active and rendering, so
         // hold the gate across the restore: acquiring it proves no audio
         // callback is inside process(), which is the condition
         // Processor::deserialize_plugin_state() is documented to run under.
         auto restore_lock = state_restore_gate_.lock_for_restore();
-        loaded = plugin_state_io::deserialize(data, store_, *processor_);
-    }
-    processor_->consume_state_dirty_flag();
-    if (!loaded) {
-        if (was_dirty)
-            processor_->flag_state_dirty();
-        return kResultFalse;
+        if (!plugin_state_io::deserialize(data, store_, *processor_)) {
+            loading.failed();
+            return kResultFalse;
+        }
     }
 
     // Sync the VST3 parameter objects to the restored values. Only the

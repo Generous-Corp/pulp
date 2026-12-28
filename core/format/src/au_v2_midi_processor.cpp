@@ -332,6 +332,11 @@ OSStatus PulpAUMidiProcessor::Reset(AudioUnitScope inScope, AudioUnitElement inE
     return result;
 }
 
+void PulpAUMidiProcessor::PreDestructor() {
+    state_dirty_.stop();
+    MusicDeviceBase::PreDestructor();
+}
+
 void PulpAUMidiProcessor::Cleanup()
 {
     // Leave the host's borrowed workgroup before the processor releases the
@@ -615,7 +620,7 @@ OSStatus PulpAUMidiProcessor::RestoreState(CFPropertyListRef plist)
     if (!processor_) return kAudioUnitErr_Uninitialized;
     // store_ is the source of truth (GetParameter reads it) — no Globals mirror
     // to update.
-    detail::StateDirtyWatch::RestoreScope loading(state_dirty_);
+    StateLoadScope loading(*processor_);
     result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
     if (result != noErr)
         loading.failed();

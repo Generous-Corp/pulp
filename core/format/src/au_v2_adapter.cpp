@@ -921,6 +921,11 @@ OSStatus PulpAUEffect::Reset(AudioUnitScope inScope, AudioUnitElement inElement)
     return result;
 }
 
+void PulpAUEffect::PreDestructor() {
+    state_dirty_.stop();
+    AUEffectBase::PreDestructor();
+}
+
 void PulpAUEffect::Cleanup()
 {
     // Leave the host's borrowed workgroup before the processor releases the
@@ -1466,7 +1471,7 @@ OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
     if (result != noErr) return result;
     if (!processor_) return kAudioUnitErr_Uninitialized;
     {
-        detail::StateDirtyWatch::RestoreScope loading(state_dirty_);
+        StateLoadScope loading(*processor_);
         result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
         if (result != noErr)
             loading.failed();

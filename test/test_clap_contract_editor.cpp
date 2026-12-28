@@ -54,6 +54,10 @@ bool g_processor_has_factory = true;
 bool g_flag_dirty_on_restore = false;
 int g_restores = 0;
 bool g_flag_dirty_on_teardown = false;
+bool g_flag_dirty_in_process = false;
+// Runs inside on_non_realtime_tick(), which state.load calls once rendering is
+// allowed again.
+std::function<void()> g_during_tick;
 
 class ContractProcessor final : public pulp::format::Processor {
   public:
@@ -79,6 +83,12 @@ class ContractProcessor final : public pulp::format::Processor {
                  pulp::midi::MidiBuffer&, pulp::midi::MidiBuffer&,
                  const pulp::format::ProcessContext&) override {
         out.clear();
+        if (g_flag_dirty_in_process)
+            flag_state_dirty();
+    }
+    void on_non_realtime_tick() override {
+        if (g_during_tick)
+            g_during_tick();
     }
     pulp::format::EditorFactory* editor_factory() override {
         return has_factory_ ? &factory_ : nullptr;
@@ -355,6 +365,73 @@ TEST_CASE("CLAP marks its state dirty with the editor closed", "[clap][state-dir
     CHECK(host.dirty_marks == 1);
 }
 
+namespace {
+
+// One block, as a CLAP host's audio thread runs it.
+void render_block(const clap_plugin_t* plugin) {
+    std::array<float, 64> silence{};
+    std::array<float, 64> left{};
+    std::array<float, 64> right{};
+    float* in[2] = {silence.data(), silence.data()};
+    float* out[2] = {left.data(), right.data()};
+    clap_audio_buffer_t input{};
+    input.data32 = in;
+    input.channel_count = 2;
+    clap_audio_buffer_t output{};
+    output.data32 = out;
+    output.channel_count = 2;
+    clap_process_t block{};
+    block.frames_count = 64;
+    block.audio_inputs = &input;
+    block.audio_inputs_count = 1;
+    block.audio_outputs = &output;
+    block.audio_outputs_count = 1;
+    plugin->process(plugin, &block);
+}
+
+struct Rendering {
+    const clap_plugin_t* plugin;
+    explicit Rendering(const clap_plugin_t* p) : plugin(p) {
+        REQUIRE(plugin->activate(plugin, 48000.0, 1, 64));
+        REQUIRE(plugin->start_processing(plugin));
+    }
+    ~Rendering() {
+        g_flag_dirty_in_process = false;
+        g_during_tick = nullptr;
+        plugin->stop_processing(plugin);
+        plugin->deactivate(plugin);
+    }
+};
+
+} // namespace
+
+TEST_CASE("CLAP asks for its dirty callback from process() when nothing polls",
+          "[clap][state-dirty]") {
+    reset_contract_recording();
+    g_processor_has_factory = false;
+    static int callbacks = 0;
+    FakeHost host;
+    host.host.request_callback = [](const clap_host_t*) { ++callbacks; };
+    OpenPlugin p(host);
+    Rendering rendering(p.plugin);
+
+    // No main loop runs in this case, so the poll cannot deliver anything, as
+    // on a platform without a main-thread dispatcher backend.
+    callbacks = 0;
+    render_block(p.plugin);
+    REQUIRE(callbacks == 0);
+    g_flag_dirty_in_process = true;
+    render_block(p.plugin);
+    g_flag_dirty_in_process = false;
+    CHECK(callbacks == 1);
+    CHECK(host.dirty_marks == 0); // never from process()
+    p.plugin->on_main_thread(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+    render_block(p.plugin);
+    CHECK(callbacks == 1);
+}
+
 TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-dirty]") {
     reset_contract_recording();
     g_processor_has_factory = false;
@@ -400,6 +477,29 @@ TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-d
     REQUIRE_FALSE(state->load(p.plugin, &in));
     p.plugin->on_main_thread(p.plugin);
     CHECK(host.dirty_marks == 1);
+
+    // An edit made by rendering while a load finishes is not part of the load,
+    // whether the load is taken or refused.
+    Rendering rendering(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    host.dirty_marks = 0;
+    g_flag_dirty_in_process = true;
+    g_during_tick = [&] { std::thread([&] { render_block(p.plugin); }).join(); };
+    reader = {&bytes};
+    REQUIRE_FALSE(state->load(p.plugin, &in));
+    g_during_tick = nullptr;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+    bytes.clear();
+    REQUIRE(state->save(p.plugin, &out));
+    g_during_tick = [&] { std::thread([&] { render_block(p.plugin); }).join(); };
+    g_flag_dirty_on_restore = true;
+    reader = {&bytes};
+    REQUIRE(state->load(p.plugin, &in));
+    g_flag_dirty_on_restore = false;
+    g_during_tick = nullptr;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 2);
 }
 
 TEST_CASE("CLAP opens, sizes and closes a contract editor, twice",
