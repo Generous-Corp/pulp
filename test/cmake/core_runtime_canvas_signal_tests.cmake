@@ -1049,10 +1049,17 @@ pulp_add_test_suite(pulp-test-gpu-neural-realtime-node
     LIBRARIES pulp::gpu-audio pulp::audio pulp::runtime Threads::Threads
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
-# The public neural model factory, through installed headers only.
+# The public neural model factory. The A2 cases also need private headers.
 pulp_add_test_suite(pulp-test-gpu-neural-model-factory
     SOURCES test_gpu_neural_model_factory.cpp
-    LIBRARIES pulp::gpu-audio pulp::audio)
+    LIBRARIES pulp::gpu-audio pulp::audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+if(CMAKE_NM)
+    add_test(NAME gpu-audio-a2-archive-names
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:pulp-gpu-audio>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_audio_a2_archive.cmake)
+endif()
 
 # Two independent GPU consumers (WaveNet neural node and staged convolver) as
 # SignalGraph processor nodes under one test-local resource admission
