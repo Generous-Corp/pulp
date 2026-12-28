@@ -30,36 +30,36 @@ namespace pulp::format::vst3 {
 // view tree (custom create_view() or scripted/AutoUi fallback), dispatches
 // lifecycle callbacks on the Processor, and tracks secondary views.
 class PulpPlugView : public Steinberg::CPluginView {
-public:
-  PulpPlugView(Processor& processor, state::StateStore& store,
-               runtime::AliveToken::Handle owner_alive = {},
-               std::shared_ptr<RememberedEditorSize> remembered = nullptr);
-  ~PulpPlugView() override;
+  public:
+    PulpPlugView(Processor& processor, state::StateStore& store,
+                 runtime::AliveToken::Handle owner_alive = {},
+                 std::shared_ptr<RememberedEditorSize> remembered = nullptr);
+    ~PulpPlugView() override;
 
-  // IPlugView overrides
-  Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString type) override;
-  Steinberg::tresult PLUGIN_API attached(void* parent, Steinberg::FIDString type) override;
-  Steinberg::tresult PLUGIN_API removed() override;
-  Steinberg::tresult PLUGIN_API setFrame(Steinberg::IPlugFrame* frame) override;
-  Steinberg::tresult PLUGIN_API getSize(Steinberg::ViewRect* size) override;
-  Steinberg::tresult PLUGIN_API onSize(Steinberg::ViewRect* newSize) override;
-  // Resize negotiation (proportional + aspect-locked). The host calls
-  // checkSizeConstraint() during a user drag to snap the candidate
-  // rect to the editor's design aspect; onSize() then applies it. The
-  // PluginViewHost scales content to fit via its design viewport.
-  Steinberg::tresult PLUGIN_API canResize() override;
-  Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect* rect) override;
-  // Space-to-focused-text-field via the IPlugView key pipeline. REAPER (with
-  // "send all keyboard input to plug-in" OFF — its default) offers keys to the
-  // view through onKeyDown BEFORE its own accelerator table; returning
-  // kResultFalse is what lets Space fall through to transport, so the NSView
-  // key path never sees it at all (host_quirks: reaper_keyboard_only_space —
-  // Space is also the only key REAPER delivers well-formed here). Consumed
-  // only when a text field inside THIS editor's tree holds focus.
-  Steinberg::tresult PLUGIN_API onKeyDown(Steinberg::char16 key, Steinberg::int16 keyCode,
-                                          Steinberg::int16 modifiers) override;
+    // IPlugView overrides
+    Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString type) override;
+    Steinberg::tresult PLUGIN_API attached(void* parent, Steinberg::FIDString type) override;
+    Steinberg::tresult PLUGIN_API removed() override;
+    Steinberg::tresult PLUGIN_API setFrame(Steinberg::IPlugFrame* frame) override;
+    Steinberg::tresult PLUGIN_API getSize(Steinberg::ViewRect* size) override;
+    Steinberg::tresult PLUGIN_API onSize(Steinberg::ViewRect* newSize) override;
+    // Resize negotiation (proportional + aspect-locked). The host calls
+    // checkSizeConstraint() during a user drag to snap the candidate
+    // rect to the editor's design aspect; onSize() then applies it. The
+    // PluginViewHost scales content to fit via its design viewport.
+    Steinberg::tresult PLUGIN_API canResize() override;
+    Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect* rect) override;
+    // Space-to-focused-text-field via the IPlugView key pipeline. REAPER (with
+    // "send all keyboard input to plug-in" OFF — its default) offers keys to the
+    // view through onKeyDown BEFORE its own accelerator table; returning
+    // kResultFalse is what lets Space fall through to transport, so the NSView
+    // key path never sees it at all (host_quirks: reaper_keyboard_only_space —
+    // Space is also the only key REAPER delivers well-formed here). Consumed
+    // only when a text field inside THIS editor's tree holds focus.
+    Steinberg::tresult PLUGIN_API onKeyDown(Steinberg::char16 key, Steinberg::int16 keyCode,
+                                            Steinberg::int16 modifiers) override;
 
-private:
+  private:
 #if defined(__linux__)
     class LinuxFrameTimer;
     friend class LinuxFrameTimer;
