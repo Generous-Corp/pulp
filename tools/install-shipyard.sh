@@ -195,7 +195,7 @@ download_asset() {
         fi
 
         rm -f "$temporary"
-        if { [ "$response_code" = 000 ] || [ "$response_code" = 429 ]; \
+        if { [ "$curl_status" -eq 28 ] || [ "$response_code" = 000 ] || [ "$response_code" = 429 ]; \
             } || { [ "$response_code" -ge 500 ] 2>/dev/null && [ "$response_code" -lt 600 ]; }; then
             if [ "$attempt" -lt 5 ] && [ $((SECONDS - started + delay)) -lt 105 ]; then
                 sleep "$delay"

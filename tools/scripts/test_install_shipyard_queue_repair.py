@@ -393,5 +393,119 @@ class InstallShipyardVerifiesDigests(unittest.TestCase):
             self.assertIn("https://raw.githubusercontent.com/example/Shipyard/refs/tags/v9.9.9/install.sh", args)
 
 
+@unittest.skipIf(sys.platform.startswith("win"), "the stubs are POSIX shell scripts")
+class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
+    """The asset verifier retries transient curl failures without publishing partial files."""
+
+    def _tree(self, root: Path, outcomes: list[str]) -> tuple[dict[str, str], Path]:
+        tools = root / "tools"
+        (tools / "toolchain").mkdir(parents=True)
+        (tools / "install-shipyard.sh").write_bytes(INSTALL_SH.read_bytes())
+        (tools / "shipyard.toml").write_text(
+            '[shipyard]\nversion = "v9.9.9"\nrepo = "example/Shipyard"\n',
+            encoding="utf-8",
+        )
+        assets = root / "assets"
+        assets.mkdir()
+        asset = b"pinned shipyard linux-x64 binary\n"
+        provider = b"pinned provider linux-x64 binary\n"
+        (assets / "shipyard-linux-x64").write_bytes(asset)
+        (assets / "shipyard-workstream-provider-linux-x64").write_bytes(provider)
+        installer = root / "upstream-install.sh"
+        installer.write_text(
+            "#!/bin/sh\n"
+            'mkdir -p "$SHIPYARD_INSTALL_DIR"\n'
+            f'cp "{assets / "shipyard-linux-x64"}" "$SHIPYARD_INSTALL_DIR/shipyard"\n'
+            f'cp "{assets / "shipyard-workstream-provider-linux-x64"}" '
+            '"$SHIPYARD_INSTALL_DIR/shipyard-workstream-provider"\n',
+            encoding="utf-8",
+        )
+        installer.chmod(0o755)
+        import hashlib
+
+        sums = (
+            "# generated\n"
+            f"{hashlib.sha256(asset).hexdigest()}  shipyard-linux-x64\n"
+            f"{hashlib.sha256(provider).hexdigest()}  shipyard-workstream-provider-linux-x64\n"
+            f"{hashlib.sha256(installer.read_bytes()).hexdigest()}  install.sh\n"
+        )
+        (tools / "toolchain/shipyard.sha256").write_text(sums, encoding="utf-8")
+        (root / "outcomes").write_text("\n".join(outcomes) + "\n", encoding="utf-8")
+        stub = root / "stub"
+        stub.mkdir()
+        (stub / "curl").write_text(
+            "#!/bin/sh\n"
+            f'root="{root}"\n'
+            'out=""; url=""\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  case "$1" in\n'
+            '    -o) out="$2"; shift 2 ;;\n'
+            '    -w) shift 2 ;;\n'
+            '    -*) shift ;;\n'
+            '    *) url="$1"; shift ;;\n'
+            '  esac\n'
+            'done\n'
+            'case "$url" in\n'
+            '  */releases/download/*shipyard-linux-x64)\n'
+            '    count=0; [ -f "$root/count" ] && count=$(cat "$root/count")\n'
+            '    count=$((count + 1)); printf "%s" "$count" > "$root/count"\n'
+            '    outcome=$(sed -n "${count}p" "$root/outcomes")\n'
+            '    [ -n "$outcome" ] || outcome=503\n'
+            '    destination=${out%.download}\n'
+            '    case "$outcome" in\n'
+            '      200) cp "$root/assets/shipyard-linux-x64" "$out"; printf 200; exit 0 ;;\n'
+            '      28) printf partial > "$out"; [ ! -e "$destination" ] || : > "$root/destination-present"; printf 200; exit 28 ;;\n'
+            '      000) printf partial > "$out"; [ ! -e "$destination" ] || : > "$root/destination-present"; printf 000; exit 7 ;;\n'
+            '      *) printf partial > "$out"; [ ! -e "$destination" ] || : > "$root/destination-present"; printf "%s" "$outcome"; exit 22 ;;\n'
+            '    esac\n'
+            '    ;;\n'
+            '  */releases/download/*shipyard-workstream-provider-linux-x64)\n'
+            '    cp "$root/assets/shipyard-workstream-provider-linux-x64" "$out"; printf 200 ;;\n'
+            f'  *install.sh) cat "{installer}" > "$out" ;;\n'
+            '  *) exit 22 ;;\n'
+            'esac\n',
+            encoding="utf-8",
+        )
+        (stub / "curl").chmod(0o755)
+        (stub / "uname").write_text(
+            '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n',
+            encoding="utf-8",
+        )
+        (stub / "uname").chmod(0o755)
+        (stub / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (stub / "sleep").chmod(0o755)
+        home = root / "home"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN")}
+        env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
+                    "SHIPYARD_INSTALL_DIR": str(home / "bin")})
+        return env, root
+
+    def _run(self, root: Path, outcomes: list[str]) -> tuple[subprocess.CompletedProcess[str], Path]:
+        env, fixture = self._tree(root, outcomes)
+        result = subprocess.run(["bash", str(root / "tools/install-shipyard.sh")], env=env,
+                                capture_output=True, text=True, encoding="utf-8", check=False)
+        return result, fixture
+
+    def test_transient_http_failures_retry_and_succeed(self) -> None:
+        for outcomes in (("503", "200"), ("429", "200"), ("000", "200"), ("28", "200")):
+            with self.subTest(outcomes=outcomes), tempfile.TemporaryDirectory() as td:
+                result, root = self._run(Path(td), list(outcomes))
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual("2", (root / "count").read_text())
+                self.assertFalse((root / "destination-present").exists())
+
+    def test_terminal_http_failure_is_not_retried_and_leaves_no_destination(self) -> None:
+        for outcome in ("404", "503"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as td:
+                attempts = [outcome] if outcome == "404" else [outcome] * 5
+                result, root = self._run(Path(td), attempts)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(str(len(attempts)), (root / "count").read_text())
+                self.assertFalse((root / "destination-present").exists())
+                self.assertNotIn("stub upstream installer", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
