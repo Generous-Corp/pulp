@@ -2773,7 +2773,7 @@ SOFTWARE.
 
 ## vellum-sdk
 
-The lock-pinned Vellum SDK release (`pulp.lock` `vellum.sdk[platform].url` and `vellum.sdk[platform].digest`, tag and
+The lock-pinned Vellum SDK release (`pulp.lock` `vellum.sdk[platform].url`, tag and
 SHA-256 digest verified by the darwin-arm64 release leg), staged whole under the
 Pulp SDK's `share/pulp/vellum-sdk/<version>/sdk` and used to build the optional
 pulp-vellum bridge. It redistributes a Node.js runtime, TypeScript, esbuild,
