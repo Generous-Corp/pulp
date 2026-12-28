@@ -25,7 +25,7 @@ done
 
 [[ -d "$INPUT" ]] || { echo "error: input AAX bundle does not exist" >&2; exit 1; }
 [[ "$INPUT" != "$OUTPUT" ]] || { echo "error: input and output must differ" >&2; exit 1; }
-[[ ! -e "$OUTPUT" ]] || { echo "error: output AAX bundle already exists" >&2; exit 1; }
+[[ ! -e "$OUTPUT" && ! -L "$OUTPUT" ]] || { echo "error: output AAX bundle already exists" >&2; exit 1; }
 [[ -n "$COMPANY" ]] || { echo "error: --company is required" >&2; exit 2; }
 
 if [[ -z "$SIGN_ID" ]]; then
@@ -51,9 +51,10 @@ fi
 parent="$(dirname "$OUTPUT")"
 mkdir -p "$parent"
 work_root="$(mktemp -d "$parent/.aax-sign.XXXXXX")"
-work="$work_root/$(basename "$INPUT")"
 cleanup() { rm -R "$work_root" 2>/dev/null || true; }
 trap cleanup EXIT
+mkdir "$work_root/input"
+work="$work_root/input/$(basename "$INPUT")"
 # Keep this helper self-contained for downstream release jobs. Check the
 # private copy before signing. Signatures can change bytes and add files,
 # but must not make existing directories or resources inaccessible.
@@ -76,6 +77,8 @@ def entries(root, path):
         for child in path.iterdir():
             yield from entries(root, child)
     elif stat.S_ISLNK(mode):
+        # macOS applies umask to new links, but traversal depends on the target.
+        mode = stat.S_IFMT(mode)
         content = os.readlink(path)
     elif stat.S_ISREG(mode):
         if before_signing:
@@ -112,13 +115,12 @@ sign_code() {
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$1" >/dev/null
 }
 
-# Sign nested Mach-O files before frameworks and the outer bundle.
-while IFS= read -r -d '' file; do sign_code "$file"; done < <(
-  find "$work/Contents" -type f \( -name '*.dylib' -o -perm -111 \) -print0
-)
-while IFS= read -r -d '' framework; do sign_code "$framework"; done < <(
-  find "$work/Contents" -type d -name '*.framework' -print0
-)
+# Both traversals must succeed before signing any of their results. Process
+# substitution would hide find's status from errexit.
+nested="$work_root/nested"
+find "$work/Contents" -type f \( -name '*.dylib' -o -perm -111 \) -print0 > "$nested"
+find "$work/Contents" -type d -name '*.framework' -print0 >> "$nested"
+while IFS= read -r -d '' file; do sign_code "$file" </dev/null; done < "$nested"
 sign_code "$work"
 
 wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
@@ -189,4 +191,28 @@ if ! "$wraptool" verify -i "$work" 2>&1 | verify_sign_only; then
 fi
 codesign --verify --deep --strict "$work" >/dev/null
 check_bundle_copy "$work" signed
-mv "$work" "$OUTPUT"
+# Staging under the output parent keeps this a single filesystem operation.
+# If another signer won, never replace its bundle or move ours inside it.
+python3 -I -B - "$work" "$OUTPUT" <<'PY'
+import ctypes
+import os
+import sys
+
+libc = ctypes.CDLL(None, use_errno=True)
+source, destination = map(os.fsencode, sys.argv[1:3])
+if sys.platform == "darwin":
+    rename = libc.renamex_np
+    rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    RENAME_EXCL = 0x00000004
+    result = rename(source, destination, RENAME_EXCL)
+elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+    # The cross-platform source tests run the complete script with fake signers.
+    rename = libc.renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    AT_FDCWD, RENAME_NOREPLACE = -100, 1
+    result = rename(AT_FDCWD, source, AT_FDCWD, destination, RENAME_NOREPLACE)
+else:
+    raise SystemExit("error: exclusive AAX publication is unavailable")
+if result != 0:
+    raise SystemExit(f"error: cannot publish AAX bundle: {os.strerror(ctypes.get_errno())}")
+PY

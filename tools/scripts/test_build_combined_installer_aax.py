@@ -131,6 +131,7 @@ SIGN_SCRIPT = ROOT / "tools/scripts/sign_aax.sh"
 
 # Accepts only the option names wraptool 6.0.1 has, so a misspelt option fails here and not on a release.
 FAKE_WRAPTOOL = r"""#!/bin/bash
+set -e
 printf 'wraptool %s\n' "$*" >> "$CALLS"
 op=$1; shift; in= out= number= company= signid=
 while [[ $# -gt 0 ]]; do case "$1" in
@@ -143,7 +144,7 @@ while [[ $# -gt 0 ]]; do case "$1" in
   *) echo "unrecognised option $1" >&2; exit 1 ;;
 esac; done
 if [[ $op == verify ]]; then echo 'The binary was signed, but not wrapped.'; exit 0; fi
-[[ $op == sign && -n $number && -n $company && -n $signid && -d $in && -n $out ]] || exit 1
+[[ $op == sign && -n $number && -n $company && -n $signid && -d $in && -n $out && $in != "$out" ]] || exit 1
 [[ -z "${FAIL_SIGN:-}" ]] || { echo "refused number $number: no iLok"; exit 1; }
 cp -R "$in" "$out"
 if [[ "${BREAK_OUTPUT_MODE:-}" == 1 ]]; then chmod 600 "$out/Contents/Resources/license"; fi
@@ -187,7 +188,7 @@ class SignAaxTest(unittest.TestCase):
             [str(SIGN_SCRIPT), str(self.input), str(output), "--company", "Test Company", *extra],
             env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
                  "PULP_AAX_WRAPTOOL": str(self.wraptool), "CALLS": str(self.log)},
-            text=True, encoding="utf-8", capture_output=True, check=False, umask=mask,
+            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", capture_output=True, check=False, umask=mask,
         )
 
     def test_success_signs_nested_code_then_outer_and_hides_number(self) -> None:
@@ -202,6 +203,73 @@ class SignAaxTest(unittest.TestCase):
         self.assertLess(sign_index, verify_index)
         self.assertLess(calls.index(next(line for line in calls if "lib.dylib" in line)),
                         calls.index(next(line for line in calls if line.endswith("/Input.aaxplugin"))))
+
+    def test_destination_claimed_during_verification_is_untouched(self) -> None:
+        self._tool("codesign", 'if [[ $1 == --verify ]]; then mv "$WINNER" "$DEST"; fi\n')
+        for populated in (False, True):
+            with self.subTest(populated=populated):
+                output = self.root / f"Output{populated}.aaxplugin"
+                winner = self.root / "winner"
+                winner.mkdir()
+                inode = winner.stat().st_ino
+                if populated:
+                    (winner / "marker").write_text("first")
+                with mock.patch.dict(os.environ, {"WINNER": str(winner), "DEST": str(output)}):
+                    result = self.run_sign(output=output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot publish AAX bundle", result.stderr)
+                self.assertEqual(output.stat().st_ino, inode)
+                self.assertEqual(list(output.iterdir()), [output / "marker"] if populated else [])
+                if populated:
+                    self.assertEqual((output / "marker").read_text(), "first")
+
+    def test_failed_traversal_discards_partial_results_before_signing(self) -> None:
+        for kind in ("f", "d"):
+            with self.subTest(kind=kind):
+                output = self.root / f"Failed{kind}.aaxplugin"
+                self.log.unlink(missing_ok=True)
+                self._tool("find", f"""
+if [[ $3 == {kind} ]]; then
+    printf '%s\\0' "$1/partial"
+    exit 42
+fi
+exec /usr/bin/find "$@"
+""")
+                result = self.run_sign(output=output)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertFalse(self.log.exists(), "must check both lists before signing")
+                self.assertFalse(output.exists())
+
+    def test_nested_paths_with_newlines_are_single_arguments(self) -> None:
+        contents = self.input / "Contents"
+        library = contents / "MacOS/one\ntwo.dylib"
+        framework = contents / "Frameworks/three\nfour.framework"
+        library.touch()
+        framework.mkdir()
+        self._tool("codesign", r"""
+printf '%s\0' "${!#}" >> "$CALLS"
+# A signer that reads stdin must not consume the remaining paths.
+if [[ ${!#} == *.dylib ]]; then cat >/dev/null; fi
+""")
+        result = self.run_sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        paths = self.log.read_bytes().split(b"\0")
+        for path in (library, framework):
+            self.assertTrue(any(p.endswith(os.fsencode(path.relative_to(self.input))) for p in paths))
+
+    def test_input_named_signed_has_distinct_vendor_output(self) -> None:
+        self.input = self.input.rename(self.root / "signed.aaxplugin")
+        result = self.run_sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "Output.aaxplugin/Contents/MacOS/plugin").is_file())
+
+    def test_vendor_copy_error_stops_before_verification(self) -> None:
+        self._tool("cp", '/bin/cp "$@"\nif [[ $1 == -R ]]; then exit 23; fi\n')
+        result = self.run_sign()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PACE signing failed", result.stderr)
+        self.assertNotIn("wraptool verify", self.log.read_text())
+        self.assertFalse((self.root / "Output.aaxplugin").exists())
 
     def test_failures_leave_no_output_and_do_not_wrap_after_codesign_failure(self) -> None:
         self._tool("codesign", 'printf "codesign %s\\n" "$*" >> "$CALLS"\nexit 1\n')
@@ -231,9 +299,9 @@ class SignAaxTest(unittest.TestCase):
 
     def test_corrupt_copy_is_rejected_before_signing(self) -> None:
         # On macOS a symlink inherits the creating process's umask.
-        # Model the normal 0755 links that the vendor copy will recreate.
+        # A signer recreating the same link under 022 must still succeed.
         subprocess.run(["ln", "-s", "license", self.input / "Contents/Resources/alias"],
-                       check=True, umask=0o022)
+                       check=True, umask=0o077)
         control = self.root / "Symlink.aaxplugin"
         result = self.run_sign(output=control, mask=0o077)
         self.assertEqual(result.returncode, 0, result.stderr)
