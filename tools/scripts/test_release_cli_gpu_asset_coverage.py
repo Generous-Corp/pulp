@@ -309,8 +309,9 @@ class SharedAudioSdkRecipe(unittest.TestCase):
         script = script.replace(build_line, 'ls > "$CAPTURE.build"; ' + build_line)
         # Execute the actual recipe with command stubs: no build or configure.
         # This tests argument expansion/platform branching, not string presence.
-        for platform, pre_cutover in (("darwin-arm64", "0"), ("darwin-arm64", "1"), ("darwin-x64", "0")):
-            with self.subTest(platform=platform, pre_cutover=pre_cutover), tempfile.TemporaryDirectory() as temp:
+        for platform, pre_cutover, can_stamp in (("darwin-arm64", "0", True), ("darwin-arm64", "0", False),
+                                                 ("darwin-arm64", "1", True), ("darwin-x64", "0", True)):
+            with self.subTest(platform=platform, pre_cutover=pre_cutover, can_stamp=can_stamp), tempfile.TemporaryDirectory() as temp:
                 capture = pathlib.Path(temp) / "configure.args"
                 # The recipe now invokes governed-build.sh.  A shell function
                 # named cmake is not inherited by that child, so provide a
@@ -332,6 +333,10 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 checkout.mkdir()
                 for entry in RELEASE_CLI.parents[2].iterdir():
                     (checkout / entry.name).symlink_to(entry)
+                if not can_stamp:  # a tag from before the source stamp
+                    (checkout / "core").unlink()
+                    (checkout / "core/gpu_audio").mkdir(parents=True)
+                    (checkout / "core/gpu_audio/CMakeLists.txt").write_text("# no stamp option\n", encoding="utf-8")
                 archive = checkout / f"pulp-{platform}.tar.gz"
                 archive.unlink(missing_ok=True)
                 archive.write_bytes(b"cli")
@@ -362,16 +367,16 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 for name, state in expected.items():
                     self.assertIn(f"-DPULP_GPU_AUDIO_{name}={state}", args)
                     self.assertEqual(sum(arg.startswith(f"-DPULP_GPU_AUDIO_{name}=") for arg in args), 1)
-                # Only the current arm64 SDK records its source commit.
+                # Only an arm64 SDK whose source has the option records its commit.
+                stamps = platform == "darwin-arm64" and not arm64_pre and can_stamp
                 self.assertEqual(
                     [arg for arg in args if "PULP_GPU_AUDIO_STAMP_SOURCE" in arg],
-                    ["-DPULP_GPU_AUDIO_STAMP_SOURCE=ON"]
-                    if platform == "darwin-arm64" and not arm64_pre else [],
+                    ["-DPULP_GPU_AUDIO_STAMP_SOURCE=ON"] if stamps else [],
                 )
                 # Its build must not see the CLI archive, which counts as a
                 # change; the later steps need the archive back.
                 at_build = pathlib.Path(f"{capture}.build").read_text(encoding="utf-8").split()
-                self.assertEqual(archive.name in at_build, platform != "darwin-arm64" or arm64_pre)
+                self.assertEqual(archive.name in at_build, not stamps)
                 self.assertEqual(archive.read_bytes(), b"cli")
                 if platform == "darwin-arm64":
                     self.assertIn("-DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON", args)

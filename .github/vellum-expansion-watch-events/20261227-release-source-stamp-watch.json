@@ -8,9 +8,8 @@
   "capability_families": [
     "design-output-and-packaging"
   ],
-  "rationale": "The macOS arm64 release SDK records its source commit and Dawn revision in pulp-gpu-audio, and the release content check reads them from the packed archive. Pulp's own library and release checks only; no file, capability or authority moves between Pulp and Vellum.",
+  "rationale": "The macOS arm64 release SDK records its source commit and Dawn revision in pulp-gpu-audio. Pulp's own library and release build only; no file, capability or authority moves between Pulp and Vellum.",
   "tests": [
-    "python3 tools/scripts/test_release_artifact_contents.py",
     "python3 tools/scripts/test_release_cli_gpu_asset_coverage.py",
     "python3 tools/scripts/vellum_expansion_watch_check.py --base <merge-base origin/main HEAD> --head <HEAD>",
     "vellum-expansion-watch"

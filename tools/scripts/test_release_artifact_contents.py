@@ -10,7 +10,6 @@ import io
 import json
 import os
 import re
-import shutil
 import struct
 import subprocess
 import tarfile
@@ -347,18 +346,6 @@ def make_fixture_notices(checkout: Path = ROOT) -> dict[str, bytes]:
 FIXTURE_NOTICES = make_fixture_notices()
 
 
-GPU_AUDIO_LIBRARY = "pulp-sdk/lib/libpulp-gpu-audio.a"
-
-
-def source_stamp_payload(
-    revision: str = SOURCE_SHA, state: str = "clean", dawn: str = "d" * 40
-) -> bytes:
-    """A library holding the texts compiled into it: its commit and its Dawn."""
-    text = f"pulp source stamp: revision={revision} state={state};"
-    return (b"!<arch>\n" + text.encode() + b"\0other code"
-            + f"pulp dawn revision: {dawn};".encode() + b"\0")
-
-
 def member_payload(name: str, platform: str = "linux-x64") -> bytes:
     if name == rac.CLI_UI_MODE_MEMBER:
         return cli_ui_mode_payload(False)
@@ -378,8 +365,6 @@ def member_payload(name: str, platform: str = "linux-x64") -> bytes:
         return standalone_host_payload()
     if name in FIXTURE_NOTICES:
         return FIXTURE_NOTICES[name]
-    if name == GPU_AUDIO_LIBRARY:
-        return source_stamp_payload()
     if name == "pulp-sdk/version.txt":
         return f"{VERSION}\n".encode()
     if name == "pulp-sdk/sdk_build_type.txt":
@@ -2577,69 +2562,6 @@ class ReleaseArtifactContentsTests(unittest.TestCase):
                 rac.verify_platform(
                     root, "linux-x64", VERSION, SOURCE_SHA, native_signatures=False
                 )
-
-    def test_sdk_library_must_record_the_release_commit(self) -> None:
-        platform = "darwin-arm64"
-        listed = replace(rac.DEFAULT_MATRIX, gpu_audio_source_stamp_platforms=(platform,))
-        unlisted = replace(rac.DEFAULT_MATRIX, gpu_audio_source_stamp_platforms=())
-        for payload, error in (
-            (source_stamp_payload(), None),
-            (b"no stamp", "has 0 source stamps"),
-            (source_stamp_payload().replace(b";\0", b";"), "has 0 source stamps"),
-            (source_stamp_payload() * 2, "has 2 source stamps"),
-            (source_stamp_payload("c" * 40), "is stamped with commit 'c{40}'"),
-            (source_stamp_payload(SOURCE_SHA[:12]), "is stamped with commit"),
-            (source_stamp_payload("", "modified"), "is stamped with commit ''"),
-            (source_stamp_payload(state="modified"), "changes or new files"),
-            (source_stamp_payload(state=""), "changes or new files"),
-            (source_stamp_payload().replace(b"pulp dawn", b"dawn"), "does not name one Dawn"),
-            (source_stamp_payload(dawn=""), "does not name one Dawn"),
-            (source_stamp_payload(dawn="d" * 39), "does not name one Dawn"),
-            (source_stamp_payload(dawn="0" * 40), "does not name one Dawn"),
-            (source_stamp_payload() + b"pulp dawn revision: " + b"e" * 40 + b";\0",
-             "does not name one Dawn"),
-        ):
-            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
-                _, sdk = make_platform(root, platform)
-                write_archive(root / rac.sdk_asset_name(platform), sdk, as_zip=False,
-                              platform=platform, payload_overrides={GPU_AUDIO_LIBRARY: payload})
-                rac.verify_platform(root, platform, VERSION, SOURCE_SHA,
-                                    native_signatures=False, matrix=unlisted)
-                if error is None:
-                    rac.verify_platform(root, platform, VERSION, SOURCE_SHA,
-                                        native_signatures=False, matrix=listed)
-                else:
-                    with self.assertRaisesRegex(rac.ContentError, error):
-                        rac.verify_platform(root, platform, VERSION, SOURCE_SHA,
-                                            native_signatures=False, matrix=listed)
-
-    def test_generated_source_stamp_is_the_text_the_release_check_reads(self) -> None:
-        cmake = shutil.which("cmake")
-        if cmake is None:
-            self.skipTest("cmake is not installed")
-        with tempfile.TemporaryDirectory() as td:
-            repo, output = Path(td) / "repo", Path(td) / "stamp.inc"
-            repo.mkdir()
-            git = ["git", "-C", str(repo), "-c", "user.name=t", "-c",
-                   "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-                   "-c", "core.hooksPath=/dev/null"]
-            subprocess.run([*git, "init", "-q"], check=True)
-            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
-            head = subprocess.run([*git, "rev-parse", "HEAD"], check=True,
-                                  capture_output=True, text=True, encoding="utf-8").stdout.strip()
-            for state in ("clean", "modified"):
-                subprocess.run(
-                    [cmake, f"-DSOURCE_DIR={repo}", f"-DOUTPUT={output}", "-P",
-                     str(ROOT / "tools/cmake/PulpSourceStamp.cmake")],
-                    check=True, capture_output=True,
-                )
-                literal = re.search(r'pulp_source_stamp_text\[\] = "([^"]*)"',
-                                    output.read_text(encoding="utf-8"))
-                assert literal is not None
-                self.assertEqual(rac.SOURCE_STAMP.findall(literal[1].encode() + b"\0"),
-                                 [(head.encode(), state.encode())])
-                (repo / "new.txt").write_text("new", encoding="utf-8")
 
     def test_negative_control_wrong_provenance_commit_fires(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -1381,14 +1381,16 @@ jobs:
                 -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
                 -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
             else
-              # The source stamp needs a clean checkout, so the CLI archive that
-              # an earlier step wrote here waits outside it until the SDK is
-              # built. release_artifact_contents.py checks the packed stamp.
-              if [ -f "$CLI_ARCHIVE" ]; then mv "$CLI_ARCHIVE" "$RUNNER_TEMP/$CLI_ARCHIVE"; fi
               GPU_AUDIO_FLAGS=(-DPULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=OFF
-                -DPULP_GPU_AUDIO_STAMP_SOURCE=ON
                 -DPULP_GPU_AUDIO_ENABLE_EXPERIMENTAL_SHARED_IO_CONVOLVER=ON
                 -DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON)
+              # An older tag has no source stamp and builds as before. The stamp
+              # needs a clean checkout, so the CLI archive that an earlier step
+              # wrote here waits outside it until the SDK is built.
+              if grep -q '^option(PULP_GPU_AUDIO_STAMP_SOURCE ' core/gpu_audio/CMakeLists.txt; then
+                GPU_AUDIO_FLAGS+=(-DPULP_GPU_AUDIO_STAMP_SOURCE=ON)
+                if [ -f "$CLI_ARCHIVE" ]; then mv "$CLI_ARCHIVE" "$RUNNER_TEMP/$CLI_ARCHIVE"; fi
+              fi
             fi
           fi
           INSPECTOR="-DPULP_ENABLE_INSPECTOR=OFF"

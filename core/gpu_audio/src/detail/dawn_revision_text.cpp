@@ -1,5 +1,5 @@
 // The Dawn revision this library is compiled for, as text that can be read from
-// the built library. release_artifact_contents.py requires it in a packed SDK.
+// the built library, for example with `strings`.
 #include "dawn/dawn_version.h"
 
 #include <array>
