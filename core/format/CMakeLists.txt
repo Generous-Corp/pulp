@@ -49,6 +49,7 @@ target_sources(pulp-format-core PRIVATE
     # vtable's slots reference processor_f64.cpp and ara.cpp, which is why
     # those two must stay in this target as well.
     src/format.cpp
+    src/state_load_scope.cpp
     src/processor_f64.cpp
     src/registry.cpp
     src/headless.cpp

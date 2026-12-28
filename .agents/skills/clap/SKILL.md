@@ -451,6 +451,11 @@ withdrawn; it is safe after unload only because dyld keeps a binary with thread
 locals mapped (`test_clap_unload.cpp`). Without a main-thread dispatcher
 backend (non-mac today) delivery depends on `process()` asking for the callback.
 
+The web modules do not link `pulp-format-core`. Anything out of line that
+`clap_entry.hpp` or `processor.hpp` calls must also be in a source file listed in
+`PulpWclap.cmake` and `PulpWam.cmake`, and `format.cpp` is not one of them. No
+macOS build catches a miss; only the web CI lanes link these modules.
+
 ### Transport context
 
 `clap_process()` maps `process->transport` into `ProcessContext` when
