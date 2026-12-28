@@ -193,7 +193,12 @@ class VellumProductSmokeTests(unittest.TestCase):
                 self.assertEqual(current["schema"], "pulp.lock.v2")
                 lock = copy.deepcopy(current)
                 sdk = lock["vellum"]["sdk"]
-                sdk[platform] = {**sdk["darwin-arm64"],
+                # Keep the platform's pinned digest and staging-manifest anchor
+                # intact while replacing only the URL for the preflight fixture.
+                # The v2 lock validator binds both values to the trusted release
+                # provenance, so copying another platform would make this
+                # otherwise-positive test an intentionally invalid lock.
+                sdk[platform] = {**sdk[platform],
                                  "url": f"https://example.test/vellum-sdk-{platform}.tar.gz"}
                 lock_file.write_text(json.dumps(lock), encoding="utf-8")
 
