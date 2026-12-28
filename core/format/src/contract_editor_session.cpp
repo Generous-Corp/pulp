@@ -401,26 +401,41 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
     return true;
 }
 
-// The editor's view can be replaced under the session (a logic reload), so
-// this also runs on every tick.
+// The frame follows the editor's size as it is now, never the size that was
+// asked of it: an editor may clamp a request or refuse it.
+void ContractEditorSession::place_in_parent() {
+    if (!fill_ || !has_host_size_)
+        return;
+    const auto editor = size();
+    if (editor.width == 0 || editor.height == 0)
+        return;
+    fill_->set_larger_than_host(editor.width > host_width_ + 1 ||
+                                editor.height > host_height_ + 1);
+    fill_->set_host_size(host_width_, host_height_, editor.width, editor.height);
+    placed_width_ = editor.width;
+    placed_height_ = editor.height;
+}
+
+// The editor's view, its size or its limits can be replaced under the session
+// (a logic reload), so this also runs on every tick.
 void ContractEditorSession::fill_parent() {
     if (!attached_ || !(host_states_every_size_ || host_sizes_parent_view_))
         return;
     const auto* native = dynamic_cast<const EditorNativeView*>(editor_.get());
     void* const view = native != nullptr ? native->native_view() : nullptr;
-    if (view == filled_view_)
+    if (view == filled_view_) {
+        const auto editor = size();
+        if (editor.width != placed_width_ || editor.height != placed_height_)
+            place_in_parent();
         return;
+    }
     unfill_parent();
     // A host that states every size has the view filling its own; elsewhere
     // the view sizes as it did and this only keeps its top in place.
     fill_ = platform::fill_superview_on_resize(view, host_states_every_size_);
     if (fill_) {
         filled_view_ = view;
-        if (has_host_size_) {
-            fill_->set_larger_than_host(editor_width_ > host_width_ + 1 ||
-                                        editor_height_ > host_height_ + 1);
-            fill_->set_host_size(host_width_, host_height_, editor_width_, editor_height_);
-        }
+        place_in_parent();
     }
 }
 
@@ -508,8 +523,13 @@ void ContractEditorSession::tick() {
     // A hidden editor draws nothing: the queue above still drains (the audio
     // thread keeps writing and the queue is bounded), but the editor's own
     // tick is skipped until the host shows it again.
-    if (visible_)
-        editor_->idle();
+    if (!visible_)
+        return;
+    editor_->idle();
+    // A reload happens inside idle(): place what it left before the next frame.
+    if (alive.expired() || !open())
+        return;
+    fill_parent();
 }
 
 EditorSize ContractEditorSession::size() const {
@@ -599,15 +619,10 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     snapped = false;
     if (!editor_ || width == 0 || height == 0)
         return false;
-    const std::uint32_t host_width = width;
-    const std::uint32_t host_height = height;
-    const auto remember = [&](std::uint32_t editor_width, std::uint32_t editor_height) {
-        has_host_size_ = true;
-        host_width_ = host_width;
-        host_height_ = host_height;
-        editor_width_ = editor_width;
-        editor_height_ = editor_height;
-    };
+    // The parent rectangle is the host's, whatever the editor makes of it.
+    has_host_size_ = true;
+    host_width_ = width;
+    host_height_ = height;
     // User resizing and acknowledgment of an editor's request are distinct.
     // In particular, fixed user sizing still permits editor-driven layout changes.
     if (context_->acknowledge_resize(width, height)) {
@@ -615,11 +630,16 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         if (fill_)
             fill_->set_larger_than_host(false);
         const bool accepted = set_size(width, height);
-        if (accepted)
-            remember(width, height);
-        if (accepted && fill_)
-            fill_->set_host_size(host_width, host_height, width, height);
-        return accepted;
+        place_in_parent();
+        if (!accepted)
+            return false;
+        // The editor may have clamped its own request: report what it is.
+        const auto applied = size();
+        if (applied.width != 0 && applied.height != 0) {
+            width = applied.width;
+            height = applied.height;
+        }
+        return true;
     }
     // One pixel is rounding, not a different size: it is never snapped.
     auto differs = [](std::uint32_t a, std::uint32_t b) { return (a > b ? a - b : b - a) > 1; };
@@ -630,37 +650,35 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         if (fixed.width == 0 || fixed.height == 0)
             return false;
         snapped = differs(fixed.width, width) || differs(fixed.height, height);
-        if (fill_)
-            fill_->set_larger_than_host(fixed.width > width + 1 || fixed.height > height + 1);
         width = fixed.width;
         height = fixed.height;
         if (snapped)
             schedule_snap_request(width, height);
         else
             cancel_snap_request();
-        if (fill_)
-            fill_->set_host_size(host_width, host_height, width, height);
-        remember(width, height);
+        place_in_parent();
         return true;
     }
     // The editor always gets the constrained size, even a pixel outside its
     // limits; the tolerance only decides whether the host is asked for it back.
     std::uint32_t w = width;
     std::uint32_t h = height;
-    if (constrain(w, h))
-        snapped = differs(w, width) || differs(h, height);
-    else {
+    if (!constrain(w, h)) {
         w = width;
         h = height;
     }
     // Before the size is applied, so the view lands in the right place.
     if (fill_)
         fill_->set_larger_than_host(w > width + 1 || h > height + 1);
-    if (!set_size(w, h))
+    const bool accepted = set_size(w, h);
+    place_in_parent();
+    if (!accepted)
         return false;
-    remember(w, h);
-    if (fill_)
-        fill_->set_host_size(host_width, host_height, w, h);
+    if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
+        w = applied.width;
+        h = applied.height;
+    }
+    snapped = differs(w, width) || differs(h, height);
     width = w;
     height = h;
     if (snapped)

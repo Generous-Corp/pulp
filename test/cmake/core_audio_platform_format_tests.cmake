@@ -806,14 +806,18 @@ if(PULP_HAS_CLAP)
         LIBRARIES pulp::format clap)
 endif()
 
-if(PULP_HAS_VST3)
+# Includes the legacy view's header first, which builds without the old view
+# layer do not have.
+if(PULP_HAS_VST3 AND NOT (PULP_UI_FROM_VELLUM_IN_TREE OR PULP_ANDROID_UI_OFF))
     add_executable(pulp-test-vst3-plug-view-header test_vst3_plug_view_header.cpp)
     target_link_libraries(pulp-test-vst3-plug-view-header PRIVATE
         pulp::format Catch2::Catch2WithMain)
     target_compile_definitions(pulp-test-vst3-plug-view-header PRIVATE
         PULP_VST3_GUI=1)
     catch_discover_tests(pulp-test-vst3-plug-view-header)
+endif()
 
+if(PULP_HAS_VST3)
     # The VST3 adapter opening a processor's editor through the editor-host
     # contract. Links format-core alone: the test defines make_plug_view()
     # itself to tell the create_view() path apart.

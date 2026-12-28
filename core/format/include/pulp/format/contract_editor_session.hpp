@@ -120,6 +120,9 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// The host never shows the editor's window; the context then answers
         /// `editor_offscreen_extension_id`.
         bool offscreen = false;
+        /// Answers `query_extension()` ids the session itself does not. Null
+        /// answers null. Not asked once the owner is gone.
+        std::function<void*(std::string_view)> extension;
         /// The format tells the editor every size (VST3 onSize, CLAP
         /// set_size), so the editor's native view must not also autoresize by
         /// its parent's change: it is kept filling the parent instead. macOS.
@@ -128,9 +131,6 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// below the editor's smallest (AU v2), so the top is kept in place
         /// then. macOS. Implied by host_states_every_size.
         bool host_sizes_parent_view = false;
-        /// Answers `query_extension()` ids the session itself does not. Null
-        /// answers null. Not asked once the owner is gone.
-        std::function<void*(std::string_view)> extension;
     };
 
     /// Who calls `tick()` while attached.
@@ -286,8 +286,10 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
     bool has_host_size_ = false;
     std::uint32_t host_width_ = 0;
     std::uint32_t host_height_ = 0;
-    std::uint32_t editor_width_ = 0;
-    std::uint32_t editor_height_ = 0;
+    // The editor size the frame was last placed with.
+    std::uint32_t placed_width_ = 0;
+    std::uint32_t placed_height_ = 0;
+    void place_in_parent();
     void fill_parent();
     void unfill_parent();
     bool attached_ = false;

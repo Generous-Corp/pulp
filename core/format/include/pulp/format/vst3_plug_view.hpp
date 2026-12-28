@@ -84,7 +84,9 @@ class PulpPlugView : public Steinberg::CPluginView {
     std::unique_ptr<platform::SuperviewFill> fill_;
     std::shared_ptr<RememberedEditorSize> remembered_;
     std::pair<uint32_t, uint32_t> current_size_{};
-    /// The remembered size, or the editor's preferred one.
+    /// How many sizes the host has stated through onSize.
+    uint32_t host_sizes_ = 0;
+    /// This view's size, or the editor's preferred one before it has one.
     std::pair<uint32_t, uint32_t> initial_size() const;
     // Forwards the host's GPU-surface transitions into the scripted UI session.
     // Declared AFTER editor_host_ so destruction order alone already drops it

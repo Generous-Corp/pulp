@@ -85,6 +85,10 @@ PulpPlugView::PulpPlugView(Processor& processor, state::StateStore& store,
     : CPluginView(nullptr), processor_(processor), store_(store),
       bridge_(processor, store, std::move(owner_alive), ViewBridge::Options::hosted_editor()),
       remembered_(std::move(remembered)) {
+    // The remembered size only seeds a new view: from here on the view owns its
+    // size, whatever other views of this processor are given.
+    if (remembered_ && remembered_->width != 0 && remembered_->height != 0)
+        current_size_ = {remembered_->width, remembered_->height};
     const auto size = initial_size();
     ViewRect r(0, 0, static_cast<int32>(size.first), static_cast<int32>(size.second));
     setRect(r);
@@ -93,8 +97,6 @@ PulpPlugView::PulpPlugView(Processor& processor, state::StateStore& store,
 std::pair<uint32_t, uint32_t> PulpPlugView::initial_size() const {
     if (current_size_.first != 0 && current_size_.second != 0)
         return current_size_;
-    if (remembered_ && remembered_->width != 0 && remembered_->height != 0)
-        return {remembered_->width, remembered_->height};
     const auto& hints = bridge_.size_hints();
     return {hints.preferred_width, hints.preferred_height};
 }
@@ -221,9 +223,8 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
     }
     // VST3 states every size through onSize.
     fill_ = platform::fill_superview_on_resize(editor_host_->native_handle());
-    const auto [opened_width, opened_height] = initial_size();
-    if (remembered_ && remembered_->width != 0)
-        bridge_.resize(opened_width, opened_height);
+    if (current_size_.first != 0 && current_size_.second != 0)
+        bridge_.resize(current_size_.first, current_size_.second);
 
     // Linux hosts supply the UI scheduler through IPlugFrame::IRunLoop. The
     // frame may be installed before or after attached(), so setFrame() also
@@ -249,6 +250,12 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
         this,
         [this](uint32_t w, uint32_t h) -> bool {
             if (!plugFrame) return false;
+            // The host may call getSize or onSize from inside resizeView, so
+            // the view takes the size first and gives it back on a refusal,
+            // unless the host has stated a size of its own meanwhile.
+            const auto previous = current_size_;
+            const auto sizes_before = host_sizes_;
+            current_size_ = {w, h};
             const bool accepted = detail::negotiate_preferred_size(
                 bridge_, w, h,
                 [this](uint32_t requested_width,
@@ -263,7 +270,14 @@ tresult PLUGIN_API PulpPlugView::attached(void* parent, FIDString type) {
                     return plugFrame->resizeView(this, &rect) ==
                            Steinberg::kResultTrue;
                 });
-            if (!accepted) return false;
+            const bool host_sized = host_sizes_ != sizes_before;
+            if (!accepted) {
+                if (!host_sized)
+                    current_size_ = previous;
+                return false;
+            }
+            if (!host_sized && remembered_)
+                *remembered_ = {w, h};
 
             if (editor_host_) {
                 commit_editor_requested_viewport(
@@ -462,8 +476,10 @@ tresult PLUGIN_API PulpPlugView::onSize(ViewRect* newSize) {
 
     uint32_t w = static_cast<uint32_t>(newSize->getWidth());
     uint32_t h = static_cast<uint32_t>(newSize->getHeight());
-    if (w != 0 && h != 0)
+    if (w != 0 && h != 0) {
         current_size_ = {w, h};
+        ++host_sizes_;
+    }
     bridge_.resize(w, h);
     if (remembered_ && w != 0 && h != 0)
         *remembered_ = {w, h};
