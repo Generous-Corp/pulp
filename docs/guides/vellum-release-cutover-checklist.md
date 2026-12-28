@@ -14,10 +14,10 @@ steps.
   that policy against the source matrix. The configure and bundling helpers
   also need a platform-specific Vellum URL, archive digest, and manifest
   digest. The [bundler](../../tools/scripts/bundle_vellum_sdk.py)
-  selects any platform that has a lock entry, so activating a platform
-  needs its lock entry first. `pulp.lock` has none for Windows yet.
-  Exercise the flipped leg with a missing or invalid lock entry and
-  require a configure failure.
+  selects any platform that has a lock entry, and the checked-in lock
+  supplies only `darwin-arm64`, so activating another platform needs its
+  lock entry first. Exercise the flipped leg with a missing or
+  invalid lock entry and require a configure failure.
 - [ ] **Make the SDK configure, install, and staging checks agree.** Linux
   uses a separate `build-sdk/` configure with WebView enabled. Windows
   installs from the CLI's `build/` tree and its archive step still requires

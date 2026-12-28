@@ -15,9 +15,8 @@ pulp build
 
 `setup.sh` reads the Vellum SDK asset URL and digest from `pulp.lock` and
 stages the verified SDK, then prints the `CMAKE_PREFIX_PATH` a Vellum UI
-project uses to find it. It does the same on Intel macOS and on Linux. Other
-platforms continue with an audio-only setup until a Vellum SDK asset is
-published for that platform.
+project uses to find it. Other platforms continue with an audio-only setup
+until a Vellum SDK asset is published for that platform.
 
 `pulp create --ui vellum` generates a plug-in whose editor is a Vellum view
 built through the pulp-vellum editor package (`pulp_add_vellum_editor_package`).

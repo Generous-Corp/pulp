@@ -712,8 +712,8 @@ The `vellum-gpu-runtime` row is derived from `pulp.lock`: its version and commit
 must match the lock's Vellum tag and sha, and `audit.py --strict` fails when they
 differ. `tools/deps/pulp_lock_update.py` writes the lock, both Vellum rows and the
 `NOTICE.md` commit together; do not edit them by hand.
-A pin that adds a platform to the lock changes no other row: both rows name the
-release, not its archives.
+Adding a platform under the same tag and commit changes no row here, because the
+rows name the release and not its archives. A new tag or commit changes them.
 
 ## Commit IDs are 40 or 64 hex
 
