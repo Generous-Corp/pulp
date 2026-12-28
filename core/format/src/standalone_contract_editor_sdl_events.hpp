@@ -108,7 +108,7 @@ class SdlChildKeyHook {
     /// `window` is the app window's HWND. `session` answers null when there is
     /// no editor to ask.
     SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                    SdlAppKeys& keys);
+                    SdlAppKeys& keys, bool& waiting);
     ~SdlChildKeyHook();
     SdlChildKeyHook(const SdlChildKeyHook&) = delete;
     SdlChildKeyHook& operator=(const SdlChildKeyHook&) = delete;
@@ -118,6 +118,7 @@ class SdlChildKeyHook {
     void* window_;
     std::function<ContractEditorSession*()> session_;
     SdlAppKeys& keys_;
+    bool& waiting_;
 };
 #endif
 

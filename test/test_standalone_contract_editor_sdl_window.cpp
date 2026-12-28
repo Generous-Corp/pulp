@@ -53,6 +53,9 @@ struct Run {
                 main_id = id;
             return parent;
         };
+        seams.sync_window = [this](SDL_Window* w) {
+            synced_window = w;
+        };
         seams.window_scale = [this](SDL_Window*) { return scale; };
         options.title = "Standalone";
     }
@@ -119,6 +122,7 @@ struct Run {
     SDL_Window* window = nullptr;
     SDL_WindowID id = 0;
     SDL_WindowID main_id = 0;
+    SDL_Window* synced_window = nullptr;
     double scale = 1.0;
     int frames = 0;
 };
@@ -484,6 +488,24 @@ TEST_CASE("the SDL standalone window plays, opens settings and toggles panels by
     CHECK(panel.had_window == std::vector<bool>{true, false});
 }
 
+TEST_CASE("the SDL standalone synchronizes its window before attaching the editor",
+          "[standalone][standalone-sdl-window]") {
+    Run run;
+    run.seams.native_parent = [&](SDL_Window* window) {
+        CHECK(run.synced_window == window);
+        format::NativeParent parent;
+        parent.kind = format::NativeParentKind::win32_window;
+        parent.handle = window;
+        run.window = window;
+        run.id = SDL_GetWindowID(window);
+        if (run.main_id == 0)
+            run.main_id = run.id;
+        return parent;
+    };
+    run.on_frame = [&](int) { run.close(); };
+    REQUIRE(run());
+}
+
 TEST_CASE("an SDL standalone editor can close the app and open the host's settings",
           "[standalone][standalone-sdl-window]") {
     Run run;
@@ -549,10 +571,13 @@ TEST_CASE("the SDL standalone opens the plug-in's settings in a window of their 
             SDL_GetWindowSize(SDL_GetWindowFromID(run.main_id), &width, nullptr);
             CHECK(width == 400);
             // Asked for again, the open window is used.
+            SDL_MinimizeWindow(run.window);
             run.id = run.main_id;
             shortcut();
             run.id = first;
         }
+        if (frame == 7)
+            CHECK((SDL_GetWindowFlags(run.window) & SDL_WINDOW_MINIMIZED) == 0);
         if (frame == 12) {
             CHECK(contract_log().settings_created == 1);
             CHECK(run.id == first);
@@ -639,6 +664,10 @@ TEST_CASE("the SDL standalone hands each drag to an editor that takes drops",
         }
         if (frame == 5) {
             CHECK(seen() == std::vector<std::string>{"drop 5,6 text:one\ntwo\nthree"});
+            run.drop(SDL_EVENT_DROP_BEGIN);
+            run.drop(SDL_EVENT_DROP_FILE, "/discarded.wav", 9, 10);
+            run.drop(SDL_EVENT_DROP_TEXT, "kept", 9, 10);
+            run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 9, 10);
             // A drag that leaves, and one over another window.
             run.drop(SDL_EVENT_DROP_BEGIN);
             run.drop(SDL_EVENT_DROP_POSITION, nullptr, 1, 2);
@@ -648,7 +677,7 @@ TEST_CASE("the SDL standalone hands each drag to an editor that takes drops",
             run.id = run.main_id;
         }
         if (frame == 7) {
-            CHECK(seen() == std::vector<std::string>{"move 1,2", "left"});
+            CHECK(seen() == std::vector<std::string>{"drop 9,10 text:kept", "move 1,2", "left"});
             run.drop(SDL_EVENT_DROP_BEGIN);
             run.drop(SDL_EVENT_DROP_POSITION, nullptr, 7, 8);
         }
@@ -673,12 +702,15 @@ TEST_CASE("the SDL standalone's settings window takes its own drops and no lost 
             // The first drag never ends; its file must not join the second.
             run.drop(SDL_EVENT_DROP_BEGIN);
             run.drop(SDL_EVENT_DROP_FILE, "/lost.wav", 1, 2);
+            run.drop(SDL_EVENT_DROP_POSITION, nullptr, 1, 2);
             run.drop(SDL_EVENT_DROP_BEGIN);
             run.drop(SDL_EVENT_DROP_FILE, "/a.wav", 3, 4);
             run.drop(SDL_EVENT_DROP_COMPLETE, nullptr, 3, 4);
         }
         if (frame == 6) {
-            CHECK(contract_log().calls == std::vector<std::string>{"settings drop 3,4 /a.wav"});
+            CHECK(contract_log().calls ==
+                  std::vector<std::string>{"settings move 1,2", "settings left",
+                                           "settings drop 3,4 /a.wav"});
             run.close_app();
         }
     };

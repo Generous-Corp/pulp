@@ -67,7 +67,10 @@ class SdlEditorWindow {
         SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         // The editor may look the window up over a display connection of its own,
         // so the display must have it, at its size, by now.
-        SDL_SyncWindow(window_);
+        if (seams_.sync_window)
+            seams_.sync_window(window_);
+        else
+            SDL_SyncWindow(window_);
         parent_ = seams_.native_parent ? seams_.native_parent(window_) : sdl_native_parent(window_);
         if (!session_->attach(parent_)) {
             runtime::log_error("Standalone: the editor did not attach to its window");
@@ -164,7 +167,7 @@ class SdlEditorWindow {
             return;
         switch (event.type) {
         case SDL_EVENT_DROP_BEGIN:
-            // Nothing of an earlier drag whose end never came.
+            end_drag();
             drop_ = {};
             break;
         case SDL_EVENT_DROP_POSITION:
@@ -172,13 +175,19 @@ class SdlEditorWindow {
             target->drag_moved(event.x, event.y);
             break;
         case SDL_EVENT_DROP_FILE:
-            if (event.data != nullptr)
+            if (event.data != nullptr) {
+                // If a backend mixes kinds, the most recent kind owns the drop.
+                drop_.text.clear();
                 drop_.files.emplace_back(event.data);
+            }
             break;
         case SDL_EVENT_DROP_TEXT:
             // SDL sends dropped text one line at a time.
-            if (event.data != nullptr)
+            if (event.data != nullptr) {
+                // If a backend mixes kinds, the most recent kind owns the drop.
+                drop_.files.clear();
                 drop_.text += (drop_.text.empty() ? "" : "\n") + std::string(event.data);
+            }
             break;
         case SDL_EVENT_DROP_COMPLETE: {
             const auto drop = std::exchange(drop_, {});
@@ -547,9 +556,6 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
                      options.screen_visible_height))
         return false;
     auto* editor = window.session();
-#if defined(_WIN32)
-    SdlChildKeyHook key_hook(window.parent().handle, [&window] { return window.session(); }, keys);
-#endif
     for (auto* panel : options.panels)
         panel->set_primary_window(sdl_panel_window(window.parent()));
     if (options.on_window_ready)
@@ -563,6 +569,10 @@ bool run_sdl_contract_editor(Processor& processor, state::StateStore& store, Edi
     // True only while the loop waits for events: a frame run from inside one of
     // the editor's own calls would enter the editor twice.
     bool waiting = false;
+#if defined(_WIN32)
+    SdlChildKeyHook key_hook(window.parent().handle, [&window] { return window.session(); }, keys,
+                             waiting);
+#endif
     const auto settings_id = [&]() -> SDL_WindowID {
         SDL_Window* w = settings ? settings->window().window() : nullptr;
         return w != nullptr ? SDL_GetWindowID(w) : 0;

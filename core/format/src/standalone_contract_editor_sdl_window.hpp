@@ -24,6 +24,8 @@ struct SdlStandaloneSeams {
     std::string video_driver;
     /// The window as an editor's parent. Empty: its HWND or X11 window.
     std::function<NativeParent(SDL_Window*)> native_parent;
+    /// Synchronize the SDL window before exposing it as a native parent.
+    std::function<void(SDL_Window*)> sync_window;
     /// SDL window units per editor unit. Empty: the window's DPI on Windows,
     /// where SDL measures in pixels and an editor in logical units, else 1.
     std::function<double(SDL_Window*)> window_scale;

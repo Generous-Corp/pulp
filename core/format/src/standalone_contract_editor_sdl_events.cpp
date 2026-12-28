@@ -290,13 +290,16 @@ struct SdlChildKeyHook::Message {
         event.character = base;
         // A Space is dropped even when the editor used it: it has had its one
         // look, and the child would offer it again.
-        return !hook.keys_.take(*session, event, base, held(VK_RMENU));
+        hook.waiting_ = false;
+        const bool taken = hook.keys_.take(*session, event, base, held(VK_RMENU));
+        hook.waiting_ = true;
+        return !taken;
     }
 };
 
 SdlChildKeyHook::SdlChildKeyHook(void* window, std::function<ContractEditorSession*()> session,
-                                 SdlAppKeys& keys)
-    : window_(window), session_(std::move(session)), keys_(keys) {
+                                 SdlAppKeys& keys, bool& waiting)
+    : window_(window), session_(std::move(session)), keys_(keys), waiting_(waiting) {
     SDL_SetWindowsMessageHook(&Message::seen, this);
 }
 

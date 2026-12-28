@@ -248,6 +248,8 @@ TEST_CASE("the SDL standalone leaves the editing shortcuts to the editor",
     // The menu model says so too.
     CHECK(keys.items()[0].key.empty());
     CHECK(keys.items()[6].key == "k");
+    CHECK(keys.items()[1].key.empty());
+    CHECK(keys.items()[5].key.empty());
 }
 
 TEST_CASE("the SDL standalone opens only the display it needs and gives back only its own use",
