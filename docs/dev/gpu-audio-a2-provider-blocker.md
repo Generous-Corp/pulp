@@ -40,7 +40,29 @@ Most of the other fault cases use staged memory only.
 uncalibrated interface: it accepts work without knowing whether the GPU can
 meet a realtime deadline.
 
-`GpuNeuralModelRequest::a2_gpu` connects that session to the neural node. No
-calibration exists yet, so the node always runs its CPU model and reports
-Degraded. Only tests can run A2 on the GPU through the node. There is no
-realtime qualification, and no product selects A2 on the GPU.
+`GpuNeuralModelRequest::a2_gpu` connects that session to the neural node. The
+node uses the GPU only when `a2_calibration` holds a record that was measured
+with the same model, SDK commit, Dawn revision, Mac model, macOS build and GPU,
+for the same host rate and buffer size, and for at least as many instances. Any
+count below four is checked as four. The slowest measured block plus 20 % must
+fit in the time that `a2_host` promises. Everything except the GPU name is
+checked before a device is opened, and all of it before anything is submitted.
+
+While it runs, every block must also bring its `GpuAudioCallbackTiming` and
+have that much time left. A block without timing, with too little time, or with
+a late result ends GPU delivery until the next `prepare()`. The CPU model plays
+in all these cases, and `GpuNeuralRealtimeNode::a2_status()` names the first
+cause.
+
+`pulp-gpu-a2-calibrate` measures a Mac and writes the record. It drives
+`GpuA2Session` directly at the host's real callback rate and compares every
+block with the CPU model. It fails on staged memory, a missing GPU or a build
+without a clean source stamp. It does not measure the node's own worker thread.
+While a plug-in runs, the deadline check on each block covers that part.
+Every host rate and buffer size is measured with four instances, which stand for
+one to four, and every rate also with one, which can be slower than four. If one
+instance fails, or was not measured, A2 stays on the CPU model at that rate.
+
+No measured record exists yet, and a library built without
+`PULP_GPU_AUDIO_STAMP_SOURCE` refuses every record. So no product runs A2 on the
+GPU today.

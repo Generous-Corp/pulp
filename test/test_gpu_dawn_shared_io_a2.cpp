@@ -242,10 +242,11 @@ void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
                           std::move(program)));
     require_storage(provider, storage, 1);
     const auto input = make_input();
+    const auto& reference = kind == A2Kind::kLite ? kExpected : kExpectedFull;
 
     // Exercise both 64-lane tiles and the history carried to the next
     // dispatch without computing expected samples from A2CpuReference.
-    for (std::size_t block = 0; block < kExpected.size(); ++block) {
+    for (std::size_t block = 0; block < reference.size(); ++block) {
         const std::uint64_t sequence = block + 1;
         auto write = arena.grant_write(sequence);
         REQUIRE(write);
@@ -264,7 +265,7 @@ void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
             CAPTURE(block, frame);
             const auto& expected = isolated_first_layer
                                        ? (block == 0 ? layer0::kSilence : layer0::kContinuation)
-                                       : kExpected[block];
+                                       : reference[block];
             CHECK(actual[frame] == Catch::Approx(expected[frame]).margin(kMargin));
         }
         const auto token = output->token;
@@ -484,6 +485,11 @@ TEST_CASE("Dawn A2 zero-budget position map stays pinned until drain",
 TEST_CASE("Dawn A2 matches immutable independent Lite vectors across two tiles",
           "[gpu_audio][shared_io][a2][dawn][a2-golden]") {
     check_dawn_a2_vectors(A2Kind::kLite, false);
+}
+
+TEST_CASE("Dawn A2 matches immutable independent Full vectors across two tiles",
+          "[gpu_audio][shared_io][a2][dawn][a2-golden]") {
+    check_dawn_a2_vectors(A2Kind::kFull, false);
 }
 
 TEST_CASE("Dawn A2 preserves the first convolution history independently across blocks",

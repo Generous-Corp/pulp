@@ -595,47 +595,67 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
         stub = root / "stub"
         stub.mkdir()
         (root / "clock").write_text("0", encoding="utf-8")
+        # The classification matrix launches these stubs hundreds of times.
         (stub / "curl").write_text(
-            f"#!{sys.executable}\n" + r'''import os, signal, sys
-from pathlib import Path
-root = Path(__file__).resolve().parent.parent
-args = sys.argv[1:]
-out = Path(args[args.index("-o") + 1])
-url = args[-1]
-if "/releases/download/" not in url:
-    out.write_bytes((root / "upstream-install.sh").read_bytes())
-    sys.exit(0)
-with (root / "curl-args").open("a") as log:
-    log.write(" ".join(args) + "\n")
-with (root / "temporary-paths").open("a") as log:
-    log.write(str(out) + "\n")
-if out.exists():
-    (root / "temporary-present").touch()
-if Path(str(out).removesuffix(".download")).exists():
-    (root / "destination-present").touch()
-status, http, elapsed = 0, "200", 0
-if url.endswith("/shipyard-linux-x64"):
-    count_file = root / "count"
-    count = int(count_file.read_text(encoding="utf-8")) + 1 if count_file.exists() else 1
-    count_file.write_text(str(count), encoding="utf-8")
-    outcomes = (root / "outcomes").read_text(encoding="utf-8").splitlines()
-    outcome = outcomes[count - 1] if count <= len(outcomes) else "503"
-    if ":" in outcome:
-        status, http, elapsed = outcome.split(":")
-        status, elapsed = int(status), int(elapsed)
-    elif outcome in ("TERM", "INT"):
-        out.write_text("partial", encoding="utf-8")
-        os.kill(int(os.environ["INSTALL_TEST_PID"]), getattr(signal, "SIG" + outcome))
-        sys.exit(28)
-    else:
-        status, http = {"200": (0, "200"), "000": (7, "000"),
-                        "28": (28, "200")}.get(outcome, (22, outcome))
-clock = root / "clock"
-clock.write_text(str(int(clock.read_text(encoding="utf-8")) + elapsed), encoding="utf-8")
-out.write_bytes((root / "assets" / url.rsplit("/", 1)[1]).read_bytes()
-               if status == 0 else b"partial")
-print(http, end="")
-sys.exit(status)
+            r'''#!/bin/sh
+root=${0%/*}/..
+args=$*
+while [ "$#" -gt 1 ]; do
+    case "$1" in
+        -o) out=$2; shift 2 ;;
+        *) shift ;;
+    esac
+done
+url=$1
+case "$url" in
+    */releases/download/*) ;;
+    *) exec cp "$root/upstream-install.sh" "$out" ;;
+esac
+printf '%s\n' "$args" >> "$root/curl-args"
+printf '%s\n' "$out" >> "$root/temporary-paths"
+[ ! -e "$out" ] || : > "$root/temporary-present"
+[ ! -e "${out%.download}" ] || : > "$root/destination-present"
+status=0 http=200 elapsed=0
+if [ "${url##*/}" = shipyard-linux-x64 ]; then
+    count=0
+    if [ -f "$root/count" ]; then
+        count=$(cat "$root/count")
+    fi
+    count=$((count + 1))
+    printf '%s' "$count" > "$root/count"
+    outcome=503
+    index=0
+    while IFS= read -r line; do
+        index=$((index + 1))
+        if [ "$index" -eq "$count" ]; then
+            outcome=$line
+            break
+        fi
+    done < "$root/outcomes"
+    case "$outcome" in
+        *:*) IFS=: read -r status http elapsed <<EOF
+$outcome
+EOF
+            ;;
+        INT|TERM)
+            printf partial > "$out"
+            kill -s "$outcome" "$INSTALL_TEST_PID"
+            exit 28 ;;
+        200) ;;
+        000) status=7; http=000 ;;
+        28) status=28 ;;
+        *) status=22; http=$outcome ;;
+    esac
+fi
+read -r clock < "$root/clock"
+printf '%s' "$((clock + elapsed))" > "$root/clock"
+if [ "$status" -eq 0 ]; then
+    cp "$root/assets/${url##*/}" "$out" || exit 23
+else
+    printf partial > "$out"
+fi
+printf '%s' "$http"
+exit "$status"
 ''', encoding="utf-8",
         )
         (stub / "curl").chmod(0o755)
@@ -645,14 +665,13 @@ sys.exit(status)
         )
         (stub / "uname").chmod(0o755)
         (stub / "sleep").write_text(
-            f"#!{sys.executable}\n" + r'''import sys
-from pathlib import Path
-root = Path(__file__).resolve().parent.parent
-with (root / "sleeps").open("a") as log:
-    log.write(sys.argv[1] + "\n")
-clock = root / "clock"
-extra = int((root / "sleep-extra").read_text(encoding="utf-8")) if (root / "sleep-extra").exists() else 0
-clock.write_text(str(int(clock.read_text(encoding="utf-8")) + int(sys.argv[1]) + extra), encoding="utf-8")
+            r'''#!/bin/sh
+root=${0%/*}/..
+printf '%s\n' "$1" >> "$root/sleeps"
+read -r clock < "$root/clock"
+extra=0
+if [ -f "$root/sleep-extra" ]; then read -r extra < "$root/sleep-extra"; fi
+printf '%s' "$((clock + $1 + extra))" > "$root/clock"
 ''', encoding="utf-8",
         )
         (stub / "sleep").chmod(0o755)

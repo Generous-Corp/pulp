@@ -14,6 +14,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -153,6 +154,28 @@ TEST_CASE("A2 session fails when finite weights produce a non-finite sample",
     CHECK(session.failed() == !finite);
     CHECK(session.submit_block(input, 2, kNoDeadline) == finite);
     CHECK(session.release());
+}
+
+// A calibration names the Dawn it was measured with, so every build with Dawn
+// must know its own, also one that pins no revision. This opens no device.
+TEST_CASE("A2 knows the revision of the Dawn library it is linked with", "[gpu_audio][a2]") {
+    const auto linked = detail::GpuA2SessionAccess::dawn_revision();
+    INFO("revision=" << linked);
+#if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    CHECK(linked.size() == 40);
+    CHECK(linked.find_first_not_of("0123456789abcdef") == std::string::npos);
+    // Dawn writes zeros when it does not know. No calibration could match then.
+    CHECK(linked != std::string(40, '0'));
+    // The running device reports the same one.
+    const auto created = GpuA2Session::create(config());
+    if (created.session) {
+        const auto identity = detail::GpuA2SessionAccess::provider_identity(*created.session);
+        REQUIRE(identity);
+        CHECK(identity->provider.provider_revision == linked);
+    }
+#else
+    CHECK(linked.empty());
+#endif
 }
 
 TEST_CASE("A2 session is fail-closed when the authenticated provider is unavailable",

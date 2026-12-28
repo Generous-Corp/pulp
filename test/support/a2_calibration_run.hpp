@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -61,6 +62,11 @@ class Clock {
     virtual void pause() = 0;
 };
 
+// Gives the calling thread the priority of GpuAudioTransport's worker outside a
+// host audio workgroup. That thread submits and collects the blocks in a
+// plug-in. A higher one would make the measurement look better than the product.
+bool use_worker_priority();
+
 class SteadyClock final : public Clock {
   public:
     std::uint64_t now_ns() override;
@@ -81,6 +87,31 @@ struct CellPlan {
     std::uint64_t warmup_quanta = 0;
     std::uint64_t measured_quanta = 0;
     float tolerance = 1e-4f;
+    // The verdict stands after the first failure, so the rest only costs time.
+    bool stop_on_failure = false;
+};
+
+// When one block was submitted, due and returned, from the first callback's
+// start. The clock is read before the submission and after the delivery.
+struct BlockTimes {
+    std::uint32_t stream = 0;
+    std::uint64_t sequence = 0;
+    // The callback that submitted it: when it was scheduled, and when it ran.
+    std::int64_t callback_scheduled_ns = 0;
+    std::int64_t callback_started_ns = 0;
+    std::int64_t submitted_ns = 0;
+    std::int64_t due_ns = 0;
+    std::optional<std::int64_t> returned_ns; // empty if refused or never returned
+};
+
+inline constexpr std::size_t kBlockTimes = 64;
+
+// A delivery that was not the stream's next block. It ends the cell.
+struct UnexpectedDelivery {
+    std::uint32_t stream = 0;
+    std::uint64_t sequence = 0;
+    std::optional<std::uint64_t> expected; // empty if nothing was in flight
+    std::int64_t returned_ns = 0;
 };
 
 struct CellMeasurement {
@@ -90,19 +121,30 @@ struct CellMeasurement {
     std::uint64_t callbacks = 0; // that ran measured quanta
     std::map<std::uint64_t, std::uint64_t> delivery_us;
     std::uint64_t missed = 0; // never delivered, or refused
-    // Delivered after the callback needed it, or needed by the very callback
-    // that submitted it, which no engine can meet.
+    // Delivered after its deadline by the clock, or needed by the very callback
+    // that submitted it, which no engine can meet. `missed_blocks` in
+    // GpuAudioStatus does not count this: a plugin still plays a result that came
+    // late if the host was late too. Here that is a missed deadline.
     std::uint64_t late = 0;
     std::uint64_t invalid = 0; // wrong or non-finite samples, or out of order
     std::uint64_t warmup_worst_us = 0;
     std::uint64_t first_delivery_us = 0;
     std::uint64_t worst_submit_delay_us = 0; // callback start to submission
     float worst_residual = 0.0f;
-    // Set when the cell could not run at all.
+    // The last blocks up to the first failure, oldest first. Empty if the cell
+    // passed. For diagnosis only: no verdict or record reads it.
+    std::vector<BlockTimes> failure_blocks;
+    std::optional<UnexpectedDelivery> unexpected;
+    // A stream took no further quantum, because its earlier ones were still
+    // running. That is a miss, and it ends the cell.
+    bool refused = false;
+    // Set when the cell says nothing about this GPU's speed: it could not run, a
+    // device was lost or changed, or a stream lost its order. No record then.
     std::string error;
 
     std::uint64_t quanta() const;
     std::uint64_t percentile_us(std::uint64_t percent) const;
+    std::uint64_t worst_us() const;
     bool passed() const;
 };
 
@@ -139,6 +181,8 @@ struct ThroughputResult {
     std::uint64_t quanta = 0; // correct ones, all streams together
     std::uint64_t failed = 0; // wrong, failed or never delivered
     std::uint64_t elapsed_ns = 0;
+    // What every stream reported before and after the run.
+    EngineFacts facts;
     std::string error;
 
     // Audio time produced per second of real time, for each stream.
@@ -164,6 +208,8 @@ struct ReportInput {
     EngineFacts facts;
     std::string model_sha256;
     std::vector<CellResult> cells;
+    // Shown in the report as well, but never in the record.
+    std::vector<CellResult> diagnostic;
     struct Throughput {
         std::uint32_t instances = 0;
         ThroughputResult result;
@@ -171,5 +217,20 @@ struct ReportInput {
     std::vector<Throughput> back_to_back;
 };
 std::string write_report(const ReportInput&);
+// The record of a whole run. The back-to-back runs give it no evidence, but a
+// GPU that failed in one of them, or changed, has not earned a record.
+RecordResult write_record(const ReportInput&, const std::string& measured_at,
+                          bool synthetic = false);
+
+// Whether two paths name one file, also by a link or another spelling.
+bool same_file(const std::string& a, const std::string& b);
+// Replaces the file in one step, so a failed write keeps the old one.
+bool save_file(const std::string& path, const std::string& text);
+// Saves the report and the record, and only then runs `optional`, which may add
+// cells to the report. Whatever happens in it, both files stay complete. Returns
+// why there is no record, or nothing.
+std::string save_results(ReportInput& report, const std::string& record_path,
+                         const std::string& report_path, const std::string& measured_at,
+                         const std::function<void()>& optional = {}, bool synthetic = false);
 
 } // namespace pulp::test::a2

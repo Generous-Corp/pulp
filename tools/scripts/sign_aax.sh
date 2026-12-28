@@ -25,7 +25,7 @@ done
 
 [[ -d "$INPUT" ]] || { echo "error: input AAX bundle does not exist" >&2; exit 1; }
 [[ "$INPUT" != "$OUTPUT" ]] || { echo "error: input and output must differ" >&2; exit 1; }
-[[ ! -e "$OUTPUT" ]] || { echo "error: output AAX bundle already exists" >&2; exit 1; }
+[[ ! -e "$OUTPUT" && ! -L "$OUTPUT" ]] || { echo "error: output AAX bundle already exists" >&2; exit 1; }
 [[ -n "$COMPANY" ]] || { echo "error: --company is required" >&2; exit 2; }
 
 if [[ -z "$SIGN_ID" ]]; then
@@ -51,22 +51,76 @@ fi
 parent="$(dirname "$OUTPUT")"
 mkdir -p "$parent"
 work_root="$(mktemp -d "$parent/.aax-sign.XXXXXX")"
-work="$work_root/$(basename "$INPUT")"
 cleanup() { rm -R "$work_root" 2>/dev/null || true; }
 trap cleanup EXIT
-cp -R "$INPUT" "$work"
+mkdir "$work_root/input"
+work="$work_root/input/$(basename "$INPUT")"
+# Keep this helper self-contained for downstream release jobs. Check the
+# private copy before signing. Signatures can change bytes and add files,
+# but must not make existing directories or resources inaccessible.
+check_bundle_copy() {
+  python3 -I -B - "$INPUT" "$1" "$2" <<'PY'
+import hashlib
+import os
+from pathlib import Path
+import stat
+import sys
+
+source, destination = map(Path, sys.argv[1:3])
+before_signing = sys.argv[3] == "unsigned"
+
+
+def entries(root, path):
+    mode = path.lstat().st_mode
+    content = None
+    if stat.S_ISDIR(mode):
+        for child in path.iterdir():
+            yield from entries(root, child)
+    elif stat.S_ISLNK(mode):
+        # macOS applies umask to new links, but traversal depends on the target.
+        mode = stat.S_IFMT(mode)
+        content = os.readlink(path)
+    elif stat.S_ISREG(mode):
+        if before_signing:
+            digest = hashlib.sha256()
+            with path.open("rb") as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            content = digest.digest()
+    else:
+        raise SystemExit("error: unexpected file type in AAX bundle")
+    yield path.relative_to(root), (mode, content)
+
+
+for root in (source, destination):
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise SystemExit("error: expected an AAX bundle directory")
+original = dict(entries(source, source))
+copied = dict(entries(destination, destination))
+if before_signing and original.keys() != copied.keys():
+    raise SystemExit("error: AAX working copy has a different file list")
+for name, expected in original.items():
+    if copied.get(name) != expected:
+        raise SystemExit(f"error: AAX copy mismatch at {name}")
+PY
+}
+
+cp -Rp "$INPUT" "$work"
+check_bundle_copy "$work" unsigned
+# mktemp made a private parent. Allow the signers to create readable
+# signatures and preserve ordinary directory traversal on the output.
+umask 022
 
 sign_code() {
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$1" >/dev/null
 }
 
-# Sign nested Mach-O files before frameworks and the outer bundle.
-while IFS= read -r -d '' file; do sign_code "$file"; done < <(
-  find "$work/Contents" -type f \( -name '*.dylib' -o -perm -111 \) -print0
-)
-while IFS= read -r -d '' framework; do sign_code "$framework"; done < <(
-  find "$work/Contents" -type d -name '*.framework' -print0
-)
+# Both traversals must succeed before signing any of their results. Process
+# substitution would hide find's status from errexit.
+nested="$work_root/nested"
+find "$work/Contents" -type f \( -name '*.dylib' -o -perm -111 \) -print0 > "$nested"
+find "$work/Contents" -type d -name '*.framework' -print0 >> "$nested"
+while IFS= read -r -d '' file; do sign_code "$file" </dev/null; done < "$nested"
 sign_code "$work"
 
 wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
@@ -79,13 +133,86 @@ if ! sign_output="$("$wraptool" sign -V -i "$work" -o "$signed" -C "$customer_nu
   exit 1
 fi
 work="$signed"
-if ! verify_output="$("$wraptool" verify -i "$work" 2>&1)"; then
-  echo "error: wraptool verify refused the signed AAX" >&2
-  exit 1
-fi
-if ! grep -Fq 'signed, but not wrapped' <<<"$verify_output"; then
-  echo "error: wraptool verify did not report a signed, unwrapped AAX" >&2
+# Parse the vendor's stream directly. Bash command substitution would
+# silently discard embedded NULs. Never print account or signer metadata.
+verify_sign_only() {
+  python3 -I -B - 3<&0 <<'PY'
+import os
+import re
+import unicodedata
+
+verdict = "The binary was signed, but not wrapped."
+messages = {
+    'Performing a "verify" operation...',
+    'Checking the "PACE Tools" license to run this tool...',
+    "  License Verified.",
+    "The digital signature was verified:",
+    "Verify operation completed.",
+    verdict,
+}
+fields = {
+    "Signature version", "Signer name", "Signer GUID", "Signer PublisherId",
+    "Product name", "Product GUID", "Product AuthId", "Platform",
+    "Signing system name", "Signing system release", "Signing system version",
+    "Signing tool", "Date signed GMT", "Date Signed local",
+}
+seen = set()
+with os.fdopen(3, "rb") as output:
+    for data in output:
+        try:
+            line = data.removesuffix(b"\n").decode("utf-8")
+        except UnicodeDecodeError:
+            raise SystemExit(1)
+        if not line:
+            continue
+        if line in messages:
+            key = line
+        elif line.isprintable() and re.fullmatch(r"Using the default wraptool account for this operation: \S+", line):
+            key = "account"
+        elif line.isprintable() and re.fullmatch(r'  using the installed wrapper binaries located here: "/[^"]+"', line):
+            key = "location"
+        else:
+            key, sep, value = line.partition(":")
+            # A localized date can have a nonbreaking space before AM/PM.
+            if (not sep or not key.startswith("  ") or key[2:] not in fields
+                    or any(not c.isprintable() and unicodedata.category(c) != "Zs" for c in value)):
+                raise SystemExit(1)
+        if key in seen:
+            raise SystemExit(1)
+        seen.add(key)
+if verdict not in seen:
+    raise SystemExit(1)
+PY
+}
+
+if ! "$wraptool" verify -i "$work" 2>&1 | verify_sign_only; then
+  echo "error: wraptool verify did not confirm a signed, unwrapped AAX" >&2
   exit 1
 fi
 codesign --verify --deep --strict "$work" >/dev/null
-mv "$work" "$OUTPUT"
+check_bundle_copy "$work" signed
+# Staging under the output parent keeps this a single filesystem operation.
+# If another signer won, never replace its bundle or move ours inside it.
+python3 -I -B - "$work" "$OUTPUT" <<'PY'
+import ctypes
+import os
+import sys
+
+libc = ctypes.CDLL(None, use_errno=True)
+source, destination = map(os.fsencode, sys.argv[1:3])
+if sys.platform == "darwin":
+    rename = libc.renamex_np
+    rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    RENAME_EXCL = 0x00000004
+    result = rename(source, destination, RENAME_EXCL)
+elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+    # The cross-platform source tests run the complete script with fake signers.
+    rename = libc.renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    AT_FDCWD, RENAME_NOREPLACE = -100, 1
+    result = rename(AT_FDCWD, source, AT_FDCWD, destination, RENAME_NOREPLACE)
+else:
+    raise SystemExit("error: exclusive AAX publication is unavailable")
+if result != 0:
+    raise SystemExit(f"error: cannot publish AAX bundle: {os.strerror(ctypes.get_errno())}")
+PY

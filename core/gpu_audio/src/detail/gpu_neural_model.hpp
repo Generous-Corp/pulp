@@ -12,6 +12,7 @@
 #include <pulp/gpu_audio/gpu_neural_realtime_node.hpp>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
