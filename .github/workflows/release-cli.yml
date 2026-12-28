@@ -1320,15 +1320,22 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DPULP_PROFILE=release \
-            -DPULP_ENABLE_SCENE3D=OFF \
-            -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
-            $INSPECTOR \
-            $REQUIRE_GPU \
-            -DPULP_ENABLE_PULP_NATIVE=ON \
-            -DPULP_BUILD_WEBVIEW=ON
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            bash tools/scripts/release_vellum_sdk.sh configure "${{ matrix.platform }}" \
+              "$RUNNER_TEMP/pulp-vellum-release" build-sdk \
+              "$INSPECTOR"
+          else
+            cmake -S . -B build-sdk -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DPULP_PROFILE=release \
+              -DPULP_ENABLE_SCENE3D=OFF \
+              -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
+              $INSPECTOR \
+              $REQUIRE_GPU \
+              -DPULP_ENABLE_PULP_NATIVE=ON \
+              -DPULP_BUILD_WEBVIEW=ON
+          fi
           # Build everything the SDK install step needs. This is a full
           # second build on Linux, but it's required to keep the CLI
           # binary (built in `build/` with WebView=OFF) portable.
@@ -1399,9 +1406,15 @@ jobs:
           if python3 -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); raise SystemExit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "${RELEASE_TAG#v}" "0.772.0"; then
             INSPECTOR="-DPULP_ENABLE_INSPECTOR=ON"
           fi
-          VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)
-          if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            python3 -I - "${{ matrix.platform }}" <<'PY'
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ] && [ -f tools/scripts/release_vellum_sdk.sh ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            bash tools/scripts/release_vellum_sdk.sh configure "${{ matrix.platform }}" \
+              "$RUNNER_TEMP/pulp-vellum-release" build-sdk \
+              -DPULP_SKIA_AUTOFETCH=OFF "$INSPECTOR" "${GPU_AUDIO_FLAGS[@]}"
+          else
+            VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)
+            if [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+              python3 -I - "${{ matrix.platform }}" <<'PY'
           import json
           import os
           import sys
@@ -1433,72 +1446,73 @@ jobs:
           Path(os.environ["RUNNER_TEMP"], "pulp-vellum-sdk-digest").write_text(
               sdk["digest"] + "\n", encoding="utf-8")
           PY
-            VELLUM_URL="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-url")"
-            VELLUM_DIGEST="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-digest")"
-            VELLUM_ARCHIVE="$RUNNER_TEMP/vellum-sdk.tar.gz"
-            python3 -I tools/deps/pulp_lock.py
-            case "$VELLUM_DIGEST" in
-              *[!0-9a-f]*|"") echo "::error::vellum sdk_digest is not lowercase hex"; exit 1 ;;
-            esac
-            [ "${#VELLUM_DIGEST}" -eq 64 ] || { echo "::error::vellum sdk_digest is not 64 hex chars"; exit 1; }
-            case "$VELLUM_URL" in
-              https://*) ;;
-              *) echo "::error::vellum sdk_url is not https"; exit 1 ;;
-            esac
-            curl --fail --location --silent --show-error --proto '=https' --retry 3 --retry-all-errors \
-              "$VELLUM_URL" --output "$VELLUM_ARCHIVE"
-            printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
+              VELLUM_URL="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-url")"
+              VELLUM_DIGEST="$(cat "$RUNNER_TEMP/pulp-vellum-sdk-digest")"
+              VELLUM_ARCHIVE="$RUNNER_TEMP/vellum-sdk.tar.gz"
+              python3 -I tools/deps/pulp_lock.py
+              case "$VELLUM_DIGEST" in
+                *[!0-9a-f]*|"") echo "::error::vellum sdk_digest is not lowercase hex"; exit 1 ;;
+              esac
+              [ "${#VELLUM_DIGEST}" -eq 64 ] || { echo "::error::vellum sdk_digest is not 64 hex chars"; exit 1; }
+              case "$VELLUM_URL" in
+                https://*) ;;
+                *) echo "::error::vellum sdk_url is not https"; exit 1 ;;
+              esac
+              curl --fail --location --silent --show-error --proto '=https' --retry 3 --retry-all-errors \
+                "$VELLUM_URL" --output "$VELLUM_ARCHIVE"
+              printf '%s  %s\n' "$VELLUM_DIGEST" "$VELLUM_ARCHIVE" | shasum -a 256 -c -
+            fi
+            if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
+              # The pre-cutover recipe: the extracted pinned archive is the prefix
+              # for the Vellum bridge integrations. It builds Pulp's own UI.
+              VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
+              rm -rf "$VELLUM_ROOT"
+              mkdir -p "$VELLUM_ROOT"
+              tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
+              VELLUM_FLAGS=(
+                "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
+                -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
+                -DPULP_ENABLE_PULP_VELLUM=ON
+                -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+                -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
+              )
+            elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
+              # The configure resolves pulp.lock's pinned Vellum itself and
+              # stages it with bundle_vellum_sdk.py into a fresh root, so
+              # `cmake --install` records it as the verified pinned release.
+              # A CMAKE_PREFIX_PATH at the extracted archive would be recorded
+              # as an unverified local SDK, which bundle_vellum_sdk.py refuses.
+              # The archive above stays the reference for --archive below.
+              export PULP_VELLUM=pinned
+              export PULP_VELLUM_SDK_ROOT="$RUNNER_TEMP/pulp-vellum-root"
+              export PULP_VELLUM_SDK_CACHE="$RUNNER_TEMP/pulp-vellum-cache"
+              rm -rf "$PULP_VELLUM_SDK_ROOT" "$PULP_VELLUM_SDK_CACHE"
+              VELLUM_FLAGS=(
+                -DPULP_ENABLE_PULP_VELLUM=ON
+                -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
+                -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
+                -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
+                -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
+                # The macOS SDK's UI comes from the pinned Vellum: Pulp's own UI
+                # libraries are not built, `cmake --install` stages that Vellum
+                # with its provenance record, and bundle_vellum_sdk.py below then
+                # only adds the integrations and the merged NOTICE.
+                -DPULP_UI_FROM_VELLUM_IN_TREE=ON
+              )
+            fi
+            cmake -S . -B build-sdk \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DPULP_SKIA_AUTOFETCH=OFF \
+              -DPULP_PROFILE=release \
+              -DPULP_ENABLE_SCENE3D=OFF \
+              -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
+              -DPULP_REQUIRE_GPU_FOR_SDK=ON \
+              -DPULP_BUILD_WEBVIEW=ON \
+              $INSPECTOR \
+              "${GPU_AUDIO_FLAGS[@]}" \
+              ${VELLUM_FLAGS[@]+"${VELLUM_FLAGS[@]}"} \
+              $EXTRA_ARCH
           fi
-          if [ "${{ matrix.platform }}" = "darwin-arm64" ] && [ "$SOURCE_PRE_CUTOVER" -eq 1 ]; then
-            # The pre-cutover recipe: the extracted pinned archive is the prefix
-            # for the Vellum bridge integrations. It builds Pulp's own UI.
-            VELLUM_ROOT="$RUNNER_TEMP/vellum-sdk"
-            rm -rf "$VELLUM_ROOT"
-            mkdir -p "$VELLUM_ROOT"
-            tar -xzf "$VELLUM_ARCHIVE" -C "$VELLUM_ROOT"
-            VELLUM_FLAGS=(
-              "-DCMAKE_PREFIX_PATH=$VELLUM_ROOT/sdk"
-              -DPULP_UI_FROM_VELLUM_IN_TREE=OFF
-              -DPULP_ENABLE_PULP_VELLUM=ON
-              -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
-              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
-            )
-          elif [ "${{ matrix.platform }}" = "darwin-arm64" ]; then
-            # The configure resolves pulp.lock's pinned Vellum itself and
-            # stages it with bundle_vellum_sdk.py into a fresh root, so
-            # `cmake --install` records it as the verified pinned release.
-            # A CMAKE_PREFIX_PATH at the extracted archive would be recorded
-            # as an unverified local SDK, which bundle_vellum_sdk.py refuses.
-            # The archive above stays the reference for --archive below.
-            export PULP_VELLUM=pinned
-            export PULP_VELLUM_SDK_ROOT="$RUNNER_TEMP/pulp-vellum-root"
-            export PULP_VELLUM_SDK_CACHE="$RUNNER_TEMP/pulp-vellum-cache"
-            rm -rf "$PULP_VELLUM_SDK_ROOT" "$PULP_VELLUM_SDK_CACHE"
-            VELLUM_FLAGS=(
-              -DPULP_ENABLE_PULP_VELLUM=ON
-              -DPULP_ENABLE_PULP_VELLUM_AUDIO=ON
-              -DPULP_ENABLE_PULP_VELLUM_SCRIPTED=ON
-              -DPULP_ENABLE_PULP_VELLUM_GRAPH=ON
-              -DPULP_ENABLE_PULP_VELLUM_COMPONENTS=ON
-              # The macOS SDK's UI comes from the pinned Vellum: Pulp's own UI
-              # libraries are not built, `cmake --install` stages that Vellum
-              # with its provenance record, and bundle_vellum_sdk.py below then
-              # only adds the integrations and the merged NOTICE.
-              -DPULP_UI_FROM_VELLUM_IN_TREE=ON
-            )
-          fi
-          cmake -S . -B build-sdk \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DPULP_SKIA_AUTOFETCH=OFF \
-            -DPULP_PROFILE=release \
-            -DPULP_ENABLE_SCENE3D=OFF \
-            -DPULP_NODE_RUNTIME_EXECUTABLE="${PULP_NODE_RUNTIME_EXECUTABLE:-}" \
-            -DPULP_REQUIRE_GPU_FOR_SDK=ON \
-            -DPULP_BUILD_WEBVIEW=ON \
-            $INSPECTOR \
-            "${GPU_AUDIO_FLAGS[@]}" \
-            ${VELLUM_FLAGS[@]+"${VELLUM_FLAGS[@]}"} \
-            $EXTRA_ARCH
           jobs="${NUMBER_OF_PROCESSORS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
           echo "SDK build parallelism request: --parallel ${jobs}"
           PULP_BUILD_JOBS="$jobs" tools/ci/governed-build.sh cmake --build build-sdk --config Release
@@ -1528,7 +1542,15 @@ jobs:
                 --expect-ui-from-vellum OFF
             fi
           fi
-          if [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
+          if [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ] && [ -f tools/scripts/release_vellum_sdk.sh ]; then
+            unset PULP_RELEASE_VELLUM_LOCK
+            recipe=tools/scripts/release_vellum_sdk.sh
+            work="$RUNNER_TEMP/pulp-vellum-release"
+            bash "$recipe" stage "$MATRIX_PLATFORM" "$work" sdk-staging
+            if [ "$MATRIX_PLATFORM" = darwin-arm64 ]; then
+              bash "$recipe" smoke "$MATRIX_PLATFORM" "$work" sdk-staging
+            fi
+          elif [ "$MATRIX_PLATFORM" = "darwin-arm64" ] && { [ "$PULP_RELEASE_SOURCE_PRE_CUTOVER" = 1 ] || [ "$PULP_RELEASE_UI_FROM_VELLUM" = "ON" ]; }; then
             python3 tools/scripts/bundle_vellum_sdk.py \
               --lock pulp.lock \
               --prefix sdk-staging \
@@ -1668,6 +1690,12 @@ jobs:
           python3 "$PULP_SDK_ARCHIVE_MTIME_CHECK" \
             "pulp-sdk-${{ matrix.platform }}.tar.gz" \
             --max-mtime "$SOURCE_DATE_EPOCH"
+          if [[ "$MATRIX_PLATFORM" == linux-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then
+            relocated="$(mktemp -d "$RUNNER_TEMP/pulp-sdk-relocated.XXXXXX")"
+            tar -xzf "pulp-sdk-$MATRIX_PLATFORM.tar.gz" -C "$relocated"
+            bash tools/scripts/release_vellum_sdk.sh smoke "$MATRIX_PLATFORM" \
+              "$RUNNER_TEMP/pulp-vellum-release" "$relocated/pulp-sdk"
+          fi
           rm -rf pulp-sdk
         shell: bash
 

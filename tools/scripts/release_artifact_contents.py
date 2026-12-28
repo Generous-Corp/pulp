@@ -463,6 +463,7 @@ class ProductMatrix:
     # Platforms whose release builds their UI from Vellum. Matrices from
     # before that mode list none.
     ui_from_vellum_platforms: tuple[str, ...] = ()
+    ui_from_vellum_platform_library_stems: dict[str, frozenset[str]] = field(default_factory=dict)
     # The first release whose CLI archive records its own UI mode. Matrices
     # from before the record never require it.
     cli_ui_mode_floor: str = "999999.0.0"
@@ -600,6 +601,10 @@ class ProductMatrix:
                 ),
                 ui_from_vellum_absent_library_stems=frozenset(
                     doc.get("ui_from_vellum_absent_library_stems", ())
+                ),
+                ui_from_vellum_platform_library_stems=platform_member_map(
+                    doc.get("ui_from_vellum_platform_library_stems", {}),
+                    "ui_from_vellum_platform_library_stems", platforms,
                 ),
                 ui_from_vellum_platforms=tuple(
                     doc.get("ui_from_vellum_platforms", ())
@@ -1811,6 +1816,9 @@ def expected_pulp_libraries(
     expected.update(matrix.platform_library_stems.get(platform_family(platform), ()))
     expected.update(matrix.platform_library_stems.get(platform, ()))
     if ui_from_vellum:
+        additions = matrix.ui_from_vellum_platform_library_stems
+        expected.update(additions.get(platform_family(platform), ()))
+        expected.update(additions.get(platform, ()))
         expected -= matrix.ui_from_vellum_absent_library_stems
     return frozenset(expected)
 

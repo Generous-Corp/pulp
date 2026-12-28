@@ -339,7 +339,6 @@ including the Intel `darwin-x64` CLI+SDK pair, which is now a REQUIRED leg
 |-------|---------|
 | `appcast.xml` | Sparkle auto-update feed; consumed by `pulp upgrade --check-only` |
 | `pulp-darwin-arm64.tar.gz` | CLI tarball (`pulp`, `pulp-cpp`, `pulp-mcp`, `pulp-import-design`, the health-only `pulp-control-broker`, browser-capture runtime, the sibling `jsx-runtime/materialized_binding_contract.mjs` contract, and GPU runtime library) |
-| `pulp-darwin-arm64.tar.gz` (SDK) | The darwin-arm64 SDK also stages the lock-pinned Vellum SDK (SHA-256 verified against `pulp.lock`) under `share/pulp/vellum-sdk/<version>/sdk` and builds the optional `pulp-vellum`, `pulp-vellum-audio` and `pulp-vellum-scripted` bridge archives; `check_vellum_sdk_staging.py` fails the release if the installed SDK lacks them. The asset grows from about 253 MB to about 334 MB. An SDK whose UI comes from Vellum (`PULP_UI_FROM_VELLUM_IN_TREE`) carries its Vellum from `cmake --install` itself; there `bundle_vellum_sdk.py` only adds `share/pulp/integrations` and the merged `NOTICE.md`, and `check_vellum_sdk_staging.py --lock pulp.lock` refuses the release unless `pulp-vellum-provenance.json` records `pulp.lock`'s pinned release, verified file by file at install; with `--archive` it also re-derives the bundled tree from the pinned archive and compares paths, contents, symlink targets and file modes. That tree is the whole archive, the Vellum CLI included, the same layout the default darwin-arm64 SDK stages. |
 | `pulp-darwin-x64.tar.gz` | Intel (x86_64) CLI tarball — cross-compiled on Apple Silicon |
 | `pulp-linux-arm64.tar.gz` | " |
 | `pulp-linux-x64.tar.gz` | " |
@@ -352,6 +351,21 @@ including the Intel `darwin-x64` CLI+SDK pair, which is now a REQUIRED leg
 | `pulp-sdk-windows-arm64.tar.gz` | " |
 | `pulp-sdk-windows-x64.tar.gz` | " |
 | `SHA256SUMS` | SHA-256 manifest for every user-facing release asset above; `pulp upgrade` and `pulp sdk install` fetch it and refuse to extract an archive whose digest differs (see `checksum_manifest_floor` in `release_product_matrix.json`) |
+
+The Apple Silicon SDK uses the Vellum release recipe in
+[release_vellum_sdk.sh](../../tools/scripts/release_vellum_sdk.sh). CMake
+resolves the platform pin and stages the verified SDK. The bundle step adds
+the integrations and merged notice. The staging check compares all paths,
+bytes, modes, and links with the pinned archive.
+
+Both Linux SDK legs can use the recipe when their source matrix and lock opt
+in. They currently ship Pulp UI. In Vellum mode the Linux recipe checks ELF
+loader paths, SONAME entries and the glibc 2.34 ceiling. It links and runs a
+headless consumer from the extracted SDK archive. The
+[Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
+steps from a clean checkout with the release toolchain installed. Native
+trials will confirm the Linux Vellum-mode archive inventory. UI launch
+coverage is still open. See the [cutover checklist](vellum-release-cutover-checklist.md).
 
 ### Platform names and Intel testing
 

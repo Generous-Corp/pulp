@@ -1724,6 +1724,13 @@ visible tool list at startup. Leaving a tool out of the table = no
 floor = runs on any project (matches pre-feature-detection behavior).
 Never replace this with a launcher-side hard gate.
 
+### Check a Linux SDK built with Vellum UI
+
+Run `tools/scripts/trial_linux_vellum_sdk.sh` on each native Linux
+architecture before the switch. The trial verifies the pinned archive,
+checks ELF dependencies and the glibc floor, then links and runs a
+headless consumer against the relocated SDK.
+
 ### Released SDK is missing WebView symbols
 
 Symptom: a consumer links against a downloaded `pulp-sdk-<platform>`
