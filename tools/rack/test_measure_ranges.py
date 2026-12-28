@@ -89,6 +89,50 @@ def test_scanner_is_last() -> int:
     return bad
 
 
+def test_explicit_model_selectors_are_pack_bound() -> int:
+    """Qualified selectors normalize only when their pack matches the command."""
+    available = ["Steps", "Ouros"]
+    bad = 0
+    bad += check(
+        mr.validate_requested_models(
+            "CVfunk", ["CVfunk/Steps", "Ouros"], available) ==
+        ["Steps", "Ouros"],
+        "qualified and bare selectors normalize against one installed pack")
+    try:
+        mr.validate_requested_models(
+            "CVfunk", ["CVfunk/Steps", "Fundamental/VCO"], available)
+    except ValueError as exc:
+        bad += check("mixed-pack" in str(exc),
+                     "a selector from another pack is rejected",
+                     str(exc))
+    else:
+        bad += check(False, "a selector from another pack is rejected")
+    try:
+        mr.validate_requested_models("CVfunk", ["Missing"], available)
+    except ValueError as exc:
+        bad += check("installed manifest" in str(exc),
+                     "an unknown model is rejected before Rack",
+                     str(exc))
+    else:
+        bad += check(False, "an unknown model is rejected before Rack")
+    return bad
+
+
+def test_invalid_explicit_selection_never_checks_or_launches_rack() -> int:
+    """A malformed pack invocation fails before Rack discovery or launch."""
+    stderr = io.StringIO()
+    with (patch.object(mr, "installed_modules", return_value=["VCO"]),
+          patch.object(mr, "rack_binary",
+                       side_effect=AssertionError("Rack discovery happened")),
+          redirect_stderr(stderr)):
+        code = mr.main(["measure_ranges.py", "ImpromptuModular",
+                        "ImpromptuModular/AudibleInstruments", "Fundamental/VCO"])
+    return check(
+        code == 2 and "mixed-pack module 'Fundamental/VCO'" in stderr.getvalue(),
+        "mixed-pack invocation is rejected before Rack discovery",
+        stderr.getvalue())
+
+
 def test_portmap_is_a_list() -> int:
     """`modules` is a list of entries, and reading it as one finds the ranges."""
     portmap = {"modules": [
@@ -820,6 +864,8 @@ def test_units_yield_counts_both_numbers() -> int:
 def main() -> int:
     bad = 0
     for fn in (test_scanner_is_last, test_portmap_is_a_list,
+               test_explicit_model_selectors_are_pack_bound,
+               test_invalid_explicit_selection_never_checks_or_launches_rack,
                test_shortfall_names_what_is_missing,
                test_a_module_left_by_an_older_scanner_is_named,
                test_scan_is_read_from_racks_own_log,
