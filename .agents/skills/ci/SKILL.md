@@ -1154,6 +1154,13 @@ failure, which decisions-contract row 34 refuses, and the re-enqueue is a
 row-14 retry. See "One flake re-enqueue when the same test ejected two pull
 requests" in the same guide.
 
+Gotcha: a pull request with every required check green can still stay out
+of the queue. `[auto_merge] must_not_be_red` holds a head while a `Release
+configure (<platform>)` job is red; the steward reports
+`must_not_be_red:<job>`. Fix the configure or rerun the job. A malformed
+list stops all enqueuing, and `tools/ci/test_release_configure_matrix.py`
+checks its form and names.
+
 ## Is `main` itself broken? Ask the base health detector
 
 ```bash
