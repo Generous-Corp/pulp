@@ -182,7 +182,8 @@ download_asset() {
     error_file="${destination}.error"
     while [ "$attempt" -le 5 ] && [ $((SECONDS - started)) -lt 105 ]; do
         rm -f "$temporary" "$error_file"
-        if response_code="$(curl -fsSL --connect-timeout 10 --max-time 15 \
+        # Stop a stalled transfer, not a slow one: the largest asset is over 50 MB.
+        if response_code="$(curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 15 --max-time 600 \
             -w '%{http_code}' -o "$temporary" "$url" 2>"$error_file")"; then
             curl_status=0
         else

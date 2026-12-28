@@ -27,6 +27,7 @@ Run:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -495,6 +496,13 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertEqual("2", (root / "count").read_text(encoding="utf-8"))
                 self.assertFalse((root / "destination-present").exists())
+
+    def test_a_slow_download_is_limited_by_stalling_and_not_by_a_short_total_time(self) -> None:
+        # 55 MB at 100 KB/s takes about nine minutes.
+        calls = re.findall(r"curl -fsSL [^\n]*--connect-timeout[^\n]*", INSTALL_SH.read_text(encoding="utf-8"))
+        self.assertEqual(1, len(calls), calls)
+        self.assertRegex(calls[0], r"--speed-limit \d+ --speed-time \d+")
+        self.assertGreaterEqual(int(re.search(r"--max-time (\d+)", calls[0]).group(1)), 600)
 
     def test_terminal_http_failure_is_not_retried_and_leaves_no_destination(self) -> None:
         for outcome in ("404", "503"):

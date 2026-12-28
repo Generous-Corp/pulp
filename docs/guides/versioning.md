@@ -811,7 +811,8 @@ differs, and runs only the verified copy. `SHIPYARD_SKIP_DOWNLOAD=1` reuses an
 installed binary and prints that the binary was not verified.
 
 Asset downloads retry connection failures, HTTP 429, and HTTP 5xx responses with
-bounded exponential backoff. Every attempt starts with a clean temporary file,
+bounded exponential backoff. A transfer that stalls for 15 seconds is also retried;
+a slow one may take up to ten minutes. Every attempt starts with a clean temporary file,
 and the digest check remains strict. HTTP 404 and digest mismatches fail without
 retrying.
 
