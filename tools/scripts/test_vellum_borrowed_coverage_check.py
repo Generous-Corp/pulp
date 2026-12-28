@@ -237,9 +237,19 @@ class WorkflowWiringTest(unittest.TestCase):
         # The borrowed-coverage warning is pull_request-only. The UI drift
         # reader is an explicitly advisory, read-only step: it may be gated on
         # the export receipt without changing freeze enforcement.
-        for step in steps:
+        for index, step in enumerate(steps):
             name = step.get("name")
             if name == STEP_NAME:
+                continue
+            if name == "Check out once more":
+                checkout = steps[index - 1]
+                self.assertEqual(step.get("if"),
+                                 "steps.checkout.outcome != 'success'")
+                self.assertEqual(step.get("timeout-minutes"),
+                                 checkout.get("timeout-minutes"))
+                self.assertEqual(step.get("uses"), checkout.get("uses"))
+                self.assertEqual(step.get("with"), checkout.get("with"))
+                self.assertNotIn("continue-on-error", step)
                 continue
             if name == ADVISORY_STEP_NAME:
                 self.assertEqual(
