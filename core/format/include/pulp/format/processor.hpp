@@ -791,11 +791,30 @@ public:
     /// ever being offered a save prompt. A Processor raises this whenever such
     /// state changes.
     ///
-    /// The adapter republishes it by whatever route the format sanctions.
-    /// VST3 is wired: `IComponentHandler2::setDirty(true)`, delivered on the
-    /// main thread. CLAP's equivalent is `clap_host_state::mark_dirty`; the
-    /// other adapters do not consume the flag, so raising it is harmless but
-    /// inert there.
+    /// The adapter republishes it on the main thread, with or without an
+    /// editor open; several raises before delivery arrive as one.
+    ///   * VST3: `IComponentHandler2::setDirty(true)`.
+    ///   * CLAP: `clap_host_state::mark_dirty`, asked for through
+    ///     `request_callback`.
+    ///   * AU v2: property notices for `ClassInfo` and `PresentPreset`.
+    ///   * AUv3: KVO on `fullState`, `fullStateForDocument`, `currentPreset`.
+    ///     Apple documents no "state changed" notice for either AU, so whether
+    ///     a given host then offers to save is up to that host.
+    ///   * Standalone: saves its state file.
+    ///   * AAX and LV2 do not consume the flag.
+    /// The AU adapters wait about ten seconds for open parameter gestures to end.
+    ///
+    /// A host loading state neither clears this flag nor hides one raised
+    /// meanwhile, so an edit made around a load is always reported. That
+    /// includes a flag raised for the load itself: do not raise it for state
+    /// `deserialize_plugin_state()` was just given, there or on a worker it
+    /// starts, or opening a project marks it changed.
+    ///
+    /// Dropped without a notice: a flag raised while a CLAP or AU instance is
+    /// being built, one still waiting when it closes, and one the host has no
+    /// way to hear yet (docs/guides/formats.md lists these). Outside macOS,
+    /// CLAP delivers only while the host calls `process()`. The standalone app
+    /// clears the flag once, after restoring its own file at startup.
     ///
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.

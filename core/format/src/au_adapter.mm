@@ -68,6 +68,7 @@
 #include <limits>
 #import <mach/mach_time.h>
 #include <memory>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/format/adapter_boundary.hpp>
 #include <pulp/format/editor_prewarm.hpp>
@@ -447,6 +448,27 @@ struct ScopedAuV3HostWriting {
 
 // ── AUAudioUnit subclass ───────────────────────────────────────────────────
 
+// This file is built without ARC, so weak references go through the runtime.
+extern "C" {
+id objc_initWeak(id* location, id object);
+id objc_loadWeakRetained(id* location);
+void objc_destroyWeak(id* location);
+}
+
+namespace {
+struct PulpWeakUnit {
+    explicit PulpWeakUnit(id unit) {
+        objc_initWeak(&slot, unit);
+    }
+    ~PulpWeakUnit() {
+        objc_destroyWeak(&slot);
+    }
+    PulpWeakUnit(const PulpWeakUnit&) = delete;
+    PulpWeakUnit& operator=(const PulpWeakUnit&) = delete;
+    id slot = nil;
+};
+} // namespace
+
 @interface PulpAudioUnit : AUAudioUnit {
     pulp::format::au::AUBridge _bridge;
     // Captured by AUv3 view controllers. They may outlive this AUAudioUnit
@@ -456,6 +478,8 @@ struct ScopedAuV3HostWriting {
     // Declared after _bridge so it is destroyed before the processor and store
     // its editors reach; -dealloc also closes them first, explicitly.
     pulp::format::ContractSessionRegistry _contractSessions;
+    // Reports Processor::flag_state_dirty(). -dealloc stops it first.
+    pulp::format::detail::StateDirtyWatch _stateDirty;
     AUAudioUnitBus *_inputBus;
     AUAudioUnitBus *_outputBus;
     AUAudioUnitBusArray *_inputBusArray;
@@ -765,6 +789,19 @@ struct ScopedAuV3HostWriting {
 
     pulp::runtime::log_info("AU: initialized '{}' (in:{} out:{})",
         desc.name, desc.default_input_channels(), desc.default_output_channels());
+    // Weak, so a tick that races the last release finds nil instead of handing
+    // observers a unit that is already deallocating.
+    auto weakUnit = std::make_shared<PulpWeakUnit>(self);
+    _stateDirty.start(*_bridge.processor, [weakUnit] {
+        // Released even when an observer throws.
+        struct Retained {
+            PulpAudioUnit* unit;
+            ~Retained() {
+                [unit release];
+            }
+        } const strong{objc_loadWeakRetained(&weakUnit->slot)};
+        [strong.unit pulpReportStateDirty];
+    });
     return self;
 }
 
@@ -1400,6 +1437,8 @@ struct ScopedAuV3HostWriting {
 
 // Symmetric teardown of the MainThreadDispatcher backend installed in init.
 - (void)dealloc {
+    _stateDirty.stop();
+
     // Contract editors still open in a retained view close in order (gestures
     // released, detached, destroyed) while the processor and store exist.
     _contractSessions.close_all();
@@ -2475,6 +2514,24 @@ struct ScopedAuV3HostWriting {
     NSMutableDictionary *state = [[super fullState] mutableCopy] ?: [NSMutableDictionary new];
     state[@"pulpState"] = nsData;
     return state;
+}
+
+// Apple documents no "state changed" notice. These are the observable keys for
+// the saved state, with currentPreset for hosts that only follow that.
+- (void)pulpReportStateDirty {
+    // As in AU v2, a preset notice must not interrupt an automation gesture.
+    if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
+        return;
+    [self willChangeValueForKey:@"fullState"];
+    [self willChangeValueForKey:@"fullStateForDocument"];
+    [self willChangeValueForKey:@"currentPreset"];
+    [self didChangeValueForKey:@"currentPreset"];
+    [self didChangeValueForKey:@"fullStateForDocument"];
+    [self didChangeValueForKey:@"fullState"];
+}
+
+- (void)pulpPublishStateDirty {
+    _stateDirty.poll();
 }
 
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState {

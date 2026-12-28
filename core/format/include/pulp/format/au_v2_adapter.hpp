@@ -9,6 +9,7 @@
 #include <AudioUnitSDK/AUMIDIEffectBase.h>
 #include <AudioToolbox/AudioUnitProperties.h>  // AUMIDIOutputCallbackStruct
 
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/au_v2_common.hpp>
 #include <pulp/format/processor.hpp>
@@ -295,6 +296,10 @@ public:
 
     OSStatus Initialize() override;
     void Cleanup() override;
+    /// The last call before a host disposes of the unit, on whichever thread
+    /// it uses: the unsaved-state check on the main thread ends here, before
+    /// Cleanup() and the destructors take the unit apart under it.
+    void PreDestructor() override;
 
     /// A host reset breaks the timeline the Processor last saw, so the next
     /// observed block reports `ProcessContext::timing.discontinuity`.
@@ -360,6 +365,10 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
+    void publish_state_dirty() {
+        state_dirty_.poll();
+    }
 
     bool SupportsTail() override;
     Float64 GetTailTime() override;
@@ -460,6 +469,7 @@ private:
     // param writes/notifications never run on the render thread. See ctor.
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
+    detail::StateDirtyWatch state_dirty_;
 
     // Parameter-event sidecar, set on the Processor each block. During a
     // scheduled AU render slice it contains slice-relative immediate/ramp

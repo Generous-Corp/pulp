@@ -252,6 +252,11 @@ TEST_CASE("the AU v3 view controller opens, resizes and closes a contract editor
         REQUIRE(contract_log().calls.size() == calls + 1);
         REQUIRE(contract_log().calls.back() == "set_size:720x540");
 
+        // The editor's "mark unsaved" request reaches the adapter's flag.
+        REQUIRE_FALSE([unit pulpProcessor]->state_dirty_pending());
+        REQUIRE(contract_log().context->host_action({pulp::format::HostAction::mark_state_dirty}));
+        REQUIRE([unit pulpProcessor]->state_dirty_pending());
+
         contract_log().context->params().begin(kGain);
         REQUIRE([unit pulpStore]->open_gesture_count() == 1);
 
