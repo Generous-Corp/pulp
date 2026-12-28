@@ -897,6 +897,24 @@ flake_requeue = "shadow"
 flake_max_requeues = 1
 # shadow records the merge-queue stall recovery the steward would take, with no reads or writes added; it does not act.
 mq_stall_recover = "shadow"
+# A head on which one of these is red stays out of the merge queue, although main
+# does not require them (they run only when a change can affect a release
+# configure). Red means no release could be published from the change. The names
+# are the platform jobs, not the job that sums them up: that one also turns red
+# when a platform job is only cancelled. Shipyard enqueues nothing while this
+# list is malformed; tools/ci/test_release_configure_matrix.py holds it to the
+# release platforms.
+must_not_be_red = [
+    "Release configure (darwin-arm64)",
+    "Release configure (darwin-x64)",
+    "Release configure (linux-arm64)",
+    "Release configure (linux-x64)",
+    "Release configure (windows-arm64)",
+    "Release configure (windows-x64)",
+]
+# Longest an unfinished one may hold a head before it is enqueued anyway. That
+# includes a pending rerun of a red one, since the newest run decides.
+must_not_be_red_wait_minutes = 20
 
 [base_health]
 # Red-main fix-first is on (Shipyard PR 1279; docs/automated-draining.md in
