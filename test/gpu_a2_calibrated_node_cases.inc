@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <set>
@@ -44,7 +43,7 @@ namespace {
 
 constexpr std::uint32_t kBlock = 128;
 constexpr std::uint32_t kLead = 2;
-constexpr auto kNotCalibrated = GpuAudioUnavailableReason::NotCalibrated;
+using Reason = GpuAudioUnavailableReason;
 constexpr std::uint64_t kWarmUp = detail::kA2WarmUpBlocks;
 constexpr std::uint64_t kGapNs = 1'000'000'000; // one long callback, never missed here
 constexpr std::string_view kSha =
@@ -209,14 +208,14 @@ struct Rig {
     }
 
     // The status and every report of the node agree that the GPU stopped, and why.
-    void check_stopped(GpuA2Refusal cause) const {
+    void check_stopped(GpuA2Refusal cause, Reason reason = Reason::NotCalibrated) const {
         const auto report = node->capability_report();
         CHECK_FALSE(node->a2_status().gpu_active);
         CHECK(node->a2_status().refusal == cause);
         CHECK_FALSE(node->gpu_kernel_available());
-        CHECK(node->gpu_unavailable_reason() == kNotCalibrated);
+        CHECK(node->gpu_unavailable_reason() == reason);
         CHECK_FALSE(report.gpu_kernel_available);
-        CHECK(report.unavailable_reason == kNotCalibrated);
+        CHECK(report.unavailable_reason == reason);
         CHECK(validate_gpu_audio_capability(report).accepted());
         CHECK_FALSE(transport.capability_report().gpu_kernel_available);
         CHECK(validate_gpu_audio_capability(transport.capability_report()).accepted());
@@ -233,8 +232,7 @@ struct Rig {
     }
 };
 
-void check_refused(const Setup& setup, GpuA2Refusal cause,
-                   GpuAudioUnavailableReason reason = kNotCalibrated) {
+void check_refused(const Setup& setup, GpuA2Refusal cause, Reason reason = Reason::NotCalibrated) {
     CAPTURE(gpu_a2_refusal_name(cause));
     Rig rig(setup);
     const auto status = rig.node->a2_status();
@@ -400,7 +398,7 @@ TEST_CASE("A calibrated A2 model runs on the GPU until a block has no time",
         const auto before = rig.backend().submitted_blocks();
         rig.block(gap);
         rig.check_stopped(cause);
-        CHECK(rig.transport.capability_report().unavailable_reason == kNotCalibrated);
+        CHECK(rig.transport.capability_report().unavailable_reason == Reason::NotCalibrated);
         // Good timing does not bring the GPU back, and the CPU carries on.
         for (std::uint32_t i = 0; i < kLead + 3; ++i) {
             rig.block();
@@ -430,7 +428,8 @@ TEST_CASE("A calibrated A2 model runs on the GPU until a block has no time",
     // The worker then finds out why: the GPU is gone.
     lost = true;
     rig.transport.pump();
-    CHECK(rig.node->a2_status().refusal == GpuA2Refusal::ProviderUnavailable);
+    rig.check_stopped(ProviderUnavailable, Reason::DeviceLost);
+    CHECK(rig.transport.capability_report().unavailable_reason == Reason::DeviceLost);
     CHECK(rig.node->recovery_reason() == GpuAudioRecoveryReason::ProviderLost);
     lost = false;
     rig.start();

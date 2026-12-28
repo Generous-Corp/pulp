@@ -1065,11 +1065,12 @@ GpuAudioUnavailableReason GpuNeuralRealtimeNode::gpu_unavailable_reason() const 
         return GpuAudioUnavailableReason::NotPrepared;
     if (!s.backend_active)
         return s.unavailable_reason;
-    // A refusal counts once delivery has closed. A lost device has its own report.
+    // The loss explains the refusals it caused. A refusal counts once delivery has closed.
+    if (s.device_lost.load(std::memory_order_acquire))
+        return GpuAudioUnavailableReason::DeviceLost;
     const auto* a2 = s.a2_backend();
-    return a2 != nullptr && a2->not_calibrated() && !gpu_kernel_available() && !s.device_lost.load()
-               ? GpuAudioUnavailableReason::NotCalibrated
-               : GpuAudioUnavailableReason::None;
+    const bool refused = a2 != nullptr && a2->not_calibrated() && !gpu_kernel_available();
+    return refused ? GpuAudioUnavailableReason::NotCalibrated : GpuAudioUnavailableReason::None;
 }
 
 GpuA2Status GpuNeuralRealtimeNode::a2_status() const noexcept {
