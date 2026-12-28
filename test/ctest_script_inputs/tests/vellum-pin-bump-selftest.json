@@ -4,7 +4,6 @@
   "entry": "tools/ci/test_vellum_pin_bump.py",
   "inputs": [
    ".github/workflows/vellum-pin-bump.yml",
-   ".github/workflows/vellum-pin-check.yml",
    "tools/ci/test_vellum_pin_bump.py",
    "tools/ci/vellum_pin_bump_issue.py",
    "tools/ci/vellum_pin_bump_pr.py",
