@@ -492,6 +492,19 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
+## The arm64 release SDK build needs a clean checkout
+
+`release-cli.yml` configures the darwin-arm64 SDK with
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON` when the source has that option (an
+earlier stamp option does not count), so
+`libpulp-gpu-audio.a` names the release commit. The stamp is taken during the
+build. A changed tracked file, or an untracked file that git does not ignore,
+makes it say `state=modified`. The CLI archive is therefore moved to
+`$RUNNER_TEMP` while the SDK builds, and back afterwards for the later steps. A
+new step before the SDK build must write outside the checkout or clean up. No
+release check reads the stamp yet, and the macOS gate does not set the option.
+Before a release only `test_release_cli_gpu_asset_coverage.py` covers this.
+
 ## GPU-audio proof targets are compiled, never run, by the macOS gate
 
 `build-macos.yml`'s arm64 leg configures `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`,

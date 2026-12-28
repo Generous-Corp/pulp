@@ -13,7 +13,7 @@ namespace pulp::gpu_audio::detail {
 
 struct A2SourceStamp {
     // The commit this library was built from, 40 hex digits. Empty unless the
-    // build was configured with PULP_GPU_AUDIO_STAMP_SOURCE.
+    // build was configured with PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP.
     std::string_view revision;
     // True as well when the state of the source tree is not known.
     bool modified = true;
