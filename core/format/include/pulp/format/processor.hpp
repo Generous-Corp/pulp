@@ -28,7 +28,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 /// Present while Processor::editor_background() exists (the colour a
@@ -399,30 +398,13 @@ inline ParamEventsOptOutSlot* param_events_opt_out_find(const void* queue) noexc
     return nullptr;
 }
 
-/// The host state loads in progress, each with the thread running it, so
-/// Processor::flag_state_dirty() can tell what a load does from an edit made
-/// on another thread meanwhile. Static storage and atomics only, as above.
-struct StateLoadSlot {
-    std::atomic<const void*> processor{nullptr};
-    std::atomic<std::thread::id> thread{};
-};
-inline constexpr std::size_t kStateLoadSlots = 64;
-inline StateLoadSlot state_load_slots[kStateLoadSlots];
+struct StateLoadSlot;
+/// Host state loads in progress. Usually none, so flag_state_dirty() pays one
+/// relaxed load.
 inline std::atomic<std::size_t> state_load_count{0};
-
-/// Whether the calling thread is loading state into `processor`.
-inline bool state_loads_on_this_thread(const void* processor) noexcept {
-    // A load on this thread was counted by this thread, so relaxed suffices.
-    if (state_load_count.load(std::memory_order_relaxed) == 0)
-        return false;
-    const auto self = std::this_thread::get_id();
-    for (const auto& slot : state_load_slots) {
-        if (slot.processor.load(std::memory_order_acquire) == processor &&
-            slot.thread.load(std::memory_order_relaxed) == self)
-            return true;
-    }
-    return false;
-}
+/// Whether the calling thread is loading state into `processor`. Atomics on
+/// static storage only, for the audio thread.
+bool state_loads_on_this_thread(const void* processor) noexcept;
 } // namespace detail
 
 class Processor {
@@ -838,7 +820,9 @@ public:
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.
     void flag_state_dirty() noexcept {
-        if (detail::state_loads_on_this_thread(this))
+        // A load on this thread was counted by this thread, so relaxed suffices.
+        if (detail::state_load_count.load(std::memory_order_relaxed) != 0 &&
+            detail::state_loads_on_this_thread(this))
             return;
         state_dirty_.store(true, std::memory_order_release);
     }
@@ -1805,33 +1789,8 @@ class ParamEventsOptOutMonitor {
 /// the state it changed, unless the load fails.
 class StateLoadScope {
   public:
-    explicit StateLoadScope(Processor& processor) noexcept
-        : processor_(processor), was_pending_(processor.consume_state_dirty_flag()) {
-        for (auto& slot : detail::state_load_slots) {
-            const void* expected = nullptr;
-            if (slot.processor.compare_exchange_strong(expected, &processor,
-                                                       std::memory_order_acq_rel)) {
-                slot.thread.store(std::this_thread::get_id(), std::memory_order_relaxed);
-                detail::state_load_count.fetch_add(1, std::memory_order_relaxed);
-                slot_ = &slot;
-                return;
-            }
-        }
-    }
-    ~StateLoadScope() {
-        if (slot_ != nullptr) {
-            // The thread goes first, so the next load to take this slot is
-            // never paired with it.
-            slot_->thread.store(std::thread::id{}, std::memory_order_relaxed);
-            slot_->processor.store(nullptr, std::memory_order_release);
-            detail::state_load_count.fetch_sub(1, std::memory_order_relaxed);
-        } else {
-            // More loads at once than slots: nothing told the flags apart.
-            processor_.consume_state_dirty_flag();
-        }
-        if (failed_ && was_pending_)
-            processor_.flag_state_dirty();
-    }
+    explicit StateLoadScope(Processor& processor) noexcept;
+    ~StateLoadScope();
     StateLoadScope(const StateLoadScope&) = delete;
     StateLoadScope& operator=(const StateLoadScope&) = delete;
 
