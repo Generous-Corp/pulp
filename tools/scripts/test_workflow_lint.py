@@ -477,8 +477,10 @@ def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
             if not (
                 step.get("id") and step.get("continue-on-error") == "true"
                 and str(step.get("timeout-minutes", "")).isdigit()
+                and int(step.get("timeout-minutes", 0)) > 0
                 and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
                 and str(again.get("timeout-minutes", "")).isdigit()
+                and int(again.get("timeout-minutes", 0)) > 0
                 and "continue-on-error" not in again
                 and (again.get("uses"), again.get("with")) == (step["uses"], step["with"])
             ):
@@ -545,7 +547,9 @@ class QueueJobLimitTests(unittest.TestCase):
             self.CHECKOUT + shallow,
             self.CHECKOUT.replace("continue-on-error: true, ", "") + self.AGAIN,
             self.CHECKOUT.replace("timeout-minutes: 5,", "") + self.AGAIN,
+            self.CHECKOUT.replace("timeout-minutes: 5,", "timeout-minutes: 0,") + self.AGAIN,
             self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", ""),
+            self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 0,"),
             self.CHECKOUT + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, ref: main"),
             self.CHECKOUT + self.AGAIN.replace("@v7", "@v6"),
             self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 5, continue-on-error: true,"),
