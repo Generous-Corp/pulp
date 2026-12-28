@@ -309,9 +309,18 @@ class SharedAudioSdkRecipe(unittest.TestCase):
         script = script.replace(build_line, 'ls > "$CAPTURE.build"; ' + build_line)
         # Execute the actual recipe with command stubs: no build or configure.
         # This tests argument expansion/platform branching, not string presence.
-        for platform, pre_cutover, can_stamp in (("darwin-arm64", "0", True), ("darwin-arm64", "0", False),
-                                                 ("darwin-arm64", "1", True), ("darwin-x64", "0", True)):
-            with self.subTest(platform=platform, pre_cutover=pre_cutover, can_stamp=can_stamp), tempfile.TemporaryDirectory() as temp:
+        # The older sources: before any stamp, and with the earlier stamp, whose
+        # option had another name and whose script needed an existing directory.
+        no_stamp = {"core/gpu_audio/CMakeLists.txt": "# no stamp option\n"}
+        earlier_stamp = {
+            "core/gpu_audio/CMakeLists.txt":
+                'option(PULP_GPU_AUDIO_STAMP_SOURCE "Record the source commit in pulp-gpu-audio" OFF)\n',
+            "tools/cmake/PulpSourceStamp.cmake": 'file(WRITE "${OUTPUT}" "")\n',
+        }
+        for platform, pre_cutover, older in (("darwin-arm64", "0", {}), ("darwin-arm64", "0", no_stamp),
+                                             ("darwin-arm64", "0", earlier_stamp), ("darwin-arm64", "1", earlier_stamp),
+                                             ("darwin-arm64", "1", {}), ("darwin-x64", "0", {})):
+            with self.subTest(platform=platform, pre_cutover=pre_cutover, older=list(older.values())), tempfile.TemporaryDirectory() as temp:
                 capture = pathlib.Path(temp) / "configure.args"
                 # The recipe now invokes governed-build.sh.  A shell function
                 # named cmake is not inherited by that child, so provide a
@@ -327,16 +336,34 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                     encoding="utf-8",
                 )
                 fake_cmake.chmod(0o755)
+                # The pinned Vellum SDK is not downloaded: curl leaves an empty
+                # archive, and shasum records which digest the recipe asks for.
+                fake_curl = pathlib.Path(temp) / "curl"
+                fake_curl.write_text(
+                    "#!/usr/bin/env bash\n"
+                    "while [ \"$1\" != \"--output\" ]; do shift; done\n"
+                    "tar -czf \"$2\" -T /dev/null\n",
+                    encoding="utf-8",
+                )
+                fake_curl.chmod(0o755)
+                fake_shasum = pathlib.Path(temp) / "shasum"
+                fake_shasum.write_text("#!/usr/bin/env bash\ncat > \"$CAPTURE.digest\"\n", encoding="utf-8")
+                fake_shasum.chmod(0o755)
                 # The source tree by links, so the CLI archive that the package
                 # step leaves there does not touch the real one.
                 checkout = pathlib.Path(temp) / "checkout"
                 checkout.mkdir()
                 for entry in RELEASE_CLI.parents[2].iterdir():
                     (checkout / entry.name).symlink_to(entry)
-                if not can_stamp:  # a tag from before the source stamp
-                    (checkout / "core").unlink()
-                    (checkout / "core/gpu_audio").mkdir(parents=True)
-                    (checkout / "core/gpu_audio/CMakeLists.txt").write_text("# no stamp option\n", encoding="utf-8")
+                for name, text in older.items():
+                    # Real directories down to the file, links beside it.
+                    for parent in reversed(pathlib.PurePath(name).parents[:-1]):
+                        (checkout / parent).unlink()
+                        (checkout / parent).mkdir()
+                        for entry in (RELEASE_CLI.parents[2] / parent).iterdir():
+                            (checkout / parent / entry.name).symlink_to(entry)
+                    (checkout / name).unlink()
+                    (checkout / name).write_text(text, encoding="utf-8")
                 archive = checkout / f"pulp-{platform}.tar.gz"
                 archive.unlink(missing_ok=True)
                 archive.write_bytes(b"cli")
@@ -367,11 +394,12 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 for name, state in expected.items():
                     self.assertIn(f"-DPULP_GPU_AUDIO_{name}={state}", args)
                     self.assertEqual(sum(arg.startswith(f"-DPULP_GPU_AUDIO_{name}=") for arg in args), 1)
-                # Only an arm64 SDK whose source has the option records its commit.
-                stamps = platform == "darwin-arm64" and not arm64_pre and can_stamp
+                # Only an arm64 SDK whose source has the option records its
+                # commit. An older source gets no stamp argument of any name.
+                stamps = platform == "darwin-arm64" and not arm64_pre and not older
                 self.assertEqual(
-                    [arg for arg in args if "PULP_GPU_AUDIO_STAMP_SOURCE" in arg],
-                    ["-DPULP_GPU_AUDIO_STAMP_SOURCE=ON"] if stamps else [],
+                    [arg for arg in args if "STAMP" in arg],
+                    ["-DPULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON"] if stamps else [],
                 )
                 # Its build must not see the CLI archive, which counts as a
                 # change; the later steps need the archive back.
@@ -379,6 +407,8 @@ class SharedAudioSdkRecipe(unittest.TestCase):
                 self.assertEqual(archive.name in at_build, not stamps)
                 self.assertEqual(archive.read_bytes(), b"cli")
                 if platform == "darwin-arm64":
+                    digest = pathlib.Path(f"{capture}.digest").read_text(encoding="utf-8").split()[0]
+                    self.assertIn(digest, (checkout / "pulp.lock").read_text(encoding="utf-8"))
                     self.assertIn("-DPULP_HOST_ENABLE_GPU_CONVOLUTION=ON", args)
                     self.assertIn("-DPULP_ENABLE_PULP_VELLUM=ON", args)
                 if platform == "darwin-arm64" and not arm64_pre:

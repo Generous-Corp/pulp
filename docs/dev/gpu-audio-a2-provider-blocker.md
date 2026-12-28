@@ -55,5 +55,5 @@ in all these cases, and `GpuNeuralRealtimeNode::a2_status()` names the first
 cause.
 
 No measured record exists yet, and a library built without
-`PULP_GPU_AUDIO_STAMP_SOURCE` refuses every record. So no product runs A2 on the
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every record. So no product runs A2 on the
 GPU today.

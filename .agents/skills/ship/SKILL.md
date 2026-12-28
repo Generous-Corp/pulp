@@ -2086,7 +2086,8 @@ from the tag's source. Two safe options:
    `release_artifact_contents.py` compatibility engine while retaining the
    tag's own product matrix. The darwin-arm64 SDK step asks for the GPU-audio
    source stamp only when the checked-out source has the
-   `PULP_GPU_AUDIO_STAMP_SOURCE` option. The stamp is the commit and whether the
+   `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` option. An older tag, also one with an
+   earlier stamp option, keeps its old recipe. The stamp is the commit and whether the
    checkout was clean, written into `libpulp-gpu-audio.a`. No release step
    refuses a `state=modified` stamp, but with it A2 refuses every calibration
    record, so a step before the SDK build must not leave files in the checkout.

@@ -495,7 +495,8 @@ graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 ## The arm64 release SDK build needs a clean checkout
 
 `release-cli.yml` configures the darwin-arm64 SDK with
-`PULP_GPU_AUDIO_STAMP_SOURCE=ON` when the source has that option, so
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON` when the source has that option (an
+earlier stamp option does not count), so
 `libpulp-gpu-audio.a` names the release commit. The stamp is taken during the
 build. A changed tracked file, or an untracked file that git does not ignore,
 makes it say `state=modified`. The CLI archive is therefore moved to
