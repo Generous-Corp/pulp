@@ -64,5 +64,5 @@ one to four, and every rate also with one, which can be slower than four. If one
 instance fails, or was not measured, A2 stays on the CPU model at that rate.
 
 No measured record exists yet, and a library built without
-`PULP_GPU_AUDIO_STAMP_SOURCE` refuses every record. So no product runs A2 on the
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every record. So no product runs A2 on the
 GPU today.

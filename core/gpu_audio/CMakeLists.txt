@@ -61,9 +61,11 @@ target_sources(pulp-gpu-audio
 
 # An A2 calibration is valid only for the exact source it was measured with. The
 # stamp is off by default, because it relinks this library after every commit.
-# A library without it can never use A2 on the GPU.
-option(PULP_GPU_AUDIO_STAMP_SOURCE "Record the source commit in pulp-gpu-audio" OFF)
-if(PULP_GPU_AUDIO_STAMP_SOURCE)
+# A library without it can never use A2 on the GPU. release-cli.yml turns the
+# stamp on for every source that declares this name, also when it builds an older
+# tag. If a release needs more from the stamp later, give the option a new name.
+option(PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP "Record the source commit in pulp-gpu-audio" OFF)
+if(PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP)
     set(_pulp_gpu_audio_stamp "${CMAKE_CURRENT_BINARY_DIR}/source_stamp/a2_source_stamp.inc")
     add_custom_target(pulp-gpu-audio-source-stamp
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PULP_ROOT_DIR}"
@@ -136,6 +138,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
         src/detail/dawn_shared_io_wavenet_program.cpp
         src/detail/dawn_wavenet_factory.cpp)
     target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+    target_sources(pulp-gpu-audio PRIVATE src/detail/dawn_revision_text.cpp)
     # The provider's WaveNet program runs the same layer kernel as GpuCompute;
     # the WGSL source lives with the render module (wavenet_layer_wgsl.hpp).
     target_include_directories(pulp-gpu-audio PRIVATE "${_pulp_gpu_audio_render_dir}/src")
