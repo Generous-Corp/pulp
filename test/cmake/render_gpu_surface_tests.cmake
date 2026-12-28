@@ -1068,6 +1068,8 @@
                 --configured-receipt "${_pulp_gpu_audio_configure_receipt}")
             set(_a2_linked ${_a2_identity} --prelink-receipt "${_a2_prelink}"
                 --executable "$<TARGET_FILE:${_a2_probe}>")
+            # Both probes bind the same provider. Relink on the same manifest,
+            # archive, header and identity-tool changes.
             get_target_property(_a2_inputs pulp-gpu-dawn-shared-io-provider-probe LINK_DEPENDS)
             set_property(TARGET ${_a2_probe} APPEND PROPERTY LINK_DEPENDS ${_a2_inputs})
             add_custom_command(TARGET ${_a2_probe} PRE_LINK

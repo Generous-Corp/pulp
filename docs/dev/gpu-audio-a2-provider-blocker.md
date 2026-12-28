@@ -38,9 +38,10 @@ Most of the other fault cases use staged memory only.
 
 Build `pulp-gpu-dawn-shared-io-a2-probe` with the governed build command.
 For an owner-run check on a physical Mac, run
-`ctest --test-dir build --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-required$' -V`.
+`ctest --test-dir build -C Release --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-required$' -V`.
 This checks the linked A2 executable against its own provider receipt, then
-runs the entire suite and rejects skipped cases, including partial skips.
+runs the entire suite. All 32 named cases must pass without skips. When the
+suite changes, review the expected names in `A2_PROOF_CASES` with it.
 The ordinary diagnostic may skip when a device is unavailable. Neither
 command measures real-time delivery in an audio host.
 
@@ -71,6 +72,6 @@ Every host rate and buffer size is measured with four instances, which stand for
 one to four, and every rate also with one, which can be slower than four. If one
 instance fails, or was not measured, A2 stays on the CPU model at that rate.
 
-No measured record exists yet, and a library built without
-`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every record. So no product runs A2 on the
-GPU today.
+A library built without `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every
+record. Each product must qualify its own measured records and verify delivery
+through its host before claiming realtime GPU support.

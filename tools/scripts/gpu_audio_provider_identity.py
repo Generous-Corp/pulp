@@ -278,6 +278,44 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
     return current
 
 
+# Keep the proof inventory independent of the executable being tested. Review
+# changes together with the cases in test/test_gpu_dawn_shared_io_a2.cpp.
+A2_PROOF_CASES = frozenset({
+    "Dawn A2 provider executes parallel blocks with ordered causal history",
+    "Dawn pops all reset scopes before waiting and caps sleep at the deadline",
+    "Dawn A2 encoder failures pop every scope within the original reset budget",
+    "Dawn A2 host scope-storage failure is separate from device OOM",
+    "Dawn A2 refuses unavailable map storage before enqueuing a diagnostic copy",
+    "Dawn A2 zero-budget position map stays pinned until drain",
+    "Dawn A2 matches immutable independent Lite vectors across two tiles",
+    "Dawn A2 matches immutable independent Full vectors across two tiles",
+    "Dawn A2 preserves the first convolution history independently across blocks",
+    "A Dawn A2 program outlives its provider without using it",
+    "Dawn A2 fresh epoch clears history and restarts the stream",
+    "Dawn A2 reset submit errors cannot publish a fresh epoch",
+    "Dawn A2 history fence failure is exercised and fails closed",
+    "Dawn A2 failure reporting includes a validation scope without queue failure",
+    "Dawn A2 failure closes admission before deferred scope consumption",
+    "Dawn A2 drain retires reverse physical slots within one budget",
+    "Dawn A2 closes admission on delivered queue and map failures before refresh",
+    "Dawn A2 failed first drain closes admission while retry retires accepted work",
+    "A2 expiry cannot publish clean staged work after the callback deadline",
+    "An ordinary staged terminal cannot publish cached success after device loss",
+    "Dawn A2 device loss after registration closes admission before retirement",
+    "Dawn A2 loss pins two accepted blocks and preparation through a busy claim",
+    "Dawn A2 readback cancellation immediately rejects the next slot",
+    "Dawn A2 bindings retain exact physical slots and compact large indices",
+    "Dawn A2 wrappers cannot operate on a replacement model",
+    "Dawn A2 rejects mismatched logical bytes and revoked slot generations",
+    "Dawn A2 rejects a replaced physical slot without advancing sequence or history",
+    "Dawn A2 teardown waits for a position map after the last slot is gone",
+    "A2 cannot publish the output of a block that depends on rejected history",
+    "One failed A2 block stops every later block that is already submitted",
+    "A2 preparation rejects a health transition despite clean scopes",
+    "Dawn A2 accepted leases survive duplicate submission and late cancellation",
+})
+
+
 def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
     """Run the verified probe itself. Catch2 can return zero with skipped cases."""
     receipt = verify(args)
@@ -299,12 +337,8 @@ def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
 
     cases = root.findall("TestCase")
     names = {case.get("name") for case in cases}
-    required = {
-        f"Dawn A2 matches immutable independent {tier} vectors across two tiles"
-        for tier in ("Lite", "Full")
-    }
     if (root.tag != "Catch2TestRun" or "filters" in root.attrib or
-            not required.issubset(names) or len(names) != len(cases) or
+            names != A2_PROOF_CASES or len(names) != len(cases) or
             root.find(".//Skip") is not None):
         raise IdentityError("incomplete_a2_probe")
     for case in cases:

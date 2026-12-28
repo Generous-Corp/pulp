@@ -183,16 +183,21 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             self.assertEqual(bound.returncode, 0, bound.stderr)
             argv = fixture.command("verify")[3:]
             args = argparse.Namespace(**{k[2:].replace("-", "_"): v for k, v in zip(argv[::2], argv[1::2])})
-            passing = (
-                '<Catch2TestRun>'
-                '<TestCase name="Dawn A2 matches immutable independent Lite vectors across two tiles">'
-                '<OverallResult success="true" skips="0"/></TestCase>'
-                '<TestCase name="Dawn A2 matches immutable independent Full vectors across two tiles">'
-                '<OverallResult success="true" skips="0"/></TestCase>'
-                '<OverallResults successes="8" failures="0" expectedFailures="0" skips="0"/>'
-                '<OverallResultsCases successes="2" failures="0" expectedFailures="0" skips="0"/>'
-                '</Catch2TestRun>'
-            )
+            def xml(names):
+                return (
+                    '<Catch2TestRun>'
+                    + "".join(f'<TestCase name="{name}"><OverallResult success="true" skips="0"/>'
+                              '</TestCase>' for name in names)
+                    + '<OverallResults successes="85" failures="0" expectedFailures="0" skips="0"/>'
+                    + f'<OverallResultsCases successes="{len(names)}" failures="0" '
+                      'expectedFailures="0" skips="0"/></Catch2TestRun>'
+                )
+
+            names = sorted(identity.A2_PROOF_CASES)
+            self.assertEqual(len(names), 32)
+            vectors = [name for name in names if "vectors across two tiles" in name]
+            self.assertEqual(len(vectors), 2)
+            passing = xml(names)
 
             def run_probe(command, **kwargs):
                 self.assertEqual(Path(command[0]), fixture.executable.resolve())
@@ -204,17 +209,20 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             with mock.patch.object(subprocess, "run", side_effect=run_probe) as run:
                 report, rc = passing, 0
                 receipt = identity.qualify_a2(args)
-                self.assertEqual(receipt["a2_cases_passed"], 2)
+                self.assertEqual(receipt["a2_cases_passed"], 32)
                 self.assertEqual(receipt["executable_sha256"], sha256(fixture.executable))
                 run.assert_called_once()
                 for rc, report in (
                     (77, passing), (3, passing), (0, None), (0, ""), (0, "<Catch2TestRun/>"),
+                    (0, xml(vectors)), (0, xml(names[1:])), (0, xml(names + [names[0]])),
+                    (0, xml(names[1:] + ["replacement"])),
+                    (0, passing.replace("<Catch2TestRun>", '<Catch2TestRun filters="*">')),
                     (0, passing.replace("Lite vectors", "other vectors")),
                     (0, passing.replace("Full vectors", "other vectors")),
                     (0, passing.replace('skips="0"', 'skips="1"', 1)),
                     (0, passing.replace('success="true"', 'success="false"', 1)),
-                    (0, passing.replace('successes="2"', 'successes="0"')),
-                    (0, passing.replace('successes="8"', 'successes="0"')),
+                    (0, passing.replace('successes="32"', 'successes="0"')),
+                    (0, passing.replace('successes="85"', 'successes="0"')),
                     (0, passing.replace('failures="0"', 'failures="1"')),
                     (0, passing.replace('expectedFailures="0"', 'expectedFailures="1"')),
                     (0, passing.replace('skips="0"', 'skips="1"')),
