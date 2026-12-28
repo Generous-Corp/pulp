@@ -14,8 +14,6 @@ Hosts learn about parameter edits from the parameter system. State outside it (a
 loaded sample, a generated patch, anything in `serialize_plugin_state()`) is
 invisible to them, so call `Processor::flag_state_dirty()` after changing it.
 The call takes no lock and is safe from any thread, including the audio thread.
-While a host is loading state it also checks which thread it is on: a flag raised
-by the loading thread is ignored, and one raised by any other thread is kept.
 Changes raised close together are reported once.
 
 | Format | What the host is told |
@@ -39,11 +37,12 @@ property, so an AU project is not marked unsaved there (measured in REAPER
 signals REAPER takes from an AU name a parameter, and they write automation in
 touch and latch modes and add an undo step, so Pulp sends none of them.
 
-While the host is loading state, a flag raised on the loading thread is ignored,
-so opening a project does not mark it modified. One raised on another thread
-meanwhile, such as from `process()`, counts as an edit and is kept. The adapters
-cannot tell when another thread is only finishing work that a load started, so
-do not raise it there. A load that fails keeps an earlier unreported change.
+Do not call it for state the host has just given you, in
+`deserialize_plugin_state()` or in work that starts there. A load neither clears
+the flag nor ignores one raised meanwhile, so no edit made around a load goes
+unreported, but a processor that flags its own load marks a project changed as
+soon as it is opened. For the same reason, an edit that was still waiting to be
+reported when a load began is reported after it.
 
 ## CLAP
 

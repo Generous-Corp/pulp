@@ -6,7 +6,6 @@
 #include <pulp/state/store.hpp>
 #include <choc/memory/choc_Endianness.h>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -14,7 +13,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -574,94 +572,3 @@ bool deserialize(std::span<const uint8_t> bytes, state::StateStore& store, Proce
 }
 
 } // namespace pulp::format::plugin_state_io
-
-// Here rather than in format.cpp because the web modules compile this file and
-// not that one.
-namespace pulp::format {
-
-namespace detail {
-
-/// One host state load, with the thread running it, so flag_state_dirty() can
-/// tell what a load does from an edit made on another thread meanwhile. Kept
-/// here because <thread> would add thousands of lines to processor.hpp.
-struct StateLoadSlot {
-    std::atomic<const void*> processor{nullptr};
-    std::atomic<std::thread::id> thread{};
-    /// Another thread flagged an edit since this load began.
-    std::atomic<bool> edited{false};
-};
-
-namespace {
-StateLoadSlot state_load_slots[64];
-
-bool state_loads_on_this_thread(const void* processor) noexcept {
-    const auto self = std::this_thread::get_id();
-    for (const auto& slot : state_load_slots) {
-        if (slot.processor.load(std::memory_order_acquire) == processor &&
-            slot.thread.load(std::memory_order_relaxed) == self)
-            return true;
-    }
-    return false;
-}
-} // namespace
-
-bool state_load_ignores_flag(const void* processor) noexcept {
-    if (state_loads_on_this_thread(processor))
-        return true;
-    // The caller raises the flag next, and the load may be about to clear an
-    // older one. This says that an edit came after the load began.
-    for (auto& slot : state_load_slots) {
-        if (slot.processor.load(std::memory_order_acquire) == processor)
-            slot.edited.store(true, std::memory_order_relaxed);
-    }
-    return false;
-}
-
-} // namespace detail
-
-StateLoadScope::StateLoadScope(Processor& processor) noexcept : processor_(processor) {
-    if (detail::state_load_count.load(std::memory_order_relaxed) != 0 &&
-        detail::state_loads_on_this_thread(&processor)) {
-        nested_ = true;
-        return;
-    }
-    for (auto& slot : detail::state_load_slots) {
-        const void* expected = nullptr;
-        if (slot.processor.compare_exchange_strong(expected, &processor,
-                                                   std::memory_order_acq_rel)) {
-            slot.thread.store(std::this_thread::get_id(), std::memory_order_relaxed);
-            detail::state_load_count.fetch_add(1, std::memory_order_release);
-            slot_ = &slot;
-            // Clearing the flag acquires it, so an edit cleared here that saw
-            // this load has already been noted in the slot.
-            was_pending_ = processor.consume_state_dirty_flag();
-            concurrent_pending_ = slot.edited.load(std::memory_order_relaxed);
-            return;
-        }
-    }
-}
-
-StateLoadScope::~StateLoadScope() {
-    if (nested_)
-        return;
-    if (slot_ != nullptr) {
-        // The thread goes first, so the next load to take this slot is never
-        // paired with it.
-        slot_->thread.store(std::thread::id{}, std::memory_order_relaxed);
-        // A late note may land after this and make the next load report a
-        // change it need not. None is ever lost.
-        slot_->edited.store(false, std::memory_order_relaxed);
-        slot_->processor.store(nullptr, std::memory_order_release);
-        detail::state_load_count.fetch_sub(1, std::memory_order_relaxed);
-    }
-    // If tracking capacity was exhausted, leave the dirty edge alone. We
-    // cannot distinguish the load's own flag from an independent edit, so
-    // consuming it would lose user work. A pending edge is also preserved
-    // when the input contained no Pulp state at all.
-    if ((!applied_ || failed_) && was_pending_)
-        processor_.flag_state_dirty();
-    if (concurrent_pending_)
-        processor_.flag_state_dirty();
-}
-
-} // namespace pulp::format

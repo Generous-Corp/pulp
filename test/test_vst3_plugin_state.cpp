@@ -7446,7 +7446,7 @@ TEST_CASE("VST3 marks the host project dirty for non-parameter state changes",
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
 
-TEST_CASE("VST3 does not mark the project dirty for a state load", "[vst3][state][dirty]") {
+TEST_CASE("VST3 state loads leave the dirty flag alone", "[vst3][state][dirty]") {
     reset_test_processor(TestVst3Config{});
 
     HostApp host_app;
@@ -7456,7 +7456,6 @@ TEST_CASE("VST3 does not mark the project dirty for a state load", "[vst3][state
     auto* test_processor = TestVst3Processor::g_last_processor;
     REQUIRE(test_processor != nullptr);
     test_processor->plugin_state = "sample";
-    test_processor->flag_dirty_on_restore = true;
 
     DirtyRecordingComponentHandler handler;
     REQUIRE(processor.setComponentHandler(&handler) == Steinberg::kResultOk);
@@ -7465,37 +7464,31 @@ TEST_CASE("VST3 does not mark the project dirty for a state load", "[vst3][state
     REQUIRE(processor.getState(&saved) == Steinberg::kResultOk);
     saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
     REQUIRE(processor.setState(&saved) == Steinberg::kResultOk);
-    REQUIRE_FALSE(test_processor->state_dirty_pending());
-
     REQUIRE(processor.getLatencySamples() >= 0);
     backend.run_immediate();
     REQUIRE(handler.set_dirty_calls == 0);
 
-    // The next edit still reaches the host.
-    test_processor->flag_state_dirty();
-    REQUIRE(processor.getLatencySamples() >= 0);
-    backend.run_immediate();
-    REQUIRE(handler.set_dirty_calls == 1);
-
-    // A refused load reports nothing of its own and keeps a waiting edit.
-    test_processor->refuse_restore = true;
-    saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
-    REQUIRE(processor.setState(&saved) == Steinberg::kResultFalse);
-    REQUIRE_FALSE(test_processor->state_dirty_pending());
-    test_processor->flag_state_dirty();
-    saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
-    REQUIRE(processor.setState(&saved) == Steinberg::kResultFalse);
-    REQUIRE(test_processor->state_dirty_pending());
-
-    // An edit made on another thread meanwhile is kept, taken load or not.
-    test_processor->edit_during_restore = true;
-    for (const bool refuse : {true, false}) {
-        CAPTURE(refuse);
-        (void)test_processor->consume_state_dirty_flag();
-        test_processor->refuse_restore = refuse;
-        saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
-        REQUIRE((processor.setState(&saved) == Steinberg::kResultOk) == !refuse);
-        REQUIRE(test_processor->state_dirty_pending());
+    // Whatever is raised before the load, inside it or on another thread
+    // meanwhile reaches the host once, whether the load is taken or refused.
+    enum class Raised { before, inside, elsewhere };
+    for (const bool refuse : {false, true}) {
+        for (const auto raised : {Raised::before, Raised::inside, Raised::elsewhere}) {
+            CAPTURE(refuse, static_cast<int>(raised));
+            REQUIRE_FALSE(test_processor->state_dirty_pending());
+            handler.set_dirty_calls = 0;
+            test_processor->refuse_restore = refuse;
+            test_processor->flag_dirty_on_restore = raised == Raised::inside;
+            test_processor->edit_during_restore = raised == Raised::elsewhere;
+            if (raised == Raised::before)
+                test_processor->flag_state_dirty();
+            saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+            REQUIRE((processor.setState(&saved) == Steinberg::kResultOk) == !refuse);
+            for (int drain = 0; drain < 2; ++drain) {
+                REQUIRE(processor.getLatencySamples() >= 0);
+                backend.run_immediate();
+            }
+            REQUIRE(handler.set_dirty_calls == 1);
+        }
     }
 
     REQUIRE(processor.terminate() == Steinberg::kResultOk);

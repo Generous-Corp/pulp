@@ -21,11 +21,8 @@
 #endif
 
 #include <array>
-#include <atomic>
 #include <limits>
-#include <memory>
 #include <thread>
-#include <vector>
 
 using namespace pulp::format;
 using Catch::Matchers::WithinAbs;
@@ -1776,108 +1773,4 @@ TEST_CASE("Arming one opted-out monitor keeps another monitor's recorded read",
     second_processor.set_param_events(second_queue);
     (void)second_processor.param_events();
     CHECK(second.read_while_opted_out());
-}
-
-TEST_CASE("State-load slot exhaustion preserves an independent dirty edge",
-          "[format][processor][state][dirty]") {
-    std::vector<std::unique_ptr<PlainProcessor>> processors;
-    std::vector<std::unique_ptr<StateLoadScope>> scopes;
-    processors.reserve(64);
-    scopes.reserve(64);
-    for (int i = 0; i < 64; ++i) {
-        processors.push_back(std::make_unique<PlainProcessor>());
-        scopes.push_back(std::make_unique<StateLoadScope>(*processors.back()));
-    }
-
-    PlainProcessor processor;
-    {
-        StateLoadScope exhausted(processor);
-        std::thread independent_edit([&] { processor.flag_state_dirty(); });
-        independent_edit.join();
-    }
-    CHECK(processor.state_dirty_pending());
-    processor.consume_state_dirty_flag();
-    scopes.clear();
-
-    processor.flag_state_dirty();
-    {
-        StateLoadScope successful(processor);
-        successful.applied();
-    }
-    CHECK_FALSE(processor.state_dirty_pending());
-
-    processor.flag_state_dirty();
-    {
-        StateLoadScope refused(processor);
-        refused.failed();
-    }
-    CHECK(processor.state_dirty_pending());
-    processor.consume_state_dirty_flag();
-}
-
-TEST_CASE("Nested state-load scopes leave independent edits to the outer scope",
-          "[format][processor][state][dirty]") {
-    PlainProcessor processor;
-
-    {
-        StateLoadScope outer(processor);
-        std::thread independent_edit([&] { processor.flag_state_dirty(); });
-        independent_edit.join();
-        StateLoadScope inner(processor);
-        inner.applied();
-        outer.applied();
-    }
-    CHECK(processor.state_dirty_pending());
-    processor.consume_state_dirty_flag();
-
-    {
-        StateLoadScope outer(processor);
-        std::thread independent_edit([&] { processor.flag_state_dirty(); });
-        independent_edit.join();
-        StateLoadScope inner(processor);
-        inner.failed();
-        outer.failed();
-    }
-    CHECK(processor.state_dirty_pending());
-    processor.consume_state_dirty_flag();
-}
-
-TEST_CASE("An edit made as a state load starts is kept", "[format][processor][state][dirty]") {
-    // The other thread flags its edit the moment it sees the load, which can
-    // fall before or after the load clears the earlier flag.
-    PlainProcessor processor;
-    int lost = 0;
-    for (int i = 0; i < 2000; ++i) {
-        processor.flag_state_dirty();
-        std::atomic<bool> ready{false};
-        std::thread edit([&] {
-            ready = true;
-            while (pulp::format::detail::state_load_count.load(std::memory_order_acquire) == 0) {
-            }
-            processor.flag_state_dirty();
-        });
-        while (!ready) {
-        }
-        {
-            StateLoadScope loading(processor);
-            edit.join();
-            loading.applied();
-        }
-        lost += processor.consume_state_dirty_flag() ? 0 : 1;
-    }
-    CHECK(lost == 0);
-}
-
-TEST_CASE("Successful state loads keep a concurrent edit over a pending edge",
-          "[format][processor][state][dirty]") {
-    PlainProcessor processor;
-    processor.flag_state_dirty();
-    {
-        StateLoadScope loading(processor);
-        std::thread concurrent_edit([&] { processor.flag_state_dirty(); });
-        concurrent_edit.join();
-        loading.applied();
-    }
-    CHECK(processor.state_dirty_pending());
-    processor.consume_state_dirty_flag();
 }

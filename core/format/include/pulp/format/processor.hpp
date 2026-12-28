@@ -397,16 +397,6 @@ inline ParamEventsOptOutSlot* param_events_opt_out_find(const void* queue) noexc
     }
     return nullptr;
 }
-
-struct StateLoadSlot;
-/// Host state loads in progress. Usually none, so flag_state_dirty() pays one
-/// load.
-inline std::atomic<std::size_t> state_load_count{0};
-/// Whether the calling thread is loading state into `processor`, so that its
-/// flag is not an edit. A flag from any other thread is noted as an edit for
-/// that load to keep. Atomics on static storage only, for the audio thread; not
-/// a `Processor` member, whose layout is frozen.
-bool state_load_ignores_flag(const void* processor) noexcept;
 } // namespace detail
 
 class Processor {
@@ -814,18 +804,15 @@ public:
     ///   * AAX and LV2 do not consume the flag.
     /// The AU adapters wait for open parameter gestures to end.
     ///
-    /// While VST3, CLAP or an AU host loads state, a flag raised on the loading
-    /// thread is ignored: the host asked for that change. One raised on any
-    /// other thread meanwhile, such as from process(), is an edit and is kept.
-    /// So do not raise it from a worker that a load starts.
+    /// A host loading state neither clears this flag nor hides one raised
+    /// meanwhile, so an edit made around a load is always reported. That
+    /// includes a flag raised for the load itself: do not raise it for state
+    /// `deserialize_plugin_state()` was just given, there or on a worker it
+    /// starts, or opening a project marks it changed.
     ///
     /// **Audio-thread-safe**, so a processor may raise it from `process()`,
     /// though the usual caller is the editor or a file-load on the main thread.
     void flag_state_dirty() noexcept {
-        // Acquire, so a flag that sees the count also sees whose load it is.
-        if (detail::state_load_count.load(std::memory_order_acquire) != 0 &&
-            detail::state_load_ignores_flag(this))
-            return;
         state_dirty_.store(true, std::memory_order_release);
     }
     bool consume_state_dirty_flag() noexcept {
@@ -1782,40 +1769,6 @@ class ParamEventsOptOutMonitor {
 
     detail::ParamEventsOptOutSlot* slot_ = nullptr;
     bool reported_ = false;
-};
-
-/// Held by an adapter while the host loads state into `processor`, on the
-/// thread doing the load. What the processor flags there is not an edit, and
-/// reporting it would mark every opened project changed. Flags from other
-/// threads are kept. An edit still unreported when the load starts goes with
-/// the state it changed, unless the load fails.
-class StateLoadScope {
-  public:
-    explicit StateLoadScope(Processor& processor) noexcept;
-    ~StateLoadScope();
-    StateLoadScope(const StateLoadScope&) = delete;
-    StateLoadScope& operator=(const StateLoadScope&) = delete;
-
-    /// The load was refused, so an edit not yet reported still stands.
-    void failed() noexcept {
-        failed_ = true;
-    }
-
-    /// The load replaced the processor's state. A pending dirty edge that
-    /// existed before the load belongs to that state and may be consumed.
-    /// Loads that find no Pulp payload leave the edge untouched.
-    void applied() noexcept {
-        applied_ = true;
-    }
-
-  private:
-    Processor& processor_;
-    detail::StateLoadSlot* slot_ = nullptr;
-    bool was_pending_ = false;
-    bool failed_ = false;
-    bool applied_ = false;
-    bool nested_ = false;
-    bool concurrent_pending_ = false;
 };
 
 /// Factory function type — plugins provide this to create processor instances.

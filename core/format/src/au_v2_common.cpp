@@ -971,13 +971,11 @@ OSStatus save_pulp_state(state::StateStore& store,
     return noErr;
 }
 
-OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
-                            CFPropertyListRef plist, bool* out_applied, bool* out_payload_omitted,
-                            std::function<OSStatus()> owned_restore) {
-    if (out_applied)
-        *out_applied = false;
-    if (out_payload_omitted)
-        *out_payload_omitted = false;
+OSStatus restore_pulp_state(state::StateStore& store,
+                            Processor& processor,
+                            StateRestoreGate& gate,
+                            CFPropertyListRef plist)
+{
     if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID()) return noErr;
 
     auto dict = static_cast<CFDictionaryRef>(plist);
@@ -994,22 +992,12 @@ OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, Stat
             return kAudioUnitErr_InvalidPropertyValue;
 
         auto restore_lock = gate.lock_for_restore();
-        if (out_payload_omitted)
-            *out_payload_omitted = decoded.payload_omitted;
-        const bool restored =
-            decoded.payload_omitted
-                ? store.deserialize(decoded.store_blob)
-                : plugin_state_io::deserialize_parts(decoded.store_blob, decoded.plugin_payload,
-                                                     store, processor);
-        if (!restored)
+        if (decoded.payload_omitted)
+            return store.deserialize(decoded.store_blob) ? noErr
+                                                         : kAudioUnitErr_InvalidPropertyValue;
+        if (!plugin_state_io::deserialize_parts(decoded.store_blob, decoded.plugin_payload, store,
+                                                processor))
             return kAudioUnitErr_InvalidPropertyValue;
-        if (decoded.payload_omitted && processor.class_info_owns_plugin_state() && owned_restore) {
-            const auto owner_result = owned_restore();
-            if (owner_result != noErr)
-                return owner_result;
-        }
-        if (out_applied)
-            *out_applied = !decoded.payload_omitted || processor.class_info_owns_plugin_state();
         return noErr;
     }
 
@@ -1023,8 +1011,6 @@ OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, Stat
     if (!plugin_state_io::deserialize(
             {bytes, static_cast<std::size_t>(length)}, store, processor))
         return kAudioUnitErr_InvalidPropertyValue;
-    if (out_applied)
-        *out_applied = true;
     return noErr;
 }
 

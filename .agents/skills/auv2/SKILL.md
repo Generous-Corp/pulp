@@ -946,8 +946,8 @@ three adapters call `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and
 found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
 open, because
 [PresentPreset during a gesture stops Logic writing its automation](https://github.com/free-audio/clap-wrapper/pull/612).
-`RestoreState` runs inside `StateLoadScope`, which ignores flags raised on the
-loading thread only. `PreDestructor()` stops the check: AUSDK calls it before
+`RestoreState` leaves the flag alone, in the base and in a subclass that
+restores its own key. `PreDestructor()` stops the check: AUSDK calls it before
 `Cleanup()` on disposal, on whichever thread the host closes the unit, and a
 member destructor would be too late. The save prompt itself has not been
 verified in a real DAW. REAPER 7.86 subscribes to neither property (it listens

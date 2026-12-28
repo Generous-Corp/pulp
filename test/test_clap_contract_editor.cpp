@@ -432,10 +432,9 @@ TEST_CASE("CLAP asks for its dirty callback from process() when nothing polls",
     CHECK(callbacks == 1);
 }
 
-TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-dirty]") {
+TEST_CASE("CLAP state loads leave the dirty flag alone", "[clap][state-dirty]") {
     reset_contract_recording();
     g_processor_has_factory = false;
-    g_flag_dirty_on_restore = true;
     FakeHost host;
     OpenPlugin p(host);
     auto& processor =
@@ -466,9 +465,24 @@ TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-d
                       }};
     REQUIRE(state->load(p.plugin, &in));
     REQUIRE(g_restores == 1);
-    g_flag_dirty_on_restore = false;
     p.plugin->on_main_thread(p.plugin);
     CHECK(host.dirty_marks == 0);
+
+    // An edit still waiting when a load begins is reported after it.
+    processor.flag_state_dirty();
+    reader = {&bytes};
+    REQUIRE(state->load(p.plugin, &in));
+    p.plugin->on_main_thread(p.plugin);
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 1);
+    // So is a flag the processor raises for the load itself.
+    g_flag_dirty_on_restore = true;
+    reader = {&bytes};
+    REQUIRE(state->load(p.plugin, &in));
+    g_flag_dirty_on_restore = false;
+    p.plugin->on_main_thread(p.plugin);
+    CHECK(host.dirty_marks == 2);
+    host.dirty_marks = 0;
 
     // A refused load keeps an edit that had not been reported yet.
     processor.flag_state_dirty();
@@ -478,8 +492,8 @@ TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-d
     p.plugin->on_main_thread(p.plugin);
     CHECK(host.dirty_marks == 1);
 
-    // An edit made by rendering while a load finishes is not part of the load,
-    // whether the load is taken or refused.
+    // So is an edit made by rendering while a load finishes, whether the load is
+    // taken or refused.
     Rendering rendering(p.plugin);
     p.plugin->on_main_thread(p.plugin);
     host.dirty_marks = 0;
@@ -493,10 +507,8 @@ TEST_CASE("CLAP does not mark its state dirty for a state load", "[clap][state-d
     bytes.clear();
     REQUIRE(state->save(p.plugin, &out));
     g_during_tick = [&] { std::thread([&] { render_block(p.plugin); }).join(); };
-    g_flag_dirty_on_restore = true;
     reader = {&bytes};
     REQUIRE(state->load(p.plugin, &in));
-    g_flag_dirty_on_restore = false;
     g_during_tick = nullptr;
     p.plugin->on_main_thread(p.plugin);
     CHECK(host.dirty_marks == 2);

@@ -595,21 +595,25 @@ std::unique_ptr<pulp::format::Processor> create_many_param_processor() {
     return std::make_unique<TestAUManyParamProcessor>();
 }
 
+/// An AU subclass that keeps the payload under its own key and restores it after
+/// the Pulp restore, flagging the change as a careless one would.
 class OwnedRestoreEffect : public pulp::format::au::PulpAUEffect {
   public:
     using PulpAUEffect::PulpAUEffect;
-    bool owned_restore_called = false;
+    OSStatus refuse_with = noErr;
 
-  protected:
-    OSStatus restore_owned_plugin_state(CFPropertyListRef) override {
-        pulp::format::au::PulpEditorContext context{};
-        REQUIRE(GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global, 0,
-                            &context) == noErr);
-        REQUIRE(context.processor != nullptr);
-        auto* processor = static_cast<pulp::format::Processor*>(context.processor);
-        owned_restore_called = true;
-        static_cast<TestAUManyParamProcessor*>(processor)->plugin_state = "owned-restored";
-        processor->flag_state_dirty();
+    OSStatus RestoreState(CFPropertyListRef plist) override {
+        const auto result = PulpAUEffect::RestoreState(plist);
+        if (result != noErr)
+            return result;
+        const auto* own = static_cast<CFStringRef>(
+            CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), CFSTR("own-key")));
+        if (own == nullptr)
+            return noErr;
+        if (refuse_with != noErr)
+            return refuse_with;
+        g_last_effect_processor->plugin_state = "owned-restored";
+        g_last_effect_processor->flag_state_dirty();
         return noErr;
     }
 };
@@ -5543,8 +5547,8 @@ TEST_CASE("AU compact state omits the payload for a processor that owns its clas
     g_many_owns_class_info_payload = false;
 }
 
-TEST_CASE("AU v2 class-info owner restore suppresses its post-base dirty flag",
-          "[au][auv2][state][dirty]") {
+TEST_CASE("AU v2 reports what a class-info owner flags while restoring its own key",
+          "[au][auv2][state][state-dirty]") {
     g_many_param_count = 24;
     g_many_owns_class_info_payload = true;
     ScopedFactoryRegistration registration(create_many_param_processor);
@@ -5552,21 +5556,38 @@ TEST_CASE("AU v2 class-info owner restore suppresses its post-base dirty flag",
     pulp::format::au::PulpAUEffect saver(nullptr);
     CFPropertyListRef saved = nullptr;
     REQUIRE(saver.SaveState(&saved) == noErr);
+    auto* with_own =
+        CFDictionaryCreateMutableCopy(nullptr, 0, static_cast<CFDictionaryRef>(saved));
+    CFDictionarySetValue(with_own, CFSTR("own-key"), CFSTR("payload"));
+    // Only the owner's key: the Pulp blob is missing.
+    auto* only_own = CFDictionaryCreateMutableCopy(nullptr, 0, with_own);
+    CFDictionaryRemoveValue(only_own, CFSTR("pulp-state-v2"));
 
-    OwnedRestoreEffect loader(nullptr, create_many_param_processor);
-    REQUIRE(loader.RestoreState(saved) == noErr);
-    CHECK(loader.owned_restore_called);
-    pulp::format::au::PulpEditorContext context{};
-    REQUIRE(loader.GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global,
-                               0, &context) == noErr);
-    REQUIRE(context.processor != nullptr);
-    auto* processor = static_cast<pulp::format::Processor*>(context.processor);
-    CHECK(static_cast<TestAUManyParamProcessor*>(processor)->plugin_state == "owned-restored");
-    CHECK_FALSE(processor->state_dirty_pending());
+    DirtyCapturing<OwnedRestoreEffect> loader(nullptr);
+    auto* processor = g_last_effect_processor;
+
+    for (const auto* info : {with_own, only_own}) {
+        CAPTURE(info == only_own);
+        processor->plugin_state = "stale";
+        REQUIRE(loader.RestoreState(info) == noErr);
+        CHECK(processor->plugin_state == "owned-restored");
+        loader.class_info = loader.present_preset = 0;
+        loader.publish_state_dirty();
+        CHECK(loader.class_info == 1);
+        CHECK(loader.present_preset == 1);
+    }
+
+    // An owner that refuses, and one with nothing to restore, both leave an
+    // edit that was still waiting.
     processor->flag_state_dirty();
+    loader.refuse_with = kAudioUnitErr_InvalidPropertyValue;
+    CHECK(loader.RestoreState(with_own) == kAudioUnitErr_InvalidPropertyValue);
     CHECK(processor->state_dirty_pending());
-    processor->consume_state_dirty_flag();
+    CHECK(loader.RestoreState(saved) == noErr);
+    CHECK(processor->consume_state_dirty_flag());
 
+    CFRelease(only_own);
+    CFRelease(with_own);
     CFRelease(saved);
     g_many_owns_class_info_payload = false;
 }
@@ -5833,26 +5854,32 @@ void require_au_v2_dirty_notices(pulp::format::ProcessorFactory factory) {
     au.publish_state_dirty();
     CHECK(au.present_preset == 2);
 
-    // Loading a project is not an edit.
+    // A load leaves the flag alone: whatever is raised before it, inside it or
+    // on another thread meanwhile is reported after it, once.
     CFPropertyListRef saved = nullptr;
     REQUIRE(au.SaveState(&saved) == noErr);
-    g_au_flag_dirty_on_restore = true;
-    REQUIRE(au.RestoreState(saved) == noErr);
-    CHECK_FALSE(processor->state_dirty_pending());
-    // An edit made on another thread meanwhile is.
-    g_au_edit_during_restore = true;
-    REQUIRE(au.RestoreState(saved) == noErr);
-    g_au_edit_during_restore = false;
-    g_au_flag_dirty_on_restore = false;
+    enum class Raised { never, before, inside, elsewhere };
+    for (const auto raised : {Raised::never, Raised::before, Raised::inside, Raised::elsewhere}) {
+        CAPTURE(static_cast<int>(raised));
+        REQUIRE_FALSE(processor->state_dirty_pending());
+        if (raised == Raised::before)
+            processor->flag_state_dirty();
+        g_au_flag_dirty_on_restore = raised == Raised::inside;
+        g_au_edit_during_restore = raised == Raised::elsewhere;
+        REQUIRE(au.RestoreState(saved) == noErr);
+        g_au_flag_dirty_on_restore = false;
+        g_au_edit_during_restore = false;
+        // AUBase::RestoreState announces PresentPreset itself; count only what
+        // follows the load.
+        au.class_info = au.present_preset = 0;
+        au.publish_state_dirty();
+        au.publish_state_dirty();
+        const int expected = raised == Raised::never ? 0 : 1;
+        CHECK(au.class_info == expected);
+        CHECK(au.present_preset == expected);
+    }
     CFRelease(saved);
-    CHECK(processor->consume_state_dirty_flag());
-    // AUBase::RestoreState announces PresentPreset itself; count only what
-    // follows the load.
     au.class_info = au.present_preset = 0;
-    CHECK_FALSE(run_main_loop_until([&] { return au.present_preset > 0; }));
-    au.publish_state_dirty();
-    CHECK(au.class_info == 0);
-    CHECK(au.present_preset == 0);
 
     // And the next edit is still reported.
     processor->flag_state_dirty();
@@ -6111,17 +6138,25 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
         CHECK(processor->state_dirty_pending());
         processor->consume_state_dirty_flag();
 
+        // A load that carries one leaves the flag alone too.
+        for (const bool raised : {false, true}) {
+            CAPTURE(raised);
+            if (raised)
+                processor->flag_state_dirty();
+            [unit setFullState:saved];
+            CHECK(processor->state_dirty_pending() == raised);
+            const int after_load = document->changes; // setFullState: itself notifies
+            [unit pulpPublishStateDirty];
+            CHECK(document->changes == after_load + (raised ? 1 : 0));
+        }
         g_au_flag_dirty_on_restore = true;
         [unit setFullState:saved];
-        CHECK_FALSE(processor->state_dirty_pending());
+        g_au_flag_dirty_on_restore = false;
+        CHECK(processor->consume_state_dirty_flag());
         g_au_edit_during_restore = true;
         [unit setFullState:saved];
         g_au_edit_during_restore = false;
-        g_au_flag_dirty_on_restore = false;
         CHECK(processor->consume_state_dirty_flag());
-        const int after_load = document->changes; // setFullState: itself notifies
-        [unit pulpPublishStateDirty];
-        CHECK(document->changes == after_load);
 
         [unit removeObserver:document forKeyPath:@"fullStateForDocument"];
         [unit removeObserver:preset forKeyPath:@"currentPreset"];
