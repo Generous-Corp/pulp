@@ -2879,6 +2879,12 @@ bundler never launches npm under `PULP_OFFLINE_BUILD`.
 
 ## Lane timeouts — and why a timeout looks like a broken PR
 
+**Every merge-queue job a required check waits for has a `timeout-minutes`.**
+GitHub's default is six hours, and the queue waits for the whole of it. Set the
+limit well above the slowest green run. `tools/scripts/test_workflow_lint.py`
+refuses such a job without a limit of at most 150 minutes, and a full-history
+checkout in one without its own limit and one retry.
+
 **Gate-VM job timeouts are a different clock.** On the self-hosted macOS gate
 the host's tartci `job_timeout` (2 h) is what finally ends a hung job, and it
 ends as `failure`, not `timed_out`, because the VM is torn down under the

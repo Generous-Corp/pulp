@@ -2207,7 +2207,8 @@ jobs:
       matrix: ${{ fromJSON(needs.protected-receipt-reuse.outputs.matrix_json || needs.resolve-provider.outputs.matrix_json || '{"include":[]}') }}
 
     runs-on: ${{ fromJSON(matrix.runs_on_json) }}
-    # The slowest green macOS run takes about 90 minutes.
+    # Bounds the hosted legs. A self-hosted macOS leg ends earlier: its host
+    # stops a job after 120 minutes, and its slowest green run took 89.
     timeout-minutes: 150
     # In a merge group only the macOS child is a required context; the Linux
     # child is advisory and the queue never waits on it. Without this, a red
