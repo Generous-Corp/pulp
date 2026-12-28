@@ -123,6 +123,7 @@ using RealtimeGpuIdentityFn = SharedIoProviderIdentity (*)(const void*) noexcept
 // What a node tells the transport about its realtime path. Filled by
 // GpuAudioNode::bind_realtime_path(), so the transport never names node types.
 class WorkerPipelineLink;
+class ProviderRevocation;
 
 struct RealtimeGpuNodeBinding {
     // Active only once the node is ready to run on the realtime path.
@@ -135,6 +136,8 @@ struct RealtimeGpuNodeBinding {
     // Control thread, no worker running: the transport's worker-pipelining
     // opt-in (see worker_pipeline_hosting.hpp). Null for a node without one.
     std::shared_ptr<WorkerPipelineLink> pipeline;
+    // Borrowed only during host-side prepare. No reader retains this pointer.
+    ProviderRevocation* provider_revocation = nullptr;
 };
 
 RealtimeGpuNodeBinding realtime_gpu_node_binding(GpuAudioNode* node) noexcept;

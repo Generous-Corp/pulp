@@ -9,6 +9,16 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13190"></a>
+## [1.319.0] - 2026-12-27
+
+- release/version bump ([#14369](https://github.com/Generous-Corp/pulp/pull/14369))
+- lane/pulp standalone sdl editor pr ([#14366](https://github.com/Generous-Corp/pulp/pull/14366))
+- lane/pulp followups 1226 ([#14363](https://github.com/Generous-Corp/pulp/pull/14363))
+- fix/a1 wave net small tanh 1502 ([#14362](https://github.com/Generous-Corp/pulp/pull/14362))
+- lane/pulp a2 dawn program ([#14365](https://github.com/Generous-Corp/pulp/pull/14365))
+- verify/t3k a2 proof recheck 1516 ([#14364](https://github.com/Generous-Corp/pulp/pull/14364))
+
 <a id="v13180"></a>
 ## [1.318.0] - 2026-12-27
 
@@ -15319,6 +15329,7 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.319.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.319.0
 [1.318.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.318.0
 [1.317.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.317.0
 [1.316.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.316.0
