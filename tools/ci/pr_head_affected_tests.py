@@ -1368,7 +1368,7 @@ def main(argv: list[str] | None = None) -> int:
                              "of registering; a retired check is not required to run")
     args = parser.parse_args(argv)
     args.unbuilt_not_checked |= args.configured_only
-    elsewhere = "the merge queue" if args.configured_only else "CI"
+    where, elsewhere = ("here", "the merge queue") if args.configured_only else ("locally", "CI")
 
     build = args.build_dir.resolve()
     retired: frozenset[str] = frozenset()
@@ -1458,7 +1458,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pr-head-affected-tests: cannot read test prerequisites: {exc}", file=sys.stderr)
             return 2
     for test, targets in sorted(deferred_targets.items()):
-        print(f"NOT CHECKED here: {test} (needs targets {', '.join(sorted(targets))} built; {elsewhere} runs it)",
+        print(f"NOT CHECKED {where}: {test} (needs targets {', '.join(sorted(targets))} built; {elsewhere} runs it)",
               flush=True)
     runnable = [test for test in tests if test not in deferred_targets]
     if runnable:
