@@ -12876,6 +12876,7 @@ tests = [
   "trace-span-category-lint",
   "vellum-inheritance-ledger-negative-contract",
   "vellum-pin-bump-selftest",
+  "vellum-pin-check-selftest",
   "vellum-version-gate",
   "vellum-view-core-pulp-kept-negative-contract",
   "vellum-watch-preflight-selftest",

@@ -729,6 +729,8 @@
         "tools/ci/vellum_pin_bump_pr.py",
         "tools/ci/vellum_pin_bump_issue.py",
         "tools/ci/test_vellum_pin_bump.py",
+        "tools/ci/vellum_pin_check.py",
+        "tools/ci/test_vellum_pin_check.py",
         ".github/workflows/vellum-pin-bump.yml",
         ".github/workflows/vellum-pin-check.yml",
         "tools/deps/manifest.json",

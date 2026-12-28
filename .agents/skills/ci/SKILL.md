@@ -14987,11 +14987,19 @@ push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
 
-`vellum-pin-check.yml` is the evidence a reviewer needs on a pin pull request:
-`vellum-pin-matches-release` runs the base's updater with `--check` against the
-changed `pulp.lock` and prints every digest it matched. Do not copy release
-evidence into the lock or the pull request instead; data written beside the pin
-proves nothing about it.
+A reviewer of a pull request that changes `pulp.lock` runs
+`python3 tools/ci/vellum_pin_check.py evidence --pr <n> --ghread` from a checkout
+of `main` and approves the pin only when it exits 0. It finds the run of
+`vellum-pin-check.yml` for the exact current head. That workflow is
+`pull_request_target`, so its definition and scripts are main's; it merges the
+head into main, reads the committed lock from the merge, and proves each pin
+against the immutable release. Do not go by the name `vellum-pin-matches-release`
+in the check list: a workflow in the pull request can post a check of any name.
+Missing evidence is a hold, and so is release evidence copied into the lock or
+the pull request.
+
+The check refuses a lock that drops a platform main pins. If that is meant, a
+maintainer adds the label `vellum-platform-removal` and re-runs the job.
 
 ## Commit IDs are 40 or 64 hex
 

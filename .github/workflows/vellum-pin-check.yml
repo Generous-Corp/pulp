@@ -1,61 +1,57 @@
 name: Vellum pin check
 
-# Proves a pull request's pulp.lock against the published Vellum release: the
-# tag's commit, the immutable release, every SDK and gpu-runtime archive, every
-# staging manifest, and the renderer lock. The lock's own fields cannot vouch
-# for themselves.
+# Proves the pulp.lock a pull request proposes against the published Vellum
+# release: the tag's commit, the immutable release, every SDK and gpu-runtime
+# archive, every staging manifest, and the renderer lock. The lock's own fields
+# cannot vouch for themselves, and neither can the pull request's scripts.
 #
-# The updater that does the checking comes from the pull request's base, not from
-# the pull request, so an updater edited beside the pin does not judge it. A pull
-# request that leaves pulp.lock alone runs its own updater, which is how a change
-# to the updater is exercised.
+# pull_request_target runs this definition and the scripts of protected main.
+# The pull request's head is only read as Git objects. There is no paths filter:
+# GitHub matches one against at most 300 files, so a large pull request could
+# change the lock unseen. `vellum_pin_check.py evidence` finds a run of this.
 
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'pulp.lock'
-      - 'tools/deps/pulp_lock_update.py'
-      - 'tools/deps/vellum_release.py'
-      - '.github/workflows/vellum-pin-check.yml'
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: vellum-pin-check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: vellum-pin-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   check:
     name: vellum-pin-matches-release
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
-      - name: Check out the merge result and its base
+      - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # The first parent of GitHub's merge commit is the base.
-          fetch-depth: 2
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
-      - name: Check every pin against the published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
+      - name: See whether the pull request changes the lock
+        id: route
         run: |
           set -euo pipefail
-          tools="$PWD"
-          if [ "$EVENT_NAME" = pull_request ]; then
-            git rev-parse --verify --quiet 'HEAD^2' >/dev/null || { echo "::error::not a merge commit"; exit 1; }
-            if ! git diff --quiet 'HEAD^1' HEAD -- pulp.lock; then
-              tools="$RUNNER_TEMP/base"
-              mkdir "$tools"
-              git archive 'HEAD^1' | tar -x -C "$tools"
-              echo "Checking with the updater from base $(git rev-parse 'HEAD^1')"
-            fi
-          fi
-          mkdir "$RUNNER_TEMP/pin"
-          cp pulp.lock "$RUNNER_TEMP/pin/pulp.lock"
-          cd "$tools"
-          python3 tools/deps/pulp_lock_update.py --check --root "$RUNNER_TEMP/pin" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Data only: the head is fetched and never checked out.
+          tools/ci/net-retry.sh git fetch --no-tags origin "+refs/pull/$PR_NUMBER/head:refs/remotes/origin/pr-head"
+          python3 tools/ci/vellum_pin_check.py route --pr "$PR_NUMBER" --head "$PR_HEAD" --github-output "$GITHUB_OUTPUT"
+
+      - name: Check every pin against the published release
+        if: steps.route.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/vellum_pin_check.py judge --pr "$PR_NUMBER" --head "$PR_HEAD" | tee -a "$GITHUB_STEP_SUMMARY"

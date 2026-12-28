@@ -744,6 +744,11 @@ class CommandLineTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(plu.main(["--root", str(tree.root), "--anchor-only", "--dry-run"]), 0)
             self.assertEqual(plu.main(["--root", str(tree.root), "--check"]), 1)
+            out = tree.root / "github_output"
+            with self.assertRaises(SystemExit) as refused:
+                plu.main(["--root", str(tree.root), "--check", "--github-output", str(out)])
+            self.assertEqual(refused.exception.code, 2)
+            self.assertFalse(out.exists())
 
     def test_updater_names_no_network_helper_beyond_the_fetcher(self) -> None:
         self.assertTrue(UPDATER.is_file())

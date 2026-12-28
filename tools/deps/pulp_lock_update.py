@@ -17,8 +17,8 @@ for each SDK archive. Every other pin must already match the release.
 Successful writes use pulp.lock.v2, including updates from the v1 Darwin pin.
 
 ``--check`` writes nothing and exits 1 unless every pin, manifest anchors
-included, matches the published release. vellum-pin-check.yml runs it on pull
-requests that change pulp.lock. It reads only pulp.lock under ``--root``.
+included, matches the published release. tools/ci/vellum_pin_check.py runs it on
+pull requests that change pulp.lock. It reads only pulp.lock under ``--root``.
 
 Given a Vellum release tag the updater reads the release (read-only), requires
 its published SHA256SUMS, downloads the SDK and gpu-runtime archives into a
@@ -328,7 +328,8 @@ def anchor_only(root: Path, fetcher: Fetcher, *, dry_run: bool = False, check: b
     With <check> it writes nothing and refuses anchors that are not current.
     """
     lock_path = root / "pulp.lock"
-    lock_text = lock_path.read_text(encoding="utf-8")
+    # Bytes, because text mode would hide a CRLF from the formatting check below.
+    lock_text = lock_path.read_bytes().decode("utf-8")
     original = pulp_lock.load(lock_path)
     old = lock_v2(original, repair_anchor=True)
     # Every field but the anchors must already be valid.
@@ -470,6 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="verify everything, write nothing")
     parser.add_argument("--github-output", type=Path, help="append tag=<pinned tag> for a workflow step")
     args = parser.parse_args(argv)
+    if args.check and args.github_output:
+        parser.error("--check writes nothing, so it takes no --github-output")
     try:
         if args.anchor_only or args.check:
             pinned = anchor_only(args.root, Fetcher(args.ghread), dry_run=args.dry_run, check=args.check)
