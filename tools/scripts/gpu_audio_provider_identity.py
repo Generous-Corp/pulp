@@ -289,7 +289,7 @@ def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
         try:
             run = subprocess.run(
                 [str(executable), "--reporter", "xml", "--out", str(report)],
-                check=False, timeout=120,
+                check=False, timeout=90,
             )
             if run.returncode != 0:
                 raise IdentityError(f"a2_probe_exit_{run.returncode}")

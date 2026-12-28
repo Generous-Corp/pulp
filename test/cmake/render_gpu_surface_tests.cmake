@@ -1100,7 +1100,7 @@
                 COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" qualify-a2 ${_a2_linked}
                     --receipt "${_a2_bound}")
             set_tests_properties(pulp-gpu-dawn-shared-io-a2-required PROPERTIES
-                LABELS "gpu-proof;gpu-proof-required" RESOURCE_LOCK pulp_gpu TIMEOUT 180)
+                LABELS "gpu-proof;gpu-proof-required" RESOURCE_LOCK pulp_gpu TIMEOUT 120)
         endif()
 
         unset(_pulp_gpu_audio_asset_sha256)
