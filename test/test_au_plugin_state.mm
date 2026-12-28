@@ -1539,8 +1539,8 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     constexpr UInt32 kFrames = 8;
     pulp::format::detail::PlayheadSnapshot previous;
     auto first = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        first, effect, previous, pulp::format::HostType::Unknown);
+    pulp::format::au::apply_host_callbacks_to_process_context(first, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE_FALSE(first.transport_jump);
     REQUIRE_FALSE(first.should_reset_dsp_state());
     REQUIRE(first.position_samples == 0);
@@ -1559,8 +1559,8 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     transport.beat = 1.0;
     auto continuous =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        continuous, effect, previous, pulp::format::HostType::Unknown);
+    pulp::format::au::apply_host_callbacks_to_process_context(continuous, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE_FALSE(continuous.transport_jump);
     REQUIRE_FALSE(continuous.should_reset_dsp_state());
     REQUIRE(continuous.position_samples == kFrames);
@@ -1568,8 +1568,8 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     transport.sample_position = 4096.0;
     transport.beat = 64.0;
     auto jumped = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        jumped, effect, previous, pulp::format::HostType::Unknown);
+    pulp::format::au::apply_host_callbacks_to_process_context(jumped, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE(jumped.transport_jump);
     REQUIRE(jumped.should_reset_dsp_state());
     REQUIRE(jumped.position_samples == 4096);
@@ -1600,15 +1600,15 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     transport.sample_position = 191760.0;
     auto before_wrap =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        before_wrap, effect, previous, pulp::format::HostType::Unknown);
+    pulp::format::au::apply_host_callbacks_to_process_context(before_wrap, effect, previous,
+                                                              pulp::format::HostType::Unknown);
 
     transport.beat = 4.01;
     transport.sample_position = 96240.0;
     auto wrapped =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        wrapped, effect, previous, pulp::format::HostType::Unknown);
+    pulp::format::au::apply_host_callbacks_to_process_context(wrapped, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE(wrapped.transport_jump);
     REQUIRE(wrapped.ordinary_loop_wrap);
     REQUIRE(wrapped.should_reset_dsp_state());
@@ -1618,8 +1618,8 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     transport.beat = 6.0;
     transport.sample_position = 144000.0;
     auto seek = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(
-        seek, effect, previous, pulp::format::HostType::Unknown);
+    pulp::format::au::apply_host_callbacks_to_process_context(seek, effect, previous,
+                                                              pulp::format::HostType::Unknown);
     REQUIRE(seek.transport_jump);
     REQUIRE_FALSE(seek.ordinary_loop_wrap);
     REQUIRE(seek.should_reset_stream_history());
@@ -1737,8 +1737,8 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
     const auto render = [&](UInt32 slice_offset) {
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, 64);
-        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  host, slice_offset);
+        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, host,
+                                                                  slice_offset);
         return ctx;
     };
 
@@ -1778,11 +1778,11 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
         double beat, downbeat;
     };
     host = pulp::format::HostType::Reaper;
-    for (const auto& sent : {Sent{2, 2, 21.0, 18.0},   // true line 20, yet inside the bar
-                             Sent{7, 8, 20.0, 23.0},   // true line 19.5
-                             Sent{5, 8, 33.75, 49.0},  // true line 32.5
-                             Sent{4, 4, 41.0, 64.0},   // true line 40
-                             Sent{4, 4, 5.0, 4.0}}) {  // right, but not provably
+    for (const auto& sent : {Sent{2, 2, 21.0, 18.0},  // true line 20, yet inside the bar
+                             Sent{7, 8, 20.0, 23.0},  // true line 19.5
+                             Sent{5, 8, 33.75, 49.0}, // true line 32.5
+                             Sent{4, 4, 41.0, 64.0},  // true line 40
+                             Sent{4, 4, 5.0, 4.0}}) { // right, but not provably
         CAPTURE(sent.numerator, sent.denominator, sent.beat);
         transport.time_sig_numerator = sent.numerator;
         transport.time_sig_denominator = sent.denominator;

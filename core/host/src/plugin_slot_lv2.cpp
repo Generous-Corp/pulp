@@ -1406,9 +1406,8 @@ class Lv2Slot final : public PluginSlot {
         const double unit_beats = t.position_beats * static_cast<double>(den) / 4.0;
         const double bar = std::floor(unit_beats / num);
         const double bar_beat =
-            has_host_bar_start(t)
-                ? unit_beats - t.bar_start_beats * static_cast<double>(den) / 4.0
-                : unit_beats - bar * num;
+            has_host_bar_start(t) ? unit_beats - t.bar_start_beats * static_cast<double>(den) / 4.0
+                                  : unit_beats - bar * num;
         LV2_Atom_Forge_Frame obj;
         if (!lv2_atom_forge_frame_time(&forge, 0) ||
             !lv2_atom_forge_object(&forge, &obj, 0, urids_.time_position))
