@@ -4,15 +4,21 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import pathlib
 import re
 import os
+import signal
+import stat
 import subprocess
 import time
 import tempfile
 import sys
+from collections.abc import Iterator
 from typing import Any
+
+import gpu_contained_process as contained
 
 
 SHA = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
@@ -28,6 +34,10 @@ FETCH_TIMEOUT_SECONDS = 300
 
 class HydrationError(RuntimeError):
     """Checked-in provenance cannot be materialized safely."""
+
+
+class ShallowProbeTimeout(HydrationError):
+    """The bounded shallow-state probe used its share of the fetch budget."""
 
 
 def load_object(path: pathlib.Path) -> dict[str, Any]:
@@ -317,7 +327,368 @@ def tree_readable(root: pathlib.Path, revision: str) -> bool:
     ).returncode == 0
 
 
-def refetch_event_history(root: pathlib.Path, remote: str) -> list[str]:
+def is_shallow(root: pathlib.Path, timeout: float) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+            text=True, encoding="utf-8", capture_output=True, check=True, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ShallowProbeTimeout("could not read the checkout's shallow state") from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise HydrationError("could not read the checkout's shallow state") from error
+    if result.stdout.strip() not in ("true", "false"):
+        raise HydrationError("invalid shallow state")
+    return result.stdout.strip() == "true"
+
+
+def fetch_attempts(
+    root: pathlib.Path, event_ref: str, deadline: float,
+) -> Iterator[tuple[str, float, list[str]]]:
+    """Share the remaining deadline, including checkout probes, across candidates."""
+    candidates = event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", ""))
+    for index, candidate in enumerate(candidates):
+        count = len(candidates) - index
+        started = time.monotonic()
+        share = max(0.0, (deadline - started) / count)
+        candidate_deadline = started + share
+        # A timed-out fetch can already have removed the shallow boundary.
+        # Git rejects --unshallow on a complete repository.
+        try:
+            shallow = share > 0 and is_shallow(
+                root, max(0.0, candidate_deadline - time.monotonic())
+            )
+        except ShallowProbeTimeout as error:
+            # A probe is one candidate's work.  Let the next candidate use its
+            # newly computed share rather than aborting before its fetch runs.
+            print(
+                f"gpu-provenance-hydration: WARN: {candidate}: shallow-state "
+                f"probe timed out; retrying the next candidate",
+                file=sys.stderr,
+            )
+            continue
+        options = ["--unshallow"] if shallow else []
+        yield candidate, max(0.0, candidate_deadline - time.monotonic()), options
+
+
+def run_windows_fetch(
+    command: list[str], *, cwd: pathlib.Path, timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    """A transport may keep Git's output pipes open after the parent exits."""
+    reserve = contained.TERMINATION_GRACE_SECONDS + 2 * contained.TERMINATION_FINAL_SECONDS
+    if timeout <= reserve:
+        raise subprocess.TimeoutExpired(command, timeout)
+    deadline = time.monotonic() + timeout - reserve
+    operation_error: BaseException | None = None
+    try:
+        proc = contained.spawn_contained(command, cwd=cwd)
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            stdout, stderr = proc.communicate(timeout=remaining)
+        except BaseException as error:
+            operation_error = error
+            raise
+        finally:
+            # Always release the job, including after a normal parent exit.
+            # A second, unbounded communicate() would wait on inherited pipes.
+            cleanup_error = _fetch_cleanup_error(
+                cwd, lambda: contained.terminate_contained(proc)
+            )
+            if cleanup_error is not None:
+                if operation_error is not None:
+                    # Failed cleanup must not become an ordinary retryable timeout.
+                    cleanup_error = contained.primary_failure(cleanup_error, operation_error)
+                raise cleanup_error
+    except contained.ProcessTreeTerminationError as error:
+        raise HydrationError(f"cannot contain the fetch process tree: {error}") from error
+    return subprocess.CompletedProcess(
+        command, proc.returncode, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace"),
+    )
+
+
+def group_gone(pid: int, end: float) -> bool:
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.02, remaining))
+
+
+def stop_fetch_group(proc: subprocess.Popen[str], grace: float) -> None:
+    """Give the group one interval to release locks and another for final reap."""
+    pending: BaseException | None = None
+    end = time.monotonic() + grace
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    except BaseException as error:
+        pending = error
+    try:
+        proc.wait(timeout=grace)
+        gone = group_gone(proc.pid, end)
+    except (OSError, subprocess.TimeoutExpired):
+        gone = False
+    except BaseException as error:
+        pending = contained.primary_failure(pending, error)
+        gone = False
+    if not gone:
+        end = time.monotonic() + grace
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except BaseException as error:
+            pending = contained.primary_failure(pending, error)
+        try:
+            proc.wait(timeout=grace)
+        except BaseException as first:
+            # Preserve an interrupted wait even when the bounded retry fails.
+            try:
+                proc.wait(timeout=max(0.0, end - time.monotonic()))
+            except BaseException as retry:
+                failure = HydrationError("could not reap Git after forced termination")
+                for cause in (first, retry):
+                    failure = contained.primary_failure(failure, cause)
+                pending = contained.primary_failure(pending, failure)
+            else:
+                if not isinstance(first, (OSError, subprocess.TimeoutExpired)) or pending is not None:
+                    pending = contained.primary_failure(pending, first)
+        try:
+            gone = group_gone(proc.pid, end)
+        except BaseException as error:
+            pending = contained.primary_failure(pending, error)
+            gone = False
+        if not gone:
+            pending = contained.primary_failure(
+                pending, HydrationError("Git transport group survived forced termination")
+            )
+    if pending is not None:
+        raise pending
+
+
+def _read_git_metadata(path: pathlib.Path, *, missing_ok: bool) -> str | None:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise HydrationError(f"Git metadata is missing: {path}")
+    except OSError as error:
+        raise HydrationError(f"cannot inspect Git metadata at {path}") from error
+    if not stat.S_ISREG(metadata.st_mode):
+        if path.name == "commondir":
+            raise HydrationError(f"Git common dir metadata is not a regular file: {path}")
+        raise HydrationError(f"Git metadata is not a regular file: {path}")
+    try:
+        raw = path.read_bytes()
+    except (OSError, ValueError) as error:
+        raise HydrationError(f"cannot read Git metadata at {path}") from error
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError as error:
+        raise HydrationError(f"Git metadata has invalid encoding: {path}") from error
+    if "\x00" in text:
+        raise HydrationError(f"Git metadata contains NUL: {path}")
+    # Spaces are path bytes. Git removes only the trailing line ending.
+    return text.removesuffix("\n").removesuffix("\r")
+
+
+def _require_git_directory(path: pathlib.Path, label: str) -> None:
+    try:
+        metadata = path.lstat()
+    except (FileNotFoundError, OSError) as error:
+        raise HydrationError(f"{label} is unavailable: {path}") from error
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise HydrationError(f"{label} is not a directory: {path}")
+
+
+def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
+    """Locate the shared shallow lock without asking Git to spawn a process."""
+    raw_dir = os.environ.get("GIT_DIR", ".git")
+    if not raw_dir or "\n" in raw_dir or "\r" in raw_dir:
+        raise HydrationError("GIT_DIR metadata is invalid")
+    dotgit = cwd / raw_dir
+    try:
+        dotgit_metadata = dotgit.lstat()
+    except (FileNotFoundError, OSError) as error:
+        raise HydrationError(f"Git metadata is unavailable: {dotgit}") from error
+
+    linked = stat.S_ISREG(dotgit_metadata.st_mode)
+    if stat.S_ISDIR(dotgit_metadata.st_mode):
+        gitdir = dotgit
+    elif linked:
+        marker = _read_git_metadata(dotgit, missing_ok=False) or ""
+        raw_gitdir = marker.removeprefix("gitdir: ")
+        if raw_gitdir == marker or not raw_gitdir or "\n" in raw_gitdir or "\r" in raw_gitdir:
+            raise HydrationError(f"invalid Git dir marker at {dotgit}")
+        try:
+            # A relative path starts at the marker, including a GIT_DIR file.
+            gitdir = (dotgit.parent / raw_gitdir).resolve()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise HydrationError(f"invalid Git dir marker at {dotgit}") from error
+    else:
+        raise HydrationError(f"Git metadata is not a directory or regular file: {dotgit}")
+
+    _require_git_directory(gitdir, "Git dir")
+    inherited_common = os.environ.get("GIT_COMMON_DIR")
+    common_file = gitdir / "commondir"
+    if inherited_common is not None:
+        if not inherited_common or "\n" in inherited_common or "\r" in inherited_common:
+            raise HydrationError("GIT_COMMON_DIR metadata is invalid")
+        raw_common = inherited_common
+        common_base = cwd
+    else:
+        raw_common = _read_git_metadata(common_file, missing_ok=True)
+        common_base = gitdir
+        if raw_common is None:
+            worktree_marker = gitdir / "gitdir"
+            try:
+                worktree_marker.lstat()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                raise HydrationError(
+                    f"cannot inspect linked-worktree metadata at {worktree_marker}"
+                ) from error
+            else:
+                # Validate the marker before rejecting the incomplete linked
+                # worktree, so malformed metadata cannot become a valid
+                # separate-git-dir fallback.
+                _read_git_metadata(worktree_marker, missing_ok=False)
+                raise HydrationError(f"Git common dir metadata is missing: {common_file}")
+    if raw_common is None:
+        common = gitdir
+    else:
+        if not raw_common or "\n" in raw_common or "\r" in raw_common:
+            raise HydrationError(f"Git common dir metadata is invalid: {common_file}")
+        try:
+            common_path = pathlib.Path(raw_common)
+            if not common_path.is_absolute():
+                common_path = common_base / common_path
+            common = common_path.resolve()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise HydrationError(
+                f"cannot resolve Git common dir metadata at {common_file}"
+            ) from error
+    _require_git_directory(common, "Git common directory")
+    return common / "shallow.lock"
+
+
+def ensure_shallow_lock_clear(cwd: pathlib.Path) -> None:
+    """Refuse a retry when any Git shallow lock survives process reaping."""
+    lock = shallow_lock_path(cwd)
+    try:
+        lock.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise HydrationError(f"cannot verify whether Git lock exists at {lock}") from error
+    raise HydrationError(
+        f"Git left {lock} after process cleanup; refusing to retry in this checkout"
+    )
+
+
+def _fetch_cleanup_error(cwd: pathlib.Path, stop: Any) -> BaseException | None:
+    """Run both checks, preserving an interrupt even if stopping failed."""
+    first: BaseException | None = None
+    try:
+        stop()
+    except BaseException as error:
+        first = error
+    try:
+        ensure_shallow_lock_clear(cwd)
+    except BaseException as error:
+        first = contained.primary_failure(first, error)
+    return first
+
+
+def run_fetch(
+    command: list[str], *, cwd: pathlib.Path, timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    """Give Git time to release shallow.lock before the next candidate."""
+    if os.name == "nt":
+        return run_windows_fetch(command, cwd=cwd, timeout=timeout)
+    # Git's session cannot see cancellation sent to the CI step. Only latch
+    # it here: raising from a signal handler can interrupt spawn or cleanup.
+    cancelled = 0
+
+    def cancel(signum: int, _frame: object) -> None:
+        nonlocal cancelled
+        cancelled = cancelled or 128 + signum
+
+    grace = min(1.0, timeout / 10)
+    deadline = time.monotonic() + timeout - 2 * grace
+    result = None
+    old_handlers: dict[int, Any] = {}
+    proc: subprocess.Popen[str] | None = None
+    operation_error: BaseException | None = None
+    cleanup_error: BaseException | None = None
+    try:
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            previous = signal.signal(sig, cancel)
+            old_handlers[sig] = previous
+        # Popen.__exit__ waits without a timeout. Close the pipes separately
+        # and let communicate or bounded cancellation reap the leader.
+        proc = subprocess.Popen(
+            command, cwd=cwd, text=True, encoding="utf-8", start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        # communicate retains output across timeouts. Bound the time it
+        # spends waiting before it can observe a cancellation.
+        while not cancelled:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result = proc.communicate(timeout=min(remaining, 0.25))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException as error:
+        operation_error = error
+    finally:
+        if proc is not None:
+            # A successful leader can still leave a transport descendant.
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except BaseException as error:
+                        cleanup_error = contained.primary_failure(cleanup_error, error)
+            stopped = _fetch_cleanup_error(cwd, lambda: stop_fetch_group(proc, grace))
+            if stopped is not None:
+                cleanup_error = contained.primary_failure(cleanup_error, stopped)
+        for sig, previous in old_handlers.items():
+            try:
+                signal.signal(sig, previous)
+            except BaseException as error:
+                cleanup_error = contained.primary_failure(cleanup_error, error)
+    if cancelled:
+        cancellation = SystemExit(cancelled)
+        if operation_error is not None:
+            contained.primary_failure(cancellation, operation_error)
+        if cleanup_error is not None:
+            contained.primary_failure(cancellation, cleanup_error)
+            message = f"fetch cleanup failed while preserving cancellation: {cleanup_error}"
+            print(f"gpu-provenance-hydration: ERROR: {message}", file=sys.stderr)
+        raise cancellation
+    if operation_error is not None:
+        raise contained.primary_failure(cleanup_error, operation_error)
+    if cleanup_error is not None:
+        raise cleanup_error
+    if result is None:
+        raise subprocess.TimeoutExpired(command, timeout)
+    return subprocess.CompletedProcess(command, proc.returncode, *result)
+
+
+def refetch_event_history(root: pathlib.Path, remote: str, deadline: float) -> list[str]:
     """Re-download the event's whole history, ignoring local objects.
 
     `--refetch` negotiates with no haves, so objects the checkout believes it
@@ -327,25 +698,16 @@ def refetch_event_history(root: pathlib.Path, remote: str) -> list[str]:
     if not event_ref.startswith("refs/"):
         return ["no exact GITHUB_REF to refetch"]
     failures: list[str] = []
-    shallow = subprocess.run(
-        ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
-        text=True, encoding="utf-8", capture_output=True, check=False,
-    ).stdout.strip() == "true"
-    deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
-    for candidate in event_ref_candidates(event_ref, os.environ.get("GITHUB_SHA", "")):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+    for candidate, timeout, options in fetch_attempts(root, event_ref, deadline):
+        if timeout <= 0:
             failures.append(f"{candidate}: the {FETCH_TIMEOUT_SECONDS} s refetch budget is spent")
-            break
-        command = ["git", "fetch", "--no-tags", "--refetch", *(["--unshallow"] if shallow else []),
+            continue
+        command = ["git", "fetch", "--no-tags", "--refetch", *options,
                    remote, f"+{candidate}:refs/pulp-ci/gpu-provenance/event"]
         try:
-            completed = subprocess.run(
-                command, cwd=root, text=True, encoding="utf-8",
-                capture_output=True, check=False, timeout=remaining,
-            )
+            completed = run_fetch(command, cwd=root, timeout=timeout)
         except subprocess.TimeoutExpired:
-            failures.append(f"{candidate}: refetch did not finish within {FETCH_TIMEOUT_SECONDS} s")
+            failures.append(f"{candidate}: refetch did not finish within {timeout:.1f} s")
             continue
         if completed.returncode == 0:
             return []
@@ -356,41 +718,32 @@ def refetch_event_history(root: pathlib.Path, remote: str) -> list[str]:
 def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
     revisions = required_commits(root)
     missing = [revision for revision in revisions if not is_commit(root, revision)]
-    shallow = subprocess.run(
-        ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
-        text=True, capture_output=True, check=True,
-    ).stdout.strip() == "true"
     # A warm self-hosted checkout can retain every object while checkout@v5
     # rewrites the shallow boundary. Object presence therefore does not prove
     # ancestry; always reconnect the exact event history when Git says the
     # repository is shallow.
     group_gone = False
-    if shallow:
+    deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
+    if is_shallow(root, FETCH_TIMEOUT_SECONDS):
         event_ref = os.environ.get("GITHUB_REF", "")
         if not event_ref.startswith("refs/"):
             raise HydrationError("shallow checkout lacks an exact GITHUB_REF to hydrate")
         failures = []
-        event_sha = os.environ.get("GITHUB_SHA", "")
-        deadline = time.monotonic() + FETCH_TIMEOUT_SECONDS
-        for candidate in event_ref_candidates(event_ref, event_sha):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+        for candidate, timeout, options in fetch_attempts(root, event_ref, deadline):
+            if timeout <= 0:
                 failures.append(
                     f"{candidate}: not fetched; the {FETCH_TIMEOUT_SECONDS} s fetch budget is spent"
                 )
                 continue
             command = [
-                "git", "fetch", "--no-tags", "--unshallow", remote,
+                "git", "fetch", "--no-tags", *options, remote,
                 f"+{candidate}:refs/pulp-ci/gpu-provenance/event",
             ]
             try:
-                completed = subprocess.run(
-                    command, cwd=root, text=True, capture_output=True, check=False,
-                    timeout=remaining,
-                )
+                completed = run_fetch(command, cwd=root, timeout=timeout)
             except subprocess.TimeoutExpired:
                 failures.append(
-                    f"{candidate}: fetch did not finish within {FETCH_TIMEOUT_SECONDS} s"
+                    f"{candidate}: fetch did not finish within {timeout:.1f} s"
                 )
                 continue
             if completed.returncode == 0:
@@ -438,7 +791,7 @@ def hydrate(root: pathlib.Path, remote: str) -> tuple[int, int]:
             "without local objects",
             file=sys.stderr,
         )
-        for failure in refetch_event_history(root, remote):
+        for failure in refetch_event_history(root, remote, deadline):
             print(f"gpu-provenance-hydration: WARN: refetch failed: {failure}", file=sys.stderr)
         unreadable = [revision for revision in revisions if not tree_readable(root, revision)]
     if unreadable:

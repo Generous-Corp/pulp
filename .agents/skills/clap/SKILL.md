@@ -793,6 +793,17 @@ channel pointer are still refused by `clap_phase_validate_layout` (outputs
 zeroed, Processor not called). The padding is logged once per instance,
 from `clap_on_main_thread`, never from `process`.
 
+### A plugin with no output bus still needs an active main output
+
+`Processor::process(ProcessBuffers&)` returns early when `main_output()` is null,
+and `main_output()` is null for a bus that is inactive or absent. A MIDI effect
+declares `output_buses = {}`, so the host passes no output and a test of the
+adapter helper with an ordinary stereo plugin never sees that `process()` is not
+called at all: no MIDI, no error. The CLAP, VST3 and LV2 adapters therefore hand
+such a processor one active main output with zero channels, as the AU v2 MIDI
+processor does. Keep that when touching the bus wiring; `[clap]` and LV2/VST3
+tests named "declares no output bus" hold it.
+
 ### Sidechain `data32` can be null — guard before routing
 
 A host may report `audio_inputs_count > 1` but hand the adapter a null
@@ -954,6 +965,9 @@ advisory lane. Integer `from_chars` is fine everywhere. For the float value,
 parse through `pulp::format::detail::parse_double_c_locale`
 (`core/format/include/pulp/format/detail/locale_independent_float.hpp`), a
 C-locale `strtod` wrapper shared with the `.pulpset` parser.
+On Apple it includes `<xlocale.h>` as well as `<locale.h>`: the macOS 15.0
+SDK declares `locale_t`, `newlocale` and `uselocale` only there, and newer SDKs
+hide a missing include.
 
 ### GUI layout must match across CLAP TUs
 
@@ -1554,7 +1568,7 @@ in `docs/status/tools.yaml`) runs four host-visible checks with numbers: scan co
 (dlopen + init + descriptor reads, no plug-in created), automation echo (host
 param events must not come back as out-events or gestures), missing input ports,
 and a save/load/save state round trip. Each check has a fixture that breaks it
-(`conformance_fixture_clap.cpp`, `BREAK_*`). Every check runs in a forked child with a deadline (a crash or hang fails that check by name). Plug-in stdout is moved to stderr so `--json` stays parseable. A macOS `.clap` bundle path is resolved to `Contents/MacOS/<exe>`. The scan-cost instruction budget is measured on macOS only; elsewhere the check reports "instructions n/a". Echo turns the main run loop between blocks after a 2 s warm-up, because main-thread publishes are invisible otherwise (`BREAK_ECHO_MAIN` fixture). `--expect-fail CHECK` turns the run
+(`conformance_fixture_clap.cpp`, `BREAK_*`). Every check runs in a forked child with a deadline (a crash or hang fails that check by name). Plug-in stdout is moved to stderr so `--json` stays parseable. A macOS `.clap` bundle path is resolved to `Contents/MacOS/<exe>`. The scan-cost instruction budget is measured on macOS only; elsewhere the check reports "instructions n/a". A virtual Mac (a hosted runner) has no counter either: `clap-conformance-checker` then asserts every other check, prints NOT MEASURED and reports Skipped. A physical Mac with no count fails it. Echo turns the main run loop between blocks after a 2 s warm-up, because main-thread publishes are invisible otherwise (`BREAK_ECHO_MAIN` fixture). `--expect-fail CHECK` turns the run
 into a negative control; `test_clap_conformance.py` is the ctest.
 
 ## State: a processor that carries its own parameters can skip the store

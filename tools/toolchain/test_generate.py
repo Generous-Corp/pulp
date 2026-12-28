@@ -12,6 +12,9 @@ from pathlib import Path
 
 import generate
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 REPO = generate.ROOT
 
 

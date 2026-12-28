@@ -73,6 +73,8 @@ class GraphEditorView final : public ::vellum::view::View {
     void on_mouse_down(::vellum::view::Point pos) override;
     void on_mouse_drag(::vellum::view::Point pos) override;
     void on_mouse_up(::vellum::view::Point pos) override;
+    /// Drops the cable without connecting it, wherever the pointer is.
+    void on_mouse_cancel(::vellum::view::Point pos) override;
     bool wants_mouse_input() const override {
         return true;
     }

@@ -33,6 +33,9 @@ from vellum_closure import (
     unit_public_headers,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 
 # Edges from the two view umbrellas that the allowlist may admit, by exact
@@ -374,6 +377,7 @@ class EveryExternalRowTests(unittest.TestCase):
         replay = row["patch_recipe"]["replay"]
         self.assertEqual(replay["functions"], ["pulp_patch_choc_v8", "pulp_patch_choc_json_number_exponent",
                                               "pulp_patch_choc_json_number_token_hook",
+                                              "pulp_patch_choc_json_bounded_input",
                                               "pulp_patch_choc_quickjs_msvc_stack_check",
                                               "pulp_patch_choc_file_watcher",
                                               "pulp_patch_choc_wav_extensible_container_bits",
@@ -2484,6 +2488,27 @@ class SkiaLinkInputTests(unittest.TestCase):
             self.assertIsNone(link())
             lib.unlink()  # the archive is missing
             self.assertIsNone(link())
+
+    def test_resolver_accepts_a_sealed_explicit_destination(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            gen = root / "external/skia-build"
+            asset = "f" * 64
+            lib = gen / "build/linux-x64-gpu/lib/Release/libskia.a"
+            (gen / "build/include").mkdir(parents=True)
+            lib.parent.mkdir(parents=True)
+            lib.write_bytes(b"archive")
+            digest = __import__("hashlib").sha256(b"archive").hexdigest()
+            (gen / ".skia-asset-sha256").write_text(asset + "\n", encoding="utf-8")
+            (gen / ".skia-generation-manifest.json").write_text(
+                json.dumps({"asset_sha256": asset, "files": [{
+                    "path": "build/linux-x64-gpu/lib/Release/libskia.a",
+                    "sha256": digest,
+                }]}), encoding="utf-8")
+            pins = {"skia": {"source": "https://skia.googlesource.com/skia.git",
+                             "pin": "b" * 40, "assets": [asset]}}
+            link = ExternalResolver(root, None, pins).external_link_input(gen / "build/include")
+            self.assertEqual(link["archive"]["sha256"], digest)
 
     def test_ios_archive_follows_the_slice_the_configure_selects(self):
         with tempfile.TemporaryDirectory() as td:

@@ -316,7 +316,7 @@ jobs:
           # The two plugin roots default to SIBLINGS of the pulp checkout, which is not
           # where actions/checkout can put them (a `path:` cannot escape the workspace),
           # so point the cache vars at the _ext checkouts above.
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/tools/cmake/wasi-toolchain.cmake" \
             -DPULP_EXAMPLE_PLUGINS_DIR="$GITHUB_WORKSPACE/_ext/pulp-example-plugins" \
             -DPULP_CLASSIC_EFFECTS_DIR="$GITHUB_WORKSPACE/_ext/pulp-classic-effects" \
@@ -474,6 +474,28 @@ jobs:
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: node validate-player.mjs --screenshot /tmp/wclap-shared-player.png
+
+      # The proofs above drive PulpGain only, an effect. These two cover the other
+      # shape: a plugin with no audio input, which must still be heard.
+      - name: "Prove the shipped worklet in Node: an instrument and an effect make sound"
+        if: steps.relevance.outputs.run == 'true'
+        run: |
+          node packages/pulp-web-player/test/wclap-processor-sound.mjs \
+            examples/web-demos/wclap-build/build/TestTone.wasm \
+            examples/web-demos/wclap-build/build/PulpGain.wasm
+
+      # Pages of Pulp's own plug-ins always fail the job. The gallery pages are
+      # built from external repositories at their default branch: on a pull
+      # request or merge group a broken one only warns, so it cannot block Pulp.
+      # On a publishing event it fails here, which skips the deploy below and
+      # leaves the live site as it was.
+      - name: "Prove locally: every demo page loads and makes sound"
+        if: steps.relevance.outputs.run == 'true'
+        working-directory: examples/web-demos/wclap-build/cloudflare
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          EXTERNAL_PAGES: ${{ contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'warn' || 'fail' }}
+        run: node validate-pages.mjs --external "$EXTERNAL_PAGES"
 
       - name: Upload proof screenshots
         if: always() && steps.relevance.outputs.run == 'true'

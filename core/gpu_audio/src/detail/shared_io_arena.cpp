@@ -270,11 +270,13 @@ bool SharedIoArena::prepare(SharedIoArenaProvider& provider, const Config& confi
             if (!program_->prepare(*provider_, handles))
                 throw std::bad_alloc{};
         }
+        program_release_failed_ = false;
     } catch (...) {
         // A failed or malformed creation can still own successful imports and
         // deferred disposal callbacks. Roll the whole attempted transaction
         // through release, drain, then host free before making prepare retryable.
         if (program_ && (!provider.drain() || !program_->release())) {
+            program_release_failed_ = true;
             prepared_ = provider_ != nullptr;
             if (prepared_)
                 begin_retirement();
@@ -294,6 +296,7 @@ bool SharedIoArena::prepare(SharedIoArenaProvider& provider, const Config& confi
         rejected_submissions_.clear();
         terminal_inbox_.reset();
         provider_ = nullptr;
+        program_release_failed_ = false;
         return false;
     }
 
@@ -433,9 +436,17 @@ void SharedIoArena::begin_retirement() noexcept {
     ledger_.begin_retirement();
 }
 
-bool SharedIoArena::reset_when_quiescent() noexcept {
-    if (!prepared_ || !terminal_inbox_->quiescent())
+bool SharedIoArena::reset_when_quiescent(SharedIoHistoryPolicy history) noexcept {
+    if (program_release_failed_ || !prepared_ || !provider_ ||
+        !provider_->can_resume_after_drain() || !terminal_inbox_->quiescent() ||
+        !ledger_.can_reset_when_quiescent())
         return false;
+    if (history == SharedIoHistoryPolicy::KeepForPool) {
+        if (!program_ || !program_->recycle_when_quiescent())
+            return false;
+    } else if (program_ && !program_->reprime_when_quiescent()) {
+        return false;
+    }
     return ledger_.reset_when_quiescent();
 }
 
@@ -452,8 +463,11 @@ bool SharedIoArena::release() noexcept {
     if (!ledger_.quiescent() || !terminal_inbox_->quiescent())
         return false;
 
-    if (program_ && !program_->release())
+    if (program_ && !program_->release()) {
+        program_release_failed_ = true;
         return false;
+    }
+    program_release_failed_ = false;
     program_.reset();
 
     // The first drain retired accepted submissions. Releasing the imported

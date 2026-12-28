@@ -86,6 +86,13 @@ add_test(NAME dsp-capability-registry-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_dsp_capability_registry.py")
 
+# Structural checks run before registration. Registering the SDK policy
+# also enables inventory comparisons and product vocabulary checks.
+add_test(NAME sdk-public-surface-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/scripts/test_sdk_public_surface_check.py")
+set_tests_properties(sdk-public-surface-selftest PROPERTIES TIMEOUT 120)
+
 # The catalog generator regression is source-only and must be visible to the
 # source-selftest lane as well as the manifest runner.
 add_test(NAME make-catalog-component-selftest
@@ -167,6 +174,10 @@ add_test(NAME deps-notices-selftest
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/deps/test_notices.py")
 set_tests_properties(deps-notices-selftest PROPERTIES TIMEOUT 120)
+add_test(NAME deps-license-texts-selftest
+    COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/deps/test_license_texts.py")
+set_tests_properties(deps-license-texts-selftest PROPERTIES TIMEOUT 120)
 add_test(NAME dead-test-guard
     COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/dead_test_guard.py")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -12,6 +13,8 @@
 #include <pulp/audio/rt_safety_contract.hpp>
 #include <pulp/gpu_audio/gpu_audio_program.hpp>
 
+#include "callback_deadline.hpp"
+#include "provider_revocation.hpp"
 #include "shared_io_provider_identity.hpp"
 #include "streaming_block_stamp.hpp"
 
@@ -115,6 +118,13 @@ struct StreamingBlock {
     std::uint32_t output_channel_stride = 0;
     std::uint32_t input_frame_stride = 1;
     std::uint32_t output_frame_stride = 1;
+    // Earliest steady_clock time at which a callback can take this block's
+    // result, from the shortest callback gap the host promises until then.
+    // Blocks of one host callback share its time. Zero means the caller stated none: a
+    // backend that must meet a deadline cannot treat that as permission. The
+    // largest value means that nobody waits, as for silence run at prepare. It
+    // is information only for a backend that does not schedule by time.
+    std::uint64_t deadline_ns = 0;
 };
 
 constexpr bool valid_streaming_block_layout(const StreamingBlock& block) noexcept {
@@ -223,11 +233,71 @@ class StreamingModel {
     virtual bool release() noexcept = 0;
 };
 
+/// How a backend stops delivery. The node binds it to the delivery epoch that
+/// its callback reads before and after it copies a GPU block.
+struct StreamingDeliveryGate {
+    void* owner = nullptr;
+    void (*close)(void* owner) noexcept = nullptr;
+};
+
 /// Optional worker-only seam reserved for a later MLX/Dawn adapter. Keeping it
 /// separate from StreamingModel lets CPU models ship on every Pulp CI platform.
 class StreamingBackend {
   public:
     virtual ~StreamingBackend() = default;
+
+    // Provider identity is fail-closed across worker-side loss and host-side
+    // quiescence. Backends revoke this flag before attempting a drain, and
+    // set it as soon as their provider reports device loss. The node may read
+    // the flag from a host/status thread while the backend worker is still
+    // finishing its loss bookkeeping.
+    //
+    // Invariant: nothing may say that the GPU has stopped (identity, recovery
+    // reason, refusal, device loss) before the delivery epoch is closed, and a
+    // callback plays a GPU block only while that epoch stays open across its
+    // copy. So no callback that begins after such a report was readable plays
+    // one. Without a recovery reason, GpuAudioStatus::selected_engine and a
+    // Degraded provider_state are no such report: they estimate which engine
+    // carried the recent blocks. A backend that may miss no block has no such
+    // estimate, because its first missed block closes delivery.
+    void revoke_provider_identity() noexcept {
+        close_delivery();
+        provider_revocation_.revoke();
+    }
+    // Worker, or host while the worker is idle. Without a gate nothing plays.
+    void close_delivery() noexcept {
+        if (delivery_gate_.close != nullptr)
+            delivery_gate_.close(delivery_gate_.owner);
+    }
+    // Host, while the worker is idle. The owner removes it before it goes.
+    void set_delivery_gate(StreamingDeliveryGate gate) noexcept {
+        delivery_gate_ = gate;
+    }
+    StreamingDeliveryGate delivery_gate() const noexcept {
+        return delivery_gate_;
+    }
+    // Callback or worker, realtime-safe. A block was not visible when the host
+    // callback that needs it began, or the worker saw its deadline pass before
+    // or while it published the block. True means that this provider may not miss one, so the node closes delivery.
+    // A backend that names its cause does so here, before it returns.
+    virtual bool refuse_late_block() noexcept {
+        return false;
+    }
+    // Worker, before its first service step. The worker runs neither in an audio
+    // workgroup nor at the interactive class. True means that this provider must
+    // not play then, so the node closes delivery. The cause is named as above.
+    virtual bool refuse_worker_priority() noexcept {
+        return false;
+    }
+    void restore_provider_identity() noexcept {
+        provider_revocation_.restore();
+    }
+    bool provider_identity_revoked() const noexcept {
+        return provider_revocation_.revoked();
+    }
+    ProviderRevocation& provider_revocation() noexcept {
+        return provider_revocation_;
+    }
     virtual bool prepare(const StreamingPrepareContext&) noexcept = 0;
     // On Accepted, the transport retains the block's input/output leases until
     // receive() publishes exactly one terminal for the same stamp. Rejected
@@ -251,6 +321,18 @@ class StreamingBackend {
     virtual bool reprepare_after_device_loss(std::uint64_t epoch) noexcept = 0;
     virtual bool quiesce() noexcept = 0;
     virtual bool release() noexcept = 0;
+    /// Maximum number of blocks retained before admission stops.
+    virtual std::uint32_t max_inflight() const noexcept {
+        return 1;
+    }
+    // Host, before it runs. The host this provider was prepared for, when it knows.
+    virtual SteadyHost steady_host(std::uint32_t /*lead_blocks*/) const noexcept {
+        return {};
+    }
+    /// True only for a provider that authenticated its execution path.
+    virtual bool production_provider() const noexcept {
+        return false;
+    }
     // Worker only: the provider's device is gone, so nothing admitted will
     // complete successfully again. Latched until release().
     virtual bool device_lost() const noexcept {
@@ -263,6 +345,10 @@ class StreamingBackend {
 
   protected:
     virtual StreamingAdmission enqueue_validated(const StreamingBlock&) noexcept = 0;
+
+  private:
+    ProviderRevocation provider_revocation_;
+    StreamingDeliveryGate delivery_gate_;
 };
 
 /// Small, portable causal-convolution model used to prove that the streaming

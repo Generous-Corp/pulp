@@ -7,6 +7,7 @@
    ".githooks/lib/gate-supervisor.py",
    ".githooks/pre-push",
    ".github/workflows/build.yml",
+   "CMakeLists.txt",
    "core/audio/CMakeLists.txt",
    "core/format/src/au_adapter.mm",
    "core/midi/CMakeLists.txt",

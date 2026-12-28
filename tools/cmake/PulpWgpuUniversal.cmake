@@ -76,7 +76,8 @@ function(pulp_make_wgpu_universal version)
             file(DOWNLOAD "${_url}" "${_zip}"
                 EXPECTED_HASH SHA256=${_sha}
                 STATUS _dl_status
-                TLS_VERIFY ON)
+                TLS_VERIFY ON
+                INACTIVITY_TIMEOUT 60)
             list(GET _dl_status 0 _dl_rc)
             if(NOT _dl_rc EQUAL 0)
                 list(GET _dl_status 1 _dl_msg)

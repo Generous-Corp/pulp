@@ -24,6 +24,11 @@ if(PULP_SANITIZER)
     set(_restore_timeout 180)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_restore_timeout 210)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Hosted Linux runners can spend over 30 seconds moving the 32 MiB proof
+    # payload even in Release. Keep a finite bound while allowing that work to
+    # finish before declaring a consumer hang.
+    set(_restore_timeout 120)
 endif()
 set_tests_properties(processor-restore-consumer PROPERTIES
     LABELS "examples;installed-sdk;host" TIMEOUT ${_restore_timeout})

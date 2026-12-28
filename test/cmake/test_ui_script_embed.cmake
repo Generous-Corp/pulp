@@ -106,14 +106,17 @@ file(MAKE_DIRECTORY "${_assets_abs}")
 file(WRITE "${_pdir}/main.cpp" [[
 #include <pulp/format/editor_assets.hpp>
 #include <pulp/format/editor_package.hpp>
+#include <pulp/format/editor_ui_source.hpp>
 #include <pulp/vellum/scripted_editor.hpp>
 #include <cstdio>
 #include <cstring>
 
 namespace pulp::format {
-namespace { EditorAssets g_assets{}; bool g_builder = false; }
+namespace { EditorAssets g_assets{}; bool g_builder = false; const char* g_reload_env = nullptr; }
 void register_editor_assets(const EditorAssets& assets) noexcept { g_assets = assets; }
 EditorAssets registered_editor_assets() noexcept { return g_assets; }
+void register_dev_hot_reload_env(const char* name) noexcept { g_reload_env = name; }
+const char* registered_dev_hot_reload_env() noexcept { return g_reload_env; }
 void install_scripted_editor_builder() noexcept { g_builder = true; }
 } // namespace pulp::format
 
@@ -144,6 +147,7 @@ int main() {
     std::printf("builder=%s\n", pulp::format::g_builder ? "installed" : "none");
     const bool has_roots = assets.asset_roots != nullptr && assets.asset_roots[0] != '\0';
     std::printf("asset_roots=%s\n", has_roots ? assets.asset_roots : "none");
+    std::printf("hot_reload=%s\n", pulp::format::dev_editor_hot_reload_enabled() ? "on" : "off");
     return 0;
 }
 ]])
@@ -210,8 +214,10 @@ function(_build_and_run variant extra_args out_stdout out_binary out_configure)
         message(FATAL_ERROR "[${variant}] expected one fixture binary under ${_bdir}/bin, found: ${_bins}")
     endif()
     list(GET _bins 0 _bin)
+    # Every variant runs with the developer's switch set, so "off" means the
+    # binary did not read it.
     execute_process(
-        COMMAND "${_bin}"
+        COMMAND "${CMAKE_COMMAND}" -E env PULP_DEV_HOT_RELOAD=1 "${_bin}"
         RESULT_VARIABLE _rv OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     if(NOT _rv EQUAL 0)
         message(FATAL_ERROR "[${variant}] fixture binary failed (rc=${_rv}):\n${_out}\n${_err}")
@@ -263,6 +269,13 @@ endif()
 if(NOT _release_out MATCHES "asset_roots=none")
     list(APPEND _failures "release: asset roots are registered in a non-dev build: ${_release_out}")
 endif()
+if(NOT _release_out MATCHES "hot_reload=off")
+    list(APPEND _failures "release: the environment turned hot reload on: ${_release_out}")
+endif()
+_binary_contains("${_release_bin}" "PULP_DEV_HOT_RELOAD" _has_hot_reload)
+if(_has_hot_reload)
+    list(APPEND _failures "release: the binary names PULP_DEV_HOT_RELOAD, so pulp ship would refuse it")
+endif()
 _binary_contains("${_release_bin}" "${_script_marker}" _has_script)
 _binary_contains("${_release_bin}" "${_theme_marker}" _has_theme)
 _binary_contains("${_release_bin}" "${_asset_marker}" _has_asset)
@@ -303,6 +316,13 @@ if(NOT _dev_out MATCHES "asset_roots=${_assets_abs}")
 endif()
 if(NOT _dev_out MATCHES "embedded=main\\.js script_size=${_script_size}")
     list(APPEND _failures "dev: a dev build must still embed the script: ${_dev_out}")
+endif()
+if(NOT _dev_out MATCHES "hot_reload=on")
+    list(APPEND _failures "dev: PULP_DEV_HOT_RELOAD=1 did not turn hot reload on: ${_dev_out}")
+endif()
+_binary_contains("${_dev_bin}" "PULP_DEV_HOT_RELOAD" _dev_has_hot_reload)
+if(NOT _dev_has_hot_reload)
+    list(APPEND _failures "dev: the control failed -- the scan cannot see PULP_DEV_HOT_RELOAD")
 endif()
 _binary_contains("${_dev_bin}" "${_script_marker}" _dev_has_script)
 _binary_contains("${_dev_bin}" "${_script_abs}" _dev_has_path)

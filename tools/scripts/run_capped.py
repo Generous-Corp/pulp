@@ -35,21 +35,27 @@ GRACE_S = float(os.environ.get("PULP_RUN_CAPPED_GRACE", "5"))
 SETTLE_S = 1.0
 
 
+def signal_group(pgid: int, sig: int) -> None:
+    """Signal the group; a group with nothing left to signal is done.
+
+    macOS answers EPERM, not ESRCH, when only zombies are left: members that
+    have exited while a parent outside the group has not reaped them.
+    """
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def stop_group(proc: subprocess.Popen) -> None:
     """TERM the group, wait up to the grace for the leader, then KILL the whole group."""
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    signal_group(proc.pid, signal.SIGTERM)
     try:
         proc.wait(timeout=GRACE_S)
         time.sleep(SETTLE_S)  # a descendant that honours TERM needs a moment after the leader
     except subprocess.TimeoutExpired:
         pass
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    signal_group(proc.pid, signal.SIGKILL)
     proc.wait()
 
 

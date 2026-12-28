@@ -63,7 +63,7 @@ jobs:
           diag_build="$RUNNER_TEMP/pulp-wgpu-native-diagnostic"
           no_skia="$diag_build/no-skia"
           mkdir -p "$no_skia"
-          cmake -S . -B "$diag_build" -G Ninja \
+          cmake -S . -B "$diag_build" -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_BUILD_EXAMPLES=OFF \
             -DPULP_SKIA_AUTOFETCH=OFF \

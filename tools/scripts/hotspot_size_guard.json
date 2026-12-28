@@ -387,8 +387,8 @@
     },
     {
       "path": "tools/cli/cli_common.cpp",
-      "max_loc": 1160,
-      "note": "CLI common cleanup candidate; lowered after delegate extraction"
+      "max_loc": 1135,
+      "note": "Shared CLI helpers. Validator execution lives in cli_doctor_helpers.cpp."
     },
     {
       "path": "tools/cli/kit_commands.cpp",

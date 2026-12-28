@@ -1,3 +1,14 @@
+# Give up on a connection that has gone silent for a minute, so git's and
+# FetchContent's own retries can start. Without a limit the configure waits
+# until the CI job ends. The environment reaches every dependency clone and its
+# submodules; a caller's own values win.
+if(NOT DEFINED ENV{GIT_HTTP_LOW_SPEED_LIMIT})
+    set(ENV{GIT_HTTP_LOW_SPEED_LIMIT} 1)
+endif()
+if(NOT DEFINED ENV{GIT_HTTP_LOW_SPEED_TIME})
+    set(ENV{GIT_HTTP_LOW_SPEED_TIME} 60)
+endif()
+
 function(pulp_default_fetchcontent_cache_root out_var)
     if(DEFINED ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR} AND NOT "$ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR}" STREQUAL "")
         set(${out_var} "$ENV{PULP_SHARED_FETCHCONTENT_SOURCE_DIR}" PARENT_SCOPE)

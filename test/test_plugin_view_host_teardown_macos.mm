@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <thread>
 
 using namespace pulp::view;
 
@@ -406,6 +407,8 @@ std::atomic<int> g_presented_handlers{0};
 std::atomic<int> g_drawables{0};
 IMP g_add_presented_handler = nullptr;
 IMP g_next_drawable = nullptr;
+// The last presented handler a drawable was given.
+void (^g_last_presented_handler)(id<MTLDrawable>) = nil;
 
 id counting_next_drawable(id self, SEL cmd) {
     id drawable = reinterpret_cast<id (*)(id, SEL)>(g_next_drawable)(self, cmd);
@@ -416,6 +419,7 @@ id counting_next_drawable(id self, SEL cmd) {
 
 void counting_add_presented_handler(id self, SEL cmd, id block) {
     g_presented_handlers.fetch_add(1);
+    g_last_presented_handler = [block copy];
     reinterpret_cast<void (*)(id, SEL, id)>(g_add_presented_handler)(self, cmd, block);
 }
 
@@ -451,6 +455,7 @@ class DrawableHandlerCounter {
             method_setImplementation(handler_method_, g_add_presented_handler);
         g_next_drawable = nullptr;
         g_add_presented_handler = nullptr;
+        g_last_presented_handler = nil;
     }
 
     DrawableHandlerCounter(const DrawableHandlerCounter&) = delete;
@@ -507,6 +512,58 @@ TEST_CASE("GPU plug-in host: every presented drawable commits its Core Animation
     }
     // The wrappers are process-global; leaving the case must remove them.
     CHECK(next_drawable_is_original());
+}
+
+// Counts the calling thread's own Core Animation flushes while installed, so a
+// Metal worker that flushes at the same time is not counted.
+thread_local int t_flushes = 0;
+IMP g_flush = nullptr;
+
+void counting_flush(id self, SEL cmd) {
+    ++t_flushes;
+    reinterpret_cast<void (*)(id, SEL)>(g_flush)(self, cmd);
+}
+
+TEST_CASE("GPU plug-in host: a presented handler does not flush Core Animation on the main thread",
+          "[plugin-view-host][resize][macos][gpu]") {
+    // Metal can run the handler on the main thread; flushing there can crash the
+    // host during a resize. Worker threads still flush: they have no run loop to
+    // commit for them.
+    [NSApplication sharedApplication];
+    id<MTLDevice> device = [CAMetalLayer layer].preferredDevice;
+    if (device == nil)
+        SKIP("no Metal device in this process");
+    DrawableHandlerCounter counter(device);
+    REQUIRE(counter.installed());
+    View root;
+    auto host = make_host(root, /*use_gpu=*/true);
+    REQUIRE(host);
+    // With a Metal device the editor must get its GPU host.
+    REQUIRE(host->gpu_surface() != nullptr);
+    CAMetalLayer* layer = (CAMetalLayer*)((__bridge NSView*)host->native_handle()).layer;
+    REQUIRE([layer isKindOfClass:[CAMetalLayer class]]);
+    g_last_presented_handler = nil;
+    @autoreleasepool {
+        REQUIRE([layer nextDrawable] != nil);
+    }
+    void (^handler)(id<MTLDrawable>) = g_last_presented_handler;
+    REQUIRE(handler != nil);
+
+    Method flush = class_getClassMethod([CATransaction class], @selector(flush));
+    REQUIRE(flush != nullptr);
+    g_flush = method_getImplementation(flush);
+    method_setImplementation(flush, reinterpret_cast<IMP>(counting_flush));
+    t_flushes = 0;
+    handler(nil);
+    const int on_main = t_flushes;
+    int on_worker = 0;
+    std::thread([&] {
+        handler(nil);
+        on_worker = t_flushes;
+    }).join();
+    method_setImplementation(flush, g_flush);
+    CHECK(on_main == 0);
+    CHECK(on_worker == 1);
 }
 
 TEST_CASE("GPU plug-in host: a presenting editor reopens and releases its view",

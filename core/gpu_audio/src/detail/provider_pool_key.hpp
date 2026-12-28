@@ -2,7 +2,7 @@
 
 #include "shared_io_provider_identity.hpp"
 
-#include <pulp/gpu_audio/gpu_audio_capability.hpp>
+#include <pulp/gpu_audio/gpu_audio_types.hpp>
 
 #include <string>
 

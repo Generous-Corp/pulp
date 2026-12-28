@@ -460,3 +460,84 @@ TEST_CASE("VST3 events in the unrendered tail of an oversized block are refused"
     REQUIRE(host.observed[0].offsets == std::vector<std::int32_t>{kMaxFrames - 1});
     REQUIRE(host.observed[0].ctx.timing.refused_events == 2);
 }
+
+namespace {
+
+int g_midi_effect_calls = 0;
+
+// No audio bus in either direction, the usual shape of a MIDI effect.
+class NoOutputBusProbe final : public format::Processor {
+  public:
+    format::PluginDescriptor descriptor() const override {
+        format::PluginDescriptor d;
+        d.name = "PulpVst3NoOutputProbe";
+        d.manufacturer = "PulpTest";
+        d.bundle_id = "com.pulp.test.vst3-no-output";
+        d.version = "1.0.0";
+        d.category = format::PluginCategory::MidiEffect;
+        d.input_buses = {};
+        d.output_buses = {};
+        d.accepts_midi = true;
+        d.produces_midi = true;
+        return d;
+    }
+    void define_parameters(state::StateStore&) override {}
+    void prepare(const format::PrepareContext&) override {}
+    void process(audio::BufferView<float>& out, const audio::BufferView<const float>&,
+                 midi::MidiBuffer& midi_in, midi::MidiBuffer& midi_out,
+                 const format::ProcessContext&) override {
+        if (out.num_channels() == 0)
+            ++g_midi_effect_calls;
+        for (const auto& event : midi_in)
+            midi_out.add(event);
+    }
+};
+
+std::unique_ptr<format::Processor> make_no_output_probe() {
+    return std::make_unique<NoOutputBusProbe>();
+}
+
+} // namespace
+
+TEST_CASE("VST3 runs a processor that declares no output bus", "[process-timing][vst3]") {
+    g_midi_effect_calls = 0;
+    HostApp app;
+    format::vst3::PulpVst3Processor processor{&make_no_output_probe};
+    REQUIRE(processor.initialize(&app) == Steinberg::kResultOk);
+    Steinberg::Vst::ProcessSetup setup{};
+    setup.processMode = Steinberg::Vst::kRealtime;
+    setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+    setup.maxSamplesPerBlock = kMaxFrames;
+    setup.sampleRate = 48000.0;
+    REQUIRE(processor.setupProcessing(setup) == Steinberg::kResultOk);
+    REQUIRE(processor.setActive(true) == Steinberg::kResultOk);
+    (void)processor.setProcessing(true);
+
+    Steinberg::Vst::EventList in_events(4);
+    Steinberg::Vst::EventList out_events(4);
+    Steinberg::Vst::Event note{};
+    note.type = Steinberg::Vst::Event::kNoteOnEvent;
+    note.sampleOffset = 5;
+    note.noteOn.pitch = 60;
+    note.noteOn.velocity = 0.8f;
+    note.noteOn.noteId = -1;
+    in_events.addEvent(note);
+
+    Steinberg::Vst::ProcessData data{};
+    data.processMode = Steinberg::Vst::kRealtime;
+    data.symbolicSampleSize = Steinberg::Vst::kSample32;
+    data.numSamples = 64;
+    data.inputEvents = &in_events;
+    data.outputEvents = &out_events;
+    REQUIRE(processor.process(data) == Steinberg::kResultOk);
+
+    CHECK(g_midi_effect_calls == 1);
+    REQUIRE(out_events.getEventCount() == 1);
+    Steinberg::Vst::Event sent{};
+    REQUIRE(out_events.getEvent(0, sent) == Steinberg::kResultOk);
+    CHECK(sent.sampleOffset == 5);
+
+    processor.setProcessing(false);
+    processor.setActive(false);
+    processor.terminate();
+}

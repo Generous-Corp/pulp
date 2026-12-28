@@ -199,6 +199,12 @@ hand-editing the lock.
   `docs/guides/build.md#prerequisites`; point a new host there before blaming a
   pin.
 
+## The check_env selftest and the root CMakeLists.txt
+
+`tools/toolchain/test_check_env.py` reads pins from the root `CMakeLists.txt`.
+It declares that file in `DECLARED_SCRIPT_INPUTS` so that a change to it alone
+selects the test; keep the declaration while the test reads the file.
+
 ## Updating pins
 
 To change a tool, edit the manifest on a branch and regenerate with the exact

@@ -10,6 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import vellum_version_gate as gate  # noqa: E402

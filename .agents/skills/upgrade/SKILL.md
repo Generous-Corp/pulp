@@ -68,6 +68,9 @@ refuse to run `tar` unless the archive's digest equals its manifest entry
 on success. Refusals name the expected and observed digests, or say the
 manifest had no entry / could not be fetched.
 
+- `install.sh` and `install.ps1` check the first download the same way, without
+  a floor: a wrong or missing entry stops, and a release without the file
+  installs only with `PULP_ALLOW_UNVERIFIED=1`.
 - The floor is `checksum_manifest_floor` in
   `tools/scripts/release_product_matrix.json`, the only place it is written:
   C++ gets it through `tools/cmake/PulpReleaseMatrix.cmake` into the generated
@@ -165,6 +168,12 @@ New projects created via `pulp create` default to floating mode
 (`sdk_version = "latest"`), so they pick up framework fixes
 automatically. `pulp create --pin` writes the exact version instead
 for users who want reproducibility from day one.
+
+The CLIs select `System32\tar.exe` when available on Windows. Git Bash puts
+GNU tar first on `PATH`, and GNU tar treats `C:\...` as a remote path. In C++,
+pass `pulp::cli::tar_executable()` and `pulp::cli::tar_extract_arguments()`
+directly to the process API. In Rust, use `install::tar_program()`. To upgrade
+a CLI that predates this fix, run `pulp upgrade` from PowerShell.
 
 ## Discovery workflow (`pulp` on PATH is assumed)
 
