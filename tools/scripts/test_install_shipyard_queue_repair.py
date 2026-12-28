@@ -434,38 +434,49 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
         (root / "outcomes").write_text("\n".join(outcomes) + "\n", encoding="utf-8")
         stub = root / "stub"
         stub.mkdir()
+        (root / "clock").write_text("0", encoding="utf-8")
         (stub / "curl").write_text(
-            "#!/bin/sh\n"
-            f'root="{root}"\n'
-            'out=""; url=""\n'
-            'while [ $# -gt 0 ]; do\n'
-            '  case "$1" in\n'
-            '    -o) out="$2"; shift 2 ;;\n'
-            '    -w) shift 2 ;;\n'
-            '    -*) shift ;;\n'
-            '    *) url="$1"; shift ;;\n'
-            '  esac\n'
-            'done\n'
-            'case "$url" in\n'
-            '  */releases/download/*shipyard-linux-x64)\n'
-            '    count=0; [ -f "$root/count" ] && count=$(cat "$root/count")\n'
-            '    count=$((count + 1)); printf "%s" "$count" > "$root/count"\n'
-            '    outcome=$(sed -n "${count}p" "$root/outcomes")\n'
-            '    [ -n "$outcome" ] || outcome=503\n'
-            '    destination=${out%.download}\n'
-            '    case "$outcome" in\n'
-            '      200) cp "$root/assets/shipyard-linux-x64" "$out"; printf 200; exit 0 ;;\n'
-            '      28) printf partial > "$out"; [ ! -e "$destination" ] || : > "$root/destination-present"; printf 200; exit 28 ;;\n'
-            '      000) printf partial > "$out"; [ ! -e "$destination" ] || : > "$root/destination-present"; printf 000; exit 7 ;;\n'
-            '      *) printf partial > "$out"; [ ! -e "$destination" ] || : > "$root/destination-present"; printf "%s" "$outcome"; exit 22 ;;\n'
-            '    esac\n'
-            '    ;;\n'
-            '  */releases/download/*shipyard-workstream-provider-linux-x64)\n'
-            '    cp "$root/assets/shipyard-workstream-provider-linux-x64" "$out"; printf 200 ;;\n'
-            f'  *install.sh) cat "{installer}" > "$out" ;;\n'
-            '  *) exit 22 ;;\n'
-            'esac\n',
-            encoding="utf-8",
+            f"#!{sys.executable}\n" + r'''import os, signal, sys
+from pathlib import Path
+root = Path(__file__).resolve().parent.parent
+args = sys.argv[1:]
+out = Path(args[args.index("-o") + 1])
+url = args[-1]
+if "/releases/download/" not in url:
+    out.write_bytes((root / "upstream-install.sh").read_bytes())
+    sys.exit(0)
+with (root / "curl-args").open("a") as log:
+    log.write(" ".join(args) + "\n")
+with (root / "temporary-paths").open("a") as log:
+    log.write(str(out) + "\n")
+if out.exists():
+    (root / "temporary-present").touch()
+if Path(str(out).removesuffix(".download")).exists():
+    (root / "destination-present").touch()
+status, http, elapsed = 0, "200", 0
+if url.endswith("/shipyard-linux-x64"):
+    count_file = root / "count"
+    count = int(count_file.read_text()) + 1 if count_file.exists() else 1
+    count_file.write_text(str(count))
+    outcomes = (root / "outcomes").read_text().splitlines()
+    outcome = outcomes[count - 1] if count <= len(outcomes) else "503"
+    if ":" in outcome:
+        status, http, elapsed = outcome.split(":")
+        status, elapsed = int(status), int(elapsed)
+    elif outcome in ("TERM", "INT"):
+        out.write_text("partial")
+        os.kill(int(os.environ["INSTALL_TEST_PID"]), getattr(signal, "SIG" + outcome))
+        sys.exit(28)
+    else:
+        status, http = {"200": (0, "200"), "000": (7, "000"),
+                        "28": (28, "200")}.get(outcome, (22, outcome))
+clock = root / "clock"
+clock.write_text(str(int(clock.read_text()) + elapsed))
+out.write_bytes((root / "assets" / url.rsplit("/", 1)[1]).read_bytes()
+               if status == 0 else b"partial")
+print(http, end="")
+sys.exit(status)
+''', encoding="utf-8",
         )
         (stub / "curl").chmod(0o755)
         (stub / "uname").write_text(
@@ -473,19 +484,36 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
             encoding="utf-8",
         )
         (stub / "uname").chmod(0o755)
-        (stub / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (stub / "sleep").write_text(
+            f"#!{sys.executable}\n" + r'''import sys
+from pathlib import Path
+root = Path(__file__).resolve().parent.parent
+with (root / "sleeps").open("a") as log:
+    log.write(sys.argv[1] + "\n")
+clock = root / "clock"
+extra = int((root / "sleep-extra").read_text()) if (root / "sleep-extra").exists() else 0
+clock.write_text(str(int(clock.read_text()) + int(sys.argv[1]) + extra))
+''', encoding="utf-8",
+        )
         (stub / "sleep").chmod(0o755)
+        (stub / "date").write_text(
+            f'#!/bin/sh\ncat "{root / "clock"}"\n', encoding="utf-8",
+        )
+        (stub / "date").chmod(0o755)
         home = root / "home"
         home.mkdir()
+        (root / "tmp").mkdir()
         env = {k: v for k, v in os.environ.items()
-               if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN")}
+               if k not in ("GITHUB_ACTIONS", "GITHUB_TOKEN", "SHIPYARD_GITHUB_TOKEN", "SHIPYARD_SKIP_DOWNLOAD")}
         env.update({"HOME": str(home), "PATH": f"{stub}{os.pathsep}{env.get('PATH', '')}",
-                    "SHIPYARD_INSTALL_DIR": str(home / "bin")})
+                    "SHIPYARD_INSTALL_DIR": str(home / "bin"), "TMPDIR": str(root / "tmp")})
         return env, root
 
-    def _run(self, root: Path, outcomes: list[str]) -> tuple[subprocess.CompletedProcess[str], Path]:
+    def _run(self, root: Path, outcomes: list[str], sleep_extra: int = 0) -> tuple[subprocess.CompletedProcess[str], Path]:
         env, fixture = self._tree(root, outcomes)
-        result = subprocess.run(["bash", str(root / "tools/install-shipyard.sh")], env=env,
+        (root / "sleep-extra").write_text(str(sleep_extra))
+        result = subprocess.run(["bash", "-c", 'export INSTALL_TEST_PID=$$; exec bash "$1"',
+                                 "fixture", str(root / "tools/install-shipyard.sh")], env=env,
                                 capture_output=True, text=True, encoding="utf-8", check=False)
         return result, fixture
 
@@ -502,7 +530,10 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
         calls = re.findall(r"curl -fsSL [^\n]*--connect-timeout[^\n]*", INSTALL_SH.read_text(encoding="utf-8"))
         self.assertEqual(1, len(calls), calls)
         self.assertRegex(calls[0], r"--speed-limit \d+ --speed-time \d+")
-        self.assertGreaterEqual(int(re.search(r"--max-time (\d+)", calls[0]).group(1)), 600)
+        with tempfile.TemporaryDirectory() as td:
+            result, root = self._run(Path(td), ["200"])
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('--max-time 600 ', (root / "curl-args").read_text())
 
     def test_terminal_http_failure_is_not_retried_and_leaves_no_destination(self) -> None:
         for outcome in ("404", "503"):
@@ -512,7 +543,96 @@ class InstallShipyardRetriesTransientDownloads(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertEqual(str(len(attempts)), (root / "count").read_text(encoding="utf-8"))
                 self.assertFalse((root / "destination-present").exists())
-                self.assertNotIn("stub upstream installer", result.stdout)
+                self.assertFalse((root / "home/bin").exists())
+
+    def assert_clean(self, root: Path) -> None:
+        self.assertFalse((root / "temporary-present").exists())
+        self.assertFalse((root / "destination-present").exists())
+        for name in (root / "temporary-paths").read_text().splitlines():
+            self.assertFalse(Path(name).exists(), name)
+            self.assertFalse(Path(name).parent.exists(), name)
+
+    def test_retry_classification(self) -> None:
+        for status in (5, 6, 7, 16, 18, 28, 52, 55, 56, 92, 1, 3, 23, 35, 60, 77):
+            for http in ("000", "", "200", "503"):
+                with self.subTest(status=status, http=http), tempfile.TemporaryDirectory() as td:
+                    result, root = self._run(Path(td), [f"{status}:{http}:0", "200"])
+                    retry = status in (5, 6, 7, 16, 18, 28, 52, 55, 56, 92)
+                    self.assertEqual(0 if retry else 2, result.returncode, result.stderr)
+                    self.assertEqual("2" if retry else "1", (root / "count").read_text())
+                    self.assertEqual(retry, (root / "home/bin").exists())
+                    self.assert_clean(root)
+        for http in ("000", "", "404", "429", "500", "599", "600"):
+            with self.subTest(http=http), tempfile.TemporaryDirectory() as td:
+                result, root = self._run(Path(td), [f"22:{http}:0", "200"])
+                retry = http in ("429", "500", "599")
+                self.assertEqual(0 if retry else 2, result.returncode, result.stderr)
+                self.assertEqual("2" if retry else "1", (root / "count").read_text())
+                self.assert_clean(root)
+
+    def test_slow_stall_and_backoff(self) -> None:
+        for duration in (120, 600):
+            with self.subTest(duration=duration), tempfile.TemporaryDirectory() as td:
+                result, root = self._run(Path(td), [f"28:200:{duration}"] * 4 + ["200"])
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("5", (root / "count").read_text())
+                self.assertEqual("1\n2\n4\n8\n", (root / "sleeps").read_text())
+                self.assert_clean(root)
+
+    def test_total_budget(self) -> None:
+        for duration, count, sleeps, limit in ((3013, "2", "1\n", 1),
+                                                (3014, "1", "", 600),
+                                                (3015, "1", "", 600)):
+            with self.subTest(duration=duration), tempfile.TemporaryDirectory() as td:
+                result, root = self._run(Path(td), [f"28:200:{duration}", "28:200:1"])
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertEqual(count, (root / "count").read_text())
+                actual = (root / "sleeps").read_text() if (root / "sleeps").exists() else ""
+                self.assertEqual(sleeps, actual)
+                self.assertIn(f"--max-time {limit} ", (root / "curl-args").read_text())
+                self.assert_clean(root)
+
+    def test_deadline_rechecked_after_sleep(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            result, root = self._run(Path(td), ["28", "200"], sleep_extra=3014)
+            self.assertEqual(2, result.returncode, result.stderr)
+            self.assertEqual("1", (root / "count").read_text())
+            self.assertEqual("1\n", (root / "sleeps").read_text())
+            self.assert_clean(root)
+
+    def test_cleanup_on_failure_success_and_signal(self) -> None:
+        for outcomes, code in ((["28:200:600"] * 5, 2), (["503"] * 5, 2), (["404"], 2), (["200"], 0),
+                               (["TERM"], 143), (["INT"], 130)):
+            with self.subTest(outcomes=outcomes), tempfile.TemporaryDirectory() as td:
+                result, root = self._run(Path(td), outcomes)
+                self.assertEqual(code, result.returncode, result.stderr)
+                if outcomes == ["28:200:600"] * 5:
+                    self.assertEqual("3015", (root / "clock").read_text())
+                    self.assertEqual("1\n2\n4\n8\n", (root / "sleeps").read_text())
+                self.assertEqual(code == 0, (root / "home/bin").exists())
+                self.assert_clean(root)
+
+    def test_parent_skip_download_does_not_skip_fixture(self) -> None:
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"SHIPYARD_SKIP_DOWNLOAD": "1"}):
+            with tempfile.TemporaryDirectory() as td:
+                result, root = self._run(Path(td), ["200"])
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("1", (root / "count").read_text())
+
+    def test_publication_failure_is_a_download_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env, _ = self._tree(root, ["200"])
+            (root / "stub/mv").write_text("#!/bin/sh\nexit 1\n")
+            (root / "stub/mv").chmod(0o755)
+            result = subprocess.run(["bash", str(root / "tools/install-shipyard.sh")],
+                                    env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(2, result.returncode)
+            self.assertIn("could not download", result.stderr)
+            self.assertNotIn("does not match the pin", result.stderr)
+            self.assertFalse((root / "home/bin").exists())
+            self.assert_clean(root)
 
 
 if __name__ == "__main__":

@@ -175,30 +175,43 @@ download_asset() {
     local destination="$2"
     local attempt=1
     local delay=1
-    local started=$SECONDS
+    local started=$(date +%s)
+    local remaining attempt_limit transient
+    # Five ten-minute attempts plus backoff (1 + 2 + 4 + 8 seconds).
+    local budget=3015
     local response_code curl_status error_file
     local temporary="${destination}.download"
 
     error_file="${destination}.error"
-    while [ "$attempt" -le 5 ] && [ $((SECONDS - started)) -lt 105 ]; do
+    while [ "$attempt" -le 5 ]; do
+        remaining=$((budget - $(date +%s) + started))
+        [ "$remaining" -gt 0 ] || break
+        attempt_limit=600
+        [ "$remaining" -ge "$attempt_limit" ] || attempt_limit=$remaining
         rm -f "$temporary" "$error_file"
         # Stop a stalled transfer, not a slow one: the largest asset is over 50 MB.
-        if response_code="$(curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 15 --max-time 600 \
+        if response_code="$(curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 15 --max-time "$attempt_limit" \
             -w '%{http_code}' -o "$temporary" "$url" 2>"$error_file")"; then
             curl_status=0
         else
             curl_status=$?
         fi
         if [ "$curl_status" -eq 0 ]; then
-            mv "$temporary" "$destination"
+            mv "$temporary" "$destination" || return $?
             rm -f "$error_file"
             return 0
         fi
 
         rm -f "$temporary"
-        if { [ "$curl_status" -eq 28 ] || [ "$response_code" = 000 ] || [ "$response_code" = 429 ]; \
-            } || { [ "$response_code" -ge 500 ] 2>/dev/null && [ "$response_code" -lt 600 ]; }; then
-            if [ "$attempt" -lt 5 ] && [ $((SECONDS - started + delay)) -lt 105 ]; then
+        transient=0
+        case "$curl_status" in
+            5|6|7|16|18|28|52|55|56|92) transient=1 ;;
+            22)
+                case "$response_code" in 429|5[0-9][0-9]) transient=1 ;; esac ;;
+        esac
+        if [ "$transient" -eq 1 ]; then
+            remaining=$((budget - $(date +%s) + started))
+            if [ "$attempt" -lt 5 ] && [ "$remaining" -gt "$delay" ]; then
                 sleep "$delay"
                 delay=$((delay * 2))
                 attempt=$((attempt + 1))
@@ -214,7 +227,7 @@ download_asset() {
         return 1
     done
 
-    echo "Error: could not download $url within 105 seconds (attempts=$((attempt - 1)))." >&2
+    echo "Error: could not download $url within $budget seconds (attempts=$((attempt - 1)))." >&2
     rm -f "$temporary" "$error_file"
     return 1
 }
@@ -253,6 +266,8 @@ fi
 
 VERIFY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pulp-shipyard-verify.XXXXXX")"
 trap 'rm -rf "$VERIFY_DIR"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 for asset in $ASSETS; do
     [ "$VERIFY" = 1 ] || break
     want="$(pinned_digest "$asset")"

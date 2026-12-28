@@ -810,11 +810,18 @@ wrapper downloads it from the pinned repository's tag, refuses it if its sha256
 differs, and runs only the verified copy. `SHIPYARD_SKIP_DOWNLOAD=1` reuses an
 installed binary and prints that the binary was not verified.
 
-Asset downloads retry connection failures, HTTP 429, and HTTP 5xx responses with
-bounded exponential backoff. A transfer that stalls for 15 seconds is also retried;
-a slow one may take up to ten minutes. Every attempt starts with a clean temporary file,
-and the digest check remains strict. HTTP 404 and digest mismatches fail without
-retrying.
+Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
 
 Pulp tracks the latest verified public Shipyard release by default while still
 recording an immutable exact tag. Automation should propose the newest release;
