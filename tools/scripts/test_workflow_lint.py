@@ -93,7 +93,8 @@ def _find_uses_step(text: str, uses: str) -> str:
 
 
 FORBIDDEN_PULL_REQUEST_TYPES = {"edited", "labeled"}
-# The existing version gate revalidates PR titles on edits.
+# The version gate revalidates the title and the base branch on edits; its jobs
+# skip an edit of only the description.
 EDITED_EXCEPTIONS = {".github/workflows/version-skill-check.yml"}
 
 
@@ -775,6 +776,32 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
             forbidden_pull_request_types(".github/workflows/version-skill-check.yml", workflow),
             {"labeled"},
         )
+
+    def test_an_edit_of_only_the_description_keeps_the_version_result(self) -> None:
+        # A skipped job counts as green under a required name, and one waiting
+        # run per concurrency group is kept, so all three places must agree.
+        only_description = (
+            "github.event_name == 'pull_request' && github.event.action == 'edited' "
+            "&& !github.event.changes.title && !github.event.changes.base"
+        )
+        path = ".github/workflows/version-skill-check.yml"
+        workflow = _load((REPO_ROOT / path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            workflow["concurrency"]["group"],
+            "version-skill-check-${{ github.ref }}"
+            f"${{{{ {only_description} && '-description' || '' }}}}",
+        )
+        required = "Enforce version & skill sync"
+        for key, job in workflow["jobs"].items():
+            with self.subTest(job=key):
+                guard = "always() && " if key == "enforce" else ""
+                self.assertEqual(job["if"], f"${{{{ {guard}!({only_description}) }}}}")
+                if _job_produces(key, job, required):
+                    self.assertEqual(
+                        job["name"],
+                        f"${{{{ {only_description} && 'version-check-description-edit' || '{required}' }}}}",
+                    )
+        self.assertTrue(_job_produces("enforce", workflow["jobs"]["enforce"], required))
 
 
 class VellumProductSmokeWiringTests(unittest.TestCase):
