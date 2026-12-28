@@ -39,12 +39,13 @@ Most of the other fault cases use staged memory only.
 Build `pulp-gpu-dawn-shared-io-a2-probe` with the governed build command.
 For an owner-run check on a physical Mac, run
 `ctest --test-dir build -C Release --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-required$' -V`.
-The identity proof invokes the linked A2 executable once with Catch2 JSON v2
+The identity proof invokes the linked A2 executable once with Catch2 3.16.1 JSON v2
 (`--warn NoAssertions --reporter json --out ...`) and no filter. It checks the exact 32-case
-inventory, every run's nested passing assertion rows, and matching per-run,
-per-case, and aggregate totals. A case with no assertions fails the proof
-even if the rest of the suite passes. Review the expected names in
-`A2_PROOF_CASES` when the suite changes.
+inventory and the assertion counts for each section run. Each of the 5,385
+assertions must have its own passing row. Per-run, per-case and aggregate
+totals must match. When the suite or the pinned Catch2 version changes,
+review the case names and counts in `A2_PROOF_CASES` against the source
+and a fresh physical run. The verifier never learns expectations from its input.
 The ordinary diagnostic may skip when a device is unavailable. Neither
 command measures real-time delivery in an audio host.
 

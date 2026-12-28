@@ -279,40 +279,42 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
 
 # Keep the proof inventory independent of the executable being tested. Review
 # changes together with the cases in test/test_gpu_dawn_shared_io_a2.cpp.
-A2_PROOF_CASES = frozenset({
-    "Dawn A2 provider executes parallel blocks with ordered causal history",
-    "Dawn pops all reset scopes before waiting and caps sleep at the deadline",
-    "Dawn A2 encoder failures pop every scope within the original reset budget",
-    "Dawn A2 host scope-storage failure is separate from device OOM",
-    "Dawn A2 refuses unavailable map storage before enqueuing a diagnostic copy",
-    "Dawn A2 zero-budget position map stays pinned until drain",
-    "Dawn A2 matches immutable independent Lite vectors across two tiles",
-    "Dawn A2 matches immutable independent Full vectors across two tiles",
-    "Dawn A2 preserves the first convolution history independently across blocks",
-    "A Dawn A2 program outlives its provider without using it",
-    "Dawn A2 fresh epoch clears history and restarts the stream",
-    "Dawn A2 reset submit errors cannot publish a fresh epoch",
-    "Dawn A2 history fence failure is exercised and fails closed",
-    "Dawn A2 failure reporting includes a validation scope without queue failure",
-    "Dawn A2 failure closes admission before deferred scope consumption",
-    "Dawn A2 drain retires reverse physical slots within one budget",
-    "Dawn A2 closes admission on delivered queue and map failures before refresh",
-    "Dawn A2 failed first drain closes admission while retry retires accepted work",
-    "A2 expiry cannot publish clean staged work after the callback deadline",
-    "An ordinary staged terminal cannot publish cached success after device loss",
-    "Dawn A2 device loss after registration closes admission before retirement",
-    "Dawn A2 loss pins two accepted blocks and preparation through a busy claim",
-    "Dawn A2 readback cancellation immediately rejects the next slot",
-    "Dawn A2 bindings retain exact physical slots and compact large indices",
-    "Dawn A2 wrappers cannot operate on a replacement model",
-    "Dawn A2 rejects mismatched logical bytes and revoked slot generations",
-    "Dawn A2 rejects a replaced physical slot without advancing sequence or history",
-    "Dawn A2 teardown waits for a position map after the last slot is gone",
-    "A2 cannot publish the output of a block that depends on rejected history",
-    "One failed A2 block stops every later block that is already submitted",
-    "A2 preparation rejects a health transition despite clean scopes",
-    "Dawn A2 accepted leases survive duplicate submission and late cancellation",
-})
+# Successful assertions per section run, sorted because Catch2 may shuffle
+# cases. Keep this independent of the report being verified.
+A2_PROOF_CASES = {
+    "Dawn A2 provider executes parallel blocks with ordered causal history": (316, 316),
+    "Dawn pops all reset scopes before waiting and caps sleep at the deadline": (20,),
+    "Dawn A2 encoder failures pop every scope within the original reset budget": (114,),
+    "Dawn A2 host scope-storage failure is separate from device OOM": (13,),
+    "Dawn A2 refuses unavailable map storage before enqueuing a diagnostic copy": (13,),
+    "Dawn A2 zero-budget position map stays pinned until drain": (22,),
+    "Dawn A2 matches immutable independent Lite vectors across two tiles": (280, 280),
+    "Dawn A2 matches immutable independent Full vectors across two tiles": (280, 280),
+    "Dawn A2 preserves the first convolution history independently across blocks": (280, 280, 280, 280),
+    "A Dawn A2 program outlives its provider without using it": (13, 13, 14, 14),
+    "Dawn A2 fresh epoch clears history and restarts the stream": (43, 43),
+    "Dawn A2 reset submit errors cannot publish a fresh epoch": (159,),
+    "Dawn A2 history fence failure is exercised and fails closed": (11,),
+    "Dawn A2 failure reporting includes a validation scope without queue failure": (26,),
+    "Dawn A2 failure closes admission before deferred scope consumption": (35,),
+    "Dawn A2 drain retires reverse physical slots within one budget": (75,),
+    "Dawn A2 closes admission on delivered queue and map failures before refresh": (194,),
+    "Dawn A2 failed first drain closes admission while retry retires accepted work": (82,),
+    "A2 expiry cannot publish clean staged work after the callback deadline": (33,),
+    "An ordinary staged terminal cannot publish cached success after device loss": (23,),
+    "Dawn A2 device loss after registration closes admission before retirement": (33,),
+    "Dawn A2 loss pins two accepted blocks and preparation through a busy claim": (40,),
+    "Dawn A2 readback cancellation immediately rejects the next slot": (29,),
+    "Dawn A2 bindings retain exact physical slots and compact large indices": (21,),
+    "Dawn A2 wrappers cannot operate on a replacement model": (21,),
+    "Dawn A2 rejects mismatched logical bytes and revoked slot generations": (53,),
+    "Dawn A2 rejects a replaced physical slot without advancing sequence or history": (42,),
+    "Dawn A2 teardown waits for a position map after the last slot is gone": (19,),
+    "A2 cannot publish the output of a block that depends on rejected history": (128, 128),
+    "One failed A2 block stops every later block that is already submitted": (47, 47, 47, 47, 48, 48, 48, 48),
+    "A2 preparation rejects a health transition despite clean scopes": (33,),
+    "Dawn A2 accepted leases survive duplicate submission and late cancellation": (626,),
+}
 
 
 def _json_assertions(nodes: Any) -> int:
@@ -346,7 +348,7 @@ def _check_a2_run(case: dict[str, Any], name: str) -> int:
     runs = case.get("runs")
     if not isinstance(runs, list) or not runs:
         raise IdentityError("incomplete_a2_case")
-    count = 0
+    per_run = []
     for index, run in enumerate(runs):
         if (not isinstance(run, dict) or type(run.get("run-idx")) is not int or
                 run["run-idx"] != index):
@@ -359,7 +361,10 @@ def _check_a2_run(case: dict[str, Any], name: str) -> int:
         if not assertions:
             raise IdentityError("empty_a2_run")
         _require_totals(run, "assertions", assertions)
-        count += assertions
+        per_run.append(assertions)
+    if tuple(sorted(per_run)) != A2_PROOF_CASES[name]:
+        raise IdentityError("unexpected_a2_assertion_inventory")
+    count = sum(per_run)
     _require_totals(case, "assertions", count)
     return count
 
@@ -370,7 +375,9 @@ def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
     metadata = root.get("metadata")
     test_run = root.get("test-run")
     if (type(root.get("version")) is not int or root["version"] != 2
-            or not isinstance(metadata, dict) or not isinstance(test_run, dict)
+            or not isinstance(metadata, dict) or metadata.get("catch2-version") != "3.16.1"
+            or metadata.get("name") != "pulp-gpu-dawn-shared-io-a2-probe"
+            or not isinstance(test_run, dict)
             or any("filters" in row for row in (root, metadata, test_run))):
         raise IdentityError("invalid_a2_report")
     cases = test_run.get("test-cases")

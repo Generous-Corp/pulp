@@ -189,19 +189,23 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 return {"passed": n, "failed": 0, "fail-but-ok": 0, "skipped": 0}
 
             def case(name):
-                assertion = {"kind": "assertion", "status": True}
-                nested = {"kind": "section", "name": "inner", "path": [assertion]}
-                section = {"kind": "section", "name": name, "path": [assertion, nested]}
-                return {"test-info": {"name": name}, "runs": [
-                    {"run-idx": i, "path": [copy.deepcopy(section)], "totals": {"assertions": counts(2)}}
-                    for i in range(2)], "totals": {"assertions": counts(4)}}
+                sizes = identity.A2_PROOF_CASES[name]
+                runs = []
+                for index, size in enumerate(reversed(sizes)):
+                    assertion = {"kind": "assertion", "status": True}
+                    nested = {"kind": "section", "name": "inner", "path": [assertion]}
+                    path = [assertion.copy() for _ in range(size - 1)]
+                    path.insert(1, nested)
+                    section = {"kind": "section", "name": name, "path": path}
+                    runs.append({"run-idx": index, "path": [section], "totals": {"assertions": counts(size)}})
+                return {"test-info": {"name": name}, "runs": runs, "totals": {"assertions": counts(sum(sizes))}}
 
-            names = sorted(identity.A2_PROOF_CASES)
+            names = sorted(identity.A2_PROOF_CASES, key=lambda name: -len(identity.A2_PROOF_CASES[name]))
             self.assertEqual(len(names), 32)
             self.assertEqual(sum("vectors across two tiles" in name for name in names), 2)
-            actual = {"version": 2, "metadata": {}, "test-run": {
-                "test-cases": [case(name) for name in names],
-                "totals": {"test-cases": counts(32), "assertions": counts(128)}}}
+            actual = {"version": 2, "metadata": {"name": fixture.executable.name, "catch2-version": "3.16.1"},
+                      "test-run": {"test-cases": [case(name) for name in names],
+                                   "totals": {"test-cases": counts(32), "assertions": counts(5385)}}}
             passing = json.dumps(actual)
 
             def run_probe(command, **kwargs):
@@ -218,17 +222,18 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 self.assertEqual(receipt["a2_cases_passed"], 32)
                 self.assertEqual(receipt["executable_sha256"], sha256(fixture.executable))
                 run.assert_called_once()
-                self.assertEqual(receipt["a2_assertions_passed"], 128)
+                self.assertEqual(receipt["a2_assertions_passed"], 5385)
 
-                # All counters agree and 124 assertions still pass, but one
+                # All counters agree and other assertions still pass, but one
                 # named case contains no assertion in any run.
                 empty = copy.deepcopy(actual)
                 first = empty["test-run"]["test-cases"][0]
                 for entry in first["runs"]:
                     entry["path"][0]["path"] = []
                     entry["totals"]["assertions"] = counts(0)
+                original = first["totals"]["assertions"]["passed"]
                 first["totals"]["assertions"] = counts(0)
-                empty["test-run"]["totals"]["assertions"] = counts(124)
+                empty["test-run"]["totals"]["assertions"] = counts(5385 - original)
                 for rc, report in ((77, passing), (3, passing), (0, None), (0, ""), (0, "{}"),
                                    (0, json.dumps(empty))):
                     with self.subTest(returncode=rc), self.assertRaises(identity.IdentityError):
@@ -242,7 +247,25 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                     mutate(bad, suite, cases, runs)
                     return json.dumps(bad)
 
+                def truncate(d, suite, cases, runs):
+                    # Still nonempty, all tally levels agree, one assertion is absent.
+                    runs[0]["path"][0]["path"].pop()
+                    for row in (runs[0], cases[0], suite):
+                        row["totals"]["assertions"]["passed"] -= 1
+
+                def redistribute(d, suite, cases, runs):
+                    # Preserve every global and case total while hiding one check.
+                    runs[0]["path"][0]["path"].append(runs[1]["path"][0]["path"].pop())
+                    runs[0]["totals"]["assertions"]["passed"] += 1
+                    runs[1]["totals"]["assertions"]["passed"] -= 1
+
                 for change in (
+                    truncate,
+                    redistribute,
+                    lambda d, s, c, r: d.update(metadata={}),
+                    lambda d, s, c, r: d["metadata"].pop("catch2-version"),
+                    lambda d, s, c, r: d["metadata"].update({"catch2-version": "3.15.0"}),
+                    lambda d, s, c, r: d["metadata"].update(name="other"),
                     lambda d, s, c, r: d["metadata"].update(filters=["*"]),
                     lambda d, s, c, r: d.update(version=True),
                     lambda d, s, c, r: c.pop(),
