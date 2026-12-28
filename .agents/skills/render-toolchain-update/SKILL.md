@@ -814,7 +814,7 @@ dispatch, and opens one `chore(deps): pin Vellum <tag>` PR per release
 (`tools/ci/vellum_pin_bump_pr.py`: one branch per tag, a closed PR is not reopened,
 an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 --strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
-targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
+targets (as when it began to export `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
 
 The updater does not check that a plug-in built with the new SDK can ship. The SDK's
@@ -837,6 +837,8 @@ SDK's web payload and must not get an `sdk.wasm32` entry.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+In the README, docs and skills it refuses every Vellum version, because a line
+about the next release passes until the PR that pins it.
 The PR-head selector uses the same scan scope and also treats `pulp.lock` as
 an input. When a pin reader moves, check that the version gate still reaches
 the new path through that predicate so the first run can catch the change
@@ -853,7 +855,7 @@ with the pin updater, so a release is judged the same way when it is pinned and
 when it is consumed. Gotchas:
 
 - A pinned fetch downloads `SHA256SUMS` by URL, not through the GitHub API, and
-  needs it to agree with `vellum.sdk_digest`; a release that re-publishes its SDK
+  needs it to agree with `vellum.sdk[platform].digest`; a release that re-publishes its SDK
   archive is refused until the lock moves. `latest` spends one API call, at most
   once a day per build directory (`_PULP_VELLUM_LATEST_TAG` and
   `_PULP_VELLUM_LATEST_AT` in the cache). Only a real lookup moves
@@ -897,9 +899,9 @@ covers a prebuilt package: `PULP_GPU_RUNTIME_PREFIX` also needs
 stops unless that archive hashes to the lock, the prefix's
 `gpu-runtime-artifact.json` equals the archive's, every file it lists hashes as
 recorded, and the prefix holds nothing else. The installed prefix carries no
-archive digest of its own, which is why the archive must be supplied. `sdk_digest`
+archive digest of its own, which is why the archive must be supplied. `digest`
 is checked when configure or `setup.sh` stages the pinned SDK (see above) and
-when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `sdk_manifest_digest` is the
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `manifest_digest` is the
 sha256 of the manifest `bundle_vellum_sdk.py` writes when it stages that archive
 (`archive_manifest_digest`). The manifest sits beside the staged tree, so the
 lock is what anchors it: staging refuses a pinned archive that stages to another
