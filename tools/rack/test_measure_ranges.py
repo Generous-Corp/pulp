@@ -305,7 +305,7 @@ def test_launch_closes_stdin() -> int:
     return bad
 
 
-@patch.object(mr.sys, "platform", "darwin")
+@patch.object(mr, "_coremidi_supported", new=lambda: True)
 @patch.object(mr, "_load_coremidi_frameworks", side_effect=OSError("service unavailable"))
 @patch.object(
     mr, "_create_coremidi_client",
@@ -369,7 +369,7 @@ def test_run_rack_consumes_the_typed_launch_result(_create, _load) -> int:
 
 
 def test_coremidi_preflight_is_unchanged_off_macos() -> int:
-    with (patch.object(mr.sys, "platform", "linux"),
+    with (patch.object(mr, "sys", Mock(platform="linux")),
           patch.object(mr, "_create_coremidi_client") as create):
         with mr.coremidi_hold():
             pass
@@ -399,7 +399,7 @@ def test_coremidi_client_spans_range_launches() -> int:
             events.append(("launch",))
             return next(outcomes)
 
-        with (patch.object(mr.sys, "platform", "darwin"),
+        with (patch.object(mr, "_coremidi_supported", new=lambda: True),
               patch.object(mr, "_create_coremidi_client", side_effect=acquire),
               patch.object(mr, "launch_once", side_effect=launch),
               patch.object(mr.time, "sleep"),
@@ -477,7 +477,7 @@ def test_coremidi_refusal_aborts_batch_and_sweep() -> int:
     report = FakeCrash(["UnrelatedWidget::UnrelatedWidget"])
     bad = 0
     with (tempfile.TemporaryDirectory() as tmp,
-          patch.object(mr.sys, "platform", "darwin"),
+          patch.object(mr, "_coremidi_supported", new=lambda: True),
           patch.object(mr, "_create_coremidi_client", side_effect=refusal) as create,
           patch.object(mr, "launch_once", side_effect=AssertionError("Rack launched")) as launch,
           patch.object(mr.crash_watch, "since") as crashes,

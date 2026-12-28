@@ -53,8 +53,12 @@ class CoreMidiUnavailable(RuntimeError):
     """CoreMIDI could not be acquired before launching Rack."""
 
 
+def _coremidi_supported() -> bool:
+    return sys.platform == "darwin"
+
+
 def _load_coremidi_frameworks():
-    if sys.platform != "darwin":
+    if not _coremidi_supported():
         return None, None
     return (c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
             c.CDLL("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI"))
@@ -103,7 +107,7 @@ def _create_coremidi_client():
 @contextmanager
 def coremidi_hold():
     """Hold one no-port CoreMIDI client for the caller's complete run."""
-    if sys.platform != "darwin":
+    if not _coremidi_supported():
         yield
         return
     midi, client = _create_coremidi_client()

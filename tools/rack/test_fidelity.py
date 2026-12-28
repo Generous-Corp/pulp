@@ -712,7 +712,7 @@ def test_with_rack(probe: str) -> int:
     return bad
 
 
-@patch.object(mr.sys, "platform", "darwin")
+@patch.object(mr, "_coremidi_supported", new=lambda: True)
 @patch.object(mr, "_load_coremidi_frameworks", side_effect=OSError("service unavailable"))
 @patch.object(
     mr, "_create_coremidi_client",
@@ -814,7 +814,7 @@ def test_coremidi_client_spans_fidelity_launches() -> int:
         events.append(("launch",))
         return next(outcomes)
 
-    with (patch.object(mr.sys, "platform", "darwin"),
+    with (patch.object(mr, "_coremidi_supported", new=lambda: True),
           patch.object(mr, "_create_coremidi_client", side_effect=acquire),
           patch.object(F, "launch_once", side_effect=launch),
           patch.object(F.time, "sleep"),
