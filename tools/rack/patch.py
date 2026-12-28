@@ -2067,12 +2067,18 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
             continue
         installed = inv.get(plugin)
         if installed is None:
-            errs.append(f"plugin '{plugin}' is not installed — "
-                        "the module will load as an empty placeholder")
+            # Keep the model slug in the diagnosis.  A retry that sees only
+            # the missing plugin can repair the owner while silently retaining
+            # an invented model (for example ``VCV/VCO-1``).  The pair is the
+            # actual Rack identity the generator must replace.
+            errs.append(f"'{plugin}/{model}' is unavailable — plugin "
+                        f"'{plugin}' is not installed; the module will load "
+                        "as an empty placeholder")
             continue
         modules = installed.get("modules", {})
         if model not in modules:
-            errs.append(f"'{plugin}' has no model '{model}' "
+            errs.append(f"'{plugin}/{model}' is unavailable — '{plugin}' "
+                        f"has no model '{model}' "
                         f"(has: {', '.join(sorted(modules)[:6])}…)")
     return errs
 
