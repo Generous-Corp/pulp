@@ -51,12 +51,17 @@ bool WaveNetStreamingBackend::prepare(const StreamingPrepareContext& context) no
         context.spec->input_channels != c.channels || context.spec->output_channels != c.channels)
         return false;
     try {
+        // A WaveNet descriptor alone cannot identify the consumer's arithmetic.
+        // Keep injected creators on their original path. The provider separately
+        // checks the complete A1 layout, dilation history and serialized weights.
+        const bool nam = production_ && is_nam_a1_manifest(*context.spec);
+        const auto create = nam ? &create_session_channel<GpuWaveNetSession, true> : creator_;
         for (std::uint32_t ch = 0; ch < c.channels; ++ch) {
             std::unique_ptr<WaveNetRealtimeChannel> channel;
             if (factory_) {
                 channel = factory_(ch);
             } else {
-                if (!creator_(c.session, channels_)) {
+                if (!create(c.session, channels_)) {
                     (void)release();
                     return false;
                 }
