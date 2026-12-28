@@ -295,6 +295,52 @@ ROLE_FIXES = [
      ("clock_out", "Audio", "Square"), False),
 ]
 
+
+def check_fundamental_vco2_wavetable_role() -> int:
+    """The installed Fundamental VCO2 Wavetable jack is audio, exactly."""
+    import patch as patch_mod
+
+    roles = idiom_check.load_roles()
+
+    def inventory(version="2.6.4", plugin="Fundamental", model="VCO2",
+                  tags=None, outputs=None, inputs=None, declared=None):
+        module = {"model": model, "tags": tags or ["VCO"],
+                  "outputs": outputs if outputs is not None else ["Wavetable"]}
+        if inputs is not None:
+            module["inputs"] = inputs
+        if declared is not None:
+            module["roles_out"] = declared
+        return {plugin: {"version": version, "modules": {model: module}}}
+
+    cases = [
+        ("the measured VCO2 output is audio", inventory(), True),
+        ("a wrong tag stays conservative", inventory(tags=["Filter"]), False),
+        ("an explicit role wins", inventory(declared=["Cv"]), False),
+        ("an LFO tag stays conservative", inventory(tags=["VCO", "LFO"]), False),
+        ("a changed version stays conservative", inventory(version="2.6.5"), False),
+        ("a wrong manufacturer stays conservative", inventory(plugin="AS"), False),
+        ("a different model stays conservative", inventory(model="VCO"), False),
+        ("a multi-port output stays conservative",
+         inventory(outputs=["Wavetable", "Gate"]), False),
+        ("an input stays conservative",
+         inventory(outputs=[], inputs=["Wavetable"]), False),
+        ("a CV-tagged module stays conservative", inventory(tags=["CV"]), False),
+    ]
+    bad = 0
+    for name, inv, should_match in cases:
+        patch_mod._infer_port_roles(inv)
+        plugin = next(iter(inv))
+        module = inv[plugin]["modules"][next(iter(inv[plugin]["modules"]))]
+        inferred = module.get("roles_out")
+        got = idiom_check._port_matches(
+            "audio_out", inferred, "Wavetable", roles)
+        if got != should_match or (should_match and inferred != ["Audio"]):
+            print(f"  WRONG  {name}: inferred {inferred!r}, audio_out={got}")
+            bad += 1
+        else:
+            print(f"  ok     {name}")
+    return bad
+
 # An unremarkable output on a clock is a clock; a jack that names itself keeps
 # what it said; and nothing about being a clock changes an INPUT.
 CLOCK_INFERENCE = [
@@ -1925,6 +1971,7 @@ def main() -> int:
     print("\nthe melodic case, on modules that really exist:")
     bad += check_sequenced_voice(idioms)
     bad += check_role_fixes()
+    bad += check_fundamental_vco2_wavetable_role()
     bad += check_unknown_ports(idioms)
     bad += check_vendor_freshness()
 

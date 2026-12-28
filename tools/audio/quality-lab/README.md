@@ -291,9 +291,11 @@ band-limited or speech-tuned and don't fit the reference-vs-candidate contract o
 
 Separate from the perceptual models above — a feature extractor, **not** a quality
 metric, so it does not sit in that table. [aubio](https://github.com/aubio/aubio)
-(`PULP_AUBIO_BIN`, GPL-3.0) gives an **independent** onset/timing cross-check (surfaced
-under the report's `advisory.mir_oracles` block), useful for non-circularly validating the
-experimental `onset_drift` detector. Never a gate, never a committed baseline.
+(`PULP_AUBIO_BIN`, GPL-3.0) gives an **independent** onset count for each file (surfaced
+under the report's `advisory.mir_oracles` block), which can hint at lost, doubled or merged
+hits. It does not compare when the hits land, so it does not validate the experimental
+`onset_drift` detector. `skipped` means the tool is not installed; `error` means it ran and
+gave no usable answer. Only `ok` carries a delta. Never a gate, never a committed baseline.
 
 GPL tools stay developer-local. See `NOTICE.md` and the public licensing page for full
 attribution.
@@ -354,7 +356,7 @@ compared to itself.
 | `quality_lab/engine.py` | adapter to the real stretch engine (`stretchcli`), skip-when-absent |
 | `quality_lab/engine_baseline.py` | real-engine regression gate |
 | `quality_lab/perceptual.py` | opt-in, license-fenced full-reference perceptual-model adapters (ViSQOL / PEAQ / AQUA-Tk) |
-| `quality_lab/mir.py` | opt-in, license-fenced MIR structural oracle adapters (aubio onset cross-check) — advisory, not metrics |
+| `quality_lab/mir.py` | opt-in, license-fenced MIR structural oracle adapters (aubio onset count) — advisory, not metrics |
 | `quality_lab/reviewer.py` | opt-in advisory LLM/multimodal reviewer (never a gate) |
 | `quality_lab/loop.py` | experimental tuning loop: rank candidates, Goodhart guard, label proposals |
 | `quality_lab/reference_free.py` | single-render features + expectation-grounded catalogue A/B |

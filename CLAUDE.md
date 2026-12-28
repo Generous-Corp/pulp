@@ -1,12 +1,12 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. Start with [`docs/dev/code-rules.md`](docs/dev/code-rules.md), the one-page rules card; this file covers the rest.
+Start with the [code rules](docs/dev/code-rules.md). This file covers the remaining repository conventions.
 
-## What Is This
+## Framework and SDK ownership
 
-Pulp is a cross-platform audio plugin and application framework. MIT-licensed. C++20 core, Swift on Apple, and GPU editors drawn with Skia on Dawn: Vellum in the released Apple Silicon SDK, the in-tree view layer elsewhere (see "Choosing a UI stack" below). See `VISION.md` for the full picture.
+Pulp is an MIT-licensed cross-platform audio plugin and application framework built on C++20, Swift on Apple, and Skia on Dawn. The released Apple Silicon SDK uses Vellum. Other platforms use the in-tree view layer. See “Choosing a UI stack” and `VISION.md`.
 
----
+Before adding a public header, follow the [SDK ownership checklist](docs/reference/sdk-public-surface.md). Reuse existing contracts, keep product code in consumers and document shared control routing, indexed help and consumer tests.
 
 ## Build & Test Commands
 

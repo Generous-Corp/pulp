@@ -75,10 +75,10 @@ bool SharedIoProgramSession::discard_completion(const Completion& completion) no
     return prepared_ && plan_.discard_completion(completion);
 }
 
-bool SharedIoProgramSession::reprime_when_quiescent() noexcept {
+bool SharedIoProgramSession::reprime_when_quiescent(SharedIoHistoryPolicy history) noexcept {
     if (!prepared_ || !provider_ || !provider_->can_resume_after_drain())
         return false;
-    return plan_.reprime_when_quiescent();
+    return plan_.reprime_when_quiescent(history);
 }
 
 std::unique_ptr<SharedIoArenaProvider> SharedIoProgramSession::release_to_owner() noexcept {

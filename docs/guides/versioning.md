@@ -4,7 +4,8 @@ Pulp versions three surfaces independently:
 
 - **SDK / CLI** — `CMakeLists.txt` `project(... VERSION x.y.z)`.
   Cascades to `PULP_SDK_VERSION` in generated headers and to the
-  CLI binary's `pulp --version`. The source-only combined-installer recipe is
+  CLI binary's `pulp --version`. The MCP server, `pulp-mcp`, ships in the SDK
+  beside the CLI, so its sources in `tools/mcp/` count here too. The source-only combined-installer recipe is
   also mapped to this surface: SDK consumers execute it from a detached Pulp
   checkout at the SDK provenance SHA, so a recipe fix needs a new SDK tag even
   though the script is not installed in the SDK prefix yet. The provenance
@@ -63,6 +64,13 @@ Layer 3 (PR gate, authoritative)
 ```
 
 Every layer calls into the same two Python scripts — `tools/scripts/version_bump_check.py` and `tools/scripts/skill_sync_check.py`. Heuristics live in the scripts; layer differences are only about where and how the exit code is enforced.
+
+The [SDK public surface check](../reference/sdk-public-surface.md) is a local
+policy gate in this stage. Replay the committed change with
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
+It covers public header sources. Test package contents separately. A protected
+publisher or independent required status for this checker is tracked as a
+separate change and is not claimed by the version and skill sync workflow here.
 
 ---
 
@@ -349,7 +357,8 @@ unchanged.
 
 Windows coverage is opt-in: `coverage.yml` skips it unless a dispatch passes a
 Windows `runs-on` selector, and then that leg is required for the run. Pushes and
-schedules need only the Linux and macOS reports.
+schedules need only the Linux and macOS reports. The scheduled refresh runs once
+a day, and the upload watchdog flags a gap of more than 34 hours.
 
 ### Action-major pins in the gate workflows
 

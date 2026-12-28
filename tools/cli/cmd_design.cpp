@@ -8,6 +8,7 @@
 #if PULP_ENABLE_DESIGN_IMPORT
 #include "cmd_design_subcommands.hpp"
 #include "design_binding.hpp"
+#include "ship_dev_build_guard.hpp"
 #endif
 
 #include <iostream>
@@ -176,6 +177,17 @@ int cmd_design(const std::vector<std::string>& args) {
     std::cout << "Design root:  " << root << " (" << root_reason << ")\n";
     std::cout << "Build dir:    " << build_dir << " (" << build_reason << ")\n";
     std::cout << "Script:       " << script_path << " (" << script_reason << ")\n";
+
+    if (const auto cache = pulp::cli::read_cmake_cache(build_dir);
+        cache &&
+        pulp::cli::cmake_cache_flag_on(
+            pulp::cli::cmake_cache_value(*cache, "PULP_UI_FROM_VELLUM_IN_TREE").value_or(""))) {
+        std::cerr << "Error: " << build_dir
+                  << " takes its UI from Vellum, which cannot build the design tool. Pass "
+                     "--build-dir with another directory, or iterate on a Vellum UI with: "
+                     "vellum dev\n";
+        return 1;
+    }
 
     // pulp-design-tool lives under examples/, so this build needs them on.
     int rc = ensure_repo_build_configured(root, build_dir, /*examples=*/true);

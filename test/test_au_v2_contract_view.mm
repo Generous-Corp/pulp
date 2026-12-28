@@ -1030,6 +1030,8 @@ TEST_CASE("an AU v2 contract editor's resize request checks the host's container
         REQUIRE(view.frame.origin.x == before.origin.x);
         REQUIRE(view.frame.size.width == before.size.width);
         g_container_shifts_origin = false;
+        [shifting setFrameSize:NSMakeSize(500, 375)];
+        REQUIRE(NSEqualSizes(view.frame.size, NSMakeSize(500, 375)));
         [view removeFromSuperview];
         [view release];
         [shifting release];
@@ -1098,6 +1100,77 @@ TEST_CASE("an AU v2 contract editor takes one resize from a host, whichever view
             one_resize("520x390", [&] {
                 [container setFrameSize:NSMakeSize(before.width + 40, before.height + 30)];
             });
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
+
+            [view removeFromSuperview];
+            [view release];
+            [container removeFromSuperview];
+            [container release];
+        }
+        reset_contract_recording();
+    }
+    [window close];
+    [window release];
+    AudioComponentInstanceDispose(au);
+    g_instance = nullptr;
+}
+
+TEST_CASE("an AU v2 contract editor fits its container again after the container was too small",
+          "[auv2][editor-host][au-contract]") {
+    EditorEnvironment env;
+    reset_contract_recording();
+    ScopedManualSnapTimer settle;
+    FakeInstance instance(true);
+    g_instance = &instance;
+    AudioUnit au = fake_audio_unit();
+    NSWindow* window = make_window();
+    for (const bool container_follows : {false, true}) {
+        INFO("the host's container follows the view: " << container_follows);
+        ScopedFollowContainer follow(container_follows);
+        @autoreleasepool {
+            Class container_class =
+                container_follows ? [PulpTestFollowingContainer class] : [NSView class];
+            NSView* container = [[container_class alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+            [window.contentView addSubview:container];
+            NSView* view = [open_view(au) retain];
+            REQUIRE(view != nil);
+            [container addSubview:view];
+
+            // Below the editor's 200x150 minimum: the view keeps the minimum.
+            [container setFrameSize:NSMakeSize(120, 90)];
+            settle.fire();
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(200, 150)));
+            [container setFrameSize:NSMakeSize(400, 300)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+
+            // A request refused while the container is too small changes
+            // nothing about the size that follows the container.
+            if (!container_follows) {
+                ScopedFollowContainer strict(true);
+                [container setFrameSize:NSMakeSize(120, 90)];
+                settle.fire();
+                REQUIRE_FALSE(contract_log().context->request_resize({640, 480, 1.0}));
+                CHECK(NSEqualSizes(view.frame.size, NSMakeSize(200, 150)));
+                [container setFrameSize:NSMakeSize(400, 300)];
+                CHECK(NSEqualSizes(view.frame.size, NSMakeSize(400, 300)));
+            }
+
+            // Nothing left of it, and back.
+            [container setFrameSize:NSZeroSize];
+            [container setFrameSize:NSMakeSize(480, 360)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(480, 360)));
+
+            // Another shape than the editor's 4:3: the view keeps its own, and
+            // fits the container again as soon as that has the shape.
+            [container setFrameSize:NSMakeSize(480, 300)];
+            settle.fire();
+            CHECK_FALSE(NSEqualSizes(view.frame.size, NSMakeSize(480, 300)));
+            [container setFrameSize:NSMakeSize(520, 390)];
+            CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
+
+            // A host that chose another mask keeps AppKit's rule for it.
+            view.autoresizingMask = NSViewNotSizable;
+            [container setFrameSize:NSMakeSize(400, 300)];
             CHECK(NSEqualSizes(view.frame.size, NSMakeSize(520, 390)));
 
             [view removeFromSuperview];

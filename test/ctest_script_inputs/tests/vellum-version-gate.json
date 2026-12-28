@@ -3,6 +3,7 @@
  "record": {
   "entry": "tools/scripts/test_vellum_version_gate.py",
   "inputs": [
+   "CMakeLists.txt",
    "tools/deps/manifest.json",
    "tools/scripts/test_vellum_version_gate.py",
    "tools/scripts/vellum_version_gate.py",

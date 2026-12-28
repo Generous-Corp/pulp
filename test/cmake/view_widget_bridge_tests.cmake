@@ -975,7 +975,9 @@ pulp_add_test_suite(pulp-test-widget-bridge-gpu-tail
 # The capability suite also proves the compile-time exec gate, so it needs the
 # same PULP_BRIDGE_EXEC_ENABLED value pulp-view-script was built with. The
 # definition is private to that archive on purpose; mirror the option here.
-if(PULP_DEV_BRIDGE_EXEC)
+# When Vellum serves the UI, the bridge is the pinned release's, which leaves
+# the shell functions out whatever Pulp's own option says.
+if(PULP_DEV_BRIDGE_EXEC AND NOT PULP_UI_FROM_VELLUM_IN_TREE)
     set(_pulp_bridge_exec_enabled 1)
 else()
     set(_pulp_bridge_exec_enabled 0)
@@ -1056,10 +1058,12 @@ pulp_add_test_suite(pulp-test-widget-bridge-param-binding GROUP pulp-test-group-
 
 # `pulp create` UI scripts loaded through the real bridge: the gain template's
 # meter binds natively to a value channel and its readout has a pinned width.
-# Reads the scripts from the source tree, so it declares them as its data.
+# The scripted editors guide's first example runs there too. Reads the scripts
+# from the source tree, so it declares them as its data.
 pulp_add_test_suite(pulp-test-template-ui-scripts
     LIBRARIES pulp::view pulp::state)
-pulp_test_data(pulp-test-template-ui-scripts PATHS tools/templates/*/ui/main.js)
+pulp_test_data(pulp-test-template-ui-scripts PATHS
+    tools/templates/*/ui/main.js docs/guides/scripted-editors.md)
 
 # Widget bridge — Canvas2D surface. Covers canvasSetTransform /
 # canvasClip / canvasGlobalCompositeOperation, canvasMeasureText /

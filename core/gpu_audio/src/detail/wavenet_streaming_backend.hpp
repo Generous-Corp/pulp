@@ -14,13 +14,27 @@
 
 namespace pulp::gpu_audio::detail {
 
+// The neural model factory copies manifest.runtime into runtime_hash.
+// WaveNet currently leaves the receptive field unspecified. If supplied,
+// it must count the current sample and both arrays' 2046 previous samples.
+constexpr bool is_nam_a1_manifest(const StreamingModelSpec& model) noexcept {
+    return model.input_channels == 1 && model.output_channels == 1 && model.sample_rate == 48'000 &&
+           model.architecture == "nam.wavenet" && model.runtime_hash == "nam" &&
+           (model.receptive_field_samples == 0 || model.receptive_field_samples == 4093);
+}
+
 /// Creates one session and appends it to `channels`. A partially prepared
 /// session is appended too, so release() can retry its physical drain.
 /// Returns whether creation succeeded. Host thread; may throw on allocation.
-template <class Session>
+template <class Session, bool Nam = false>
 bool create_session_channel(const GpuWaveNetSession::Config& config,
                             std::vector<std::unique_ptr<WaveNetRealtimeChannel>>& channels) {
-    auto result = Session::create(config);
+    auto result = [&] {
+        if constexpr (Nam)
+            return GpuWaveNetSessionAccess::create(config, true);
+        else
+            return Session::create(config);
+    }();
     // Read the outcome before the session moves out: the result's
     // operator bool also requires the session pointer.
     const bool created = static_cast<bool>(result);
@@ -78,14 +92,15 @@ class WaveNetStreamingBackend final : public StreamingBackend {
         return lost_;
     }
     SharedIoProviderIdentity provider_identity() const noexcept override {
-        return channels_.empty() ? SharedIoProviderIdentity{}
-                                 : channels_.front()->provider_identity();
+        if (provider_identity_revoked() || channels_.empty())
+            return {};
+        return channels_.front()->provider_identity();
     }
 
     /// True when the channels are authenticated GpuWaveNetSession providers
     /// rather than an injected test seam.
-    bool production_provider() const noexcept {
-        return production_ && prepared_;
+    bool production_provider() const noexcept override {
+        return production_ && prepared_ && !provider_identity_revoked();
     }
     bool prepared() const noexcept {
         return prepared_;
@@ -94,7 +109,7 @@ class WaveNetStreamingBackend final : public StreamingBackend {
     std::size_t channel_count() const noexcept {
         return channels_.size();
     }
-    std::uint32_t max_inflight() const noexcept {
+    std::uint32_t max_inflight() const noexcept override {
         return config_.max_inflight;
     }
     std::uint32_t slots() const noexcept {

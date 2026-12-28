@@ -10,9 +10,18 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace pulp::view {
+
+class WidgetBridge;
+
+// Every live bridge: a constructor adds its bridge, a destructor removes it.
+// Hold the mutex to use the set, because an embedding host may construct a
+// bridge off the platform main thread.
+std::recursive_mutex& all_bridges_mutex();
+std::unordered_set<WidgetBridge*>& all_bridges_set();
 
 // Shared by every callback installed on bridge-owned views. A JS handler may
 // synchronously remove the native view whose std::function is currently

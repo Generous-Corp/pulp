@@ -330,6 +330,7 @@ class Editor final : public format::Editor,
             env_.lifetime_->size_hints = view_size_;
         }
         attached_ = true;
+        idle_drives_frames_ = parent.kind == format::NativeParentKind::x11_window;
         // No editor_first_frame slices here: they time Pulp-UI's synchronous
         // content-first open, which this editor does not do. An editor open is
         // compared across UI layers from editor_attach_begin above to the
@@ -425,7 +426,7 @@ class Editor final : public format::Editor,
             return;
         if (presentation_pending_)
             resume_presentation_when_ready(/*timeout_applies=*/true);
-        // View damage already schedules a repaint through PluginViewHost.
+        // View damage already marks the frame as needed through PluginViewHost.
         bool published = false;
         for (std::size_t i = 0; i < visual_publish_counts_.size(); ++i) {
             const auto count = visual_feed_->publish_count(i);
@@ -434,6 +435,12 @@ class Editor final : public format::Editor,
         }
         if (published)
             host_->request_frame();
+        // Vellum's X11 host has no loop of its own: it reads its input and
+        // paints only here. This call may destroy the editor, so it is last.
+        if (attached_ && idle_drives_frames_)
+            host_->advance_frame(
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
     }
 
     // CLAP hides an editor with a call and leaves its view shown, so the host
@@ -500,14 +507,22 @@ class Editor final : public format::Editor,
             if (editor_.root_ == nullptr || editor_.invalidated_)
                 return format::AutomationResult::failure(format::AutomationStatus::no_editor,
                                                          "the editor is closed");
-            return detail::inject_view_input(*editor_.root_, request_json);
+            return detail::inject_view_input(*editor_.root_, request_json, held_press_);
+        }
+
+        void cancel_press() noexcept {
+            if (editor_.root_ != nullptr)
+                detail::cancel_held_press(*editor_.root_, held_press_);
         }
 
       private:
         Editor& editor_;
+        detail::HeldPress held_press_;
     };
 
     void close_attachment() {
+        // While the parameter bridge is still open, so the gesture it began ends.
+        automation_.cancel_press();
         ++attach_generation_;
         presentation_pending_ = false;
         if (env_.lifetime_)
@@ -721,6 +736,8 @@ class Editor final : public format::Editor,
     bool presentation_pending_ = false;
     bool presentation_resumed_ = false;
     bool attached_ = false;
+    // The parent is an X11 window, so idle() drives the host's frames.
+    bool idle_drives_frames_ = false;
     bool closing_ = false;
     bool invalidated_ = false;
     // Set when the host's key offers follow the native key-equivalent pass,

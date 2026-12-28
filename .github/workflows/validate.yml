@@ -54,7 +54,7 @@ jobs:
 
       - name: Configure and Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release
           tools/ci/governed-build.sh cmake --build build --config Release
 
       - name: Run Unit Tests

@@ -57,7 +57,8 @@ class SharedIoProgramSession {
     bool release_output(const SharedIoArena::ReleaseRecord& record) noexcept;
     bool expire_delivery(const Completion& completion) noexcept;
     bool discard_completion(const Completion& completion) noexcept;
-    bool reprime_when_quiescent() noexcept;
+    bool
+    reprime_when_quiescent(SharedIoHistoryPolicy history = SharedIoHistoryPolicy::Reset) noexcept;
     // Observe final provider counters after physical retirement succeeds and
     // before ownership is destroyed. No observer fires on a failed barrier or
     // a repeated release after the provider has already been destroyed.

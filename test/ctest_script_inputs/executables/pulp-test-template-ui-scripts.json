@@ -6,6 +6,7 @@
    "test/test_template_ui_scripts.cpp"
   ],
   "inputs": [
+   "docs/guides/scripted-editors.md",
    "tools/templates/*/ui/main.js"
   ],
   "kind": "compiled",

@@ -263,6 +263,37 @@ TEST_CASE("GraphEditorView drag connects output to input and reverse",
     REQUIRE(reverse_graph.connections()[0].dest_node == reverse_output);
 }
 
+TEST_CASE("GraphEditorView drops the cable when a drag is cancelled over a port",
+          "[vellum-graph][graph_editor][cancel]") {
+    SignalGraph graph;
+    const auto input = graph.add_input_node(1, "Input");
+    const auto output = graph.add_output_node(1, "Output");
+    GraphEditorView editor(graph);
+    editor.set_node_position(input, 10.0f, 10.0f);
+    editor.set_node_position(output, 240.0f, 10.0f);
+
+    const auto cancel = [&](::vellum::view::Point from, ::vellum::view::Point to) {
+        editor.on_mouse_down(from);
+        editor.on_mouse_drag(to);
+        REQUIRE(editor.is_connecting());
+        editor.on_mouse_cancel(to);
+        CHECK(graph.connections().empty());
+        CHECK_FALSE(editor.is_connecting());
+        RecordingCanvas canvas;
+        editor.paint(canvas);
+        CHECK(canvas.count(DrawCommand::Type::cubic_to) == 0);
+    };
+    cancel(output_port(10.0f), input_port(240.0f));
+    cancel(input_port(240.0f), output_port(10.0f));
+
+    // A cancel with no cable changes nothing, and the next drag still connects.
+    editor.on_mouse_cancel(input_port(240.0f));
+    CHECK(graph.connections().empty());
+    editor.on_mouse_down(output_port(10.0f));
+    editor.on_mouse_up(input_port(240.0f));
+    CHECK(graph.connections().size() == 1);
+}
+
 TEST_CASE("GraphEditorView modifier drags create feedback and midi edges",
           "[vellum-graph][graph_editor]") {
     SignalGraph feedback_graph;
@@ -1318,6 +1349,76 @@ TEST_CASE("PluginManagerPanel fires on_row_drag_start when a scanned row "
     REQUIRE(drag_end_count == 1);
     REQUIRE(captured_bucket == PluginManagerBucket::scanned);
     REQUIRE(captured_row.path == "/plugins/SolidBass.clap");
+}
+
+TEST_CASE("PluginManagerPanel drops nothing when a row drag is cancelled",
+          "[plugin-manager][cancel]") {
+    InMemoryPluginManagerModel model;
+    populate_model(model);
+    PluginManagerPanel panel(model);
+    panel.set_bounds({0, 0, 900, 400});
+
+    int ends = 0;
+    std::vector<std::string> cancelled;
+    panel.on_row_drag_end = [&](PluginManagerBucket, const PluginManagerRow&,
+                                ::vellum::view::Point) { ++ends; };
+    panel.on_row_drag_cancel = [&](PluginManagerBucket, const PluginManagerRow& row) {
+        cancelled.push_back(row.path);
+    };
+
+    const ::vellum::view::Point press{40.0f, 28.0f + 4.0f + 20.0f + 4.0f};
+    const ::vellum::view::Point moved{press.x + 50.0f, press.y + 10.0f};
+
+    // A press that never became a drag has nothing to cancel.
+    panel.on_mouse_down(press);
+    panel.on_mouse_cancel(press);
+    CHECK(cancelled.empty());
+
+    panel.on_mouse_down(press);
+    panel.on_mouse_drag(moved);
+    panel.on_mouse_cancel(moved);
+    CHECK(ends == 0);
+    CHECK(cancelled == std::vector<std::string>{"/plugins/SolidBass.clap"});
+
+    // The drag is over: a late mouse-up must not drop the row either.
+    panel.on_mouse_up(moved);
+    CHECK(ends == 0);
+}
+
+TEST_CASE("PluginManagerPanel reports no cancel for a row whose drag never started",
+          "[plugin-manager][cancel]") {
+    InMemoryPluginManagerModel model;
+    populate_model(model);
+    model.set_blacklisted("/plugins/Glacier.vst3", true, "user");
+    PluginManagerPanel panel(model);
+    panel.set_bounds({0, 0, 900, 400});
+
+    int starts = 0;
+    int cancels = 0;
+    std::vector<PluginManagerBucket> ended;
+    panel.on_row_drag_start = [&](PluginManagerBucket, const PluginManagerRow&,
+                                  ::vellum::view::Point) { ++starts; };
+    panel.on_row_drag_end = [&](PluginManagerBucket bucket, const PluginManagerRow&,
+                                ::vellum::view::Point) { ended.push_back(bucket); };
+    panel.on_row_drag_cancel = [&](PluginManagerBucket, const PluginManagerRow&) { ++cancels; };
+
+    // The first row of the failed and of the blacklisted column.
+    for (const float x : {340.0f, 640.0f}) {
+        const ::vellum::view::Point press{x, 28.0f + 4.0f + 20.0f + 4.0f};
+        const ::vellum::view::Point moved{press.x + 50.0f, press.y + 10.0f};
+        panel.on_mouse_down(press);
+        panel.on_mouse_drag(moved);
+        panel.on_mouse_cancel(moved);
+        CHECK(starts == 0);
+        CHECK(cancels == 0);
+
+        // The same press does land on a row and drags it.
+        panel.on_mouse_down(press);
+        panel.on_mouse_drag(moved);
+        panel.on_mouse_up(moved);
+    }
+    CHECK(ended == std::vector<PluginManagerBucket>{PluginManagerBucket::failed,
+                                                    PluginManagerBucket::blacklisted});
 }
 
 TEST_CASE("PluginManagerPanel suppresses drag-add for failed and "

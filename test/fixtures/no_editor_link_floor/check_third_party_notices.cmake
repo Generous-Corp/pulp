@@ -4,6 +4,8 @@
 #   -DNO_EDITOR=<sdk>=<json>[|...]  one per no-editor format bundle, with the
 #                                   format SDK that bundle must name
 #   -DCONTROL=<json>                the FULL_EDITOR control bundle
+#   -DCONTROL_AUV3=<json>|...       the control's AUv3 extension and container
+#                                   app, which must name the same editor stack
 #   -DCONTROL_REQUIRES=<name>|...   notices the control must name
 #   -DCONTROL_FORBIDS=<name>|...    notices the control must not name
 #   -DCONTROL_MISSING_SDKS=<ns>|... namespaces the control must report under
@@ -110,6 +112,18 @@ foreach(_required IN LISTS _control_requires)
     if(NOT _required IN_LIST _control_names)
         string(APPEND _failures "\n  ${CONTROL}: control does not name ${_required}: ${_control_names}")
     endif()
+endforeach()
+# The format SDK and the probe SDK are linked to the CLAP alone.
+set(_auv3_requires CHOC ${_control_requires})
+list(REMOVE_ITEM _auv3_requires CLAP "Notices Probe Component")
+string(REPLACE "|" ";" _control_auv3 "${CONTROL_AUV3}")
+foreach(_path IN LISTS _control_auv3)
+    _notice_names(_names "${_path}")
+    foreach(_required IN LISTS _auv3_requires)
+        if(NOT _required IN_LIST _names)
+            string(APPEND _failures "\n  ${_path}: does not name ${_required}: ${_names}")
+        endif()
+    endforeach()
 endforeach()
 string(REPLACE "|" ";" _control_forbids "${CONTROL_FORBIDS}")
 foreach(_forbidden IN LISTS _control_forbids)

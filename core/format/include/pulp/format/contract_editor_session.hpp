@@ -45,6 +45,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace pulp::state {
@@ -127,6 +128,9 @@ class ContractEditorSession : public std::enable_shared_from_this<ContractEditor
         /// below the editor's smallest (AU v2), so the top is kept in place
         /// then. macOS. Implied by host_states_every_size.
         bool host_sizes_parent_view = false;
+        /// Answers `query_extension()` ids the session itself does not. Null
+        /// answers null. Not asked once the owner is gone.
+        std::function<void*(std::string_view)> extension;
     };
 
     /// Who calls `tick()` while attached.

@@ -15,13 +15,8 @@ AAX is an optional plugin format for Pro Tools. Pulp supports AAX Native targets
 3. Build the AAX target and run `pulp validate`. Use the host parameter strip for a
    first audio test. A product that needs custom file pickers or graphics should
    verify its editor separately in Pro Tools.
-4. For a distributable macOS bundle, Apple-sign the AAX bundle and verify it with
-   Apple tooling. PACE Fusion copy protection is optional. If Fusion tooling,
-   wrap configuration, customer authorization, and iLok/keychain state are
-   configured, wrap the bundle and verify it with `wraptool` before packaging.
-   If they are absent, continue with the Apple-signed AAX and pass
-   `--allow-unverified-aax-wrap` to the combined installer. Missing Fusion setup
-   must not block a product that chooses to distribute an ordinary AAX bundle.
+4. For macOS packaging, always use the PACE-signing helper. See
+   [Signing, copy protection, and packaging](#signing-copy-protection-and-packaging).
 
 ## Platform Scope
 
@@ -206,6 +201,24 @@ the factory editor is neither created nor used to answer size queries there.
 A factory-only editor therefore needs another format on Windows. AAX control
 highlight forwarding to contract editors remains unimplemented.
 
+## Saved State
+
+Pro Tools saves parameters in the AAX controls chunk. When a processor returns
+bytes from `serialize_plugin_state()`, the adapter adds a second chunk holding
+those bytes and hands them back through `deserialize_plugin_state()` on reopen.
+Parameters come only from the controls chunk: values a restore writes to the
+store are replaced with the saved ones. Audio passes through unprocessed for
+any block that lands while a restore is running.
+
+- A processor with no state of its own keeps the single controls chunk.
+- Sessions saved before the state chunk existed load unchanged, and the
+  processor keeps its current state.
+- A state chunk appears once the processor has produced a non-empty payload. A
+  processor that starts empty writes no chunk until then, so loading such a
+  save does not clear state already in the plug-in.
+- A change to processor state alone does not light Compare; the SDK's change
+  count follows parameters and chunk loads.
+
 ## Validation Workflow
 
 When DigiShell + AAX Validator are installed:
@@ -222,6 +235,20 @@ Behavior:
 - Run one full AAX validator suite at a time; DigiShell may reuse a local port and collide with parallel runs
 - If the validator is missing, the CLI reports `SKIPPED` and prints the Avid
   download guidance
+
+Each test runs in its own `dsh` process, which is told to save the result to a
+new file in a fresh directory. A pass requires exit code zero, that result file,
+`E_COMPLETED_PASS`, and a successful count equal to a nonzero total. A missing
+or invalid result, or a run longer than 180 seconds, fails validation. The
+console banner is not used.
+
+A bundle path that contains a line break, braces, brackets, a comma, `: ` or
+` #` cannot be written into the validator command and is refused. Spaces are
+fine.
+
+In our runs on macOS, `test.data_model` reported `E_ABORTED` while HFS+ disk
+images were mounted, and it passed in an earlier run. The cause is not
+confirmed. The `dsh` output shows the validator's system survey error.
 
 On macOS, you may need to remove quarantine attributes from the extracted
 validator tools if the shell refuses to execute them.
@@ -257,24 +284,21 @@ That keeps the day-to-day developer UX clear without bundling any Avid code.
 
 ## Signing, copy protection, and packaging
 
-AAX signing and product copy protection are separate concerns.
+| Decision | Release action |
+| --- | --- |
+| Always sign | Run `tools/scripts/sign_aax.sh IN.aaxplugin OUT.aaxplugin --company "NAME"`, then package `OUT.aaxplugin`. |
+| Copy protection | Never wrap unless the product owner asks for copy protection. |
 
-- An unsigned AAX can be used with an Avid developer build of Pro Tools.
-- A normal public Pro Tools installation requires the AAX bundle to carry PACE's AAX code signature.
-- A product does not need to add iLok authorization or copy-protection behavior just because it ships an AAX plug-in.
-- A product that does use copy protection has an additional licensing and activation workflow. Pulp does not require that workflow for AAX builds.
+`sign_aax.sh` signs nested code and the outer bundle with Developer ID and
+hardened runtime, adds the PACE signature, and verifies the result with
+`wraptool verify` and `codesign --verify --deep --strict`.
 
-Pulp builds and validates the AAX bundle locally. The release package accepts a
-PACE-signed AAX bundle through the `aax` plug-in input. Preserve the bundle's
-signature during packaging. Running outer `codesign --force` after PACE signs
-the bundle can invalidate the PACE seal.
+| Error | Action |
+| --- | --- |
+| `EdenDsigDataMissing` or `-7054` | The PACE signature is missing. Run `sign_aax.sh`. |
+| `you have to provide a PACE-issued customer number` | The script was not used. Run `sign_aax.sh`. |
+| `MissingFusionToolsLicense` | The command asked for copy protection, which signing does not need. Run `sign_aax.sh`. |
 
-For an AAX plug-in whose users need no product activation:
-
-1. Build with the Avid SDK and run DigiShell/AAX Validator.
-2. Use PACE's `wraptool sign` operation to sign the final bundle. Verify it with
-   `wraptool verify` and Apple's strict signature check.
-3. Pass that signed bundle to the installer recipe for packaging and Apple
-   notarization, then test the installed bundle in retail Pro Tools.
-
-If `wraptool` reports a missing PACE entitlement, that is a signing-tool access issue. It does not mean the product needs iLok copy protection. Request AAX code-signing-tool access from Avid Developer Support and describe the exact `wraptool` error. Do not request a commercial PACE product or add an iLok authorization flow unless the product independently requires copy protection.
+Avoid outer `codesign --force` after PACE signing because it can invalidate the
+PACE signature. `--allow-unverified-aax-wrap` is reserved for private test
+packages and is not a release path.

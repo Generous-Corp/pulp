@@ -729,7 +729,9 @@ inline void run(LV2_Handle handle, uint32_t n_samples) {
     std::array<ProcessBusBufferView<float>, 1> output_buses{{
         {
             .info = {"Main Out", 0, BusDirection::Output, BusRole::Main,
-                     inst->num_audio_outputs, false, inst->num_audio_outputs > 0},
+                     // Active even with no channels (a MIDI effect), or the
+                     // default ProcessBuffers process() never runs it.
+                     inst->num_audio_outputs, false, true},
             .buffer = output,
         },
     }};

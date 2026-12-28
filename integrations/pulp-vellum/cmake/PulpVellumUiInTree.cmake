@@ -39,8 +39,15 @@ include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumUiInTreeTests.cmake")
 
 # Pulp's root directory, where this file is included. The deferred calls below
 # run there, not in the top-level directory: under add_subdirectory(Pulp) the
-# parent project does not have the lists and patterns this file sets.
+# parent project does not have the lists and patterns this file sets. The module
+# is included from Pulp's root CMakeLists, so reject a caller that violates that
+# contract instead of deferring into an unrelated directory.
 set(_PULP_VELLUM_IN_TREE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+if(DEFINED PULP_ROOT_DIR AND NOT _PULP_VELLUM_IN_TREE_DIR STREQUAL PULP_ROOT_DIR)
+    message(FATAL_ERROR
+        "PulpVellumUiInTree.cmake must be included from PULP_ROOT_DIR='${PULP_ROOT_DIR}', "
+        "but CMAKE_CURRENT_SOURCE_DIR is '${_PULP_VELLUM_IN_TREE_DIR}'")
+endif()
 
 # <dir>|<reason>. Vellum provides what each directory provides.
 set(PULP_VELLUM_IN_TREE_SKIPPED_UI_DIRS

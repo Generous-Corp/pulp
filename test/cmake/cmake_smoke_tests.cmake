@@ -9,6 +9,14 @@ add_test(NAME cmake-ios-hostapp-contract
 set_tests_properties(cmake-ios-hostapp-contract PROPERTIES
     LABELS "cmake;ios" TIMEOUT 60)
 
+# ctest hides test windows under both Pulp's and Vellum's names for the setting.
+add_test(NAME cmake-test-offscreen-environment
+    COMMAND ${CMAKE_COMMAND}
+        "-DINCLUDE_FILE=${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestOffscreen.cmake"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check_test_offscreen_environment.cmake")
+set_tests_properties(cmake-test-offscreen-environment PROPERTIES
+    LABELS "cmake" TIMEOUT 30)
+
 # iOS AUv3 helper configure smoke (macOS host only; skipped when iOS SDK absent).
 # A fresh checkout pays the FetchContent bootstrap cost (~5–7 min on CI macs).
 # Local self-hosted runners can exceed that during cache churn, so leave
@@ -71,6 +79,9 @@ if(APPLE AND NOT PULP_IOS)
         # before Xcode finishes generating. The shell script's internal
         # timeouts are tighter (600s configure + 1500s build).
         TIMEOUT 2700
+        # A from-scratch Xcode build (no ccache there): without this ctest
+        # runs other tests on its cores and it misses its own build limit.
+        PROCESSORS 4
         # Tagged `slow` for fast-CI exclusion: a fresh-cache
         # configure spends ~3 minutes downloading + unpacking iOS-leg
         # FetchContent sources before the actual smoke fires. Full-CI
@@ -350,6 +361,14 @@ if(APPLE)
         TIMEOUT 60
         SKIP_RETURN_CODE 77
         SKIP_REGULAR_EXPRESSION "SKIPPED: cmake-auv3-host-scan-order needs ninja")
+    # A bundle that embeds another image carries that image's notices.
+    add_test(NAME cmake-notices-embedded-bundles
+        COMMAND ${CMAKE_COMMAND}
+            -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DFIXTURE_DIR=${CMAKE_CURRENT_BINARY_DIR}/notices-embedded-bundles
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_notices_embedded_bundles.cmake)
+    set_tests_properties(cmake-notices-embedded-bundles PROPERTIES
+        LABELS "cmake;auv3;ship" TIMEOUT 120)
 endif()
 # Toggling pulp_add_binary_data(COMPRESS) in an existing Makefile build dir
 # regenerates the embedded source without a clean reconfigure.
@@ -383,6 +402,12 @@ add_test(NAME cmake-fetchcontent-base-dir
 set_tests_properties(cmake-fetchcontent-base-dir PROPERTIES
     LABELS "cmake;fetchcontent;windows;issue-4039"
     TIMEOUT 30)
+add_test(NAME cmake-install-skia-tree-native-path
+    COMMAND ${CMAKE_COMMAND} -P
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_install_skia_tree_native_path.cmake)
+set_tests_properties(cmake-install-skia-tree-native-path PROPERTIES
+    LABELS "cmake;install;windows"
+    TIMEOUT 60)
 # wgpu-native runtime archives are used only when their SHA-256 matches the
 # manifest pin: a wrong digest, a tampered shared cache, or a download under
 # FETCHCONTENT_FULLY_DISCONNECTED is refused. file:// fixtures, no network.
@@ -606,6 +631,7 @@ set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
 add_test(NAME cmake-gpu-audio-sdk-consumer
     COMMAND ${CMAKE_COMMAND}
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+        "-DNM=${CMAKE_NM}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_sdk_consumer.cmake)
 set_tests_properties(cmake-gpu-audio-sdk-consumer PROPERTIES
     LABELS "cmake;sdk;gpu-audio;clap;slow"
@@ -621,6 +647,9 @@ add_test(NAME cmake-pulp-install-layout
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
         -DPULP_EXPECT_GPU_CLI=$<BOOL:$<TARGET_EXISTS:pulp-cli>>
         -DPULP_EXPECT_RUST_CLI=$<BOOL:$<TARGET_EXISTS:pulp-rust-cli>>
+        -DPULP_HAS_VELLUM=$<BOOL:$<TARGET_EXISTS:pulp-vellum>>
+        -DPULP_HAS_VELLUM_AUDIO=$<BOOL:$<TARGET_EXISTS:pulp-vellum-audio>>
+        -DPULP_HAS_VELLUM_COMPONENTS=$<BOOL:$<TARGET_EXISTS:pulp-vellum-components>>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_pulp_install_layout.cmake)
 set_tests_properties(cmake-pulp-install-layout PROPERTIES
     # `slow`: runs `cmake --install` from this build into a
@@ -677,6 +706,7 @@ if(TARGET pulp-rt-allocation-probe)
         set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
             LABELS "cmake;sdk"
             PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
+            RESOURCE_LOCK pulp_sdk_install
             COST 60
             TIMEOUT 600)
     endif()
@@ -762,6 +792,7 @@ if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT AND NOT _pulp_retired)
     set_tests_properties(cmake-view-audio-sdk-consumer PROPERTIES
         LABELS "${_view_audio_sdk_consumer_labels}"
         PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
+        RESOURCE_LOCK pulp_sdk_install
         COST 60
         TIMEOUT 600)
 endif()
@@ -841,6 +872,7 @@ if(PULP_ENABLE_INSPECTOR)
                 LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
                 PULP_SELECT_WITH_TARGETS
                     "pulp-sdk-install-dependencies;pulp-test-control-broker-daemon"
+                RESOURCE_LOCK pulp_sdk_install
                 COST 60
                 TIMEOUT 300)
         endif()
@@ -864,6 +896,7 @@ if(PULP_ENABLE_INSPECTOR)
             LABELS "cmake;sdk;inspect;control;headless"
             # The test installs the whole SDK, so a targeted build needs its archives.
             PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
+            RESOURCE_LOCK pulp_sdk_install
             COST 30)
     endif()
 
@@ -1264,6 +1297,10 @@ if(UNIX)
     # It cannot mask a hang: every subprocess the script spawns is a bounded
     # shell, awk, or sed invocation, with no network, sleep, or polling.
     set_tests_properties(pulp-installer-mcp-contract PROPERTIES TIMEOUT 120)
+    add_test(NAME pulp-installer-checksums
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_installer_checksums.sh)
+    set_tests_properties(pulp-installer-checksums PROPERTIES
+        LABELS "tooling;installer" TIMEOUT 120)
     add_test(NAME install-control-broker-activation
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_install_control_broker_activation.sh)
     set_tests_properties(install-control-broker-activation PROPERTIES

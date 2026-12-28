@@ -30,6 +30,15 @@ class SharedIoComputePlan {
         std::uint64_t calibration_max_age_ns = 0;
         std::string calibration_source_revision;
     };
+    // Stream tickets alone cannot distinguish two arenas or a repeated
+    // sequence in the same epoch. Keep the extra identity local to the plan.
+    struct SlotTicket : SharedIoSubmissionTicket {
+        std::uint64_t arena_id = 0;
+        std::uint64_t slot_generation = 0;
+        std::uint32_t slot = 0;
+
+        friend bool operator==(const SlotTicket&, const SlotTicket&) = default;
+    };
     struct SubmitToken {
         SharedIoSlotLedger::SlotToken slot;
         std::uint64_t deadline_ns = 0;
@@ -38,14 +47,15 @@ class SharedIoComputePlan {
         std::uint64_t predicted_ns = 0;
         // Captured from the slot at admission; the completion is checked
         // against it rather than against whatever epoch is current then.
-        SharedIoSubmissionTicket ticket{};
+        SlotTicket ticket{};
 
         static SubmitToken admit(const SharedIoSlotLedger::SlotToken& slot,
                                  std::uint64_t deadline_ns = 0) noexcept {
             SubmitToken token;
             token.slot = slot;
             token.deadline_ns = deadline_ns;
-            token.ticket = admit_submission(slot.preparation_epoch, slot.stream_sequence);
+            token.ticket = {admit_submission(slot.preparation_epoch, slot.stream_sequence),
+                            slot.arena_id, slot.slot_generation, slot.slot};
             return token;
         }
     };
@@ -71,6 +81,7 @@ class SharedIoComputePlan {
         std::uint64_t predicted_ns = 0;
         SharedIoCalibrationIdentity calibration_identity;
         SharedIoCalibrationProvenance provenance;
+        const SharedIoCalibrationProvenance* provenance_ref = nullptr;
         bool provider_authenticated = false;
         bool synchronized = false;
         bool predictor_underestimate = false;
@@ -159,6 +170,14 @@ class SharedIoComputePlan {
             return {};
         std::vector<LifecycleReceipt> result(lifecycle_receipts_.begin(),
                                              lifecycle_receipts_.end());
+        // The caller may keep these receipts longer than this plan. Any copy
+        // here can throw, so only the caller's records change until all are
+        // done; a failed call leaves every receipt for the next one.
+        for (auto& receipt : result) {
+            if (receipt.provenance_ref != nullptr)
+                receipt.provenance = *receipt.provenance_ref;
+            receipt.provenance_ref = nullptr;
+        }
         lifecycle_receipts_.clear();
         return result;
     }
@@ -170,7 +189,8 @@ class SharedIoComputePlan {
         for (const auto& receipt : lifecycle_receipts_) {
             SharedIoCalibrationObservation observation;
             observation.identity = receipt.calibration_identity;
-            observation.provenance = receipt.provenance;
+            observation.provenance =
+                receipt.provenance_ref != nullptr ? *receipt.provenance_ref : receipt.provenance;
             observation.generation = receipt.generation;
             observation.sequence = receipt.sequence;
             observation.worker_ns =
@@ -211,7 +231,8 @@ class SharedIoComputePlan {
     bool discard_completion(const Completion&) noexcept;
     // Host/quiescent only. Reuses the persistent slot allocations while
     // advancing epoch identity, so prior completion/token records are stale.
-    bool reprime_when_quiescent() noexcept;
+    bool
+    reprime_when_quiescent(SharedIoHistoryPolicy history = SharedIoHistoryPolicy::Reset) noexcept;
     bool release_output(const SharedIoArena::ReleaseRecord&) noexcept;
     bool release() noexcept {
         const bool released = arena_.release();
@@ -228,14 +249,32 @@ class SharedIoComputePlan {
 
   private:
     struct Pending {
+        enum class State {
+            Idle,
+            Acquired,
+            Submitted,
+            // The provider retired the exact token, but the completion record
+            // has not yet been placed in the plan's delivery ring.
+            TerminalPending,
+            // The record is in the ring and may be consumed by pop_completion().
+            TerminalQueued,
+            // pop_completion() transferred this exact record to its caller.
+            TerminalDelivered,
+        };
         SubmitToken token;
-        bool active = false;
+        std::optional<Completion> completion;
+        State state = State::Idle;
     };
+    Pending* matching(const SubmitToken&, Pending::State) noexcept;
+    bool enqueue_pending_completion(Pending&) noexcept;
+    void enqueue_pending_completions() noexcept;
     static void on_terminal(void* context, const SharedIoSlotLedger::SlotToken& token,
                             SharedIoArena::CompletionStatus status) noexcept;
     void record_terminal(const SharedIoSlotLedger::SlotToken& token,
                          SharedIoArena::CompletionStatus status) noexcept;
     void record_calibration(LifecycleReceipt&) noexcept;
+    bool service_identity_matches() const noexcept;
+    void invalidate_calibration() noexcept;
     LifecycleReceipt* receipt_for(const SharedIoSlotLedger::SlotToken&) noexcept;
 
     SharedIoArena arena_;
@@ -244,10 +283,12 @@ class SharedIoComputePlan {
     SharedIoCalibrationIdentity calibration_identity_;
     SharedIoCalibrationProvenance calibration_provenance_;
     SharedIoProviderIdentity provider_identity_snapshot_;
+    SharedIoProviderIdentity service_identity_snapshot_;
     bool authenticated_calibration_ = false;
     std::uint64_t calibration_max_age_ns_ = 0;
     bool provider_authenticated_ = false;
     std::uint64_t last_calibration_ns_ = 0;
+    bool service_identity_bound_ = false;
     std::vector<Pending> pending_;
     std::vector<Completion> completions_;
     std::vector<LifecycleReceipt> lifecycle_receipts_;

@@ -21,6 +21,9 @@ from pulp_ui_deletion_inventory import (
     render_summary,
 )
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 
 LEGACY_ROWS = {
     "core/canvas", "core/render", "core/view", "core/view/js",

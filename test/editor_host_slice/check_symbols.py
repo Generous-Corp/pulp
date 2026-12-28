@@ -714,7 +714,9 @@ def symbols(binary: Path, *, defined: bool, exported_only: bool = False) -> dict
 
 
 def demangle(names: list[str]) -> dict[str, str]:
-    output = subprocess.run(["c++filt"], input="\n".join(names), check=True,
+    # The names are Mach-O names, with one leading underscore more than the ABI's.
+    # Apple's c++filt strips it by default; GNU c++filt has to be told to.
+    output = subprocess.run(["c++filt", "--strip-underscore"], input="\n".join(names), check=True,
                             capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
     return dict(zip(names, output, strict=True))
 

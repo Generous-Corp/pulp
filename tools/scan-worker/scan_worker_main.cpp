@@ -10,6 +10,7 @@
 // it can add the bundle to its ScanBlacklist — see
 // core/host/include/pulp/host/scan_blacklist.hpp.
 //
+#include <pulp/host/detail/plugin_path.hpp>
 #include <pulp/host/scanner.hpp>
 #include <pulp/runtime/log.hpp>
 
@@ -135,8 +136,10 @@ bool write_all(int fd, const std::string& text) {
 // depending on sort order.
 fs::path normalized_bundle_path(const std::string& path) {
     std::error_code ec;
-    auto absolute = fs::absolute(fs::path(path), ec);
-    if (ec) return fs::path(path).lexically_normal();
+    const auto native = pulp::host::detail::plugin_path_from_utf8(path);
+    auto absolute = fs::absolute(native, ec);
+    if (ec)
+        return native.lexically_normal();
     return absolute.lexically_normal();
 }
 
@@ -146,12 +149,20 @@ bool same_bundle_path(const std::string& lhs, const std::string& rhs) {
 
 } // namespace
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     if (argc != 2) {
         std::fprintf(stderr, "usage: pulp-scan-worker <path-to-plugin-bundle>\n");
         return 2;
     }
+#ifdef _WIN32
+    const auto path = pulp::host::detail::plugin_path_to_utf8(argv[1]);
+#else
     const std::string path = argv[1];
+#endif
 
     // Pick the scanner by file extension and keep the parent in charge of
     // format routing. Exactly this bundle runs in this process: scanning its

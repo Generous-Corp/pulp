@@ -506,6 +506,33 @@ TEST_CASE("shared convolution session retains a failed preparation until its dra
     CHECK(replacement_state->program_released);
 }
 
+TEST_CASE("shared convolution session does not reopen a program after release refusal",
+          "[gpu_audio][shared_io][session][lifecycle][negative]") {
+    auto state = std::make_shared<State>();
+    Session session;
+    auto provider = make_provider(state);
+    auto* provider_control = provider.get();
+    auto program = std::make_unique<FakeProgram>(*provider_control, state);
+    auto* program_control = program.get();
+    REQUIRE(session.prepare(
+        {std::move(provider), std::move(program)},
+        {.pipeline = {.capacity = 3, .channels = 1, .block_size = 2, .fft_size = 2, .ir_length = 1},
+         .slots = 1}));
+
+    // The first teardown reaches a quiescent provider but the prepared
+    // program refuses release. The arena must retain the transaction and
+    // refuse reprime until the same release succeeds.
+    program_control->allow_release = false;
+    CHECK_FALSE(session.release());
+    CHECK_FALSE(session.fence_and_reprime());
+    CHECK_FALSE(state->program_released);
+
+    program_control->allow_release = true;
+    REQUIRE(session.release());
+    CHECK(state->program_released);
+    CHECK(state->program_destroyed);
+}
+
 TEST_CASE("shared convolution session releases its prepared program before provider slots",
           "[gpu_audio][shared_io][session][lifecycle]") {
     Fixture fixture;

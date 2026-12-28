@@ -609,10 +609,11 @@ logs instead of increasing the cap to accommodate sample data.
 
 ## Tests render offscreen by default; a visible window is opt-in
 
-ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set from the root
-`CMakeLists.txt` through a `TEST_INCLUDE_FILES` script, honoring a value the
-caller already exported). Under it the window hosts, popup panels and test
-fixtures order their window in through `pulp::platform::order_in_window`
+ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set by
+`tools/cmake/PulpTestOffscreen.cmake`, honoring a value the caller already
+exported). CTest forwards the settings under Vellum's names for Vellum
+popup panels and test fixtures that read them. Pulp window hosts, popup panels
+and test fixtures order their windows in through `pulp::platform::order_in_window`
 (`core/platform/include/pulp/platform/test_visibility.hpp`): the window is
 fully transparent, click-through, ordered back and never activates the app, so
 compositing, occlusion and drawable acquisition stay real but nothing reaches
@@ -629,5 +630,6 @@ Both window hosts also pick their Dock role through
 Regular otherwise. A hard-coded `NSApplicationActivationPolicyRegular` in a
 host's event loop gives every test and hand-run probe a Dock icon and an
 app-switcher entry, which reads to someone at the desk as an app popping up.
-Headless probes outside ctest should set `PULP_TEST_OFFSCREEN=1` themselves, or
+Headless probes outside ctest should set `PULP_TEST_OFFSCREEN=1` (and
+`VELLUM_TEST_OFFSCREEN=1` with Vellum's UI) themselves, or
 set `NSApplicationActivationPolicyProhibited` before their first window.

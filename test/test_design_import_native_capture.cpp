@@ -86,10 +86,15 @@ TEST_CASE("serialized DesignIR resolves portable capture assets from its documen
     fs::create_directories(document_directory / "assets");
     fs::create_directories(other_directory);
 
-    View source;
-    source.set_background_color(Color::rgba8(204, 32, 64, 255));
-    const auto source_png = render_to_png(
-        source, 16, 16, 2.0f, ScreenshotBackend::skia);
+    // A solid panel passes even when a second origin conversion flips it.
+    struct Panel final : View {
+        void paint(pulp::canvas::Canvas& canvas) override {
+            canvas.set_fill_color(Color::rgba8(204, 32, 64, 255));
+            canvas.fill_rect(0, 0, 8, 8);
+        }
+    } source;
+    source.set_background_color(Color::rgba8(16, 32, 80, 255));
+    const auto source_png = render_to_png(source, 16, 16, 2.0f, ScreenshotBackend::skia);
     REQUIRE_FALSE(source_png.empty());
     {
         std::ofstream output(
@@ -141,13 +146,43 @@ TEST_CASE("serialized DesignIR resolves portable capture assets from its documen
             (document_directory / "assets/browser.png")
                 .lexically_normal()
                 .generic_string());
-    const auto reloaded_png = render_to_png(
-        *root, 16, 16, 2.0f, ScreenshotBackend::skia);
-    REQUIRE_FALSE(reloaded_png.empty());
-    const auto comparison =
-        compare_screenshots(source_png, reloaded_png);
-    REQUIRE(comparison.valid);
-    CHECK(comparison.similarity == 1.0f);
+    // A browser panel smaller than the viewport clips a translated child.
+    // Its top-left corner must keep the same pixels as the full backing.
+    DesignIR panel;
+    panel.root.type = "frame";
+    panel.root.style.position = "relative";
+    panel.root.style.overflow = "hidden";
+    panel.root.style.width = 8.0f;
+    panel.root.style.height = 4.0f;
+    auto& backing = panel.root.children.emplace_back(reloaded.root);
+    backing.style.position = "absolute";
+    backing.style.left = -3.0f;
+    backing.style.top = -1.0f;
+    backing.style.object_fit = "fill";
+    auto cropped = build_native_view_tree(panel, reloaded.asset_manifest,
+                                          {.asset_base_directory = document_directory});
+    REQUIRE(cropped);
+    const auto expected = crop_png(source_png, 6, 2, 16, 8);
+    const auto opposite = crop_png(source_png, 6, 22, 16, 8);
+    const auto control = compare_screenshots(expected, opposite);
+    REQUIRE(control.valid);
+    REQUIRE(control.similarity < 0.5f);
+
+    const auto check = [&](ScreenshotBackend backend) {
+        CAPTURE(static_cast<int>(backend));
+        const auto full =
+            compare_screenshots(source_png, render_to_png(*root, 16, 16, 2.0f, backend));
+        REQUIRE(full.valid);
+        CHECK(full.similarity == 1.0f);
+        const auto clip =
+            compare_screenshots(expected, render_to_png(*cropped, 8, 4, 2.0f, backend));
+        REQUIRE(clip.valid);
+        CHECK(clip.similarity == 1.0f);
+    };
+    check(ScreenshotBackend::skia);
+#if defined(__APPLE__)
+    check(ScreenshotBackend::coregraphics);
+#endif
 }
 
 namespace {
