@@ -25,7 +25,8 @@ inline constexpr std::uint64_t kA2MinimumPacedCallbacks = 10'000;
 inline constexpr std::uint64_t kA2ReservePercent = 20;
 
 // Pulp cannot count the instances in other processes, so fewer than this many
-// are admitted only on evidence for this many.
+// are admitted only on evidence for this many, together with the single-instance
+// cells of the same host rate.
 inline constexpr std::uint32_t kA2LeastInstances = 4;
 
 // The first blocks of a new session take several times as long as the rest. The

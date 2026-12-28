@@ -17,6 +17,12 @@
 
 namespace pulp::gpu_audio::detail {
 
+// What runs here now, as a record must name it. The node and the calibration
+// command both use this, so they cannot disagree. Without an identity the GPU
+// fields stay empty. Host thread.
+A2CalibrationTarget a2_running_target(const GpuA2Session::Config&,
+                                      const GpuA2SessionAccess::Identity* gpu);
+
 /// Serialized worker-side adapter for one provider-owned A2 causal stream.
 /// The node remains responsible for CPU shadow priming and realtime delivery.
 /// This class never runs on the audio callback and never performs a blocking

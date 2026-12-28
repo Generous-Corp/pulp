@@ -54,6 +54,15 @@ a late result ends GPU delivery until the next `prepare()`. The CPU model plays
 in all these cases, and `GpuNeuralRealtimeNode::a2_status()` names the first
 cause.
 
+`pulp-gpu-a2-calibrate` measures a Mac and writes the record. It drives
+`GpuA2Session` directly at the host's real callback rate and compares every
+block with the CPU model. It fails on staged memory, a missing GPU or a build
+without a clean source stamp. It does not measure the node's own worker thread.
+While a plug-in runs, the deadline check on each block covers that part.
+Every host rate and buffer size is measured with four instances, which stand for
+one to four, and every rate also with one, which can be slower than four. If one
+instance fails, or was not measured, A2 stays on the CPU model at that rate.
+
 No measured record exists yet, and a library built without
 `PULP_GPU_AUDIO_STAMP_SOURCE` refuses every record. So no product runs A2 on the
 GPU today.
