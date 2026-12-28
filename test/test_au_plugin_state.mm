@@ -5853,6 +5853,19 @@ void require_au_v2_dirty_notices(pulp::format::ProcessorFactory factory) {
     au.publish_state_dirty();
     CHECK(au.present_preset == 2);
 
+    // A gesture that never ends, as when the host closes the editor mid-drag,
+    // delays each notice and silences none.
+    store->begin_gesture(1);
+    for (int stuck = 3; stuck <= 4; ++stuck) {
+        processor->flag_state_dirty();
+        for (int i = 0; i < pulp::format::detail::StateDirtyWatch::kMaxHeldTakes; ++i)
+            au.publish_state_dirty();
+        CHECK(au.present_preset == stuck - 1);
+        au.publish_state_dirty();
+        CHECK(au.present_preset == stuck);
+    }
+    store->end_gesture(1);
+
     // A load leaves the flag alone: whatever is raised before it, inside it or
     // on another thread meanwhile is reported after it, once.
     CFPropertyListRef saved = nullptr;
@@ -6140,6 +6153,16 @@ TEST_CASE("AU v3 tells the host about non-parameter state changes", "[au][auv3][
         [unit pulpStore]->end_gesture(1);
         [unit pulpPublishStateDirty];
         CHECK(document->changes == 2);
+
+        // A gesture that never ends delays the notice and does not silence it.
+        [unit pulpStore]->begin_gesture(1);
+        processor->flag_state_dirty();
+        for (int i = 0; i < pulp::format::detail::StateDirtyWatch::kMaxHeldTakes; ++i)
+            [unit pulpPublishStateDirty];
+        CHECK(document->changes == 2);
+        [unit pulpPublishStateDirty];
+        CHECK(document->changes == 3);
+        [unit pulpStore]->end_gesture(1);
 
         NSDictionary<NSString*, id>* saved = [unit fullState];
         // An AUv3 dictionary from another producer carries no Pulp payload;

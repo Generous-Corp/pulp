@@ -207,17 +207,6 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     [self rebuildEditorIfReady];
 }
 
-// The create_view() editor is closing or hidden. Mid-drag, its knob may never
-// see the mouse-up, so end the gesture for it: the host's automation record and
-// the unsaved-state notice both wait for open gestures. A contract editor ends
-// its own. Main thread, while _processor is alive.
-- (void)releaseHeldGestures {
-#if PULP_AUV3_VIEW_EDITOR
-    if (_bridge && _processor)
-        _processor->state().release_open_gestures();
-#endif
-}
-
 - (void)setAudioUnit:(AUAudioUnit *)audioUnit {
     if (_audioUnit == audioUnit) return;
     // Keep the previous unit alive until the main queue has unregistered the
@@ -242,7 +231,6 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     void (^rebuild)(void) = ^{
         (void)previousAudioUnit;  // captured to preserve processor lifetime
         if (self->_processor) {
-            [self releaseHeldGestures];
             self->_processor->set_editor_resize_handler(
                 (const void *)self, nullptr);
             self->_processor = nullptr;
@@ -317,7 +305,6 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     // → bridge) so we can rebuild against a fresh ViewBridge. Clear any prior
     // editor→host resize handler before the bridge / host it captures die.
     if (_processor) {
-        [self releaseHeldGestures];
         _processor->set_editor_resize_handler((const void *)self, nullptr);
     }
     [self closeContractEditor];
@@ -670,8 +657,6 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
     // AppKit sends appearance callbacks on the main thread, where the host
     // renders. A trim from any other thread would race a frame, so skip it.
 #if PULP_AUV3_VIEW_EDITOR
-    if ([NSThread isMainThread])
-        [self releaseHeldGestures];
     if (_viewHost && [NSThread isMainThread])
         _viewHost->release_gpu_caches();
 #endif
@@ -706,7 +691,6 @@ static constexpr int64_t kInitialSizeSyncIntervalMs = 60;
       // Same reasoning for the editor→host resize handler: it captures self
       // unretained and touches _viewHost (destroyed below).
       if (self->_processor) {
-          [self releaseHeldGestures];
           self->_processor->set_editor_resize_handler((const void*)self, nullptr);
           self->_processor = nullptr;
       }

@@ -171,8 +171,8 @@ PulpAUInstrument::PulpAUInstrument(AudioComponentInstance ci, std::unique_ptr<Pr
                                                ui_push_listener_);
             state_dirty_.start(*processor_, [this] {
                 // A PresentPreset notice during a gesture can end the host's
-                // automation write, so wait for the gesture to close.
-                if (store_.open_gesture_count() != 0 || !state_dirty_.take())
+                // automation write, so take() waits a while for it to close.
+                if (!state_dirty_.take(store_.open_gesture_count() != 0))
                     return;
                 // Apple documents no "state changed" notice. ClassInfo is the saved
                 // state; some hosts act only on PresentPreset.

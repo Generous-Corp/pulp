@@ -80,11 +80,14 @@ class StateDirtyWatch {
         std::mutex dirty; ///< never held across a host call
         std::function<bool()> pending;
         std::function<bool()> consume;
+        int held = 0; ///< takes refused in a row because of an open gesture
         std::uint64_t backend = 0;
     };
 
   public:
     static constexpr int kPollIntervalMs = 100;
+    /// About ten seconds of polls.
+    static constexpr int kMaxHeldTakes = 100;
 
     StateDirtyWatch() : state_(std::make_shared<State>()) {}
     ~StateDirtyWatch() {
@@ -123,8 +126,18 @@ class StateDirtyWatch {
     }
 
     /// Clear the flag and report whether the host should hear of it.
-    bool take() {
+    ///
+    /// `gesture_open` leaves the flag for a later poll, for hosts whose
+    /// automation write the notice would interrupt. That ends after
+    /// kMaxHeldTakes: a gesture whose mouse-up never came, because its editor
+    /// was closed or hidden first, must not silence every later change.
+    bool take(bool gesture_open = false) {
         std::lock_guard<std::mutex> lock(state_->dirty);
+        if (gesture_open && state_->held < kMaxHeldTakes) {
+            ++state_->held;
+            return false;
+        }
+        state_->held = 0;
         return state_->consume && state_->consume();
     }
 

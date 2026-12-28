@@ -2520,7 +2520,7 @@ struct PulpWeakUnit {
 // the saved state, with currentPreset for hosts that only follow that.
 - (void)pulpReportStateDirty {
     // As in AU v2, a preset notice must not interrupt an automation gesture.
-    if (_bridge.store.open_gesture_count() != 0 || !_stateDirty.take())
+    if (!_stateDirty.take(_bridge.store.open_gesture_count() != 0))
         return;
     [self willChangeValueForKey:@"fullState"];
     [self willChangeValueForKey:@"fullStateForDocument"];
