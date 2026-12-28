@@ -855,11 +855,8 @@ OSStatus save_pulp_state(state::StateStore& store,
 /// while the unit is initialized and rendering, and
 /// `Processor::deserialize_plugin_state()` is documented as running with the
 /// audio thread stopped.
-OSStatus restore_pulp_state(state::StateStore& store,
-                            Processor& processor,
-                            StateRestoreGate& gate,
-                            CFPropertyListRef plist,
-                            bool* out_applied = nullptr,
+OSStatus restore_pulp_state(state::StateStore& store, Processor& processor, StateRestoreGate& gate,
+                            CFPropertyListRef plist, bool* out_applied = nullptr,
                             bool* out_payload_omitted = nullptr);
 
 // ── MIDI output callback publishing ──────────────────────────────────────

@@ -596,14 +596,14 @@ std::unique_ptr<pulp::format::Processor> create_many_param_processor() {
 }
 
 class OwnedRestoreEffect : public pulp::format::au::PulpAUEffect {
-public:
+  public:
     using PulpAUEffect::PulpAUEffect;
 
-protected:
+  protected:
     OSStatus restore_owned_plugin_state(CFPropertyListRef) override {
         pulp::format::au::PulpEditorContext context{};
-        REQUIRE(GetProperty(pulp::format::au::kPulpEditorContextProperty,
-                            kAudioUnitScope_Global, 0, &context) == noErr);
+        REQUIRE(GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global, 0,
+                            &context) == noErr);
         REQUIRE(context.processor != nullptr);
         auto* processor = static_cast<pulp::format::Processor*>(context.processor);
         processor->flag_state_dirty();
@@ -5540,8 +5540,8 @@ TEST_CASE("AU v2 class-info owner restore suppresses its post-base dirty flag",
     OwnedRestoreEffect loader(nullptr, create_many_param_processor);
     REQUIRE(loader.RestoreState(saved) == noErr);
     pulp::format::au::PulpEditorContext context{};
-    REQUIRE(loader.GetProperty(pulp::format::au::kPulpEditorContextProperty,
-                               kAudioUnitScope_Global, 0, &context) == noErr);
+    REQUIRE(loader.GetProperty(pulp::format::au::kPulpEditorContextProperty, kAudioUnitScope_Global,
+                               0, &context) == noErr);
     REQUIRE(context.processor != nullptr);
     auto* processor = static_cast<pulp::format::Processor*>(context.processor);
     CHECK_FALSE(processor->state_dirty_pending());

@@ -221,8 +221,10 @@ public:
     Float64 GetTailTime() override;
     Float64 GetLatency() override;
 
-protected:
-    virtual OSStatus restore_owned_plugin_state(CFPropertyListRef) { return noErr; }
+  protected:
+    virtual OSStatus restore_owned_plugin_state(CFPropertyListRef) {
+        return noErr;
+    }
 
     /// Drain host-facing name changes on the caller's control/main thread.
     void publish_parameter_display_changes();
