@@ -14987,6 +14987,21 @@ push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
 
+A reviewer of a pull request that changes `pulp.lock` runs
+`python3 tools/ci/vellum_pin_check.py evidence --pr <n> --ghread` from a checkout
+of `main` and approves the pin only when it exits 0. It finds the run of
+`vellum-pin-check.yml` for the exact current head. That workflow is
+`pull_request_target`, so its definition and scripts are main's; it merges the
+head into main, reads the committed lock from the merge, and proves each pin
+against the immutable release. Do not go by the name `vellum-pin-matches-release`
+in the check list: a workflow in the pull request can post a check of any name.
+Missing evidence is a hold, and so is release evidence copied into the lock or
+the pull request. A pull request older than the workflow gets its first run at
+its next push or when it is reopened.
+
+The check refuses a lock that drops a platform main pins. If that is meant, a
+maintainer adds the label `vellum-platform-removal` and re-runs the job.
+
 ## Commit IDs are 40 or 64 hex
 
 The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.

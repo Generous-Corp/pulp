@@ -476,6 +476,38 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("render_toolchain.lock_digest", str(caught.exception))
         self.assertEqual(self.tree.snapshot(), before)
 
+    def test_check_accepts_only_a_lock_that_matches_the_release_and_writes_nothing(self) -> None:
+        self.pin_fake_release()
+        good = self.tree.snapshot()
+        lines: list[str] = []
+        self.assertEqual(plu.anchor_only(self.tree.root, FakeFetcher(), log=lines.append, check=True), NEW_TAG)
+        for value in (NEW_SHA, sha(SDK_BYTES), manifest_digest(SDK_BYTES), sha(b"gpu bytes"), sha(renderer_lock())):
+            self.assertIn(value, "\n".join(lines))
+        for where, message in (
+                (("vellum", "sha"), "no longer matches the lock"),
+                (("vellum", "sdk", "darwin-arm64", "digest"), "no longer matches the lock"),
+                (("vellum", "gpu_runtime", "darwin-arm64", "digest"), "no longer matches the lock"),
+                (("vellum", "sdk", "darwin-arm64", "manifest_digest"), "staging manifest does not match"),
+                (("render_toolchain", "lock_digest"), "render_toolchain.lock_digest")):
+            with self.subTest(where=where):
+                lock = json.loads(good["pulp.lock"])
+                entry = lock
+                for key in where[:-1]:
+                    entry = entry[key]
+                entry[where[-1]] = "0" * len(entry[where[-1]])
+                (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+                before = self.tree.snapshot()
+                with self.assertRaisesRegex(plu.Refusal, message):
+                    plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None, check=True)
+                self.assertEqual(self.tree.snapshot(), before)
+
+    def test_check_refuses_a_release_that_can_still_change(self) -> None:
+        self.pin_fake_release()
+        mutable = FakeFetcher()
+        mutable.immutable = False
+        with self.assertRaisesRegex(plu.Refusal, "immutable"):
+            plu.anchor_only(self.tree.root, mutable, log=lambda _line: None, check=True)
+
     def test_anchor_only_refuses_a_lock_whose_vellum_is_not_an_object(self) -> None:
         lock = json.loads(self.tree.read("pulp.lock"))
         lock["vellum"] = ["not", "an", "object"]
@@ -697,6 +729,26 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(plu.main(["--root", str(tree.root), "--tag", NEW_TAG,
                                        "--github-output", str(out)]), 0)
         self.assertEqual(out.read_text(encoding="utf-8"), f"tag={NEW_TAG}\n")
+
+    def test_check_exits_one_for_a_wrong_anchor_that_a_dry_run_only_reports(self) -> None:
+        tree = Tree(self)
+        lock = json.loads(tree.read("pulp.lock"))
+        lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA)
+        lock["vellum"]["sdk"]["darwin-arm64"] = {
+            "url": f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
+            "digest": sha(SDK_BYTES), "manifest_digest": "0" * 64}
+        lock["vellum"]["gpu_runtime"]["darwin-arm64"] = {"digest": sha(b"gpu bytes")}
+        lock["render_toolchain"]["lock_digest"] = sha(renderer_lock())
+        (tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        with mock.patch.object(plu, "Fetcher", lambda use_ghread=False: FakeFetcher()), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(plu.main(["--root", str(tree.root), "--anchor-only", "--dry-run"]), 0)
+            self.assertEqual(plu.main(["--root", str(tree.root), "--check"]), 1)
+            out = tree.root / "github_output"
+            with self.assertRaises(SystemExit) as refused:
+                plu.main(["--root", str(tree.root), "--check", "--github-output", str(out)])
+            self.assertEqual(refused.exception.code, 2)
+            self.assertFalse(out.exists())
 
     def test_updater_names_no_network_helper_beyond_the_fetcher(self) -> None:
         self.assertTrue(UPDATER.is_file())
