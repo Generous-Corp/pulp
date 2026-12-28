@@ -229,8 +229,8 @@ private:
 /// `host` is REAPER.
 inline void apply_host_callbacks_to_process_context(ProcessContext& ctx, const ausdk::AUBase& unit,
                                                     detail::PlayheadSnapshot& previous,
-                                                    UInt32 slice_offset = 0,
-                                                    HostType host = HostType::Unknown) noexcept {
+                                                    HostType host,
+                                                    UInt32 slice_offset = 0) noexcept {
     Float64 beat = 0.0;
     Float64 tempo = 0.0;
     if (unit.CallHostBeatAndTempo(&beat, &tempo) == noErr) {

@@ -911,7 +911,8 @@ TEST_CASE("LV2 slot resends time:Position when the host bar start moves",
     REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(1.0f, 1e-4f));
     REQUIRE_THAT(play(8.6), WithinAbs(3.0f, 1e-6f));
 
-    // The host stops reporting it.
+    // The host stops reporting it: no line counted from beat 0 replaces it.
     ctx.transport_validity.set(F::BarStart, false);
-    REQUIRE_THAT(play(8.7), WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(play(8.7), WithinAbs(3.0f, 1e-6f));
+    REQUIRE_THAT(slot->get_parameter(kSeenBarBeat), WithinAbs(1.0f, 1e-4f));
 }

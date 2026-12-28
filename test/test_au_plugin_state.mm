@@ -1540,7 +1540,7 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     pulp::format::detail::PlayheadSnapshot previous;
     auto first = pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(
-        first, effect, previous);
+        first, effect, previous, pulp::format::HostType::Unknown);
     REQUIRE_FALSE(first.transport_jump);
     REQUIRE_FALSE(first.should_reset_dsp_state());
     REQUIRE(first.position_samples == 0);
@@ -1560,7 +1560,7 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     auto continuous =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(
-        continuous, effect, previous);
+        continuous, effect, previous, pulp::format::HostType::Unknown);
     REQUIRE_FALSE(continuous.transport_jump);
     REQUIRE_FALSE(continuous.should_reset_dsp_state());
     REQUIRE(continuous.position_samples == kFrames);
@@ -1569,7 +1569,7 @@ TEST_CASE("AU v2 host callbacks mark transport jumps for processor reset",
     transport.beat = 64.0;
     auto jumped = pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(
-        jumped, effect, previous);
+        jumped, effect, previous, pulp::format::HostType::Unknown);
     REQUIRE(jumped.transport_jump);
     REQUIRE(jumped.should_reset_dsp_state());
     REQUIRE(jumped.position_samples == 4096);
@@ -1601,14 +1601,14 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     auto before_wrap =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(
-        before_wrap, effect, previous);
+        before_wrap, effect, previous, pulp::format::HostType::Unknown);
 
     transport.beat = 4.01;
     transport.sample_position = 96240.0;
     auto wrapped =
         pulp::format::au::make_render_process_context(48000.0, kFrames);
     pulp::format::au::apply_host_callbacks_to_process_context(
-        wrapped, effect, previous);
+        wrapped, effect, previous, pulp::format::HostType::Unknown);
     REQUIRE(wrapped.transport_jump);
     REQUIRE(wrapped.ordinary_loop_wrap);
     REQUIRE(wrapped.should_reset_dsp_state());
@@ -1618,7 +1618,8 @@ TEST_CASE("AU v2 host callbacks distinguish an ordinary cycle wrap from a seek",
     transport.beat = 6.0;
     transport.sample_position = 144000.0;
     auto seek = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(seek, effect, previous);
+    pulp::format::au::apply_host_callbacks_to_process_context(
+        seek, effect, previous, pulp::format::HostType::Unknown);
     REQUIRE(seek.transport_jump);
     REQUIRE_FALSE(seek.ordinary_loop_wrap);
     REQUIRE(seek.should_reset_stream_history());
@@ -1650,8 +1651,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         transport.tempo = tempo;
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE_FALSE(ctx.has_transport(TransportField::Tempo));
         REQUIRE(ctx.has_transport(TransportField::BeatPosition));
         REQUIRE(ctx.position_beats == 2.0);
@@ -1665,8 +1666,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
         transport.beat = beat;
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE_FALSE(ctx.has_transport(TransportField::BeatPosition));
         REQUIRE_FALSE(ctx.has_transport(TransportField::Bar));
         REQUIRE(std::isfinite(ctx.position_beats));
@@ -1680,8 +1681,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     {
         pulp::format::detail::PlayheadSnapshot overflow_previous;
         auto overflow = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(overflow, effect,
-                                                                  overflow_previous, kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            overflow, effect, overflow_previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE(std::isfinite(overflow.position_beats));
         REQUIRE_FALSE(overflow.has_transport(TransportField::BeatPosition));
         REQUIRE_FALSE(overflow.has_transport(TransportField::Bar));
@@ -1691,8 +1692,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     {
         pulp::format::detail::PlayheadSnapshot ordinary_previous;
         auto ordinary = pulp::format::au::make_render_process_context(48000.0, kFrames);
-        pulp::format::au::apply_host_callbacks_to_process_context(ordinary, effect,
-                                                                  ordinary_previous, kSliceOffset);
+        pulp::format::au::apply_host_callbacks_to_process_context(
+            ordinary, effect, ordinary_previous, pulp::format::HostType::Unknown, kSliceOffset);
         REQUIRE(ordinary.has_transport(TransportField::BeatPosition));
     }
 
@@ -1702,8 +1703,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     transport.tempo = 120.0;
     pulp::format::detail::PlayheadSnapshot previous_extreme;
     auto extreme = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(extreme, effect, previous_extreme,
-                                                              kSliceOffset);
+    pulp::format::au::apply_host_callbacks_to_process_context(
+        extreme, effect, previous_extreme, pulp::format::HostType::Unknown, kSliceOffset);
     REQUIRE(extreme.has_transport(TransportField::BeatPosition));
     REQUIRE_FALSE(extreme.has_transport(TransportField::Bar));
     REQUIRE(extreme.bar == 0);
@@ -1712,7 +1713,8 @@ TEST_CASE("AU v2 host callbacks leave a non-finite beat or tempo unknown",
     transport.beat = 2.0;
     pulp::format::detail::PlayheadSnapshot previous;
     auto ctx = pulp::format::au::make_render_process_context(48000.0, kFrames);
-    pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous, kSliceOffset);
+    pulp::format::au::apply_host_callbacks_to_process_context(
+        ctx, effect, previous, pulp::format::HostType::Unknown, kSliceOffset);
     REQUIRE(ctx.has_transport(TransportField::Tempo));
     REQUIRE(ctx.position_beats == 2.0 + 32.0 * 120.0 / (60.0 * 48000.0));
 }
@@ -1736,7 +1738,7 @@ TEST_CASE("AU v2 host callbacks publish the bar start the host reports",
         pulp::format::detail::PlayheadSnapshot previous;
         auto ctx = pulp::format::au::make_render_process_context(48000.0, 64);
         pulp::format::au::apply_host_callbacks_to_process_context(ctx, effect, previous,
-                                                                  slice_offset, host);
+                                                                  host, slice_offset);
         return ctx;
     };
 
@@ -5883,6 +5885,59 @@ TEST_CASE("AU v2 adapter publishes the runtime context before the first callback
     CHECK(g_au_runtime_seen.context.embedding == pulp::format::Embedding::plugin);
     // The in-process host's identifier, as the process-wide detection saw it.
     CHECK(g_au_runtime_seen.context.host_reported_name == pulp::format::detected_host_identifier());
+}
+
+TEST_CASE("AU v2 effect gives its processor no bar start in REAPER",
+          "[au][auv2][transport][bar-start][runtime-context]") {
+    ScopedFactoryRegistration registration(create_effect_processor);
+    // The bar start as the processor sees it, for a host with this bundle id.
+    const auto rendered = [](const char* bundle_id) {
+        ScopedAUHostEnv env(bundle_id);
+        pulp::format::reset_host_detection_for_test();
+        constexpr UInt32 kFrames = 64;
+        pulp::format::au::PulpAUEffect effect(nullptr);
+        effect.CreateElements();
+
+        AUv2TransportCallbackState transport;
+        transport.time_sig_numerator = 2.0f;
+        transport.time_sig_denominator = 2;
+        transport.beat = 21.0;
+        transport.measure_downbeat = 18.0;
+        HostCallbackInfo callbacks{};
+        callbacks.hostUserData = &transport;
+        callbacks.beatAndTempoProc = auv2_test_beat_and_tempo;
+        callbacks.musicalTimeLocationProc = auv2_test_musical_time;
+        callbacks.transportStateProc = auv2_test_transport_state;
+        REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global,
+                                           0, &callbacks, sizeof(callbacks)) == noErr);
+        REQUIRE(effect.DoInitialize() == noErr);
+
+        struct StereoBufferList {
+            AudioBufferList list;
+            AudioBuffer extra[1];
+        };
+        float samples[4][kFrames] = {};
+        StereoBufferList input{}, output{};
+        input.list.mNumberBuffers = output.list.mNumberBuffers = 2;
+        for (UInt32 channel = 0; channel < 2; ++channel) {
+            input.list.mBuffers[channel] = {1, kFrames * sizeof(float), samples[channel]};
+            output.list.mBuffers[channel] = {1, kFrames * sizeof(float), samples[2 + channel]};
+        }
+        AudioUnitRenderActionFlags flags = 0;
+        REQUIRE(effect.ProcessBufferLists(flags, input.list, output.list, kFrames) == noErr);
+        const auto context = g_last_effect_processor->last_context;
+        effect.DoCleanup();
+        return context;
+    };
+
+    using pulp::format::TransportField;
+    const auto logic = rendered("com.apple.logic10");
+    CHECK(logic.has_transport(TransportField::BarStart));
+    CHECK(logic.bar_start_beats == 18.0);
+    const auto reaper = rendered("com.cockos.reaper");
+    CHECK(reaper.has_transport(TransportField::BeatPosition));
+    CHECK_FALSE(reaper.has_transport(TransportField::BarStart));
+    pulp::format::reset_host_detection_for_test();
 }
 
 TEST_CASE("AU v3 adapter resolves the host per instance before the first callback",

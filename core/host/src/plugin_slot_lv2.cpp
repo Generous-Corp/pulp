@@ -1356,10 +1356,11 @@ class Lv2Slot final : public PluginSlot {
     }
 
     // time:Position goes out on the first block, when the play state, tempo,
-    // or meter changes, when the host's bar start moves or comes and goes, and
-    // when the position is not where the previous block left it (a locate or a
-    // loop wrap). A plug-in cannot count on to the next bar line by itself: the
-    // host may have changed meter there.
+    // or meter changes, when the host's bar start appears or moves, and when
+    // the position is not where the previous block left it (a locate or a loop
+    // wrap). A plug-in cannot count on to the next bar line by itself: the host
+    // may have changed meter there. A bar start that goes away sends nothing: a
+    // message then would carry a bar counted from beat 0 as if the host gave it.
     bool transport_needs_send(const format::ProcessContext& t) const {
         if (!transport_sent_ || t.transport_jump || t.transport_changed || t.tempo_changed ||
             t.time_sig_changed)
@@ -1367,9 +1368,8 @@ class Lv2Slot final : public PluginSlot {
         if (t.is_playing != last_playing_ || t.tempo_bpm != last_tempo_ ||
             t.time_sig_numerator != last_num_ || t.time_sig_denominator != last_den_)
             return true;
-        const bool has_bar_start = has_host_bar_start(t);
-        if (has_bar_start != last_has_bar_start_ ||
-            (has_bar_start && std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6))
+        if (has_host_bar_start(t) &&
+            (!last_has_bar_start_ || std::abs(t.bar_start_beats - last_bar_start_) > 1.0e-6))
             return true;
         return t.position_samples != expected_frame_;
     }
