@@ -39,11 +39,20 @@ ContractPlugView* ContractPlugView::create(PulpVst3Processor& owner, Processor& 
         return view->plugFrame->resizeView(view, &rect) == kResultTrue;
     };
     hooks.host_action = std::move(host_action);
+    // VST3 states every size through onSize.
+    hooks.host_states_every_size = true;
     view->session_ = ContractEditorSession::create(processor, store, factory, std::move(hooks));
     if (!view->session_) {
         view->owner_ = nullptr;
         view->release();
         return nullptr;
+    }
+    view->remembered_ = owner.remembered_editor_size();
+    if (view->remembered_->width != 0 && view->remembered_->height != 0) {
+        auto width = view->remembered_->width;
+        auto height = view->remembered_->height;
+        if (view->session_->constrain(width, height))
+            view->session_->set_size(width, height);
     }
     const auto size = view->session_->size();
     view->rect = ViewRect(0, 0, static_cast<int32>(size.width), static_cast<int32>(size.height));
@@ -252,6 +261,8 @@ tresult PLUGIN_API ContractPlugView::onSize(ViewRect* newSize) {
     bool snapped = false;
     if (!session_->set_host_size(width, height, snapped))
         return kResultFalse;
+    if (remembered_)
+        *remembered_ = {width, height};
     ViewRect applied(0, 0, static_cast<int32>(width), static_cast<int32>(height));
     const auto result = CPluginView::onSize(&applied);
     return result;

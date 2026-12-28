@@ -435,6 +435,7 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
         view.layer.backgroundColor = [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0].CGColor;
     }
     format::ContractEditorSession::HostHooks hooks;
+    hooks.host_sizes_parent_view = true;
     // Keys reach the container from AppKit, after its key-equivalent pass has
     // already shown them to the editor's own view.
     hooks.keys_after_native_pass = true;

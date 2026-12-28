@@ -432,7 +432,8 @@ ContractPlugView* open_contract_view(PulpVst3Processor& processor) {
 
 namespace pulp::format::vst3 {
 
-Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle) {
+Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle,
+                                     std::shared_ptr<RememberedEditorSize>) {
     ++g_legacy_views;
     return new LegacyMarkerView();
 }
@@ -511,6 +512,11 @@ TEST_CASE("VST3 opens, resizes and closes a contract editor, twice",
     // Reopen: a fresh editor sees the value the first one set.
     g_log.calls.clear();
     view = open_contract_view(processor);
+    // It opens at the size the host last gave the editor.
+    REQUIRE(view->getSize(&rect) == Steinberg::kResultTrue);
+    CHECK(rect.getWidth() == 200);
+    CHECK(rect.getHeight() == 150);
+    REQUIRE(g_log.saw("set_size:200x150"));
     REQUIRE(view->attached(fake_parent(), Steinberg::kPlatformTypeNSView) ==
             Steinberg::kResultTrue);
     REQUIRE(g_log.context->params().get(kGain) == 0.75f);

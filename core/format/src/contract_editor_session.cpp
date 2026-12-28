@@ -5,6 +5,7 @@
 #include <pulp/format/native_surface_host.hpp>
 
 #include <pulp/format/processor.hpp>
+#include <pulp/platform/view_fill.hpp>
 #include <pulp/format/value_channel_visual_port.hpp>
 #include <pulp/runtime/log.hpp>
 #include <pulp/runtime/trace.hpp>
@@ -343,13 +344,16 @@ ContractEditorSession::create(Processor& processor, state::StateStore& store,
 
 ContractEditorSession::ContractEditorSession(Processor& processor, state::StateStore& store,
                                              HostHooks hooks, IdleSource idle)
-    : idle_source_(idle), store_(store), port_(std::make_unique<StateStoreParamPort>(store)),
+    : idle_source_(idle), store_(store), host_states_every_size_(hooks.host_states_every_size),
+      host_sizes_parent_view_(hooks.host_sizes_parent_view),
+      port_(std::make_unique<StateStoreParamPort>(store)),
       context_(std::make_unique<Context>(*this, *port_, processor.editor_host_kind(),
                                          std::move(hooks), make_visual_port(processor))),
       snap_timer_(snap_timer_factory() ? snap_timer_factory()()
                                        : std::make_unique<MainThreadSnapTimer>()) {}
 
 ContractEditorSession::~ContractEditorSession() {
+    unfill_parent();
     stop_idle();
     cancel_snap_request();
     // Destroyed while attached: the host tore its window down without an
@@ -392,11 +396,49 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
     // and a host that attaches a hidden editor says so with visibility_changed.
     visible_ = true;
     attached_ = true;
+    fill_parent();
     start_idle();
     return true;
 }
 
+// The frame follows the editor's size as it is now, never the size that was
+// asked of it: an editor may clamp a request or refuse it.
+void ContractEditorSession::place_in_parent() {
+    if (!fill_ || !has_host_size_)
+        return;
+    const auto editor = size();
+    if (editor.width == 0 || editor.height == 0)
+        return;
+    fill_->set_larger_than_host(editor.width > host_width_ + 1 || editor.height > host_height_ + 1);
+    fill_->set_host_size(host_width_, host_height_, editor.width, editor.height);
+}
+
+// The editor's view can be replaced under the session (a logic reload), so
+// this also runs on every tick.
+void ContractEditorSession::fill_parent() {
+    if (!attached_ || !(host_states_every_size_ || host_sizes_parent_view_))
+        return;
+    const auto* native = dynamic_cast<const EditorNativeView*>(editor_.get());
+    void* const view = native != nullptr ? native->native_view() : nullptr;
+    if (view == filled_view_)
+        return;
+    unfill_parent();
+    // A host that states every size has the view filling its own; elsewhere
+    // the view sizes as it did and this only keeps its top in place.
+    fill_ = platform::fill_superview_on_resize(view, host_states_every_size_);
+    if (fill_) {
+        filled_view_ = view;
+        place_in_parent();
+    }
+}
+
+void ContractEditorSession::unfill_parent() {
+    fill_.reset();
+    filled_view_ = nullptr;
+}
+
 void ContractEditorSession::detach() {
+    unfill_parent();
     if (context_)
         context_->cancel_resize_request();
     stop_idle();
@@ -425,6 +467,7 @@ void ContractEditorSession::close_for_owner() {
 }
 
 void ContractEditorSession::invalidate() {
+    unfill_parent();
     stop_idle();
     cancel_snap_request();
     // As in detach(): every gesture ends first, while the session is whole.
@@ -441,6 +484,7 @@ void ContractEditorSession::invalidate() {
 }
 
 void ContractEditorSession::destroy_editor() {
+    unfill_parent();
     cancel_snap_request();
     editor_.reset();
     context_.reset();
@@ -454,6 +498,7 @@ void ContractEditorSession::tick() {
     const auto open = [this] { return editor_ && attached_ && !owner_gone_.load(); };
     if (!open())
         return;
+    fill_parent();
     // A listener below can end in a host callback that closes this editor, or
     // destroys the plug-in with its store.
     const std::weak_ptr<const bool> alive = alive_;
@@ -471,8 +516,17 @@ void ContractEditorSession::tick() {
     // A hidden editor draws nothing: the queue above still drains (the audio
     // thread keeps writing and the queue is bounded), but the editor's own
     // tick is skipped until the host shows it again.
-    if (visible_)
-        editor_->idle();
+    if (!visible_)
+        return;
+    const auto before = size();
+    editor_->idle();
+    // A reload happens inside idle(): place what it left before the next
+    // frame, also when it kept the view and only its size changed.
+    if (alive.expired() || !open())
+        return;
+    fill_parent();
+    if (const auto after = size(); after.width != before.width || after.height != before.height)
+        place_in_parent();
 }
 
 EditorSize ContractEditorSession::size() const {
@@ -562,11 +616,33 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     snapped = false;
     if (!editor_ || width == 0 || height == 0)
         return false;
+    // The parent rectangle is the host's, whatever the editor makes of it.
+    has_host_size_ = true;
+    host_width_ = width;
+    host_height_ = height;
     // User resizing and acknowledgment of an editor's request are distinct.
     // In particular, fixed user sizing still permits editor-driven layout changes.
     if (context_->acknowledge_resize(width, height)) {
         cancel_snap_request();
-        return set_size(width, height);
+        if (fill_)
+            fill_->set_larger_than_host(false);
+        const bool accepted = set_size(width, height);
+        place_in_parent();
+        if (!accepted)
+            return false;
+        // The editor may have clamped its own request: report what it is, and
+        // ask the host to take its window back to that.
+        if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
+            const auto off = [](std::uint32_t a, std::uint32_t b) {
+                return (a > b ? a - b : b - a) > 1;
+            };
+            snapped = off(applied.width, width) || off(applied.height, height);
+            width = applied.width;
+            height = applied.height;
+            if (snapped)
+                schedule_snap_request(width, height);
+        }
+        return true;
     }
     // One pixel is rounding, not a different size: it is never snapped.
     auto differs = [](std::uint32_t a, std::uint32_t b) { return (a > b ? a - b : b - a) > 1; };
@@ -583,20 +659,29 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
             schedule_snap_request(width, height);
         else
             cancel_snap_request();
+        place_in_parent();
         return true;
     }
     // The editor always gets the constrained size, even a pixel outside its
     // limits; the tolerance only decides whether the host is asked for it back.
     std::uint32_t w = width;
     std::uint32_t h = height;
-    if (constrain(w, h))
-        snapped = differs(w, width) || differs(h, height);
-    else {
+    if (!constrain(w, h)) {
         w = width;
         h = height;
     }
-    if (!set_size(w, h))
+    // Before the size is applied, so the view lands in the right place.
+    if (fill_)
+        fill_->set_larger_than_host(w > width + 1 || h > height + 1);
+    const bool accepted = set_size(w, h);
+    place_in_parent();
+    if (!accepted)
         return false;
+    if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
+        w = applied.width;
+        h = applied.height;
+    }
+    snapped = differs(w, width) || differs(h, height);
     width = w;
     height = h;
     if (snapped)
