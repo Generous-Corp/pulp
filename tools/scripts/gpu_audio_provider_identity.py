@@ -10,7 +10,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +315,81 @@ A2_PROOF_CASES = frozenset({
 })
 
 
+def _json_assertions(nodes: Any) -> int:
+    if not isinstance(nodes, list):
+        raise IdentityError("invalid_a2_path")
+    count = 0
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise IdentityError("invalid_a2_path")
+        kind = node.get("kind")
+        if kind == "assertion":
+            if node.get("status") is not True:
+                raise IdentityError("incomplete_a2_assertion")
+            count += 1
+        elif kind == "section":
+            count += _json_assertions(node.get("path"))
+        else:
+            raise IdentityError("invalid_a2_path")
+    return count
+
+
+def _require_totals(row: dict[str, Any], key: str, passed: int) -> None:
+    totals = row.get("totals")
+    value = totals.get(key) if isinstance(totals, dict) else None
+    if (not isinstance(value, dict) or any(type(n) is not int for n in value.values()) or
+            value != {"passed": passed, "failed": 0, "fail-but-ok": 0, "skipped": 0}):
+        raise IdentityError("incomplete_a2_summary")
+
+
+def _check_a2_run(case: dict[str, Any], name: str) -> int:
+    runs = case.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise IdentityError("incomplete_a2_case")
+    count = 0
+    for index, run in enumerate(runs):
+        if (not isinstance(run, dict) or type(run.get("run-idx")) is not int or
+                run["run-idx"] != index):
+            raise IdentityError("incomplete_a2_run")
+        path = run.get("path")
+        if (not isinstance(path, list) or len(path) != 1 or not isinstance(path[0], dict)
+                or path[0].get("kind") != "section" or path[0].get("name") != name):
+            raise IdentityError("invalid_a2_section")
+        assertions = _json_assertions(path)
+        if not assertions:
+            raise IdentityError("empty_a2_run")
+        _require_totals(run, "assertions", assertions)
+        count += assertions
+    _require_totals(case, "assertions", count)
+    return count
+
+
+def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
+    # Catch2 XML omits successful static assertions even with --success.
+    # JSON v2 includes those rows and each individual run of nested sections.
+    metadata = root.get("metadata")
+    test_run = root.get("test-run")
+    if (type(root.get("version")) is not int or root["version"] != 2
+            or not isinstance(metadata, dict) or not isinstance(test_run, dict)
+            or any("filters" in row for row in (root, metadata, test_run))):
+        raise IdentityError("invalid_a2_report")
+    cases = test_run.get("test-cases")
+    if not isinstance(cases, list) or len(cases) != len(A2_PROOF_CASES):
+        raise IdentityError("incomplete_a2_probe")
+    remaining = set(A2_PROOF_CASES)
+    total = 0
+    for case in cases:
+        info = case.get("test-info") if isinstance(case, dict) else None
+        name = info.get("name") if isinstance(info, dict) else None
+        if not isinstance(name, str) or name not in remaining:
+            raise IdentityError("unexpected_a2_case")
+        remaining.remove(name)
+        total += _check_a2_run(case, name)
+    _require_totals(test_run, "assertions", total)
+    _require_totals(test_run, "test-cases", len(cases))
+    return len(cases), total
+
+
 def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
     """Run the verified probe itself. Catch2 can return zero with skipped cases."""
     receipt = verify(args)
@@ -323,41 +397,20 @@ def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
     if executable.name != "pulp-gpu-dawn-shared-io-a2-probe":
         raise IdentityError("unexpected_a2_probe")
     with tempfile.TemporaryDirectory() as directory:
-        report = Path(directory) / "a2.xml"
+        report = Path(directory) / "a2.json"
         try:
             run = subprocess.run(
-                [str(executable), "--reporter", "xml", "--out", str(report)],
+                [str(executable), "--warn", "NoAssertions", "--reporter", "json", "--out", str(report)],
                 check=False, timeout=90,
             )
             if run.returncode != 0:
                 raise IdentityError(f"a2_probe_exit_{run.returncode}")
-            root = ET.parse(report).getroot()
-        except (OSError, subprocess.TimeoutExpired, ET.ParseError) as exc:
+            cases, assertions = _check_a2_report(load_json(report, "a2_probe_evidence"))
+        except (OSError, subprocess.TimeoutExpired) as exc:
             raise IdentityError("a2_probe_evidence_unavailable") from exc
-
-    cases = root.findall("TestCase")
-    names = {case.get("name") for case in cases}
-    if (root.tag != "Catch2TestRun" or "filters" in root.attrib or
-            names != A2_PROOF_CASES or len(names) != len(cases) or
-            root.find(".//Skip") is not None):
-        raise IdentityError("incomplete_a2_probe")
-    for case in cases:
-        result = case.findall("OverallResult")
-        if (len(result) != 1 or result[0].get("success") != "true" or
-                result[0].get("skips") != "0"):
-            raise IdentityError("incomplete_a2_case")
-    for tag in ("OverallResults", "OverallResultsCases"):
-        totals = root.findall(tag)
-        if len(totals) != 1 or any(totals[0].get(key) != "0"
-                                   for key in ("failures", "expectedFailures", "skips")):
-            raise IdentityError("incomplete_a2_summary")
-        successes = totals[0].get("successes", "")
-        if not re.fullmatch(r"[1-9][0-9]*", successes) or (
-                tag == "OverallResultsCases" and successes != str(len(cases))):
-            raise IdentityError("invalid_a2_success_count")
     if sha256_file(executable) != receipt["executable_sha256"]:
         raise IdentityError("a2_probe_changed")
-    return {**receipt, "a2_cases_passed": len(cases)}
+    return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": assertions}
 
 
 def add_identity_arguments(parser: argparse.ArgumentParser) -> None:

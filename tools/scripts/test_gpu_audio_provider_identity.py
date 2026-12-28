@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import shutil
@@ -183,27 +184,32 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             self.assertEqual(bound.returncode, 0, bound.stderr)
             argv = fixture.command("verify")[3:]
             args = argparse.Namespace(**{k[2:].replace("-", "_"): v for k, v in zip(argv[::2], argv[1::2])})
-            def xml(names):
-                return (
-                    '<Catch2TestRun>'
-                    + "".join(f'<TestCase name="{name}"><OverallResult success="true" skips="0"/>'
-                              '</TestCase>' for name in names)
-                    + '<OverallResults successes="85" failures="0" expectedFailures="0" skips="0"/>'
-                    + f'<OverallResultsCases successes="{len(names)}" failures="0" '
-                      'expectedFailures="0" skips="0"/></Catch2TestRun>'
-                )
+
+            def counts(n):
+                return {"passed": n, "failed": 0, "fail-but-ok": 0, "skipped": 0}
+
+            def case(name):
+                assertion = {"kind": "assertion", "status": True}
+                nested = {"kind": "section", "name": "inner", "path": [assertion]}
+                section = {"kind": "section", "name": name, "path": [assertion, nested]}
+                return {"test-info": {"name": name}, "runs": [
+                    {"run-idx": i, "path": [copy.deepcopy(section)], "totals": {"assertions": counts(2)}}
+                    for i in range(2)], "totals": {"assertions": counts(4)}}
 
             names = sorted(identity.A2_PROOF_CASES)
             self.assertEqual(len(names), 32)
-            vectors = [name for name in names if "vectors across two tiles" in name]
-            self.assertEqual(len(vectors), 2)
-            passing = xml(names)
+            self.assertEqual(sum("vectors across two tiles" in name for name in names), 2)
+            actual = {"version": 2, "metadata": {}, "test-run": {
+                "test-cases": [case(name) for name in names],
+                "totals": {"test-cases": counts(32), "assertions": counts(128)}}}
+            passing = json.dumps(actual)
 
             def run_probe(command, **kwargs):
                 self.assertEqual(Path(command[0]), fixture.executable.resolve())
-                self.assertEqual(command[1:4], ["--reporter", "xml", "--out"])
+                self.assertEqual(command[1:-1], ["--warn", "NoAssertions", "--reporter", "json", "--out"])
+                self.assertEqual(kwargs["timeout"], 90)
                 if report is not None:
-                    Path(command[4]).write_text(report, encoding="utf-8")
+                    Path(command[-1]).write_text(report, encoding="utf-8")
                 return subprocess.CompletedProcess(command, rc)
 
             with mock.patch.object(subprocess, "run", side_effect=run_probe) as run:
@@ -212,23 +218,51 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 self.assertEqual(receipt["a2_cases_passed"], 32)
                 self.assertEqual(receipt["executable_sha256"], sha256(fixture.executable))
                 run.assert_called_once()
-                for rc, report in (
-                    (77, passing), (3, passing), (0, None), (0, ""), (0, "<Catch2TestRun/>"),
-                    (0, xml(vectors)), (0, xml(names[1:])), (0, xml(names + [names[0]])),
-                    (0, xml(names[1:] + ["replacement"])),
-                    (0, passing.replace("<Catch2TestRun>", '<Catch2TestRun filters="*">')),
-                    (0, passing.replace("Lite vectors", "other vectors")),
-                    (0, passing.replace("Full vectors", "other vectors")),
-                    (0, passing.replace('skips="0"', 'skips="1"', 1)),
-                    (0, passing.replace('success="true"', 'success="false"', 1)),
-                    (0, passing.replace('successes="32"', 'successes="0"')),
-                    (0, passing.replace('successes="85"', 'successes="0"')),
-                    (0, passing.replace('failures="0"', 'failures="1"')),
-                    (0, passing.replace('expectedFailures="0"', 'expectedFailures="1"')),
-                    (0, passing.replace('skips="0"', 'skips="1"')),
-                    (0, passing.replace('</Catch2TestRun>', '<Skip/></Catch2TestRun>')),
+                self.assertEqual(receipt["a2_assertions_passed"], 128)
+
+                # All counters agree and 124 assertions still pass, but one
+                # named case contains no assertion in any run.
+                empty = copy.deepcopy(actual)
+                first = empty["test-run"]["test-cases"][0]
+                for entry in first["runs"]:
+                    entry["path"][0]["path"] = []
+                    entry["totals"]["assertions"] = counts(0)
+                first["totals"]["assertions"] = counts(0)
+                empty["test-run"]["totals"]["assertions"] = counts(124)
+                for rc, report in ((77, passing), (3, passing), (0, None), (0, ""), (0, "{}"),
+                                   (0, json.dumps(empty))):
+                    with self.subTest(returncode=rc), self.assertRaises(identity.IdentityError):
+                        identity.qualify_a2(args)
+
+                def bad_report(mutate):
+                    bad = copy.deepcopy(actual)
+                    suite = bad["test-run"]
+                    cases = suite["test-cases"]
+                    runs = cases[0]["runs"]
+                    mutate(bad, suite, cases, runs)
+                    return json.dumps(bad)
+
+                for change in (
+                    lambda d, s, c, r: d["metadata"].update(filters=["*"]),
+                    lambda d, s, c, r: d.update(version=True),
+                    lambda d, s, c, r: c.pop(),
+                    lambda d, s, c, r: c.__setitem__(0, c[1]),
+                    lambda d, s, c, r: c[0]["test-info"].update(name="replacement"),
+                    lambda d, s, c, r: c[0].update(runs=[]),
+                    lambda d, s, c, r: r[1].update({"run-idx": 0}),
+                    lambda d, s, c, r: r[0]["path"][0].update(name="wrong section"),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][1]["path"][0].update(status=False),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][0].update(kind="skip"),
+                    lambda d, s, c, r: r[0]["totals"]["assertions"].update(passed=0),
+                    lambda d, s, c, r: c[0]["totals"]["assertions"].update(passed=3),
+                    lambda d, s, c, r: s["totals"]["assertions"].update(passed=0),
+                    lambda d, s, c, r: s["totals"]["assertions"].update(failed=1),
+                    lambda d, s, c, r: s["totals"]["assertions"].update({"fail-but-ok": 1}),
+                    lambda d, s, c, r: s["totals"]["test-cases"].update(skipped=1),
+                    lambda d, s, c, r: s["totals"]["test-cases"].update(skipped=False),
                 ):
-                    with self.subTest(returncode=rc, report=report), self.assertRaises(identity.IdentityError):
+                    report = bad_report(change)
+                    with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(identity.IdentityError):
                         identity.qualify_a2(args)
                 run.reset_mock()
                 fixture.executable.write_bytes(b"different binary")
