@@ -1,0 +1,61 @@
+name: Vellum pin check
+
+# Proves a pull request's pulp.lock against the published Vellum release: the
+# tag's commit, the immutable release, every SDK and gpu-runtime archive, every
+# staging manifest, and the renderer lock. The lock's own fields cannot vouch
+# for themselves.
+#
+# The updater that does the checking comes from the pull request's base, not from
+# the pull request, so an updater edited beside the pin does not judge it. A pull
+# request that leaves pulp.lock alone runs its own updater, which is how a change
+# to the updater is exercised.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'pulp.lock'
+      - 'tools/deps/pulp_lock_update.py'
+      - 'tools/deps/vellum_release.py'
+      - '.github/workflows/vellum-pin-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vellum-pin-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: vellum-pin-matches-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the merge result and its base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The first parent of GitHub's merge commit is the base.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check every pin against the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          tools="$PWD"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            git rev-parse --verify --quiet 'HEAD^2' >/dev/null || { echo "::error::not a merge commit"; exit 1; }
+            if ! git diff --quiet 'HEAD^1' HEAD -- pulp.lock; then
+              tools="$RUNNER_TEMP/base"
+              mkdir "$tools"
+              git archive 'HEAD^1' | tar -x -C "$tools"
+              echo "Checking with the updater from base $(git rev-parse 'HEAD^1')"
+            fi
+          fi
+          mkdir "$RUNNER_TEMP/pin"
+          cp pulp.lock "$RUNNER_TEMP/pin/pulp.lock"
+          cd "$tools"
+          python3 tools/deps/pulp_lock_update.py --check --root "$RUNNER_TEMP/pin" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -913,7 +913,9 @@ pins the manifest format (v3 records each file's owner-execute bit): a change to
 file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
 for the current pin. It reads the release, requires every other field to match
 it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
-lacks the field. Rules that keep the anchor honest:
+lacks the field. `--check` writes nothing and fails unless every pin matches the
+immutable release, anchors included; `vellum-pin-check.yml` runs it on each pull
+request that changes `pulp.lock`. Rules that keep the anchor honest:
 - **One layout check.** `staging_layout_error` is shared by the stager, the updater and
   installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
   name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,

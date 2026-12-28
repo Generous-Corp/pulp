@@ -730,6 +730,7 @@
         "tools/ci/vellum_pin_bump_issue.py",
         "tools/ci/test_vellum_pin_bump.py",
         ".github/workflows/vellum-pin-bump.yml",
+        ".github/workflows/vellum-pin-check.yml",
         "tools/deps/manifest.json",
         "tools/deps/min_os.json",
         "tools/deps/validate_hosts.py",
