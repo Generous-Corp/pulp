@@ -106,6 +106,8 @@ struct Setup {
                         .min_callback_gap_ns = kGapNs,
                         .max_blocks_per_callback = 2};
     std::uint32_t slots = 2;
+    std::uint32_t lead = kLead;
+    std::uint32_t inflight = 0;
     std::function<void(A2CalibrationTarget&)> facts = [](A2CalibrationTarget& running) {
         running = made_up_machine();
     };
@@ -122,8 +124,9 @@ struct Rig {
     GpuAudioTransport transport;
     std::array<float, kBlock> input{}, output{};
     std::uint32_t blocks = 0;
+    std::uint32_t lead;
 
-    explicit Rig(const Setup& setup) {
+    explicit Rig(const Setup& setup) : lead(setup.lead) {
         const auto kernel = half();
         const GpuA2Session::Config a2{.kind = GpuA2Kind::Lite,
                                       .sample_rate = 48'000,
@@ -147,6 +150,7 @@ struct Rig {
         request.a2_gpu = &a2;
         request.a2_calibration = setup.calibration;
         request.a2_host = setup.host;
+        request.gpu_max_inflight = setup.inflight;
         using Storage = detail::DawnSharedIoProvider::StorageKind;
         auto result = setup.product
                           ? make_gpu_neural_model(request)
@@ -162,8 +166,9 @@ struct Rig {
             GpuNeuralRealtimeNode::Config{.family = NeuralFamily::Custom,
                                           .model = model,
                                           .channels = 1,
-                                          .lead_blocks = kLead,
-                                          .capacity = kLead + 4});
+                                          .lead_blocks = lead,
+                                          .capacity = lead + 4,
+                                          .max_inflight = setup.inflight});
         CHECK(node->a2_status().requested);
         CHECK(node->a2_status().refusal == GpuA2Refusal::NotPrepared);
         start();
@@ -172,19 +177,21 @@ struct Rig {
     void start() {
         blocks = 0;
         REQUIRE(node->prepare());
-        REQUIRE(transport.prepare(node.get(), {}));
+        REQUIRE(transport.prepare(node.get(), {.ring_blocks = lead + 2}));
     }
 
     const detail::A2StreamingBackend& backend() const {
         return dynamic_cast<const detail::A2StreamingBackend&>(*model->backend);
     }
 
-    void process(std::uint64_t gap_ns) {
+    void process(std::uint64_t gap_ns, std::uint32_t blocks_after = 0) {
         input.fill(static_cast<float>(++blocks));
         std::array<const float*, 1> in{input.data()};
         std::array<float*, 1> out{output.data()};
         const GpuAudioCallbackTiming timing{.callback_start_ns = now_ns(),
-                                            .min_callback_gap_ns = gap_ns};
+                                            .min_callback_gap_ns = gap_ns,
+                                            .blocks_after = blocks_after,
+                                            .max_blocks_per_callback = blocks_after + 1};
         audio::BufferView<float> result(out.data(), 1, kBlock);
         transport.process(audio::BufferView<const float>(in.data(), 1, kBlock), result, kBlock,
                           timing);
@@ -203,7 +210,7 @@ struct Rig {
     }
 
     bool cpu_played() const {
-        const auto want = blocks <= kLead ? 0.0f : 0.5f * static_cast<float>(blocks - kLead);
+        const auto want = blocks <= lead ? 0.0f : 0.5f * static_cast<float>(blocks - lead);
         return std::all_of(output.begin(), output.end(), [&](float x) { return x == want; });
     }
 
@@ -496,6 +503,50 @@ TEST_CASE("A calibrated A2 model runs on the GPU until a block has no time",
     rig.process(kGapNs);
     CHECK(rig.transport.delivery_snapshot().gpu_blocks == played);
     CHECK(rig.cpu_played());
+}
+
+TEST_CASE("A2 has the time its lead really leaves at a steady host",
+          "[gpu_audio][neural][a2][calibration][physical]") {
+    // At 44.1 kHz a callback of 128 frames can run two blocks, but not each time.
+    // Three blocks later is two callbacks later, although two blocks in each
+    // would make it one. The slowest measured block fits only the first.
+    constexpr std::uint64_t kCallbackNs = 128'000'000'000 / 44'100;
+    auto record = made_up_record(3'888);
+    record.target.slots = 3;
+    Setup setup{.calibration = handle(record), .slots = 3, .lead = 3, .inflight = 3};
+    setup.facts = [](A2CalibrationTarget& running) {
+        running = made_up_machine();
+        running.slots = 3;
+    };
+    setup.host.min_callback_gap_ns = kCallbackNs;
+    // Only for a caller that promises to run each block when it is full.
+    check_refused(setup, GpuA2Refusal::DeadlineTooTight);
+    setup.host.steady_callback_gap_ns = kCallbackNs;
+    auto shorter = setup;
+    shorter.lead = 2;
+    check_refused(shorter, GpuA2Refusal::DeadlineTooTight);
+
+    Rig rig(setup);
+    if (!rig.on_gpu())
+        SKIP("no authenticated A2 provider");
+    // Three blocks wait for the GPU at once.
+    const auto before = rig.backend().submitted_blocks();
+    for (int i = 0; i < 3; ++i)
+        rig.process(kGapNs);
+    rig.transport.pump();
+    CHECK(rig.backend().submitted_blocks() == before + 3);
+    // At the real gap the running node takes the first of two blocks too. A busy machine can
+    // use up the time before the pump, so there are several attempts.
+    bool taken = false;
+    for (int attempt = 0; attempt < 50 && !taken; ++attempt) {
+        rig.start();
+        REQUIRE(rig.on_gpu());
+        const auto prepared = rig.backend().submitted_blocks();
+        rig.process(kCallbackNs, 1);
+        rig.transport.pump();
+        taken = rig.backend().submitted_blocks() == prepared + 1;
+    }
+    CHECK(taken);
 }
 
 TEST_CASE("An A2 result that comes back late is dropped and ends GPU delivery",

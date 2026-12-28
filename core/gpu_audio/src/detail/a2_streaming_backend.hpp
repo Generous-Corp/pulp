@@ -63,6 +63,11 @@ class A2StreamingBackend : public StreamingBackend {
     std::uint32_t max_inflight() const noexcept override {
         return config_.max_inflight;
     }
+    SteadyHost steady_host(std::uint32_t lead_blocks) const noexcept override {
+        return detail::steady_host(config_.host.host_sample_rate, config_.host.host_block_size,
+                                   config_.session.sample_rate, config_.session.block_size,
+                                   lead_blocks, config_.host.steady_callback_gap_ns);
+    }
     bool production_provider() const noexcept override;
     SharedIoProviderIdentity provider_identity() const noexcept override;
     // Any thread, except during prepare. Why A2 is not on the GPU. It survives

@@ -13,6 +13,7 @@
 #include <pulp/audio/rt_safety_contract.hpp>
 #include <pulp/gpu_audio/gpu_audio_program.hpp>
 
+#include "callback_deadline.hpp"
 #include "provider_revocation.hpp"
 #include "shared_io_provider_identity.hpp"
 #include "streaming_block_stamp.hpp"
@@ -323,6 +324,10 @@ class StreamingBackend {
     /// Maximum number of blocks retained before admission stops.
     virtual std::uint32_t max_inflight() const noexcept {
         return 1;
+    }
+    // Host, before it runs. The host this provider was prepared for, when it knows.
+    virtual SteadyHost steady_host(std::uint32_t /*lead_blocks*/) const noexcept {
+        return {};
     }
     /// True only for a provider that authenticated its execution path.
     virtual bool production_provider() const noexcept {

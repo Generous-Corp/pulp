@@ -354,10 +354,11 @@ A2Refusal A2StreamingBackend::calibration_refusal(std::uint32_t lead_blocks,
         .sample_rate = host.host_sample_rate,
         .block_size = host.host_block_size,
         .instances = host.instances == 0 ? 0 : std::max(host.instances, kA2LeastInstances)};
-    return a2_calibration_refusal(
-        &record, running, cell,
-        least_delivery_time_ns(host.min_callback_gap_ns, host.max_blocks_per_callback, lead_blocks),
-        &needed_ns_);
+    return a2_calibration_refusal(&record, running, cell,
+                                  least_delivery_time_ns(host.min_callback_gap_ns,
+                                                         host.max_blocks_per_callback, lead_blocks,
+                                                         steady_host(lead_blocks)),
+                                  &needed_ns_);
 }
 
 bool A2StreamingBackend::prepare(const StreamingPrepareContext& context) noexcept {

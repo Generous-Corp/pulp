@@ -2,17 +2,22 @@
 // be wrong must be refused with its own cause. The records here are synthetic.
 
 #include "detail/a2_calibration_record.hpp"
+#include "detail/callback_deadline.hpp"
 #include "support/fixture_root.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace pulp::gpu_audio::detail;
+using pulp::gpu_audio::GpuAudioCallbackTiming;
 
 namespace {
 
@@ -227,4 +232,166 @@ TEST_CASE("An A2 host cell needs enough passing evidence and enough time",
     // One quantum short, with a summary that agrees.
     CHECK(edited(replaced(replaced(json, "[700, 101250]", "[700, 101249]"), "\"quanta\": 112500",
                           "\"quanta\": 112499")) == A2Refusal::TooFewSamples);
+}
+
+TEST_CASE("A block's time at a steady host is the least the schedule leaves",
+          "[gpu_audio][a2][calibration][deadline]") {
+    // Every host cell, played callback by callback from many starting points, as
+    // a resampler or a reset leaves them. Each block's time is counted, not
+    // computed, and must never be less than the deadline promises. Once the
+    // callbacks come evenly, and once at any distance above the shortest one.
+    constexpr std::uint64_t kModelRate = 48'000, kModelBlock = 128, kSecondNs = 1'000'000'000;
+    std::minstd_rand random(1);
+    for (const std::uint64_t rate : {44'100, 48'000, 96'000})
+        for (const std::uint64_t frames : {32, 64, 128, 512})
+            for (const std::uint32_t lead : {1u, 2u, 3u, 4u}) {
+                const auto period = frames * kSecondNs / rate;
+                // The shortest distance: even, nearly even, and very uneven.
+                for (const auto shortest : {period, period * 9 / 10, period / 4}) {
+                    CAPTURE(rate, frames, lead, shortest);
+                    const auto host = steady_host(static_cast<std::uint32_t>(rate),
+                                                  static_cast<std::uint32_t>(frames), kModelRate,
+                                                  kModelBlock, lead, shortest);
+                    auto least = UINT64_MAX, promised_least = UINT64_MAX;
+                    bool kept = true;
+                    const auto needed = rate * kModelBlock, brought = frames * kModelRate;
+                    for (std::uint64_t phase = 0; phase < needed; phase += needed / 97) {
+                        // Each block's callback start, and the blocks after it there.
+                        std::vector<std::pair<std::uint64_t, std::uint32_t>> blocks;
+                        auto gap = UINT64_MAX; // of callbacks that ran blocks
+                        std::uint32_t most = 0;
+                        std::uint64_t now = 7;
+                        for (std::uint64_t c = 0, have = phase; c < 400; ++c) {
+                            have += brought;
+                            const auto count = static_cast<std::uint32_t>(have / needed);
+                            have %= needed;
+                            most = std::max(most, count);
+                            if (count != 0 && !blocks.empty())
+                                gap = std::min(gap, now - blocks.back().first);
+                            for (auto left = count; left != 0; --left)
+                                blocks.emplace_back(now, left - 1);
+                            // Many shortest distances in a row, then a long one.
+                            now += shortest;
+                            if (shortest != period && random() % 8 == 0)
+                                now += random() % (3 * period);
+                        }
+                        for (std::size_t b = 0; b + lead < blocks.size(); ++b) {
+                            const auto [ran, after] = blocks[b];
+                            const auto due = delivery_deadline_ns({.callback_start_ns = ran,
+                                                                   .min_callback_gap_ns = gap,
+                                                                   .blocks_after = after,
+                                                                   .max_blocks_per_callback = most},
+                                                                  lead, ran, host);
+                            const auto time = blocks[b + lead].first - ran;
+                            least = std::min(least, time);
+                            promised_least = std::min(promised_least, due - ran);
+                            kept = kept && due - ran <= time;
+                        }
+                    }
+                    CHECK(kept);
+                    // Not too careful either, for the caller that is even.
+                    if (shortest == period)
+                        CHECK(promised_least == least);
+                    const auto admitted =
+                        least_delivery_time_ns(host.gap_ns, host.most_blocks, lead, host);
+                    // One nanosecond stands for no time.
+                    CHECK(admitted <= std::max<std::uint64_t>(least, 1));
+                    if (shortest == period)
+                        CHECK(admitted == std::max<std::uint64_t>(least, 1));
+                }
+            }
+    // In microseconds, for the nine measured cells and the product's lead.
+    const auto least = [](std::uint32_t rate, std::uint32_t frames) {
+        const auto host =
+            steady_host(rate, frames, 48'000, 128, 3, std::uint64_t{frames} * kSecondNs / rate);
+        return least_delivery_time_ns(host.gap_ns, host.most_blocks, 3, host) / 1'000;
+    };
+    for (const auto frames : {32, 64, 128})
+        for (const auto rate : {48'000, 96'000})
+            CHECK(least(rate, frames) == 7'999);
+    CHECK(least(44'100, 128) == 5'804);
+    CHECK(least(44'100, 64) == 7'256);
+    CHECK(least(44'100, 32) == 7'981);
+}
+
+TEST_CASE("Callbacks without a block can come close together",
+          "[gpu_audio][a2][calibration][deadline]") {
+    // 44.1 kHz with 32 frames runs its first blocks in callbacks 3, 7, 11 and 14.
+    // Those start 2 ms apart and the empty ones run between them, 0.5 ms apart. So
+    // the first result is due after 6 ms, although 11 even callbacks take 8 ms.
+    const GpuAudioCallbackTiming timing{.callback_start_ns = 1, .min_callback_gap_ns = 2'000'000};
+    const auto host = steady_host(44'100, 32, 48'000, 128, 3, 500'000);
+    CHECK(delivery_deadline_ns(timing, 3, 1, host) == 1 + 6'000'000);
+    CHECK(least_delivery_time_ns(2'000'000, 1, 3, host) == 6'000'000);
+    // An even host has 3 periods between two blocks. This timing is shorter, so it
+    // does not keep that promise either.
+    const auto even = steady_host(44'100, 32, 48'000, 128, 3, 725'623);
+    CHECK(even.time_ns > 7'900'000);
+    CHECK(delivery_deadline_ns(timing, 3, 1, even) == 1 + 6'000'000);
+}
+
+TEST_CASE("A block gets no more time than its own timing allows",
+          "[gpu_audio][a2][calibration][deadline]") {
+    constexpr std::uint64_t kPeriod = 2'902'494;
+    const auto host = steady_host(44'100, 128, 48'000, 128, 3, kPeriod);
+    const auto time = [&](std::uint64_t gap, std::uint32_t after, std::uint32_t most) {
+        return delivery_deadline_ns({.callback_start_ns = 1,
+                                     .min_callback_gap_ns = gap,
+                                     .blocks_after = after,
+                                     .max_blocks_per_callback = most},
+                                    3, 1, host);
+    };
+    REQUIRE(host.gap_ns == kPeriod);
+    CHECK(time(kPeriod, 1, 2) == 1 + 2 * kPeriod);
+    CHECK(time(kPeriod - 1, 1, 2) == kPeriod);
+    CHECK(time(0, 1, 2) == 0);
+    // More blocks in one callback than this host can bring, in this one or in a
+    // later one: its schedule is void.
+    for (const std::uint32_t after : {0, 1, 2})
+        CHECK(time(kPeriod, after, 3) == 1 + kPeriod);
+    CHECK(time(kPeriod, 3, 4) == 1);
+    CHECK(time(UINT64_MAX, 1, 2) == 0);
+    // A stated gap above the period counts as the period.
+    CHECK(steady_host(44'100, 128, 48'000, 128, 3, UINT64_MAX).time_ns == 2 * kPeriod);
+    // Numbers that are missing or too large give no schedule instead of a wrong one.
+    CHECK(steady_host(44'100, 128, 48'000, 128, 3, 0).time_ns == 0);
+    CHECK(steady_host(0, 128, 48'000, 128, 3, kPeriod).time_ns == 0);
+    CHECK(steady_host(44'100, 0, 48'000, 128, 3, kPeriod).time_ns == 0);
+    CHECK(steady_host(44'100, 128, 0, 128, 3, kPeriod).time_ns == 0);
+    CHECK(steady_host(44'100, 128, 48'000, 0, 3, kPeriod).time_ns == 0);
+    CHECK(steady_host(44'100, 128, 48'000, 128, 0, kPeriod).time_ns == 0);
+    for (const auto huge : {UINT32_MAX, 1u << 31}) {
+        CHECK(steady_host(huge, huge, huge, huge, huge, kPeriod).time_ns == 0);
+        CHECK(steady_host(huge, 1, 1, huge, huge, kPeriod).time_ns == 0);
+    }
+}
+
+TEST_CASE("A block of a caller that catches up has only the time of its own timing",
+          "[gpu_audio][a2][calibration][deadline]") {
+    // At 44.1 kHz with 128 frames the caller holds a full block back, for example
+    // after a reset or a refill of its resampler, and then runs two blocks in each
+    // of two callbacks in a row. No callback runs more than two. The first of the
+    // four is due in the next callback, which is half the time of a steady host.
+    const auto steady = steady_host(44'100, 128, 48'000, 128, 3, 2'902'494);
+    for (const std::uint32_t held : {0u, 5u}) {
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> blocks; // callback, left there
+        for (std::uint64_t c = 0; c < held; ++c)
+            blocks.emplace_back(c, 0);
+        for (const std::uint64_t c : {held + 1u, held + 2u})
+            for (const std::uint32_t left : {1u, 0u})
+                blocks.emplace_back(c, left);
+        bool steady_is_too_long = false;
+        for (std::size_t b = 0; b + 3 < blocks.size(); ++b) {
+            CAPTURE(held, b);
+            const auto time = (blocks[b + 3].first - blocks[b].first) * steady.gap_ns;
+            const GpuAudioCallbackTiming timing{.callback_start_ns = 1,
+                                                .min_callback_gap_ns = steady.gap_ns,
+                                                .blocks_after = blocks[b].second,
+                                                .max_blocks_per_callback = 2};
+            CHECK(delivery_deadline_ns(timing, 3, 1) - 1 <= time);
+            CHECK(least_delivery_time_ns(steady.gap_ns, 2, 3) <= time);
+            steady_is_too_long |= delivery_deadline_ns(timing, 3, 1, steady) - 1 > time;
+        }
+        CHECK(steady_is_too_long);
+    }
 }
