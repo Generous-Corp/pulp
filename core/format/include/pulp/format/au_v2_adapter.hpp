@@ -364,7 +364,7 @@ public:
     }
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
-    OSStatus RestoreState(CFPropertyListRef plist) override;
+    OSStatus RestoreState(CFPropertyListRef plist) final;
     /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
     void publish_state_dirty() {
         state_dirty_.poll();
@@ -380,6 +380,11 @@ public:
     }
 
   protected:
+    /// Restore bytes owned by an AU subclass while the adapter's loading
+    /// scope is still active. Class-info-owning processors override this hook
+    /// instead of wrapping RestoreState themselves.
+    virtual OSStatus restore_owned_plugin_state(CFPropertyListRef) { return noErr; }
+
     void queue_scheduled_events(const ParameterEventList& events, UInt32 frames_to_process);
     void write_scheduled_end_values(ParameterEventList& events, UInt32 frames_to_process);
     OSStatus ProcessForScheduledParams(ParameterEventList& events, UInt32 frames_to_process,

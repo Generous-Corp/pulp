@@ -1799,11 +1799,20 @@ class StateLoadScope {
         failed_ = true;
     }
 
+    /// The load replaced the processor's state. A pending dirty edge that
+    /// existed before the load belongs to that state and may be consumed.
+    /// Loads that find no Pulp payload leave the edge untouched.
+    void applied() noexcept {
+        applied_ = true;
+    }
+
   private:
     Processor& processor_;
     detail::StateLoadSlot* slot_ = nullptr;
     bool was_pending_ = false;
     bool failed_ = false;
+    bool applied_ = false;
+    bool nested_ = false;
 };
 
 /// Factory function type — plugins provide this to create processor instances.

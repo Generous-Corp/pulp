@@ -2548,6 +2548,8 @@ struct PulpWeakUnit {
                                                         *_bridge.processor)) {
             loading->failed();
             pulp::runtime::log_warn("AU: failed to restore plugin state");
+        } else {
+            loading->applied();
         }
     }
 }

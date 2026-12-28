@@ -1472,9 +1472,17 @@ OSStatus PulpAUEffect::RestoreState(CFPropertyListRef plist)
     if (!processor_) return kAudioUnitErr_Uninitialized;
     {
         StateLoadScope loading(*processor_);
-        result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist);
+        bool applied = false;
+        bool payload_omitted = false;
+        result = restore_pulp_state(store_, *processor_, state_restore_gate_, plist, &applied,
+                                    &payload_omitted);
+        if (result == noErr && applied && payload_omitted &&
+            processor_->class_info_owns_plugin_state())
+            result = restore_owned_plugin_state(plist);
         if (result != noErr)
             loading.failed();
+        else if (applied)
+            loading.applied();
     }
     if (result != noErr) return result;
 

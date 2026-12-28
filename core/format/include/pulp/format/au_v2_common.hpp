@@ -832,6 +832,8 @@ struct Decoded {
 /// AU class restores its own key; a subclass that does so after calling the
 /// Pulp `RestoreState` sees the parameters already applied, which is the order
 /// the tests pin.
+/// The adapter invokes the subclass's owned-state hook before the scope ends,
+/// so flags raised by that restore stay suppressed.
 ///
 /// Attach Pulp's serialized state to the AU class-info dictionary the base
 /// class produced. Takes ownership semantics identical to `AUBase::SaveState`:
@@ -856,7 +858,9 @@ OSStatus save_pulp_state(state::StateStore& store,
 OSStatus restore_pulp_state(state::StateStore& store,
                             Processor& processor,
                             StateRestoreGate& gate,
-                            CFPropertyListRef plist);
+                            CFPropertyListRef plist,
+                            bool* out_applied = nullptr,
+                            bool* out_payload_omitted = nullptr);
 
 // ── MIDI output callback publishing ──────────────────────────────────────
 

@@ -211,7 +211,7 @@ public:
     }
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
-    OSStatus RestoreState(CFPropertyListRef plist) override;
+    OSStatus RestoreState(CFPropertyListRef plist) final;
     /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
     void publish_state_dirty() {
         state_dirty_.poll();
@@ -222,6 +222,8 @@ public:
     Float64 GetLatency() override;
 
 protected:
+    virtual OSStatus restore_owned_plugin_state(CFPropertyListRef) { return noErr; }
+
     /// Drain host-facing name changes on the caller's control/main thread.
     void publish_parameter_display_changes();
 
