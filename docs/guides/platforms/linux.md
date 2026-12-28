@@ -4,10 +4,23 @@ Linux is Pulp's third supported platform. This guide covers dependencies, buildi
 
 ## Requirements
 
-- Ubuntu 22.04+ / Fedora 38+ / Arch (x86_64 or aarch64)
-- GCC 12+ or Clang 15+ with C++20 support
+- x86_64: Ubuntu 22.04 or newer with GCC 13's C++ library / Fedora 38+ / Arch
+- aarch64: Ubuntu 24.04 or newer, or another distribution with glibc 2.39
+- GCC 13+, or Clang 15+ with the C++ library of GCC 13 (Pulp uses `<format>`)
 - CMake 3.24+
 - ALSA development libraries
+
+The released `pulp-cpp`, `pulp-mcp` and `pulp-import-design` need the C++ library
+of GCC 13 (`GLIBCXX_3.4.32`). Ubuntu 24.04 has it. A plain Ubuntu 22.04 does not:
+add the toolchain PPA and install GCC 13, which brings the library along:
+
+```bash
+sudo add-apt-repository ppa:ubuntu-toolchain-r/test
+sudo apt-get update
+sudo apt-get install gcc-13 g++-13
+```
+
+The `pulp` command itself needs glibc 2.34 on x86_64 and 2.39 on aarch64.
 
 The pinned m161 V8 provider has different portability evidence by architecture:
 `linux-x64` is measured at GLIBC 2.34, while `linux-arm64` V8 is measured at

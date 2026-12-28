@@ -19,6 +19,7 @@
 #include "support/fake_gpu_compute.hpp"
 #endif
 
+#include "support/gpu_device_expectation.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -36,8 +37,8 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
-#include "support/gpu_device_expectation.hpp"
 
 namespace {
 
@@ -1668,9 +1669,13 @@ constexpr float kGpuMark = 1.01f;
 struct ScriptedClock {
     std::chrono::nanoseconds step;
     std::chrono::steady_clock::time_point time{std::chrono::seconds(1)};
+    // Passes once, right after the next read: work that follows that read.
+    std::chrono::nanoseconds work{0};
     static std::chrono::steady_clock::time_point read(void* self) {
         auto& clock = *static_cast<ScriptedClock*>(self);
-        return clock.time += clock.step;
+        const auto now = clock.time += clock.step;
+        clock.time += std::exchange(clock.work, std::chrono::nanoseconds(0));
+        return now;
     }
 };
 
@@ -1685,6 +1690,8 @@ class InjectableConvolver : public TestConvolver {
     FakeGpuCompute* adopt_fake(std::vector<float> ir, float gain = kGpuMark, bool hosted = true) {
         auto fake = std::make_unique<FakeGpuCompute>(std::move(ir));
         fake->set_result_gain(gain);
+        if (clock_ != nullptr)
+            fake->set_clock(&ScriptedClock::read, clock_);
         auto* raw = fake.get();
         gpu_ = std::move(fake);
         (void)detail::set_worker_pipeline_hosting(this, hosted);
@@ -1693,14 +1700,17 @@ class InjectableConvolver : public TestConvolver {
         configure_staged_pipeline();
         return raw;
     }
-    // Call after adopt_fake(): the node and its device then share one clock.
+    // Call before prepare(): the node and the fake it adopts then share a clock.
     void script_time(ScriptedClock& clock) {
         set_staged_clock(&ScriptedClock::read, &clock);
-        static_cast<FakeGpuCompute*>(gpu_.get())->set_clock(&ScriptedClock::read, &clock);
+        clock_ = &clock;
     }
     std::uint32_t pipeline() const {
         return descriptor().worker_pipeline_blocks;
     }
+
+  private:
+    ScriptedClock* clock_ = nullptr;
 };
 
 std::vector<float> staged_test_ir(std::size_t taps = 150) {
@@ -2224,11 +2234,11 @@ TEST_CASE("Staged GpuConvolver worker never waits under constant expiry",
     for (const auto mode : {FakeGpuCompute::AsyncMode::Late, FakeGpuCompute::AsyncMode::Hang}) {
         CAPTURE(static_cast<int>(mode));
         InjectableConvolver node(1, BS, SR, ir);
+        ScriptedClock clock{std::chrono::microseconds(1)};
+        node.script_time(clock);
         REQUIRE(node.prepare()); // default breaker: trips after 8 misses
         auto* fake = node.adopt_fake(ir);
         fake->set_async_mode(mode);
-        ScriptedClock clock{std::chrono::microseconds(1)};
-        node.script_time(clock);
 
         // Paced like a live worker, one call per period: each block is judged
         // after its due time, so a late result costs no wait at all.
@@ -2261,13 +2271,13 @@ TEST_CASE("Staged GpuConvolver with a one-block lead decides each block with a b
     const auto period = std::chrono::nanoseconds(std::uint64_t{BS} * 1'000'000'000u / SR);
     const auto ir = staged_test_ir();
     InjectableConvolver node(1, BS, SR, ir, /*latency_blocks=*/1);
+    // The CPU convolution is timed by two reads, so it costs one step here.
+    ScriptedClock clock{std::chrono::microseconds(20)};
+    node.script_time(clock);
     REQUIRE(node.prepare());
     auto* fake = node.adopt_fake(ir);
     REQUIRE(node.pipeline() == 0u); // no room in a one-block lead to pipeline
     fake->set_async_mode(FakeGpuCompute::AsyncMode::Hang);
-    // The CPU convolution is timed by two reads, so it costs one step here.
-    ScriptedClock clock{std::chrono::microseconds(20)};
-    node.script_time(clock);
 
     const auto input = staged_test_input(BS * NBLK);
     std::vector<std::chrono::nanoseconds> elapsed;
@@ -2288,11 +2298,142 @@ TEST_CASE("Staged GpuConvolver with a one-block lead decides each block with a b
             CHECK(elapsed[b] < period / 10);
         }
     }
-    // Once a CPU convolution has been timed, the wait leaves room for it.
-    CHECK(elapsed[1] == elapsed[0] - clock.step);
+    // A rejected submit is a miss like an expired one: four of each trip the breaker.
+    CHECK(node.staged_breaker_trips() == 1u);
+    CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::SustainedDeadlineMisses);
+    // prepare() timed the CPU convolution, so the first wait leaves as much
+    // room for it as the second: one step, plus the fixed 200 us margin. One more
+    // step passes between the start of the block and the submit.
+    CHECK(elapsed[1] == elapsed[0]);
+    REQUIRE(fake->deadlines().size() == 4u);
+    CHECK(fake->deadlines()[0] == std::chrono::floor<std::chrono::microseconds>(
+                                      period - 2 * clock.step - std::chrono::microseconds(200)));
     const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 0);
     CHECK(first_mismatch(out, expected) == out.size());
     CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
+}
+
+TEST_CASE("Staged GpuConvolver with a one-block lead fits the CPU cost into its wait",
+          "[gpu_audio][convolver][staged]") {
+    constexpr std::uint32_t BS = 64, SR = 48000;
+    constexpr std::size_t NBLK = 4;
+    const auto ir = staged_test_ir();
+    const auto input = staged_test_input(BS * NBLK);
+    InjectableConvolver node(1, BS, SR, ir, /*latency_blocks=*/1);
+    ScriptedClock clock{std::chrono::microseconds(20)};
+    node.script_time(clock);
+    std::vector<std::chrono::nanoseconds> elapsed;
+
+    SECTION("later misses that cost more shorten the wait") {
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        fake->set_async_mode(FakeGpuCompute::AsyncMode::Hang);
+        clock.step = std::chrono::microseconds(100);
+        const auto out =
+            run_scripted_stream(node, clock, input, BS, std::chrono::nanoseconds(0), elapsed);
+        REQUIRE(fake->deadlines().size() == NBLK);
+        for (std::size_t b = 1; b < NBLK; ++b)
+            CHECK(fake->deadlines()[b] < fake->deadlines()[b - 1]);
+        const auto expected = routed_reference(input, ir, BS, std::vector<bool>(NBLK, true), 0);
+        CHECK(first_mismatch(out, expected) == out.size());
+    }
+    SECTION("a cost that leaves no room is served by the CPU at once") {
+        clock.step = std::chrono::microseconds(1100);
+        REQUIRE(node.prepare()); // the CPU work costs one step
+        auto* fake = node.adopt_fake(ir);
+        // Short steps from here, so only the prepared cost can take the room.
+        clock.step = std::chrono::microseconds(1);
+        const std::vector<float> block(input.begin(), input.begin() + BS);
+        const auto out =
+            run_scripted_stream(node, clock, block, BS, std::chrono::nanoseconds(0), elapsed);
+        CHECK(fake->async_submits() == 0u);
+        // One read as the block starts, one before the submit it then skips and
+        // two around the CPU work: no wait.
+        CHECK(elapsed.at(0) == 4 * clock.step);
+        const auto expected = routed_reference(block, ir, BS, std::vector<bool>(1, true), 0);
+        CHECK(first_mismatch(out, expected) == out.size());
+        CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::None);
+        CHECK(validate_gpu_audio_status(node.status_snapshot()).accepted());
+    }
+    SECTION("time spent before the submit comes off the wait") {
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        fake->set_async_mode(FakeGpuCompute::AsyncMode::Hang);
+        clock.work = std::chrono::microseconds(300);
+        const auto start = clock.time;
+        const std::vector<float> block(input.begin(), input.begin() + BS);
+        (void)run_staged_stream(node, block, BS, [](std::size_t) {});
+        REQUIRE(fake->deadlines().size() == 1u);
+        // 1333 us less 320 us until the submit, a 20 us CPU cost and the margin.
+        CHECK(fake->deadlines()[0] == std::chrono::microseconds(793));
+        CHECK(clock.time - start < std::chrono::nanoseconds(1'333'333));
+    }
+    SECTION("time spent before the submit can leave no room") {
+        clock.step = std::chrono::microseconds(800);
+        REQUIRE(node.prepare()); // the CPU work costs one step
+        auto* fake = node.adopt_fake(ir);
+        clock.step = std::chrono::microseconds(1);
+        clock.work = std::chrono::microseconds(300);
+        const std::vector<float> block(input.begin(), input.begin() + BS);
+        const auto out = run_staged_stream(node, block, BS, [](std::size_t) {});
+        CHECK(fake->async_submits() == 0u);
+        const auto expected = routed_reference(block, ir, BS, std::vector<bool>(1, true), 0);
+        CHECK(first_mismatch(out, expected) == out.size());
+    }
+}
+
+TEST_CASE("Staged GpuConvolver does not count a block it had no time to submit as a GPU miss",
+          "[gpu_audio][convolver][staged]") {
+    constexpr std::uint32_t BS = 64, SR = 48000;
+    const auto ir = staged_test_ir();
+    InjectableConvolver node(1, BS, SR, ir, /*latency_blocks=*/1);
+    ScriptedClock clock{std::chrono::microseconds(1)};
+    node.script_time(clock);
+    // Work after a block's first clock read that uses up almost all of its period.
+    const auto no_room = std::chrono::microseconds(1300);
+
+    SECTION("skips never trip the breaker, and the GPU is used once there is time") {
+        const std::size_t skipped = 2u * GpuConvolverStagedBreaker{}.trip_after_misses;
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        const auto input = staged_test_input(BS * (skipped + 1));
+        const auto out = run_staged_stream(node, input, BS, [&](std::size_t b) {
+            if (b < skipped)
+                clock.work = no_room;
+            else
+                CHECK(fake->async_submits() == 0u);
+        });
+        CHECK(fake->async_submits() == 1u);
+        CHECK(node.staged_gpu_blocks() == 1u);
+        CHECK(node.staged_breaker_trips() == 0u);
+        CHECK(node.staged_latched_reason() == GpuAudioRecoveryReason::None);
+        const auto cpu = blocks_where(skipped + 1, [&](std::size_t b) { return b < skipped; });
+        CHECK(first_mismatch(out, routed_reference(input, ir, BS, cpu, 0)) == out.size());
+    }
+    SECTION("a skipped probe is retried on the next block") {
+        REQUIRE(node.configure_staged_breaker(
+            {.trip_after_misses = 2, .probe_interval_blocks = 4, .recover_after_hits = 1}));
+        REQUIRE(node.prepare());
+        auto* fake = node.adopt_fake(ir);
+        fake->set_async_mode(FakeGpuCompute::AsyncMode::Expire);
+        // Blocks 0 and 1 miss and trip the breaker. The probe is due on block 5.
+        const auto input = staged_test_input(BS * 7);
+        const auto out = run_staged_stream(node, input, BS, [&](std::size_t b) {
+            if (b == 2)
+                CHECK(node.staged_breaker_trips() == 1u);
+            if (b == 5) {
+                fake->set_async_mode(FakeGpuCompute::AsyncMode::Resolve);
+                clock.work = no_room;
+            }
+            if (b >= 2)
+                CHECK(fake->async_submits() == 2u);
+        });
+        CHECK(fake->async_submits() == 3u);
+        CHECK(node.staged_gpu_blocks() == 1u);
+        CHECK(node.staged_breaker_trips() == 1u);
+        const auto cpu = blocks_where(7, [](std::size_t b) { return b < 6; });
+        CHECK(first_mismatch(out, routed_reference(input, ir, BS, cpu, 0)) == out.size());
+    }
 }
 
 TEST_CASE("StagedBlocking keeps the blocking readback and still covers failures",
