@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 
 #include <cmath>
+#include <memory>
 
 namespace pulp::platform {
 
@@ -78,10 +79,7 @@ class MacSuperviewFill final : public SuperviewFill {
         last_host_size_ = NSMakeSize(host_width, host_height);
         last_editor_size_ = NSMakeSize(editor_width, editor_height);
         has_last_host_size_ = true;
-        NSView* view = (__bridge NSView*)view_;
-        if (view != nil && !NSEqualSizes(view.frame.size, last_editor_size_))
-            [view setFrameSize:last_editor_size_];
-        hang_from_top();
+        size_view_to_editor((__bridge NSView*)view_);
     }
 
   private:
@@ -92,10 +90,18 @@ class MacSuperviewFill final : public SuperviewFill {
         };
         if (!has_last_host_size_ || !same_size(parent.bounds.size, last_host_size_))
             return false;
-        if (!NSEqualSizes(view.frame.size, last_editor_size_))
-            [view setFrameSize:last_editor_size_];
-        hang_from_top();
+        size_view_to_editor(view);
         return true;
+    }
+
+    // The view lays its editor out in setFrameSize:, and the host may close the
+    // editor there, which destroys this.
+    void size_view_to_editor(NSView* view) {
+        const std::weak_ptr<const bool> alive = alive_;
+        if (view != nil && !NSEqualSizes(view.frame.size, last_editor_size_))
+            [view setFrameSize:last_editor_size_];
+        if (!alive.expired())
+            hang_from_top();
     }
 
     void hang_from_top() {
@@ -121,6 +127,7 @@ class MacSuperviewFill final : public SuperviewFill {
     NSSize last_host_size_ = NSZeroSize;
     NSSize last_editor_size_ = NSZeroSize;
     bool has_last_host_size_ = false;
+    std::shared_ptr<const bool> alive_ = std::make_shared<const bool>(true);
 };
 
 } // namespace

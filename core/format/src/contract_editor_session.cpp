@@ -407,7 +407,11 @@ bool ContractEditorSession::attach(const NativeParent& parent) {
     // and a host that attaches a hidden editor says so with visibility_changed.
     visible_ = true;
     attached_ = true;
+    // Placing the view lays the editor out, and the host may close it there.
+    const std::weak_ptr<const bool> alive = alive_;
     fill_parent();
+    if (alive.expired() || !editor_)
+        return false;
     start_idle();
     return true;
 }
@@ -517,10 +521,12 @@ void ContractEditorSession::tick() {
     const auto open = [this] { return editor_ && attached_ && !owner_gone_.load(); };
     if (!open())
         return;
-    fill_parent();
-    // A listener below can end in a host callback that closes this editor, or
-    // destroys the plug-in with its store.
+    // Placing the view, or a listener below, can end in a host callback that
+    // closes this editor, or destroys the plug-in with its store.
     const std::weak_ptr<const bool> alive = alive_;
+    fill_parent();
+    if (alive.expired() || !open())
+        return;
     // Audio-thread writes and state restores reach the port's listeners only
     // when the main thread drains them.
     {
@@ -544,6 +550,8 @@ void ContractEditorSession::tick() {
     if (alive.expired() || !open())
         return;
     fill_parent();
+    if (alive.expired() || !open())
+        return;
     if (const auto after = size(); after.width != before.width || after.height != before.height)
         place_in_parent();
 }
@@ -635,6 +643,9 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     snapped = false;
     if (!editor_ || width == 0 || height == 0)
         return false;
+    // The host may close the editor, or destroy this session, while the editor
+    // takes a size.
+    const std::weak_ptr<const bool> alive = alive_;
     // The parent rectangle is the host's, whatever the editor makes of it.
     has_host_size_ = true;
     host_width_ = width;
@@ -646,8 +657,10 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         if (fill_)
             fill_->set_larger_than_host(false);
         const bool accepted = set_size(width, height);
+        if (alive.expired() || !editor_)
+            return false;
         place_in_parent();
-        if (!accepted)
+        if (alive.expired() || !editor_ || !accepted)
             return false;
         // The editor may have clamped its own request: report what it is, and
         // ask the host to take its window back to that.
@@ -679,7 +692,7 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
         else
             cancel_snap_request();
         place_in_parent();
-        return true;
+        return !alive.expired() && editor_ != nullptr;
     }
     // The editor always gets the constrained size, even a pixel outside its
     // limits; the tolerance only decides whether the host is asked for it back.
@@ -693,8 +706,10 @@ bool ContractEditorSession::set_host_size(std::uint32_t& width, std::uint32_t& h
     if (fill_)
         fill_->set_larger_than_host(w > width + 1 || h > height + 1);
     const bool accepted = set_size(w, h);
+    if (alive.expired() || !editor_)
+        return false;
     place_in_parent();
-    if (!accepted)
+    if (alive.expired() || !editor_ || !accepted)
         return false;
     if (const auto applied = size(); applied.width != 0 && applied.height != 0) {
         w = applied.width;
