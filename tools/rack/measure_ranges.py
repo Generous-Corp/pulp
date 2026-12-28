@@ -34,6 +34,8 @@ sprung. Rack is stopped as soon as the scan lands rather than left to idle.
 
 from __future__ import annotations
 
+import ctypes as c
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -45,6 +47,73 @@ from typing import NamedTuple
 
 import crash_watch
 import param_units
+
+
+class CoreMidiUnavailable(RuntimeError):
+    """CoreMIDI could not be held for the complete headless run."""
+
+
+def _load_coremidi_frameworks():
+    if sys.platform != "darwin":
+        return None, None
+    return (c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"),
+            c.CDLL("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI"))
+
+
+def _create_coremidi_client():
+    try:
+        cf, midi = _load_coremidi_frameworks()
+    except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+        raise CoreMidiUnavailable(f"CoreMIDI framework load failed: {exc}") from exc
+    if cf is None or midi is None:
+        return None, None
+    cf.CFStringCreateWithCString.argtypes = [c.c_void_p, c.c_char_p, c.c_uint32]
+    cf.CFStringCreateWithCString.restype = c.c_void_p
+    cf.CFRelease.argtypes = [c.c_void_p]
+    cf.CFRelease.restype = None
+    midi.MIDIClientCreate.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p,
+                                      c.POINTER(c.c_uint32)]
+    midi.MIDIClientCreate.restype = c.c_int32
+    midi.MIDIClientDispose.argtypes = [c.c_uint32]
+    midi.MIDIClientDispose.restype = c.c_int32
+    try:
+        name = cf.CFStringCreateWithCString(
+            None, b"Pulp headless Rack readiness", 0x08000100)
+    except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+        raise CoreMidiUnavailable(f"CoreMIDI client name failed: {exc}") from exc
+    if not name:
+        raise CoreMidiUnavailable("CoreMIDI client name could not be created")
+    ref = c.c_uint32(0)
+    try:
+        try:
+            result = midi.MIDIClientCreate(name, None, None, c.byref(ref))
+        except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+            raise CoreMidiUnavailable(f"CoreMIDI client creation raised: {exc}") from exc
+    finally:
+        try:
+            cf.CFRelease(name)
+        except Exception as exc:  # noqa: BLE001 - third-party platform boundary
+            raise CoreMidiUnavailable(f"CoreMIDI client name cleanup failed: {exc}") from exc
+    if result != 0 or ref.value == 0:
+        raise CoreMidiUnavailable(
+            f"CoreMIDI client creation failed ({result}, client={ref.value})")
+    return midi, ref.value
+
+
+@contextmanager
+def coremidi_hold():
+    """Hold one no-port CoreMIDI client for the caller's complete run."""
+    if sys.platform != "darwin":
+        yield
+        return
+    midi, client = _create_coremidi_client()
+    try:
+        yield
+    finally:
+        result = midi.MIDIClientDispose(client)
+        if result != 0:
+            raise CoreMidiUnavailable(
+                f"CoreMIDI client cleanup failed ({result}, client={client})")
 
 # Pro before Free, because a machine with both is a machine where Pro is the
 # one being used. Overridable, because neither is guaranteed to be the build
@@ -658,7 +727,7 @@ def launch_once(rack: str, patch: str, scan_window: float) -> Launch:
     return Launch(log, why, crashes, died)
 
 
-def run_rack(rack: str, patch: str, scan_window: float,
+def _run_rack_attempts(rack: str, patch: str, scan_window: float,
              attempts: int = ATTEMPTS) -> tuple[str, str]:
     """Launch until one launch measures, or the attempts run out.
 
@@ -700,6 +769,16 @@ def run_rack(rack: str, patch: str, scan_window: float,
             print(f"    launch {attempt}: {why} — retrying", flush=True)
             time.sleep(2.0)
     return log, f"{attempts} launches, last: {why}"
+
+
+def run_rack(rack: str, patch: str, scan_window: float,
+             attempts: int = ATTEMPTS) -> tuple[str, str]:
+    """Preflight CoreMIDI, then run the existing bounded launch policy."""
+    try:
+        with coremidi_hold():
+            return _run_rack_attempts(rack, patch, scan_window, attempts)
+    except CoreMidiUnavailable as exc:
+        return "", f"CoreMIDI preflight failed before Rack launch: {exc}"
 
 
 def round_trip_faults(portmap: dict, tolerance: float = 1e-4) -> list[str]:

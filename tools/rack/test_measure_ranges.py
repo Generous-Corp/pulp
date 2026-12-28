@@ -359,6 +359,66 @@ def test_run_rack_consumes_the_typed_launch_result() -> int:
     return bad
 
 
+def test_coremidi_preflight_blocks_launch_and_cleans_up() -> int:
+    """Readiness failure makes no Rack attempt, while a ready client is disposed."""
+    class FakeMidi:
+        def __init__(self):
+            self.disposed = []
+        def MIDIClientDispose(self, client):
+            self.disposed.append(client)
+            return 0
+
+    fake = FakeMidi()
+    real_create = mr._create_coremidi_client
+    real_launch = mr.launch_once
+    real_platform = sys.platform
+    bad = 0
+    try:
+        mr._create_coremidi_client = lambda: (fake, 17)
+        mr.launch_once = lambda *args: (_ for _ in ()).throw(
+            AssertionError("Rack must not launch after a failed preflight"))
+        mr.sys.platform = "dar" + "win"
+        mr._create_coremidi_client = lambda: (_ for _ in ()).throw(
+            mr.CoreMidiUnavailable("service unavailable"))
+        log, why = mr.run_rack("/Rack", "/patch", 1.0)
+        bad += check(log == "" and "preflight failed" in why,
+                     "unavailable CoreMIDI blocks every Rack launch", why)
+
+        mr._create_coremidi_client = lambda: (fake, 17)
+        with mr.coremidi_hold():
+            pass
+        bad += check(fake.disposed == [17],
+                     "a ready temporary client is disposed after the run",
+                     str(fake.disposed))
+
+        failing = FakeMidi()
+        failing.MIDIClientDispose = lambda client: 1
+        mr._create_coremidi_client = lambda: (failing, 19)
+        try:
+            with mr.coremidi_hold():
+                pass
+            bad += check(False, "cleanup failure is surfaced")
+        except mr.CoreMidiUnavailable as exc:
+            bad += check("cleanup failed" in str(exc),
+                         "cleanup failure is surfaced", str(exc))
+    finally:
+        mr._create_coremidi_client = real_create
+        mr.launch_once = real_launch
+        mr.sys.platform = real_platform
+    return bad
+
+
+def test_coremidi_preflight_is_unchanged_off_macos() -> int:
+    real = mr.sys.platform
+    mr.sys.platform = "linux"
+    try:
+        with mr.coremidi_hold():
+            pass
+        return check(True, "non-macOS readiness path remains a no-op")
+    finally:
+        mr.sys.platform = real
+
+
 class FakeCrash:
     """A crash report, as `crash_watch` would have read one."""
 
@@ -664,6 +724,8 @@ def main() -> int:
                test_a_coremidi_abort_is_recognised_by_its_stack,
                test_launch_closes_stdin,
                test_run_rack_consumes_the_typed_launch_result,
+               test_coremidi_preflight_blocks_launch_and_cleans_up,
+               test_coremidi_preflight_is_unchanged_off_macos,
                test_one_bad_widget_costs_one_module_not_the_vendor,
                test_a_partial_scan_is_not_a_success,
                test_a_launch_that_merely_failed_is_never_written_down,

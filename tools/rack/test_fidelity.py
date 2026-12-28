@@ -761,6 +761,32 @@ def test_rack_crash_evidence_belongs_to_the_spawned_process() -> int:
         return bad
 
 
+def test_coremidi_preflight_blocks_fidelity_launches() -> int:
+    """A readiness refusal is an infrastructure failure, never a patch verdict."""
+    real_hold = F.mr.coremidi_hold
+    real_launch = F.launch_once
+    class Refusal:
+        def __enter__(self):
+            raise F.mr.CoreMidiUnavailable("service unavailable")
+        def __exit__(self, *args):
+            return False
+    calls = []
+    try:
+        F.mr.coremidi_hold = lambda: Refusal()
+        F.launch_once = lambda *args: calls.append(1)
+        result = F.run("/Rack", "patch.vcv", "probe", 1)
+        bad = check(not result.why == "" and "preflight failed" in result.why,
+                    "CoreMIDI refusal is surfaced before fidelity", result.why)
+        bad += check(not calls, "fidelity does not spawn Rack after refusal",
+                     f"launches={len(calls)}")
+        bad += check(result.engine is None and result.signal is None,
+                     "preflight refusal is not treated as a patch failure")
+        return bad
+    finally:
+        F.mr.coremidi_hold = real_hold
+        F.launch_once = real_launch
+
+
 def test_audio_artifact_contains_only_audio_taps() -> int:
     """The Quality Lab artifact must not accidentally include pitch CV."""
     with tempfile.TemporaryDirectory() as d:
@@ -837,6 +863,7 @@ def main(argv: list[str]) -> int:
                test_a_capture_is_read_back_channel_by_channel,
                test_a_silent_first_audio_tap_is_not_replaced_by_a_later_channel,
                test_rack_crash_evidence_belongs_to_the_spawned_process,
+               test_coremidi_preflight_blocks_fidelity_launches,
                test_audio_artifact_contains_only_audio_taps):
         print(f"{fn.__name__}:")
         bad += fn()
