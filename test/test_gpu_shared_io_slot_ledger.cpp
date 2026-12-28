@@ -80,6 +80,30 @@ TEST_CASE("shared IO slots preserve identity across multiple slots and reuse",
     CHECK(ledger.quiescent());
 }
 
+TEST_CASE("shared IO ledgers reject each other's first slot even with matching counters",
+          "[gpu_audio][shared_io][ownership]") {
+    SharedIoSlotLedger a, b;
+    REQUIRE(a.prepare(1));
+    REQUIRE(b.prepare(1));
+    const auto first = a.acquire(7);
+    const auto local = b.acquire(7);
+    REQUIRE(first);
+    REQUIRE(local);
+    REQUIRE(first->preparation_epoch == local->preparation_epoch);
+    REQUIRE(first->slot_generation == local->slot_generation);
+    CHECK_FALSE(b.publish(*first));
+    REQUIRE(b.publish(*local));
+    CHECK_FALSE(b.claim_submission(*first));
+    REQUIRE(b.claim_submission(*local));
+    CHECK_FALSE(b.complete_gpu(*first, SharedIoSlotLedger::GpuCompletion::Success));
+    REQUIRE(b.complete_gpu(*local, SharedIoSlotLedger::GpuCompletion::Success));
+    CHECK_FALSE(b.discard(*first));
+    REQUIRE(b.acquire_output(local->preparation_epoch, 7) == local);
+    CHECK_FALSE(b.release(*first));
+    REQUIRE(b.release(*local));
+    REQUIRE(a.discard(*first));
+}
+
 TEST_CASE("shared IO output acquisition requires the exact expected sequence",
           "[gpu_audio][shared_io][sequence]") {
     SharedIoSlotLedger ledger;
@@ -697,6 +721,7 @@ TEST_CASE("shared IO arena terminal inbox rejects duplicate and stale generation
 TEST_CASE("shared IO arena retirement waits for terminal drain before reset",
           "[gpu_audio][shared_io][arena][retirement]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(1)));
     const auto old_epoch = arena.preparation_epoch();
@@ -720,9 +745,26 @@ TEST_CASE("shared IO arena retirement waits for terminal drain before reset",
     REQUIRE(arena.release());
 }
 
+TEST_CASE("shared IO arena refuses reprime for a non-resumable provider",
+          "[gpu_audio][shared_io][arena][retirement][negative]") {
+    FakeSharedIoProvider provider;
+    SharedIoArena arena;
+    REQUIRE(arena.prepare(provider, arena_config(1)));
+    const auto old_epoch = arena.preparation_epoch();
+    arena.begin_retirement();
+    REQUIRE(provider.drain());
+    REQUIRE(arena.drain_completions().accepted == 0);
+    REQUIRE(arena.quiescent());
+    CHECK_FALSE(provider.can_resume_after_drain());
+    CHECK_FALSE(arena.reset_when_quiescent());
+    CHECK(arena.preparation_epoch() == old_epoch);
+    REQUIRE(arena.release());
+}
+
 TEST_CASE("shared IO arena retirement alone does not invalidate a CPU write lease",
           "[gpu_audio][shared_io][arena][retirement]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(1)));
     const auto lease = arena.grant_write(350);
@@ -742,6 +784,7 @@ TEST_CASE("shared IO arena retirement alone does not invalidate a CPU write leas
 TEST_CASE("shared IO arena retirement alone preserves a claimed output lease",
           "[gpu_audio][shared_io][arena][retirement]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(1)));
     const auto token = publish_and_submit(arena, 360);
@@ -1104,6 +1147,7 @@ TEST_CASE("terminal inbox stamp closes cancel and re-reserve ABA",
 TEST_CASE("prepared Pulp bookkeeping and fake shared IO provider allocate nothing",
           "[gpu_audio][shared_io][arena][allocation]") {
     FakeSharedIoProvider provider;
+    provider.resume_supported = true;
     SharedIoArena arena;
     REQUIRE(arena.prepare(provider, arena_config(2)));
 

@@ -34,6 +34,12 @@ target_include_directories(pulp-test-cli-ui-command PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/core/runtime/include)
 target_link_libraries(pulp-test-cli-ui-command PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(pulp-test-cli-ui-command PRIVATE pulp::runtime)
+get_target_property(_pulp_cli_ui_links pulp-test-cli-ui-command LINK_LIBRARIES)
+if(NOT "${_pulp_cli_ui_links}" MATCHES "pulp::runtime")
+    message(FATAL_ERROR
+        "pulp-test-cli-ui-command must link pulp::runtime for runtime headers")
+endif()
 catch_discover_tests(pulp-test-cli-ui-command
     PROPERTIES LABELS "cli;ui")
 

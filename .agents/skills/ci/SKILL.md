@@ -13,6 +13,15 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
+explains the public-header check in local gates. Run
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed range before pushing. The checker is deliberately not wired
+into a candidate-controlled required workflow in this policy change. A
+protected publisher or independent status service is a separate change.
+Review semantic duplication, control routing, consumer tests and installed
+contents separately.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;
@@ -253,6 +262,10 @@ on a real PR. Do them in order.
    different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |
@@ -478,6 +491,19 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 `shipyard pr`, run `pulp build --all` (and `pulp test --all` when you changed
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
+
+## The arm64 release SDK build needs a clean checkout
+
+`release-cli.yml` configures the darwin-arm64 SDK with
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON` when the source has that option (an
+earlier stamp option does not count), so
+`libpulp-gpu-audio.a` names the release commit. The stamp is taken during the
+build. A changed tracked file, or an untracked file that git does not ignore,
+makes it say `state=modified`. The CLI archive is therefore moved to
+`$RUNNER_TEMP` while the SDK builds, and back afterwards for the later steps. A
+new step before the SDK build must write outside the checkout or clean up. No
+release check reads the stamp yet, and the macOS gate does not set the option.
+Before a release only `test_release_cli_gpu_asset_coverage.py` covers this.
 
 ## GPU-audio proof targets are compiled, never run, by the macOS gate
 
@@ -1140,6 +1166,13 @@ Do not switch it to `"apply"`: its corroboration is another merge group's
 failure, which decisions-contract row 34 refuses, and the re-enqueue is a
 row-14 retry. See "One flake re-enqueue when the same test ejected two pull
 requests" in the same guide.
+
+Gotcha: a pull request with every required check green can still stay out
+of the queue. `[auto_merge] must_not_be_red` holds a head while a `Release
+configure (<platform>)` job is red; the steward reports
+`must_not_be_red:<job>`. Fix the configure or rerun the job. A malformed
+list stops all enqueuing, and `tools/ci/test_release_configure_matrix.py`
+checks its form and names.
 
 ## Is `main` itself broken? Ask the base health detector
 
@@ -6720,6 +6753,8 @@ bisectable.
   `--require-ceiling-reduction` gate compares the merge-base blob against `HEAD`
   for branch-touched tracked hotspots, so leaving headroom after a shrink fails
   the pre-push/CI guard.
+  For CLI helper extractions, use `wc -l` on the remaining source file to
+  determine the new ceiling.
   **Exception — a hotspot already ABOVE its ceiling.** `check_hotspots` only
   fails the PR that itself grew a file, so `main` can drift past a `max_loc`
   while every individual PR stays net-neutral (e.g. `window_host_mac.mm` at 2780
@@ -10523,10 +10558,12 @@ outgrew the reaper's 240-minute cutoff):
   input `report_issue` (default true) gating the tracking issue, a concurrency
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
-- A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run, as does a failing test outside the
-  known-failures list (`tools/ci/nightly_ctest_report.py known` per shard,
-  then `decide` with one `--build`/`--test` pair per shard).
+- The nightly reads ctest's JUnit file for each finished shard. When ctest
+  stops before writing JUnit, the report uses the log to name tests still running.
+- A shard fails when a selected test did not run, no test executed, or a failing
+  test lacks a live entry in the known-failures list
+  (`tools/ci/nightly_ctest_report.py known` per shard, then `decide` with one
+  `--build`/`--test` pair per shard).
 - The configure step creates the CMake file-api query first, so tests that read
   the reply do not configure the tree again inside ctest. A failed gallery
   comparison uploads `nightly-gallery-renders-shard-<k>`; renew the reference
@@ -11903,6 +11940,20 @@ Locally:
 The 2026-05-18 Pulp #2374 lesson: `PULP_SKIP_PREPUSH=1` on a NEW commit (not a rebase) skipped skill-sync, the missed SKILL.md update caught the PR in CI ~20 minutes later, and burned a CI roundtrip. Running `tools/scripts/gates.sh` before `git push` would have surfaced it in ~200ms.
 
 **Gotcha:** changing anything under `.github/workflows/**`, `tools/shipyard.toml`, `.shipyard/**`, `.githooks/**`, `tools/install-shipyard.sh`, or `tools/scripts/install-githooks.sh` triggers the skill-sync gate for the `ci` skill — keep this file in sync when those paths move. The map lives at `tools/scripts/skill_path_map.json`.
+
+**Download retry:** Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
 
 **Compat-sync:** `tools/scripts/compat_sync_check.py` mirrors the skill-sync / version-bump shape for the populated `compat.json` matrix at the repo root. The bypass trailer is `Compat-Update: skip prefix=<section|*> reason="..."` (multiple lines allowed). Path map: `tools/scripts/compat_path_map.json`. A compat-json requirement is satisfied when `compat.json` changed in the same diff or the mapped section is already populated; empty sections are scaffolds and should fail until real matrix entries are added. `tools/scripts/compat_aggregate.py check` separately keeps the aggregate byte-identical to the split `compat/` parts. See `docs/guides/compat-sync.md` for the full design.
 

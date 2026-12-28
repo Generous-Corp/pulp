@@ -1638,8 +1638,8 @@ def _infer_port_roles(inv: dict) -> None:
     explanation cannot disagree about what a cable is. A cartographed role
     always wins: this only fills silence.
     """
-    for plug in inv.values():
-        for mod in plug.get("modules", {}).values():
+    for plugin, plug in inv.items():
+        for model, mod in plug.get("modules", {}).items():
             tags = mod.get("tags") or []
             for names_key, roles_key in (("inputs", "roles_in"),
                                          ("outputs", "roles_out")):
@@ -1647,6 +1647,15 @@ def _infer_port_roles(inv: dict) -> None:
                 if not names or mod.get(roles_key):
                     continue
                 kind = "in" if names_key == "inputs" else "out"
+                if (kind == "out" and plugin == "Fundamental"
+                        and plug.get("version") == "2.6.4"
+                        and model == "VCO2"
+                        and names == ["Wavetable"]
+                        and has_tag(tags, OSC_TAGS)
+                        and not has_tag(tags, LFO_TAGS)):
+                    mod[roles_key] = ["Audio"]
+                    mod[roles_key + "_inferred"] = True
+                    continue
                 roles = [infer_port_role(n, tags, kind) for n in names]
                 # Delay's "Mix" is a modulation input, unlike its "Mix"
                 # output. A separate audio jack and matching depth knob
@@ -2176,6 +2185,224 @@ def repair_cartog_cv_inputs(patch: dict, inv: dict, why: dict) -> list[str]:
     return changes
 
 
+def _module_identity_candidate_errors(patch: dict, inv: dict,
+                                      module: dict,
+                                      candidate: str,
+                                      require_measured_endpoints: bool = False
+                                      ) -> list[str]:
+    """Return only Cartog errors caused by trying one plugin candidate.
+
+    A generic model response can name a module that exists in more than one
+    installed plugin.  We may select a candidate only when its exact
+    parameter and physical-jack maps are unambiguously valid.  This helper
+    deliberately ignores topology and audio contracts.  Those remain the
+    model's responsibility and are checked after identity repair.
+    """
+    target_id = module.get("id")
+    source_modules = [item for item in patch.get("modules") or []
+                      if isinstance(item, dict)]
+    probe_module = next((item for item in source_modules
+                         if item.get("id") == target_id), None)
+    if not isinstance(probe_module, dict):
+        return ["module identity candidate is not present in the patch"]
+    model = probe_module.get("model")
+    info = (inv.get(candidate, {}).get("modules", {}).get(model)
+            if isinstance(model, str) else None)
+    if not isinstance(info, dict):
+        return [f"{candidate}/{model} is not installed"]
+
+    # Evaluate only this module and the cables incident to it.  Validating the
+    # whole patch here lets a malformed sibling with the same model name make a
+    # good candidate look bad, or makes the result depend on module order.
+    incident_cables = [cable for cable in patch.get("cables") or []
+                       if isinstance(cable, dict)
+                       and (cable.get("outputModuleId") == target_id
+                            or cable.get("inputModuleId") == target_id)]
+    probe = {"modules": [copy.deepcopy(probe_module)],
+             "cables": copy.deepcopy(incident_cables)}
+    probe_module = probe["modules"][0]
+    probe_module["plugin"] = candidate
+
+    # Repair a parameter-id-as-jack-id typo before checking endpoint geometry.
+    # The repaired cable lives in the probe, so candidate scoring and the real
+    # generation path inspect the same endpoint.
+    repair_cartog_parameter_jack_indices(probe, inv)
+
+    # A candidate replacement must have measured coordinates for each endpoint
+    # it would own. An absent map on the currently installed identity is merely
+    # unknown, however, and must not by itself trigger a vendor swap.
+    endpoint_errors: list[str] = []
+    for cable in probe.get("cables") or []:
+        for direction, module_key, port_key in (
+                ("output", "outputModuleId", "outputId"),
+                ("input", "inputModuleId", "inputId")):
+            if cable.get(module_key) != target_id:
+                continue
+            coords = info.get(f"{direction}s_xy")
+            port_id = cable.get(port_key)
+            if not isinstance(coords, list) or not any(
+                    row is not None for row in coords):
+                if require_measured_endpoints:
+                    endpoint_errors.append(
+                        f"{candidate}/{model} has no measured physical "
+                        f"{direction} jack map")
+                continue
+            if (not isinstance(port_id, int)
+                    or port_id < 0 or port_id >= len(coords)
+                    or coords[port_id] is None):
+                endpoint_errors.append(
+                    f"{candidate}/{model} has no measured physical {direction} "
+                    f"jack at index {port_id}")
+
+    errors = parameter_value_errors(probe, inv)
+    errors.extend(physical_jack_errors(probe, inv))
+    return endpoint_errors + errors
+
+
+def repair_ambiguous_installed_module_identities(
+        patch: dict, inv: dict,
+        protected: set[tuple[str, str]] | None = None,
+        allowed_plugins: set[str] | None = None,
+        allowed_identities: set[tuple[str, str]] | None = None,
+        protected_destinations: set[tuple[str, str]] | None = None) -> list[str]:
+    """Repair a generic identity only when one installed candidate is exact.
+
+    ``repair_unique_installed_module_identities`` handles the common case in
+    which a model name belongs to one plugin.  Rack libraries also contain
+    deliberately repeated model names such as ``VCO`` and ``VCF``.  Choosing
+    a preferred vendor would silently change the requested instrument, so we
+    instead score the candidates against the measured Cartog parameter and
+    jack maps.  A repair is admitted only when exactly one candidate has zero
+    errors.  Ties and candidates with any Cartog error remain lint failures.
+    """
+    protected = protected or set()
+    protected_destinations = (protected if protected_destinations is None
+                              else protected_destinations)
+    owners: dict[str, list[str]] = {}
+    for plugin, package in inv.items():
+        for model in (package.get("modules") or {}):
+            owners.setdefault(model, []).append(plugin)
+
+    repairs: list[str] = []
+    for module in patch.get("modules") or []:
+        if not isinstance(module, dict):
+            continue
+        plugin, model = module.get("plugin"), module.get("model")
+        if not isinstance(plugin, str) or not isinstance(model, str):
+            continue
+        if (plugin, model) in protected:
+            continue
+        current_errors = _module_identity_candidate_errors(
+            patch, inv, module, plugin, require_measured_endpoints=False
+            ) if model in (
+                inv.get(plugin, {}).get("modules") or {}) else [
+                    f"{plugin}/{model} is not installed"]
+        candidates = [candidate for candidate in owners.get(model, [])
+                      if candidate != plugin]
+        if allowed_plugins is not None:
+            candidates = [candidate for candidate in candidates
+                          if candidate in allowed_plugins]
+        if allowed_identities is not None:
+            candidates = [candidate for candidate in candidates
+                          if (candidate, model) in allowed_identities]
+        if not candidates or not current_errors:
+            continue
+        exact = [candidate for candidate in candidates
+                 if not _module_identity_candidate_errors(
+                     patch, inv, module, candidate,
+                     require_measured_endpoints=True)]
+        if len(exact) != 1:
+            continue
+        replacement = exact[0]
+        if (replacement, model) in protected_destinations:
+            continue
+        module["plugin"] = replacement
+        repairs.append(f"{plugin}/{model} → {replacement}/{model} "
+                       "(exact Cartog parameter/jack fit)")
+    return repairs
+
+
+def physical_jack_errors(patch: dict, inv: dict) -> list[str]:
+    """Report cable endpoints absent from the measured Cartog jack map."""
+    errors: list[str] = []
+    modules = {module.get("id"): module
+               for module in patch.get("modules") or []
+               if isinstance(module, dict)}
+    for cable in patch.get("cables") or []:
+        if not isinstance(cable, dict):
+            continue
+        for direction in ("output", "input"):
+            module = modules.get(cable.get(f"{direction}ModuleId"))
+            if module is None:
+                continue
+            info = (inv.get(module.get("plugin"), {}).get("modules", {})
+                    .get(module.get("model"), {}))
+            coords = info.get(f"{direction}s_xy")
+            port_id = cable.get(f"{direction}Id")
+            if not isinstance(coords, list) or not any(row is not None for row in coords):
+                continue
+            if (not isinstance(port_id, int) or port_id < 0
+                    or port_id >= len(coords) or coords[port_id] is None):
+                errors.append(
+                    f"{module.get('plugin')}/{module.get('model')} has no "
+                    f"physical {direction} jack at index {port_id}; use the "
+                    "exact Cartog jack map")
+    return errors
+
+
+def repair_cartog_parameter_jack_indices(patch: dict, inv: dict) -> list[str]:
+    """Map a unique ``<control> CV`` parameter to its physical input jack.
+
+    Rack parameters and ports have separate index spaces.  A model sometimes
+    copies the parameter id for a CV cable, for example Fundamental Delay's
+    parameter 7 (``Mix CV``) as input jack 7.  The exact Cartog manifest lets
+    us repair this only when the parameter's control name has one exact input
+    counterpart.  Ambiguous, non-CV, and output endpoints are left for the
+    retry so no guessed wiring is admitted.
+    """
+    repairs: list[str] = []
+    modules = {module.get("id"): module
+               for module in patch.get("modules") or []
+               if isinstance(module, dict)}
+    for cable in patch.get("cables") or []:
+        if not isinstance(cable, dict):
+            continue
+        module = modules.get(cable.get("inputModuleId"))
+        if module is None:
+            continue
+        plugin, model = module.get("plugin"), module.get("model")
+        info = (inv.get(plugin, {}).get("modules", {}).get(model) or {})
+        coords = info.get("inputs_xy")
+        input_id = cable.get("inputId")
+        if (not isinstance(coords, list) or not any(row is not None for row in coords)
+                or not isinstance(input_id, int)
+                or (0 <= input_id < len(coords) and coords[input_id] is not None)):
+            continue
+        params = {param.get("id"): param for param in info.get("params") or []
+                  if isinstance(param, dict) and type(param.get("id")) is int}
+        param = params.get(input_id)
+        param_name = str((param or {}).get("name") or "").strip()
+        if not param_name.upper().endswith(" CV"):
+            continue
+        control = param_name[:-3].strip().casefold()
+        matches = []
+        for index, name in enumerate(info.get("inputs") or []):
+            if not isinstance(name, str):
+                continue
+            label = name.strip().casefold()
+            if label == control and index < len(coords) and coords[index] is not None:
+                matches.append(index)
+        if len(matches) != 1:
+            continue
+        replacement = matches[0]
+        cable["inputId"] = replacement
+        repairs.append(f"{plugin}/{model} input {input_id} → {replacement} "
+                       f"({param_name})")
+    return repairs
+
+
+
+
 def place_physical_targets(patch: dict, inv: dict) -> list[str]:
     """Replace model-written physical targets with Rack knob positions.
 
@@ -2332,6 +2559,59 @@ def parameter_value_errors(patch: dict, inv: dict) -> list[str]:
                     f"{plugin}/{model} param {param_id} value {value:g} is "
                     f"above Cartog maximum {maximum:g}")
     return errors
+
+
+def _measured_offset_switch(plugin: str, model: str, package: dict) -> bool:
+    """Fundamental 2.6.4 LFO Offset was measured as a float32 switch in Rack."""
+    if (plugin != "Fundamental" or model not in ("LFO", "LFO2")
+            or package.get("version") != "2.6.4"):
+        return False
+    info = package.get("modules", {}).get(model, {})
+    specs = [p for p in info.get("params") or []
+             if isinstance(p, dict) and p.get("id") == 0]
+    if len(specs) != 1:
+        return False
+    spec = specs[0]
+    if (type(spec["id"]) is not int or spec.get("name") != "Offset"
+            or spec.get("unit")):
+        return False
+    # Reject ambiguous scans, including conflicting Cartog aliases. In
+    # Python a JSON boolean would otherwise compare equal to 0 or 1.
+    for key, expected in (("min", 0), ("max", 1), ("default", 1)):
+        for value in (spec.get(key), spec.get(key + "Value", expected)):
+            if type(value) not in (float, int) or value != expected:
+                return False
+    return True
+
+
+def repair_measured_lfo_offset_switches(
+        patch: dict, inv: dict, *, fresh_generation: bool) -> list[str]:
+    """Match engine readback before lint, never rewriting a refinement."""
+    if not fresh_generation:
+        return []
+
+    import struct
+
+    changes: list[str] = []
+    for module in patch.get("modules") or []:
+        plugin, model = module.get("plugin"), module.get("model")
+        if not _measured_offset_switch(plugin, model, inv.get(plugin) or {}):
+            continue
+        params = [p for p in module.get("params") or [] if p.get("id") == 0]
+        if len(params) != 1 or type(params[0]["id"]) is not int:
+            continue
+        param = params[0]
+        value = param.get("value")
+        if ("unit" in param or "physical" in param
+                or type(value) is not float or not 0 < value < 1):
+            continue
+        # Rack converts to float32 before snapping. A double just below
+        # 0.5 can be exactly 0.5 at that precision. Ties round up.
+        held = int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
+        param["value"] = held
+        changes.append(f"{plugin}/{model} #{module['id']} Offset "
+                       f"{value!r} -> {held}")
+    return changes
 
 
 def identity_type_errors(patch: dict) -> list[str]:
@@ -3110,6 +3390,8 @@ def render_inventory(
             # written against invented bounds is as wrong as a cable to the
             # wrong jack.
             if m.get("params"):
+                offset_switch = _measured_offset_switch(pslug, mslug, p)
+
                 def _one(q):
                     if isinstance(q.get("min"), (int, float)) and \
                             isinstance(q.get("max"), (int, float)):
@@ -3121,6 +3403,8 @@ def render_inventory(
                             # contract defines `d=` once beside the inventory.
                             s += f",d={q['default']:g}"
                         s += "]"
+                        if offset_switch and q.get("id") == 0:
+                            s += " (switch: 0 or 1)"
                         if str(q.get("unit", "")).strip():
                             import param_units                 # noqa: PLC0415
                             s += f"; physical {param_units.describe(q)}"
@@ -7375,32 +7659,11 @@ def silence_advice(report: str, patch: dict, inv: dict, runs: list,
 
 
 def keep_what_works(achieved: list, patch: dict) -> str:
-    """What a retry must NOT break, and why it should edit rather than rebuild.
-
-    Measured across one run's five attempts:
-
-        01  PressedDuck StepWave Zephyr           silent (Zephyr dead)
-        02  PressedDuck StepWave Ouros            SILENCE FIXED, missed the idiom
-        03  Arrange Decima Dunes Node Triton Zephyr   rebuilt; Zephyr BACK
-        04  Dunes Node Ouros StepWave Triton      silent again (Node dead)
-        05  EnvelopeArray Ouros StepWave Triton   back to attempt 2's shape
-
-    Two behaviours, one cause. Attempt 2 fixed the silence by swapping ONE
-    module; attempt 3 threw that patch away, rebuilt from scratch, and brought
-    back the oscillator attempt 1 had already proven dead. And the run
-    alternated -- silent, idiom, silent, silent, idiom -- because each retry
-    carried only the latest complaint, so a fix for one constraint was free to
-    break the other.
-
-    A retry cannot see the run. It arrives knowing its own rejection and
-    nothing else, so "you already solved this, do not undo it" is a fact only
-    the loop holds. Saying it is most of the fix.
-    """
+    """Ask for a minimal edit and preserve checks confirmed on its base."""
     lines = [
         "EDIT THIS PATCH. DO NOT REBUILD IT.",
         "Return the same patch with the SMALLEST change that fixes what is "
-        "named above. Every other module and every other cable was checked and "
-        "is correct: keep them exactly as they are, with the same ids.",
+        "named above. Preserve unaffected modules and cables with their ids.",
     ]
     if achieved:
         lines.append("")
@@ -7410,10 +7673,53 @@ def keep_what_works(achieved: list, patch: dict) -> str:
     mods = len(patch.get("modules", []))
     cables = len(patch.get("cables", []))
     lines.append("")
-    lines.append(f"You are editing {mods} modules and {cables} cables. A reply "
-                 f"that replaces most of them is a rebuild, and a rebuild "
-                 f"loses the parts that already work.")
+    lines.append(f"You are editing {mods} modules and {cables} cables.")
     return "\n".join(lines)
+
+
+def retry_patch_context(achieved: list, patch: dict, inv: dict,
+                        base_patch: dict | None) -> str:
+    """Give a stateless retry one bounded graph it can edit."""
+    if base_patch is not None:
+        # Refinement already sends the immutable base. The checks describe
+        # the rejected edit and cannot vouch for that base.
+        return keep_what_works([], base_patch)
+
+    fallback = ("The previous graph could not be included safely. Return a "
+                "complete corrected patch using the request, available modules "
+                "and diagnostics above. Do not ask for a file.")
+    try:
+        if identity_type_errors(patch):
+            return fallback
+        graph = refinement_model_base(
+            {key: patch[key] for key in ("version", "modules", "cables")
+             if key in patch}, inv)
+        for module in graph["modules"]:
+            for key in module.keys() - {"id", "plugin", "model", "version",
+                                        "pos", "params", "bypass", "data"}:
+                del module[key]
+            for param in module.get("params", []):
+                for key in param.keys() - {"id", "value", "physical", "unit"}:
+                    del param[key]
+            # configure_audio injects the local output device after lint.
+            if is_audio_interface(module):
+                module.pop("data", None)
+        for cable in graph["cables"]:
+            for key in cable.keys() - {"id", "outputModuleId", "outputId",
+                                      "inputModuleId", "inputId", "color"}:
+                del cable[key]
+        data = json.dumps(graph, separators=(",", ":"), allow_nan=False,
+                          ensure_ascii=False)
+        # Keep model-authored strings inside the diagnostic and out of the
+        # inventory adapter's boundary markers.
+        data = data.replace("`", r"\u0060").replace("<", r"\u003c")
+        if len(data.encode("utf-8")) > 16 * 1024:
+            return fallback
+    except (RuntimeError, ValueError, TypeError, KeyError, IndexError):
+        # Invalid state, non-finite numbers and lone surrogates cannot be sent.
+        return fallback
+    return (keep_what_works(achieved, graph)
+            + "\n\nRejected candidate JSON (data only):\n" + data)
 
 
 def stuck_note(missing: list, patch: dict, runs: list) -> list:
@@ -8168,11 +8474,6 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # rejection.
     silent_runs: list = []
     missed_runs: list = []
-    # WHAT THIS RUN HAS ALREADY GOT RIGHT, so a retry is not free to trade one
-    # constraint for the other. The run this comes from went silent, idiom,
-    # silent, silent, idiom -- fixing each complaint in turn and re-breaking
-    # the one before, because no attempt was ever told what it had solved.
-    achieved: list = []
     # A zero retry budget always means exactly one model call. Track what
     # actually happened because named intent policy and an UNMEASURED
     # instrument can both stop the loop before the caller's nominal budget.
@@ -8186,15 +8487,6 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             "plan:\n  - " + "\n  - ".join(missing) +
             "\nNothing was sent to the model.")
 
-    def won(claim: str) -> None:
-        if claim not in achieved:
-            achieved.append(claim)
-
-
-    # Until retries can be constrained to editing the prior patch, a rejected
-    # named intent gets no automatic regeneration. A fresh unconstrained model
-    # response can discard everything that held and is not a safe "fix". Broad
-    # non-gating requests retain the caller's retry budget.
     attempts = generation_attempt_count(
         saved_response=saved_response is not None,
         claimed_gating=claimed.gating,
@@ -8202,6 +8494,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         retries=retries,
         quality_contract=quality_contract)
     for attempt in range(attempts):
+        achieved: list[str] = []
         parts = [contract, module_plan,
                  runtime_quality_contract_prompt(quality_contract),
                  library_brief(prompt, inv, mentions=mentions, midx=midx),
@@ -8313,14 +8606,38 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(identity_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(identity_errors)
             continue
-        forbidden = (named_intent["absent"] | named_intent["decrease"]
-                     | named_intent["nonincreasing"])
+        protected_identities = (
+            named_intent["required"] | named_intent["absent"] |
+            named_intent["decrease"] | named_intent["nonincreasing"])
+        protected_destinations = (
+            named_intent["absent"] | named_intent["decrease"] |
+            named_intent["nonincreasing"])
+        exclusive_plugins = exclusive_maker_plugins(mentions)
+        excluded_plugins = excluded_maker_plugins(maker_resolution)
+        allowed_identity_plugins = (
+            (exclusive_plugins | {"Core"}) if exclusive_plugins else
+            (set(inv) - excluded_plugins))
+        planned_plugins = {plugin for plugin, _ in selected
+                           if isinstance(plugin, str) and plugin != "Core"}
+        if planned_plugins and not exclusive_plugins:
+            allowed_identity_plugins &= planned_plugins | {"Core"}
+        allowed_identity_pairs = set(selected) if selected else None
         identity_repairs = repair_unique_installed_module_identities(
-            patch, inv, named_intent["required"] | forbidden,
-            shown=model_inventory, allowed=allowed_modules, forbidden=forbidden,
-            baseline=base_patch)
+            patch, inv, protected_identities,
+            shown=model_inventory, allowed=allowed_identity_pairs,
+            forbidden=protected_destinations, baseline=base_patch,
+            allowed_plugins=allowed_identity_plugins)
         for repair in identity_repairs:
             print(f"  identity repair: {repair}", flush=True)
+        ambiguous_repairs = repair_ambiguous_installed_module_identities(
+            patch, inv, protected_identities, allowed_identity_plugins,
+            allowed_identity_pairs, protected_destinations)
+        for repair in ambiguous_repairs:
+            print(f"  identity repair: {repair}", flush=True)
+        identity_repairs += ambiguous_repairs
+        for repair in repair_measured_lfo_offset_switches(
+                patch, inv, fresh_generation=base_patch is None):
+            print(f"  parameter repair: {repair}", flush=True)
         named_errors = named_module_errors(
             patch, named_intent["required"],
             named_intent["absent"] |
@@ -8357,6 +8674,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         if base_patch is None:
             for note in repair_cartog_cv_inputs(patch, inv, why):
                 print(f"  Cartog input repair: {note}", flush=True)
+            for note in repair_cartog_parameter_jack_indices(patch, inv):
+                print(f"  Cartog jack repair: {note}", flush=True)
         if claimed.slug == "acid-voice" and module_idiom_contract is None:
             for note in materialize_acid_witness(patch):
                 print(f"  contract repair: {note}", flush=True)
@@ -8424,7 +8743,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             for e in errs[:5]:
                 print(f"    {e}", flush=True)
             ctx = "The patch was rejected:\n" + "\n".join(errs)
-            ctx += "\n\n" + keep_what_works(achieved, patch)
+            ctx += "\n\n" + retry_patch_context(achieved, patch, inv, base_patch)
             continue
 
         # Static intent validation and audio are independent evidence. Run the
@@ -8533,14 +8852,10 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                 diagnosis = diagnosis._replace(
                     behaviour=diagnosis.behaviour + horizon_errors)
             else:
-                won(f"its real DSP evolves across {len(checkpoints)} "
-                    f"checkpoints over {horizon:g} seconds")
+                achieved.append(f"its real DSP evolves across {len(checkpoints)} "
+                                f"checkpoints over {horizon:g} seconds")
         if verdict == AUDIBLE:
-            won("it makes a sound: something reaches the audio interface")
-            if not runtime_errors and any(
-                    (module.get("data") or {}).get("forgeContract")
-                     for module in patch.get("modules") or []):
-                won("its exact module runtime contract passed")
+            achieved.append("it makes a sound: something reaches the audio interface")
         crashed = verdict == UNMEASURED or horizon_unmeasured
         if crashed:
             print(f"  the audibility check could not run (attempt "
@@ -8577,7 +8892,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                   flush=True)
             if acid_verdict == acid_runtime_gate.acid_taps.PASS:
                 diagnosis = diagnosis._replace(deferred=[])
-                won("its synchronized acid behavior passed")
+                achieved.append("its synchronized acid behavior passed")
             elif acid_verdict == acid_runtime_gate.acid_taps.FAIL:
                 diagnosis = diagnosis._replace(
                     behaviour=diagnosis.behaviour + [
@@ -8626,13 +8941,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
 
         if not detail:
             if module_idiom_contract is not None:
-                won(f"its exact {module_idiom_contract} capability contract "
-                    f"satisfies {claimed.slug}")
                 print(f"  module capability holds: {module_idiom_contract} "
                       f"satisfies {claimed.slug}")
             elif effective_claimed.gating:
-                won(f"it is wired as a "
-                    f"{diagnosis.built or effective_claimed.slug} patch")
                 print(f"  idiom holds: "
                       f"{diagnosis.built or effective_claimed.slug}")
             return patch, why, None
@@ -8684,7 +8995,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                             "missing audio, gate, or trigger feeding it.")
         elif crashed:
             sections.append("Audio is UNMEASURED, not failed:\n" + report)
-        ctx = "\n\n".join(sections) + "\n\n" + keep_what_works(achieved, patch)
+        ctx = "\n\n".join(sections) + "\n\n" + retry_patch_context(
+            achieved, patch, inv, base_patch)
 
         kept = keep_attempt(patch, "combined diagnosis:\n" +
                             "\n".join(f"  - {m}" for m in detail),

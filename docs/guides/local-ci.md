@@ -1238,17 +1238,14 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   shard runs both with `tools/ci/own_ui_reload_suites.py`, and the run fails
   when a case fails, is skipped or is missing. Remove the step when the last
   platform has moved to Vellum's UI.
-- **An unfinished ctest is a failure, and so is an unlisted failing test.** A
-  failing test fails the run unless `tools/ci/nightly_known_failures.json` lists
-  it with an issue and an unexpired date of at most 14 days. A shard's ctest
-  killed by its timeout or a cancel writes no status, and the report job reads
-  that, or a shard with no record, as an incomplete suite
-  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
-  tests still running when it stopped. A shard also counts as incomplete when its
-  log does not show exactly one distinct result per selected test (ordinals 1..N
-  once each), when a test ended `Not Run` (a missing or unstartable executable; only
-  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
-  disagrees with the failing results, or when `tee` failed while writing the log.
+- The nightly judges completed shards from ctest's JUnit file. It fails if a
+  selected test did not run or if no test executed. Disabled tests and tests
+  that explicitly skipped are counted as skips. A failing test turns the
+  nightly red unless `tools/ci/nightly_known_failures.json` lists it with an
+  issue and a current expiry. The report marks a shard incomplete if ctest
+  wrote no usable JUnit file, its exit code disagreed with the results, or
+  writing the log failed. When ctest stopped early, the report uses the log
+  to name tests still running.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that
@@ -2293,6 +2290,12 @@ shipyard pr --base develop/package-manager # ship to a develop branch
 shipyard pr --title "..."                # override PR title
 shipyard pr --dry-run                    # print the plan without executing
 ```
+
+Shipyard refuses a pull request above the line limit in `[pr.size]` of
+`.shipyard/config.toml`. Pulp is trying 1,500 counted lines instead of
+Shipyard's default 1,000, until 20 pull requests above 1,000 lines have merged
+or 2027-01-10. Shipyard reads the limit from the base commit, so a branch
+cannot raise its own, and it still warns above 400 lines.
 
 `pulp pr` is a compatibility wrapper that delegates to `shipyard pr` by
 default; it is valid, but guidance should name `shipyard pr` directly so
@@ -4234,6 +4237,16 @@ corroboration: merge-group heads are not independent, because a deterministic
 breakage carried by one queue entry fails every group behind it. A same-head
 re-enqueue after a test failure is also a retry of the kind row 14 rules out.
 Running it in `"apply"` again needs its own contract row first.
+
+### A red release configure keeps a pull request out of the queue
+
+`[auto_merge] must_not_be_red` names the `Release configure (<platform>)`
+jobs. While the newest run of one is red on a head, the steward does not
+enqueue that head, although `main` does not require the job. A passing
+rerun clears it, and a job that did not run has no effect. An unfinished
+one, which includes a pending rerun of a red one, holds the head for at
+most `must_not_be_red_wait_minutes` (20) from when the steward first sees
+it; then the head is enqueued anyway.
 
 ### One same-head retry after a network ejection
 

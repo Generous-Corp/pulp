@@ -1039,6 +1039,30 @@
                         TIMEOUT 180)
                 endif()
             endif()
+
+            # Private A2 provider proof. This target is admitted only with
+            # the exact Dawn receipt and never exposes a public session or
+            # dispatcher. It drives the provider-owned program through the
+            # ordinary shared-I/O arena.
+            add_executable(pulp-gpu-dawn-shared-io-a2-probe
+                test_gpu_dawn_shared_io_a2.cpp)
+            target_link_libraries(pulp-gpu-dawn-shared-io-a2-probe PRIVATE
+                pulp::gpu-audio Catch2::Catch2WithMain pulp-test-gpu-expectation)
+            target_include_directories(pulp-gpu-dawn-shared-io-a2-probe PRIVATE
+                "${PROJECT_SOURCE_DIR}/core/gpu_audio/src"
+                ${SKIA_INCLUDE_DIRS})
+            target_compile_definitions(pulp-gpu-dawn-shared-io-a2-probe PRIVATE
+                PULP_GPU_AUDIO_EXPECTED_DAWN_SHA="${_pulp_gpu_audio_expected_dawn_sha}")
+            add_dependencies(pulp-gpu-dawn-shared-io-a2-probe
+                pulp-gpu-dawn-shared-io-provider-probe)
+            add_test(NAME pulp-gpu-dawn-shared-io-a2-probe
+                COMMAND pulp-gpu-dawn-shared-io-a2-probe)
+            set_tests_properties(pulp-gpu-dawn-shared-io-a2-probe PROPERTIES
+                FIXTURES_REQUIRED pulp_gpu_dawn_shared_io_provider_identity
+                RESOURCE_LOCK pulp_gpu
+                SKIP_RETURN_CODE 77
+                TIMEOUT 60)
+
             pulp_gpu_proof_end()
         endif()
 
@@ -1050,6 +1074,17 @@
     unset(_pulp_gpu_audio_target_arch_count)
     unset(_pulp_gpu_audio_target_archs)
     unset(_pulp_gpu_audio_target_is_arm64)
+
+    # Measures A2 on this Mac at the host's real rate and writes the calibration
+    # record (tooling, not a test). A full run takes hours and needs an idle GPU
+    # and a clean checkout built with PULP_GPU_AUDIO_STAMP_SOURCE=ON.
+    add_executable(pulp-gpu-a2-calibrate EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tools/gpu_a2_calibrate/main.cpp"
+        support/a2_calibration_session.cpp support/a2_calibration_run.cpp
+        support/a2_calibration_fixture.cpp)
+    target_link_libraries(pulp-gpu-a2-calibrate PRIVATE pulp::gpu-audio pulp::runtime)
+    target_include_directories(pulp-gpu-a2-calibrate PRIVATE
+        "${PROJECT_SOURCE_DIR}/core/gpu_audio/src" "${PROJECT_SOURCE_DIR}/test")
 
     # GPU roofline / occupancy harness (tooling, not a test): drives every
     # MAC-dense compute pass and prints a ranked GMAC/s-vs-roofline + occupancy

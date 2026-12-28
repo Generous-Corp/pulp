@@ -931,7 +931,7 @@ Watch out for:
 - **`--keep-symbols`** (both paths) packages the build output untouched and
   writes no dSYM. It is the opt-out; stripping happens at packaging, so there
   is no CMake switch for it.
-- **AAX is never stripped**: it arrives PACE-wrapped and any edit voids the wrap.
+- **AAX is never stripped.** Stripping would invalidate its existing signature.
 - **Only `-x`** (local symbols). Exported symbols such as the format entry
   points and anything `dlsym` reaches are untouched.
 - Coverage: `pulp ship package strips local symbols from the shipped copy
@@ -2084,7 +2084,14 @@ from the tag's source. Two safe options:
    packaging, manifest, and targeted CMake fixes even though the tag's
    tree predates them. It also overlays the current
    `release_artifact_contents.py` compatibility engine while retaining the
-   tag's own product matrix. CLI packaging and smoke checks include the
+   tag's own product matrix. The darwin-arm64 SDK step asks for the GPU-audio
+   source stamp only when the checked-out source has the
+   `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` option. An older tag, also one with an
+   earlier stamp option, keeps its old recipe. The stamp is the commit and whether the
+   checkout was clean, written into `libpulp-gpu-audio.a`. No release step
+   refuses a `state=modified` stamp, but with it A2 refuses every calibration
+   record, so a step before the SDK build must not leave files in the checkout.
+   CLI packaging and smoke checks include the
    import-design binary/runtime only when that checkout built them; the
    verifier uses the release version to distinguish the original
    three-binary contract from the transitional `v0.764.0` import-design
@@ -2233,21 +2240,22 @@ It produces ONE component-selectable, notarized installer (Customize pane picks
 AU/VST3/CLAP/AAX/Standalone/Diagnostics). It deep-signs every AU/VST3/CLAP
 bundle (inner dylibs first → `@loader_path`) and runs
 `check_bundle_relocatable.py --strict` on each, so a build that only works on
-the build machine never ships. **An `aax` bundle is the exception: it must
-arrive already PACE-wrapped and Developer-ID signed** (`wraptool sign` wraps the
-executable and seals the bundle in one step; Pro Tools refuses a merely
-codesigned AAX, and a `codesign --force` after wraptool strips the wrap). The
-recipe only verifies it — `codesign --verify`, `wraptool verify`
-(`PULP_AAX_WRAPTOOL` overrides the path), and the same relocatability check —
-and installs it as a "Pro Tools" choice under
-`/Library/Application Support/Avid/Audio/Plug-Ins`. An unsigned AAX, or one that
-fails `wraptool verify`, refuses the whole package. **Without wraptool it fails
-closed too**: a merely codesigned AAX looks shippable and Pro Tools will not load
-it, so the build machine must have PACE's tooling, or the caller must pass
-`--allow-unverified-aax-wrap` and own that risk. Identities are the
-`security find-identity` hashes from the dedicated `pulp-signing` keychain (NOT
-the ambiguous name). `examples/super-convolver/package.sh` is a thin wrapper —
-copy it for a new plugin. Intended to graduate into `pulp ship package --combined`.
+the build machine never ships.
+
+Always supply an AAX bundle produced by `tools/scripts/sign_aax.sh`. The recipe
+runs `codesign --verify --deep --strict` and the relocatability check without
+re-signing it. It installs AAX under
+`/Library/Application Support/Avid/Audio/Plug-Ins` and refuses a missing or
+invalid Apple signature.
+
+Never wrap unless the product owner asks for copy protection. A bundle signed
+with `sign_aax.sh` reports `signed, but not wrapped` from `wraptool verify` and
+passes without an option. `--allow-unverified-aax-wrap` is reserved for private
+test packages. `PULP_AAX_WRAPTOOL` overrides the verifier path. See
+[macOS release signing](../aax/SKILL.md#macos-release-signing).
+
+Use the hashes returned by `security find-identity` to select the signing
+identities. See `examples/super-convolver/package.sh` for a product wrapper.
 
 ### Packaging a MULTI-plugin product, and packaging from OUTSIDE the Pulp tree
 

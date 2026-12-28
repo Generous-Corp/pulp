@@ -451,6 +451,7 @@ authoritative count of silent blocks. The transport's `CpuFallbackDelivered`
 delivery label means only that the fallback path ran, which includes a
 double miss that emitted silence. `shadow_status()` adds the requested
 policy, the per-channel cost, queue drops, resyncs and workgroup membership.
+The audio thread can read the double misses with `shadow_double_miss_blocks()`.
 
 A cheaper `shadow_model` is allowed but never selected by default, and status
 reports `shadow_model_differs` when one is in use. Set
@@ -519,8 +520,10 @@ path-switching controls.
 
 The report's `unavailable_reason` says why no GPU provider is in use:
 `NoAdapter`, `SoftwareAdapterOnly`, `DeviceInitFailed`, `DeviceLost`,
-`ForcedUnavailable`, `ForcedSoftware` or `NoDeviceLayer` (a build with no GPU
-device layer); `DisabledByEnv` is reserved. It is `NotPrepared` before
+`ForcedUnavailable`, `ForcedSoftware`, `NoDeviceLayer` (a build with no GPU
+device layer) or `NotCalibrated` (an A2 model without a calibration that covers
+this machine and host setup; `GpuNeuralRealtimeNode::a2_status()` has the exact
+cause); `DisabledByEnv` is reserved. It is `NotPrepared` before
 preparation and `None` while a GPU kernel is prepared.
 
 **The GPU is doing the work only when `gpu_kernel_available` is true and

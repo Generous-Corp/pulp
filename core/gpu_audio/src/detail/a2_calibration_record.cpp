@@ -119,7 +119,9 @@ A2CalibrationCell read_cell(const ValueView& value) {
     // Every paced quantum, as [microseconds, count] in rising order. Times are
     // rounded up, so the record never looks faster than the measurement.
     const auto samples = value["delivery_us"];
-    require(samples.isArray() && samples.size() != 0);
+    // A failed cell can end before its first quantum counts. It then has none.
+    cell.passed = boolean(value, "passed");
+    require(samples.isArray() && (samples.size() != 0 || !cell.passed));
     std::vector<std::pair<std::uint64_t, std::uint64_t>> counts;
     counts.reserve(samples.size());
     for (std::uint32_t i = 0; i < samples.size(); ++i) {
@@ -131,7 +133,7 @@ A2CalibrationCell read_cell(const ValueView& value) {
         counts.emplace_back(time, count);
         cell.paced_quanta += static_cast<std::uint64_t>(count);
     }
-    cell.worst_us = counts.back().first;
+    cell.worst_us = counts.empty() ? 0 : counts.back().first;
 
     // Nearest rank: the smallest time that covers this share of the quanta.
     const auto percentile = [&](std::uint64_t percent) {
@@ -153,7 +155,6 @@ A2CalibrationCell read_cell(const ValueView& value) {
     const auto missed = number(value, "missed");
     const auto late = number(value, "late");
     const auto invalid = number(value, "invalid");
-    cell.passed = boolean(value, "passed");
     // A cell may fail for a cause that is not counted here, never pass with one.
     require(!cell.passed || (missed == 0 && late == 0 && invalid == 0));
     return cell;
@@ -249,54 +250,144 @@ bool same_macos_for_a2(std::string_view measured, std::string_view running) noex
 
 A2Refusal a2_calibration_refusal(const A2CalibrationRecord* record,
                                  const A2CalibrationTarget& running, const A2HostCell& cell,
-                                 std::uint64_t time_available_ns) noexcept {
+                                 std::uint64_t time_available_ns,
+                                 std::uint64_t* needed_ns) noexcept {
     if (record == nullptr)
         return A2Refusal::NoRecord;
     const auto& measured = record->target;
+    // Before the build: another model also has another program hash.
+    if (measured.kind != running.kind || measured.model_sample_rate != running.model_sample_rate ||
+        measured.model_block_size != running.model_block_size || measured.slots != running.slots)
+        return A2Refusal::WrongModelOrSlots;
     if (measured.sdk_modified || running.sdk_modified || !lower_hex(running.sdk_revision, 40) ||
         measured.sdk_revision != running.sdk_revision ||
         measured.program_sha256 != running.program_sha256)
         return A2Refusal::WrongSdkBuild;
-    if (measured.dawn_revision != running.dawn_revision)
+    // A Dawn that does not know its revision reports nothing or zeros. That
+    // matches no record, not even one with the same value.
+    if (!lower_hex(running.dawn_revision, 40) ||
+        running.dawn_revision.find_first_not_of('0') == std::string::npos ||
+        measured.dawn_revision != running.dawn_revision)
         return A2Refusal::WrongDawnRevision;
     if (measured.hardware_model != running.hardware_model)
         return A2Refusal::WrongHardwareModel;
     if (!same_macos_for_a2(measured.macos_build, running.macos_build))
         return A2Refusal::WrongMacosBuild;
-    if (!same_gpu(measured, running))
-        return A2Refusal::WrongGpu;
-    if (measured.kind != running.kind || measured.model_sample_rate != running.model_sample_rate ||
-        measured.model_block_size != running.model_block_size || measured.slots != running.slots)
-        return A2Refusal::WrongModelOrSlots;
 
     // The measured count that covers this one with the fewest extra instances.
     const A2CalibrationCell* match = nullptr;
-    bool host_measured = false;
+    // One instance alone can be slower than several, so every host rate also
+    // needs its single-instance cells, whatever their buffer size.
+    const auto alone = [&](const A2CalibrationCell& candidate) {
+        return candidate.host.sample_rate == cell.sample_rate && candidate.host.instances == 1;
+    };
+    bool host_measured = false, alone_measured = false, failed = false;
     for (const auto& candidate : record->cells) {
-        if (candidate.host.sample_rate != cell.sample_rate ||
-            candidate.host.block_size != cell.block_size)
+        const bool same_host = candidate.host.sample_rate == cell.sample_rate &&
+                               candidate.host.block_size == cell.block_size;
+        alone_measured = alone_measured || alone(candidate);
+        failed = failed || ((same_host || alone(candidate)) && !candidate.passed);
+        if (!same_host)
             continue;
         host_measured = true;
         if (candidate.host.instances >= cell.instances &&
             (match == nullptr || candidate.host.instances < match->host.instances))
             match = &candidate;
     }
-    if (!host_measured || cell.instances == 0)
+    if (!host_measured || !alone_measured || cell.instances == 0)
         return A2Refusal::HostCellNotMeasured;
     if (match == nullptr)
         return A2Refusal::MoreInstancesThanMeasured;
-    if (match->paced_callbacks < kA2MinimumPacedCallbacks ||
-        match->paced_quanta / match->host.instances < kA2MinimumPacedQuanta)
-        return A2Refusal::TooFewSamples;
-    if (!match->passed)
+    // First, because a failed cell ends early and has too few samples as well.
+    if (failed)
         return A2Refusal::FailedCell;
+    std::uint64_t worst_us = 0;
+    for (const auto& used : record->cells) {
+        if (&used != match && !alone(used))
+            continue;
+        if (used.paced_callbacks < kA2MinimumPacedCallbacks ||
+            used.paced_quanta / used.host.instances < kA2MinimumPacedQuanta)
+            return A2Refusal::TooFewSamples;
+        worst_us = std::max(worst_us, used.worst_us);
+    }
     if (time_available_ns == 0)
         return A2Refusal::NoCallbackTiming;
     // needed = worst * 1000 ns * (100 + reserve) / 100
     constexpr auto kScale = 10 * (100 + kA2ReservePercent);
-    if (match->worst_us > time_available_ns / kScale)
+    if (worst_us > time_available_ns / kScale)
         return A2Refusal::DeadlineTooTight;
+    if (!same_gpu(measured, running))
+        return A2Refusal::WrongGpu;
+    if (needed_ns != nullptr)
+        *needed_ns = worst_us * kScale;
     return A2Refusal::None;
 }
 
 } // namespace pulp::gpu_audio::detail
+
+namespace pulp::gpu_audio {
+
+GpuA2CalibrationResult read_gpu_a2_calibration(std::span<const std::byte> json) noexcept {
+    auto read =
+        detail::read_a2_calibration({reinterpret_cast<const char*>(json.data()), json.size()});
+    if (!read.record)
+        return {.refusal = read.refusal};
+    try {
+        return {.calibration = std::make_shared<const GpuA2Calibration>(std::move(read.record)),
+                .refusal = GpuA2Refusal::None};
+    } catch (...) {
+        return {.refusal = GpuA2Refusal::UnreadableRecord};
+    }
+}
+
+const char* gpu_a2_refusal_name(GpuA2Refusal refusal) noexcept {
+    switch (refusal) {
+    case GpuA2Refusal::None:
+        return "none";
+    case GpuA2Refusal::NoRecord:
+        return "no_record";
+    case GpuA2Refusal::UnreadableRecord:
+        return "unreadable_record";
+    case GpuA2Refusal::SyntheticRecord:
+        return "synthetic_record";
+    case GpuA2Refusal::WrongModelOrSlots:
+        return "wrong_model_or_slots";
+    case GpuA2Refusal::WrongSdkBuild:
+        return "wrong_sdk_build";
+    case GpuA2Refusal::WrongDawnRevision:
+        return "wrong_dawn_revision";
+    case GpuA2Refusal::WrongHardwareModel:
+        return "wrong_hardware_model";
+    case GpuA2Refusal::WrongMacosBuild:
+        return "wrong_macos_build";
+    case GpuA2Refusal::HostCellNotMeasured:
+        return "host_cell_not_measured";
+    case GpuA2Refusal::MoreInstancesThanMeasured:
+        return "more_instances_than_measured";
+    case GpuA2Refusal::TooFewSamples:
+        return "too_few_samples";
+    case GpuA2Refusal::FailedCell:
+        return "failed_cell";
+    case GpuA2Refusal::NoCallbackTiming:
+        return "no_callback_timing";
+    case GpuA2Refusal::DeadlineTooTight:
+        return "deadline_too_tight";
+    case GpuA2Refusal::WrongGpu:
+        return "wrong_gpu";
+    case GpuA2Refusal::ProviderUnavailable:
+        return "provider_unavailable";
+    case GpuA2Refusal::ProviderDisabled:
+        return "provider_disabled";
+    case GpuA2Refusal::DeadlineMissed:
+        return "deadline_missed";
+    case GpuA2Refusal::DeliveryStopped:
+        return "delivery_stopped";
+    case GpuA2Refusal::NotPrepared:
+        return "not_prepared";
+    case GpuA2Refusal::NoWorkerPriority:
+        return "no_worker_priority";
+    }
+    return "unknown";
+}
+
+} // namespace pulp::gpu_audio

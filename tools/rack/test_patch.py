@@ -17,6 +17,7 @@ otherwise look perfect.
 """
 from __future__ import annotations
 
+import copy
 import glob
 import json
 import os
@@ -130,6 +131,98 @@ def check_identity_repair() -> tuple:
     except Exception as exc:  # noqa: BLE001
         bad += 1
         print(f"  WRONG  identity repair raised on malformed patch: {exc!r}")
+    return bad, ran
+
+
+def check_lfo_offset_switch() -> tuple:
+    """Only newly authored, measured Offset switches may be snapped."""
+    spec = {"id": 0, "name": "Offset", "min": 0, "max": 1, "default": 1}
+    inventory = {"Fundamental": {"version": "2.6.4", "name": "Fundamental", "modules": {
+        model: {"params": [spec], "name": model, "hp": 10,
+                "inputs": [], "outputs": [], "tags": ["LFO"]}
+        for model in ("LFO", "LFO2")}}}
+    graph = {"version": "2.6.6", "cables": [], "modules": [
+        mod(i, "Fundamental", model, params=[{"id": 0, "value": raw}])
+        for i, (model, raw) in enumerate([
+            ("LFO", 0.4999999), ("LFO2", 0.499999999),  # float32 rounds to 0.5
+            ("LFO", 0.5), ("LFO2", 0.5000001)])]}
+    expected = copy.deepcopy(graph)
+    for module, held in zip(expected["modules"], [0, 1, 1, 1]):
+        module["params"][0]["value"] = held
+
+    bad = ran = 0
+
+    def check(ok, description):
+        nonlocal bad, ran
+        ran += 1
+        if not ok:
+            bad += 1
+            print(f"  WRONG  LFO Offset: {description}")
+
+    hint = "Offset[0..1,d=1] (switch: 0 or 1)"
+    check(P.render_inventory(inventory, None).count(hint) == 2, "missing switch hint")
+    unknown = copy.deepcopy(inventory)
+    unknown["Fundamental"]["version"] = "2.6.5"
+    check(hint not in P.render_inventory(unknown, None), "unmeasured hint")
+
+    candidate = copy.deepcopy(graph)
+    repairs = P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=True)
+    check(len(repairs) == 4 and candidate == expected, "float32 switch boundary")
+    check(not P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=True), "second repair")
+    candidate = copy.deepcopy(graph)
+    check(not P.repair_measured_lfo_offset_switches(
+        candidate, inventory, fresh_generation=False) and candidate == graph,
+        "refinement modified")
+
+    def unchanged(reason, *, specs=None, params=None, model="LFO",
+                  plugin="Fundamental", version="2.6.4"):
+        inv = {plugin: {"version": version, "modules": {
+            model: {"params": specs if specs is not None else [spec]}}}}
+        patch = {"modules": [mod(1, plugin, model, params=params if params
+                                is not None else [{"id": 0, "value": 0.5}])],
+                 "cables": []}
+        before = copy.deepcopy(patch)
+        check(not P.repair_measured_lfo_offset_switches(
+            patch, inv, fresh_generation=True) and patch == before, reason)
+
+    unchanged("wrong version", version="2.6.5")
+    unchanged("wrong plugin", plugin="Other")
+    unchanged("wrong model", model="Other")
+    unchanged("repeated control", specs=[spec, spec])
+    for key, value in (("name", "Offset CV"), ("min", -1), ("max", 2),
+                       ("default", 0), ("id", False), ("id", 0.0),
+                       ("min", False), ("max", True), ("default", True),
+                       ("maxValue", 2), ("unit", "V")):
+        unchanged(f"wrong spec {key}={value!r}", specs=[{**spec, key: value}])
+    raw = {"id": 0, "value": 0.5}
+    unchanged("repeated value", params=[raw, raw])
+    for extra in ({"unit": "V"}, {"physical": 0.5}, {"id": False}, {"id": 0.0}):
+        unchanged(f"nonraw param {extra}", params=[{**raw, **extra}])
+    for value in (-1, 1.01, True, float("nan"), float("inf"), "0.5", None, 0, 1):
+        unchanged(f"invalid or discrete {value!r}", params=[{"id": 0, "value": value}])
+
+    # Exercise the actual generator up to lint, with no provider or Rack.
+    class AtLint(Exception):
+        pass
+
+    for base, wanted in ((None, expected), (graph, graph)):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "response.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("```json patch\n" + json.dumps(graph) + "\n```\n")
+            with mock.patch.dict(os.environ, {"FORGE_ATTEMPT_DIR": root}), \
+                    mock.patch.object(P, "prepare_and_lint", side_effect=AtLint) as lint, \
+                    mock.patch.object(P, "ask_model", side_effect=AssertionError("provider")), \
+                    mock.patch.object(P, "audibility", side_effect=AssertionError("audio")):
+                try:
+                    P.generate("a simple utility patch", inventory, None,
+                               response_file=path, base_patch=copy.deepcopy(base))
+                except AtLint:
+                    check(lint.call_args.args[0] == wanted, "wrong values at lint")
+                else:
+                    check(False, "generation did not reach lint")
     return bad, ran
 
 
@@ -2255,7 +2348,7 @@ def check_named_is_fetched() -> tuple:
     # ── what is already here is not fetched again ────────────────────────────
     ran += 1
     have = {s: {"name": s, "modules": dict(FETCH_MIDX[s])}
-            for s in ("AcmeOne", "AcmeTwo", "AcmeThree")}
+            for s in ("AcmeOne", "AcmeTwo", "AcmeThree", "AcmeIntel")}
     quiet = plan("a drone from Acme Audio", inv=have)
     if slugs(quiet):
         bad += 1
@@ -4627,6 +4720,7 @@ def main():
     repair_bad, repair_ran = \
         test_deterministic_repair.check_deterministic_repairs()
     identity_bad, identity_ran = check_identity_repair()
+    lfo_bad, lfo_ran = check_lfo_offset_switch()
     # Lives in its own file (test_patch.py is far over the size ceiling), and
     # is called HERE as well as from its own main() -- before the skip below,
     # for the reason stated at the top of this function.
@@ -4655,11 +4749,11 @@ def main():
     # another lane's checks while the total still reads healthy.
     acq_bad += (vp_bad + mel_bad + domain_bad + beh_bad + aff_bad +
                 activation_bad + horizon_bad + repair_bad + intent_bad +
-                identity_bad +
+                identity_bad + lfo_bad +
                 ln_bad + rl_bad + ip_bad + rp_bad + sf_bad + hand_bad)
     acq_ran += (vp_ran + mel_ran + domain_ran + beh_ran + aff_ran +
                 activation_ran + horizon_ran + repair_ran + intent_ran +
-                identity_ran +
+                identity_ran + lfo_ran +
                 ln_ran + rl_ran + ip_ran + rp_ran + sf_ran + hand_ran)
     layout_bad += parts_bad + acq_bad; layout_ran += parts_ran + acq_ran
 

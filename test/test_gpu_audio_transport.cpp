@@ -18,14 +18,31 @@
 #include <sys/resource.h>
 #endif
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <initializer_list>
 #include <thread>
 #include <vector>
 
 #if defined(__APPLE__)
+#include <cerrno>
+#include <dlfcn.h>
 #include <os/object.h>
 #include <os/workgroup.h>
+#include <pthread.h>
+
+// The transport is linked statically, so this definition is the one its worker
+// calls. It passes everything on, except while a test makes it fail.
+namespace {
+std::atomic<bool> refuse_thread_priority{false};
+}
+extern "C" int pthread_set_qos_class_self_np(qos_class_t qos, int relative) {
+    if (refuse_thread_priority.load())
+        return EPERM;
+    static const auto real = reinterpret_cast<int (*)(qos_class_t, int)>(
+        dlsym(RTLD_NEXT, "pthread_set_qos_class_self_np"));
+    return real(qos, relative);
+}
 #endif
 #if PULP_NATIVE_CORE_PROCESS_RT_TRAP_TESTS
 #include <csignal>
@@ -697,6 +714,9 @@ class RealtimeHookNode : public GpuAudioNode {
         return true;
     }
 
+    std::atomic<int> priority_missing{0};
+    std::atomic<bool> priority_missing_first{false};
+
     detail::RealtimeGpuNodePath path() noexcept {
         return {.context = this,
                 .process = &RealtimeHookNode::process_realtime,
@@ -707,7 +727,12 @@ class RealtimeHookNode : public GpuAudioNode {
                 .health = expose_health ? &RealtimeHookNode::health_realtime : nullptr,
                 .reprepare = expose_reprepare ? &RealtimeHookNode::reprepare_realtime : nullptr,
                 .set_completion_notifier =
-                    expose_notifier ? &RealtimeHookNode::set_notifier_realtime : nullptr};
+                    expose_notifier ? &RealtimeHookNode::set_notifier_realtime : nullptr,
+                .worker_priority_missing = [](void* self) noexcept {
+                    auto& node = *static_cast<RealtimeHookNode*>(self);
+                    node.priority_missing_first =
+                        node.priority_missing++ == 0 && node.service_calls == 0;
+                }};
     }
 
     // Private test hook: latch a recovery cause as the node's worker would.
@@ -2167,6 +2192,25 @@ struct HealthHarness {
 
 } // namespace
 
+TEST_CASE("GpuAudioTransport status without a health sample does not claim an engine",
+          "[gpu_audio][transport][status][health]") {
+    for (const bool sampled : {false, true}) {
+        CAPTURE(sampled);
+        RealtimeHookNode node(1, 32, MissPolicy::CpuFallback);
+        node.claims_provider = true;
+        node.expose_health = true;
+        node.health.gpu_kernel_available = true;
+        node.health_read_ok = sampled;
+        REQUIRE(node.prepare());
+        GpuAudioTransport transport;
+        REQUIRE(transport.prepare(&node, {8}));
+        const auto status = validated(transport.status_snapshot());
+        CHECK(status.provider_state ==
+              (sampled ? GpuAudioProviderState::Ready : GpuAudioProviderState::Degraded));
+        CHECK(status.selected_engine == (sampled ? GpuAudioEngine::Gpu : GpuAudioEngine::Unknown));
+    }
+}
+
 TEST_CASE("GpuAudioTransport status reads a GPU the fallback carries as CPU-delivering",
           "[gpu_audio][transport][status][health]") {
     HealthHarness h;
@@ -2780,8 +2824,10 @@ TEST_CASE("GpuAudioTransport status never calls the node health hook from a read
     h.transport.pump();
     std::thread reader([&] {
         h.node.forbidden_health_thread = std::this_thread::get_id();
-        for (int i = 0; i < 1000; ++i)
+        for (int i = 0; i < 1000; ++i) {
             (void)h.transport.status_snapshot();
+            (void)h.transport.capability_report();
+        }
     });
     reader.join();
     CHECK(h.node.health_calls_from_forbidden_thread.load() == 0);
@@ -3332,10 +3378,58 @@ TEST_CASE("GpuAudioTransport runs its owned worker at interactive QoS",
     t.release();
     CHECK_FALSE(t.stats().worker_interactive_qos);
 
+    CHECK(node.priority_missing == 0);
+
     // Positive control: a caller-driven pump has no owned worker to promote.
     GpuAudioTransport manual;
     REQUIRE(manual.prepare(&node, {8}));
     manual.pump();
     CHECK_FALSE(manual.stats().worker_interactive_qos);
+}
+
+TEST_CASE(
+    "GpuAudioTransport tells its node before the first service that the worker has no priority",
+    "[gpu_audio][transport][wake][workgroup][negative]") {
+    // A cancelled workgroup cannot be joined.
+    auto* cancelled = os_workgroup_parallel_create("pulp-gpu-audio-cancelled", nullptr);
+    auto* usable = os_workgroup_parallel_create("pulp-gpu-audio-usable", nullptr);
+    REQUIRE(cancelled != nullptr);
+    REQUIRE(usable != nullptr);
+    os_workgroup_cancel(cancelled);
+    struct Case {
+        os_workgroup_t workgroup;
+        bool priority_fails;
+        int told;
+    };
+    for (const auto& [workgroup, priority_fails, told] :
+         {Case{cancelled, true, 1}, Case{nullptr, true, 1}, Case{cancelled, false, 0},
+          Case{usable, true, 0}}) {
+        CAPTURE(workgroup == cancelled, workgroup == nullptr, priority_fails);
+        RealtimeHookNode node(1, 32, MissPolicy::CpuFallback);
+        REQUIRE(node.prepare());
+        GpuAudioTransport transport;
+        refuse_thread_priority = priority_fails;
+        REQUIRE(transport.prepare(&node, {.ring_blocks = 8,
+                                          .run_worker_thread = true,
+                                          .audio_workgroup = reinterpret_cast<void*>(workgroup),
+                                          .join_audio_workgroup = workgroup != nullptr}));
+        CHECK(pulp::test::wait_for_condition([&] { return node.service_calls > 0; }));
+        refuse_thread_priority = false;
+        const auto stats = transport.stats();
+        CHECK(stats.worker_workgroup_joined == (workgroup == usable));
+        CHECK(stats.worker_interactive_qos == (!priority_fails && workgroup != usable));
+        // The worker tries once, before its first service. A workgroup that
+        // could be joined later is not tried again, and the node is told once.
+        const auto services = node.service_calls.load();
+        CHECK(pulp::test::wait_for_condition([&] { return node.service_calls > services + 3; }));
+        CHECK(transport.stats().worker_workgroup_joined == stats.worker_workgroup_joined);
+        CHECK(transport.stats().worker_interactive_qos == stats.worker_interactive_qos);
+        CHECK(transport.stats().worker_workgroup_join_failures == (workgroup == cancelled ? 1 : 0));
+        CHECK(node.priority_missing == told);
+        CHECK(node.priority_missing_first == (told == 1));
+        transport.release();
+    }
+    os_release(cancelled);
+    os_release(usable);
 }
 #endif

@@ -32,6 +32,7 @@ target_sources(pulp-gpu-audio
         src/gpu_audio_availability.cpp
         src/gpu_convolution_reverb.cpp
         src/gpu_wavenet.cpp
+        src/gpu_a2.cpp
         src/gpu_spectral_mask.cpp
         src/gpu_wavenet_realtime_node.cpp
         src/gpu_audio_provider_pool.cpp
@@ -55,7 +56,28 @@ target_sources(pulp-gpu-audio
         # Calibration records decide whether A2 may use the GPU; plain C++.
         src/detail/a2_calibration_record.cpp
         src/detail/a2_cpu_reference.cpp
+        src/detail/a2_running_facts.cpp
 )
+
+# An A2 calibration is valid only for the exact source it was measured with. The
+# stamp is off by default, because it relinks this library after every commit.
+# A library without it can never use A2 on the GPU. release-cli.yml turns the
+# stamp on for every source that declares this name, also when it builds an older
+# tag. If a release needs more from the stamp later, give the option a new name.
+option(PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP "Record the source commit in pulp-gpu-audio" OFF)
+if(PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP)
+    set(_pulp_gpu_audio_stamp "${CMAKE_CURRENT_BINARY_DIR}/source_stamp/a2_source_stamp.inc")
+    add_custom_target(pulp-gpu-audio-source-stamp
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${PULP_ROOT_DIR}"
+            "-DOUTPUT=${_pulp_gpu_audio_stamp}"
+            -P "${PULP_ROOT_DIR}/tools/cmake/PulpSourceStamp.cmake"
+        BYPRODUCTS "${_pulp_gpu_audio_stamp}"
+        VERBATIM)
+    add_dependencies(pulp-gpu-audio pulp-gpu-audio-source-stamp)
+    target_include_directories(pulp-gpu-audio PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/source_stamp")
+    target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_SOURCE_STAMP=1)
+endif()
 
 # In a Vellum-UI tree the GPU device layer is Vellum's provider library, which
 # pulp::gpu-device links there (PulpVellumUiInTree.cmake). It exports the wgpu
@@ -70,7 +92,7 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
     # and Metal linkage out of non-Apple and iOS builds.
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_mac.mm)
     target_link_libraries(pulp-gpu-audio PRIVATE "-framework Metal" "-framework IOKit"
-                          "-framework CoreFoundation" objc)
+                          "-framework QuartzCore" "-framework CoreFoundation" objc)
 else()
     target_sources(pulp-gpu-audio PRIVATE src/detail/native_runtime_identity_stub.cpp)
 endif()
@@ -112,9 +134,11 @@ if(APPLE AND NOT PULP_IOS AND PULP_SKIA_PROVIDES_DAWN)
         "Pulp GPU-audio includes the Dawn shared-I/O provider" FORCE)
     target_sources(pulp-gpu-audio PRIVATE
         src/detail/dawn_shared_io_provider.cpp
+        src/detail/dawn_shared_io_a2_program.cpp
         src/detail/dawn_shared_io_wavenet_program.cpp
         src/detail/dawn_wavenet_factory.cpp)
     target_compile_definitions(pulp-gpu-audio PRIVATE PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO=1)
+    target_sources(pulp-gpu-audio PRIVATE src/detail/dawn_revision_text.cpp)
     # The provider's WaveNet program runs the same layer kernel as GpuCompute;
     # the WGSL source lives with the render module (wavenet_layer_wgsl.hpp).
     target_include_directories(pulp-gpu-audio PRIVATE "${_pulp_gpu_audio_render_dir}/src")

@@ -29,10 +29,13 @@ needs Rack, a machine, an audio device and a minute, and it reports the same
 zero for a broken instrument as for an empty library.
 """
 
+from contextlib import redirect_stderr
+import io
 import json
 import os
 import sys
 import tempfile
+from unittest.mock import Mock, call, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -302,7 +305,13 @@ def test_launch_closes_stdin() -> int:
     return bad
 
 
-def test_run_rack_consumes_the_typed_launch_result() -> int:
+@patch.object(mr, "_coremidi_supported", new=lambda: True)
+@patch.object(mr, "_load_coremidi_frameworks", side_effect=OSError("service unavailable"))
+@patch.object(
+    mr, "_create_coremidi_client",
+    return_value=(Mock(MIDIClientDispose=Mock(return_value=0)), 17),
+)
+def test_run_rack_consumes_the_typed_launch_result(_create, _load) -> int:
     """The Launch.died field must survive the retry coordinator boundary."""
     class FakeCrash:
         retryable = False
@@ -359,6 +368,56 @@ def test_run_rack_consumes_the_typed_launch_result() -> int:
     return bad
 
 
+def test_coremidi_preflight_is_unchanged_off_macos() -> int:
+    with (patch.object(mr, "sys", Mock(platform="linux")),
+          patch.object(mr, "_create_coremidi_client") as create):
+        with mr.coremidi_hold():
+            pass
+        return check(not create.called, "non-macOS readiness path remains a no-op")
+
+
+def test_coremidi_client_spans_range_launches() -> int:
+    failed = mr.Launch("", "startup abort", [FakeCrash(["rtmidiInit"], True)], True)
+    scanned = mr.Launch("CARTOG placed alongside 2 modules", "", [], False)
+    bad = 0
+    for status in (0, 1, OSError("dispose unavailable")):
+        events = []
+        outcomes = iter((failed, scanned))
+        stderr = io.StringIO()
+
+        def dispose(client):
+            events.append(("dispose", client))
+            if isinstance(status, OSError):
+                raise status
+            return status
+
+        def acquire():
+            events.append(("acquire", 17))
+            return Mock(MIDIClientDispose=dispose), 17
+
+        def launch(*args):
+            events.append(("launch",))
+            return next(outcomes)
+
+        with (patch.object(mr, "_coremidi_supported", new=lambda: True),
+              patch.object(mr, "_create_coremidi_client", side_effect=acquire),
+              patch.object(mr, "launch_once", side_effect=launch),
+              patch.object(mr.time, "sleep"),
+              redirect_stderr(stderr)):
+            result = mr.run_rack("/fake/Rack", "patch.vcv", 1.0, attempts=2)
+        bad += check(events == [("acquire", 17), ("launch",), ("launch",),
+                                ("dispose", 17)],
+                     "one range client stays live across both launches", str(events))
+        bad += check(result == (scanned.log, ""),
+                     "the range scan keeps its outcome after disposal", str(result))
+        messages = {0: "", 1: "CoreMIDI client cleanup failed (1, client=17)\n"}
+        expected = (messages[status] if isinstance(status, int)
+                    else "CoreMIDI client cleanup raised: dispose unavailable\n")
+        bad += check(stderr.getvalue() == expected, "range cleanup reports its own outcome",
+                     stderr.getvalue())
+    return bad
+
+
 class FakeCrash:
     """A crash report, as `crash_watch` would have read one."""
 
@@ -411,6 +470,111 @@ def with_fake_rack(fake, skip_file, fn):
         return fn()
     finally:
         mr.run_rack, mr.crash_watch.since, mr.SKIP_FILE = real
+
+
+def test_coremidi_transient_refusal_keeps_sweeping() -> int:
+    fake = FakeRack()
+    cf = Mock(CFStringCreateWithCString=Mock(return_value=1))
+    midi = Mock(MIDIClientDispose=Mock(return_value=0))
+    replies = iter(((-1, 0), (0, 17), (0, 18), (0, 19)))
+
+    def create(name, notify, data, ref):
+        status, client = next(replies)
+        ref._obj.value = client
+        return status
+
+    def launch(rack, patch_path, scan_window):
+        log, why = fake.run(rack, patch_path, scan_window)
+        return mr.Launch(log, why, [], False)
+
+    midi.MIDIClientCreate.side_effect = create
+    models = {"Vendor": ["M01", "M02"], "Next": ["M03"]}
+    portmap = {"modules": [{"plugin": vendor, "model": model, "params": MEASURED}
+                           for vendor, names in models.items() for model in names]}
+    stderr = io.StringIO()
+    with (tempfile.TemporaryDirectory() as tmp,
+          patch.object(mr, "_coremidi_supported", return_value=True),
+          patch.object(mr, "_load_coremidi_frameworks", return_value=(cf, midi)),
+          patch.object(mr.time, "sleep") as sleep,
+          patch.object(mr, "launch_once", side_effect=launch),
+          patch.object(mr.crash_watch, "since") as crashes,
+          patch.object(mr, "SKIP_FILE", os.path.join(tmp, "skip.json")),
+          patch.object(mr, "MAX_BATCH", 1),
+          patch.object(mr, "rack_binary", return_value="/fake/Rack"),
+          patch.object(mr, "installed_plugins", return_value=list(models)),
+          patch.object(mr, "installed_modules", side_effect=models.__getitem__),
+          patch.object(mr, "read_portmap", return_value=portmap),
+          redirect_stderr(stderr)):
+        code = mr.main(["measure_ranges.py", "--all"])
+        bad = check(code == 0 and fake.launches == [["M01"], ["M02"], ["M03"]],
+                    "a transient refusal keeps later batches and vendors in the sweep",
+                    f"exit={code}, launches={fake.launches}")
+        bad += check(not crashes.called and not os.path.exists(mr.SKIP_FILE),
+                     "transient refusal writes no skip entries")
+    bad += check(sleep.call_args_list == [call(0.5)] and
+                 midi.MIDIClientCreate.call_count == 4 and
+                 midi.MIDIClientDispose.call_args_list == [call(17), call(18), call(19)],
+                 "only the refused registration is retried")
+    bad += check(stderr.getvalue() == "CoreMIDI client acquired after 2 attempts\n",
+                 "recovery reports the number of attempts", stderr.getvalue())
+    return bad
+
+
+def test_coremidi_refusal_aborts_batch_and_sweep() -> int:
+    cf = Mock(CFStringCreateWithCString=Mock(return_value=1))
+    midi = Mock()
+    create = midi.MIDIClientCreate
+    create.return_value = -1
+    refusal = "CoreMIDI client creation failed after 3 attempts (-1, client=0)"
+    report = FakeCrash(["UnrelatedWidget::UnrelatedWidget"])
+    bad = 0
+    with (tempfile.TemporaryDirectory() as tmp,
+          patch.object(mr, "_coremidi_supported", new=lambda: True),
+          patch.object(mr, "_load_coremidi_frameworks", return_value=(cf, midi)),
+          patch.object(mr.time, "sleep") as sleep,
+          patch.object(mr, "launch_once", side_effect=AssertionError("Rack launched")) as launch,
+          patch.object(mr.crash_watch, "since") as crashes,
+          patch.object(mr, "SKIP_FILE", os.path.join(tmp, "skip-cli.json")),
+          patch.object(mr, "rack_binary", return_value="/fake/Rack"),
+          patch.object(mr, "read_portmap", return_value={"modules": []})):
+        empty = mr.measure_batch("/fake/Rack", "Vendor", [], 1.0)
+        bad += check(empty == mr.Batch([], [], []) and not create.called,
+                     "an empty batch needs no preflight")
+        for models, reports in ((["M01", "M02"], [report]), (["M01"], [])):
+            create.reset_mock()
+            sleep.reset_mock()
+            crashes.reset_mock()
+            crashes.return_value = reports
+            skip_file = os.path.join(tmp, f"skip-{len(models)}.json")
+            with patch.object(mr, "SKIP_FILE", skip_file):
+                try:
+                    mr.measure_batch("/fake/Rack", "Vendor", models, 1.0)
+                except mr.CoreMidiUnavailable as exc:
+                    bad += check(str(exc) == refusal,
+                                 "the batch reports exhaustion as an infrastructure error")
+                else:
+                    bad += check(False, "the batch propagates the infrastructure error")
+            bad += check(create.call_count == 3 and sleep.call_args_list == [call(0.5), call(1.0)]
+                         and not crashes.called and not launch.called,
+                         "refusal stops before bisection, launch or crash attribution")
+            bad += check(not os.path.exists(skip_file), "refusal writes no skip entries")
+
+        create.reset_mock()
+        crashes.reset_mock()
+        crashes.return_value = [report]
+        stderr = io.StringIO()
+        with (patch.object(mr, "installed_plugins", return_value=["Vendor", "Next"]),
+              patch.object(mr, "installed_modules", return_value=["M01", "M02"]) as installed,
+              redirect_stderr(stderr)):
+            code = mr.main(["measure_ranges.py", "--all"])
+        bad += check(code == 2 and stderr.getvalue() ==
+                     f"Vendor: CoreMIDI preflight failed before Rack launch: {refusal}\n",
+                     "the CLI reports the infrastructure failure")
+        bad += check(installed.call_count == 1 and create.call_count == 3
+                     and not crashes.called and not midi.MIDIClientDispose.called
+                     and not os.path.exists(mr.SKIP_FILE),
+                     "the CLI stops the sweep and writes no skip entries")
+    return bad
 
 
 def test_one_bad_widget_costs_one_module_not_the_vendor() -> int:
@@ -664,6 +828,10 @@ def main() -> int:
                test_a_coremidi_abort_is_recognised_by_its_stack,
                test_launch_closes_stdin,
                test_run_rack_consumes_the_typed_launch_result,
+               test_coremidi_transient_refusal_keeps_sweeping,
+               test_coremidi_refusal_aborts_batch_and_sweep,
+               test_coremidi_client_spans_range_launches,
+               test_coremidi_preflight_is_unchanged_off_macos,
                test_one_bad_widget_costs_one_module_not_the_vendor,
                test_a_partial_scan_is_not_a_success,
                test_a_launch_that_merely_failed_is_never_written_down,

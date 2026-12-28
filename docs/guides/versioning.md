@@ -65,6 +65,13 @@ Layer 3 (PR gate, authoritative)
 
 Every layer calls into the same two Python scripts — `tools/scripts/version_bump_check.py` and `tools/scripts/skill_sync_check.py`. Heuristics live in the scripts; layer differences are only about where and how the exit code is enforced.
 
+The [SDK public surface check](../reference/sdk-public-surface.md) is a local
+policy gate in this stage. Replay the committed change with
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`.
+It covers public header sources. Test package contents separately. A protected
+publisher or independent required status for this checker is tracked as a
+separate change and is not claimed by the version and skill sync workflow here.
+
 ---
 
 ## Platform-asymmetric gates
@@ -802,6 +809,20 @@ ones it replaced, so nothing unverified is left on `PATH`. The upstream
 wrapper downloads it from the pinned repository's tag, refuses it if its sha256
 differs, and runs only the verified copy. `SHIPYARD_SKIP_DOWNLOAD=1` reuses an
 installed binary and prints that the binary was not verified.
+
+Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
 
 Pulp tracks the latest verified public Shipyard release by default while still
 recording an immutable exact tag. Automation should propose the newest release;

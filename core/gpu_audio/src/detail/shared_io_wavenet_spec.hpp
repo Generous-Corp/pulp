@@ -30,6 +30,7 @@ struct WavenetProgramSpec {
     std::uint32_t stream_instances = 0;
     std::span<const WavenetLayerSpec> arrays;
     std::span<const float> weights;
+    bool nam_manifest = false;
 };
 
 // Causal history needed by one dilated layer. Providers use this shape-only

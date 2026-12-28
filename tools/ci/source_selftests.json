@@ -1537,7 +1537,10 @@
       "argv": [
         "{repo}/tools/scripts/test_pulp_ui_deletion_inventory.py"
       ],
-      "timeout": 120.0
+      "timeout": 120.0,
+      "resource_lock": [
+        "pulp_python_heavy_selftests"
+      ]
     },
     {
       "name": "pulp-view-core-include-boundary",
@@ -1688,6 +1691,13 @@
         "{repo}/test/../tools/rack/test_generation_eligibility.py"
       ],
       "timeout": 60.0
+    },
+    {
+      "name": "rack-generation-reliability-selftest",
+      "argv": [
+        "{repo}/tools/rack/test_generation_reliability.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "rack-generator-endings",
@@ -1966,6 +1976,13 @@
       "argv": [
         "{repo}/tools/scripts/test_sdk_consumer_update.py"
       ]
+    },
+    {
+      "name": "sdk-public-surface-selftest",
+      "argv": [
+        "{repo}/tools/scripts/test_sdk_public_surface_check.py"
+      ],
+      "timeout": 120.0
     },
     {
       "name": "sequencer-control-skill-coverage-selftest",

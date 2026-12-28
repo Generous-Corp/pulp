@@ -20,13 +20,10 @@
 #     --installer-identity <Developer ID Installer hash> \
 #     --out DIR \
 #     [--architectures arm64|x86_64|arm64,x86_64]
-#     [--plugin au|vst3|clap|aax PATH]... (repeatable; an aax bundle must
-#                                          already be PACE-wrapped and
-#                                          Developer-ID signed -- the recipe
-#                                          verifies it and never re-signs it)
-#     [--allow-unverified-aax-wrap]       (package an aax even when PACE's
-#                                          wraptool is not installed to verify
-#                                          the wrap; refused by default)
+#     [--plugin au|vst3|clap|aax PATH]... (repeatable; supply an AAX bundle
+#                                          already signed with Developer ID)
+#     [--allow-unverified-aax-wrap]       (private test packages only; skip
+#                                          PACE wrap verification)
 #     [--product-title BUNDLE "Display Title"]...  (repeatable; renames the
 #                                                   expandable group for that
 #                                                   plugin, e.g. PulpDesignSynth
@@ -418,40 +415,35 @@ deep_sign() {  # $1=bundle  $2=entitlements(optional)
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }
 
-# An AAX bundle is signed by PACE's wraptool, which wraps the main executable
-# and seals the bundle under the Developer ID identity in one step; Pro Tools
-# refuses an AAX that is merely codesigned. Re-running codesign --force here
-# would strip that wrap and ship a plugin Pro Tools will not load, so an aax
-# plugin arrives already signed and is only VERIFIED: Apple's seal, PACE's wrap
-# by wraptool, and the same relocatability check every other bundle passes.
-# Any failure refuses the package; nothing re-signs. Without wraptool the wrap
-# cannot be checked, and a merely codesigned AAX would ship as if it were
-# shippable, so that refuses too unless --allow-unverified-aax-wrap says the
-# caller accepts an unverified wrap.
+# Re-signing an AAX bundle can invalidate an existing PACE seal.
 verify_presigned_aax() {
   local b="$1"
   echo "  verifying pre-signed AAX (not re-signed): $(basename "$b")"
   codesign --verify --deep --strict "$b" || {
-    echo "error: $b is not signed; wrap and sign it with wraptool before packaging" >&2
+    echo "error: $b has a missing or invalid Apple signature. Sign it with Apple Developer ID before packaging." >&2
     exit 2
   }
-  local wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
-  if [[ -x "$wraptool" ]]; then
-    if ! "$wraptool" verify -i "$b"; then
-      if [[ "$ALLOW_UNVERIFIED_AAX_WRAP" == 1 ]]; then
-        echo "  warning: AAX has a valid Apple signature but no PACE copy-protection wrap; continuing (--allow-unverified-aax-wrap)" >&2
-      else
-        echo "error: $b fails wraptool verify; Pro Tools will not load it" >&2
-        exit 2
-      fi
-    fi
-  elif [[ "$ALLOW_UNVERIFIED_AAX_WRAP" == 1 ]]; then
-    echo "  warning: wraptool not installed; PACE wrap NOT verified for $(basename "$b") (--allow-unverified-aax-wrap)" >&2
+  if [[ "$ALLOW_UNVERIFIED_AAX_WRAP" == 1 ]]; then
+    echo "  warning: PACE wrap verification skipped for private test package (--allow-unverified-aax-wrap). Use sign_aax.sh for a release bundle." >&2
   else
-    echo "error: cannot verify the PACE wrap of $b: wraptool not found at $wraptool." >&2
-    echo "  Install PACE's tooling or point PULP_AAX_WRAPTOOL at wraptool; pass" >&2
-    echo "  --allow-unverified-aax-wrap only to package it without that check." >&2
-    exit 2
+    local wraptool="${PULP_AAX_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool}"
+    local wrap_output=""
+    if [[ ! -x "$wraptool" ]]; then
+      echo "error: cannot verify the PACE signature of $b because wraptool is unavailable. Run tools/scripts/sign_aax.sh first." >&2
+      exit 2
+    fi
+    # verify exits 0 for a signed bundle, wrapped or not, and nonzero when the PACE signature is missing.
+    if ! wrap_output="$("$wraptool" verify -i "$b" 2>&1)"; then
+      printf '%s\n' "$wrap_output" | tail -5 >&2
+      echo "error: $b is not a PACE-signed AAX. Run tools/scripts/sign_aax.sh before packaging." >&2
+      echo "  --allow-unverified-aax-wrap is reserved for private test packages." >&2
+      exit 2
+    fi
+    if grep -Fq 'signed, but not wrapped' <<<"$wrap_output"; then
+      echo "  verified PACE signature without copy protection: $(basename "$b")"
+    else
+      echo "  verified PACE signature on a copy-protected bundle: $(basename "$b")"
+    fi
   fi
   [[ -f "$VALIDATOR" ]] && python3 "$VALIDATOR" "$b" --strict
 }
@@ -702,8 +694,8 @@ done
 # checks. A dSYM of the unstripped executable is written to $OUT/symbols/<kind>
 # first; it keeps every stripped symbol under the UUID the shipped copy carries,
 # so crash reports from the installed plug-in still symbolicate. Stripping
-# precedes signing: deep_sign then seals the copy. An aax is already
-# PACE-wrapped and is never modified.
+# precedes signing: deep_sign then seals the copy. AAX bundles keep their
+# signed executables.
 stage_stripped_plugin() {  # $1=kind  $2=bundle; prints the path to package
   local b="$2" exe dest
   exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
@@ -778,8 +770,8 @@ for ((i=0; i<${#P_KIND[@]}; i++)); do
     break
   done
   if [[ "$k" == aax ]]; then
-    # AAX is already signed. Check its final copy after PACE validation and
-    # xattr processing. Other formats intentionally re-sign pinned libraries.
+    # AAX is already signed. Check its final copy after signature verification
+    # and xattr processing. Other formats intentionally re-sign pinned libraries.
     python3 "$HERE/combined_installer_payload.py" verify-vellum-provider \
       "$ROOT/pulp.lock" "$HOST_ARCHITECTURES" -- "$plugin_dest"
   fi

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "a2_streaming_backend.hpp"
 #include "compact_ssm_cpu_adapter.hpp"
 #include "nam_tcn_adapter.hpp"
 #include "neural_model_manifest.hpp"
@@ -11,6 +12,7 @@
 #include <pulp/gpu_audio/gpu_neural_realtime_node.hpp>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -49,8 +51,7 @@ class GpuNeuralModel {
         return static_cast<std::uint32_t>(channel_models.size());
     }
     bool production_backend() const noexcept {
-        const auto* wavenet = dynamic_cast<const detail::WaveNetStreamingBackend*>(backend.get());
-        return wavenet != nullptr && wavenet->production_provider();
+        return backend != nullptr && backend->production_provider();
     }
 };
 
@@ -93,7 +94,8 @@ struct NeuralModelRequest {
     CompactSsmCpuShape ssm{};
     /// One kernel per audio channel.
     std::span<const NeuralCpuKernel> channel_kernels{};
-    /// Optional GPU backend; accepted only for families with a GPU kernel.
+    /// Optional GPU backend. The private A2 adapter is the sole Custom-family
+    /// exception and remains opt-in through its concrete backend type.
     std::unique_ptr<StreamingBackend> backend{};
 };
 
@@ -132,8 +134,13 @@ inline NeuralModelBuild make_neural_model(NeuralModelRequest&& request) {
         if (kernel.state == nullptr || kernel.prepare == nullptr || kernel.process == nullptr ||
             kernel.reset == nullptr || kernel.quiesce == nullptr || kernel.release == nullptr)
             return {{}, Error::MissingKernels};
-    if (request.backend && !neural_family_has_gpu_kernel(family))
-        return {{}, Error::UnsupportedBackend};
+    if (request.backend && !neural_family_has_gpu_kernel(family)) {
+        const bool a2_custom =
+            family == NeuralFamily::Custom &&
+            dynamic_cast<const A2StreamingBackend*>(request.backend.get()) != nullptr;
+        if (!a2_custom)
+            return {{}, Error::UnsupportedBackend};
+    }
 
     const bool nam_tcn = family == NeuralFamily::Tcn && m.architecture == kNamTcnArchitecture;
     std::uint32_t receptive_field = 0;

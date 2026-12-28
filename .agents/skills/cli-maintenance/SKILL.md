@@ -8,6 +8,15 @@ requires:
 
 # CLI Maintenance
 
+## SDK reference documentation
+
+When CLI help documents the shared SDK, keep the reusable public-surface
+boundary visible in `docs/reference/sdk-public-surface.md` and link it from the
+`sdk` section of `docs/reference/cli.md`. Product or example behavior belongs
+to the consuming repository. A docs-only CLI reference update still runs the
+CLI maintenance skill-sync check, so update this note when that boundary or its
+navigation changes.
+
 ## Project design import delegation
 
 `pulp import-design --project` forwards to `vellum import` before resolving
@@ -22,6 +31,10 @@ exit code. Verify strict import against a Vellum CLI that provides
 Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
+
+For AAX validation, use the shared runner and require a fresh result JSON for
+each selected test. The process exit code and console banner alone cannot
+confirm completion.
 
 ## Plugin benchmark delegation
 
