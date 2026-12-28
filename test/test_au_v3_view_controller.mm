@@ -391,10 +391,16 @@ TEST_CASE("an AU v3 view editor closed mid-drag does not silence later state cha
                 controller = nil;
             }
         }
-        // The controller's size-settling timers hold it for a few turns after
-        // its last release.
-        CHECK(pulp::test_support::MainLoop().run_until(
-            [&] { return [unit pulpStore]->open_gesture_count() == 0; }, 10.0));
+        // The controller's size-settling timers (8 at 60 ms) hold it for about
+        // half a second after its last release. Anything much longer means
+        // something else keeps a closed controller alive.
+        int turns = 0; // of 20 ms
+        while ([unit pulpStore]->open_gesture_count() != 0 && turns < 100) {
+            pulp::test_support::MainLoop().run_for(0.02);
+            ++turns;
+        }
+        CHECK([unit pulpStore]->open_gesture_count() == 0);
+        CHECK(turns < 75);
         // The check takes the flag only once it can tell the host.
         [unit pulpProcessor]->flag_state_dirty();
         [unit pulpPublishStateDirty];
