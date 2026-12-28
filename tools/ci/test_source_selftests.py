@@ -593,9 +593,15 @@ class RequiredAggregatorTests(unittest.TestCase):
 
     def test_the_required_name_sits_on_an_always_run_job_needing_every_other(self) -> None:
         job = _workflow_job(self.TEXT, "enforce")
-        self.assertIn("    name: Enforce version & skill sync\n", job)
-        self.assertEqual(self.TEXT.count("name: Enforce version & skill sync\n"), 1)
-        self.assertIn("    if: always()\n", job)
+        # Only an edit of the description skips it, and then under another name:
+        # a skipped job under the required name would count as green.
+        edit = ("github.event_name == 'pull_request' && github.event.action == 'edited'"
+                " && !github.event.changes.title && !github.event.changes.base")
+        self.assertIn(f"    name: ${{{{ {edit} && 'version-check-description-edit'"
+                      " || 'Enforce version & skill sync' }}\n", job)
+        self.assertEqual(self.TEXT.count("'Enforce version & skill sync'"), 1)
+        self.assertNotIn("name: Enforce version & skill sync", self.TEXT)
+        self.assertIn(f"    if: ${{{{ always() && !({edit}) }}}}\n", job)
         others = [name for name in _job_ids(self.TEXT) if name != "enforce"]
         self.assertEqual(sorted(others), ["exclusive-selftests", "version-skill-check"])
         self.assertIn(f"    needs: [{', '.join(others)}]\n", job)
@@ -735,7 +741,7 @@ class RepositoryTests(unittest.TestCase):
     def test_lane_workflow_reports_on_merge_group(self) -> None:
         text = lane.LANE_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("\n  merge_group:", text)
-        self.assertIn("name: Enforce version & skill sync", text)
+        self.assertIn("|| 'Enforce version & skill sync' }}\n", text)
 
 
 class DiffSelectionTests(unittest.TestCase):

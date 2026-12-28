@@ -464,6 +464,10 @@ def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
         if not (limit.isdigit() and 0 < int(limit) <= MAX_QUEUE_JOB_MINUTES):
             problems.append(f"{where}: needs timeout-minutes from 1 to {MAX_QUEUE_JOB_MINUTES}")
         steps = job.get("steps") or []
+        allowed = [str(step.get("timeout-minutes", "")) for step in steps]
+        together = sum(int(minutes) for minutes in allowed if minutes.isdigit())
+        if limit.isdigit() and 0 < int(limit) <= together:
+            problems.append(f"{where}: its limit of {limit} minutes ends steps that may take {together} together")
         for index, step in enumerate(steps):
             if not str(step.get("uses", "")).startswith("actions/checkout@"):
                 continue
@@ -524,8 +528,15 @@ class QueueJobLimitTests(unittest.TestCase):
     def test_a_workflow_outside_the_queue_is_not_judged(self) -> None:
         self.assertEqual(self.problems("  gate:\n    runs-on: x\n", on="pull_request"), [])
 
+    def test_a_job_outlasts_the_limits_of_its_steps(self) -> None:
+        steps = "    steps:\n" + self.CHECKOUT + self.AGAIN
+        found = self.problems("  gate:\n    timeout-minutes: 10\n" + steps)
+        self.assertEqual(len(found), 1)
+        self.assertIn("may take 10 together", found[0])
+        self.assertEqual(self.problems("  gate:\n    timeout-minutes: 11\n" + steps), [])
+
     def test_a_full_checkout_needs_a_limit_and_an_identical_retry(self) -> None:
-        head = "  gate:\n    timeout-minutes: 9\n    steps:\n"
+        head = "  gate:\n    timeout-minutes: 11\n    steps:\n"
         self.assertEqual(self.problems(head + self.CHECKOUT + self.AGAIN), [])
         shallow = "      - {uses: actions/checkout@v7}\n"
         self.assertEqual(self.problems(head + shallow), [])

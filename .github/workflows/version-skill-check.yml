@@ -73,7 +73,8 @@ jobs:
         (vars.PULP_AUTO_LINUX_RUNS_ON_JSON && !contains(vars.PULP_AUTO_LINUX_RUNS_ON_JSON, 'pulp-host-macpro') && vars.PULP_AUTO_LINUX_RUNS_ON_JSON || '"ubuntu-latest"') ||
         '"ubuntu-latest"'
       ) }}
-    timeout-minutes: 60
+    # Longer than its steps may take together: 5 + 5 + 45 + 15.
+    timeout-minutes: 90
     # The required context is the `enforce` job below, which needs this one.
     name: Version & skill sync checks
 
@@ -462,7 +463,7 @@ jobs:
         (vars.PULP_AUTO_LINUX_RUNS_ON_JSON && !contains(vars.PULP_AUTO_LINUX_RUNS_ON_JSON, 'pulp-host-macpro') && vars.PULP_AUTO_LINUX_RUNS_ON_JSON || '"ubuntu-latest"') ||
         '"ubuntu-latest"'
       ) }}
-    timeout-minutes: 50
+    timeout-minutes: 65
     name: Exclusive source selftests ${{ matrix.shard }}/2
     strategy:
       fail-fast: false
