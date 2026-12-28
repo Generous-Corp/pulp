@@ -28,16 +28,49 @@ resources. Queue-ordered clear and position writes implement the quiescent
 history reset seam.
 
 The exact-provider proof is opt-in with `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`.
-It prepares two staged slots at block size 64, submits overlapping blocks,
-compares three ordered blocks against the scalar oracle, rejects a sequence
-gap without contaminating the stream, reads the device position, resets history
-and position, and proves a fresh block after reset. The retained Release proof
-used Dawn revision `34b40be8613254ef6e726db2c1f856707f9fbfb5` and archive
-SHA-256 `dd3b0b925d35c05198e8a0b322cc8cd665c003b50a4072058d69796b67fdf060`.
+It compares overlapping blocks with the scalar reference, checks the Lite and Full
+golden vectors and the first-layer history of both kinds, and proves a fresh
+epoch after reset. These cases run on imported and on staged memory. The fault
+cases cover rejected dispatches, reset and preparation failures, device loss,
+staged map cancellation, history-fence failure, and expired or failed drains.
+A block whose predecessor failed never publishes, also on imported memory.
+Most of the other fault cases use staged memory only.
 
-Residual work remains deliberately private. The A2-specific fault matrix for
-loss, staged map cancellation, history-fence failure, and drain quarantine
-needs a separate adversarial pass. A public A2 session or dispatcher, realtime
-qualification, and product eligibility are deferred. The existing CPU fallback
-and generic Dawn conformance tests remain the fallback and provider lifecycle
-receipts for this stage.
+Build `pulp-gpu-dawn-shared-io-a2-probe` with the governed build command.
+For an owner-run check on a physical Mac, run
+`ctest --test-dir build --no-tests=error -R '^pulp-gpu-dawn-shared-io-a2-required$' -V`.
+This checks the linked A2 executable against its own provider receipt, then
+runs the entire suite and rejects skipped cases, including partial skips.
+The ordinary diagnostic may skip when a device is unavailable. Neither
+command measures real-time delivery in an audio host.
+
+`GpuA2Session` runs one A2 stream over this provider. It is a diagnostic,
+uncalibrated interface: it accepts work without knowing whether the GPU can
+meet a realtime deadline.
+
+`GpuNeuralModelRequest::a2_gpu` connects that session to the neural node. The
+node uses the GPU only when `a2_calibration` holds a record that was measured
+with the same model, SDK commit, Dawn revision, Mac model, macOS build and GPU,
+for the same host rate and buffer size, and for at least as many instances. Any
+count below four is checked as four. The slowest measured block plus 20 % must
+fit in the time that `a2_host` promises. Everything except the GPU name is
+checked before a device is opened, and all of it before anything is submitted.
+
+While it runs, every block must also bring its `GpuAudioCallbackTiming` and
+have that much time left. A block without timing, with too little time, or with
+a late result ends GPU delivery until the next `prepare()`. The CPU model plays
+in all these cases, and `GpuNeuralRealtimeNode::a2_status()` names the first
+cause.
+
+`pulp-gpu-a2-calibrate` measures a Mac and writes the record. It drives
+`GpuA2Session` directly at the host's real callback rate and compares every
+block with the CPU model. It fails on staged memory, a missing GPU or a build
+without a clean source stamp. It does not measure the node's own worker thread.
+While a plug-in runs, the deadline check on each block covers that part.
+Every host rate and buffer size is measured with four instances, which stand for
+one to four, and every rate also with one, which can be slower than four. If one
+instance fails, or was not measured, A2 stays on the CPU model at that rate.
+
+No measured record exists yet, and a library built without
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` refuses every record. So no product runs A2 on the
+GPU today.

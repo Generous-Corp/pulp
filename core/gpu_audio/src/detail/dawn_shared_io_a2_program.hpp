@@ -48,7 +48,13 @@ class DawnSharedIoA2Program final : public SharedIoPreparedProgram {
   private:
     DawnSharedIoA2Program(DawnSharedIoProvider* provider, const A2ProgramSpec& spec);
 
+    // Null once the provider that made this program is gone.
+    DawnSharedIoProvider* live_provider() const noexcept {
+        return alive_ && *alive_ ? provider_ : nullptr;
+    }
+
     DawnSharedIoProvider* provider_ = nullptr;
+    std::shared_ptr<const bool> alive_;
     A2Kind kind_ = A2Kind::kLite;
     std::uint32_t sample_rate_ = 0;
     std::uint32_t block_size_ = 0;

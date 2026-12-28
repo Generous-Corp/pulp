@@ -688,6 +688,8 @@ BSD, zlib or MIT text that stops early, also when a whole one follows in the sam
 section. Skia, Dawn and SDL3 contain more libraries than NOTICE.md lists; their
 `notice_texts` files (`tools/deps/NOTICE-<name>.txt`) are written by
 `python3 tools/deps/bundled_license_texts.py --write`, never by hand.
+The release verifier regenerates the notices from the release checkout and
+refuses libraries outside its first-party and third-party inventories.
 
 ## Prebuilt platform slices
 
@@ -710,6 +712,8 @@ The `vellum-gpu-runtime` row is derived from `pulp.lock`: its version and commit
 must match the lock's Vellum tag and sha, and `audit.py --strict` fails when they
 differ. `tools/deps/pulp_lock_update.py` writes the lock, both Vellum rows and the
 `NOTICE.md` commit together; do not edit them by hand.
+Adding a platform under the same tag and commit changes no row here, because the
+rows name the release and not its archives. A new tag or commit changes them.
 
 ## Commit IDs are 40 or 64 hex
 

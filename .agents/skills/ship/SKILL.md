@@ -292,7 +292,12 @@ Product test seams are registered in the same list as `test-seam.<product>` entr
   `bridge-exec-off` and `tracing-off`; a source-install stamp (top-level
   `bridge_exec`, `build_profile: release`) proves the first three, so
   an SDK-based plug-in whose own cache records none of those options is still
-  scanned against what its SDK proves. `control-stripped` is never derived here.
+  scanned against what its SDK proves. The dev profile keeps the reload
+  watcher even when `PULP_DEV_BUILD=OFF`. When that flag is off, the
+  shipping scan requires both `dev-env-off` and `reload-ship` even if
+  the cache records `PULP_RELOAD_DEV_WATCHER=1`. The release profile
+  sets the watcher to zero for the format library and its consumers.
+  `control-stripped` is never derived here.
 - **Skips say why.** No cache, no gate recorded, no scanner (it is looked for
   at `<CMAKE_HOME_DIRECTORY>/tools/cmake/` then `<Pulp_DIR>/`, where the SDK
   installs it), nothing native under the artifact (a `.dmg`, a `.pkg`), or a
@@ -358,6 +363,9 @@ and ctest registrations: `AssertNoJsSymbols.cmake`, `AssertNoTracingSymbols.cmak
 and `check_control_shipping_artifact.cmake`, which is installed into the SDK
 beside the list and the module (`lib/cmake/Pulp/`) and counts both as stamp
 inputs, so editing the list rescans every control-shipping artifact.
+The forced shipping reload fixture checks every reload marker and both logic
+path lookups when linked with development libraries. With development hooks
+disabled it also checks the full `dev-env-off` list.
 
 **Adding a marker is one JSON entry.** Two ctests then hold it:
 `release-artifact-forbidden-list-selftest` (shape, unique id and pattern, every
@@ -465,6 +473,12 @@ given SDK is releasable.
 Unit-tested in both directions in `test/test_sdk_distribution_guard.cpp`, plus
 the CMake-level provenance contract in
 `test/cmake/test_sdk_provenance_contract.cmake`.
+
+The Vellum `libvellum-gpu.dylib` runtime is distributable only when it is the
+released provider re-export under `Contents/Frameworks`. A D15 SDK runtime is
+not that provider, even when it has the same filename, so distribution scans
+must reject it and report that the Vellum provider needs to be rebuilt or
+selected.
 
 ### Editor-automation builds never ship
 
@@ -917,7 +931,7 @@ Watch out for:
 - **`--keep-symbols`** (both paths) packages the build output untouched and
   writes no dSYM. It is the opt-out; stripping happens at packaging, so there
   is no CMake switch for it.
-- **AAX is never stripped**: it arrives PACE-wrapped and any edit voids the wrap.
+- **AAX is never stripped.** Stripping would invalidate its existing signature.
 - **Only `-x`** (local symbols). Exported symbols such as the format entry
   points and anything `dlsym` reaches are untouched.
 - Coverage: `pulp ship package strips local symbols from the shipped copy
@@ -1710,6 +1724,13 @@ visible tool list at startup. Leaving a tool out of the table = no
 floor = runs on any project (matches pre-feature-detection behavior).
 Never replace this with a launcher-side hard gate.
 
+### Check a Linux SDK built with Vellum UI
+
+Run `tools/scripts/trial_linux_vellum_sdk.sh` on each native Linux
+architecture before the switch. The trial verifies the pinned archive,
+checks ELF dependencies and the glibc floor, then links and runs a
+headless consumer against the relocated SDK.
+
 ### Released SDK is missing WebView symbols
 
 Symptom: a consumer links against a downloaded `pulp-sdk-<platform>`
@@ -1816,6 +1837,12 @@ Pulp's own UI, because release-cli configures `build/` without the Vellum UI
 mode. Judging it by the SDK's mode instead failed the first Vellum-default
 release: its CLI host rightly declared GPU health. A matrix without
 `ui_from_vellum_absent_library_stems` leaves the absent-archive rule inert.
+
+From the matrix's `sdk_license_texts_floor` on, the release verifier
+regenerates the expected Pulp notices from the selected release checkout.
+It checks the installed manifest, exact license texts, library attribution,
+and read permissions. Bundled Vellum notices are checked against the inventory
+pinned in `pulp.lock`. Releases below the floor keep their historical contract.
 
 The verifier reads each archive's format from its bytes, and the archive reader
 uses that one decision: gzip tar everywhere except Windows, whose CLI is a ZIP
@@ -2064,7 +2091,14 @@ from the tag's source. Two safe options:
    packaging, manifest, and targeted CMake fixes even though the tag's
    tree predates them. It also overlays the current
    `release_artifact_contents.py` compatibility engine while retaining the
-   tag's own product matrix. CLI packaging and smoke checks include the
+   tag's own product matrix. The darwin-arm64 SDK step asks for the GPU-audio
+   source stamp only when the checked-out source has the
+   `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` option. An older tag, also one with an
+   earlier stamp option, keeps its old recipe. The stamp is the commit and whether the
+   checkout was clean, written into `libpulp-gpu-audio.a`. No release step
+   refuses a `state=modified` stamp, but with it A2 refuses every calibration
+   record, so a step before the SDK build must not leave files in the checkout.
+   CLI packaging and smoke checks include the
    import-design binary/runtime only when that checkout built them; the
    verifier uses the release version to distinguish the original
    three-binary contract from the transitional `v0.764.0` import-design
@@ -2213,21 +2247,22 @@ It produces ONE component-selectable, notarized installer (Customize pane picks
 AU/VST3/CLAP/AAX/Standalone/Diagnostics). It deep-signs every AU/VST3/CLAP
 bundle (inner dylibs first → `@loader_path`) and runs
 `check_bundle_relocatable.py --strict` on each, so a build that only works on
-the build machine never ships. **An `aax` bundle is the exception: it must
-arrive already PACE-wrapped and Developer-ID signed** (`wraptool sign` wraps the
-executable and seals the bundle in one step; Pro Tools refuses a merely
-codesigned AAX, and a `codesign --force` after wraptool strips the wrap). The
-recipe only verifies it — `codesign --verify`, `wraptool verify`
-(`PULP_AAX_WRAPTOOL` overrides the path), and the same relocatability check —
-and installs it as a "Pro Tools" choice under
-`/Library/Application Support/Avid/Audio/Plug-Ins`. An unsigned AAX, or one that
-fails `wraptool verify`, refuses the whole package. **Without wraptool it fails
-closed too**: a merely codesigned AAX looks shippable and Pro Tools will not load
-it, so the build machine must have PACE's tooling, or the caller must pass
-`--allow-unverified-aax-wrap` and own that risk. Identities are the
-`security find-identity` hashes from the dedicated `pulp-signing` keychain (NOT
-the ambiguous name). `examples/super-convolver/package.sh` is a thin wrapper —
-copy it for a new plugin. Intended to graduate into `pulp ship package --combined`.
+the build machine never ships.
+
+Always supply an AAX bundle produced by `tools/scripts/sign_aax.sh`. The recipe
+runs `codesign --verify --deep --strict` and the relocatability check without
+re-signing it. It installs AAX under
+`/Library/Application Support/Avid/Audio/Plug-Ins` and refuses a missing or
+invalid Apple signature.
+
+Never wrap unless the product owner asks for copy protection. A bundle signed
+with `sign_aax.sh` reports `signed, but not wrapped` from `wraptool verify` and
+passes without an option. `--allow-unverified-aax-wrap` is reserved for private
+test packages. `PULP_AAX_WRAPTOOL` overrides the verifier path. See
+[macOS release signing](../aax/SKILL.md#macos-release-signing).
+
+Use the hashes returned by `security find-identity` to select the signing
+identities. See `examples/super-convolver/package.sh` for a product wrapper.
 
 ### Packaging a MULTI-plugin product, and packaging from OUTSIDE the Pulp tree
 

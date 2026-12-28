@@ -1238,15 +1238,14 @@ reaper's 240-minute cutoff and was cancelled in 20 of 30 runs.
   shard runs both with `tools/ci/own_ui_reload_suites.py`, and the run fails
   when a case fails, is skipped or is missing. Remove the step when the last
   platform has moved to Vellum's UI.
-- **An unfinished ctest is a failure, a failing test is not.** A shard's ctest
-  killed by its timeout or a cancel writes no status, and the report job reads
-  that, or a shard with no record, as an incomplete suite
-  (`tools/ci/nightly_ctest_report.py`). The tracking issue then names the
-  tests still running when it stopped. A shard also counts as incomplete when its
-  log does not show exactly one distinct result per selected test (ordinals 1..N
-  once each), when a test ended `Not Run` (a missing or unstartable executable; only
-  `Skipped` and `Not Run (Disabled)` are intentional skips), when the exit code
-  disagrees with the failing results, or when `tee` failed while writing the log.
+- The nightly judges completed shards from ctest's JUnit file. It fails if a
+  selected test did not run or if no test executed. Disabled tests and tests
+  that explicitly skipped are counted as skips. A failing test turns the
+  nightly red unless `tools/ci/nightly_known_failures.json` lists it with an
+  issue and a current expiry. The report marks a shard incomplete if ctest
+  wrote no usable JUnit file, its exit code disagreed with the results, or
+  writing the log failed. When ctest stopped early, the report uses the log
+  to name tests still running.
 - **`nightly-freshness-check.yml` alarms on silence.** Every six hours it
   reads the nightly's runs on `main` and opens one tracking issue ("Nightly
   full build has had no success in 36 hours") when none has succeeded in that
@@ -2292,6 +2291,12 @@ shipyard pr --title "..."                # override PR title
 shipyard pr --dry-run                    # print the plan without executing
 ```
 
+Shipyard refuses a pull request above the line limit in `[pr.size]` of
+`.shipyard/config.toml`. Pulp is trying 1,500 counted lines instead of
+Shipyard's default 1,000, until 20 pull requests above 1,000 lines have merged
+or 2027-01-10. Shipyard reads the limit from the base commit, so a branch
+cannot raise its own, and it still warns above 400 lines.
+
 `pulp pr` is a compatibility wrapper that delegates to `shipyard pr` by
 default; it is valid, but guidance should name `shipyard pr` directly so
 humans and agents understand where PR tracking state lives. Its `github` and
@@ -2873,6 +2878,19 @@ against a stub registry, and `pulp_bundle_threejs_for_jsc_offline` proves the
 bundler never launches npm under `PULP_OFFLINE_BUILD`.
 
 ## Lane timeouts — and why a timeout looks like a broken PR
+
+**Every merge-queue job a required check waits for has a `timeout-minutes`.**
+Two clocks end a hung job. The job's own limit is six hours by default, and the
+job holds its runner until then. The merge queue drops an entry whose required
+checks have not reported within 120 minutes. A job limit makes the check fail
+sooner and names the job that hung. Set it well above the slowest green run. The
+job limit applies to every event that runs the job: pull request, push, manual
+run and queue. In the queue, a limit above 120 minutes has no effect, because
+the queue's own clock ends first.
+`tools/scripts/test_workflow_lint.py` refuses such a job without a limit of at
+most 150 minutes, a step limit that is not a plain number, and a full-history
+checkout without its own limit and one retry. It reads the jobs of a called
+workflow in this repository too, and refuses a call it cannot read.
 
 **Gate-VM job timeouts are a different clock.** On the self-hosted macOS gate
 the host's tartci `job_timeout` (2 h) is what finally ends a hung job, and it
@@ -3944,8 +3962,9 @@ and `darwin-arm64`.
   input:
   - any `CMakeLists.txt` or `*.cmake` outside `test/` and `examples/` (the
     release profile turns both off), `tools/cmake/`, `tools/deps/`,
-    `external/`, `setup.sh`, the toolchain pins, the release workflow and matrix
-    scripts;
+    `external/`, `setup.sh`, the toolchain pins, `pulp.lock`, the release
+    workflow and matrix scripts, and the shared Vellum SDK configure recipe
+    and bundler;
   - every file a configure-reachable CMake file names through
     `${CMAKE_SOURCE_DIR}/`, `${PROJECT_SOURCE_DIR}/` and the other source-dir
     variables (scripts it `execute_process`es, data it `file(READ)`s,
@@ -4233,6 +4252,16 @@ breakage carried by one queue entry fails every group behind it. A same-head
 re-enqueue after a test failure is also a retry of the kind row 14 rules out.
 Running it in `"apply"` again needs its own contract row first.
 
+### A red release configure keeps a pull request out of the queue
+
+`[auto_merge] must_not_be_red` names the `Release configure (<platform>)`
+jobs. While the newest run of one is red on a head, the steward does not
+enqueue that head, although `main` does not require the job. A passing
+rerun clears it, and a job that did not run has no effect. An unfinished
+one, which includes a pending rerun of a red one, holds the head for at
+most `must_not_be_red_wait_minutes` (20) from when the steward first sees
+it; then the head is enqueued anyway.
+
 ### One same-head retry after a network ejection
 
 `.shipyard/config.toml` also opts Pulp into Shipyard's environment re-enqueue:
@@ -4286,6 +4315,16 @@ skips docs/skills/workflow-only diffs, adds the `cmake-*` fixtures for
 after ten minutes, listing the rest as skipped. Its annotation is
 `pr-head-affected-tests` (`pulp-pr-head-affected-tests/v1`): selected, passed,
 failed, skipped-for-budget and minutes, which is the per-PR extra cost to watch.
+
+The contract lane configures and does not build, so that step cannot run there.
+`Test the scripts this pull request reaches (contract lane)` runs the part that
+needs no build (`--configured-only`): the script-driven tests whose declared
+inputs in `test/ctest_script_inputs/` the diff touches. A test that needs a
+built target is left to the merge queue, and so is what three minutes do not
+reach; the summary names each of them. A failing test whose command names a script in the checkout is run again
+on the base, and only counts if it passes there. A failing test that names no
+such script cannot be compared, so it counts, and its message says to check
+main first.
 
 ### Approved heads run the deferred tests before admission
 

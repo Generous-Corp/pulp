@@ -11,6 +11,7 @@
 #include <pulp/format/ara.hpp>
 #include <pulp/format/host_parameter_edit.hpp>
 #include <pulp/format/host_quirks.hpp>
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/format/detail/playhead_diff.hpp>
 #include <pulp/events/plugin_main_thread.hpp>
 #include <pulp/runtime/alive_token.hpp>
@@ -98,6 +99,9 @@ struct PulpClapPlugin {
     // Keeps a host state.load off the processor while clap_process() is inside
     // it. Declared after processor so it outlives every render that consults it.
     StateRestoreGate state_restore_gate;
+    // Reports Processor::flag_state_dirty() through clap_host_state. Declared
+    // after processor so it stops before the Processor dies.
+    detail::StateDirtyWatch state_dirty;
     // Declared after processor so reverse member destruction retires retained
     // editor handles before either referenced object is released.
     runtime::AliveToken owner_alive;

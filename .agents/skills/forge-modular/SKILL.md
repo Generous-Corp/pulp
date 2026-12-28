@@ -53,6 +53,11 @@ Change the engine in Forge, and test the app-to-generator boundary there
 against these tools. A stub generator in a Forge test must read
 `--prompt-file`, not `sys.argv[2]`, once the engine passes it.
 
+The `tools/rack/test_patch.py` corpus is part of the Forge Modular contract.
+When a fixture changes the installed-plugin inventory or fetch plan, update the
+corpus and this note together so the skill-sync gate records the behavioral
+assumption. Keep both accepting and rejecting cases for the changed rule.
+
 ## Automatic plugin downloads can be held for consent
 
 `ensure_named_installed()` (modules a prompt names) and the lint gap-fill both
@@ -501,6 +506,17 @@ for presence and instance-count checks. Prove this offline with
 identity and an identity-only mutation control, before spending another model
 call.
 
+Repair a missing or invalid generic module identity only when exactly one
+allowed installed candidate fits the parameter values and has measured Cartog
+jacks for every connected endpoint. Keep explicitly requested identities
+intact. If zero or multiple candidates fit, leave the identity for lint and
+retry.
+
+Rack parameter IDs and physical jack indices are separate. If a cable targets
+an invalid input index and that index names a `<control> CV` parameter, remap
+it only when exactly one measured input jack has the matching control label.
+Keep valid jack indices and leave ambiguous endpoints for lint.
+
 Rack response replay accepts `patch` and `why` labels on the opening JSON
 fence or on the next line. The retained response remains byte-identical and
 the decoded patch still goes through normal lint and runtime checks. An
@@ -581,6 +597,19 @@ view is a child of an outer chrome. Wrap the shell's view in a parent, or the
 broken arrangement is indistinguishable from the working one.
 
 ## The idiom checker rejects correct patches, and it fails intermittently
+
+AudibleInstruments 2.0.0 Shelves exposes two sets of high-pass, band-pass
+and low-pass taps before the main mix. All seven carry audio. To verify,
+connect a Fundamental 2.6.4 VCO sine to input 12, route outputs 0 through 6
+to separate Core AudioInterface inputs and run the offline patch gate with
+`PATCH_GATE_CHECKPOINTS=0,6`. Set the VCO pitch (parameter 2) to 0 for
+C4 and 12 for C5. Inspect every cable in both six-second windows. One
+audible cable is enough for the overall verdict. Each of the seven must
+track 261.63 Hz then 523.28 Hz within 5% and have mean absolute voltage
+above 0.0001 V. Disconnect the sine and verify that all seven drop below
+0.0001 V in both windows. Keep the inference specific to this version
+and port order. Preserve explicit roles and the inferred evidence flag. Run `check_shelves_output_roles()` in
+`tools/rack/test_idioms.py` when changing this rule.
 
 The snare check recognizes the measured Fundamental 2.6.4 Noise → VCF
 low-pass → VCA path when an ADSR shapes the same VCA and a clocked SEQ3
@@ -2147,6 +2176,14 @@ gone. Anything that embeds a snapshot of the library in the token — the count,
 the slug it happened to come from — silently stops resolving the first time the
 index is rebuilt.
 
+The catalogue contains a maker named T. Keep the suffix of `don't` and
+`doesn’t` out of the candidate list before interpreting sourcing verbs.
+“Make a drone that doesn’t clip” must leave T unselected, while “don’t use
+@T” must exclude it. Test both spellings with `test_maker_intent.py`.
+The model stub in `test_prompt_fidelity.py` writes actual attempt records.
+Keep them in the test's temporary directory even if a developer has enabled
+prompt recording in their shell.
+
 ## A window-root key hook cannot have the arrows while somebody is typing
 
 AppKit offers every key-down to `performKeyEquivalent:` before `keyDown:`, and
@@ -2384,3 +2421,9 @@ holder frees it.
 ## Commit IDs are 40 or 64 hex
 
 `release-package.sh`, `release_inputs.py` and `qualify_scenes.py` accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63 for a Pulp ref.
+
+## Rack catalogue bounds follow the running architecture
+
+Catalogue-bound tests must count only non-premium rows whose architecture
+matches `rack_arch()`. Exercise both mocked `x86_64` and `arm64` hosts so an
+arm64-only fixture cannot hide an x86_64 eligibility regression.

@@ -93,7 +93,8 @@ def _find_uses_step(text: str, uses: str) -> str:
 
 
 FORBIDDEN_PULL_REQUEST_TYPES = {"edited", "labeled"}
-# The existing version gate revalidates PR titles on edits.
+# The version gate revalidates the title and the base branch on edits; its jobs
+# skip an edit of only the description.
 EDITED_EXCEPTIONS = {".github/workflows/version-skill-check.yml"}
 
 
@@ -379,6 +380,11 @@ def unregistered_producers(repo: Path, contexts: list[str]) -> list[str]:
     return missing
 
 
+# GitHub drops a queue entry whose checks do not report within 120 minutes, so a
+# longer limit would never act there. A pull request's macOS build may need more.
+MAX_QUEUE_JOB_MINUTES = 150
+
+
 def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
     """Forbidden on.pull_request activity types, raising ValueError on a malformed shape.
 
@@ -422,6 +428,243 @@ def forbidden_pull_request_types(path: str, workflow: object) -> set[str]:
 
 def _load(text: str) -> object:
     return yaml.load(text, Loader=yaml.BaseLoader)
+
+
+def queue_jobs(repo: Path, contexts: list[str]) -> dict[tuple[str, str], dict]:
+    """Every merge-queue job a required context waits for: its producers, all they need, and the
+    jobs of each workflow of this repository that one of them calls."""
+    found: dict[tuple[str, str], dict] = {}
+    for path, produced in workflows_producing(repo, contexts).items():
+        workflow = _load((repo / path).read_text(encoding="utf-8"))
+        if "merge_group" not in (workflow.get("on") or {}):
+            continue
+        waiting = [
+            (path, key) for key, job in workflow["jobs"].items() if any(
+                _job_produces(key, job, context, (path, key) not in REVIEWED_COMPUTED_NAMES)
+                for context in produced)
+        ]
+        while waiting:
+            where, key = waiting.pop()
+            if (where, key) in found:
+                continue
+            job = _load((repo / where).read_text(encoding="utf-8"))["jobs"][key]
+            found[where, key] = job
+            needs = job.get("needs") or []
+            waiting += [(where, need) for need in ([needs] if isinstance(needs, str) else needs)]
+            called = _called_workflow(repo, job)
+            if called:
+                waiting += [(called, inner) for inner in _load((repo / called).read_text(encoding="utf-8"))["jobs"]]
+    return found
+
+
+def _called_workflow(repo: Path, job: dict) -> str | None:
+    """The workflow file of this repository that a job calls; None when there is none to read."""
+    called = str(job.get("uses", ""))
+    return called[2:] if called.startswith("./") and (repo / called).is_file() else None
+
+
+def _limit(step: dict) -> int:
+    """A step's own limit in minutes, 0 when it has none that can be read here."""
+    minutes = str(step.get("timeout-minutes", ""))
+    return int(minutes) if minutes.isdigit() else 0
+
+
+def _is_checkout(step: dict) -> bool:
+    # GitHub finds a repository whatever the case of its name.
+    return str(step.get("uses", "")).strip().lower().startswith("actions/checkout@")
+
+
+def _may_be_full(step: dict) -> bool:
+    """Whether a checkout may fetch the whole history. A depth that is not a plain number may."""
+    # An input's name has no case for GitHub either; with two spellings, either may win.
+    depths = [str(value) for name, value in (step.get("with") or {}).items() if name.lower() == "fetch-depth"]
+    return not all(depth.isdigit() and int(depth) > 0 for depth in depths)
+
+
+def _one_spelling(step: dict) -> bool:
+    """Whether no input is written twice. GitHub takes two spellings for one input; which wins depends on order."""
+    names = [str(name).lower() for name in step.get("with") or {}]
+    return len(names) == len(set(names))
+
+
+def _same_run(step: dict, *own: str) -> str:
+    """What GitHub runs for this step, without its `own` keys: the action's owner and name and the
+    names of its inputs have no case, its ref has. The loader reads each value as the text GitHub gets."""
+    said = {key: value for key, value in step.items() if key not in own}
+    action, at, ref = str(step.get("uses", "")).strip().partition("@")
+    said["uses"] = action.lower() + at + ref
+    for key, fold in (("with", str.lower), ("env", str)):
+        said[key] = sorted([fold(str(name)), value] for name, value in (step.get(key) or {}).items())
+    return json.dumps(said, sort_keys=True)
+
+
+def retried_checkout(steps: list[dict], index: int) -> bool:
+    """Whether this checkout is limited and the next step is its one identical, limited retry. Apart
+    from the keys that make them a pair, both steps must say the same, `env` and `with` included."""
+    step, again = steps[index], steps[index + 1] if index + 1 < len(steps) else {}
+    return bool(
+        _is_checkout(step) and "if" not in step and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
+        and _limit(step) and _limit(again) and "continue-on-error" not in again
+        and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
+        and _one_spelling(step) and _same_run(again, "name", "if", "timeout-minutes")
+        == _same_run(step, "name", "id", "continue-on-error", "timeout-minutes")
+    )
+
+
+def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
+    """Jobs that could hold the merge queue: no time limit, or a full checkout that may hang."""
+    problems = []
+    for (path, key), job in sorted(queue_jobs(repo, contexts).items()):
+        where = f"{path} job {key}"
+        if "uses" in job:
+            # A caller cannot set a limit; the jobs it calls are judged with their own.
+            if _called_workflow(repo, job) is None:
+                problems.append(f"{where}: the limits in {job['uses']} cannot be read here")
+            continue
+        limit = str(job.get("timeout-minutes", ""))
+        if not (limit.isdigit() and 0 < int(limit) <= MAX_QUEUE_JOB_MINUTES):
+            problems.append(f"{where}: needs timeout-minutes from 1 to {MAX_QUEUE_JOB_MINUTES}")
+        steps = job.get("steps") or []
+        if any("timeout-minutes" in step and not _limit(step) for step in steps):
+            problems.append(f"{where}: a step's timeout-minutes must be a plain number above 0")
+        together = sum(map(_limit, steps))
+        if limit.isdigit() and 0 < int(limit) <= together:
+            problems.append(f"{where}: its limit of {limit} minutes ends steps that may take {together} together")
+        retries = {index + 1 for index in range(len(steps)) if retried_checkout(steps, index)}
+        for index, step in enumerate(steps):
+            if (_is_checkout(step) and _may_be_full(step)
+                    and index not in retries and index + 1 not in retries):
+                problems.append(f"{where}: its full checkout needs a time limit and one identical retry")
+    return problems
+
+
+class QueueJobLimitTests(unittest.TestCase):
+    """Without a limit, a hung job reports nothing until GitHub ends it or the queue drops the entry."""
+
+    CHECKOUT = (
+        "      - {id: checkout, continue-on-error: true, timeout-minutes: 5,\n"
+        "         uses: actions/checkout@v7, with: {fetch-depth: 0}}\n"
+    )
+    AGAIN = (
+        "      - {if: \"steps.checkout.outcome != 'success'\", timeout-minutes: 5,\n"
+        "         uses: actions/checkout@v7, with: {fetch-depth: 0}}\n"
+    )
+
+    def problems(self, jobs: str, on: str = "merge_group", **called: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            workflows = Path(tmp) / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "gate.yml").write_text(f"on: [{on}]\njobs:\n{jobs}", encoding="utf-8")
+            for name, inner in called.items():
+                (workflows / f"{name}.yml").write_text(f"on: [workflow_call]\njobs:\n{inner}", encoding="utf-8")
+            return queue_limit_problems(Path(tmp), ["gate"])
+
+    def test_every_queue_job_behind_a_required_context_is_limited(self) -> None:
+        contexts = required_contexts(REPO_ROOT)
+        jobs = queue_jobs(REPO_ROOT, contexts)
+        self.assertIn((".github/workflows/vellum-trusted-gate.yml", "trusted-merge-group"), jobs)
+        self.assertIn((".github/workflows/version-skill-check.yml", "exclusive-selftests"), jobs)
+        self.assertEqual(queue_limit_problems(REPO_ROOT, contexts), [])
+
+    def test_a_missing_or_useless_limit_is_found(self) -> None:
+        for limit in ("", "    timeout-minutes: 0\n", "    timeout-minutes: 360\n",
+                      "    timeout-minutes: ${{ vars.X }}\n"):
+            with self.subTest(limit=limit):
+                self.assertEqual(len(self.problems("  gate:\n    runs-on: x\n" + limit)), 1)
+        self.assertEqual(self.problems("  gate:\n    runs-on: x\n    timeout-minutes: 5\n"), [])
+
+    def test_a_job_the_gate_needs_counts_and_an_unrelated_one_does_not(self) -> None:
+        gate = "  gate: {needs: middle, timeout-minutes: 5}\n  middle: {needs: [first], timeout-minutes: 5}\n"
+        found = self.problems(gate + "  first: {runs-on: x}\n  other: {runs-on: x}\n")
+        self.assertEqual(len(found), 1)
+        self.assertIn("job first", found[0])
+
+    def test_a_workflow_outside_the_queue_is_not_judged(self) -> None:
+        self.assertEqual(self.problems("  gate:\n    runs-on: x\n", on="pull_request"), [])
+
+    def test_a_job_outlasts_the_limits_of_its_steps(self) -> None:
+        steps = "    steps:\n" + self.CHECKOUT + self.AGAIN
+        found = self.problems("  gate:\n    timeout-minutes: 10\n" + steps)
+        self.assertEqual(len(found), 1)
+        self.assertIn("may take 10 together", found[0])
+        self.assertEqual(self.problems("  gate:\n    timeout-minutes: 11\n" + steps), [])
+
+    def test_a_full_checkout_needs_a_limit_and_an_identical_retry(self) -> None:
+        head = "  gate:\n    timeout-minutes: 11\n    steps:\n"
+        self.assertEqual(self.problems(head + self.CHECKOUT + self.AGAIN), [])
+        same = "{env: {GIT_LFS_SKIP_SMUDGE: 1}, "
+        self.assertEqual(self.problems(head + self.CHECKOUT.replace("{id:", same + "id:")
+                                       + self.AGAIN.replace("{if:", same + "if:")), [])
+        for said, again in (("actions/checkout@v7", "Actions/Checkout@v7"), ("fetch-depth: 0", "Fetch-Depth: '0'")):
+            with self.subTest(again=again):
+                self.assertEqual(self.problems(head + self.CHECKOUT + self.AGAIN.replace(said, again)), [])
+        shallow = "      - {uses: actions/checkout@v7}\n"
+        self.assertEqual(self.problems(head + shallow), [])
+        for steps in (
+            self.CHECKOUT,
+            self.CHECKOUT + shallow,
+            self.CHECKOUT.replace("continue-on-error: true, ", "") + self.AGAIN,
+            self.CHECKOUT.replace("timeout-minutes: 5,", "") + self.AGAIN,
+            self.CHECKOUT.replace("timeout-minutes: 5,", "timeout-minutes: 0,") + self.AGAIN,
+            self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", ""),
+            self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 0,"),
+            self.CHECKOUT + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, ref: main"),
+            self.CHECKOUT + self.AGAIN.replace("@v7", "@v6"),
+            self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 5, continue-on-error: true,"),
+            # Another Git environment makes it another checkout, on either side.
+            self.CHECKOUT + self.AGAIN.replace("{if:", "{env: {GIT_CONFIG_COUNT: 1}, if:"),
+            self.CHECKOUT.replace("{id:", "{env: {GIT_LFS_SKIP_SMUDGE: 1}, id:") + self.AGAIN,
+            # GitHub hands over "true" and "1"; Python calls the two values equal.
+            self.CHECKOUT.replace("{id:", "{env: {A: true}, id:") + self.AGAIN.replace("{if:", "{env: {A: 1}, if:"),
+            self.CHECKOUT.replace("fetch-depth: 0", "fetch-depth: 0, lfs: true")
+            + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, lfs: 1"),
+            # One input, written twice: the order decides, and the two steps differ in it.
+            self.CHECKOUT.replace("fetch-depth: 0", "fetch-depth: 0, ref: a, REF: b")
+            + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, REF: b, ref: a"),
+            # The names of environment variables and refs do have a case.
+            self.CHECKOUT.replace("{id:", "{env: {A: 1}, id:") + self.AGAIN.replace("{if:", "{env: {a: 1}, if:"),
+            self.CHECKOUT + self.AGAIN.replace("@v7", "@V7"),
+            # A first checkout that may be skipped leaves the retry as the only try.
+            self.CHECKOUT.replace("{id: checkout,", "{if: false, id: checkout,") + self.AGAIN,
+            # A retry that belongs to no checkout, and one that follows another step.
+            self.AGAIN,
+            self.CHECKOUT + "      - {run: ls}\n" + self.AGAIN,
+            self.CHECKOUT + self.AGAIN.replace("steps.checkout.", "steps.other."),
+            # A second retry is a full checkout of its own.
+            self.CHECKOUT + self.AGAIN + self.AGAIN,
+            # A depth that cannot be read here may be the whole history.
+            "      - {uses: actions/checkout@v7, with: {fetch-depth: \"${{ inputs.depth }}\"}}\n",
+            "      - {uses: actions/checkout@v7, with: {fetch-depth: \"00\"}}\n",
+            # GitHub reads the action's name and its inputs whatever their case.
+            "      - {uses: Actions/Checkout@v7, with: {fetch-depth: 0}}\n",
+            "      - {uses: actions/checkout@v7, with: {Fetch-Depth: 0}}\n",
+            "      - {uses: actions/checkout@v7, with: {fetch-depth: 1, FETCH-DEPTH: 0}}\n",
+        ):
+            with self.subTest(steps=steps):
+                self.assertTrue([p for p in self.problems(head + steps) if "its full checkout needs" in p])
+
+    def test_a_step_limit_that_cannot_be_read_is_found(self) -> None:
+        for minutes in ('"${{ inputs.minutes }}"', "0", "1.5"):
+            with self.subTest(minutes=minutes):
+                found = self.problems("  gate:\n    timeout-minutes: 11\n    steps:\n"
+                                      f"      - {{run: ls, timeout-minutes: {minutes}}}\n")
+                self.assertEqual(len(found), 1)
+                self.assertIn("must be a plain number", found[0])
+
+    def test_the_jobs_of_a_called_workflow_are_judged(self) -> None:
+        call = "  gate: {needs: call, timeout-minutes: 5}\n  call: {uses: ./.github/workflows/called.yml}\n"
+        inner = "  first: {uses: ./.github/workflows/deep.yml}\n  second: {timeout-minutes: 5}\n"
+        self.assertEqual(self.problems(call, called=inner, deep="  last: {timeout-minutes: 5}\n"), [])
+        found = self.problems(call, called=inner, deep="  last: {runs-on: x}\n")
+        self.assertEqual(len(found), 1)
+        self.assertIn(".github/workflows/deep.yml job last: needs timeout-minutes", found[0])
+
+    def test_a_called_workflow_that_cannot_be_read_is_found(self) -> None:
+        for called in ("./.github/workflows/gone.yml", "owner/other/.github/workflows/x.yml@v1"):
+            with self.subTest(called=called):
+                found = self.problems(f"  gate: {{needs: call, timeout-minutes: 5}}\n  call: {{uses: {called}}}\n")
+                self.assertEqual(len(found), 1)
+                self.assertIn("cannot be read here", found[0])
 
 
 class RequiredWorkflowTriggerTests(unittest.TestCase):
@@ -657,6 +900,50 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
             forbidden_pull_request_types(".github/workflows/version-skill-check.yml", workflow),
             {"labeled"},
         )
+
+    def test_an_edit_of_only_the_description_keeps_the_version_result(self) -> None:
+        # A skipped job counts as green under a required name, and one waiting
+        # run per concurrency group is kept, so all three places must agree.
+        only_description = (
+            "github.event_name == 'pull_request' && github.event.action == 'edited' "
+            "&& github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+        )
+        path = ".github/workflows/version-skill-check.yml"
+        workflow = _load((REPO_ROOT / path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            workflow["concurrency"]["group"],
+            "version-skill-check-${{ github.ref }}"
+            f"${{{{ {only_description} && '-description' || '' }}}}",
+        )
+        required = "Enforce version & skill sync"
+        for key, job in workflow["jobs"].items():
+            with self.subTest(job=key):
+                guard = "always() && " if key == "enforce" else ""
+                self.assertEqual(job["if"], f"${{{{ {guard}!({only_description}) }}}}")
+                if _job_produces(key, job, required):
+                    self.assertEqual(
+                        job["name"],
+                        f"${{{{ {only_description} && 'version-check-description-edit' || '{required}' }}}}",
+                    )
+        self.assertTrue(_job_produces("enforce", workflow["jobs"]["enforce"], required))
+        # Read the condition as GitHub does: a missing property is falsy.
+        source = only_description.replace("&&", "and").replace("!g", "not g")
+        for name in ("title", "base", "body"):
+            source = source.replace(f"github.event.changes.{name}", f"changes.get({name!r})")
+        source = source.replace("github.event_name", "event").replace("github.event.action", "action")
+        old = {"from": ""}
+        for event, action, changes, skips in (
+            ("pull_request", "edited", {"body": old}, True),
+            ("pull_request", "edited", {"title": old}, False),
+            ("pull_request", "edited", {"base": old}, False),
+            ("pull_request", "edited", {"body": old, "title": old}, False),
+            ("pull_request", "edited", {"body": old, "base": old}, False),
+            ("pull_request", "edited", {}, False),
+            ("pull_request", "synchronize", {"body": old}, False),
+            ("merge_group", "checks_requested", {}, False),
+        ):
+            with self.subTest(event=event, action=action, changes=changes):
+                self.assertIs(bool(eval(source, {}, {"event": event, "action": action, "changes": changes})), skips)
 
 
 class VellumProductSmokeWiringTests(unittest.TestCase):

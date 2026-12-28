@@ -241,9 +241,10 @@ TEST_CASE("validate_gpu_audio_capability ties the unavailable reason to the GPU 
     CHECK(capability_error(c) == CapError::None);
     c.unavailable_reason = Reason::DeviceLost;
     CHECK(capability_error(c) == CapError::None);
-    for (const auto reason : {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
-                              Reason::ForcedUnavailable, Reason::ForcedSoftware,
-                              Reason::DeviceInitFailed, Reason::NoDeviceLayer}) {
+    for (const auto reason :
+         {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
+          Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed,
+          Reason::NoDeviceLayer, Reason::NotCalibrated}) {
         c.unavailable_reason = reason;
         CHECK(capability_error(c) == CapError::GpuKernelWithUnavailableReason);
     }
@@ -255,7 +256,7 @@ TEST_CASE("validate_gpu_audio_capability ties the unavailable reason to the GPU 
         for (const auto reason :
              {Reason::None, Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
               Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::DeviceInitFailed,
-              Reason::DeviceLost, Reason::NoDeviceLayer}) {
+              Reason::DeviceLost, Reason::NoDeviceLayer, Reason::NotCalibrated}) {
             base.unavailable_reason = reason;
             CHECK(capability_error(base) == CapError::None);
         }
@@ -273,7 +274,8 @@ TEST_CASE("validate_gpu_audio_capability ties the unavailable reason to the GPU 
         }
         for (const auto reason :
              {Reason::NoAdapter, Reason::SoftwareAdapterOnly, Reason::DisabledByEnv,
-              Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::NoDeviceLayer}) {
+              Reason::ForcedUnavailable, Reason::ForcedSoftware, Reason::NoDeviceLayer,
+              Reason::NotCalibrated}) {
             named.unavailable_reason = reason;
             CHECK(capability_error(named) == CapError::GpuProviderWithUnavailableReason);
         }

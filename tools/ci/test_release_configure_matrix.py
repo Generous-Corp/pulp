@@ -24,6 +24,11 @@ from pathlib import Path
 
 import yaml
 
+try:
+    import tomllib
+except ImportError:  # Python < 3.11
+    tomllib = None
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools" / "ci"))
 
@@ -32,6 +37,7 @@ import release_configure_matrix as rcm  # noqa: E402
 GATE = REPO / ".github" / "workflows" / "release-configure.yml"
 RULESET = REPO / ".github" / "rulesets" / "main-protection.json"
 CONTRACT = REPO / ".agents" / "contract.toml"
+SHIPYARD_CONFIG = REPO / ".shipyard" / "config.toml"
 
 # The error release-cli.yml's darwin-x64 leg stopped on from v1.81.0 to v1.96.0.
 INCIDENT_LOG = """\
@@ -128,6 +134,23 @@ class PlanTests(unittest.TestCase):
         # The release cross-configures darwin-x64 on Apple Silicon; so must this.
         self.assertEqual(routes["darwin-x64"], "macos-15")
         self.assertIn("darwin-x64", self.platforms)
+
+    @unittest.skipIf(tomllib is None, "tomllib unavailable; cannot read .shipyard/config.toml")
+    def test_merge_steward_keeps_every_red_leg_out_of_the_queue(self):
+        with SHIPYARD_CONFIG.open("rb") as handle:
+            auto_merge = tomllib.load(handle)["auto_merge"]
+        job = load_yaml(GATE)["jobs"]["configure"]["name"]
+        marker = "${{ matrix.platform }}"
+        self.assertIn(marker, job)
+        names = auto_merge["must_not_be_red"]
+        # Shipyard enqueues nothing at all while this is not a list of names.
+        self.assertIsInstance(names, list)
+        self.assertEqual(sorted(names),
+                         sorted(job.replace(marker, platform) for platform in self.platforms))
+        wait = auto_merge["must_not_be_red_wait_minutes"]
+        self.assertIs(type(wait), int)
+        # Shipyard accepts up to a day; a missing runner must not hold a head that long.
+        self.assertTrue(1 <= wait <= 30, wait)
 
     def test_macos_override_routes_only_the_darwin_legs(self):
         routes = {leg["platform"]: json.loads(leg["runs_on_json"])
@@ -270,6 +293,10 @@ class ExpressionTests(unittest.TestCase):
 class ScopeTests(unittest.TestCase):
     def files(self, *names, patch=None):
         return [{"filename": n, "patch": patch} for n in names]
+
+    def test_lock_only_change_is_in_release_configure_scope(self):
+        self.assertTrue(rcm.decide(
+            [{"filename": "pulp.lock", "status": "modified"}], inputs=set())[0])
 
     def test_incident_change_is_in_scope(self):
         run, hits = rcm.decide(self.files(*INCIDENT_FILES))

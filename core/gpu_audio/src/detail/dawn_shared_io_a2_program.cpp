@@ -26,8 +26,9 @@ std::optional<std::size_t> history_size(const A2ProgramSpec& spec) noexcept {
 
 DawnSharedIoA2Program::DawnSharedIoA2Program(DawnSharedIoProvider* provider,
                                              const A2ProgramSpec& spec)
-    : provider_(provider), kind_(spec.kind), sample_rate_(spec.sample_rate),
-      block_size_(spec.block_size), weights_(spec.weights.begin(), spec.weights.end()),
+    : provider_(provider), alive_(provider->alive()), kind_(spec.kind),
+      sample_rate_(spec.sample_rate), block_size_(spec.block_size),
+      weights_(spec.weights.begin(), spec.weights.end()),
       kernels_(spec.kernels.begin(), spec.kernels.end()),
       dilations_(spec.dilations.begin(), spec.dilations.end()),
       layer_offsets_(spec.offsets.layers.begin(), spec.offsets.layers.end()),
@@ -49,7 +50,7 @@ std::unique_ptr<DawnSharedIoA2Program> DawnSharedIoA2Program::create(DawnSharedI
 
 bool DawnSharedIoA2Program::prepare(SharedIoArenaProvider& provider,
                                     std::span<const SlotBufferHandle> slots) noexcept {
-    if (prepared_ || provider_ == nullptr || &provider != provider_ || slots.empty())
+    if (prepared_ || live_provider() != &provider || slots.empty())
         return false;
     for (const auto& slot : slots)
         if (!provider.validate_slot_buffers(slot))
@@ -71,13 +72,13 @@ bool DawnSharedIoA2Program::prepare(SharedIoArenaProvider& provider,
 bool DawnSharedIoA2Program::submit(SharedIoArenaProvider& provider, const SlotResources& resources,
                                    SlotToken token,
                                    std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept {
-    return prepared_ && provider_ == &provider &&
+    return prepared_ && live_provider() == &provider &&
            provider_->submit_a2_program(resources, token, std::move(terminal_inbox),
                                         preparation_generation_);
 }
 
 bool DawnSharedIoA2Program::reset_history(std::uint32_t next_position) noexcept {
-    return prepared_ && provider_ != nullptr &&
+    return prepared_ && live_provider() != nullptr &&
            provider_->reset_a2_history(next_position, preparation_generation_);
 }
 
@@ -86,7 +87,7 @@ bool DawnSharedIoA2Program::reprime_when_quiescent() noexcept {
 }
 
 bool DawnSharedIoA2Program::release() noexcept {
-    if (prepared_ && provider_ != nullptr &&
+    if (prepared_ && live_provider() != nullptr &&
         !provider_->release_a2_program(preparation_generation_)) {
         if (provider_->a2_program_generation() != preparation_generation_) {
             prepared_ = false;

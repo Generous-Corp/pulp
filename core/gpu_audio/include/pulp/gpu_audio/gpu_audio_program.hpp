@@ -219,15 +219,15 @@ validate_gpu_audio_program(const GpuAudioProgramDescriptor& program,
         return {GpuAudioProgramError::CapabilityProviderMismatch};
     if (program.miss_policy == MissPolicy::CpuFallback && !capability.fallback_available)
         return {GpuAudioProgramError::CapabilityFallbackUnavailable};
-    // NeuralA2 is descriptive until a provider-owned A2 program variant is
-    // authenticated. The current capability report carries no kind witness.
-    if (program.kind == GpuAudioProgramKind::NeuralA2)
-        return {GpuAudioProgramError::CapabilityProgramKindUnavailable};
     // The checks above compare the two sides. A report can agree with the
     // descriptor on every compared field and still contradict itself, for
     // example an out-of-domain enum in a field the descriptor leaves Unknown.
     if (!validate_gpu_audio_capability(capability).accepted())
         return {GpuAudioProgramError::CapabilityInvalid};
+    // NeuralA2 is descriptive until a provider-owned A2 program variant is
+    // authenticated. The current capability report carries no kind witness.
+    if (program.kind == GpuAudioProgramKind::NeuralA2)
+        return {GpuAudioProgramError::CapabilityProgramKindUnavailable};
     return {};
 }
 

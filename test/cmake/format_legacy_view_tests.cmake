@@ -695,6 +695,42 @@ unset(_ui_free_context_regression_include_file)
 # has no mode-1 slots, so the mode-1 fixture cannot be built: the test gets
 # RELOAD_EDITOR_NO_LEGACY_FIXTURE in its place and compiles that case out.
 if(NOT WIN32 AND TARGET pulp-format-core)
+    # The public reload shell header defaults the watcher to enabled.  The
+    # format-core target must publish the profile binding so release archives
+    # compile the watcher out and consumers see the same declaration set.
+    if(PULP_PROFILE STREQUAL "release")
+        set(_expected_reload_watcher 0)
+    else()
+        set(_expected_reload_watcher 1)
+    endif()
+    foreach(_reload_property COMPILE_DEFINITIONS INTERFACE_COMPILE_DEFINITIONS)
+        get_target_property(_reload_definitions pulp-format-core ${_reload_property})
+        set(_reload_values "")
+        foreach(_reload_definition IN LISTS _reload_definitions)
+            if(_reload_definition MATCHES "PULP_RELOAD_DEV_WATCHER=([01])")
+                list(APPEND _reload_values "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+        list(REMOVE_DUPLICATES _reload_values)
+        list(LENGTH _reload_values _reload_value_count)
+        if(NOT _reload_value_count EQUAL 1 OR
+           NOT "${_reload_values}" STREQUAL "${_expected_reload_watcher}")
+            message(FATAL_ERROR
+                "format-core ${_reload_property} must contain exactly one "
+                "PULP_RELOAD_DEV_WATCHER=${_expected_reload_watcher}; "
+                "got [${_reload_definitions}]")
+        endif()
+    endforeach()
+    unset(_reload_property)
+    unset(_reload_definitions)
+    unset(_reload_definition)
+    unset(_reload_values)
+    unset(_reload_value_count)
+    add_test(NAME format-reload-watcher-profile-binding
+        COMMAND ${CMAKE_COMMAND} -E true)
+    set_tests_properties(format-reload-watcher-profile-binding PROPERTIES
+        LABELS "format;reload;cmake")
+
     function(_pulp_reload_editor_fixture target generation legacy_view)
         add_library(${target} MODULE "${CMAKE_SOURCE_DIR}/test/fixtures/reload_logic_editor.cpp")
         set_target_properties(${target} PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON)
@@ -734,12 +770,15 @@ if(NOT WIN32 AND TARGET pulp-format-core)
     target_compile_options(pulp-test-reloadable-editor-shell PRIVATE -O0)
     target_compile_definitions(pulp-test-reloadable-editor-shell PRIVATE
         PULP_FORMAT_LEGACY_VIEW=0 PULP_TEST_REQUIRE_NO_VIEW_INCLUDE_PATH=1
+        PULP_RELOAD_DEV_WATCHER=1
         RELOAD_EDITOR_GEN1="$<TARGET_FILE:pulp-reload-logic-editor-gen1>"
         RELOAD_EDITOR_GEN2="$<TARGET_FILE:pulp-reload-logic-editor-gen2>"
         ${_reload_editor_legacy_definition}
         # In the build tree: macOS dyld refuses an unsigned image from a
         # world-writable temp directory.
         RELOAD_WATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+    set_property(TARGET pulp-test-reloadable-editor-shell
+        PROPERTY PULP_RELOAD_DEV_WATCHER_OVERRIDE ON)
     target_compile_options(pulp-test-reloadable-editor-shell PRIVATE -include "${_legacy_view_poison}")
     add_dependencies(pulp-test-reloadable-editor-shell ${_reload_editor_fixtures})
     catch_discover_tests(pulp-test-reloadable-editor-shell PROPERTIES LABELS "format;reload")

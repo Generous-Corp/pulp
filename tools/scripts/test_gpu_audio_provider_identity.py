@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -11,8 +12,10 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import fetch_skia_for_release as skia_fetch
+import gpu_audio_provider_identity as identity
 
 
 SCRIPT = Path(__file__).with_name("gpu_audio_provider_identity.py")
@@ -170,6 +173,60 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
     def fixture(self) -> tuple[tempfile.TemporaryDirectory[str], ProviderFixture]:
         temporary = tempfile.TemporaryDirectory()
         return temporary, ProviderFixture(Path(temporary.name))
+
+    def test_required_a2_probe_rejects_unrun_or_partial_evidence(self) -> None:
+        temporary, fixture = self.fixture()
+        with temporary:
+            fixture.executable = fixture.root / "pulp-gpu-dawn-shared-io-a2-probe"
+            fixture.executable.write_bytes(b"fixture")
+            bound = fixture.establish_binding()
+            self.assertEqual(bound.returncode, 0, bound.stderr)
+            argv = fixture.command("verify")[3:]
+            args = argparse.Namespace(**{k[2:].replace("-", "_"): v for k, v in zip(argv[::2], argv[1::2])})
+            passing = (
+                '<Catch2TestRun>'
+                '<TestCase name="Dawn A2 matches immutable independent Lite vectors across two tiles">'
+                '<OverallResult success="true" skips="0"/></TestCase>'
+                '<TestCase name="Dawn A2 matches immutable independent Full vectors across two tiles">'
+                '<OverallResult success="true" skips="0"/></TestCase>'
+                '<OverallResults successes="8" failures="0" expectedFailures="0" skips="0"/>'
+                '<OverallResultsCases successes="2" failures="0" expectedFailures="0" skips="0"/>'
+                '</Catch2TestRun>'
+            )
+
+            def run_probe(command, **kwargs):
+                self.assertEqual(Path(command[0]), fixture.executable.resolve())
+                self.assertEqual(command[1:4], ["--reporter", "xml", "--out"])
+                if report is not None:
+                    Path(command[4]).write_text(report, encoding="utf-8")
+                return subprocess.CompletedProcess(command, rc)
+
+            with mock.patch.object(subprocess, "run", side_effect=run_probe) as run:
+                report, rc = passing, 0
+                receipt = identity.qualify_a2(args)
+                self.assertEqual(receipt["a2_cases_passed"], 2)
+                self.assertEqual(receipt["executable_sha256"], sha256(fixture.executable))
+                run.assert_called_once()
+                for rc, report in (
+                    (77, passing), (3, passing), (0, None), (0, ""), (0, "<Catch2TestRun/>"),
+                    (0, passing.replace("Lite vectors", "other vectors")),
+                    (0, passing.replace("Full vectors", "other vectors")),
+                    (0, passing.replace('skips="0"', 'skips="1"', 1)),
+                    (0, passing.replace('success="true"', 'success="false"', 1)),
+                    (0, passing.replace('successes="2"', 'successes="0"')),
+                    (0, passing.replace('successes="8"', 'successes="0"')),
+                    (0, passing.replace('failures="0"', 'failures="1"')),
+                    (0, passing.replace('expectedFailures="0"', 'expectedFailures="1"')),
+                    (0, passing.replace('skips="0"', 'skips="1"')),
+                    (0, passing.replace('</Catch2TestRun>', '<Skip/></Catch2TestRun>')),
+                ):
+                    with self.subTest(returncode=rc, report=report), self.assertRaises(identity.IdentityError):
+                        identity.qualify_a2(args)
+                run.reset_mock()
+                fixture.executable.write_bytes(b"different binary")
+                with self.assertRaisesRegex(identity.IdentityError, "bound_provider_identity_stale"):
+                    identity.qualify_a2(args)
+                run.assert_not_called()
 
     def test_matching_pinned_generation_passes_and_emits_cmake_identity(self) -> None:
         temporary, fixture = self.fixture()

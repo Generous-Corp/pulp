@@ -140,7 +140,9 @@ Routing is driven entirely by CTest `LABELS`, set in each test's
   starting; the rest are listed as skipped), and the merge group still runs
   everything. Once the head is approved, `deferred-tests-admission.yml` re-runs
   its `macos` job to run the skipped tests on the head before admission
-  (`PULP_DEFERRED_ADMISSION=enforce`; shadow when unset).
+  (`PULP_DEFERRED_ADMISSION=enforce`; shadow when unset). The contract lane,
+  which does not build, runs only the script-driven tests whose declared inputs
+  the diff touches (`--configured-only`).
   everything.
 - **The clean-merge lane** — a pull-request head that is exactly a clean
   merge of `main` into a head whose full macOS lane passed runs only configure,
@@ -948,13 +950,13 @@ and `gc.auto=0` itself, as `test_script_inputs_store.py` does.
 ## Windows: tests render offscreen by default
 
 A test must not put a window on the developer's screen. ctest exports
-`PULP_TEST_OFFSCREEN=1` for every registered test (the root `CMakeLists.txt`
-adds a `TEST_INCLUDE_FILES` script that sets it unless the caller already
-did). Under it the macOS window hosts, popup panels and test fixtures present
-into an ordered-in window that is fully transparent, click-through and never
-activates the application (`pulp/platform/test_visibility.hpp`); the SDL host
-parks its window outside the display. Presentation stays real, so a test that
-checks frames are presented still passes. Running an app by hand is unaffected.
+`PULP_TEST_OFFSCREEN=1` for every registered test unless the caller already
+set it (`tools/cmake/PulpTestOffscreen.cmake`). Pulp's macOS window hosts
+present into an ordered-in window that is transparent and click-through and
+keeps the application inactive (`pulp/platform/test_visibility.hpp`). Pulp's
+SDL host parks its window outside the display. Both paths still present frames.
+CTest also forwards `VELLUM_TEST_OFFSCREEN` and `VELLUM_TEST_SHOW_WINDOWS`
+for Vellum popup panels and test fixtures that read them.
 
 A visible window is opt-in with `PULP_TEST_SHOW_WINDOWS=1`. Tests that need
 it: `pulp-test-mac-hover-cursor-live` (drives the real pointer; it skips under

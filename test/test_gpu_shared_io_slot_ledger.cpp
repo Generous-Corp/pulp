@@ -80,6 +80,30 @@ TEST_CASE("shared IO slots preserve identity across multiple slots and reuse",
     CHECK(ledger.quiescent());
 }
 
+TEST_CASE("shared IO ledgers reject each other's first slot even with matching counters",
+          "[gpu_audio][shared_io][ownership]") {
+    SharedIoSlotLedger a, b;
+    REQUIRE(a.prepare(1));
+    REQUIRE(b.prepare(1));
+    const auto first = a.acquire(7);
+    const auto local = b.acquire(7);
+    REQUIRE(first);
+    REQUIRE(local);
+    REQUIRE(first->preparation_epoch == local->preparation_epoch);
+    REQUIRE(first->slot_generation == local->slot_generation);
+    CHECK_FALSE(b.publish(*first));
+    REQUIRE(b.publish(*local));
+    CHECK_FALSE(b.claim_submission(*first));
+    REQUIRE(b.claim_submission(*local));
+    CHECK_FALSE(b.complete_gpu(*first, SharedIoSlotLedger::GpuCompletion::Success));
+    REQUIRE(b.complete_gpu(*local, SharedIoSlotLedger::GpuCompletion::Success));
+    CHECK_FALSE(b.discard(*first));
+    REQUIRE(b.acquire_output(local->preparation_epoch, 7) == local);
+    CHECK_FALSE(b.release(*first));
+    REQUIRE(b.release(*local));
+    REQUIRE(a.discard(*first));
+}
+
 TEST_CASE("shared IO output acquisition requires the exact expected sequence",
           "[gpu_audio][shared_io][sequence]") {
     SharedIoSlotLedger ledger;

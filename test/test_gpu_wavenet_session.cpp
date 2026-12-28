@@ -1,24 +1,30 @@
 #include <pulp/gpu_audio/gpu_audio_provider_pool.hpp>
 #include <pulp/gpu_audio/gpu_wavenet.hpp>
 #include <pulp/gpu_audio/gpu_wavenet_realtime_node.hpp>
+#include "detail/a1_wavenet_wgsl.hpp"
+#include "detail/gpu_audio_provider_pool_test_access.hpp"
 #include "detail/nam_tcn_artifact.hpp"
 #include "detail/realtime_gpu_audio_path.hpp"
 #include "detail/wavenet_realtime_channel.hpp"
+#include "detail/wavenet_streaming_backend.hpp"
 #include "detail/shared_io_trace.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
 #include <iostream>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace pulp::gpu_audio;
@@ -99,6 +105,533 @@ TEST_CASE("public WaveNet session reports provider capability without exposing d
     CHECK(output[0] == Catch::Approx(0.0f).margin(1.0e-5));
     CHECK(output[1] == Catch::Approx(std::tanh(0.5f)).margin(1.0e-5));
     REQUIRE(session.release());
+}
+
+TEST_CASE("WaveNet session preserves small activation values",
+          "[gpu_audio][wavenet][session][small-activation]") {
+    const bool gated = GENERATE(false, true);
+    Fixture fixture;
+    fixture.layer.gated = gated;
+    // The raw input feeds the tanh preactivation directly. The gated case
+    // adds a separate zero preactivation, so sigmoid contributes exactly 0.5.
+    const std::vector<float> weights =
+        gated ? std::vector<float>{1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1}
+              : std::vector<float>{1, 0, 0, 0, 1, 0, 0, 1, 1};
+    constexpr std::size_t frames = 256;
+    auto descriptor = fixture.descriptor();
+    descriptor.block_size = frames;
+    descriptor.weight_count = weights.size();
+    auto result =
+        GpuWaveNetSession::create({.descriptor = descriptor, .weights = weights, .slots = 2});
+    if (result.error == GpuWaveNetSessionError::ProviderUnavailable)
+        SKIP("physical WaveNet provider unavailable");
+    REQUIRE(result);
+
+    std::array<float, frames> input{}, output{};
+    constexpr int sweepFrames = 247;
+    for (int i = 0; i < sweepFrames; ++i)
+        input[i] = static_cast<float>(i - sweepFrames / 2) / 512.0f;
+    constexpr float cutoff = 0.25f;
+    const float inside = std::nextafter(cutoff, 0.0f);
+    const float outside = std::nextafter(cutoff, 1.0f);
+    const std::array boundary{-outside, -cutoff, -inside, inside, cutoff, outside};
+    std::copy(boundary.begin(), boundary.end(), input.begin() + sweepFrames);
+    input[253] = -30.0f;
+    input[254] = 30.0f;
+    input[255] = 0x1p-20f;
+
+    auto& session = *result.session;
+    REQUIRE(session.submit_block(input, 1));
+    const auto now = [] {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch())
+                                              .count());
+    };
+    const auto stop = now() + 1'000'000'000;
+    std::optional<GpuWaveNetBlockResult> completion;
+    while (!completion && now() < stop) {
+        (void)session.service_until(std::min<std::uint64_t>(stop, now() + 1'000'000));
+        completion = session.receive(output);
+    }
+    REQUIRE(completion);
+    REQUIRE(completion->status == GpuWaveNetBlockStatus::GpuDelivered);
+    REQUIRE(completion->sequence == 1);
+    REQUIRE(session.release());
+
+    const double scale = gated ? 0.5 : 1.0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        CAPTURE(gated, i, input[i]);
+        const double expected = scale * std::tanh(static_cast<double>(input[i]));
+        const double margin = std::abs(input[i]) < 0.25f ? 2e-8 : 2e-7;
+        CHECK(std::abs(output[i] - expected) < scale * margin);
+    }
+    // An ULP-sized reversal can occur when the native branch rounds
+    // differently. Still bound the jump as the input crosses either cutoff.
+    for (int start : {sweepFrames, sweepFrames + 3}) {
+        for (int i = start; i < start + 2; ++i)
+            CHECK(output[i] <= output[i + 1] + scale * 4e-8);
+    }
+}
+
+TEST_CASE("WaveNet session never delivers a non-finite block from finite weights",
+          "[gpu_audio][wavenet][session][nonfinite]") {
+    // The head weight decides: tanh(0.5) keeps the largest finite scale in
+    // range, four times that does not.
+    const auto [head, finite] = GENERATE(std::pair{1.0f, true}, std::pair{4.0f, false});
+    CAPTURE(head);
+    Fixture fixture;
+    fixture.weights[7] = head;
+    fixture.weights[8] = std::numeric_limits<float>::max(); // the scale, stored twice
+    auto descriptor = fixture.descriptor();
+    descriptor.head_scale = std::numeric_limits<float>::max();
+    const auto result = GpuWaveNetSession::create(
+        {.descriptor = descriptor, .weights = fixture.weights, .slots = 2});
+    if (!result.session) {
+        CHECK(result.error == GpuWaveNetSessionError::ProviderUnavailable);
+        return;
+    }
+    REQUIRE(result);
+    auto& session = *result.session;
+    const std::array<float, 2> input{1.0f, 2.0f};
+    std::array<float, 2> output{42.0f, 42.0f};
+    REQUIRE(session.submit_block(input, 1));
+    std::optional<GpuWaveNetBlockResult> completion;
+    for (int attempt = 0; attempt < 2'000 && !completion; ++attempt) {
+        session.service(
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now().time_since_epoch())
+                                           .count()));
+        completion = session.receive(output);
+        if (!completion)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(completion);
+    INFO("output " << output[0] << " " << output[1]);
+    CHECK(std::isfinite(output[0]));
+    CHECK(std::isfinite(output[1]));
+    CHECK(completion->status ==
+          (finite ? GpuWaveNetBlockStatus::GpuDelivered : GpuWaveNetBlockStatus::ProviderFailed));
+    CHECK((output[1] == 42.0f) == !finite);
+    REQUIRE(session.release());
+}
+
+TEST_CASE("WaveNet session delivers nothing once its device is lost",
+          "[gpu_audio][wavenet][session][lost]") {
+    const bool lost = GENERATE(false, true);
+    CAPTURE(lost);
+    Fixture fixture;
+    const auto result = GpuWaveNetSession::create(
+        {.descriptor = fixture.descriptor(), .weights = fixture.weights, .slots = 2});
+    if (!result.session) {
+        CHECK(result.error == GpuWaveNetSessionError::ProviderUnavailable);
+        return;
+    }
+    REQUIRE(result);
+    auto& session = *result.session;
+    const std::array<float, 2> input{1.0f, 2.0f};
+    std::array<float, 2> output{42.0f, 42.0f};
+    REQUIRE(session.submit_block(input, 1));
+    // The block retires successfully first; the loss comes before it is taken.
+    std::size_t retired = 0;
+    for (int attempt = 0; attempt < 2'000 && retired == 0; ++attempt) {
+        retired = session.service(
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now().time_since_epoch())
+                                           .count()));
+        if (retired == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(retired == 1);
+    if (lost)
+        detail::GpuWaveNetSessionTestAccess::mark_device_lost(session);
+    REQUIRE(session.device_lost() == lost);
+    const auto completion = session.receive(output);
+    REQUIRE(completion);
+    CHECK(completion->status ==
+          (lost ? GpuWaveNetBlockStatus::ProviderFailed : GpuWaveNetBlockStatus::GpuDelivered));
+    CHECK((output[0] == 42.0f && output[1] == 42.0f) == lost);
+    CHECK(session.outstanding_blocks() == 0);
+    REQUIRE(session.release());
+}
+
+TEST_CASE("WaveNet node keeps a non-finite provider block out of the callback",
+          "[gpu_audio][wavenet][session][nonfinite]") {
+    const auto [head, finite] = GENERATE(std::pair{1.0f, true}, std::pair{4.0f, false});
+    CAPTURE(head);
+    Fixture fixture;
+    fixture.weights[7] = head;
+    fixture.weights[8] = std::numeric_limits<float>::max();
+    GpuWaveNetRealtimeNode::Config config;
+    config.session = {.descriptor = fixture.descriptor(), .weights = fixture.weights, .slots = 2};
+    config.session.descriptor.head_scale = std::numeric_limits<float>::max();
+    config.channels = 1;
+    config.lead_blocks = 1;
+    config.capacity = 4;
+    GpuWaveNetRealtimeNode node(config);
+    if (!node.prepare())
+        SKIP("authenticated provider unavailable; node output check skipped");
+    auto path = detail::realtime_gpu_node_path(&node);
+    REQUIRE(path.active());
+    const std::array<float, 2> input{1.0f, 2.0f};
+    std::array<float, 2> output{};
+    const float* ip = input.data();
+    float* op = output.data();
+    pulp::audio::BufferView<const float> in(&ip, 1, 2);
+    pulp::audio::BufferView<float> out(&op, 1, 2);
+    int delivered = 0, nonfinite = 0;
+    for (std::uint64_t sequence = 0; sequence < 400 && delivered < 4 && !node.fenced();
+         ++sequence) {
+        output = {};
+        const auto status = path.process(path.context, in, out, 2, sequence, true, 0);
+        const bool gpu = status == detail::kRealtimeGpuReady;
+        delivered += gpu;
+        nonfinite += !std::isfinite(output[0]) || !std::isfinite(output[1]);
+        path.delivered(
+            path.context, sequence,
+            static_cast<std::uint8_t>(gpu ? detail::SharedIoDeliveryDisposition::GpuDelivered
+                                      : status == detail::kRealtimeGpuPriming
+                                          ? detail::SharedIoDeliveryDisposition::Priming
+                                          : detail::SharedIoDeliveryDisposition::SilenceDelivered),
+            0, 0);
+        for (int pump = 0; pump < 4; ++pump) {
+            (void)path.service(path.context, 0);
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+    CHECK(nonfinite == 0);
+    CHECK(delivered == (finite ? 4 : 0));
+    CHECK(node.recovery_reason() ==
+          (finite ? GpuAudioRecoveryReason::None : GpuAudioRecoveryReason::ProviderFailure));
+    REQUIRE(node.release());
+}
+
+TEST_CASE("NAM A1 accepts an unspecified or exact WaveNet receptive field on mono NAM only",
+          "[gpu_audio][wavenet][session][a1-arithmetic][a1-portable]") {
+    detail::StreamingModelSpec model{.architecture = "nam.wavenet",
+                                     .runtime_hash = "nam",
+                                     .input_channels = 1,
+                                     .output_channels = 1,
+                                     .sample_rate = 48'000,
+                                     .receptive_field_samples = 0};
+    // The WaveNet factory leaves this field unspecified. Serialized dilation
+    // schedules still have to match in full before any arithmetic changes.
+    REQUIRE(detail::is_nam_a1_manifest(model));
+    model.receptive_field_samples = 4093;
+    CHECK(detail::is_nam_a1_manifest(model));
+    model.receptive_field_samples = 4092;
+    CHECK_FALSE(detail::is_nam_a1_manifest(model));
+    model.receptive_field_samples = 0;
+    model.input_channels = 2;
+    CHECK_FALSE(detail::is_nam_a1_manifest(model));
+    model.input_channels = 1;
+    model.output_channels = 2;
+    CHECK_FALSE(detail::is_nam_a1_manifest(model));
+    model.output_channels = 1;
+    model.sample_rate = 44'100;
+    CHECK_FALSE(detail::is_nam_a1_manifest(model));
+    model.sample_rate = 48'000;
+    model.runtime_hash = "other";
+    CHECK_FALSE(detail::is_nam_a1_manifest(model));
+    model.runtime_hash = "nam";
+    model.architecture = "generic";
+    CHECK_FALSE(detail::is_nam_a1_manifest(model));
+}
+
+TEST_CASE("NAM A1 arithmetic requires both standard histories and the exact serialized shape",
+          "[gpu_audio][wavenet][session][a1-arithmetic][a1-portable]") {
+    constexpr std::array<std::uint32_t, 10> standard{1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
+    std::array arrays{detail::WavenetLayerSpec{1, 1, 16, 3, 8, 0, 0, standard},
+                      detail::WavenetLayerSpec{16, 1, 8, 3, 1, 0, 1, standard}};
+    // Each array stores the input projection, ten K3 and 1x1 layers, and
+    // the output projection. Only the last array adds bias and scale.
+    std::vector<float> weights(16 + 10 * 1072 + 128 + 128 + 10 * 280 + 8 + 2);
+    weights.back() = 0.5f;
+    detail::WavenetProgramSpec program{.block_size = 128,
+                                       .head_scale = weights.back(),
+                                       .stream_instances = 1,
+                                       .arrays = arrays,
+                                       .weights = weights};
+    CHECK_FALSE(detail::is_standard_nam_a1(program));
+    program.nam_manifest = true;
+    REQUIRE(detail::is_standard_nam_a1(program));
+    SECTION("reject a changed dilation at every position in either array") {
+        for (std::size_t array = 0; array < arrays.size(); ++array) {
+            for (std::size_t index = 0; index < standard.size(); ++index) {
+                auto altered = standard;
+                ++altered[index];
+                auto layers = arrays;
+                layers[array].dilations = altered;
+                auto changed = program;
+                changed.arrays = layers;
+                CAPTURE(array, index, standard[index], changed.arrays[array].dilations[index]);
+                REQUIRE(changed.arrays[array].dilations[index] == standard[index] + 1);
+                REQUIRE(detail::validate_wavenet_spec(changed).accepted());
+                CHECK_FALSE(detail::is_standard_nam_a1(changed));
+            }
+        }
+    }
+    SECTION("reject reordered dilations with the same receptive field") {
+        auto reordered = standard;
+        std::swap(reordered[4], reordered[5]);
+        arrays[0].dilations = reordered;
+        program.arrays = arrays;
+        REQUIRE(program.arrays[0].dilations[4] == 32);
+        REQUIRE(program.arrays[0].dilations[5] == 16);
+        REQUIRE(detail::validate_wavenet_spec(program).accepted());
+        CHECK_FALSE(detail::is_standard_nam_a1(program));
+    }
+    SECTION("reject other shapes and malformed weights") {
+        SECTION("multiple instances") {
+            program.stream_instances = 2;
+        }
+        SECTION("missing array") {
+            program.arrays = program.arrays.first(1);
+        }
+        SECTION("truncated schedule") {
+            arrays[1].dilations = arrays[1].dilations.first(9);
+        }
+        SECTION("wrong input") {
+            arrays[1].input_size = 8;
+        }
+        SECTION("wrong condition") {
+            arrays[0].condition_size = 2;
+        }
+        SECTION("wrong channels") {
+            arrays[0].channels = 8;
+        }
+        SECTION("wrong kernel") {
+            arrays[1].kernel = 2;
+        }
+        SECTION("gated") {
+            arrays[1].gated = 1;
+        }
+        SECTION("unexpected first bias") {
+            arrays[0].head_bias = 1;
+        }
+        SECTION("absent final bias") {
+            arrays[1].head_bias = 0;
+        }
+        SECTION("wrong projection") {
+            arrays[0].head_size = 4;
+        }
+        SECTION("short blob") {
+            program.weights = program.weights.subspan(1);
+        }
+        SECTION("scale mismatch") {
+            program.head_scale = 1;
+        }
+        SECTION("nonfinite weight") {
+            weights[1] = std::numeric_limits<float>::infinity();
+        }
+        SECTION("nonfinite bias") {
+            weights[weights.size() - 2] = std::numeric_limits<float>::quiet_NaN();
+        }
+        CHECK_FALSE(detail::is_standard_nam_a1(program));
+    }
+}
+
+namespace {
+// The preceding float below one must also lose a unit bias in the generic
+// head. At 2^24 its product is 16777215, for which adding one is still exact.
+constexpr float kA1HeadCancellationWeight = 0x1p26f;
+} // namespace
+
+TEST_CASE("NAM A1 head fixture distinguishes both native saturation roundings",
+          "[gpu_audio][wavenet][session][a1-arithmetic][a1-portable]") {
+    const auto project = [](float activation, float weight, bool bias_last) {
+        const auto first = std::fma(activation, weight, bias_last ? 0.f : 1.f);
+        const auto sum = std::fma(activation, -weight, first);
+        return bias_last ? sum + 1.f : sum;
+    };
+    const auto below_one = std::nextafter(1.f, 0.f);
+    // Positive control for the ambiguity in a smaller cancellation pair.
+    CHECK(project(below_one, 0x1p24f, false) == 1.f);
+    for (float activation : {below_one, 1.f}) {
+        CAPTURE(activation);
+        CHECK(project(activation, kA1HeadCancellationWeight, false) == 0.f);
+        CHECK(project(activation, kA1HeadCancellationWeight, true) == 1.f);
+    }
+}
+
+TEST_CASE("NAM WaveNet preserves A1 bias after cancellation",
+          "[gpu_audio][wavenet][session][a1-arithmetic]") {
+    // (1 + 2^24) - 2^24 rounds away the unit bias in float. Isolate the
+    // three reductions so a correct head cannot hide a wrong layer.
+    enum class Stage { Conv, Residual, Head, Activation };
+    auto stage = Stage::Head;
+    std::array<std::uint32_t, 10> first{1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
+    auto second = first;
+    std::array layers{GpuWaveNetLayerDescriptor{.input_size = 1,
+                                                .condition_size = 1,
+                                                .channels = 16,
+                                                .kernel = 3,
+                                                .head_size = 8,
+                                                .tanh_activation = true,
+                                                .dilations = first},
+                      GpuWaveNetLayerDescriptor{.input_size = 16,
+                                                .condition_size = 1,
+                                                .channels = 8,
+                                                .kernel = 3,
+                                                .head_size = 1,
+                                                .head_bias = true,
+                                                .tanh_activation = true,
+                                                .dilations = second}};
+    constexpr unsigned frames = 257; // partial final workgroup, then ring wrap
+    detail::StreamingModelSpec spec{.model_id = "a1-test",
+                                    .architecture = "nam.wavenet",
+                                    .model_version = "0.5",
+                                    .weights_hash = "test",
+                                    .runtime_hash = "nam",
+                                    .input_channels = 1,
+                                    .output_channels = 1,
+                                    .sample_rate = 48'000,
+                                    .block_size = frames};
+    bool specialized = true;
+    SECTION("convolution") {
+        stage = Stage::Conv;
+    }
+    SECTION("residual") {
+        stage = Stage::Residual;
+    }
+    SECTION("final head") {}
+    SECTION("saturation") {
+        stage = Stage::Activation;
+    }
+    SECTION("same shape, non-NAM architecture") {
+        spec.architecture = "generic";
+        specialized = false;
+    }
+    SECTION("same shape, non-NAM runtime") {
+        spec.runtime_hash = "generic";
+        specialized = false;
+    }
+    SECTION("nonstandard model rate") {
+        spec.sample_rate = 44'100;
+        specialized = false;
+    }
+    SECTION("different first history") {
+        first.back() = 511;
+        specialized = false;
+    }
+    SECTION("different second history") {
+        second.back() = 511;
+        specialized = false;
+    }
+    CAPTURE(static_cast<int>(stage), specialized, spec.architecture, spec.runtime_hash,
+            spec.sample_rate, first.back(), second.back());
+    constexpr auto conv = 16u;
+    constexpr auto bias = conv + 16 * 16 * 3;
+    constexpr auto residual = bias + 2 * 16;
+    constexpr auto first_head = conv + 10 * (16 * 16 * 4 + 3 * 16);
+    constexpr auto rechannel = first_head + 8 * 16;
+    constexpr auto second_conv = rechannel + 16 * 8;
+    constexpr auto second_bias = second_conv + 8 * 8 * 3;
+    constexpr auto head = second_conv + 10 * (8 * 8 * 4 + 3 * 8);
+    constexpr float large = 0x1p24f;
+    std::vector<float> w(head + 10, 0.0f);
+    w.back() = 1;
+    w[head] = 1;
+    if (stage == Stage::Conv) {
+        w[0] = w[bias] = w[first_head] = 1;
+        w[conv] = large;
+        w[conv + 1] = -large;
+    } else if (stage == Stage::Residual) {
+        w[bias] = w[bias + 1] = 15;
+        w[residual] = large;
+        w[residual + 1] = -large;
+        w[residual + 16 * 16] = w[rechannel] = w[second_conv] = 1;
+    } else if (stage == Stage::Head) {
+        w[second_bias] = w[second_bias + 1] = 15;
+        w[head] = kA1HeadCancellationWeight;
+        w[head + 1] = -kA1HeadCancellationWeight;
+        w[head + 8] = 1;
+    } else {
+        w[second_bias + 8] = 1; // condition to activation
+        w[head] = 32;           // amplify the final ULP before native saturation
+    }
+    GpuWaveNetSession::Config config{.descriptor = {.block_size = frames,
+                                                    .sample_rate = spec.sample_rate,
+                                                    .stream_instances = 1,
+                                                    .layers = layers,
+                                                    .weight_count = w.size()},
+                                     .weights = w};
+    auto control = GpuWaveNetSession::create(config);
+    if (control.error == GpuWaveNetSessionError::ProviderUnavailable)
+        SKIP("physical WaveNet provider unavailable");
+    REQUIRE(control);
+    if (stage == Stage::Head) {
+        // The same descriptor alone carries no NAM semantics.
+        std::array<float, frames> zero{}, direct{};
+        direct.fill(1);
+        REQUIRE(control.session->submit_block(zero, 1));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        std::optional<GpuWaveNetBlockResult> received;
+        while (!received && std::chrono::steady_clock::now() < deadline) {
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+            control.session->service_until(static_cast<std::uint64_t>(ns) + 1'000'000);
+            received = control.session->receive(direct);
+        }
+        REQUIRE(received);
+        REQUIRE(received->status == GpuWaveNetBlockStatus::GpuDelivered);
+        CHECK(std::all_of(direct.begin(), direct.end(), [](float x) { return x == 0; }));
+    }
+    REQUIRE(control.session->release());
+    detail::WaveNetStreamingBackend backend({.session = config});
+    REQUIRE(backend.prepare(
+        {.spec = &spec, .artifact_id = "a1", .artifact_hash = "test", .max_frames = frames}));
+    REQUIRE(backend.production_provider());
+    REQUIRE(backend.provider_identity().authenticated);
+    REQUIRE(backend.begin_epoch(1, detail::StreamingResetReason::TransportRestart));
+    std::array<float, frames> input{}, output{};
+    input.fill(1);
+    if (stage == Stage::Activation) {
+        unsigned i = 0;
+        for (const float edge : {8.0f, 8.037959099f, 8.206194878f, 8.461607933f, 9.010913849f})
+            for (const float x : {std::nextafter(edge, 0.f), edge, std::nextafter(edge, 10.f)}) {
+                input[i++] = x;
+                input[i++] = -x;
+            }
+    }
+    for (std::uint64_t sequence = 1; sequence <= 2; ++sequence) {
+        const detail::StreamingBlock block{.stamp = {1, sequence},
+                                           .input = input,
+                                           .output = output,
+                                           .input_channels = 1,
+                                           .output_channels = 1,
+                                           .frames = frames,
+                                           .input_channel_stride = frames,
+                                           .output_channel_stride = frames};
+        REQUIRE(backend.enqueue(block) == detail::StreamingAdmission::Accepted);
+        const auto now = [] {
+            return static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
+        };
+        detail::StreamingTerminal terminal;
+        const auto end = now() + 2'000'000'000;
+        while (!backend.receive(terminal) && now() < end)
+            backend.service_until(std::min<std::uint64_t>(end, now() + 1'000'000));
+        REQUIRE(terminal.stamp == block.stamp);
+        REQUIRE(terminal.disposition == detail::StreamingBackendTerminalDisposition::Completed);
+        double worst = 0;
+        for (unsigned i = 0; i < frames; ++i) {
+            auto expected = std::tanh(1.f);
+            if (stage == Stage::Head)
+                expected = specialized ? 1.f : 0.f;
+            else if (stage == Stage::Activation)
+                expected = 32.f * std::tanh(input[i]);
+            else if (sequence == 1 && i < 2)
+                expected = stage == Stage::Residual ? 0.f : (i == 0 ? expected : -1.f);
+            REQUIRE(std::isfinite(output[i]));
+            worst = std::max(worst, std::abs(static_cast<double>(output[i]) - expected));
+        }
+        CAPTURE(sequence, worst);
+        CHECK(worst <= 1.e-6);
+    }
+    REQUIRE(backend.release());
 }
 
 TEST_CASE("WaveNet completion policy is explicit non-realtime configuration",

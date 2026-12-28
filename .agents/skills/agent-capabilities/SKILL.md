@@ -105,6 +105,8 @@ updated to the directories.
   same command once. `--write` never restamps a fingerprint, and drops the
   fragment of a header no binding names. `REVIEWED_HEADERS` rows in
   `agent_capability_registry.py` still carry their own `fingerprint` literal.
+  A comment-only or formatting edit changes it too, so format the header first,
+  update the literal, and then run `agent_capability_rederive.py`.
 - **Reviewed infrastructure headers carry a literal fingerprint.**
   When reviewing a change to an infrastructure header, update that literal and
   regenerate its header record. Cite the stable include path in exposure rows
@@ -318,6 +320,10 @@ The release archive verifier must require and revalidate that identity at the
 configured capability-handoff floor. The surface ledger, surface schema, legacy
 baseline, and contract history are maintenance artifacts and must not be
 installed.
+
+The Vellum SDK install check uses the lock selected at configure time. Keep
+that lock available through install so a hosted Linux trial can verify its
+pin from a clean checkout.
 
 When adding an installed SDK library in `PulpInstallRules.cmake`, register its
 archive stem in `release_product_matrix.json` and classify every newly covered

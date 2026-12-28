@@ -86,6 +86,8 @@ Schema `pulp.build-info.v1`:
 | `product.source_git_sha` / `source_git_dirty` | Product source commit and whether tracked files were modified. See below. |
 | `build.type` / `archs` / `min_os` / `compiler` | Build configuration, target architectures, deployment floor (`{platform, version}`), and C++ compiler id/version. |
 | `pulp_sdk.version` / `provenance_kind` / `source_git_sha` | The Pulp SDK the product was built against. `provenance_kind` is the installed SDK's `sdk-provenance.json` kind (`release`, `development`, `unmarked`) or `source-tree` for an in-tree build. |
+| `pulp_sdk.archive_sha256` | The build emits `null`. A release packager may fill this field on an unsigned staging copy after hashing the exact SDK archive and comparing it with the approved digest. A marker inside the archive cannot establish that digest. |
+| `pulp_sdk.vellum_version` / `vellum_archive_sha256` | The pinned Vellum release bundled in a Vellum-mode release SDK. The digest describes the bundled record. Verify the actual archive independently. Both fields are `null` for source builds, development, unmarked and non-Vellum SDKs, including builds that use an external Vellum installation. |
 | `runtime_pins` | The SDK's `runtime-pins.json` record, embedded verbatim (or `null` for an SDK that predates it). |
 | `bundled_runtime_libraries[]` | Runtime libraries staged beside the bundle's own binary (empty for the AUv3 extension and host app, whose libraries live in the embedded framework): `file`, `component`, and pinned `version` (for example `libwgpu_native.dylib`, `wgpu-native`, `v24.0.3.1`). |
 
@@ -421,12 +423,15 @@ tools/scripts/build_combined_installer.sh \
 `--plugin` and `--app` are **repeatable**, and `--plugin` accumulates per
 format — so a product with three AU plugins, two VST3s and three CLAPs passes
 eight `--plugin` flags and gets one installer with a nested Customize tree.
-An `aax` bundle is the one input the recipe does not sign: hand it the bundle
-`wraptool sign` already wrapped and sealed, and the recipe verifies that
-signature and the PACE wrap (`wraptool verify`) before packaging it as a "Pro
-Tools" choice. On a machine without wraptool the AAX is refused unless you pass
-`--allow-unverified-aax-wrap`. See the `ship` skill for why re-signing an AAX
-breaks it.
+Supply the AAX bundle produced by `tools/scripts/sign_aax.sh`. The recipe
+verifies it with `codesign --verify --deep --strict` and preserves the PACE
+signature without copy protection. Never wrap unless the product owner asks
+for copy protection.
+
+The helper's `wraptool verify` result must say `signed, but not wrapped`.
+`--allow-unverified-aax-wrap` is reserved for private test packages.
+`PULP_AAX_WRAPTOOL` overrides the verifier path. See [AAX signing](aax.md#signing-copy-protection-and-packaging).
+
 Notarization is **on by default** (`--no-notarize` opts out), and the signing
 preflight runs automatically, so no separate `pulp ship doctor` is needed.
 

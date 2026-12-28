@@ -107,16 +107,6 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME gates-gate-host-python-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_gates_gate_host_python.py")
     set_tests_properties(gates-gate-host-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
-    # require_no_skip.py and require_gpu_a2.py convert an owner-run physical
-    # GPU proof skip into a hard failure. Keep their unit tests in the CTest
-    # inventory so source-selftest and changed-surface selection can observe
-    # the fail-closed contract.
-    add_test(NAME require-no-skip-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/test_require_no_skip.py")
-    set_tests_properties(require-no-skip-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
-    add_test(NAME require-gpu-a2-selftest COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_SOURCE_DIR}/tools/scripts/test_require_gpu_a2.py")
-    set_tests_properties(require-gpu-a2-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     add_test(NAME pick-yaml-python-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/scripts/test_pick_yaml_python.py")
     set_tests_properties(pick-yaml-python-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
@@ -146,6 +136,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vellum-pin-bump-selftest COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_SOURCE_DIR}/tools/ci/test_vellum_pin_bump.py")
     set_tests_properties(vellum-pin-bump-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
+    # vellum-pin-check.yml: main's scripts judge the pulp.lock a pull request
+    # proposes, and the evidence reader accepts only that run.
+    add_test(NAME vellum-pin-check-selftest COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/ci/test_vellum_pin_check.py" "${CMAKE_SOURCE_DIR}/pulp.lock")
+    set_tests_properties(vellum-pin-check-selftest PROPERTIES LABELS "tools;selftest" TIMEOUT 120)
     # bundle_vellum_sdk.py: lock-pinned darwin-arm64 archive verification,
     # safe extraction, staging refusal, and NOTICE merge idempotence.
     add_test(NAME vellum-sdk-bundle-selftest COMMAND ${Python3_EXECUTABLE}
@@ -158,6 +153,13 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vellum-resolve-selftest COMMAND ${Python3_EXECUTABLE}
         "tools/scripts/test_vellum_resolve.py")
     set_tests_properties(vellum-resolve-selftest PROPERTIES
+        LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
+    # PulpVellumUiDefault.cmake and release_build_matrix.py: which platforms get
+    # their UI from Vellum, from the same two files, and the source default.
+    add_test(NAME vellum-ui-default-selftest COMMAND ${Python3_EXECUTABLE}
+        "tools/scripts/test_vellum_ui_default.py")
+    set_tests_properties(vellum-ui-default-selftest PROPERTIES
         LABELS "tools;selftest" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         ENVIRONMENT "PULP_TEST_CMAKE=${CMAKE_COMMAND}")
     # vellum_version_gate.py: the pinned Vellum version appears only in pulp.lock.

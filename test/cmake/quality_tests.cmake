@@ -167,7 +167,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_core_vellum_direction.py")
     set_tests_properties(core-vellum-direction core-vellum-direction-negative-contract
-        PROPERTIES LABELS "pr" TIMEOUT 60)
+        PROPERTIES LABELS "pr" TIMEOUT 60 RESOURCE_LOCK pulp_python_heavy_selftests)
 
     # Nothing outside integrations/legacy-platform-hosts/ includes, names or
     # links the quarantined Windows, Linux, iOS, Android or web UI hosts.
@@ -192,7 +192,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME pulp-ui-deletion-inventory-selftest
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_pulp_ui_deletion_inventory.py")
-    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES TIMEOUT 120)
+    set_tests_properties(pulp-ui-deletion-inventory-selftest PROPERTIES
+        TIMEOUT 120 RESOURCE_LOCK pulp_python_heavy_selftests)
 
     # Every file under core/view, core/canvas and core/render has one owner for
     # the Vellum cutover. The self-test checks this checkout and plants each
@@ -467,7 +468,7 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(agent-capability-installed-sdk PROPERTIES
         LABELS "slow-affected;agent-capability-installed-sdk"
         PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
-        RESOURCE_LOCK agent-capability-manifest-source
+        RESOURCE_LOCK "agent-capability-manifest-source;pulp_sdk_install"
         COST 200
         PROCESSORS 2)
     unset(_pulp_agent_capability_installed_args)
@@ -1472,10 +1473,9 @@ if(Python3_Interpreter_FOUND)
     if(APPLE)
         add_test(NAME combined-installer-selftest COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_SOURCE_DIR}/tools/scripts/test_build_combined_installer.py")
-        # Three idle runs measured 22.56-22.94s after the heartbeat helper
-        # stopped waiting on its cancelled sleep. Keep more than 2x headroom
-        # for ordinary host load.
-        set_tests_properties(combined-installer-selftest PROPERTIES TIMEOUT 90 COST 45)
+        # The harness launches four independent packaging workers. Reserve
+        # their CTest slots so other process-heavy tests have room to start.
+        set_tests_properties(combined-installer-selftest PROPERTIES PROCESSORS 4 TIMEOUT 90 COST 45)
         # Product projection over the shared recipe: a current exact Forge
         # build contributes only Modular AU/VST3/CLAP/Standalone, and the
         # expanded-package check rejects sibling Forge product bundles.

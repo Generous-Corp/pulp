@@ -4,6 +4,7 @@
 #include "dawn_shared_io_wavenet_program.hpp"
 #include "wavenet_layer_wgsl.hpp"
 
+#include "a1_wavenet_wgsl.hpp"
 #include "a2_wgsl.hpp"
 #include "dawn_submission_tracker.hpp"
 #include "gpu_compute_acquisition.hpp"
@@ -56,6 +57,7 @@ namespace pulp::gpu_audio::detail {
 namespace {
 
 constexpr auto kDrainLimit = std::chrono::seconds(15);
+constexpr auto kScopeGrace = std::chrono::milliseconds(250);
 constexpr auto kMaxCompletionWaitNs =
     static_cast<std::uint64_t>(std::chrono::nanoseconds::max().count());
 constexpr std::size_t kWaitAnyBatchSize = 64;
@@ -380,10 +382,14 @@ struct DawnSharedIoProvider::Impl {
         wgpu::RequestDeviceStatus status = wgpu::RequestDeviceStatus::Error;
         wgpu::Device device;
     };
-    struct ErrorScope {
-        std::atomic<bool> done{false};
-        wgpu::PopErrorScopeStatus status = wgpu::PopErrorScopeStatus::Error;
-        wgpu::ErrorType type = wgpu::ErrorType::Unknown;
+    struct ErrorScopeBatch {
+        using Pin = std::shared_ptr<ErrorScopeBatch>;
+        std::atomic<unsigned> remaining{0};
+        std::atomic<bool> failed{false};
+        std::atomic<std::uint64_t> validation_errors{0};
+        // Each userdata slot holds this batch until its callback starts, even
+        // if initialization fails and the device is then destroyed.
+        std::array<Pin, kDawnErrorScopeCount> pins{};
     };
     struct Disposal {
         std::atomic<bool> observed{false};
@@ -398,6 +404,7 @@ struct DawnSharedIoProvider::Impl {
         std::atomic<int> scope{0};
         std::atomic<unsigned> scopes_pending{0};
         std::atomic<bool> scope_error{false};
+        std::atomic<bool> validation_error{false};
         std::atomic<int> readback{0};
         std::atomic<int> timestamp{0};
         std::array<std::atomic<bool>, 3> scope_completed{};
@@ -449,10 +456,12 @@ struct DawnSharedIoProvider::Impl {
         wgpu::Buffer timestamp_readback;
         bool input_disposal_expected = false;
         bool output_disposal_expected = false;
-        std::uint64_t handle_generation = 1;
+        std::uint64_t handle_generation = 0;
         wgpu::BindGroup bind_group;
         Submission submission;
         bool retired = false;
+        bool backing_published = false;
+        std::uint64_t allocation_identity = 0;
     };
 
     struct ConvolutionPlan {
@@ -518,6 +527,15 @@ struct DawnSharedIoProvider::Impl {
         std::vector<SlotGroups> slots;
     };
     std::unique_ptr<WavenetPlan> wavenet;
+    // A history reset submits work without borrowing an arena slot. Keep its
+    // callback record with the provider through a timeout and any drain retry.
+    enum class ResetStatus { Idle, Pending, Complete, Failed };
+    std::atomic<ResetStatus> reset_status{ResetStatus::Idle};
+
+    bool reset_pending() const noexcept {
+        return reset_status.load(std::memory_order_acquire) == ResetStatus::Pending;
+    }
+
     // Provider-owned A2 state. The history and parameter position are shared
     // by every slot because queue submission is ordered for one stream.
     struct A2Plan {
@@ -539,22 +557,40 @@ struct DawnSharedIoProvider::Impl {
         std::uint64_t generation = 0;
         std::uint64_t last_submitted_sequence = 0;
         bool has_submitted_sequence = false;
+        // A later block may finish first on the host, but its output depends
+        // on every earlier history write. Only the oldest accepted sequence
+        // can publish a terminal. Stop admission on any observed error while
+        // still honoring healthy predecessors of a rejected command.
+        std::optional<std::uint64_t> next_retirement;
+        bool failed_predecessor = false;
         bool poisoned = false;
-        // A timed-out diagnostic retains the map and its callback until drain
-        // observes completion or cancellation. The regular path never maps.
+        // Diagnostic-only callback storage lives in the prepared plan. Its
+        // address stays fixed from before enqueue through map completion.
         struct PositionMap {
             wgpu::Buffer readback;
-            std::shared_ptr<std::atomic<int>> status;
+            std::atomic<int> status{0};
         };
-        std::optional<PositionMap> timed_out_map;
+        std::optional<PositionMap> position_map;
     };
     std::unique_ptr<A2Plan> a2;
 
-    // Writes and clears have no slot token. One queue fence at admission
-    // close covers every intervening reset, even when no block followed.
-    // Keep it on the provider so preparation rollback is covered too.
+    // Writes and clears have no slot token. The quiescent reset must finish
+    // its own fence before publishing a fresh epoch. Keep the state on the
+    // provider so drain can also cover preparation rollback or a timeout.
     enum class HistoryFence { Idle, Submitted, Waiting, Complete, Failed };
     std::atomic<HistoryFence> a2_history{HistoryFence::Idle};
+    // One serialized synchronous batch is reserved at initialization. Normal
+    // submissions use their own slot callbacks. Neither path allocates host
+    // callback storage after submitting work.
+    std::shared_ptr<ErrorScopeBatch> error_scopes;
+    wgpu::Future delayed_reset_scope{};
+
+    bool a2_history_blocked() const noexcept {
+        // A preparation clear may precede work on the same ordered queue.
+        // A registered fence, however, must retire successfully first.
+        const auto state = a2_history.load(std::memory_order_acquire);
+        return state != HistoryFence::Idle && state != HistoryFence::Submitted;
+    }
 
     void submit_a2_history(const wgpu::CommandBuffer& commands) noexcept {
         queue.Submit(1, &commands);
@@ -589,7 +625,8 @@ struct DawnSharedIoProvider::Impl {
             return true;
         if (state != HistoryFence::Complete)
             return false;
-        if (options.fault == Fault::FailFirstA2HistoryFence && stats.a2_history_fences == 1) {
+        if ((options.fault == Fault::FailFirstA2HistoryFence && stats.a2_history_fences == 1) ||
+            (options.fault == Fault::FailA2ResetHistoryFence && stats.a2_history_fences == 2)) {
             ++stats.fault_injections;
             a2_history.store(HistoryFence::Failed, std::memory_order_relaxed);
             return true;
@@ -615,13 +652,23 @@ struct DawnSharedIoProvider::Impl {
         timestamps_enabled = options.enable_timestamps;
     }
 
+    auto drain_deadline() const noexcept {
+        constexpr auto cap = std::chrono::nanoseconds(kDrainLimit);
+        const auto budget = options.drain_budget_ns;
+        const auto limit = budget == 0 || budget > static_cast<std::uint64_t>(cap.count())
+                               ? cap
+                               : std::chrono::nanoseconds(budget);
+        return std::chrono::steady_clock::now() + limit;
+    }
+
+    auto callback_wait(std::chrono::steady_clock::time_point deadline) noexcept {
+        return DawnCallbackWait{deadline, [this] { process_events(); },
+                                std::chrono::steady_clock::now,
+                                [](auto wake) { std::this_thread::sleep_until(wake); }};
+    }
+
     bool pump_until(const auto& done, std::chrono::steady_clock::time_point deadline) noexcept {
-        while (!done() && std::chrono::steady_clock::now() < deadline) {
-            instance.ProcessEvents();
-            ++stats.process_events_calls;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return done();
+        return callback_wait(deadline).until(done);
     }
 
     static wgpu::CallbackMode callback_mode() noexcept {
@@ -632,6 +679,12 @@ struct DawnSharedIoProvider::Impl {
     }
 
     void process_events() noexcept {
+        // The timeout fault keeps one real callback pending across reset.
+        if (delayed_reset_scope.id != 0) {
+            wgpu::FutureWaitInfo last{delayed_reset_scope, false};
+            if (instance.WaitAny(1, &last, 0) == wgpu::WaitStatus::Success)
+                delayed_reset_scope = {};
+        }
         instance.ProcessEvents();
         ++stats.process_events_calls;
     }
@@ -738,45 +791,113 @@ struct DawnSharedIoProvider::Impl {
 
     bool pump_until_completion(const auto& done,
                                std::chrono::steady_clock::time_point deadline) noexcept {
-        while (!done() && std::chrono::steady_clock::now() < deadline) {
+        for (;;) {
+            if (std::chrono::steady_clock::now() >= deadline)
+                return false;
+            if (done())
+                return std::chrono::steady_clock::now() < deadline;
             if (!wait_for_queue_callbacks(deadline))
                 return false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (std::chrono::steady_clock::now() >= deadline)
+                return false;
+            if (done())
+                return std::chrono::steady_clock::now() < deadline;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
+                return false;
+            std::this_thread::sleep_until(std::min(deadline, now + std::chrono::milliseconds(1)));
         }
-        return done();
+    }
+
+    // Partial failures expose only the cleanup identity. Once a slot is
+    // published, retirement and submission must present the original backing.
+    SlotResources lifecycle_resources(Slot& slot) const noexcept {
+        SlotResources result;
+        result.opaque = &slot;
+        result.allocation_identity = slot.allocation_identity;
+        result.storage_kind = options.storage_kind;
+        if (slot.backing_published) {
+            result.input = static_cast<std::byte*>(slot.input);
+            result.input_size = slot.input_logical_bytes;
+            result.output = static_cast<std::byte*>(slot.output);
+            result.output_size = slot.output_logical_bytes;
+        }
+        return result;
+    }
+
+    Slot* resolve_slot(const SlotResources& resources, bool require_backing) const noexcept {
+        if (!resources.opaque || !resources.allocation_identity)
+            return nullptr;
+        for (auto* owned : slots) {
+            // Never read through the caller's pointer before proving ownership.
+            if (owned != resources.opaque ||
+                owned->allocation_identity != resources.allocation_identity)
+                continue;
+            if (require_backing && !owned->backing_published)
+                return nullptr;
+            const auto expected = lifecycle_resources(*owned);
+            if (resources.storage_kind != expected.storage_kind ||
+                resources.input != expected.input || resources.output != expected.output ||
+                resources.input_size != expected.input_size ||
+                resources.output_size != expected.output_size)
+                return nullptr;
+            return owned;
+        }
+        return nullptr;
     }
 
     static void dispose_callback(void* userdata) {
         static_cast<Disposal*>(userdata)->observed.store(true, std::memory_order_release);
     }
 
-    void push_error_scopes() noexcept {
+    [[nodiscard]] bool push_error_scopes() noexcept {
+        if (error_scopes->remaining.load(std::memory_order_acquire) != 0)
+            return false;
         device.PushErrorScope(wgpu::ErrorFilter::Internal);
         device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
         device.PushErrorScope(wgpu::ErrorFilter::Validation);
+        return true;
     }
 
-    bool pop_error_scopes() noexcept {
-        bool clean = true;
-        for (unsigned index = 0; index < 3; ++index) {
-            auto result = std::make_shared<ErrorScope>();
-            device.PopErrorScope(
-                wgpu::CallbackMode::AllowProcessEvents,
-                [result](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
-                    result->status = status;
-                    result->type = type;
-                    result->done.store(true, std::memory_order_release);
-                });
-            const auto deadline = std::chrono::steady_clock::now() + kDrainLimit;
-            clean = pump_until([&] { return result->done.load(std::memory_order_acquire); },
-                               deadline) &&
-                    result->status == wgpu::PopErrorScopeStatus::Success &&
-                    result->type == wgpu::ErrorType::NoError && clean;
-        }
-        return clean;
+    bool pop_error_scopes(std::chrono::steady_clock::time_point deadline =
+                              std::chrono::steady_clock::now() + kDrainLimit,
+                          wgpu::Future* hold_last = nullptr) noexcept {
+        auto& batch = *error_scopes;
+        batch.failed.store(false, std::memory_order_relaxed);
+        batch.remaining.store(kDawnErrorScopeCount, std::memory_order_release);
+        unsigned index = 0;
+        const auto pop = [&](bool hold) {
+            auto& pin = batch.pins[index++];
+            pin = error_scopes;
+            // The userdata overload uses a noncapturing function pointer.
+            // Capturing lambdas can allocate inside the Dawn C++ wrapper.
+            const auto future = device.PopErrorScope(
+                hold ? wgpu::CallbackMode::WaitAnyOnly : callback_mode(),
+                [](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView,
+                   ErrorScopeBatch::Pin* userdata) {
+                    auto owner = std::move(*userdata);
+                    const bool success = status == wgpu::PopErrorScopeStatus::Success;
+                    if (success && type == wgpu::ErrorType::Validation)
+                        owner->validation_errors.fetch_add(1, std::memory_order_relaxed);
+                    if (!success || type != wgpu::ErrorType::NoError)
+                        owner->failed.store(true, std::memory_order_relaxed);
+                    owner->remaining.fetch_sub(1, std::memory_order_acq_rel);
+                },
+                &pin);
+            if (hold)
+                *hold_last = future;
+        };
+        const auto pending = [&] { return batch.remaining.load(std::memory_order_acquire); };
+        const bool settled =
+            callback_wait(deadline).collect_error_scopes(pop, pending, hold_last != nullptr);
+        return settled && !batch.failed.load(std::memory_order_relaxed);
     }
 
     bool initialize(std::string& reason, Availability& availability) {
+        // create() catches host allocation failures before any Dawn work.
+        if (options.fault == Fault::HostAllocationFailure)
+            throw std::bad_alloc{};
+        error_scopes = std::make_shared<ErrorScopeBatch>();
         if (!install_exact_proc_table(options.expected_dawn_revision,
                                       options.proc_table_override_for_testing, reason)) {
             availability = Availability::InvalidProvider;
@@ -918,23 +1039,29 @@ struct DawnSharedIoProvider::Impl {
             return false;
         }
         device = std::move(device_request->device);
-        // Resolve the native device from the Dawn device itself. Name/vendor
-        // enumeration is only a fallback diagnostic; it cannot prove that a
-        // similarly named adapter is the one Dawn selected.
-        const auto native =
-            observe_native_metal_device(device.Get(), adapter_identity.name,
-                                        adapter_identity.vendor_id, adapter_identity.device_id);
+        // Read the native device behind the Dawn device itself. A similar device
+        // cannot prove which one Dawn selected.
+        const auto& planted = options.native_device_for_testing;
+        if (planted)
+            adapter_identity.device_id = planted->adapter_device_id;
+        push_error_scopes();
+        auto native = observe_native_metal_device(
+            device.Get(), adapter_identity.name, adapter_identity.vendor_id,
+            adapter_identity.device_id, planted ? planted->lookups : NativeLookupsForTesting{});
+        if (!pop_error_scopes())
+            native = {};
+        if (!native_runtime_allows_adapter(native, adapter_identity.name, adapter_identity.backend,
+                                           adapter_identity.vendor_id,
+                                           adapter_identity.device_id)) {
+            reason = "native_runtime_identity_mismatch";
+            return false;
+        }
         if (native.authenticated) {
-            if (!native_runtime_identity_matches_adapter(
-                    native, adapter_identity.name, adapter_identity.backend,
-                    adapter_identity.vendor_id, adapter_identity.device_id)) {
-                reason = "native_runtime_identity_mismatch";
-                return false;
-            }
             adapter_identity.native_runtime_name = native.name;
             adapter_identity.native_runtime_backend = native.backend;
             adapter_identity.native_runtime_revision = native.revision;
             adapter_identity.native_runtime_registry_id = native.registry_id;
+            adapter_identity.native_runtime_device_id = native.device_id;
         }
         queue = device.GetQueue();
 
@@ -962,7 +1089,10 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
         source.code = options.fault == Fault::WrongOutput ? wrong_shader : good_shader;
         wgpu::ShaderModuleDescriptor shader_descriptor{};
         shader_descriptor.nextInChain = &source;
-        push_error_scopes();
+        if (!push_error_scopes()) {
+            reason = "pipeline_scope_storage_unavailable";
+            return false;
+        }
         const auto module = device.CreateShaderModule(&shader_descriptor);
         wgpu::ComputePipelineDescriptor pipeline_descriptor{};
         pipeline_descriptor.compute.module = module;
@@ -977,7 +1107,9 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
         return true;
     }
 
-    void refresh(Slot& slot, bool physically_drained) noexcept {
+    void refresh(Slot& slot, bool physically_drained,
+                 std::chrono::steady_clock::time_point deadline =
+                     std::chrono::steady_clock::time_point::max()) noexcept {
         auto& submission = slot.submission;
         if (!submission.accepted)
             return;
@@ -1000,18 +1132,20 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
             for (auto& future : submission.scope_futures)
                 future = {};
         }
-        // Retiring poison requires a physical drain. Stop feeding the shared
-        // causal history as soon as this dispatcher consumes an error, even
-        // while a different slot is still available.
-        if (submission.a2_block && a2 &&
-            ((queue_value != 0 && queue_value != 1) || (scope_value != 0 && scope_value != 1)))
-            a2->poisoned = true;
+        const auto readback = submission.readback.load(std::memory_order_acquire);
+        auto* stream = submission.a2_block ? a2.get() : nullptr;
+        if (stream) {
+            // Observe errors immediately even on out-of-order callback
+            // delivery. Readback cancellation can precede queue registration.
+            if (queue_value > 1 || scope_value > 1 || readback > 1 ||
+                submission.scope_error.load(std::memory_order_acquire))
+                stream->poisoned = true;
+            if (stream->next_retirement != submission.token.stream_sequence ||
+                (stream->failed_predecessor && !physically_drained))
+                return;
+        }
+        const bool invalid_history = stream && stream->failed_predecessor;
         if (options.storage_kind == StorageKind::Staged && !submission.readback_consumed) {
-            const auto readback = submission.readback.load(std::memory_order_acquire);
-            // A cancelled or failed map invalidates the stream immediately.
-            // Retirement still waits for the queue, scopes and physical drain.
-            if (submission.a2_block && a2 && readback != 0 && readback != 1)
-                a2->poisoned = true;
             if (readback == 0 || queue_value == 0 || scope_value == 0)
                 return;
             auto result = readback == 2 || slot.retired
@@ -1022,7 +1156,7 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
             if (readback == 1 && !slot.retired && slot.readback_buffer) {
                 const auto* mapped =
                     slot.readback_buffer.GetConstMappedRange(0, slot.output_logical_bytes);
-                if (mapped && queue_value == 1 && scope_value == 1 &&
+                if (mapped && !invalid_history && queue_value == 1 && scope_value == 1 &&
                     !device_lost.load(std::memory_order_acquire) && !native_device_lost(device)) {
                     std::memcpy(slot.output, mapped, slot.output_logical_bytes);
                     result = DawnSubmissionTracker::ReadbackResult::Success;
@@ -1076,12 +1210,24 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                  .physically_drained = physically_drained});
             if (terminal) {
                 submission.pending_terminal =
-                    *terminal == DawnSubmissionTracker::Terminal::RetiredSuccess
+                    !invalid_history && *terminal == DawnSubmissionTracker::Terminal::RetiredSuccess
                         ? SharedIoTerminalStatus::RetiredSuccess
                         : SharedIoTerminalStatus::RetiredFailed;
             }
         }
         if (submission.pending_terminal) {
+            // An inbox retry can outlive the original observation. Never
+            // publish cached success after the device has since failed.
+            if (*submission.pending_terminal == SharedIoTerminalStatus::RetiredSuccess &&
+                (device_destroyed || device_lost.load(std::memory_order_acquire) ||
+                 native_device_lost(device) ||
+                 uncaptured_error_generation.load(std::memory_order_acquire) != 0)) {
+                if (stream)
+                    stream->poisoned = true;
+                if (!physically_drained)
+                    return;
+                submission.pending_terminal = SharedIoTerminalStatus::RetiredFailed;
+            }
             if (options.fault == Fault::HoldTerminalBusy && !submission.held_busy_released) {
                 if (!submission.held_busy_claim) {
                     auto attempt = submission.inbox->try_claim(submission.token.slot);
@@ -1100,9 +1246,25 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 submission.held_busy_claim.reset();
                 submission.held_busy_released = true;
             }
+            // A physical drain owns one cumulative budget. If consuming the
+            // callbacks used it up, retain this credit for a later retry.
+            if (deadline != std::chrono::steady_clock::time_point::max() &&
+                std::chrono::steady_clock::now() >= deadline)
+                return;
             const auto result =
                 submission.inbox->push(submission.token, *submission.pending_terminal);
             if (result == SharedIoTerminalInbox::PushResult::Accepted) {
+                if (stream) {
+                    if (*submission.pending_terminal == SharedIoTerminalStatus::RetiredFailed)
+                        stream->failed_predecessor = stream->poisoned = true;
+                    // Advance only once the consumer owns this exact credit.
+                    // A busy or rejected inbox must retain the original cursor.
+                    const auto sequence = submission.token.stream_sequence;
+                    if (sequence == stream->last_submitted_sequence)
+                        stream->next_retirement.reset();
+                    else
+                        stream->next_retirement = sequence + 1;
+                }
                 if (*submission.pending_terminal == SharedIoTerminalStatus::RetiredSuccess)
                     ++stats.retired_success;
                 else {
@@ -1112,6 +1274,8 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
                 submission.accepted = false;
                 submission.pending_terminal.reset();
                 submission.inbox.reset();
+            } else if (result == SharedIoTerminalInbox::PushResult::Busy) {
+                ++stats.terminal_busy_retries;
             } else if (result == SharedIoTerminalInbox::PushResult::Rejected) {
                 // An accepted submission owns an exact terminal obligation.
                 // Rejection is an invariant failure, not retirement evidence;
@@ -1138,6 +1302,9 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     wgpu::ComputePipeline pipeline;
     std::uint32_t alignment = 0;
     std::vector<Slot*> slots;
+    // A same-index replacement can reuse the old allocation addresses. Its
+    // capability must still be distinct for the lifetime of this provider.
+    std::uint64_t last_slot_generation = 0;
     // Keep the dispatcher wait path allocation-free. Dawn's timed wait limit
     // is 64 futures, so larger arenas are serviced in bounded batches.
     std::array<wgpu::FutureWaitInfo, kWaitAnyBatchSize> wait_infos{};
@@ -1148,21 +1315,25 @@ fn main(@builtin(global_invocation_id) gid : vec3u) {
     Stats stats;
     AdapterIdentity adapter_identity;
     std::shared_ptr<const void> lifetime = std::make_shared<int>(0);
+    // False once the provider is being destroyed. Programs hold it, so it must
+    // not share ownership with the slot token above. Control thread only.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
 
 class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
   public:
     DawnSharedIoConvolutionProgram(DawnSharedIoProvider& provider,
                                    const SharedIoConvolutionProgramSpec& spec)
-        : provider_(&provider), fft_size_(spec.fft_size), channels_(spec.channels),
-          logical_frames_(spec.logical_frames), ir_length_(spec.ir_length),
-          spectral_hop_(spec.spectral_hop), spectral_per_hop_gains_(spec.spectral_per_hop_gains),
+        : provider_(&provider), alive_(provider.alive()), fft_size_(spec.fft_size),
+          channels_(spec.channels), logical_frames_(spec.logical_frames),
+          ir_length_(spec.ir_length), spectral_hop_(spec.spectral_hop),
+          spectral_per_hop_gains_(spec.spectral_per_hop_gains),
           normalized_ir_spectrum_(spec.normalized_ir_spectrum.begin(),
                                   spec.normalized_ir_spectrum.end()) {}
 
     bool prepare(SharedIoArenaProvider& provider,
                  std::span<const SlotBufferHandle> slots) noexcept override {
-        if (&provider != provider_ || prepared_ || slots.empty())
+        if (&provider != live_provider() || prepared_ || slots.empty())
             return false;
         for (const auto& slot : slots) {
             if (slot.provider != provider_ || !provider_->validate_slot_buffers(slot))
@@ -1183,21 +1354,34 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
 
     bool submit(SharedIoArenaProvider& provider, const SlotResources& resources, SlotToken token,
                 std::shared_ptr<SharedIoTerminalInbox> terminal_inbox) noexcept override {
-        return prepared_ && &provider == provider_ &&
+        return prepared_ && &provider == live_provider() &&
                provider_->submit_convolution_program(resources, token, std::move(terminal_inbox));
+    }
+
+    bool reprime_when_quiescent() noexcept override {
+        // The WOLA state and overlap-add history need a complete device-side
+        // reset. Until that reset exists, exposing a fresh epoch would retain
+        // the prior stream's spectral history under sequence zero.
+        return spectral_hop_ == 0;
     }
 
     bool release() noexcept override {
         if (!prepared_)
             return true;
-        if (!provider_->release_convolution_program())
+        if (live_provider() != nullptr && !provider_->release_convolution_program())
             return false;
         prepared_ = false;
         return true;
     }
 
   private:
+    // Null once the provider that made this program is gone.
+    DawnSharedIoProvider* live_provider() const noexcept {
+        return alive_ && *alive_ ? provider_ : nullptr;
+    }
+
     DawnSharedIoProvider* provider_ = nullptr;
+    std::shared_ptr<const bool> alive_;
     std::uint32_t fft_size_ = 0;
     std::uint32_t channels_ = 0;
     std::uint32_t logical_frames_ = 0;
@@ -1209,11 +1393,21 @@ class DawnSharedIoConvolutionProgram final : public SharedIoPreparedProgram {
 };
 
 DawnSharedIoProvider::DawnSharedIoProvider(std::unique_ptr<Impl> impl) noexcept
-    : impl_(std::move(impl)) {}
+    : impl_(std::move(impl)), calibration_identity_(provider_identity()) {}
+
+bool DawnSharedIoProvider::teardown_needs_drain() const noexcept {
+    // Resets, scope batches and position reads own callbacks without a slot.
+    return impl_ &&
+           (!impl_->slots.empty() || impl_->reset_pending() ||
+            impl_->error_scopes->remaining.load(std::memory_order_acquire) != 0 ||
+            impl_->a2_history.load(std::memory_order_acquire) != Impl::HistoryFence::Idle ||
+            (impl_->a2 && impl_->a2->position_map));
+}
 
 DawnSharedIoProvider::~DawnSharedIoProvider() {
-    if (!impl_ || (impl_->slots.empty() &&
-                   impl_->a2_history.load(std::memory_order_acquire) == Impl::HistoryFence::Idle))
+    if (impl_)
+        *impl_->alive = false;
+    if (!teardown_needs_drain())
         return;
     if (!drain()) {
         // A failed terminal barrier cannot justify destroying callback userdata.
@@ -1236,8 +1430,7 @@ DawnSharedIoProvider::~DawnSharedIoProvider() {
         return;
     }
     for (auto* slot : impl_->slots) {
-        SlotResources resources;
-        resources.opaque = slot;
+        auto resources = impl_->lifecycle_resources(*slot);
         retire_slot(resources);
     }
     if (!drain()) {
@@ -1245,10 +1438,7 @@ DawnSharedIoProvider::~DawnSharedIoProvider() {
         return;
     }
     while (!impl_->slots.empty()) {
-        SlotResources resources;
-        resources.opaque = impl_->slots.back();
-        resources.input_lifecycle.allocated = resources.opaque != nullptr;
-        resources.output_lifecycle.allocated = resources.opaque != nullptr;
+        auto resources = impl_->lifecycle_resources(*impl_->slots.back());
         destroy_slot(resources);
         if (resources.opaque != nullptr) {
             impl_.release();
@@ -1299,6 +1489,10 @@ DawnSharedIoProvider::CreateResult DawnSharedIoProvider::create(const Options& o
         impl->device_owner_generation = generation;
         result.provider =
             std::unique_ptr<DawnSharedIoProvider>(new DawnSharedIoProvider(std::move(impl)));
+    } catch (const std::bad_alloc&) {
+        // Even constructing a diagnostic string may require another allocation.
+        result.availability = Availability::Failed;
+        result.reason.clear();
     } catch (...) {
         result.availability = Availability::Failed;
         result.reason = "provider_initialization_exception";
@@ -1409,6 +1603,13 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
     auto slot = std::unique_ptr<Impl::Slot>(new (std::nothrow) Impl::Slot);
     if (!slot)
         return false;
+    if (impl_->last_slot_generation == std::numeric_limits<std::uint64_t>::max())
+        return false;
+    slot->handle_generation = ++impl_->last_slot_generation;
+    slot->allocation_identity = next_shared_io_allocation_identity();
+    if (slot->allocation_identity == 0)
+        return false;
+    resources.allocation_identity = slot->allocation_identity;
     slot->index = slot_index;
     const auto rounded_input = round_up(input_bytes, impl_->alignment);
     const auto rounded_output = round_up(output_bytes, impl_->alignment);
@@ -1422,6 +1623,15 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
         return false;
     ++impl_->stats.allocations;
     resources.input_lifecycle.allocated = true;
+    try {
+        // Register the slot before the second host allocation so every
+        // partial allocation has the same ownership proof as a complete slot.
+        impl_->slots.push_back(slot.get());
+    } catch (...) {
+        std::free(slot->input);
+        resources = {};
+        return false;
+    }
     if (posix_memalign(&slot->output, impl_->alignment, slot->output_bytes) != 0) {
         resources.opaque = slot.release();
         ++impl_->stats.slots_created;
@@ -1431,15 +1641,6 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
     std::memset(slot->input, 0, slot->input_bytes);
     std::memset(slot->output, 0, slot->output_bytes);
     resources.output_lifecycle.allocated = true;
-    try {
-        impl_->slots.push_back(slot.get());
-    } catch (...) {
-        std::free(slot->input);
-        std::free(slot->output);
-        resources = {};
-        return false;
-    }
-
     wgpu::BufferHostMappedPointer input_host{};
     input_host.pointer = slot->input;
     input_host.disposeCallback = Impl::dispose_callback;
@@ -1457,11 +1658,10 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
     input_descriptor.size = slot->input_bytes;
     input_descriptor.usage =
         wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
-    if (!consume_refusal(Fault::RefuseInputImport)) {
+    if (!consume_refusal(Fault::RefuseInputImport) && impl_->push_error_scopes()) {
         resources.input_lifecycle.import_attempted = imported;
         impl_->stats.import_attempts += static_cast<std::uint64_t>(imported);
         slot->input_disposal_expected = imported && !native_input_oom;
-        impl_->push_error_scopes();
         slot->input_buffer = impl_->device.CreateBuffer(&input_descriptor);
         if (!impl_->pop_error_scopes())
             slot->input_buffer = nullptr;
@@ -1492,11 +1692,10 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
     output_descriptor.size = slot->output_bytes;
     output_descriptor.usage =
         wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst;
-    if (!consume_refusal(Fault::RefuseOutputImport)) {
+    if (!consume_refusal(Fault::RefuseOutputImport) && impl_->push_error_scopes()) {
         resources.output_lifecycle.import_attempted = imported;
         impl_->stats.import_attempts += static_cast<std::uint64_t>(imported);
         slot->output_disposal_expected = imported && !native_output_oom;
-        impl_->push_error_scopes();
         slot->output_buffer = impl_->device.CreateBuffer(&output_descriptor);
         if (!impl_->pop_error_scopes())
             slot->output_buffer = nullptr;
@@ -1515,7 +1714,11 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
         descriptor.label = "Pulp matched staged readback";
         descriptor.size = slot->output_bytes;
         descriptor.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
-        impl_->push_error_scopes();
+        if (!impl_->push_error_scopes()) {
+            resources.opaque = slot.release();
+            ++impl_->stats.slots_created;
+            return false;
+        }
         slot->readback_buffer = impl_->device.CreateBuffer(&descriptor);
         if (!impl_->pop_error_scopes() || !slot->readback_buffer) {
             resources.opaque = slot.release();
@@ -1536,7 +1739,11 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
         readback_descriptor.label = "Pulp shared GPU audio timestamp readback";
         readback_descriptor.size = 2u * sizeof(std::uint64_t);
         readback_descriptor.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
-        impl_->push_error_scopes();
+        if (!impl_->push_error_scopes()) {
+            resources.opaque = slot.release();
+            ++impl_->stats.slots_created;
+            return false;
+        }
         slot->timestamp_queries = impl_->device.CreateQuerySet(&query_descriptor);
         slot->timestamp_resolve = impl_->device.CreateBuffer(&resolve_descriptor);
         slot->timestamp_readback = impl_->device.CreateBuffer(&readback_descriptor);
@@ -1558,7 +1765,11 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
     bind_group_descriptor.layout = impl_->pipeline.GetBindGroupLayout(0);
     bind_group_descriptor.entryCount = 2;
     bind_group_descriptor.entries = entries;
-    impl_->push_error_scopes();
+    if (!impl_->push_error_scopes()) {
+        resources.opaque = slot.release();
+        ++impl_->stats.slots_created;
+        return false;
+    }
     slot->bind_group = impl_->device.CreateBindGroup(&bind_group_descriptor);
     if (!impl_->pop_error_scopes() || !slot->bind_group) {
         resources.opaque = slot.release();
@@ -1566,6 +1777,7 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
         return false;
     }
 
+    slot->backing_published = true;
     resources.input = static_cast<std::byte*>(slot->input);
     resources.input_size = input_bytes;
     resources.output = static_cast<std::byte*>(slot->output);
@@ -1577,11 +1789,11 @@ bool DawnSharedIoProvider::create_slot(std::uint32_t slot_index, std::size_t inp
 }
 
 void DawnSharedIoProvider::retire_slot(SlotResources& resources) noexcept {
-    auto* slot = static_cast<Impl::Slot*>(resources.opaque);
+    auto* slot = impl_ ? impl_->resolve_slot(resources, false) : nullptr;
     if (!slot || slot->retired)
         return;
     slot->retired = true;
-    ++slot->handle_generation;
+    slot->handle_generation = 0;
     slot->bind_group = nullptr;
     if (slot->input_buffer) {
         slot->input_buffer.Destroy();
@@ -1610,7 +1822,7 @@ void DawnSharedIoProvider::retire_slot(SlotResources& resources) noexcept {
 }
 
 void DawnSharedIoProvider::destroy_slot(SlotResources& resources) noexcept {
-    auto* slot = static_cast<Impl::Slot*>(resources.opaque);
+    auto* slot = impl_ ? impl_->resolve_slot(resources, false) : nullptr;
     if (!slot)
         return;
     resources.input_lifecycle.dispose_observed =
@@ -1642,9 +1854,8 @@ void DawnSharedIoProvider::destroy_slot(SlotResources& resources) noexcept {
 
 bool DawnSharedIoProvider::acquire_slot_buffers(const SlotResources& resources,
                                                 SlotBufferHandle& handle) const noexcept {
-    auto* slot = static_cast<Impl::Slot*>(resources.opaque);
-    if (!impl_ || !slot || slot->retired || !slot->input_buffer || !slot->output_buffer ||
-        resources.opaque != slot || resources.input == nullptr || resources.output == nullptr)
+    auto* slot = impl_ ? impl_->resolve_slot(resources, true) : nullptr;
+    if (!slot || slot->retired || !slot->input_buffer || !slot->output_buffer)
         return false;
     handle = {};
     handle.provider = this;
@@ -1747,7 +1958,8 @@ bool DawnSharedIoProvider::prepare_convolution_program(
             return impl_->device.CreateBindGroup(&descriptor);
         };
 
-        impl_->push_error_scopes();
+        if (!impl_->push_error_scopes())
+            return false;
         error_scopes_pushed = true;
         const auto fail_preparation = [&] {
             if (error_scopes_pushed) {
@@ -1937,7 +2149,8 @@ bool DawnSharedIoProvider::prepare_wavenet_program(
             return impl_->device.CreateBindGroup(&d);
         };
 
-        impl_->push_error_scopes();
+        if (!impl_->push_error_scopes())
+            return false;
         struct ErrorScopeGuard {
             Impl* impl;
             bool active = true;
@@ -1954,8 +2167,9 @@ bool DawnSharedIoProvider::prepare_wavenet_program(
         } error_scope{impl_.get()};
 
         plan->rechannel = make_pipeline(kSharedIoWavenetRechannelWgsl);
-        plan->layer = make_pipeline(kSharedIoWavenetLayerWgsl);
-        plan->head = make_pipeline(kSharedIoWavenetHeadWgsl);
+        const bool nam_a1 = is_standard_nam_a1(spec);
+        plan->layer = make_pipeline(nam_a1 ? kA1WavenetLayerWgsl : kSharedIoWavenetLayerWgsl);
+        plan->head = make_pipeline(nam_a1 ? kA1WavenetHeadWgsl : kSharedIoWavenetHeadWgsl);
         plan->scale = make_pipeline(kSharedIoWavenetScaleWgsl);
         plan->advance = make_pipeline(kSharedIoWavenetAdvanceWgsl);
         plan->weights = make_storage(spec.weights.size() * sizeof(float));
@@ -2235,7 +2449,8 @@ bool DawnSharedIoProvider::prepare_wavenet_program(
 
 bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
                                               std::span<const SlotBufferHandle> handles) noexcept {
-    if (!impl_ || !impl_->accepting || impl_->a2 || handles.empty() ||
+    if (!impl_ || !impl_->accepting || impl_->a2 || handles.empty() || device_lost() ||
+        impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0 ||
         !validate_a2_spec(spec).accepted())
         return false;
     try {
@@ -2257,8 +2472,10 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
                 });
             if (slot == impl_->slots.end())
                 return false;
-            if ((*slot)->input_logical_bytes < block_bytes ||
-                (*slot)->output_logical_bytes < block_bytes)
+            // The kernel writes one mono block. Allocation padding is private,
+            // but the arena exposes the entire logical extent to its consumer.
+            if ((*slot)->input_logical_bytes != block_bytes ||
+                (*slot)->output_logical_bytes != block_bytes)
                 return false;
             for (const auto& prior : handles) {
                 if (&prior == &handle)
@@ -2332,7 +2549,8 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
             return impl_->device.CreateBindGroup(&descriptor);
         };
 
-        impl_->push_error_scopes();
+        if (!impl_->push_error_scopes())
+            return false;
         struct ErrorScopeGuard {
             Impl* impl;
             bool active = true;
@@ -2391,7 +2609,17 @@ bool DawnSharedIoProvider::prepare_a2_program(const A2ProgramSpec& spec,
         impl_->queue.WriteBuffer(plan->params, 0, plan->params_data.data(),
                                  static_cast<std::size_t>(params_bytes));
         impl_->submit_a2_history(clear_commands);
-        if (!error_scope.close())
+        if (impl_->options.fault == Fault::ObserveDeviceLossDuringA2Prepare) {
+            ++impl_->stats.fault_injections;
+            impl_->device_lost.store(true, std::memory_order_release);
+        } else if (impl_->options.fault == Fault::ObserveUncapturedErrorDuringA2Prepare) {
+            ++impl_->stats.fault_injections;
+            impl_->uncaptured_error_generation.fetch_add(1, std::memory_order_release);
+        }
+        // Scope collection pumps unrelated device callbacks. A clean scope
+        // cannot authorize a plan after a device health transition.
+        if (!error_scope.close() || device_lost() ||
+            impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0)
             return false;
         impl_->a2 = std::move(plan);
         return true;
@@ -2443,7 +2671,7 @@ bool DawnSharedIoProvider::submit_a2_program(
 bool DawnSharedIoProvider::submit_a2_program(const SlotResources& resources, SlotToken token,
                                              std::shared_ptr<SharedIoTerminalInbox> inbox,
                                              std::uint64_t preparation_generation) noexcept {
-    if (a2_failed() || impl_->a2->timed_out_map ||
+    if (a2_failed() || impl_->a2->position_map ||
         (preparation_generation != 0 && impl_->a2->generation != preparation_generation))
         return false;
     auto& plan = *impl_->a2;
@@ -2453,6 +2681,8 @@ bool DawnSharedIoProvider::submit_a2_program(const SlotResources& resources, Slo
         return false;
     if (!submit_impl(resources, token, std::move(inbox), 3))
         return false;
+    if (!plan.next_retirement)
+        plan.next_retirement = token.stream_sequence;
     plan.last_submitted_sequence = token.stream_sequence;
     plan.has_submitted_sequence = true;
     return true;
@@ -2466,6 +2696,8 @@ bool DawnSharedIoProvider::submit(const SlotResources& resources, SlotToken toke
 bool DawnSharedIoProvider::release_wavenet_program() noexcept {
     if (!impl_ || !impl_->wavenet)
         return true;
+    if (impl_->reset_pending())
+        return false;
     for (const auto* slot : impl_->slots)
         if (slot->submission.accepted)
             return false;
@@ -2482,8 +2714,9 @@ bool DawnSharedIoProvider::release_a2_program(std::uint64_t preparation_generati
         return true;
     if (preparation_generation != 0 && impl_->a2->generation != preparation_generation)
         return false;
-    if (impl_->a2->timed_out_map ||
-        impl_->a2_history.load(std::memory_order_relaxed) != Impl::HistoryFence::Idle)
+    if (impl_->a2->position_map ||
+        impl_->error_scopes->remaining.load(std::memory_order_acquire) != 0 ||
+        impl_->a2_history.load(std::memory_order_acquire) != Impl::HistoryFence::Idle)
         return false;
     for (const auto* slot : impl_->slots)
         if (slot->submission.accepted)
@@ -2492,49 +2725,111 @@ bool DawnSharedIoProvider::release_a2_program(std::uint64_t preparation_generati
     return true;
 }
 
-bool DawnSharedIoProvider::reset_wavenet_history(std::uint32_t next_position) noexcept {
-    if (!impl_ || !impl_->accepting || !impl_->wavenet)
+bool DawnSharedIoProvider::restart_wavenet_sequence() noexcept {
+    if (!can_resume_after_drain() || !impl_->wavenet)
         return false;
-    for (const auto* slot : impl_->slots)
-        if (slot->submission.accepted)
-            return false;
     auto& plan = *impl_->wavenet;
+    plan.has_submitted_sequence = false;
+    plan.last_submitted_sequence = 0;
+    return true;
+}
+
+bool DawnSharedIoProvider::reset_wavenet_history(std::uint32_t next_position) noexcept {
+    if (!can_resume_after_drain() || !impl_->wavenet)
+        return false;
+    auto& plan = *impl_->wavenet;
+    const auto deadline = impl_->drain_deadline();
+    if (!impl_->push_error_scopes())
+        return false;
     auto encoder = impl_->device.CreateCommandEncoder();
-    if (!encoder)
+    if (encoder) {
+        for (const auto& array : plan.arrays)
+            for (const auto& ring : array.rings)
+                encoder.ClearBuffer(ring, 0, ring.GetSize());
+    }
+    auto commands = encoder ? encoder.Finish() : wgpu::CommandBuffer{};
+    if (commands) {
+        const std::uint32_t position[4] = {next_position, plan.weight_count, plan.block_size, 0u};
+        impl_->reset_status.store(Impl::ResetStatus::Pending, std::memory_order_release);
+        impl_->queue.WriteBuffer(plan.position, 0, position, sizeof(position));
+        impl_->queue.Submit(1, &commands);
+        impl_->queue.OnSubmittedWorkDone(
+            Impl::callback_mode(),
+            [](wgpu::QueueWorkDoneStatus status, wgpu::StringView, Impl* state) {
+                const bool success = status == wgpu::QueueWorkDoneStatus::Success;
+                state->reset_status.store(success ? Impl::ResetStatus::Complete
+                                                  : Impl::ResetStatus::Failed,
+                                          std::memory_order_release);
+            },
+            impl_.get());
+    }
+    // A clean scope confirms validation, not queue retirement. Even an invalid
+    // reset must retain the rings and position buffer until the callback runs.
+    const bool valid = impl_->pop_error_scopes(deadline);
+    const bool retired = impl_->pump_until([&] { return !impl_->reset_pending(); }, deadline);
+    if (!commands || !valid || !retired ||
+        impl_->reset_status.load(std::memory_order_acquire) != Impl::ResetStatus::Complete ||
+        impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0 ||
+        !restart_wavenet_sequence()) {
+        impl_->reusable = false;
+        impl_->accepting = false;
         return false;
-    for (const auto& array : plan.arrays)
-        for (const auto& ring : array.rings)
-            encoder.ClearBuffer(ring, 0, ring.GetSize());
-    auto commands = encoder.Finish();
-    if (!commands)
-        return false;
-    const std::uint32_t position[4] = {next_position, plan.weight_count, plan.block_size, 0u};
-    impl_->queue.WriteBuffer(plan.position, 0, position, sizeof(position));
-    impl_->queue.Submit(1, &commands);
+    }
+    ++impl_->stats.wavenet_resets_completed;
     return true;
 }
 
 bool DawnSharedIoProvider::a2_failed() const noexcept {
     // Acquire errors published by the device callback before reporting health.
-    return !impl_ || !impl_->a2 || impl_->a2->poisoned || device_lost() ||
-           impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0;
+    if (!impl_ || !impl_->reusable || !impl_->a2 || impl_->a2->poisoned ||
+        impl_->a2_history_blocked() || device_lost() ||
+        impl_->uncaptured_error_generation.load(std::memory_order_acquire) != 0)
+        return true;
+    // An individual callback can report a failure before refresh() consumes
+    // the aggregate result. Close admission immediately, without discarding
+    // callbacks or disqualifying an earlier block that still owns its credit.
+    for (const auto* slot : impl_->slots) {
+        if (!slot || !slot->submission.accepted || !slot->submission.a2_block)
+            continue;
+        const auto& submission = slot->submission;
+        if (submission.queue.load(std::memory_order_acquire) > 1 ||
+            submission.readback.load(std::memory_order_acquire) > 1 ||
+            submission.scope_error.load(std::memory_order_acquire))
+            return true;
+    }
+    return false;
 }
 
-bool DawnSharedIoProvider::a2_failure_consumed_for_testing(std::uint64_t sequence) const noexcept {
+void DawnSharedIoProvider::pump_a2_callbacks_for_testing() noexcept {
+    if (impl_ && impl_->a2)
+        impl_->process_events();
+}
+
+DawnSharedIoProvider::A2CallbackEvidence
+DawnSharedIoProvider::a2_callbacks_for_testing(std::uint64_t sequence) const noexcept {
     if (!impl_ || !impl_->a2)
-        return false;
+        return {};
     for (const auto* slot : impl_->slots) {
         if (!slot)
             continue;
         const auto& submission = slot->submission;
-        if (!submission.accepted || submission.token.stream_sequence != sequence ||
-            !submission.queue_consumed || !submission.scope_consumed)
-            continue;
-        // The dispatcher consumed both callbacks in refresh(). Acquire the
-        // callback's published queue result before inspecting its failure code.
-        return submission.queue.load(std::memory_order_acquire) != 1 || device_lost();
+        if (submission.accepted && submission.a2_block &&
+            submission.token.stream_sequence == sequence) {
+            const auto queue = submission.queue.load(std::memory_order_acquire);
+            const auto readback = submission.readback.load(std::memory_order_acquire);
+            return {
+                .queue_success = queue == 1,
+                .queue_failed = queue > 1,
+                .scopes_clean = submission.scope.load(std::memory_order_acquire) == 1,
+                .validation_error = submission.validation_error.load(std::memory_order_acquire),
+                .readback_success = readback == 1,
+                .readback_failed = readback > 1,
+                .terminal_pending = submission.pending_terminal.has_value(),
+                .queue_and_scopes_consumed = submission.queue_consumed && submission.scope_consumed,
+                .scopes_pending = submission.scopes_pending.load(std::memory_order_acquire) != 0};
+        }
     }
-    return false;
+    return {};
 }
 
 std::optional<std::uint32_t>
@@ -2555,39 +2850,42 @@ DawnSharedIoProvider::read_a2_position_for_testing(std::uint64_t timeout_ns) noe
         auto commands = encoder.Finish();
         if (!commands)
             return std::nullopt;
-        impl_->queue.Submit(1, &commands);
-        // The callback can outlive this call on timeout. Publish map success
-        // through shared storage and acquire it before reading mapped bytes.
-        auto status = std::make_shared<std::atomic<int>>(0);
-        readback.MapAsync(wgpu::MapMode::Read, 0, bytes, Impl::callback_mode(),
-                          [status](wgpu::MapAsyncStatus result, wgpu::StringView) {
-                              status->store(result == wgpu::MapAsyncStatus::Success ? 1 : 2,
-                                            std::memory_order_release);
-                          });
+        if (impl_->options.fault == Fault::RefuseA2PositionStorage) {
+            ++impl_->stats.fault_injections;
+            return std::nullopt;
+        }
+        auto& map = impl_->a2->position_map.emplace();
+        map.readback = std::move(readback);
         const auto deadline =
             std::chrono::steady_clock::now() +
             std::chrono::nanoseconds(std::min<std::uint64_t>(timeout_ns, 2'000'000'000));
-        if (!impl_->pump_until([&] { return status->load(std::memory_order_acquire) != 0; },
-                               deadline)) {
-            impl_->a2->timed_out_map.emplace(
-                Impl::A2Plan::PositionMap{std::move(readback), std::move(status)});
+        impl_->queue.Submit(1, &commands);
+        ++impl_->stats.a2_position_submissions;
+        // No capturing callback or allocation after Submit. A timeout keeps
+        // the map alive and blocks both program release and fresh submissions.
+        map.readback.MapAsync(
+            wgpu::MapMode::Read, 0, bytes, Impl::callback_mode(),
+            [](wgpu::MapAsyncStatus result, wgpu::StringView, std::atomic<int>* status) {
+                status->store(result == wgpu::MapAsyncStatus::Success ? 1 : 2,
+                              std::memory_order_release);
+            },
+            &map.status);
+        if (!impl_->pump_until([&] { return map.status.load(std::memory_order_acquire) != 0; },
+                               deadline))
             return std::nullopt;
+        std::optional<std::uint32_t> result;
+        if (map.status.load(std::memory_order_acquire) == 1) {
+            if (!device_lost()) {
+                if (const auto* mapped = map.readback.GetConstMappedRange(0, bytes)) {
+                    std::uint32_t position = 0;
+                    std::memcpy(&position, mapped, bytes);
+                    result = position;
+                }
+            }
+            map.readback.Unmap();
         }
-        if (status->load(std::memory_order_acquire) != 1)
-            return std::nullopt;
-        if (device_lost()) {
-            readback.Unmap();
-            return std::nullopt;
-        }
-        const auto* mapped = readback.GetConstMappedRange(0, bytes);
-        if (!mapped) {
-            readback.Unmap();
-            return std::nullopt;
-        }
-        std::uint32_t position = 0;
-        std::memcpy(&position, mapped, bytes);
-        readback.Unmap();
-        return position;
+        impl_->a2->position_map.reset();
+        return result;
     } catch (...) {
         return std::nullopt;
     }
@@ -2604,41 +2902,88 @@ bool DawnSharedIoProvider::reset_a2_history(std::uint32_t next_position,
     auto& plan = *impl_->a2;
     if (preparation_generation != 0 && plan.generation != preparation_generation)
         return false;
-    impl_->push_error_scopes();
+    const auto deadline = impl_->drain_deadline();
+    if (!impl_->push_error_scopes()) {
+        plan.poisoned = true;
+        return false;
+    }
+    const auto encoding_failed = [&] {
+        (void)impl_->pop_error_scopes(deadline);
+        plan.poisoned = true;
+        return false;
+    };
     auto encoder = impl_->device.CreateCommandEncoder();
-    if (!encoder) {
-        (void)impl_->pop_error_scopes();
-        plan.poisoned = true;
-        return false;
+    if (impl_->options.fault == Fault::FailA2ResetEncoder) {
+        ++impl_->stats.fault_injections;
+        encoder = nullptr;
     }
+    if (!encoder)
+        return encoding_failed();
     encoder.ClearBuffer(plan.history, 0, plan.history.GetSize());
+    // An unaligned clear gives the failed finish a real validation error.
+    // Its callback must still be counted if cleanup runs out of time.
+    if (impl_->options.fault == Fault::FailA2ResetFinish)
+        encoder.ClearBuffer(plan.history, 1, sizeof(float));
     auto commands = encoder.Finish();
-    if (!commands) {
-        (void)impl_->pop_error_scopes();
-        plan.poisoned = true;
-        return false;
+    if (impl_->options.fault == Fault::FailA2ResetFinish) {
+        ++impl_->stats.fault_injections;
+        commands = nullptr;
     }
+    if (!commands)
+        return encoding_failed();
     // The parameter buffer is read/write in the A2 shader. Queue ordering
     // makes this seed visible before the clear command's next submission.
     plan.params_data[2] = next_position;
     impl_->queue.WriteBuffer(plan.params, 0, plan.params_data.data(),
                              plan.params_data.size() * sizeof(std::uint32_t));
-    if (!impl_->pop_error_scopes()) {
+    if (impl_->options.fault == Fault::DestroyA2HistoryBeforeResetSubmit) {
+        // Finish succeeded with a valid buffer. Only queue submission can now
+        // reject the command that references its destroyed backing.
+        ++impl_->stats.fault_injections;
+        plan.history.Destroy();
+    }
+    // Submit before popping the scopes. Dawn validates queue submission
+    // asynchronously, so popping first would miss a reset command error and
+    // falsely leave the causal state resumable.
+    impl_->submit_a2_history(commands);
+    impl_->fence_a2_history();
+    // Model what an independent callback publishes while collecting the
+    // reset scopes. These faults leave the submitted commands valid.
+    if (impl_->options.fault == Fault::ObserveDeviceLossDuringA2Reset) {
+        ++impl_->stats.fault_injections;
+        impl_->device_lost.store(true, std::memory_order_release);
+    } else if (impl_->options.fault == Fault::ObserveUncapturedErrorDuringA2Reset) {
+        ++impl_->stats.fault_injections;
+        impl_->uncaptured_error_generation.fetch_add(1, std::memory_order_release);
+    }
+    // Reset is serialized off the audio thread. A clean validation scope
+    // alone does not prove that the clear reached the queue. Collect both
+    // under one deadline. A timeout pins the callback until a later drain.
+    wgpu::Future delayed_scope{};
+    const bool delay_last = impl_->options.fault == Fault::DelayLastA2ResetScope;
+    const bool scopes_clean =
+        impl_->pop_error_scopes(deadline, delay_last ? &delayed_scope : nullptr);
+    const bool settled = impl_->pump_until([&] { return impl_->a2_history_settled(); }, deadline);
+    if (delay_last) {
+        ++impl_->stats.fault_injections;
+        impl_->delayed_reset_scope = delayed_scope;
+    }
+    if (!scopes_clean || !settled ||
+        impl_->a2_history.load(std::memory_order_acquire) != Impl::HistoryFence::Idle ||
+        a2_failed() || std::chrono::steady_clock::now() >= deadline) {
         plan.poisoned = true;
         return false;
     }
-    impl_->submit_a2_history(commands);
     plan.has_submitted_sequence = false;
     plan.last_submitted_sequence = 0;
+    plan.next_retirement.reset();
+    plan.failed_predecessor = false;
     return true;
 }
 
 bool DawnSharedIoProvider::read_wavenet_stream_position(std::uint32_t& position) noexcept {
-    if (!impl_ || !impl_->wavenet)
+    if (!can_resume_after_drain() || !impl_->wavenet)
         return false;
-    for (const auto* slot : impl_->slots)
-        if (slot->submission.accepted)
-            return false;
     wgpu::BufferDescriptor descriptor{};
     descriptor.size = sizeof(std::uint32_t);
     descriptor.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
@@ -2685,13 +3030,9 @@ bool DawnSharedIoProvider::release_convolution_program() noexcept {
 bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken token,
                                        std::shared_ptr<SharedIoTerminalInbox> terminal_inbox,
                                        unsigned kind) noexcept {
-    auto* slot = static_cast<Impl::Slot*>(resources.opaque);
-    if (!impl_ || !impl_->accepting || !terminal_inbox || !slot ||
-        std::find(impl_->slots.begin(), impl_->slots.end(), slot) == impl_->slots.end() ||
+    auto* slot = impl_ ? impl_->resolve_slot(resources, true) : nullptr;
+    if (!impl_ || !impl_->accepting || !impl_->reusable || !terminal_inbox || !slot ||
         slot->retired || token.slot != slot->index || slot->submission.accepted ||
-        resources.input != slot->input || resources.output != slot->output ||
-        resources.input_size != slot->input_logical_bytes ||
-        resources.output_size != slot->output_logical_bytes ||
         (impl_->options.fault == Fault::RejectBeforeSubmit &&
          impl_->options.fault_slot == slot->index)) {
         return false;
@@ -2730,7 +3071,8 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         return false;
     }
 
-    impl_->push_error_scopes();
+    if (!impl_->push_error_scopes())
+        return false;
     if (use_convolution && impl_->options.fault == Fault::ConvolutionSubmitAfterScopesFailure) {
         ++impl_->stats.fault_injections;
         (void)impl_->pop_error_scopes();
@@ -2922,6 +3264,7 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
     submission.scope.store(0, std::memory_order_release);
     submission.scopes_pending.store(3, std::memory_order_release);
     submission.scope_error.store(false, std::memory_order_release);
+    submission.validation_error.store(false, std::memory_order_release);
     submission.queue_consumed = false;
     submission.scope_consumed = false;
     submission.readback.store(0, std::memory_order_release);
@@ -2955,8 +3298,28 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
         ++impl_->stats.runtime_write_buffer_calls;
         impl_->queue.WriteBuffer(slot->input_buffer, 0, slot->input, slot->input_logical_bytes);
     }
+    if (use_a2 && impl_->options.fault_slot == slot->index &&
+        (impl_->options.fault == Fault::RejectA2Dispatch ||
+         impl_->options.fault == Fault::RejectA2DispatchDeferred)) {
+        // Invalidate the actual command after encoding. The rejected block
+        // cannot update history, while the other slot still executes normally.
+        slot->input_buffer.Destroy();
+        ++impl_->stats.fault_injections;
+    }
     impl_->queue.Submit(1, &commands);
     submission.accepted = true;
+    const bool hold_scope = use_a2 && impl_->options.fault == Fault::HoldLastA2SubmissionScope &&
+                            impl_->options.fault_slot == slot->index;
+    if (hold_scope || (use_a2 && impl_->options.fault == Fault::InvalidCommandAfterSubmit &&
+                       impl_->options.fault_slot == slot->index)) {
+        // Reject an unaligned clear through the active validation scope only.
+        // This auxiliary encoder is never submitted. The real queue work
+        // succeeds, so its status cannot stand in for the scope result.
+        auto invalid = impl_->device.CreateCommandEncoder();
+        invalid.ClearBuffer(slot->input_buffer, 1, sizeof(float));
+        (void)invalid.Finish();
+        ++impl_->stats.fault_injections;
+    }
     if (timestamping) {
         ++impl_->stats.timestamp_submissions;
         submission.timestamp_future = slot->timestamp_readback.MapAsync(
@@ -3009,12 +3372,15 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
             state->queue.store(value, std::memory_order_release);
         },
         &submission);
-    if (impl_->options.fault == Fault::ForceLossAfterCompletionRegistration)
+    if (impl_->options.fault == Fault::ForceLossAfterCompletionRegistration &&
+        (!use_a2 || impl_->options.fault_slot == slot->index))
         impl_->device.ForceLoss(wgpu::DeviceLostReason::Unknown,
                                 "P1 loss after completion registration");
     for (unsigned index = 0; index < 3; ++index) {
+        // Under the test fault the final real callback is released by drain().
+        // The validation callback can report failure while that scope is pending.
         submission.scope_futures[index] = impl_->device.PopErrorScope(
-            Impl::callback_mode(),
+            hold_scope && index == 2 ? wgpu::CallbackMode::WaitAnyOnly : Impl::callback_mode(),
             [](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView,
                Impl::Submission::ScopeCallback* callback) {
                 auto* state = callback->submission;
@@ -3022,6 +3388,9 @@ bool DawnSharedIoProvider::submit_impl(const SlotResources& resources, SlotToken
                                    type == wgpu::ErrorType::NoError;
                 if (!clean)
                     state->scope_error.store(true, std::memory_order_release);
+                if (status == wgpu::PopErrorScopeStatus::Success &&
+                    type == wgpu::ErrorType::Validation)
+                    state->validation_error.store(true, std::memory_order_release);
                 state->scope_completed[callback->index].store(true, std::memory_order_release);
                 if (state->scopes_pending.fetch_sub(1, std::memory_order_acq_rel) == 1) {
                     state->scope.store(state->scope_error.load(std::memory_order_acquire) ? 2 : 1,
@@ -3054,7 +3423,8 @@ void DawnSharedIoProvider::service_until(std::uint64_t deadline_ns) noexcept {
             : std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadline_ns));
     (void)impl_->wait_for_queue_callbacks(deadline);
     for (auto* slot : impl_->slots) {
-        if (impl_->options.fault == Fault::DelayCompletion &&
+        if ((impl_->options.fault == Fault::DelayCompletion ||
+             impl_->options.fault == Fault::RejectA2DispatchDeferred) &&
             impl_->options.fault_slot == slot->index) {
             continue;
         }
@@ -3065,8 +3435,7 @@ void DawnSharedIoProvider::service_until(std::uint64_t deadline_ns) noexcept {
             // retire the handle before refresh can consume any callback evidence.
             if (slot->submission.readback.load(std::memory_order_acquire) != 1)
                 continue;
-            SlotResources resources{};
-            resources.opaque = slot;
+            auto resources = impl_->lifecycle_resources(*slot);
             retire_slot(resources);
             ++impl_->stats.fault_injections;
         }
@@ -3079,40 +3448,42 @@ void DawnSharedIoProvider::service_until(std::uint64_t deadline_ns) noexcept {
 }
 
 bool DawnSharedIoProvider::drain() noexcept {
-    if (impl_ && impl_->options.fault == Fault::FirstDrainFailure && !impl_->drain_fault_consumed) {
+    if (!impl_)
+        return true;
+    impl_->accepting = false;
+    ++impl_->stats.drain_calls;
+    if (impl_->options.fault == Fault::FirstDrainFailure && !impl_->drain_fault_consumed) {
         impl_->drain_fault_consumed = true;
         impl_->reusable = false;
         ++impl_->stats.failed_drains;
         ++impl_->stats.fault_injections;
         return false;
     }
-    if (!impl_)
-        return true;
-    impl_->accepting = false;
-    ++impl_->stats.drain_calls;
-    const auto budget = impl_->options.drain_budget_ns;
-    const auto limit = budget == 0 || budget > static_cast<std::uint64_t>(
-                                                   std::chrono::nanoseconds(kDrainLimit).count())
-                           ? std::chrono::nanoseconds(kDrainLimit)
-                           : std::chrono::nanoseconds(budget);
-    const auto deadline = std::chrono::steady_clock::now() + limit;
+    const auto deadline = impl_->drain_deadline();
     impl_->fence_a2_history();
     const bool callbacks_settled = impl_->pump_until_completion(
         [&] {
-            if (!impl_->a2_history_settled())
+            if (impl_->reset_pending() || !impl_->a2_history_settled())
                 return false;
-            if (impl_->a2 && impl_->a2->timed_out_map) {
-                auto& map = *impl_->a2->timed_out_map;
+            if (impl_->a2 && impl_->a2->position_map) {
+                auto& map = *impl_->a2->position_map;
                 // Pair with the map callback's release-store before dropping
                 // the buffer or allowing a new A2 operation.
-                const auto status = map.status->load(std::memory_order_acquire);
+                const auto status = map.status.load(std::memory_order_acquire);
                 if (status == 0)
                     return false;
                 if (status == 1)
                     map.readback.Unmap();
-                impl_->a2->timed_out_map.reset();
+                impl_->a2->position_map.reset();
             }
             for (const auto* slot : impl_->slots) {
+                if (impl_->options.fault == Fault::HoldLastA2SubmissionScope &&
+                    impl_->options.fault_slot == slot->index && slot->submission.accepted &&
+                    slot->submission.a2_block &&
+                    !slot->submission.scope_completed[2].load(std::memory_order_acquire)) {
+                    wgpu::FutureWaitInfo last{slot->submission.scope_futures[2], false};
+                    (void)impl_->instance.WaitAny(1, &last, 0);
+                }
                 if (slot->submission.accepted &&
                     (slot->submission.queue.load(std::memory_order_acquire) == 0 ||
                      slot->submission.scope.load(std::memory_order_acquire) == 0 ||
@@ -3137,8 +3508,8 @@ bool DawnSharedIoProvider::drain() noexcept {
     const bool physically_drained =
         callbacks_settled &&
         impl_->a2_history.load(std::memory_order_acquire) == Impl::HistoryFence::Idle;
-    for (auto* slot : impl_->slots)
-        impl_->refresh(*slot, physically_drained);
+    // On timeout even a clean, unconsumed readback must stay quarantined.
+    // Only the bounded publication pass below can transfer any terminal.
     if (!physically_drained) {
         ++impl_->stats.failed_drains;
         // A deadline is not retirement evidence. Destroying the device asks
@@ -3152,15 +3523,35 @@ bool DawnSharedIoProvider::drain() noexcept {
         }
         return false;
     }
+    // Each scope callback owns its batch and never touches provider storage.
+    // Collect late ones for a bounded time, but never pin memory for them.
+    // The provider cannot resume while one is still missing.
+    const auto drained_at = std::chrono::steady_clock::now();
+    impl_->pump_until(
+        [&] { return impl_->error_scopes->remaining.load(std::memory_order_acquire) == 0; },
+        drained_at + std::min<std::chrono::nanoseconds>(kScopeGrace, (deadline - drained_at) / 2));
 
     const bool terminals_published = impl_->pump_until_completion(
         [&] {
-            bool complete = true;
-            for (auto* slot : impl_->slots) {
-                impl_->refresh(*slot, true);
-                complete = complete && !slot->submission.accepted;
-            }
-            return complete;
+            // Physical slots may be in reverse stream order. A published
+            // terminal can unblock a slot already visited in this pass.
+            // Back off only when no terminal was published.
+            bool pending, published;
+            do {
+                pending = published = false;
+                for (auto* slot : impl_->slots) {
+                    if (!slot->submission.accepted)
+                        continue;
+                    if (std::chrono::steady_clock::now() >= deadline)
+                        return false;
+                    impl_->refresh(*slot, true, deadline);
+                    if (slot->submission.accepted)
+                        pending = true;
+                    else
+                        published = true;
+                }
+            } while (pending && published && std::chrono::steady_clock::now() < deadline);
+            return !pending;
         },
         deadline);
     if (!terminals_published) {
@@ -3190,6 +3581,11 @@ bool DawnSharedIoProvider::drain() noexcept {
             impl_->instance.ProcessEvents();
         }
     }
+    if (std::chrono::steady_clock::now() >= deadline) {
+        ++impl_->stats.failed_drains;
+        impl_->reusable = false;
+        return false;
+    }
     // A clean drain is also the provider's quiescent resume boundary. The
     // arena owns epoch/slot retirement and will reject new submissions while
     // it is retiring; once it explicitly reprimes, retaining these prepared
@@ -3213,7 +3609,9 @@ bool DawnSharedIoProvider::device_lost() const noexcept {
 
 bool DawnSharedIoProvider::can_resume_after_drain() const noexcept {
     if (!impl_ || !impl_->reusable || !impl_->accepting || impl_->device_destroyed ||
-        (impl_->a2 && impl_->a2->timed_out_map) || device_lost())
+        impl_->reset_pending() ||
+        impl_->error_scopes->remaining.load(std::memory_order_acquire) != 0 ||
+        (impl_->a2 && (a2_failed() || impl_->a2->position_map)) || device_lost())
         return false;
     for (const auto* slot : impl_->slots) {
         if (slot == nullptr || slot->submission.accepted)
@@ -3236,6 +3634,11 @@ DawnSharedIoProvider::Stats DawnSharedIoProvider::stats() const noexcept {
     if (!impl_)
         return Stats{};
     auto result = impl_->stats;
+    result.pending_error_scopes = impl_->error_scopes->remaining.load(std::memory_order_acquire);
+    result.captured_validation_errors =
+        impl_->error_scopes->validation_errors.load(std::memory_order_relaxed);
+    result.uncaptured_error_generation =
+        impl_->uncaptured_error_generation.load(std::memory_order_acquire);
     // The callback stores both values before its release-store of device_lost,
     // so they are read only once that flag is observed and are never torn.
     if (impl_->device_lost.load(std::memory_order_acquire)) {
@@ -3269,6 +3672,7 @@ SharedIoProviderIdentity DawnSharedIoProvider::provider_identity() const noexcep
         identity.native_runtime_name = adapter.native_runtime_name;
         identity.native_runtime_backend = adapter.native_runtime_backend;
         identity.native_runtime_registry_id = adapter.native_runtime_registry_id;
+        identity.native_runtime_device_id = adapter.native_runtime_device_id;
         identity.authenticated =
             !identity.provider_revision.empty() && !identity.adapter_name.empty() &&
             !identity.adapter_backend.empty() && identity.adapter_vendor_id != 0;
@@ -3313,6 +3717,10 @@ DawnSharedIoProvider::StorageKind DawnSharedIoProvider::storage_kind() const noe
 
 std::uint64_t DawnSharedIoProvider::device_owner_generation() const noexcept {
     return impl_ ? impl_->device_owner_generation : 0;
+}
+
+std::shared_ptr<const bool> DawnSharedIoProvider::alive() const noexcept {
+    return impl_ ? impl_->alive : nullptr;
 }
 
 std::uint64_t DawnSharedIoProvider::a2_program_generation() const noexcept {
@@ -3431,6 +3839,14 @@ GpuAdapterFacts probe_adapter_facts() {
         facts.adapter_found = false;
     }
     return facts;
+}
+
+std::string DawnSharedIoProvider::linked_dawn_revision() {
+#if defined(PULP_GPU_RUNTIME)
+    return gpu_runtime::native_dawn_revision();
+#else
+    return revision(dawn::native::GetProcs().version);
+#endif
 }
 
 std::string DawnSharedIoProvider::dawn_revision() const {

@@ -54,7 +54,7 @@ inline constexpr std::string_view kA2Wgsl = R"WGSL(
 
 fn leaky_relu(x: f32) -> f32 { return max(x, 0.01 * x); }
 
-const tile_size = 64u;
+const tile_size: u32 = 64u;
 
 @compute @workgroup_size(tile_size)
 fn main(@builtin(local_invocation_index) lane: u32) {
@@ -145,9 +145,12 @@ fn main(@builtin(local_invocation_index) lane: u32) {
 
 // Specialize the private arrays for Lite and Full at prepare time. A constant
 // tile loop bound also makes uniform barrier control flow explicit to WGSL.
+// Invalid model metadata has no shader specialization.
 inline std::string a2_shader_source(const A2ProgramSpec& spec) {
-    std::string source = "const c = " + std::to_string(a2_channels(spec.kind)) +
-                         "u; const frames = " + std::to_string(spec.block_size) + "u;\n";
+    if (!validate_a2_spec(spec).accepted())
+        return {};
+    std::string source = "const c: u32 = " + std::to_string(a2_channels(spec.kind)) +
+                         "u; const frames: u32 = " + std::to_string(spec.block_size) + "u;\n";
     source += kA2Wgsl;
     return source;
 }

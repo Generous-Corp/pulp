@@ -935,7 +935,10 @@ lifting the mouse off a knob) leaves a `begin_gesture` with no matching
 (VST3 `beginEdit` with no `endEdit`, and the equivalent for AU/CLAP). The
 adapter's editor-teardown path (VST3 `IPlugView::removed()`, an AU view
 controller's teardown) must call `StateStore::release_open_gestures()`
-**before** it tears the view down, so every host begin-edit is balanced.
+**before** it tears the view down, so every host begin-edit is balanced. Only
+VST3 does so today. In an AU editor do not make that call while holding the
+owner's teardown lease: a host that disposes of the unit from the callback
+would wait on the lease forever.
 The store tracks open gestures itself and keeps begin/end 1:1 (a duplicate
 begin is suppressed, a stray end is a no-op); it also resets that tracking
 whenever `set_gesture_callbacks()` is reinstalled, so an editor that clears
@@ -1453,11 +1456,9 @@ closing a project the host believed was clean.
 `Processor::flag_state_dirty()` raises that edge. It is an atomic with the same
 shape as `flag_latency_changed()` / `flag_note_names_changed()` — safe to call
 from `process()`, though an editor or a file load on the main thread is the
-usual caller. The adapter republishes it by whatever route the format
-sanctions; the VST3 adapter is wired (`IComponentHandler2::setDirty(true)`,
-delivered on its main-thread drain), CLAP's equivalent is
-`clap_host_state::mark_dirty`, and the other adapters do not consume the flag
-today — raising it there is harmless but inert.
+usual caller. VST3, CLAP, AU v2, AU v3 and the standalone app deliver it; AAX
+and LV2 do not consume it. `docs/guides/formats.md`, "Marking unsaved state",
+lists what each host is told and when a flag is dropped.
 
 The habit worth forming: whenever an editor writes something that only exists
 in the plugin's own state payload, raise the flag in the same code path. It is
@@ -4478,10 +4479,11 @@ than cache them. Replace the default window with
 
 ## Tests render offscreen by default; a visible window is opt-in
 
-ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set from the root
-`CMakeLists.txt` through a `TEST_INCLUDE_FILES` script, honoring a value the
-caller already exported). Under it the window hosts, popup panels and test
-fixtures order their window in through `pulp::platform::order_in_window`
+ctest runs every test with `PULP_TEST_OFFSCREEN=1` (set by
+`tools/cmake/PulpTestOffscreen.cmake`, honoring a value the caller already
+exported). CTest forwards the settings under Vellum's names for Vellum
+popup panels and test fixtures that read them. Pulp window hosts, popup panels
+and test fixtures order their windows in through `pulp::platform::order_in_window`
 (`core/platform/include/pulp/platform/test_visibility.hpp`): the window is
 fully transparent, click-through, ordered back and never activates the app, so
 compositing, occlusion and drawable acquisition stay real but nothing reaches

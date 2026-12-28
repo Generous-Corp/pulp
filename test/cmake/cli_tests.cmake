@@ -34,6 +34,12 @@ target_include_directories(pulp-test-cli-ui-command PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/core/runtime/include)
 target_link_libraries(pulp-test-cli-ui-command PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(pulp-test-cli-ui-command PRIVATE pulp::runtime)
+get_target_property(_pulp_cli_ui_links pulp-test-cli-ui-command LINK_LIBRARIES)
+if(NOT "${_pulp_cli_ui_links}" MATCHES "pulp::runtime")
+    message(FATAL_ERROR
+        "pulp-test-cli-ui-command must link pulp::runtime for runtime headers")
+endif()
 catch_discover_tests(pulp-test-cli-ui-command
     PROPERTIES LABELS "cli;ui")
 
@@ -750,7 +756,7 @@ target_include_directories(pulp-test-cli-fetchcontent-cache PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/tools/cli)
 target_link_libraries(pulp-test-cli-fetchcontent-cache PRIVATE
-    Catch2::Catch2WithMain)
+    Catch2::Catch2WithMain pulp::runtime)
 catch_discover_tests(pulp-test-cli-fetchcontent-cache)
 
 # Version-pinned SDK tarball filename helper.
@@ -760,12 +766,13 @@ catch_discover_tests(pulp-test-cli-fetchcontent-cache)
 add_executable(pulp-test-cli-sdk-tarball-filename
     test_cli_sdk_tarball_filename.cpp
     ${CMAKE_SOURCE_DIR}/tools/cli/sdk_cache_paths.cpp
+    ${CMAKE_SOURCE_DIR}/tools/cli/shell_quote.cpp
 )
 target_include_directories(pulp-test-cli-sdk-tarball-filename PRIVATE
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/tools/cli)
 target_link_libraries(pulp-test-cli-sdk-tarball-filename PRIVATE
-    Catch2::Catch2WithMain)
+    pulp::platform Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-cli-sdk-tarball-filename)
 
 # `pulp sdk available` page walk, release filter and page cap against a fake
@@ -799,7 +806,7 @@ add_executable(pulp-test-sdk-distribution-guard
     test_sdk_distribution_guard.cpp
     ${CMAKE_SOURCE_DIR}/tools/cli/sdk_distribution_guard.cpp)
 target_include_directories(pulp-test-sdk-distribution-guard PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pulp-test-sdk-distribution-guard PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(pulp-test-sdk-distribution-guard PRIVATE pulp::runtime Catch2::Catch2WithMain)
 catch_discover_tests(pulp-test-sdk-distribution-guard)
 
 # CLI package commands: local-only tests for target/search/list/

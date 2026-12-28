@@ -84,6 +84,16 @@ PulpAUMidiProcessor::PulpAUMidiProcessor(AudioComponentInstance ci,
     // notification, wired once through the shared AU v2 bridge.
     wire_host_parameter_bridge(store_, GetComponentInstance(),
                                        ui_push_listener_);
+    state_dirty_.start(*processor_, [this] {
+        // A PresentPreset notice during a gesture can end the host's
+        // automation write, so take() waits a while for it to close.
+        if (!state_dirty_.take(store_.open_gesture_count() != 0))
+            return;
+        // Apple documents no "state changed" notice. ClassInfo is the saved
+        // state; some hosts act only on PresentPreset.
+        PropertyChanged(kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
+        PropertyChanged(kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0);
+    });
     parameter_display_names_.start(
         store_, [this](state::ParamID id) {
             PropertyChanged(
@@ -320,6 +330,11 @@ OSStatus PulpAUMidiProcessor::Reset(AudioUnitScope inScope, AudioUnitElement inE
     const auto result = MusicDeviceBase::Reset(inScope, inElement);
     block_timing_.mark_discontinuity();
     return result;
+}
+
+void PulpAUMidiProcessor::PreDestructor() {
+    state_dirty_.stop();
+    MusicDeviceBase::PreDestructor();
 }
 
 void PulpAUMidiProcessor::Cleanup()

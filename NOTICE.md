@@ -63,10 +63,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-JSX/TSX parser used by `tools/import-design/jsx-runtime/jsx-contract-audit.mjs`
-to extract source contracts for import validation. npm-installed for import
-tooling; not bundled into Pulp's C++ runtime.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -74,6 +70,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+JSX/TSX parser used by `tools/import-design/jsx-runtime/jsx-contract-audit.mjs`
+to extract source contracts for import validation. npm-installed for import
+tooling; not bundled into Pulp's C++ runtime.
 
 ---
 
@@ -241,10 +241,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-CSS parser and lexer validator used by `tools/import-design/jsx-runtime/
-jsx-contract-audit.mjs` to normalize style values for import validation.
-npm-installed for import tooling; not bundled into Pulp's C++ runtime.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -252,6 +248,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+CSS parser and lexer validator used by `tools/import-design/jsx-runtime/
+jsx-contract-audit.mjs` to normalize style values for import validation.
+npm-installed for import tooling; not bundled into Pulp's C++ runtime.
 
 ---
 
@@ -375,9 +375,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-Optional native no-JS glTF/GLB parser, fetched only when
-`PULP_ENABLE_SCENE3D=ON`.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -385,6 +382,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Optional native no-JS glTF/GLB parser, fetched only when
+`PULP_ENABLE_SCENE3D=ON`.
 
 ---
 
@@ -1292,8 +1292,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-MkDocs plugin for navigation ordering. Executed at build time only.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1301,6 +1299,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+MkDocs plugin for navigation ordering. Executed at build time only.
 
 ---
 
@@ -1320,8 +1320,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-MkDocs plugin that injects git-revision dates. Build-time only.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1329,6 +1327,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+MkDocs plugin that injects git-revision dates. Build-time only.
 
 ---
 
@@ -1348,9 +1348,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-MkDocs Material theme. CSS, JS, SVG icons, and search worker from this
-theme are redistributed in the generated docs site (generouscorp.com/pulp/).
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
@@ -1358,6 +1355,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+MkDocs Material theme. CSS, JS, SVG icons, and search worker from this
+theme are redistributed in the generated docs site (generouscorp.com/pulp/).
 
 ---
 
@@ -1379,12 +1379,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-The `moonbase-cpp` header-only license-activation SDK. Fetched via
-FetchContent only when a developer opts into the Moonbase integration
-(`pulp add moonbase`); not part of Pulp's default dependency chain. Used by
-the `examples/moonbase-activation/` reference plugin. See
-`docs/guides/copyright-protection.md`.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1392,6 +1386,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The `moonbase-cpp` header-only license-activation SDK. Fetched via
+FetchContent only when a developer opts into the Moonbase integration
+(`pulp add moonbase`); not part of Pulp's default dependency chain. Used by
+the `examples/moonbase-activation/` reference plugin. See
+`docs/guides/copyright-protection.md`.
 
 ---
 
@@ -1723,9 +1723,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-Markdown extension bundle used by mkdocs-material (admonitions, tabs,
-superfences, highlight, emoji, etc.).
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1733,6 +1730,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Markdown extension bundle used by mkdocs-material (admonitions, tabs,
+superfences, highlight, emoji, etc.).
 
 ---
 
@@ -1782,10 +1782,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-Peer dependency of `@pulp/react` (packages/pulp-react). Plugin authors npm-
-install it themselves; Pulp never bundles `react` into its C++ tree or its
-shipped artifacts.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1793,6 +1789,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Peer dependency of `@pulp/react` (packages/pulp-react). Plugin authors npm-
+install it themselves; Pulp never bundles `react` into its C++ tree or its
+shipped artifacts.
 
 ---
 
@@ -1844,10 +1844,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-Reconciler runtime wrapped by `@pulp/react` (packages/pulp-react) to drive
-`pulp::view::WidgetBridge`. npm-installed alongside the package; never
-bundled into Pulp's C++ tree.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1855,6 +1851,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Reconciler runtime wrapped by `@pulp/react` (packages/pulp-react) to drive
+`pulp::view::WidgetBridge`. npm-installed alongside the package; never
+bundled into Pulp's C++ tree.
 
 ---
 
@@ -1874,10 +1874,6 @@ furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in
 all copies or substantial portions of the Software.
 
-Cooperative-scheduling runtime pulled in transitively by react-reconciler
-for `@pulp/react`. npm-installed alongside the package; never bundled
-into Pulp's C++ tree.
-
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -1885,6 +1881,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Cooperative-scheduling runtime pulled in transitively by react-reconciler
+for `@pulp/react`. npm-installed alongside the package; never bundled
+into Pulp's C++ tree.
 
 ---
 
@@ -2582,7 +2582,9 @@ Bernard van Gastel, Wesley Janssen, Tanja Lange, Peter Schwabe, and
 Sjaak Smetsers.
 
 Public domain (the TweetNaCl authors disclaim all copyright; see
-https://tweetnacl.cr.yp.to/). Used for Ed25519 sign/verify per RFC 8032,
+https://tweetnacl.cr.yp.to/).
+
+Used for Ed25519 sign/verify per RFC 8032,
 wired into `pulp::runtime::ed25519_*` for Sparkle appcast signatures
 and signed node/package metadata. `randombytes()` is supplied by
 `core/runtime/src/crypto.cpp` and routes to the runtime's mbedTLS

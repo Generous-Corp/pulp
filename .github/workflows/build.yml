@@ -195,6 +195,7 @@ jobs:
     # on-demand), or the required gate just starves on a different pool. See
     # planning/2026-07-06-ci-queue-saturation-watchdog.md.
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     outputs:
       provider: ${{ steps.resolve.outputs.provider }}
       matrix_json: ${{ steps.resolve.outputs.matrix_json }}
@@ -1922,6 +1923,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true') }}
     needs: [resolve-provider, classify]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 25
     outputs:
       matrix_json: ${{ steps.reuse.outputs.matrix_json }}
       build_required: ${{ steps.reuse.outputs.build_required }}
@@ -2205,6 +2207,9 @@ jobs:
       matrix: ${{ fromJSON(needs.protected-receipt-reuse.outputs.matrix_json || needs.resolve-provider.outputs.matrix_json || '{"include":[]}') }}
 
     runs-on: ${{ fromJSON(matrix.runs_on_json) }}
+    # Bounds the hosted legs. A self-hosted macOS leg ends earlier: its host
+    # stops a job after 120 minutes, and its slowest green run took 89.
+    timeout-minutes: 150
     # In a merge group only the macOS child is a required context; the Linux
     # child is advisory and the queue never waits on it. Without this, a red
     # advisory leg turns the whole run's conclusion to `failure` while every
@@ -2956,6 +2961,7 @@ jobs:
         run: npm ci --prefix tools/import-design/jsx-runtime --no-audit --no-fund
 
       - name: Configure
+        id: configure
         # On PR and Shipyard workflow_dispatch validation, skip the examples tree
         # (PulpDrums / PulpSynth / PulpMpeSynth / PulpPluck /
         # AraPitchTracker × VST3/AU/CLAP format variants — the heavy
@@ -3622,6 +3628,31 @@ jobs:
             1) exit 1 ;;  # a test this diff reaches failed on its own head
             2) echo "::warning title=pr-head-affected-tests::could not read the diff or the ctest inventory, so nothing was selected; this is not a verdict on the pull request" ;;
             *) echo "::error title=pr-head-affected-tests::selector exited $rc"; exit "$rc" ;;
+          esac
+
+      - name: Test the scripts this pull request reaches (contract lane)
+        # The contract lane has no build, so the step above cannot run. The
+        # script-driven tests need none: this runs those whose declared inputs
+        # the diff touches, and leaves the rest to the merge queue
+        # (tools/ci/pr_head_affected_tests.py, --configured-only).
+        id: pr_script_tests
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' && github.event_name == 'pull_request' && matrix.key == 'macos' && matrix.lane == 'contract' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gate_args="$(python3 tools/ci/ctest_gate_args.py \
+            --event-name "$GITHUB_EVENT_NAME" --runner-os "$RUNNER_OS")"
+          eval "$gate_args"
+          : "${label_exclude:?ctest gate arguments did not resolve}"
+          rc=0
+          python3 tools/ci/pr_head_affected_tests.py --configured-only \
+            --build-dir "$PULP_BUILD_DIR" --base HEAD^1 --head HEAD \
+            --budget-secs 180 --jobs 4 --label-exclude "$label_exclude" \
+            --junit-dir "$GITHUB_WORKSPACE/$PULP_BUILD_DIR/pr-script-junit" || rc=$?
+          case "$rc" in
+            0) ;;
+            2) echo "::warning title=pr-head-affected-tests::could not read the diff or the ctest inventory, so nothing was selected; this is not a verdict on the pull request" ;;
+            *) exit "$rc" ;;
           esac
 
       - name: Upload the affected-test summary (pull request head)
@@ -5028,6 +5059,7 @@ jobs:
     name: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]')) && (needs.resolve-provider.result != 'success' || needs.classify.result != 'success' || needs.classify.outputs.native_build_required != 'true') && 'macos' || 'macos-pr-unused' }}
     needs: [resolve-provider, classify]
     runs-on: ${{ fromJSON(vars.PULP_ALIAS_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
@@ -5155,6 +5187,7 @@ jobs:
     name: ${{ (((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.run_macos || inputs.pr_number != ''))) && (github.event.action != 'labeled' || (vars.PULP_MACOS_PR_GATING == 'true' && github.event.label.name == 'macos-ci' && github.event.sender.login == 'shipyard-local[bot]'))) || github.event_name == 'merge_group') && (needs.resolve-provider.result == 'success' && needs.classify.result == 'success' && needs.classify.outputs.native_build_required == 'true' && (needs.protected-receipt-reuse.result != 'success' || needs.protected-receipt-reuse.outputs.build_required == 'true') && needs.protected-receipt-reuse.outputs.macos_reused != 'true' && needs.cheap-first.outputs.verdict == 'block') && 'macos' || 'macos-cheap-first-unused' }}
     needs: [resolve-provider, classify, protected-receipt-reuse, cheap-first]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()
@@ -5177,6 +5210,7 @@ jobs:
     name: ${{ github.event_name == 'merge_group' && (needs.resolve-provider.result != 'success' || needs.classify.result != 'success' || needs.classify.outputs.native_build_required != 'true' || needs.protected-receipt-reuse.outputs.macos_reused == 'true') && 'macos' || 'macos-merge-unused' }}
     needs: [resolve-provider, classify, protected-receipt-reuse]
     runs-on: ${{ fromJSON(vars.PULP_PREAMBLE_RUNS_ON_JSON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
     if: >-
       (github.event_name != 'workflow_dispatch' || (inputs.local_proof != true && inputs.local_proof != 'true'))
       && !cancelled()

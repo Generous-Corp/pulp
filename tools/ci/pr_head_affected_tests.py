@@ -61,6 +61,14 @@ input could not be read. Local pre-push uses `--unbuilt-not-checked` to defer
 tests with unbuilt declared targets before CTest runs. Those deferrals leave
 the exit status unchanged. A failure whose batch report names a missing build
 artifact is also NOT CHECKED and returns 77 if nothing else failed.
+
+`--configured-only` is for the macOS lane that configures and does not build.
+It runs only the script-driven tests whose declared inputs the diff touches and
+that need no built target. A failing test whose command names a script in the
+checkout has to pass on the base to count; one that names no such script cannot
+be compared and counts. Only a
+failure or an unreadable input inventory fails the step; whatever did not run
+is left to the merge queue.
 """
 
 from __future__ import annotations
@@ -95,6 +103,8 @@ DEFAULT_BUDGET_SECS = 600
 # it defers the rest to the merge queue as before, never fails for time.
 ADMISSION_BUDGET_SECS = 2400
 PR_FAST_LABEL = "pr-fast"
+# Tiers with a step of their own on every macOS pull-request head.
+PR_HEAD_TIERS = frozenset({PR_FAST_LABEL, "pr-guard"})
 
 # A diff made only of these selects nothing extra: none of them is an input to
 # a test the projection could name, and the fast tier already reads them.
@@ -863,6 +873,32 @@ def junit_case_outputs(path: Path) -> dict[str, str]:
     return outputs
 
 
+def write_left_out(deferred: list[str], unbuilt: list[str]) -> None:
+    """Name every selected test this lane did not run on the job's summary page."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    lines = [f"- `{test}`: {why}" for tests, why in (
+        (deferred, "the time limit was reached"), (unbuilt, "needs a build")) for test in tests]
+    if not target or not lines:
+        return
+    with open(target, "a", encoding="utf-8") as out:
+        out.write("### Script tests not run on this pull request head\n\n"
+                  "The merge queue runs them.\n\n" + "\n".join(lines) + "\n\n")
+
+
+def select_configured(paths: list[str], names: dict[str, set[str]],
+                      root: Path = REPO_ROOT) -> dict:
+    """The tests a tree that was configured and not built can run for this diff."""
+    plan: dict = {"changed": len(paths), "mode": "configured-only", "families": {}, "tests": [],
+                  "reason": "script tests whose declared inputs the diff touches"}
+    try:
+        inputs = script_input_tests(paths, root)
+    except ScriptInputsError as exc:
+        plan["script_inputs_error"] = str(exc)
+        return plan
+    plan["tests"] = [t for t in inputs if t in names and not names[t] & PR_HEAD_TIERS]
+    return plan
+
+
 def declared_build_artifacts(build: Path) -> frozenset[str]:
     """Normalized absolute paths the build graph declares it produces.
 
@@ -1133,6 +1169,7 @@ def priority_count(plan: dict, tests: list[str]) -> int:
 # PULP_DIFF_SCOPED where it is registered, or its base re-run is believed.
 DIFF_SCOPED_TESTS = ("script-test-inputs-drift", "changed-surface-script-families-drift",
                      "hotspot-edit-guard")
+NO_CHECKOUT_FILE = "its command names no checkout file to take from the base"
 NOT_COMPARABLE = ("base verdict not comparable (diff-scoped check): its base re-run sees an "
                   "empty diff and passes by construction")
 
@@ -1178,7 +1215,7 @@ def label_base_failures(build: Path, failed: list[str], base_ref: str) -> dict[s
         elif executable is not None and executable.resolve().is_relative_to(build.resolve()):
             verdicts[name] = (False, "a compiled test; its binary comes from this build")
         elif not any("{repo}" in arg for arg in entry["argv"][1:]):
-            verdicts[name] = (False, "its command names no checkout file to take from the base")
+            verdicts[name] = (False, NO_CHECKOUT_FILE)
         else:
             scripts.append(entry)
     if scripts:
@@ -1320,6 +1357,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--unbuilt-not-checked", action="store_true",
                         help="defer tests with unbuilt declared targets and report failures "
                              "caused by missing build artifacts as NOT CHECKED (local pre-push)")
+    parser.add_argument("--configured-only", action="store_true",
+                        help="the tree was configured, not built: run only the script tests "
+                             "whose declared inputs the diff touches")
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
     parser.add_argument("--check-diff-scoped", action="store_true",
                         help="only check that the diff-scoped checks carry PULP_DIFF_SCOPED")
@@ -1327,6 +1367,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="one test name per line that this configure retired instead "
                              "of registering; a retired check is not required to run")
     args = parser.parse_args(argv)
+    args.unbuilt_not_checked |= args.configured_only
+    where, elsewhere = ("here", "the merge queue") if args.configured_only else ("locally", "CI")
 
     build = args.build_dir.resolve()
     retired: frozenset[str] = frozenset()
@@ -1362,7 +1404,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pr-head-affected-tests: cannot read the diff or the ctest inventory: {exc}",
               file=sys.stderr)
         return 2
-    plan = select(build, paths, names, changes=changes)
+    plan = (select_configured(paths, names) if args.configured_only
+            else select(build, paths, names, changes=changes))
     print(f"pr-head-affected-tests: {len(plan['tests'])} extra test(s); mode={plan['mode']} "
           f"({plan['reason']}); rebuilt-binary-tests={plan.get('rebuilt_binaries', 0)}; "
           f"families={plan['families']}", flush=True)
@@ -1415,7 +1458,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pr-head-affected-tests: cannot read test prerequisites: {exc}", file=sys.stderr)
             return 2
     for test, targets in sorted(deferred_targets.items()):
-        print(f"NOT CHECKED locally: {test} (needs targets {', '.join(sorted(targets))} built; CI runs it)",
+        print(f"NOT CHECKED {where}: {test} (needs targets {', '.join(sorted(targets))} built; {elsewhere} runs it)",
               flush=True)
     runnable = [test for test in tests if test not in deferred_targets]
     if runnable:
@@ -1430,8 +1473,9 @@ def main(argv: list[str] | None = None) -> int:
     unbuilt: dict[str, str] = dict(results.get("unbuilt", {}))
     for test, artifact in sorted(unbuilt.items()):
         print(f"pr-head-affected-tests: NOT CHECKED (unbuilt prerequisite): {test} needs "
-              f"{artifact}, which this tree has not built; build it or let CI run it.")
+              f"{artifact}, which this tree has not built; build it or let {elsewhere} run it.")
     pre_existing: list[str] = []
+    uncompared: set[str] = set()
     if results["failed"]:
         try:
             verdicts = label_base_failures(build, results["failed"], args.base)
@@ -1447,6 +1491,8 @@ def main(argv: list[str] | None = None) -> int:
                       f"on the base too — not caused by this pull request ({why})")
             else:
                 print(f"pr-head-affected-tests: {test}: {why}")
+                if why == NO_CHECKOUT_FILE:
+                    uncompared.add(test)
         results["failed"] = [t for t in results["failed"] if t not in pre_existing]
     # A merge-only check the budget pushed out has not run anywhere yet, so it
     # fails the step. An ordinary affected test is deferred to the merge queue.
@@ -1513,6 +1559,8 @@ def main(argv: list[str] | None = None) -> int:
               f"tests): {shown}{f' and {more} more' if more > 0 else ''}")
         print(f"::warning title=pr-head-affected-tests::{len(deferred)} affected test(s) deferred "
               f"to merge queue (budget spent): {', '.join(deferred[:10])}")
+    if args.configured_only:
+        write_left_out(deferred, sorted({*deferred_targets, *unbuilt}))
     if results["notrun"]:
         shown = ", ".join(results["notrun"][:40])
         more = len(results["notrun"]) - 40
@@ -1524,13 +1572,15 @@ def main(argv: list[str] | None = None) -> int:
         message = (f"test={test}; evidence={annotation_escape(evidence)}; cause_class=CTEST_FAILURE; "
                    f"reproduce=`{reproduce}`; safe_to_auto_apply=no; "
                    f"verify=`{reproduce}` passes")
+        if test in uncompared:
+            message = f"{test} may already fail on main; check main first. {message}"
         print(f"::error title=pr-head-affected-tests::{message}")
     if (results["failed"] or blocking or excluded_required
             or plan.get("empty_required_families") or inputs_error
             or missing_required or unexecuted_required):
         return 1
     # Nothing failed, but a test could not run: not a pass, and not a failure.
-    return NOT_CHECKED if unbuilt else 0
+    return NOT_CHECKED if unbuilt and not args.configured_only else 0
 
 
 if __name__ == "__main__":

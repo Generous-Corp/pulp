@@ -109,9 +109,9 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     // causal history resident in the program, contiguous submit sequences.
     std::unique_ptr<SharedIoPreparedProgram>
     make_wavenet_program(const WavenetProgramSpec& spec) noexcept;
-    // CPU fallback for the provider-owned A2 causal program. This uses the
-    // scalar oracle with persistent per-stream history and the same contiguous
-    // block ordering as the planned Dawn A2 program. Its causal state resets on
+    // One mono stream per arena-owned program. Reject other instance counts
+    // because the arena identifies a single stream, with contiguous blocks
+    // across all its slots. The scalar reference's causal state resets on
     // prepare, runtime reprime, and release. Explicit next-position seeding is
     // deferred with Dawn A2 and is separate from Dawn WaveNet reset_history().
     std::unique_ptr<SharedIoPreparedProgram> make_a2_program(const A2ProgramSpec& spec) noexcept;
@@ -138,6 +138,9 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
     bool device_lost() const noexcept override;
     bool can_resume_after_drain() const noexcept override;
     SharedIoProviderIdentity provider_identity() const noexcept override;
+    const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
+        return &calibration_identity_;
+    }
     SharedIoProviderCapabilities provider_capabilities() const noexcept override;
     bool drain() noexcept override;
 
@@ -157,6 +160,7 @@ class CpuSharedIoArenaProvider final : public SharedIoArenaProvider {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    const SharedIoProviderIdentity calibration_identity_;
 };
 
 struct CpuSharedIoConvolutionSessionOptions {

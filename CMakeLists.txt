@@ -8,7 +8,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMacOsArch.cmake)  # macOS ar
 include(${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpMinOs.cmake)
 
 project(Pulp
-    VERSION 1.314.0
+    VERSION 1.322.0
     DESCRIPTION "Cross-platform audio plugin and application framework"
     HOMEPAGE_URL "https://github.com/Generous-Corp/pulp"
     LANGUAGES CXX C
@@ -402,6 +402,9 @@ if(MSVC)
     # target-locally after this directory option and remain exception-free.
     add_compile_options(
         "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:/EHsc>"
+        # Read sources, and store string literals, as UTF-8. Otherwise MSVC uses
+        # the machine's code page, and "\u2014" is not the text Pulp expects.
+        "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/utf-8>"
         "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/W4>"
         "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:/wd4100>")
 else()
@@ -874,15 +877,9 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             "For a stripped build set -DPULP_PROFILE=release (tools/cmake/PulpProfiles.cmake).")
     endif()
     enable_testing()
-    # ctest runs every registered test with PULP_TEST_OFFSCREEN=1 unless the
-    # caller already set it, so window hosts present into a transparent,
-    # non-activating window instead of on the user's screen. A caller opts in
-    # to visible windows with PULP_TEST_SHOW_WINDOWS=1 (see
-    # pulp/platform/test_visibility.hpp).
-    file(WRITE "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake"
-        "if(NOT DEFINED ENV{PULP_TEST_OFFSCREEN})\n    set(ENV{PULP_TEST_OFFSCREEN} 1)\nendif()\n")
+    # Tests keep their windows off the user's screen.
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
-        "${CMAKE_BINARY_DIR}/pulp_test_offscreen.cmake")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestOffscreen.cmake")
     # No test's temporary repository starts background git maintenance.
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/cmake/PulpTestGitMaintenance.cmake")
@@ -923,7 +920,8 @@ if(PULP_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         # manifest an earlier configure left behind.
         set_tests_properties(pulp.vellum-closure-boundary PROPERTIES
             FIXTURES_SETUP pulp-vellum-closure-manifest
-            LABELS "pr")
+            LABELS "pr"
+            RESOURCE_LOCK pulp_python_heavy_selftests)
         if(NOT _pulp_closure_retired)
             add_test(NAME pulp.vellum-closure-gate
                 COMMAND "${Python3_EXECUTABLE}"

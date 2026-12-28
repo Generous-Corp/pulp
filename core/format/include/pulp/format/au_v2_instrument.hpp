@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pulp/format/detail/main_thread_timer.hpp>
 #include <pulp/runtime/alive_token.hpp>
 
 // The AU v2 instrument adapter wraps Apple's AudioUnitSDK (Apple-only,
@@ -129,6 +130,10 @@ public:
 
     OSStatus Initialize() override;
     void Cleanup() override;
+    /// The last call before a host disposes of the unit, on whichever thread
+    /// it uses: the unsaved-state check on the main thread ends here, before
+    /// Cleanup() and the destructors take the unit apart under it.
+    void PreDestructor() override;
 
     /// A host reset breaks the timeline the Processor last saw, so the next
     /// observed block reports `ProcessContext::timing.discontinuity`.
@@ -207,6 +212,10 @@ public:
 
     OSStatus SaveState(CFPropertyListRef* outData) override;
     OSStatus RestoreState(CFPropertyListRef plist) override;
+    /// One check of Processor::flag_state_dirty(), as the paced poll makes it.
+    void publish_state_dirty() {
+        state_dirty_.poll();
+    }
 
     bool SupportsTail() override;
     Float64 GetTailTime() override;
@@ -289,6 +298,7 @@ private:
     // (never from the render thread). Kept alive for the adapter's lifetime.
     state::ListenerToken ui_push_listener_;
     ParameterDisplayNamePublisher parameter_display_names_;
+    detail::StateDirtyWatch state_dirty_;
 
     // Lock-free MIDI note input (single producer = host MIDI/render thread via
     // HandleNoteOn/Off; single consumer = Render). No audio-thread mutex.

@@ -793,10 +793,11 @@ python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 It reads the release read-only (`--ghread` routes the API calls through the
 `ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
 downloads the SDK and gpu-runtime archives into a temporary directory and hashes
-them (never extracting), dereferences the tag to its commit, and hashes
+them (it unpacks only the SDK, for its manifest digest), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
-`SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. The release must be immutable and
+`SHA256SUMS` or the archive's own checksum file (`vellum-gpu-runtime.sha256` for
+darwin-arm64, `vellum-gpu-runtime-<platform>.sha256` for the others). It refuses if
+none lists the archive, two disagree, or a platform's file omits its archive. The release must be immutable and
 GitHub's per-asset SHA-256 digests must agree with the published checksums. The
 reviewer still verifies release authorship. Drop `--dry-run` after the preview
 passes to write the coordinated pin. Only after every check passes does it
@@ -912,7 +913,10 @@ pins the manifest format (v3 records each file's owner-execute bit): a change to
 file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
 for the current pin. It reads the release, requires every other field to match
 it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
-lacks the field. Rules that keep the anchor honest:
+lacks the field. `--check` writes nothing and fails unless every pin matches the
+immutable release, anchors included; `vellum-pin-check.yml` runs main's copy of it
+on each pull request that changes `pulp.lock`, and refuses a dropped platform
+unless the pull request has the label `vellum-platform-removal`. Rules that keep the anchor honest:
 - **One layout check.** `staging_layout_error` is shared by the stager, the updater and
   installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
   name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,

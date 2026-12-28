@@ -2,18 +2,17 @@
 
 #import <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 
 // Dawn's native Metal API is not exported by Vellum's provider library, the
-// device layer of a Vellum-UI tree; there the device is found by name.
+// device layer of a Vellum-UI tree.
 #if !defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
 #include "dawn/native/MetalBackend.h"
 #endif
+#include "webgpu/webgpu_cpp.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <cstring>
-#include <iomanip>
-#include <optional>
-#include <sstream>
 #include <string>
 
 namespace pulp::gpu_audio::detail {
@@ -24,12 +23,6 @@ std::string utf8_name(NSString* value) {
         return {};
     const char* utf8 = value.UTF8String;
     return utf8 != nullptr ? std::string(utf8) : std::string{};
-}
-
-std::string registry_revision(std::uint64_t registry_id) {
-    std::ostringstream stream;
-    stream << "metal-registry-" << std::hex << std::nouppercase << registry_id;
-    return stream.str();
 }
 
 struct PciIdentity {
@@ -58,119 +51,98 @@ std::uint64_t registry_property(io_registry_entry_t entry, CFStringRef key) {
     return result;
 }
 
-std::optional<PciIdentity> pci_identity(id<MTLDevice> device) {
-    if (device == nil || device.registryID == 0)
-        return std::nullopt;
+// The node that carries the PCI identity, or IO_OBJECT_NULL. The caller releases it.
+io_registry_entry_t accelerator_parent(id<MTLDevice> device) {
+    if (device.registryID == 0)
+        return IO_OBJECT_NULL;
     CFMutableDictionaryRef matching = IORegistryEntryIDMatching(device.registryID);
     if (matching == nullptr)
-        return std::nullopt;
+        return IO_OBJECT_NULL;
     const io_registry_entry_t accelerator =
         IOServiceGetMatchingService(kIOMainPortDefault, matching);
     if (accelerator == IO_OBJECT_NULL)
-        return std::nullopt;
+        return IO_OBJECT_NULL;
     io_registry_entry_t parent = IO_OBJECT_NULL;
-    const kern_return_t parent_status =
+    const kern_return_t status =
         IORegistryEntryGetParentEntry(accelerator, kIOServicePlane, &parent);
     IOObjectRelease(accelerator);
-    if (parent_status != KERN_SUCCESS || parent == IO_OBJECT_NULL)
-        return std::nullopt;
-    const PciIdentity result{registry_property(parent, CFSTR("vendor-id")),
-                             registry_property(parent, CFSTR("device-id"))};
-    IOObjectRelease(parent);
-    if (result.vendor_id == 0)
-        return std::nullopt;
+    return status == KERN_SUCCESS ? parent : IO_OBJECT_NULL;
+}
+
+// Each ID is reported on its own: one that was read still counts when the
+// other lookup gave nothing.
+PciIdentity pci_identity(id<MTLDevice> device, const NativeLookupsForTesting& planted) {
+    const io_registry_entry_t parent = accelerator_parent(device);
+    const auto read = [&](CFStringRef key, const std::optional<std::uint64_t>& value) {
+        if (value)
+            return *value;
+        return parent == IO_OBJECT_NULL ? std::uint64_t{0} : registry_property(parent, key);
+    };
+    const PciIdentity result{read(CFSTR("vendor-id"), planted.vendor_id),
+                             read(CFSTR("device-id"), planted.device_id)};
+    if (parent != IO_OBJECT_NULL)
+        IOObjectRelease(parent);
     return result;
 }
 
-NativeRuntimeIdentity observe_native_metal_device_impl(id<MTLDevice> device,
-                                                       std::string_view selected_name,
-                                                       std::uint64_t selected_vendor_id,
-                                                       std::uint64_t selected_device_id) noexcept {
-    NativeRuntimeIdentity identity;
-    if (device == nil || selected_vendor_id != 0x106b || selected_name.empty() ||
-        utf8_name(device.name) != selected_name || device.registryID == 0)
-        return identity;
+// The Metal device behind a Dawn device, using only the public WebGPU API.
+// Metal draws into a layer through the device set on it, so Dawn gives a layer
+// its own device when a surface is configured. This layer is new, has no device
+// before that, belongs to no window and is never drawn. A configure error
+// leaves it without a device; the caller holds the error scope.
+id<MTLDevice> metal_device_through_surface(const wgpu::Device& device) {
+    CAMetalLayer* layer = [CAMetalLayer layer];
+    wgpu::SurfaceSourceMetalLayer source{};
+    source.layer = (__bridge void*)layer;
+    wgpu::SurfaceDescriptor descriptor{};
+    descriptor.nextInChain = &source;
+    const auto surface = device.GetAdapter().GetInstance().CreateSurface(&descriptor);
+    if (!surface || layer.device != nil)
+        return nil;
+    wgpu::SurfaceConfiguration configuration{};
+    configuration.device = device;
+    configuration.format = wgpu::TextureFormat::BGRA8Unorm;
+    configuration.width = 1;
+    configuration.height = 1;
+    surface.Configure(&configuration);
+    // The Dawn device keeps its Metal device alive past this call.
+    id<MTLDevice> metal = layer.device;
+    if (metal != nil)
+        surface.Unconfigure();
+    return metal;
+}
 
-    // Dawn reports PCI IDs when the IORegistry exposes them. Require an exact
-    // match whenever it does; if Dawn has no device ID (common on Apple
-    // Silicon), the Dawn-selected native device pointer remains the authority.
-    const auto pci = pci_identity(device);
-    if (selected_device_id != 0 &&
-        (!pci || pci->vendor_id != selected_vendor_id || pci->device_id != selected_device_id))
-        return identity;
-    if (pci && pci->vendor_id != selected_vendor_id)
-        return identity;
-
-    identity.authenticated = true;
-    identity.name = utf8_name(device.name);
-    identity.backend = "Metal";
-    identity.registry_id = device.registryID;
-    identity.revision = registry_revision(identity.registry_id);
-    identity.vendor_id = selected_vendor_id;
-    identity.device_id = selected_device_id;
-    if (pci) {
-        identity.vendor_id = pci->vendor_id;
-        identity.device_id = pci->device_id;
-    }
-    return identity;
+id<MTLDevice> metal_device_behind(void* dawn_device, bool through_surface) {
+#if !defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
+    if (!through_surface)
+        return dawn::native::metal::GetMTLDevice(reinterpret_cast<WGPUDevice>(dawn_device));
+#else
+    (void)through_surface;
+#endif
+    return metal_device_through_surface(wgpu::Device(reinterpret_cast<WGPUDevice>(dawn_device)));
 }
 
 } // namespace
 
-NativeRuntimeIdentity observe_native_metal(std::string_view selected_name,
-                                           std::uint64_t selected_vendor_id,
-                                           std::uint64_t selected_device_id) noexcept {
-    NativeRuntimeIdentity identity;
-    @autoreleasepool {
-        if (selected_vendor_id != 0x106b || selected_name.empty())
-            return identity;
-
-        // This metadata-only entry point is retained for diagnostics. An exact
-        // Dawn-device pointer is used by the provider path below; enumeration
-        // remains fail-closed when names are ambiguous.
-        NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
-        id<MTLDevice> device = nil;
-        bool ambiguous = false;
-        for (id<MTLDevice> candidate in devices) {
-            const auto pci = selected_device_id ? pci_identity(candidate) : std::nullopt;
-            if (utf8_name(candidate.name) == selected_name &&
-                (!selected_device_id || (pci && pci->device_id == selected_device_id))) {
-                if (device != nil)
-                    ambiguous = true;
-                else
-                    device = candidate;
-                if (ambiguous)
-                    break;
-            }
-        }
-        if (!ambiguous && device != nil)
-            identity = observe_native_metal_device_impl(device, selected_name, selected_vendor_id,
-                                                        selected_device_id);
-#if !__has_feature(objc_arc)
-        [devices release];
-#endif
-    }
-    return identity;
-}
-
 NativeRuntimeIdentity observe_native_metal_device(void* dawn_device, std::string_view selected_name,
                                                   std::uint64_t selected_vendor_id,
-                                                  std::uint64_t selected_device_id) noexcept {
+                                                  std::uint64_t selected_device_id,
+                                                  const NativeLookupsForTesting& planted) noexcept {
     if (dawn_device == nullptr)
         return {};
-#if defined(PULP_GPU_AUDIO_DAWN_FROM_PROVIDER)
-    // Without Dawn's native API the Metal device behind `dawn_device` cannot be
-    // read, so it is matched by the adapter's name and PCI identity among all
-    // Metal devices, which stays unresolved when two devices share them.
-    return observe_native_metal(selected_name, selected_vendor_id, selected_device_id);
-#else
     @autoreleasepool {
-        const auto device =
-            dawn::native::metal::GetMTLDevice(reinterpret_cast<WGPUDevice>(dawn_device));
-        return observe_native_metal_device_impl(device, selected_name, selected_vendor_id,
-                                                selected_device_id);
+        id<MTLDevice> device =
+            planted.no_device ? nil : metal_device_behind(dawn_device, planted.through_surface);
+        if (device == nil)
+            return {};
+        const auto pci = pci_identity(device, planted);
+        return identify_native_metal(
+            {.name = planted.name ? *planted.name : utf8_name(device.name),
+             .registry_id = planted.registry_id ? *planted.registry_id : device.registryID,
+             .vendor_id = pci.vendor_id,
+             .device_id = pci.device_id},
+            selected_name, selected_vendor_id, selected_device_id);
     }
-#endif
 }
 
 } // namespace pulp::gpu_audio::detail

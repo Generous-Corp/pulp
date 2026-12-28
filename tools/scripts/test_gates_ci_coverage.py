@@ -21,11 +21,28 @@ import source_selftests as lane
 from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
 WORKFLOWS = ROOT / ".github/workflows"
+DESCRIPTION_EDIT = ("github.event_name == 'pull_request' && github.event.action == 'edited'"
+                    " && github.event.changes.body && !github.event.changes.title && !github.event.changes.base")
 SCOPE_CONDITION = "needs.scope.outputs.run == 'true'"
 DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs.mode == 'source'"}
 
 
 class CICoverageParityTests(unittest.TestCase):
+    def test_sdk_policy_is_not_candidate_workflow_enforced(self):
+        workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
+                             Loader=yaml.BaseLoader)
+        for event in ("pull_request", "merge_group"):
+            self.assertIn(event, workflow["on"])
+        steps = workflow["jobs"]["version-skill-check"]["steps"]
+        self.assertFalse(any("sdk_public_surface_check.py" in step.get("run", "")
+                             for step in steps))
+
+        # The checker remains a local gate. A protected publisher is a separate
+        # change because a merge-group workflow selected from the candidate
+        # cannot make its own required status publisher protected.
+        self.assertIn("sdk_public_surface_check.py",
+                      (ROOT / "tools/scripts/gates.sh").read_text(encoding="utf-8"))
+
     def test_sync_job_installs_yaml_before_coverage_suite(self):
         workflow = yaml.load((WORKFLOWS / "version-skill-check.yml").read_text(encoding="utf-8"),
                              Loader=yaml.BaseLoader)
@@ -60,14 +77,20 @@ class CICoverageParityTests(unittest.TestCase):
             event.get("types", ("opened", "synchronize", "reopened"))))
         jobs = workflow["jobs"]
         required = jobs[suite["required_job"]]
-        self.assertEqual(required["name"], suite["context"])
-        self.assertEqual(required.get("if"), None if name == "pr-fast" else "always()")
+        # The version check alone skips an edit of only the description, and then
+        # under another name: a skip under the required name would pass.
+        edit = DESCRIPTION_EDIT if suite["workflow"] == "version-skill-check.yml" else None
+        self.assertEqual(required["name"], suite["context"] if edit is None else (
+            f"${{{{ {edit} && 'version-check-description-edit' || '{suite['context']}' }}}}"))
+        self.assertEqual(required.get("if"), None if name == "pr-fast" else "always()" if edit is None
+                         else f"${{{{ always() && !({edit}) }}}}")
         self.assertNotIn("continue-on-error", required)
         for job_id, commands in suite["commands"].items():
             job = jobs[job_id]
             self.assertTrue(job is required or job_id in required["needs"])
             self.assertNotIn("continue-on-error", job)
-            self.assertEqual(job.get("if"), SCOPE_CONDITION if name == "workflow-lint" else None)
+            self.assertEqual(job.get("if"), SCOPE_CONDITION if name == "workflow-lint" else
+                             None if edit is None else f"${{{{ !({edit}) }}}}")
             conditions = set()
             for command in commands:
                 matches = [step for step in job["steps"]
@@ -114,6 +137,7 @@ class GatesModeTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, target)
         for rel in ("tools/scripts/version_bump_check.py", "tools/scripts/skill_sync_check.py",
+                    "tools/scripts/sdk_public_surface_check.py",
                     "tools/scripts/versioning.json", "tools/scripts/vellum_boundary_lint.py",
                     "tools/scripts/test_shipyard_pr_watchdog.py",
                     "tools/ui-build/lint/clean_output_lint.py", "tools/ci/source_selftests.json",

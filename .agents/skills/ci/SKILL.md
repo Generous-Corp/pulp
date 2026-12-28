@@ -13,6 +13,15 @@ requires:
 
 Validate branches and ship code safely. This skill handles all CI workflows for Pulp across local machines and VMs.
 
+The [SDK ownership checklist](../../../docs/reference/sdk-public-surface.md)
+explains the public-header check in local gates. Run
+`python3 tools/scripts/sdk_public_surface_check.py --base origin/main --candidate HEAD`
+on the committed range before pushing. The checker is deliberately not wired
+into a candidate-controlled required workflow in this policy change. A
+protected publisher or independent status service is a separate change.
+Review semantic duplication, control routing, consumer tests and installed
+contents separately.
+
 The hosted `drift-fast` workflow is a required status check. It selects the
 historical GPU-probe acceptance test from a depth-2 checkout. Keep its bounded
 `hydrate_gpu_provenance_commits.py` step after checkout and before configure;
@@ -246,8 +255,17 @@ on a real PR. Do them in order.
    `76df9a0d4636bcedaa4271df5a97749b18adabf5`. Review a pin bump against that
    exact upstream tag commit and add the corresponding Vellum expansion watch
    event before merging.
+
+   SDK notice verification reads `NOTICE.md`, `pulp.lock`, and the dependency
+   helpers from the exact release ref. Keep that source snapshot when changing
+   the release-content check so generated license text cannot come from a
+   different checkout.
 3. **Open with `shipyard pr` and leave auto-merge armed.** Before you start,
    `shipyard ship-state list` shows whether someone is already landing it.
+   Shipyard refuses more than 1,500 counted lines (`[pr.size]` in
+   `.shipyard/config.toml`, a trial until 2027-01-10). It reads the limit from
+   the base commit, so raising it on your branch does not help. Join related
+   small changes up to that limit to save a test round.
 4. **Read `mergeStateStatus` correctly:**
 
    | State | Means | Do |
@@ -474,6 +492,26 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
+## Configure the Linux Vellum SDK recipe
+
+The Linux Vellum SDK configure uses the shared `release_vellum_sdk.sh`
+recipe. List the platform in the source matrix and pin its SDK before
+expecting an ON result. The configure replay runs the same recipe as the
+release. Native loader checks run against the packed SDK.
+
+## The arm64 release SDK build needs a clean checkout
+
+`release-cli.yml` configures the darwin-arm64 SDK with
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON` when the source has that option (an
+earlier stamp option does not count), so
+`libpulp-gpu-audio.a` names the release commit. The stamp is taken during the
+build. A changed tracked file, or an untracked file that git does not ignore,
+makes it say `state=modified`. The CLI archive is therefore moved to
+`$RUNNER_TEMP` while the SDK builds, and back afterwards for the later steps. A
+new step before the SDK build must write outside the checkout or clean up. No
+release check reads the stamp yet, and the macOS gate does not set the option.
+Before a release only `test_release_cli_gpu_asset_coverage.py` covers this.
+
 ## GPU-audio proof targets are compiled, never run, by the macOS gate
 
 `build-macos.yml`'s arm64 leg configures `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`,
@@ -485,7 +523,11 @@ build in the mode is not written in `build.yml`: its Configure step asks
 `release_build_matrix.py --runner-ui-mode "$RUNNER_OS" "$RUNNER_ARCH"`, which
 reads `ui_from_vellum_platforms` in `release_product_matrix.json`, the list
 that also sets each release leg's mode, and exports the answer as
-`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. Do not reintroduce a
+`PULP_BUILD_UI_FROM_VELLUM` for the proof check below. A platform is ON only when
+it is in that list and `pulp.lock` pins a Vellum SDK for it. Adding a platform to
+the lock alone turns nothing on; list it once Pulp has been built in the mode
+there. `tools/cmake/PulpVellumUiDefault.cmake` applies the same rule in CMake, and
+`tools/scripts/test_vellum_ui_default.py` checks that the two agree. Do not reintroduce a
 `RUNNER_ARCH` test for the mode; a runner OS or architecture with no release
 platform fails the configure. The mode refuses
 the proof, which binds GPU audio to Pulp's own Skia/Dawn while the mode's Dawn
@@ -610,6 +652,15 @@ ejected #9846. The shared apt installer now bounds every attempt (apt's 30 s
 connection timeout plus a wall-clock `timeout`) so a stalled mirror is retried
 instead of spending the job. Read the job's `runner_name`, step count and the
 step that was running before calling such a cancel a failure.
+
+**Every queue job behind a required check has a time limit, and a full
+checkout has one retry.** On 2026-12-27 and 2026-12-28 `Vellum freeze` and
+`Vellum trusted freeze` hung in `actions/checkout` for 55 and 37 minutes, with
+no limit to end them. A job limit alone ejects the pull request, as it did
+#9846, so a full-history checkout stops after 5 minutes and runs once more. `QueueJobLimitTests`
+in `tools/scripts/test_workflow_lint.py` finds the jobs from the required
+contexts and fails without either. If one hangs elsewhere, cancel it and rerun
+the failed jobs at once: the queue entry survived that on 2026-12-28.
 
 **Every download needs a limit on silence, or its retries never start.** A
 server that accepts a connection and then sends nothing holds curl, git and
@@ -802,7 +853,12 @@ macOS.
   approval and a full macOS run"); remove auto-merge and get a trusted APPROVE.
   `macos-ci-deferred-disarm.yml` also disarms any PR still armed when a
   `deferred` run completes, and dequeues it if it is already queued.
-- **A red contract lane is a real failure** of a pr-fast or pr-guard check.
+- **The contract lane also runs the script tests the diff reaches**
+  (`Test the scripts this pull request reaches`, `pr_head_affected_tests.py
+  --configured-only`, no build, three minutes). The job's summary page names
+  each test it left out. A failure marked `may already fail on main; check main
+  first` could not be compared with the base: check it there before you edit.
+- **A red contract lane is a real failure** of a pr-fast, pr-guard or script check.
   Fix it on the PR; it is exactly what would otherwise eject a batch. If the
   failing check needs a built target, add it to `PULP_PR_FAST_NEEDS_BUILD` in
   `test/cmake/pr_fast_tests.cmake`.
@@ -1131,6 +1187,13 @@ Do not switch it to `"apply"`: its corroboration is another merge group's
 failure, which decisions-contract row 34 refuses, and the re-enqueue is a
 row-14 retry. See "One flake re-enqueue when the same test ejected two pull
 requests" in the same guide.
+
+Gotcha: a pull request with every required check green can still stay out
+of the queue. `[auto_merge] must_not_be_red` holds a head while a `Release
+configure (<platform>)` job is red; the steward reports
+`must_not_be_red:<job>`. Fix the configure or rerun the job. A malformed
+list stops all enqueuing, and `tools/ci/test_release_configure_matrix.py`
+checks its form and names.
 
 ## Is `main` itself broken? Ask the base health detector
 
@@ -4440,6 +4503,18 @@ while the receipt was sound (PR 9024). Every REQUIRED context from
 absent one refuses and is named. Preamble refusals name their field (workflow
 name, event, head_sha, path).
 
+## Reproducing slow starts on shared macOS runners
+
+When a timeout test also needs a prior failure, verify that the failure
+marker reached the log. A busy runner can spend one second starting Python.
+Exercise deadline expiry with a real hanging child and check the log parser
+separately with the failure marker and exit status 124. A timeout after a
+failure must still fail the gate.
+
+Reserve the four combined-installer workers with CTest `PROCESSORS 4`.
+Preserve the 90-second deadline and check that every case still runs when
+investigating scheduling changes.
+
 ## A test that "fails" on the required gate may only have run out of clock
 
 Before debugging what a failing gate test *does*, check whether it failed on
@@ -4475,9 +4550,9 @@ adding a shellout test, reuse the shared helper rather than picking a number.
 
 ### A gate job that "failed" after ~2 hours hung; it did not fail
 
-A self-hosted `macos` job has no step or job `timeout-minutes` of its own for
-most steps, so a hung step runs until the host's tartci `job_timeout` (7200 s)
-tears the VM down. GitHub then records `failure`, never `timed_out`, so a query
+A self-hosted `macos` job has no step `timeout-minutes` of its own for most
+steps, and its job limit (150 minutes) is longer than the host's tartci
+`job_timeout` (7200 s), so a hung step runs until the host tears the VM down. GitHub then records `failure`, never `timed_out`, so a query
 for timed-out jobs finds nothing. Read the job's `steps`: the last step still
 `in_progress` is the one that hung (on 2026-09-26 it was "Bootstrap repository
 dependencies", which normally takes 0.3 min). Bound a setup step that can only
@@ -6699,6 +6774,8 @@ bisectable.
   `--require-ceiling-reduction` gate compares the merge-base blob against `HEAD`
   for branch-touched tracked hotspots, so leaving headroom after a shrink fails
   the pre-push/CI guard.
+  For CLI helper extractions, use `wc -l` on the remaining source file to
+  determine the new ceiling.
   **Exception — a hotspot already ABOVE its ceiling.** `check_hotspots` only
   fails the PR that itself grew a file, so `main` can drift past a `max_loc`
   while every individual PR stays net-neutral (e.g. `window_host_mac.mm` at 2780
@@ -10431,7 +10508,9 @@ What it does:
 
 - Triggers on a nightly `schedule:` cron (`13 9 * * *`, off-peak UTC)
   plus `workflow_dispatch:` for manual runs.
-- Runs on GitHub-hosted `macos-15` — **deliberately not** the
+- Runs on GitHub-hosted `macos-26`, whose AppleClang matches the
+  generation the header-weight line budgets are measured on (`macos-15`
+  preprocesses the same headers to about 18% more lines), separate from the
   self-hosted M1 runners: a nightly must not compete with PR CI for the
   M1's 2 runners, and overnight latency is irrelevant for a sweep.
 - Configures the **full tree** (`examples ON`, tests ON — no
@@ -10443,20 +10522,25 @@ What it does:
   wheel for 3.15, so with Homebrew's newest `python3` the picture-test install
   would fail. When a lock update adds that wheel, raise the version here and in
   `test_nightly_full_build_workflow.py` together.
-- **The run is gated on the BUILD step only.** ctest still runs but is
-  *informational*: the nightly runs on GitHub-hosted `macos-15`, which
-  lacks the M1's GPU, installed fonts, and registered AU components, so
-  ~15 golden / GPU / `auval` / platform-harness tests fail there though
-  they pass on the M1 in PR CI. Gating on ctest would make the nightly
-  red every night; instead ctest results land in the run's step summary
-  for eyeballing.
-- On a **build** failure, opens or updates a single de-duplicated
+- **A failing test fails the run** unless
+  `tools/ci/nightly_known_failures.json` lists it: the exact ctest name, a
+  `Generous-Corp/pulp` issue URL and an `until` date (inclusive). The hosted
+  `macos-26` runner lacks the M1's GPU, installed fonts and registered AU
+  components; a test that fails only for that reason needs an entry too. An
+  expired entry excuses nothing, so fix the test or renew the date in a PR
+  that says why. An entry runs 14 days at most (`added` to `until`). The
+  report lists entries due for removal (passed three scheduled nightlies in a
+  row, or absent from three in a row) and comments once on the entry's issue. Remove them,
+  and remove an entry when its fix lands. A shard in which every test skipped
+  is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and
   `release-cadence-check.yml` (`permissions: issues: write`).
 
 If you see the "Nightly full build is broken" tracker, a refactor broke
-a test target PR CI never compiles, or the ctest step did not finish. Download
+a test target PR CI never compiles, a test outside the known-failures list failed,
+or the ctest step did not finish. Download
 the `nightly-full-build-logs-shard-*` artifacts for the full failure list; the tracker
 body names the tests still running when an unfinished run stopped.
 
@@ -10495,9 +10579,11 @@ outgrew the reaper's 240-minute cutoff):
   input `report_issue` (default true) gating the tracking issue, a concurrency
   group keyed on `${{ github.workflow }}`, and per-shard JUnit artifacts
   `nightly-ctest-junit-shard-<k>`.
-- A shard whose ctest produced no status (timeout or cancel), or that recorded
-  nothing at all, fails the run; individually failing tests stay
-  informational (`tools/ci/nightly_ctest_report.py decide`, one
+- The nightly reads ctest's JUnit file for each finished shard. When ctest
+  stops before writing JUnit, the report uses the log to name tests still running.
+- A shard fails when a selected test did not run, no test executed, or a failing
+  test lacks a live entry in the known-failures list
+  (`tools/ci/nightly_ctest_report.py known` per shard, then `decide` with one
   `--build`/`--test` pair per shard).
 - The configure step creates the CMake file-api query first, so tests that read
   the reply do not configure the tree again inside ctest. A failed gallery
@@ -10509,6 +10595,10 @@ outgrew the reaper's 240-minute cutoff):
   file (`summarize --junit`). A test that cannot measure something on the hosted
   runner should print `SKIP: ...` or `NOT MEASURED: ...` last, so the report can
   say why.
+- A dispatch on a branch checks out full history; runs on `main` stay at depth 1.
+  Several tests compare against `origin/main`, and with a shallow branch
+  checkout they fail on the missing ref alone, which reads as a regression in
+  the branch being proven.
 
 ## Webhook endpoint watchdog (`webhook-endpoint-watchdog.yml`)
 
@@ -11871,6 +11961,20 @@ Locally:
 The 2026-05-18 Pulp #2374 lesson: `PULP_SKIP_PREPUSH=1` on a NEW commit (not a rebase) skipped skill-sync, the missed SKILL.md update caught the PR in CI ~20 minutes later, and burned a CI roundtrip. Running `tools/scripts/gates.sh` before `git push` would have surfaced it in ~200ms.
 
 **Gotcha:** changing anything under `.github/workflows/**`, `tools/shipyard.toml`, `.shipyard/**`, `.githooks/**`, `tools/install-shipyard.sh`, or `tools/scripts/install-githooks.sh` triggers the skill-sync gate for the `ci` skill — keep this file in sync when those paths move. The map lives at `tools/scripts/skill_path_map.json`.
+
+**Download retry:** Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
 
 **Compat-sync:** `tools/scripts/compat_sync_check.py` mirrors the skill-sync / version-bump shape for the populated `compat.json` matrix at the repo root. The bypass trailer is `Compat-Update: skip prefix=<section|*> reason="..."` (multiple lines allowed). Path map: `tools/scripts/compat_path_map.json`. A compat-json requirement is satisfied when `compat.json` changed in the same diff or the mapped section is already populated; empty sections are scaffolds and should fail until real matrix entries are added. `tools/scripts/compat_aggregate.py check` separately keeps the aggregate byte-identical to the split `compat/` parts. See `docs/guides/compat-sync.md` for the full design.
 
@@ -14903,6 +15007,21 @@ concurrency group keeps at most one pending run, so bursts do not pile up. A
 push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
+
+A reviewer of a pull request that changes `pulp.lock` runs
+`python3 tools/ci/vellum_pin_check.py evidence --pr <n> --ghread` from a checkout
+of `main` and approves the pin only when it exits 0. It finds the run of
+`vellum-pin-check.yml` for the exact current head. That workflow is
+`pull_request_target`, so its definition and scripts are main's; it merges the
+head into main, reads the committed lock from the merge, and proves each pin
+against the immutable release. Do not go by the name `vellum-pin-matches-release`
+in the check list: a workflow in the pull request can post a check of any name.
+Missing evidence is a hold, and so is release evidence copied into the lock or
+the pull request. A pull request older than the workflow gets its first run at
+its next push or when it is reopened.
+
+The check refuses a lock that drops a platform main pins. If that is meant, a
+maintainer adds the label `vellum-platform-removal` and re-runs the job.
 
 ## Commit IDs are 40 or 64 hex
 

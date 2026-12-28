@@ -7,7 +7,10 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -275,6 +278,54 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
     return current
 
 
+def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the verified probe itself. Catch2 can return zero with skipped cases."""
+    receipt = verify(args)
+    executable = Path(args.executable).resolve(strict=True)
+    if executable.name != "pulp-gpu-dawn-shared-io-a2-probe":
+        raise IdentityError("unexpected_a2_probe")
+    with tempfile.TemporaryDirectory() as directory:
+        report = Path(directory) / "a2.xml"
+        try:
+            run = subprocess.run(
+                [str(executable), "--reporter", "xml", "--out", str(report)],
+                check=False, timeout=120,
+            )
+            if run.returncode != 0:
+                raise IdentityError(f"a2_probe_exit_{run.returncode}")
+            root = ET.parse(report).getroot()
+        except (OSError, subprocess.TimeoutExpired, ET.ParseError) as exc:
+            raise IdentityError("a2_probe_evidence_unavailable") from exc
+
+    cases = root.findall("TestCase")
+    names = {case.get("name") for case in cases}
+    required = {
+        f"Dawn A2 matches immutable independent {tier} vectors across two tiles"
+        for tier in ("Lite", "Full")
+    }
+    if (root.tag != "Catch2TestRun" or "filters" in root.attrib or
+            not required.issubset(names) or len(names) != len(cases) or
+            root.find(".//Skip") is not None):
+        raise IdentityError("incomplete_a2_probe")
+    for case in cases:
+        result = case.findall("OverallResult")
+        if (len(result) != 1 or result[0].get("success") != "true" or
+                result[0].get("skips") != "0"):
+            raise IdentityError("incomplete_a2_case")
+    for tag in ("OverallResults", "OverallResultsCases"):
+        totals = root.findall(tag)
+        if len(totals) != 1 or any(totals[0].get(key) != "0"
+                                   for key in ("failures", "expectedFailures", "skips")):
+            raise IdentityError("incomplete_a2_summary")
+        successes = totals[0].get("successes", "")
+        if not re.fullmatch(r"[1-9][0-9]*", successes) or (
+                tag == "OverallResultsCases" and successes != str(len(cases))):
+            raise IdentityError("invalid_a2_success_count")
+    if sha256_file(executable) != receipt["executable_sha256"]:
+        raise IdentityError("a2_probe_changed")
+    return {**receipt, "a2_cases_passed": len(cases)}
+
+
 def add_identity_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--platform", required=True)
@@ -300,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     bind_parser.add_argument("--prelink-receipt", required=True)
     bind_parser.add_argument("--executable", required=True)
     bind_parser.add_argument("--result", required=True)
-    verify_parser = subparsers.add_parser("verify")
+    verify_parser = subparsers.add_parser("verify", aliases=["qualify-a2"])
     add_identity_arguments(verify_parser)
     verify_parser.add_argument("--configured-receipt", required=True)
     verify_parser.add_argument("--prelink-receipt", required=True)
@@ -314,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
             receipt = prelink(args)
         elif args.command == "bind":
             receipt = bind(args)
+        elif args.command == "qualify-a2":
+            receipt = qualify_a2(args)
         else:
             receipt = verify(args)
     except (IdentityError, FileNotFoundError) as error:

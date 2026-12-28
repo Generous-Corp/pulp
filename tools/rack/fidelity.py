@@ -581,7 +581,7 @@ def launch_once(rack: str, patch_path: str, probe_dir: str,
     return Run(engine, signal, frames, log, why, pid=proc.pid)
 
 
-def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
+def _run_attempts(rack: str, patch_path: str, probe_dir: str, seconds: float,
         attempts: int = 4) -> Run:
     """Launch until one launch produces a capture, or the attempts run out.
 
@@ -622,6 +622,17 @@ def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
             print(f"    launch {attempt}: {last.why} — retrying", flush=True)
             time.sleep(2.0)
     return last
+
+
+def run(rack: str, patch_path: str, probe_dir: str, seconds: float,
+        attempts: int = 4) -> Run:
+    """Preflight CoreMIDI, then run the existing bounded launch policy."""
+    try:
+        with mr.coremidi_hold():
+            return _run_attempts(rack, patch_path, probe_dir, seconds, attempts)
+    except mr.CoreMidiUnavailable as exc:
+        return Run(None, None, None,
+                   "", f"CoreMIDI preflight failed before Rack launch: {exc}")
 
 
 def _read_json(path: str) -> dict | None:

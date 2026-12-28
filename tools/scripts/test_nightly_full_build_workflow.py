@@ -12,8 +12,11 @@ the freshness alarm exists and reads the nightly.
 """
 from __future__ import annotations
 
+import datetime
+import json
 import pathlib
 import re
+import subprocess
 import unittest
 
 import yaml
@@ -36,9 +39,12 @@ class NightlyBudgetTests(unittest.TestCase):
         self.job = self.nightly["jobs"]["full-build"]
         self.steps = steps(self.nightly, "full-build")
 
-    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
-        import subprocess
+    def test_a_branch_dispatch_checks_out_the_history_main_is_compared_with(self):
+        checkout = self.steps["actions/checkout@v7.0.1"]
+        self.assertEqual(checkout["with"]["fetch-depth"],
+                         "${{ github.ref == 'refs/heads/main' && 1 || 0 }}")
 
+    def test_files_written_while_ctest_runs_leave_the_checkout_clean(self) -> None:
         scripts = "\n".join(step.get("run", "") for step in self.steps.values())
         for name in ("build-nightly.log", "ctest-nightly.log", "ctest-index.txt", "ctest-inventory.json",
                      "ctest-junit-shard-1.xml"):
@@ -118,6 +124,11 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "nightly-ctest-junit-shard-${{ matrix.shard }}")
         self.assertEqual(upload["with"]["path"], "ctest-junit-shard-${{ matrix.shard }}.xml")
 
+    def test_the_shard_summary_reports_skip_reasons_and_unlisted_failures(self):
+        summary = self.steps["Record shard result"]["run"]
+        self.assertIn('--junit "ctest-junit-shard-${CTEST_SHARD}.xml"', summary)
+        self.assertIn("cat ctest-unlisted.txt", summary)
+
     def test_ctest_is_parallel_governed_and_bounded_per_test(self):
         run = self.steps["test"]["run"]
         self.assertRegex(run, r"ctest --test-dir[^\n]*-j\"?\$\{jobs\}\"?")
@@ -140,7 +151,7 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertIn('nightly_shard.py select', run)
         self.assertIn('--shard "${CTEST_SHARD}" --of "${CTEST_SHARDS}"', run)
         self.assertEqual(re.findall(r"-I (\S+)", run), ['"${GITHUB_WORKSPACE}/ctest-index.txt"'])
-        self.assertIn("nightly_shard.py ran --inventory ctest-inventory.json --log ctest-nightly.log || ctest_status=incomplete", run)
+        self.assertIn('nightly_shard.py ran --inventory ctest-inventory.json --junit "${junit}"', run)
         self.assertIn("ctest-inventory.json", self.steps["Upload build + test logs"]["with"]["path"])
         report = steps(self.nightly, "report")["report"]["run"]
         self.assertRegex(report, r'nightly_shard\.py covered --of "\$\{CTEST_SHARDS\}"')
@@ -148,20 +159,20 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertLess(report.index("nightly_ctest_report.py decide"), report.index("nightly_shard.py covered"))
         self.assertEqual(int(self.nightly["jobs"]["report"]["env"]["CTEST_SHARDS"]), shards)
 
-    def test_ctest_status_comes_from_the_log_not_the_exit_code_alone(self):
+    def test_ctest_status_comes_from_the_results_not_the_exit_code_alone(self):
         run = self.steps["test"]["run"]
         self.assertIn('pipe_rc=("${PIPESTATUS[@]}")', run)
         self.assertIn("ctest_rc=${pipe_rc[0]}", run)
         # Both pipeline members are read: a failed tee means a log that may be cut short.
         self.assertIn("tee_rc=${pipe_rc[1]}", run)
         self.assertRegex(run, r'if \[ "\$\{tee_rc\}" -ne 0 \]; then[\s\S]*?ctest_status=incomplete')
-        self.assertIn('nightly_ctest_report.py classify ctest-nightly.log --exit-code "${ctest_rc}"', run)
+        self.assertIn('nightly_ctest_report.py classify "${junit}" --exit-code "${ctest_rc}"', run)
         self.assertIn('echo "status=${ctest_status}"', run)
         self.assertNotRegex(run, r"if ctest ")
 
-    def run_status_block(self, ctest_log, ctest_rc, tee_ok=True, picked=("a", "b")):
+    def run_status_block(self, results, ctest_rc, tee_ok=True, listed="b", picked=("a", "b")):
         """Run the real status block of the test step with a stub ctest and tee."""
-        import json, subprocess, tempfile
+        import json, subprocess, sys, tempfile
         run = self.steps["test"]["run"]
         block = run[run.index("set +e"):run.index('echo "status=${ctest_status}"') + len('echo "status=${ctest_status}"')]
         # Keep only the ctest pipeline and the status logic: drop the long comment-only parts.
@@ -170,26 +181,68 @@ class NightlyBudgetTests(unittest.TestCase):
             (pathlib.Path(tmp) / "ctest-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
             out = pathlib.Path(tmp) / "out"  # GITHUB_OUTPUT target; the block's echo is read from stdout
             tee = "tee() { cat > /dev/null; return 3; }" if not tee_ok else 'tee() { command tee "$@"; }'
+            known = pathlib.Path(tmp) / "known.json"
+            # Dated by the clock the script under test reads: it runs as a child, which the future-clock
+            # canary does not shift. Ending tomorrow keeps the entry live across UTC midnight.
+            today, tomorrow = subprocess.run(
+                [sys.executable, "-I", "-c", "import datetime as d; n = d.datetime.now(d.timezone.utc).date(); "
+                 "print(n, n + d.timedelta(days=1))"],
+                capture_output=True, text=True, encoding="utf-8", check=True).stdout.split()
+            known.write_text(json.dumps({"entries": [{
+                "test": listed, "added": today, "until": tomorrow,
+                "issue": "https://github.com/Generous-Corp/pulp/issues/1"}]}), encoding="utf-8")
+            block = block.replace("--list tools/ci/nightly_known_failures.json", f"--list {known}")
             script = "\n".join([
                 "set -eo pipefail", f"ln -s {ROOT}/tools tools",
-                "ctest() { printf '%s' \"$FAKE_LOG\"; return \"$FAKE_RC\"; }", tee,
+                # Like ctest, the stub writes the file named after --output-junit.
+                "ctest() { while [ $# -gt 0 ]; do [ \"$1\" = --output-junit ] && printf '%s' \"$FAKE_JUNIT\" > \"$2\";"
+                " shift; done; return \"$FAKE_RC\"; }", tee,
                 f'GITHUB_OUTPUT="{out}"', f'GITHUB_WORKSPACE="{tmp}"',
                 "CTEST_SHARD=1 CTEST_SHARDS=2 BUILD_DIR=b", "jobs=2", block])
-            env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "ROOT": str(ROOT), "FAKE_LOG": ctest_log,
+            env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "ROOT": str(ROOT), "FAKE_JUNIT": self.junit(results) if results is not None else "",
                    "FAKE_RC": str(ctest_rc), "HOME": tmp}
             proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, encoding="utf-8", cwd=tmp)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             return proc.stdout.strip().splitlines()[-1]
 
-    GOOD = (
-        "1/2 Test   #1: a ...   Passed    0.1 sec\n2/2 Test   #2: b ...***Failed    0.2 sec\n\n"
-        "50% tests passed, 1 tests failed out of 2\n")
+    GOOD = (("a", "run", ""), ("b", "fail", '<failure message="Failed"/>'))
+
+    @staticmethod
+    def junit(results):
+        if results is None:
+            return ""
+        body = "".join(f'<testcase name="{n}" status="{s}">{child}</testcase>' for n, s, child in results)
+        return f'<testsuite tests="{len(results)}">{body}</testsuite>'
 
     def test_status_block_reports_a_complete_failing_run_as_fail(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8), "status=fail")
 
-    def test_status_block_reports_incomplete_when_a_picked_test_has_no_result(self):
-        self.assertEqual(self.run_status_block(self.GOOD, 8, picked=("a", "b", "c")), "status=incomplete")
+    def test_status_block_reports_unrun_when_a_picked_test_has_no_result(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8, picked=("a", "b", "c")), "status=unrun")
+
+    def test_the_shard_summary_names_a_picked_test_that_is_not_in_the_results(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "tools").symlink_to(ROOT / "tools")
+            (pathlib.Path(tmp) / "ctest-ran.txt").write_text("1 picked test(s) have no result: gamma\n",
+                                                             encoding="utf-8")
+            env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": tmp, "BUILD_STATUS": "pass",
+                   "TEST_STATUS": "unrun", "RELOAD_OUTCOME": "success", "CTEST_SHARD": "1", "CTEST_SHARDS": "2", "GITHUB_WORKSPACE": tmp,
+                   "GITHUB_STEP_SUMMARY": str(pathlib.Path(tmp) / "summary")}
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.steps["Record shard result"]["run"]],
+                           env=env, cwd=tmp, check=True, capture_output=True)
+            summary = (pathlib.Path(tmp) / "ctest-summary.md").read_text(encoding="utf-8")
+            self.assertIn("have no result: gamma", summary)
+
+    def test_status_block_reports_unrun_when_a_test_was_not_run(self):
+        missing = (("a", "run", ""), ("b", "notrun", '<skipped message="Build Dependencies Missing"/>'))
+        self.assertEqual(self.run_status_block(missing, 8), "status=unrun")
+
+    def test_status_block_reports_incomplete_when_ctest_wrote_no_results(self):
+        self.assertEqual(self.run_status_block(None, 8), "status=incomplete")
+    def test_status_block_reports_an_unlisted_failing_test(self):
+        self.assertEqual(self.run_status_block(self.GOOD, 8, listed="a"), "status=unlisted")
+
 
     def report_block(self, inventories, shard_status="build=pass\ntest=pass\nown_ui_reload=success\n"):
         """Run the real report step on two shards' records; return (outputs, summary)."""
@@ -266,12 +319,12 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(outputs["result"], "failure")
         self.assertIn("build fail", outputs["reason"])
 
-    def test_status_block_reports_incomplete_when_tee_fails_even_with_a_perfect_log(self):
+    def test_status_block_reports_incomplete_when_tee_fails_even_with_whole_results(self):
         self.assertEqual(self.run_status_block(self.GOOD, 8, tee_ok=False), "status=incomplete")
 
     def test_status_block_reports_incomplete_for_an_empty_selection_and_startup_error(self):
-        self.assertEqual(self.run_status_block("No tests were found!!!\n", 0), "status=incomplete")
-        self.assertEqual(self.run_status_block("Errors while running CTest\n", 8), "status=incomplete")
+        self.assertEqual(self.run_status_block((), 0, picked=()), "status=incomplete")
+        self.assertEqual(self.run_status_block(None, 8), "status=incomplete")
 
     def test_a_failed_build_or_incomplete_ctest_fails_the_shard_after_the_uploads(self):
         names = list(self.steps)
@@ -281,8 +334,10 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(final["if"], "always()")
         run = final["run"]
         self.assertIn('"${BUILD_STATUS}" = "pass"', run)
-        # Failing tests of a completed run stay informational.
+        # Only listed failing tests leave a completed run passing.
         self.assertRegex(run, r"pass\|fail\) ;;")
+        self.assertRegex(run, r'unrun\) echo "[^\n]*did not run[^\n]*exit 1')
+        self.assertRegex(run, r"unlisted\) .*exit 1")
         self.assertIn("exit 1", run)
 
     def test_each_shard_records_its_statuses_for_the_report(self):
@@ -295,6 +350,26 @@ class NightlyBudgetTests(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertIn("matrix.shard", upload["with"]["name"])
         self.assertIn("shard-status.txt", upload["with"]["path"])
+
+
+class KnownFailureGateScopeTests(unittest.TestCase):
+    def test_the_gate_cannot_run_on_a_pull_request(self):
+        nightly = load("nightly-full-build.yml")
+        triggers = nightly.get("on", nightly.get(True))
+        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch", "workflow_call"})
+
+    def test_a_caller_that_is_not_the_nightly_keeps_its_verdict(self):
+        step = load("nightly-full-build.yml")["jobs"]["full-build"]["steps"]
+        test = next(s for s in step if s.get("id") == "test")
+        self.assertIn("inputs.report_issue", test["env"]["KNOWN_GATE"])
+        self.assertIn('[ "${KNOWN_GATE:-true}" != false ]', test["run"])
+
+
+    def test_a_callers_schedule_does_not_advance_the_pass_streaks(self):
+        steps = load("nightly-full-build.yml")["jobs"]["report"]["steps"]
+        save = next(s for s in steps if s.get("name") == "Save the pass streaks")
+        self.assertIn("format('{0}', inputs.report_issue) != 'false'", save["if"])
+        self.assertIn("github.event_name == 'schedule'", save["if"])
 
 
 class NightlyCallableTests(unittest.TestCase):

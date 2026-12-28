@@ -170,6 +170,69 @@ pinned_digest() {
     awk -v name="$1" '$1 !~ /^#/ && $2 == name {print $1}' "$SUMS_FILE"
 }
 
+download_asset() {
+    local url="$1"
+    local destination="$2"
+    local attempt=1
+    local delay=1
+    # Wall clock: a clock step while downloading changes the remaining budget.
+    local started=$(date +%s)
+    local remaining attempt_limit transient
+    # Five ten-minute attempts plus backoff (1 + 2 + 4 + 8 seconds).
+    local budget=3015
+    local response_code curl_status error_file
+    local temporary="${destination}.download"
+
+    error_file="${destination}.error"
+    while [ "$attempt" -le 5 ]; do
+        remaining=$((budget - $(date +%s) + started))
+        [ "$remaining" -gt 0 ] || break
+        attempt_limit=600
+        [ "$remaining" -ge "$attempt_limit" ] || attempt_limit=$remaining
+        rm -f "$temporary" "$error_file"
+        # Stop a stalled transfer, not a slow one: the largest asset is over 50 MB.
+        if response_code="$(curl -fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 15 --max-time "$attempt_limit" \
+            -w '%{http_code}' -o "$temporary" "$url" 2>"$error_file")"; then
+            curl_status=0
+        else
+            curl_status=$?
+        fi
+        if [ "$curl_status" -eq 0 ]; then
+            mv "$temporary" "$destination" || return $?
+            rm -f "$error_file"
+            return 0
+        fi
+
+        rm -f "$temporary"
+        transient=0
+        case "$curl_status" in
+            5|6|7|16|18|28|52|55|56|92) transient=1 ;;
+            22)
+                case "$response_code" in 429|5[0-9][0-9]) transient=1 ;; esac ;;
+        esac
+        if [ "$transient" -eq 1 ]; then
+            remaining=$((budget - $(date +%s) + started))
+            if [ "$attempt" -lt 5 ] && [ "$remaining" -gt "$delay" ]; then
+                sleep "$delay"
+                delay=$((delay * 2))
+                attempt=$((attempt + 1))
+                continue
+            fi
+        fi
+
+        echo "Error: could not download $url (HTTP ${response_code:-unknown}; attempts=$attempt)." >&2
+        if [ -s "$error_file" ]; then
+            sed 's/^/  /' "$error_file" >&2
+        fi
+        rm -f "$error_file"
+        return 1
+    done
+
+    echo "Error: could not download $url within $budget seconds (attempts=$((attempt - 1)))." >&2
+    rm -f "$temporary" "$error_file"
+    return 1
+}
+
 case "$(uname -s)" in
     Darwin) ASSET_OS=macos ;;
     Linux)  ASSET_OS=linux ;;
@@ -204,6 +267,8 @@ fi
 
 VERIFY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pulp-shipyard-verify.XXXXXX")"
 trap 'rm -rf "$VERIFY_DIR"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 for asset in $ASSETS; do
     [ "$VERIFY" = 1 ] || break
     want="$(pinned_digest "$asset")"
@@ -213,7 +278,7 @@ for asset in $ASSETS; do
         echo "  fix: python3 tools/toolchain/generate.py --shipyard $VERSION" >&2
         exit 2
     fi
-    if ! curl -fsSL "$url" -o "$VERIFY_DIR/$asset"; then
+    if ! download_asset "$url" "$VERIFY_DIR/$asset"; then
         echo "Error: could not download $url to verify it." >&2
         exit 2
     fi
@@ -228,6 +293,9 @@ for asset in $ASSETS; do
         exit 2
     fi
 done
+# Download cancellation is handled here; restore default dispositions before the installer runs.
+trap - INT
+trap - TERM
 [ "$VERIFY" = 1 ] && echo "→ Verified $ASSETS against tools/toolchain/manifest.toml"
 
 # The binaries the installer should put in place, as "<name> <sha256>" lines:

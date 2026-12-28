@@ -341,7 +341,7 @@ late, stale, failed, or unavailable GPU results.
 The installed SDK also exposes the backend-neutral
 `<pulp/gpu_audio/gpu_audio_program.hpp>` contract for the next class of
 providers. A `GpuAudioProgramDescriptor` identifies a typed workload
-(`Convolution`, `Spectral`, `Neural`, or `Custom`) and records the fixed stream
+(`Convolution`, `Spectral`, `Neural`, `NeuralA2`, or `Custom`) and records the fixed stream
 shape, lead, bounded pipeline depth, provider-slot count, provider identity,
 and whether the CPU fallback and persistent provider-owned resources were
 prepared. `validate_gpu_audio_program()` applies the same fail-closed rules to
@@ -350,6 +350,12 @@ does not expose Dawn or Metal handles, queues, rings, or callbacks, and it does
 not by itself activate a generic shared provider. Shared execution requires a
 concrete SDK-owned adapter, such as `GpuConvolver` or the experimental
 `GpuWaveNetRealtimeNode`.
+
+Descriptor validation accepts `NeuralA2` as a workload description.
+Binding it to an otherwise valid capability returns
+`CapabilityProgramKindUnavailable` because the current report cannot verify an
+A2 program. An internally inconsistent capability still fails validation.
+Keep the model on CPU until a provider can confirm support.
 
 The installed SDK also includes `<pulp/gpu_audio/gpu_wavenet.hpp>`. Its
 `GpuWaveNetDescriptor` is the narrow, model-neutral admission boundary for a
@@ -445,6 +451,7 @@ authoritative count of silent blocks. The transport's `CpuFallbackDelivered`
 delivery label means only that the fallback path ran, which includes a
 double miss that emitted silence. `shadow_status()` adds the requested
 policy, the per-channel cost, queue drops, resyncs and workgroup membership.
+The audio thread can read the double misses with `shadow_double_miss_blocks()`.
 
 A cheaper `shadow_model` is allowed but never selected by default, and status
 reports `shadow_model_differs` when one is in use. Set
@@ -513,8 +520,10 @@ path-switching controls.
 
 The report's `unavailable_reason` says why no GPU provider is in use:
 `NoAdapter`, `SoftwareAdapterOnly`, `DeviceInitFailed`, `DeviceLost`,
-`ForcedUnavailable`, `ForcedSoftware` or `NoDeviceLayer` (a build with no GPU
-device layer); `DisabledByEnv` is reserved. It is `NotPrepared` before
+`ForcedUnavailable`, `ForcedSoftware`, `NoDeviceLayer` (a build with no GPU
+device layer) or `NotCalibrated` (an A2 model without a calibration that covers
+this machine and host setup; `GpuNeuralRealtimeNode::a2_status()` has the exact
+cause); `DisabledByEnv` is reserved. It is `NotPrepared` before
 preparation and `None` while a GPU kernel is prepared.
 
 **The GPU is doing the work only when `gpu_kernel_available` is true and

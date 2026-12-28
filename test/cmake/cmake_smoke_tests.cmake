@@ -9,6 +9,14 @@ add_test(NAME cmake-ios-hostapp-contract
 set_tests_properties(cmake-ios-hostapp-contract PROPERTIES
     LABELS "cmake;ios" TIMEOUT 60)
 
+# ctest hides test windows under both Pulp's and Vellum's names for the setting.
+add_test(NAME cmake-test-offscreen-environment
+    COMMAND ${CMAKE_COMMAND}
+        "-DINCLUDE_FILE=${CMAKE_SOURCE_DIR}/tools/cmake/PulpTestOffscreen.cmake"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check_test_offscreen_environment.cmake")
+set_tests_properties(cmake-test-offscreen-environment PROPERTIES
+    LABELS "cmake" TIMEOUT 30)
+
 # iOS AUv3 helper configure smoke (macOS host only; skipped when iOS SDK absent).
 # A fresh checkout pays the FetchContent bootstrap cost (~5–7 min on CI macs).
 # Local self-hosted runners can exceed that during cache churn, so leave
@@ -623,6 +631,7 @@ set_tests_properties(cmake-gpu-boundary-provider-cases PROPERTIES
 add_test(NAME cmake-gpu-audio-sdk-consumer
     COMMAND ${CMAKE_COMMAND}
         -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+        "-DNM=${CMAKE_NM}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_gpu_audio_sdk_consumer.cmake)
 set_tests_properties(cmake-gpu-audio-sdk-consumer PROPERTIES
     LABELS "cmake;sdk;gpu-audio;clap;slow"
@@ -697,6 +706,7 @@ if(TARGET pulp-rt-allocation-probe)
         set_tests_properties(cmake-rt-allocation-probe-sdk-consumer PROPERTIES
             LABELS "cmake;sdk"
             PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
+            RESOURCE_LOCK pulp_sdk_install
             COST 60
             TIMEOUT 600)
     endif()
@@ -782,6 +792,7 @@ if(TARGET pulp-view-audio AND PULP_ENABLE_DESIGN_IMPORT AND NOT _pulp_retired)
     set_tests_properties(cmake-view-audio-sdk-consumer PROPERTIES
         LABELS "${_view_audio_sdk_consumer_labels}"
         PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
+        RESOURCE_LOCK pulp_sdk_install
         COST 60
         TIMEOUT 600)
 endif()
@@ -861,6 +872,7 @@ if(PULP_ENABLE_INSPECTOR)
                 LABELS "cmake;sdk;inspect;control;headless;runtime-eval"
                 PULP_SELECT_WITH_TARGETS
                     "pulp-sdk-install-dependencies;pulp-test-control-broker-daemon"
+                RESOURCE_LOCK pulp_sdk_install
                 COST 60
                 TIMEOUT 300)
         endif()
@@ -884,6 +896,7 @@ if(PULP_ENABLE_INSPECTOR)
             LABELS "cmake;sdk;inspect;control;headless"
             # The test installs the whole SDK, so a targeted build needs its archives.
             PULP_SELECT_WITH_TARGETS "pulp-sdk-install-dependencies"
+            RESOURCE_LOCK pulp_sdk_install
             COST 30)
     endif()
 
