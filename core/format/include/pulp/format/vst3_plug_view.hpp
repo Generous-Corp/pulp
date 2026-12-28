@@ -15,19 +15,28 @@
 #include <pulp/view/plugin_view_host.hpp>
 
 #include <memory>
+#include <cstdint>
+#include <utility>
 
 // VST3 SDK
 #include <public.sdk/source/common/pluginview.h>
 
+namespace pulp::platform {
+class SuperviewFill;
+}
+
 namespace pulp::format::vst3 {
+
+struct RememberedEditorSize;
 
 // IPlugView implementation that owns a ViewBridge. The bridge builds the
 // view tree (custom create_view() or scripted/AutoUi fallback), dispatches
 // lifecycle callbacks on the Processor, and tracks secondary views.
 class PulpPlugView : public Steinberg::CPluginView {
-public:
+  public:
     PulpPlugView(Processor& processor, state::StateStore& store,
-                 runtime::AliveToken::Handle owner_alive = {});
+                 runtime::AliveToken::Handle owner_alive = {},
+                 std::shared_ptr<RememberedEditorSize> remembered = nullptr);
     ~PulpPlugView() override;
 
     // IPlugView overrides
@@ -72,6 +81,13 @@ public:
     state::StateStore& store_;
     ViewBridge bridge_;
     std::unique_ptr<view::PluginViewHost> editor_host_;
+    std::unique_ptr<platform::SuperviewFill> fill_;
+    std::shared_ptr<RememberedEditorSize> remembered_;
+    std::pair<uint32_t, uint32_t> current_size_{};
+    /// How many sizes the host has stated through onSize.
+    uint32_t host_sizes_ = 0;
+    /// This view's size, or the editor's preferred one before it has one.
+    std::pair<uint32_t, uint32_t> initial_size() const;
     // Forwards the host's GPU-surface transitions into the scripted UI session.
     // Declared AFTER editor_host_ so destruction order alone already drops it
     // before the host; removed() resets it explicitly because bridge_ (which

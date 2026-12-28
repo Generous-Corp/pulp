@@ -1089,6 +1089,14 @@ plug-in host normalizes `NSEvent.deltaX/deltaY` into Pulp's positive-down
 native deltas and suppresses the duplicate point-only legacy callback. Product
 code supplies only its size/aspect policy through `on_resize`.
 
+### A host can force the view below the editor's smallest size
+
+The AU v2 contract view sets `HostHooks::host_sizes_parent_view`, not
+`host_states_every_size`: an AU host only resizes the view, so it must keep
+autoresizing. The hook only keeps the top edge in place while the editor is
+larger than the host's view. AppKit would otherwise anchor it bottom left and
+cut off the header.
+
 ### Tracing contract-editor geometry in a real host
 
 The contract container (`au_v2_contract_view.mm`) logs every geometry step

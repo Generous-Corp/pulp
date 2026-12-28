@@ -2840,7 +2840,8 @@ namespace pulp::format::vst3 {
 
 // The create_view() path is not part of this test; a processor here always
 // supplies an editor factory, so this is never reached.
-Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle) {
+Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle,
+                                     std::shared_ptr<RememberedEditorSize>) {
     FAIL("a Vellum editor never takes the create_view() path");
     return nullptr;
 }

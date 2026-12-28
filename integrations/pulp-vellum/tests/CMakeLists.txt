@@ -88,6 +88,16 @@ if(PULP_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
     # The editor tests need Vellum's mirrored view layer; skip them for an SDK
     # without it so the parameter-bridge tests still build.
     if(TARGET Vellum::MirrorView_core)
+        if(APPLE AND NOT PULP_IOS)
+            add_executable(pulp-test-editor-view-fills-host
+                ${PULP_ROOT_DIR}/test/test_editor_view_fills_host.mm)
+            target_link_libraries(pulp-test-editor-view-fills-host PRIVATE
+                pulp::vellum Vellum::MirrorView_core Catch2::Catch2WithMain
+                Threads::Threads "-framework AppKit")
+            set_target_properties(pulp-test-editor-view-fills-host PROPERTIES CXX_STANDARD 20)
+            catch_discover_tests(pulp-test-editor-view-fills-host
+                PROPERTIES LABELS pulp-vellum-editor)
+        endif()
         add_executable(pulp-test-pulp-vellum-editor
             ${PULP_ROOT_DIR}/test/test_pulp_vellum_editor.cpp)
         target_link_libraries(pulp-test-pulp-vellum-editor PRIVATE
