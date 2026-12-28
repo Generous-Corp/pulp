@@ -1179,8 +1179,8 @@ TEST_CASE("VST3 reports an editor's own resize while and after the host takes it
     Steinberg::ViewRect given(0, 0, 500, 380);
     REQUIRE(view->onSize(&given) == Steinberg::kResultTrue);
 
-    const id parent = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(
-        objc_getClass("NSView"), sel_registerName("new"));
+    const id parent = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(objc_getClass("NSView"),
+                                                                         sel_registerName("new"));
     ResizeFrame frame;
     REQUIRE(view->setFrame(&frame) == Steinberg::kResultTrue);
     REQUIRE(view->attached(parent, Steinberg::kPlatformTypeNSView) == Steinberg::kResultTrue);

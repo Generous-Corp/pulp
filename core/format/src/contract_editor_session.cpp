@@ -409,8 +409,7 @@ void ContractEditorSession::place_in_parent() {
     const auto editor = size();
     if (editor.width == 0 || editor.height == 0)
         return;
-    fill_->set_larger_than_host(editor.width > host_width_ + 1 ||
-                                editor.height > host_height_ + 1);
+    fill_->set_larger_than_host(editor.width > host_width_ + 1 || editor.height > host_height_ + 1);
     fill_->set_host_size(host_width_, host_height_, editor.width, editor.height);
 }
 
