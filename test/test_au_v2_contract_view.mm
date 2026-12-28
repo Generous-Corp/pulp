@@ -301,7 +301,10 @@ TEST_CASE("AU v2 opens, sizes and closes a contract editor, twice",
         REQUIRE(contract_log().context->request_resize({720, 540, 1.0}));
         REQUIRE(view.frame.size.width == 720);
         REQUIRE(view.frame.size.height == 540);
-        REQUIRE_FALSE(contract_log().context->host_action({}));
+        // The editor's "mark unsaved" request reaches the adapter's flag.
+        REQUIRE_FALSE(instance.processor->state_dirty_pending());
+        REQUIRE(contract_log().context->host_action({pulp::format::HostAction::mark_state_dirty}));
+        REQUIRE(instance.processor->consume_state_dirty_flag());
 
         // Keys reaching the container: Space is offered and continues to the
         // host; a key the editor consumes stops here.

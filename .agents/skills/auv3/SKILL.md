@@ -337,6 +337,13 @@ MIDI list and asserts per-note NoteOn/PitchBend/Timbre/Pressure routing.
 merges its own internal state (e.g. maximum frames to render) into the
 dictionary, and the round-trip must preserve it.
 
+**Unsaved state.** Apple documents no dirty notification. When
+`Processor::flag_state_dirty()` is raised, the adapter sends KVO change
+notifications for `fullState`, `fullStateForDocument` and `currentPreset`
+(`-pulpReportStateDirty`). It waits about ten seconds at most for open parameter
+gestures, since one whose editor closed mid-drag never ends. `setFullState:`
+leaves the flag alone, and `dealloc` stops the watch first.
+
 ### Presets: `factoryPresets` + `currentPreset`
 
 iOS hosts — AUM, Loopy Pro, Cubasis — drive presets **exclusively**
