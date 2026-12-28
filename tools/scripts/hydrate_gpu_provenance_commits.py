@@ -386,10 +386,7 @@ def run_windows_fetch(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(command, timeout)
-            try:
-                stdout, stderr = proc.communicate(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                raise
+            stdout, stderr = proc.communicate(timeout=remaining)
         except BaseException as error:
             operation_error = error
             raise
@@ -549,15 +546,42 @@ def shallow_lock_path(cwd: pathlib.Path) -> pathlib.Path:
         raise HydrationError(f"Git metadata is not a directory or regular file: {dotgit}")
 
     _require_git_directory(gitdir, "Git dir")
+    inherited_common = os.environ.get("GIT_COMMON_DIR")
     common_file = gitdir / "commondir"
-    raw_common = _read_git_metadata(pathlib.Path(common_file), missing_ok=not linked)
+    if inherited_common is not None:
+        if not inherited_common or "\n" in inherited_common or "\r" in inherited_common:
+            raise HydrationError("GIT_COMMON_DIR metadata is invalid")
+        raw_common = inherited_common
+        common_base = cwd
+    else:
+        raw_common = _read_git_metadata(common_file, missing_ok=True)
+        common_base = gitdir
+        if raw_common is None and linked:
+            worktree_marker = gitdir / "gitdir"
+            try:
+                worktree_marker.lstat()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                raise HydrationError(
+                    f"cannot inspect linked-worktree metadata at {worktree_marker}"
+                ) from error
+            else:
+                # Validate the marker before rejecting the incomplete linked
+                # worktree, so malformed metadata cannot become a valid
+                # separate-git-dir fallback.
+                _read_git_metadata(worktree_marker, missing_ok=False)
+                raise HydrationError(f"Git common dir metadata is missing: {common_file}")
     if raw_common is None:
         common = gitdir
     else:
         if not raw_common or "\n" in raw_common or "\r" in raw_common:
             raise HydrationError(f"Git common dir metadata is invalid: {common_file}")
         try:
-            common = (gitdir / raw_common).resolve()
+            common_path = pathlib.Path(raw_common)
+            if not common_path.is_absolute():
+                common_path = common_base / common_path
+            common = common_path.resolve()
         except (OSError, RuntimeError, ValueError) as error:
             raise HydrationError(
                 f"cannot resolve Git common dir metadata at {common_file}"
@@ -653,16 +677,18 @@ def run_fetch(
             cleanup_error = _fetch_cleanup_error(
                 cwd, lambda: stop_fetch_group(proc, grace)
             )
-            if cleanup_error is not None:
-                if cancelled and not isinstance(cleanup_error, (KeyboardInterrupt, SystemExit)):
-                    cleanup_error.add_note("fetch cleanup failed while preserving cancellation")
-                else:
-                    raise cleanup_error
+            if cleanup_error is not None and not cancelled:
+                raise cleanup_error
     finally:
         for sig, previous in old_handlers.items():
             signal.signal(sig, previous)
     if cancelled:
-        raise SystemExit(cancelled)
+        cancellation = SystemExit(cancelled)
+        if cleanup_error is not None:
+            message = f"fetch cleanup failed while preserving cancellation: {cleanup_error}"
+            print(f"gpu-provenance-hydration: ERROR: {message}", file=sys.stderr)
+            cancellation.add_note(message)
+        raise cancellation
     if result is None:
         raise subprocess.TimeoutExpired(command, timeout)
     return subprocess.CompletedProcess(command, proc.returncode, *result)
@@ -681,7 +707,7 @@ def refetch_event_history(root: pathlib.Path, remote: str, deadline: float) -> l
     for candidate, timeout, options in fetch_attempts(root, event_ref, deadline):
         if timeout <= 0:
             failures.append(f"{candidate}: the {FETCH_TIMEOUT_SECONDS} s refetch budget is spent")
-            break
+            continue
         command = ["git", "fetch", "--no-tags", "--refetch", *options,
                    remote, f"+{candidate}:refs/pulp-ci/gpu-provenance/event"]
         try:

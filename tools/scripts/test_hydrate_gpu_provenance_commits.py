@@ -387,6 +387,87 @@ class HydrationTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         self.assertIn(event_sha, attempts[-1][-1])
 
+    def test_refetch_probe_exhaustion_continues_to_the_next_candidate(self) -> None:
+        event_sha = "c" * 40
+        clock = 0.0
+        probe_count = 0
+        fetched: list[list[str]] = []
+
+        def monotonic() -> float:
+            return clock
+
+        def probe(_root: pathlib.Path, timeout: float) -> bool:
+            nonlocal clock, probe_count
+            self.assertEqual(timeout, 150.0)
+            if probe_count == 0:
+                clock += 150.0
+            probe_count += 1
+            return False
+
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if command[:2] == ["git", "fetch"]:
+                fetched.append(command)
+                return subprocess.CompletedProcess(command, 0, "", "")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": event_sha},
+            ),
+            mock.patch.object(hydration.time, "monotonic", side_effect=monotonic),
+            mock.patch.object(hydration, "is_shallow", side_effect=probe),
+            mock.patch.object(hydration, "run_fetch", side_effect=run),
+        ):
+            self.assertEqual(
+                hydration.refetch_event_history(pathlib.Path("/repo"), "origin", 300.0),
+                [],
+            )
+        self.assertEqual(len(fetched), 1)
+        self.assertIn(event_sha, fetched[0][-1])
+
+    def test_hydrate_probe_exhaustion_continues_to_the_next_candidate(self) -> None:
+        event_sha = "c" * 40
+        clock = 0.0
+        probe_count = 0
+        fetched: list[list[str]] = []
+
+        def monotonic() -> float:
+            return clock
+
+        def probe(_root: pathlib.Path, timeout: float) -> bool:
+            nonlocal clock, probe_count
+            if probe_count == 0:
+                self.assertEqual(timeout, hydration.FETCH_TIMEOUT_SECONDS)
+                probe_count += 1
+                return True
+            self.assertEqual(timeout, 150.0)
+            if probe_count == 1:
+                clock += 150.0
+            probe_count += 1
+            return False
+
+        def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if command[:2] == ["git", "fetch"]:
+                fetched.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": event_sha},
+            ),
+            mock.patch.object(hydration.time, "monotonic", side_effect=monotonic),
+            mock.patch.object(hydration, "required_commits", return_value=["a" * 40]),
+            mock.patch.object(hydration, "is_commit", return_value=True),
+            mock.patch.object(hydration, "is_shallow", side_effect=probe),
+            mock.patch.object(hydration, "tree_readable", return_value=True),
+            fake_git(run),
+        ):
+            self.assertEqual(hydration.hydrate(pathlib.Path("/repo"), "origin"), (1, 0))
+        self.assertEqual(len(fetched), 1)
+        self.assertIn(event_sha, fetched[0][-1])
+
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_posix_grace_wait_error_still_escalates_and_reaps(self) -> None:
         proc = mock.Mock(pid=123, returncode=-signal.SIGKILL)
@@ -481,6 +562,7 @@ class HydrationTests(unittest.TestCase):
             with self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"):
                 hydration.ensure_shallow_lock_clear(cwd)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX fetch cleanup")
     def test_malformed_git_metadata_fails_on_real_fetch_cleanup(self) -> None:
         cases = (
             ("missing .git", lambda cwd: None, "Git metadata is unavailable"),
@@ -516,17 +598,20 @@ class HydrationTests(unittest.TestCase):
             ):
                 hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX fetch cleanup")
     def test_missing_linked_gitdir_or_commondir_fails_on_real_fetch_cleanup(self) -> None:
         cases = (
             ("gitdir", "gitdir: missing\n", "Git dir is unavailable"),
-            ("commondir", "gitdir: gitdir\n", "Git metadata is missing"),
+            ("commondir", "gitdir: gitdir\n", "Git common dir metadata is missing"),
         )
         for name, marker, message in cases:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 cwd = pathlib.Path(tmp)
                 (cwd / ".git").write_text(marker, encoding="utf-8")
                 if name == "commondir":
-                    (cwd / "gitdir").mkdir()
+                    gitdir = cwd / "gitdir"
+                    gitdir.mkdir()
+                    (gitdir / "gitdir").write_text("/checkout/.git\n", encoding="utf-8")
                 proc = mock.Mock(stdout=None, stderr=None, returncode=128)
                 proc.communicate.return_value = ("", "fetch failed")
                 with (
@@ -563,6 +648,7 @@ class HydrationTests(unittest.TestCase):
                 ):
                     hydration.run_fetch(["git", "fetch"], cwd=cwd, timeout=1)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX fetch cleanup")
     def test_cleanup_preserves_earlier_failure_when_lock_metadata_is_bad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = pathlib.Path(tmp)
@@ -587,6 +673,42 @@ class HydrationTests(unittest.TestCase):
             (gitdir / "commondir").mkdir()
             with self.assertRaisesRegex(hydration.HydrationError, "common dir metadata"):
                 hydration.ensure_shallow_lock_clear(cwd)
+
+    def test_separate_git_dir_without_commondir_is_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            gitdir = cwd / "separate-git-dir"
+            gitdir.mkdir()
+            (cwd / ".git").write_text("gitdir: separate-git-dir\n", encoding="utf-8")
+            hydration.ensure_shallow_lock_clear(cwd)
+
+    def test_linked_worktree_without_commondir_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            gitdir = cwd / "worktrees" / "feature"
+            gitdir.mkdir(parents=True)
+            (cwd / ".git").write_text("gitdir: worktrees/feature\n", encoding="utf-8")
+            (gitdir / "gitdir").write_text("/checkout/.git\n", encoding="utf-8")
+            with self.assertRaisesRegex(hydration.HydrationError, "common dir metadata"):
+                hydration.ensure_shallow_lock_clear(cwd)
+
+    def test_inherited_git_common_dir_is_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
+            inherited = cwd / "inherited-common"
+            inherited.mkdir()
+            (inherited / "shallow.lock").touch()
+            # A relative environment override starts at the fetch cwd.
+            # A commondir file, by contrast, is relative to its Git directory.
+            (cwd / ".git" / inherited.name).mkdir()
+            for value in (str(inherited), inherited.name):
+                with (
+                    self.subTest(common=value),
+                    mock.patch.dict(os.environ, {"GIT_COMMON_DIR": value}),
+                    self.assertRaisesRegex(hydration.HydrationError, "refusing to retry"),
+                ):
+                    hydration.ensure_shallow_lock_clear(cwd)
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_posix_grace_wait_interrupt_still_escalates_and_reaps(self) -> None:
@@ -630,14 +752,17 @@ class HydrationTests(unittest.TestCase):
                 self.assertGreater(seconds, 0)
                 self.assertLess(seconds, 10)
 
-    def test_windows_termination_retries_close_after_interruption(self) -> None:
+    def test_windows_termination_does_not_retry_close_with_unknown_outcome(self) -> None:
         helper = hydration.contained
         proc = mock.Mock()
         proc.poll.return_value = 1
         setattr(proc, helper.WINDOWS_JOB_ATTRIBUTE, 123)
         kernel32 = mock.Mock()
         kernel32.TerminateJobObject.return_value = 1
-        kernel32.CloseHandle.side_effect = [KeyboardInterrupt(), 1]
+        # The old test assumed an interrupt proved that CloseHandle did not
+        # run. An interrupt leaves native success unknown, so retrying the
+        # numeric handle could close a recycled handle.
+        kernel32.CloseHandle.side_effect = KeyboardInterrupt()
         with (
             mock.patch.object(helper, "_windows_kernel32", return_value=kernel32),
             mock.patch.object(helper.os, "name", "nt"),
@@ -645,8 +770,8 @@ class HydrationTests(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             helper.terminate_contained(proc)
-        self.assertIsNone(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE))
-        self.assertEqual(kernel32.CloseHandle.call_count, 2)
+        self.assertFalse(isinstance(getattr(proc, helper.WINDOWS_JOB_ATTRIBUTE), int))
+        self.assertEqual(kernel32.CloseHandle.call_count, 1)
 
     def test_windows_termination_closes_a_successful_job_once(self) -> None:
         helper = hydration.contained
@@ -841,6 +966,7 @@ with open("lock", "w+b") as lock:
         )
         with tempfile.TemporaryDirectory() as tmp:
             cwd = pathlib.Path(tmp)
+            (cwd / ".git").mkdir()
             start = time.monotonic()
             with self.assertRaises(subprocess.TimeoutExpired):
                 hydration.run_fetch([sys.executable, "-S", "-c", leader, child], cwd=cwd, timeout=12)
@@ -850,6 +976,31 @@ with open("lock", "w+b") as lock:
             with (cwd / "lock").open("r+b") as lock:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
+    def test_cancellation_preserves_exit_and_reports_cleanup_failure(self) -> None:
+        proc = mock.Mock(returncode=0)
+
+        def finish(**_kwargs: object) -> tuple[str, str]:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            return "", ""
+
+        error_output = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(subprocess, "Popen", return_value=proc),
+            mock.patch.object(
+                hydration, "stop_fetch_group", side_effect=RuntimeError("reap failed")
+            ),
+            mock.patch.object(hydration, "ensure_shallow_lock_clear"),
+            contextlib.redirect_stderr(error_output),
+            self.assertRaises(SystemExit) as exit_code,
+        ):
+            proc.communicate.side_effect = finish
+            hydration.run_fetch(["git"], cwd=pathlib.Path(tmp), timeout=2)
+        self.assertEqual(exit_code.exception.code, 128 + signal.SIGTERM)
+        self.assertIn("fetch cleanup failed while preserving cancellation", error_output.getvalue())
+        self.assertIn("reap failed", error_output.getvalue())
 
     @unittest.skipUnless(os.name == "posix", "POSIX signal cleanup")
     def test_timed_out_transport_can_release_its_lock(self) -> None:

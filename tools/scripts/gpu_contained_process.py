@@ -14,6 +14,7 @@ from typing import Any
 TERMINATION_GRACE_SECONDS = 2.0
 TERMINATION_FINAL_SECONDS = 2.0
 WINDOWS_JOB_ATTRIBUTE = "_pulp_gpu_adapter_job"
+_WINDOWS_JOB_CLOSE_IN_FLIGHT = object()
 
 
 class ProcessTreeTerminationError(RuntimeError):
@@ -175,33 +176,34 @@ def _close_windows_job(process: subprocess.Popen[bytes]) -> None:
     handle = getattr(process, WINDOWS_JOB_ATTRIBUTE, None)
     if not isinstance(handle, int) or handle <= 0:
         return
-    closed = False
-    try:
-        closed = bool(_windows_kernel32().CloseHandle(ctypes.c_void_p(handle)))
-    finally:
-        # Clear only after the native close reported success. This also makes
-        # an interrupt after CloseHandle return unable to recycle the handle.
-        if closed:
-            setattr(process, WINDOWS_JOB_ATTRIBUTE, None)
-    if not closed:
-        raise ProcessTreeTerminationError(
-            f"{ProcessTreeTerminationError.code}: closing the adapter Job Object "
-            f"failed with Windows error {ctypes.get_last_error()}"
-        )
+    # Mark ownership as in flight before entering native code. If cancellation
+    # interrupts CloseHandle, its result is unknowable and the numeric handle
+    # must never be retried because Windows may already have recycled it.
+    setattr(process, WINDOWS_JOB_ATTRIBUTE, _WINDOWS_JOB_CLOSE_IN_FLIGHT)
+    closed = bool(_windows_kernel32().CloseHandle(ctypes.c_void_p(handle)))
+    if closed:
+        setattr(process, WINDOWS_JOB_ATTRIBUTE, None)
+        return
+    # A returned failure is known, so the bounded caller may retry this exact
+    # still-owned handle once.
+    setattr(process, WINDOWS_JOB_ATTRIBUTE, handle)
+    raise ProcessTreeTerminationError(
+        f"{ProcessTreeTerminationError.code}: closing the adapter Job Object "
+        f"failed with Windows error {ctypes.get_last_error()}"
+    )
 
 
 def _close_windows_job_bounded(process: subprocess.Popen[bytes]) -> None:
-    """Retry only when the first close did not establish native success."""
+    """Retry once only while ownership is certain. Preserve the first failure."""
     try:
         _close_windows_job(process)
     except BaseException as error:
-        if not isinstance(getattr(process, WINDOWS_JOB_ATTRIBUTE, None), int):
-            raise
-        try:
-            _close_windows_job(process)
-        except BaseException:
-            raise
-        raise error
+        if isinstance(getattr(process, WINDOWS_JOB_ATTRIBUTE, None), int):
+            try:
+                _close_windows_job(process)
+            except BaseException as retry_error:
+                error.add_note(f"job close retry also failed: {retry_error}")
+        raise
 
 
 def _terminate_windows_job(process: subprocess.Popen[bytes]) -> None:
