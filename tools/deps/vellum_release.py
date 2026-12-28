@@ -288,5 +288,5 @@ def read_release(fetcher: Fetcher, tag: str, workdir: Path, *, platform: str = P
         raise Refusal(f"neither SHA256SUMS nor {GPU_SIDECAR} lists {gpu_name}")
     for name, digest in digests.items():
         if name in assets and recorded(name) != digest:
-            raise Refusal(f"{name}: SHA256SUMS says {digest}, GitHub records {recorded(name)}")
+            raise Refusal(f"{name}: published checksum says {digest}, GitHub records {recorded(name)}")
     return Release(tag, assets, digests)

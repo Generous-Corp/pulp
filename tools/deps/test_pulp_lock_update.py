@@ -571,7 +571,9 @@ class UpdaterTests(unittest.TestCase):
     def test_platform_gpu_sidecar_disagreement_refuses(self) -> None:
         fetcher = FakeFetcher()
         fetcher.include_platform_sidecar = True
-        fetcher.sums_extra = {f"vellum-gpu-runtime-{fetcher.version}-darwin-arm64.tar.gz": sha(b"x")}
+        # SHA256SUMS omits the GPU archive and the legacy sidecar agrees with
+        # it. Only the new platform-specific sidecar is inconsistent.
+        fetcher.platform_side_digest = sha(b"x")
         self.assertRefused(fetcher, "checksums disagree")
 
     def test_sums_and_sidecar_disagreement_refuses(self) -> None:

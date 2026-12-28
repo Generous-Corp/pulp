@@ -792,8 +792,9 @@ python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 
 It reads the release read-only (`--ghread` routes the API calls through the
 `ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
-downloads the SDK and gpu-runtime archives into a temporary directory and hashes
-them (never extracting), dereferences the tag to its commit, and hashes
+downloads the SDK and gpu-runtime archives into a temporary directory, hashes the
+GPU archive without extracting it, and extracts the SDK only to compute its
+manifest digest. It dereferences the tag to its commit and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
 `SHA256SUMS`, a platform-specific `vellum-gpu-runtime-<platform>.sha256` sidecar,
 or the legacy generic `vellum-gpu-runtime.sha256` sidecar. If multiple sources
