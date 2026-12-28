@@ -96,6 +96,10 @@ class FakeGpuCompute final : public render::GpuCompute {
     std::uint64_t convolve_calls() const noexcept {
         return convolve_calls_;
     }
+    /// The deadline of each accepted async submit, in order.
+    const std::vector<std::chrono::microseconds>& deadlines() const noexcept {
+        return deadlines_;
+    }
     std::uint64_t async_submits() const noexcept {
         return async_submits_;
     }
@@ -162,6 +166,7 @@ class FakeGpuCompute final : public render::GpuCompute {
         if (async_mode_ == AsyncMode::Reject || pending_.size() >= max_in_flight_)
             return 0;
         ++async_submits_;
+        deadlines_.push_back(deadline);
         Pending p;
         p.id = next_id_++;
         p.dest = out;
@@ -389,6 +394,7 @@ class FakeGpuCompute final : public render::GpuCompute {
     bool compute_results_ = true;
     float result_gain_ = 1.0f;
     std::deque<Pending> pending_;
+    std::vector<std::chrono::microseconds> deadlines_;
     std::size_t max_in_flight_ = 4;
     std::uint64_t next_id_ = 1;
     std::uint64_t convolve_calls_ = 0;
