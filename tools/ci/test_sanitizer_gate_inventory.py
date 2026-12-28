@@ -29,6 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "sanitizers.yml"
 LABEL = "gate-inventory"

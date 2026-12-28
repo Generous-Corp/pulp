@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -25,6 +26,7 @@ class SharedIoSlotLedger {
         std::uint64_t preparation_epoch = 0;
         std::uint64_t stream_sequence = 0;
         std::uint64_t slot_generation = 0;
+        std::uint64_t arena_id = 0;
 
         friend bool operator==(const SlotToken&, const SlotToken&) = default;
     };
@@ -34,7 +36,11 @@ class SharedIoSlotLedger {
     // Host/quiescent only. Allocates the fixed slot table and starts a new
     // preparation epoch. Re-preparation refuses live slots.
     bool prepare(std::uint32_t capacity) {
-        if (capacity == 0 || (prepared_ && !quiescent()) || !advance_epoch())
+        if (capacity == 0 || (prepared_ && !quiescent()))
+            return false;
+        if (arena_id_ == 0)
+            arena_id_ = allocate_arena_id();
+        if (arena_id_ == 0 || !advance_epoch())
             return false;
 
         slots_.assign(capacity, Slot{});
@@ -89,6 +95,7 @@ class SharedIoSlotLedger {
                 .preparation_epoch = preparation_epoch_,
                 .stream_sequence = stream_sequence,
                 .slot_generation = slot.last_generation,
+                .arena_id = arena_id_,
             };
             slot.state = SlotState::Acquired;
             return slot.token;
@@ -253,6 +260,14 @@ class SharedIoSlotLedger {
         return true;
     }
 
+    // Read-only preflight for callers that must run a program reset hook
+    // before exposing the next epoch. This keeps a refused reset from
+    // mutating stateful DSP history.
+    bool can_reset_when_quiescent() const noexcept {
+        return prepared_ && retiring_ && quiescent() &&
+               preparation_epoch_ != std::numeric_limits<std::uint64_t>::max();
+    }
+
   private:
     enum class SlotState {
         Free,
@@ -270,6 +285,19 @@ class SharedIoSlotLedger {
         SlotToken token;
         std::uint64_t last_generation = 0;
     };
+
+    // Epochs remain local to each stream. A ledger address can be reused,
+    // so issue a non-repeating identity once at host preparation. Relaxed
+    // ordering suffices for uniqueness; no slot data is published here.
+    static std::uint64_t allocate_arena_id() noexcept {
+        static std::atomic<std::uint64_t> next{1};
+        auto id = next.load(std::memory_order_relaxed);
+        while (id != std::numeric_limits<std::uint64_t>::max()) {
+            if (next.compare_exchange_weak(id, id + 1, std::memory_order_relaxed))
+                return id;
+        }
+        return 0;
+    }
 
     bool advance_epoch() noexcept {
         if (preparation_epoch_ == std::numeric_limits<std::uint64_t>::max())
@@ -322,6 +350,7 @@ class SharedIoSlotLedger {
     }
 
     std::vector<Slot> slots_;
+    std::uint64_t arena_id_ = 0;
     std::uint64_t preparation_epoch_ = 0;
     bool prepared_ = false;
     bool retiring_ = false;

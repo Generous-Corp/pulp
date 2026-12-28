@@ -899,7 +899,10 @@ void RackPreview::on_mouse_event(const pulp::view::MouseEvent& event) {
     }
     // The rack follows the fingers: two fingers down the trackpad reads as a
     // positive delta and walks DOWN the rack, which moves the panels up.
-    pan_by(-event.scroll_delta_x, -event.scroll_delta_y);
+    // A trackpad reports pixels; a classic mouse wheel reports lines, 40 pixels
+    // each.
+    const float pixels = event.scroll_precise ? 1.0f : 40.0f;
+    pan_by(-event.scroll_delta_x * pixels, -event.scroll_delta_y * pixels);
 }
 
 float RackPreview::cable_alpha(std::size_t index) const {

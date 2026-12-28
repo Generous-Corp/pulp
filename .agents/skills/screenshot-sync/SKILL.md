@@ -336,6 +336,10 @@ own layout.
   claimed brotli; the browser failed to decode it, the UI module never loaded, and
   the only symptom anyone saw was an OG card reading "Loading editor…". One shared
   `copyUiFile()` compresses every page's copy — don't hand-roll a second copy path.
+- **An editor built on a Vellum SDK has no `.data` file.** The assembler reads the
+  module's `.js` and expects `PulpSuperConvolverUi.data` only when the script names
+  it. If you require the file always, every SuperConvolver page loses its editor and
+  the shots show the plain parameter grid. `gallery-smoke.mjs` checks both cases.
 - **CoreGraphics can't composite file images** → filename-as-text placeholders;
   use the Skia backend for anything with assets.
 - **Headless GPU** → the offscreen `gpu` backend, not the live host (which hangs
@@ -361,3 +365,11 @@ note — and therefore never rewrites their HTML, which is the only thing that p
 `/super-convolver-gpu/`'s og.png was shot perfectly, then never referenced: the page shipped
 with **no `og:image` at all** and unfurled bare. The image existing on disk proves nothing;
 check the HTML.
+
+## The GPU page needs every script its worker imports
+
+`assemble-gallery.mjs` copies the scripts in `GPU_BRIDGE_FILES` next to
+`/super-convolver-gpu/`. A module `gpu-worker.mjs` imports but the list omits returns
+404 on the assembled page only, and the page then shoots with "GPU unavailable".
+`gallery-smoke.mjs` checks the copied names against its own `BRIDGE_FILES` list, so add
+a new module to both.

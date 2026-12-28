@@ -24,6 +24,10 @@ namespace pulp::platform::detail {
 struct DialogSessionState {
     std::atomic<bool> open{true};
     std::atomic<bool> finished{false};
+    // Set when the dialog finishes on a thread of its own. Its completion is
+    // then dropped rather than run there if nothing can be posted any more (a
+    // host withdrew its loop while the dialog was up).
+    bool off_main_thread = false;
     // Closes what is showing so it finishes with its dismissed result.
     // Main thread only.
     std::function<void()> close;
@@ -80,9 +84,11 @@ std::function<void(Result)> make_finisher(MainThreadScope& scope,
             if (done)
                 done(std::move(*box));
         };
-        deliver_or_inline(
+        const auto how = deliver_or_inline(
             task, [&](std::function<void()> t) { return handle.post(std::move(t)); },
-            [&] { return handle.alive(); });
+            [&] { return handle.alive() && !state->off_main_thread; });
+        if (how == Delivery::dropped)
+            state->open = false; // the scope still owns, and closes, the rest
     };
 }
 
@@ -97,21 +103,28 @@ inline void bind_to_scope(MainThreadScope& scope,
         state->close = nullptr;
         return;
     }
-    std::weak_ptr<DialogSessionState> weak = state;
-    state->teardown_id = scope.add_teardown([weak] {
-        if (auto s = weak.lock()) {
-            s->open = false;
-            if (s->close) {
-                auto close = std::move(s->close);
-                s->close = nullptr;
-                close();
-            }
-            s->resources = nullptr;
+    // The scope owns the state until the finisher's task removes this entry.
+    // The caller may have dropped its session, and a dialog's own thread must
+    // never hold the last reference: it would then destroy itself, with nothing
+    // waiting for it when the plug-in is unloaded.
+    state->teardown_id = scope.add_teardown([state] {
+        state->open = false;
+        if (state->close) {
+            auto close = std::move(state->close);
+            state->close = nullptr;
+            close();
         }
+        state->resources = nullptr;
     });
 }
 
-// ── Native backends (platform/mac/*.mm; stubs elsewhere) ─────────────────
+// Copies `source` to the `destination` a save dialog returned (both UTF-8) and
+// gives the two results a save-copy completion takes.
+std::pair<std::optional<std::string>, std::string> copy_to_chosen(const std::string& source,
+                                                                  std::string destination);
+
+// ── Native backends (platform/mac, platform/win, platform/linux) ─────────
+// platform_dialogs_stub.cpp has what a platform does not implement.
 // Each returns a closer, or an empty function when it cannot show anything.
 
 std::function<void()> present_native_alert(NativeViewHandle parent, const AlertRequest& request,

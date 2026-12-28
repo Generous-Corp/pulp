@@ -211,7 +211,7 @@ jobs:
           key: ${{ steps.fetchcontent-cache.outputs.cache-primary-key }}
 
       - name: Configure visual harness
-        run: cmake -S . -B build-visual -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
+        run: cmake -S . -B build-visual -DPULP_UI_FROM_VELLUM_IN_TREE=OFF -DCMAKE_BUILD_TYPE=Release -DPULP_BUILD_EXAMPLES=OFF
 
       - name: Build visual harness
         run: tools/ci/governed-build.sh cmake --build build-visual --config Release --target pulp-test-visual

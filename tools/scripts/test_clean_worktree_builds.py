@@ -27,10 +27,13 @@ from __future__ import annotations
 import os
 import pathlib
 import selectors
+import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+
+import parallel_unittest
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -56,16 +59,32 @@ def git(cwd: pathlib.Path, *args: str) -> str:
 class Fixture:
     """A bare origin, a main checkout holding the script, and worktrees."""
 
+    _template: tempfile.TemporaryDirectory | None = None
+
     def __init__(self, tmp: pathlib.Path) -> None:
         # Match Git's physical spelling on macOS (/private/var, not /var).
-        self.tmp = tmp.resolve()
+        self._paths(tmp.resolve())
+        # Every test starts from the same two commits, so they are made once
+        # and copied. The copy gets its own origin URL and a fresh index.
+        if Fixture._template is None:
+            Fixture._template = tempfile.TemporaryDirectory()
+            Fixture.__new__(Fixture)._build(pathlib.Path(Fixture._template.name).resolve())
+        shutil.copytree(Fixture._template.name, self.tmp, symlinks=True, dirs_exist_ok=True)
+        git(self.main, "remote", "set-url", "origin", str(self.origin))
+        git(self.main, "update-index", "-q", "--refresh")
+
+    def _paths(self, tmp: pathlib.Path) -> None:
+        self.tmp = tmp
         # Spelled so the reconciler can derive OWNER/REPO from the origin URL:
         # it matches `github.com/<owner>/<name>` at the end of the URL, so a
         # purely local path satisfies it with no network and no production change.
         self.origin = self.tmp / "github.com" / "acme" / "widget.git"
-        self.origin.parent.mkdir(parents=True, exist_ok=True)
         self.main = self.tmp / "main-checkout"
         self.wts = self.tmp / "wts"
+
+    def _build(self, tmp: pathlib.Path) -> None:
+        self._paths(tmp)
+        self.origin.parent.mkdir(parents=True, exist_ok=True)
         self.wts.mkdir()
 
         subprocess.run(
@@ -1224,4 +1243,4 @@ class FailureModeTests(FixtureTestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    parallel_unittest.main(__file__)

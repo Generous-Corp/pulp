@@ -96,7 +96,7 @@ jobs:
           # with no --target, so with examples ON this job compiled the whole
           # examples tree to package three binaries (pulp, pulp-cpp, pulp-mcp)
           # that none of it contributes to.
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release \
             -DPULP_ENABLE_SCENE3D=ON \

@@ -55,6 +55,11 @@ function(pulp_add_reload_logic target)
         # same compile features explicitly instead of a hard-coded standard.
         target_compile_features(${target} PRIVATE
             $<TARGET_PROPERTY:${_RL_FORMAT_TARGET},INTERFACE_COMPILE_FEATURES>)
+        # The shell and Processor are public inline definitions. A thin module
+        # needs their host ABI flags even though it links no Pulp archives.
+        _pulp_pick_target(_rl_core Pulp::format-core pulp::format-core)
+        target_compile_definitions(${target} PRIVATE
+            "$<FILTER:$<TARGET_PROPERTY:${_rl_core},INTERFACE_COMPILE_DEFINITIONS>,INCLUDE,^PULP_(RELOAD_DEV_WATCHER|RELOAD_DEV_ENV|FORMAT_LEGACY_VIEW)=[01]$>")
     else()
         if(RL_RESOLVE_FROM_HOST AND WIN32)
             message(WARNING "pulp_add_reload_logic(${target}): RESOLVE_FROM_HOST is "
@@ -91,7 +96,25 @@ endfunction()
 function(pulp_reload_host target)
     if(WIN32)
         return()
-    elseif(APPLE)
+    endif()
+    # The view-free Processor header retains a C linkage check. The C++ ABI
+    # patterns below cannot match it. Export only the exact anchor supplied
+    # by a view-free format core, never all C symbols from linked archives.
+    foreach(_core IN ITEMS Pulp::format-core pulp::format-core)
+        if(TARGET ${_core})
+            get_target_property(_definitions ${_core} INTERFACE_COMPILE_DEFINITIONS)
+            if("PULP_FORMAT_LEGACY_VIEW=0" IN_LIST _definitions)
+                set(_anchor "pulp_format_core_was_built_with_PULP_FORMAT_LEGACY_VIEW_0")
+                if(APPLE)
+                    target_link_options(${target} PRIVATE "-Wl,-exported_symbol,_${_anchor}")
+                elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                    set_property(TARGET ${target} APPEND PROPERTY PULP_ELF_EXTRA_EXPORTS "${_anchor}")
+                endif()
+            endif()
+            break()
+        endif()
+    endforeach()
+    if(APPLE)
         # Export only the Pulp ABI needed by thin reload logic. -export_dynamic
         # publishes every global symbol in the executable, including Dawn,
         # Tint, Skia, and abseil internals that may be provided by another

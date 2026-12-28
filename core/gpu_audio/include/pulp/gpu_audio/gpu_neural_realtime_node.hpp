@@ -28,6 +28,8 @@ enum class NeuralFamily : std::uint8_t {
 /// Pulp's host-only model factory builds it from a verified model manifest;
 /// a model binds to exactly one node for its lifetime.
 class GpuNeuralModel;
+struct GpuAudioCallbackTiming;
+struct GpuA2Status;
 using GpuNeuralModelHandle = std::shared_ptr<GpuNeuralModel>;
 
 class GpuNeuralRealtimeNode;
@@ -137,7 +139,7 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
         ShadowUnpublished,
         BridgeFailed,
         ReleaseFailed,
-        /// ShadowPolicy::None for a family without a GPU kernel.
+        /// ShadowPolicy::None for a family without a GPU kernel, or for A2.
         ShadowRequired,
         /// The shadow model's channels, block size or sample rate differ.
         ShadowModelMismatch,
@@ -162,7 +164,8 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
         /// and so the latency, is unchanged.
         std::uint32_t max_inflight = 0;
         /// Silent blocks run through the GPU and the CPU shadow at prepare so
-        /// both histories begin at the same stream position.
+        /// both histories begin at the same stream position. A calibrated A2
+        /// model runs at least eight, because its first blocks are slow.
         std::uint32_t prewarm_blocks = 0;
         /// Optional bounded completion-service budget for each non-RT worker
         /// pump. Zero preserves nonblocking service.
@@ -251,6 +254,9 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
     /// Why a GPU family's backend is not delivering after prepare() (the CPU
     /// model then serves the stream), or None.
     GpuAudioUnavailableReason gpu_unavailable_reason() const noexcept override;
+    /// Whether the GPU runs this node's A2 model, and if not, why. Defined in
+    /// gpu_a2.hpp. Allocation-free.
+    GpuA2Status a2_status() const noexcept;
     /// Allocation-free capability projection.
     GpuAudioCapabilityReport capability_report() const noexcept;
     /// Allocation-free shadow diagnostics beyond the public `shadow_*` fields
@@ -272,6 +278,7 @@ class GpuNeuralRealtimeNode : public GpuAudioNode {
                                 audio::BufferView<float>&, std::uint32_t, std::uint64_t, bool,
                                 std::uint64_t) noexcept;
     static std::uint32_t service(void*, std::uint64_t) noexcept;
+    static void callback_timing(void*, const GpuAudioCallbackTiming&) noexcept;
     static bool fence(void*) noexcept;
     static void offline_render(void*, bool offline) noexcept;
     static void delivered(void*, std::uint64_t, std::uint8_t, std::uint64_t,

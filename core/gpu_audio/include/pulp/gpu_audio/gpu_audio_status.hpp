@@ -85,6 +85,9 @@ struct GpuAudioStatus {
 
     std::uint32_t schema_version = kSchemaVersion;
     GpuAudioEngine requested_engine = GpuAudioEngine::Unknown;
+    /// The engine that carried the recent blocks: an estimate, not a switch.
+    /// With no `recovery_reason` it can read Cpu, and `provider_state` Degraded,
+    /// while the GPU may still deliver, and the next block can come from it.
     GpuAudioEngine selected_engine = GpuAudioEngine::Unknown;
     GpuAudioProviderState provider_state = GpuAudioProviderState::Uninitialized;
     GpuAudioProvider provider = GpuAudioProvider{}; // GpuAudioProvider::Unknown
@@ -97,6 +100,10 @@ struct GpuAudioStatus {
     bool fallback_available = false;
     bool diagnostics_available = false;
     std::uint64_t produced_blocks = 0;
+    /// Blocks the callback played without their GPU result. This is not a count
+    /// of missed deadlines: a result that came after its deadline still plays when
+    /// the host was late too, and is not counted here. A calibration counts it as
+    /// late, because it judges the time from submission to delivery.
     std::uint64_t missed_blocks = 0;
     std::uint64_t fallback_blocks = 0;
     std::uint64_t resynced_blocks = 0;

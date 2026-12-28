@@ -1,3 +1,4 @@
+#include "detail/callback_deadline.hpp"
 #include "detail/gpu_compute_acquisition.hpp"
 #include "detail/gpu_neural_model.hpp"
 #include "detail/gpu_neural_realtime_test_access.hpp"
@@ -10,6 +11,7 @@
 #include "detail/shared_io_stamped_bridge.hpp"
 #include "detail/shared_io_watchdog.hpp"
 
+#include <pulp/gpu_audio/gpu_audio_transport.hpp>
 #include <pulp/gpu_audio/gpu_neural_realtime_node.hpp>
 
 #include <algorithm>
@@ -19,6 +21,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace pulp::gpu_audio {
@@ -37,6 +40,7 @@ std::uint64_t now_ns() noexcept {
 struct GpuNeuralRealtimeNode::Impl {
     struct Pending {
         detail::StreamingBlockStamp stamp{};
+        std::uint64_t deadline_ns = 0; // see StreamingBlock
         std::vector<float> input, output;
         Terminal disposition = Terminal::Cancelled;
         bool occupied = false;
@@ -46,6 +50,7 @@ struct GpuNeuralRealtimeNode::Impl {
 
         void reset() noexcept {
             stamp = {};
+            deadline_ns = 0;
             disposition = Terminal::Cancelled;
             occupied = false;
             done = false;
@@ -70,9 +75,14 @@ struct GpuNeuralRealtimeNode::Impl {
     // quiesces the backend but keeps the bridge, so the callback stays on the
     // fenced shared path; `backend_quiesced` records that the kernel is gone.
     bool backend_active = false;
+    // Even a partial prepare can retain leases until release succeeds.
+    bool backend_release_pending = false;
     bool production_backend = false; // cached at prepare; read by host threads
     // Why a GPU family runs on the CPU after prepare(); None otherwise.
     GpuAudioUnavailableReason unavailable_reason = GpuAudioUnavailableReason::None;
+    // config.prewarm_blocks, or more when the active backend needs it.
+    std::uint32_t warm_up_blocks = 0;
+    bool backend_forced_off = false; // GPU audio was switched off at prepare()
     // Reported by the active backend's provider; cached at prepare.
     detail::SharedIoProviderIdentity provider_identity;
     std::atomic<bool> backend_quiesced{false};
@@ -81,6 +91,14 @@ struct GpuNeuralRealtimeNode::Impl {
     std::unique_ptr<Bridge> bridge;
     detail::SharedIoTelemetry telemetry;
     std::vector<float> callback_input, callback_output;
+    GpuAudioCallbackTiming callback_timing; // callback only; for the next process()
+    // Callback only: how many GPU results were there when the host callback
+    // began. All its blocks use this one count, so a slow callback cannot turn a
+    // late result into one that was on time. A timed block names its callback by
+    // the start; a block without timing counts as a callback of its own.
+    std::uint64_t results_at_start = 0;
+    std::uint64_t results_start_ns = 0;
+    bool results_counted = false;
     std::vector<Pending> pending_ring;
     Bridge::Callback callback;
     std::size_t pending_head = 0, pending_count = 0;
@@ -204,10 +222,14 @@ struct GpuNeuralRealtimeNode::Impl {
             return PrepareError::InvalidConfig;
         if (!backend_admits(c.max_inflight))
             return PrepareError::BackendInflightExceeded;
-        if (c.shadow_policy == ShadowPolicy::None && !model->backend)
+        // A2 can hand over to its CPU model at any block, so that must play.
+        if (c.shadow_policy == ShadowPolicy::None && (!model->backend || a2_backend() != nullptr))
             return PrepareError::ShadowRequired;
         if (c.shadow_queue_blocks < c.lead_blocks + 2 || c.shadow_queue_blocks > 4096)
             return PrepareError::InvalidConfig;
+        // A separate CPU shadow may be a cheaper model of a different
+        // family, with its own state layout and history. Only the external
+        // sample and channel contract must match the playback stream.
         if (shadow_model && (shadow_model->channels() != c.channels ||
                              shadow_model->block_size != model->block_size ||
                              shadow_model->sample_rate != model->sample_rate))
@@ -220,9 +242,7 @@ struct GpuNeuralRealtimeNode::Impl {
     bool backend_admits(std::uint32_t inflight) const noexcept {
         if (!model->backend)
             return true;
-        const auto* wavenet =
-            dynamic_cast<const detail::WaveNetStreamingBackend*>(model->backend.get());
-        return wavenet != nullptr && inflight <= wavenet->max_inflight();
+        return inflight <= model->backend->max_inflight();
     }
 
     detail::StreamingPrepareContext
@@ -388,11 +408,16 @@ struct GpuNeuralRealtimeNode::Impl {
             cpu_recovery_sequence.store(at, std::memory_order_release);
     }
 
+    const detail::A2StreamingBackend* a2_backend() const noexcept {
+        return model ? dynamic_cast<const detail::A2StreamingBackend*>(model->backend.get())
+                     : nullptr;
+    }
+
     bool prewarm_backend(detail::StreamingBackend& backend) {
         const auto count = static_cast<std::size_t>(config.channels) * block_size();
         prewarm_input.assign(count, 0.0f);
         prewarm_output.assign(count, 0.0f);
-        for (std::uint32_t block = 0; block < config.prewarm_blocks; ++block) {
+        for (std::uint32_t block = 0; block < warm_up_blocks; ++block) {
             const detail::StreamingBlock request{
                 .stamp = {.epoch = epoch, .sequence = sequence + block},
                 .input = prewarm_input,
@@ -401,7 +426,8 @@ struct GpuNeuralRealtimeNode::Impl {
                 .output_channels = config.channels,
                 .frames = block_size(),
                 .input_channel_stride = block_size(),
-                .output_channel_stride = block_size()};
+                .output_channel_stride = block_size(),
+                .deadline_ns = std::numeric_limits<std::uint64_t>::max()};
             if (backend.enqueue(request) != detail::StreamingAdmission::Accepted)
                 return false;
             const auto deadline = now_ns() + 2'000'000'000ull;
@@ -443,6 +469,8 @@ struct GpuNeuralRealtimeNode::Impl {
             pending.output.assign(count, 0.0f);
         }
         pending_head = pending_count = 0;
+        results_at_start = results_start_ns = 0;
+        results_counted = false;
         next_input = sequence;
         callback_next.store(sequence, std::memory_order_relaxed);
         watchdog_limit = sizing.window_blocks;
@@ -455,6 +483,7 @@ struct GpuNeuralRealtimeNode::Impl {
         device_lost.store(false, std::memory_order_relaxed);
         telemetry.reset();
         bridge->set_trace(nullptr, &telemetry);
+        model->backend->set_delivery_gate({this, &Impl::close_delivery});
         return true;
     }
 
@@ -472,9 +501,37 @@ struct GpuNeuralRealtimeNode::Impl {
     std::uint64_t first_undelivered() const noexcept {
         return pending_count != 0 ? pending_ring[pending_head].stamp.sequence : next_input;
     }
+    // The backend's StreamingDeliveryGate, on the worker or while it is idle. A
+    // recovery reason is set only once delivery has stopped, and the first stays.
+    static void close_delivery(void* self) noexcept {
+        auto& s = *static_cast<Impl*>(self);
+        if (s.bridge->recovery_reason() == detail::SharedIoRecoveryReason::None)
+            s.fail(s.model->backend->device_lost()
+                       ? detail::SharedIoRecoveryReason::ProviderLost
+                       : detail::SharedIoRecoveryReason::ProviderFailure,
+                   s.first_undelivered());
+        // Only now may a reader see that the provider has stopped.
+        s.model->backend->provider_revocation().revoke();
+    }
+    // Callback only.
+    void count_results() noexcept {
+        if (!std::exchange(results_counted, true))
+            results_at_start = bridge->outputs_published();
+    }
+    // Callback or worker. A result counts as on time only if it was there when
+    // the host callback began. The worker's clock can show earlier that it was not.
+    void late_block(std::uint64_t at) noexcept {
+        if (model->backend->refuse_late_block()) {
+            fail(detail::SharedIoRecoveryReason::ProviderFailure, at);
+            close_delivery(this);
+        }
+    }
     void latch_loss(std::uint64_t at) noexcept {
-        device_lost.store(true, std::memory_order_release);
+        // Delivery closes before any reader can see the loss.
         fail(detail::SharedIoRecoveryReason::ProviderLost, at);
+        if (model->backend)
+            model->backend->revoke_provider_identity();
+        device_lost.store(true, std::memory_order_release);
     }
     // Device loss is the root cause of the failures and silence it produces,
     // so once observed it replaces those latched symptoms. Independent causes
@@ -528,6 +585,15 @@ struct GpuNeuralRealtimeNode::Impl {
             // egress ring with a result nobody can take.
             const bool consumer_passed = callback_next.load(std::memory_order_acquire) >
                                          pending.stamp.sequence + config.lead_blocks;
+            // The worker can be held between the backend's look at the clock and
+            // here, and again while it publishes, so look on both sides. A block
+            // known to be late is not published.
+            const auto check_time = [&] {
+                if (now_ns() > pending.deadline_ns)
+                    late_block(pending.stamp.sequence);
+            };
+            if (pending.disposition == Terminal::Completed)
+                check_time();
             if (pending.disposition == Terminal::Completed && !consumer_passed &&
                 bridge->delivery_epoch() == pending.stamp.epoch) {
                 const auto publication = bridge->publish_output(
@@ -535,8 +601,9 @@ struct GpuNeuralRealtimeNode::Impl {
                     pending.output);
                 if (publication == Bridge::Publication::Published)
                     ++produced;
-                else
+                else if (bridge->delivery_epoch() == pending.stamp.epoch)
                     fail(detail::SharedIoRecoveryReason::InputSaturated, pending.stamp.sequence);
+                check_time();
             }
             pending.reset();
             pending_head = (pending_head + 1) % pending_ring.size();
@@ -603,8 +670,11 @@ GpuNeuralRealtimeNode::GpuNeuralRealtimeNode(Config config)
 GpuNeuralRealtimeNode::~GpuNeuralRealtimeNode() {
     // A failed release leaves the backend holding this node's work, so the
     // model stays bound and no other node can adopt that state.
-    if (!release())
+    if (!release()) {
+        if (impl_->bridge)
+            impl_->model->backend->set_delivery_gate({});
         return;
+    }
     if (impl_->model_owner)
         impl_->model->bound.store(false, std::memory_order_release);
     if (impl_->shadow_model_owner)
@@ -687,6 +757,8 @@ bool GpuNeuralRealtimeNode::prepare() {
 
         s.unavailable_reason = GpuAudioUnavailableReason::None;
         const auto forced = detail::acquisition_blocked();
+        s.warm_up_blocks = s.config.prewarm_blocks;
+        s.backend_forced_off = forced != GpuAudioUnavailableReason::None;
         // A forced process treats an injected GPU backend as absent, so the
         // CPU model serves the stream exactly as without a GPU.
         if (s.model->backend && forced != GpuAudioUnavailableReason::None) {
@@ -695,17 +767,30 @@ bool GpuNeuralRealtimeNode::prepare() {
             auto& backend = *s.model->backend;
             ++s.epoch;
             const auto context = s.context_for(s.model->backend_spec, true);
+            s.backend_release_pending = true;
+            if (const auto* a2 = s.a2_backend())
+                s.warm_up_blocks = std::max(s.warm_up_blocks, a2->warm_up_blocks());
             if (backend.prepare(context) &&
                 backend.begin_epoch(s.epoch, detail::StreamingResetReason::TransportRestart) &&
                 s.prewarm_backend(backend)) {
+                backend.restore_provider_identity();
                 s.backend_active = true;
                 s.production_backend = s.model->production_backend();
                 s.provider_identity = backend.provider_identity();
                 s.backend_quiesced.store(false, std::memory_order_release);
             } else if (!backend.release()) {
-                return fail(PrepareError::ReleaseFailed);
+                // Leave the next drain to release() or reprepare. The common
+                // failure path would immediately attempt a second drain.
+                s.shadow_published = false;
+                s.last_error = PrepareError::ReleaseFailed;
+                return false;
             } else {
-                s.unavailable_reason = detail::classify_failed_acquisition();
+                s.backend_release_pending = false;
+                s.warm_up_blocks = s.config.prewarm_blocks;
+                const auto* a2 = s.a2_backend();
+                s.unavailable_reason = a2 != nullptr && a2->not_calibrated()
+                                           ? GpuAudioUnavailableReason::NotCalibrated
+                                           : detail::classify_failed_acquisition();
             }
         }
         // A GPU family whose provider could not be prepared runs on the CPU,
@@ -729,14 +814,14 @@ bool GpuNeuralRealtimeNode::prepare() {
 
         // Silent prewarm runs through the shadow too, so its causal history
         // starts at the same stream position as the GPU history.
-        if (s.config.prewarm_blocks != 0) {
+        if (s.warm_up_blocks != 0) {
             std::vector<float> zero(n, 0.0f), discard(n, 0.0f);
             std::vector<const float*> inputs(channels, zero.data());
             std::vector<float*> outputs(channels, discard.data());
-            for (std::uint32_t block = 0; block < s.config.prewarm_blocks; ++block)
+            for (std::uint32_t block = 0; block < s.warm_up_blocks; ++block)
                 s.run_shadow(inputs.data(), channels, outputs.data(), n, s.sequence + block);
         }
-        s.sequence += s.config.prewarm_blocks;
+        s.sequence += s.warm_up_blocks;
         s.shadow_sequence = s.sequence;
         s.first_sequence = s.sequence;
         s.shadow_hit = false;
@@ -789,12 +874,15 @@ bool GpuNeuralRealtimeNode::release() noexcept {
     s.shadow_mode = s.realtime_mode = ShadowPolicy::None;
     if (s.bridge)
         s.bridge->request_recovery(detail::SharedIoRecoveryReason::OfflineFence);
-    if (s.backend_active) {
-        if (!s.model->backend->release())
-            return false;
-        s.backend_active = false;
+    if (s.backend_release_pending) {
+        s.model->backend->revoke_provider_identity();
+        s.backend_quiesced.store(true, std::memory_order_release);
         s.production_backend = false;
         s.provider_identity = {};
+        if (!s.model->backend->release())
+            return false;
+        s.backend_release_pending = false;
+        s.backend_active = false;
     }
     while (!s.processors.empty()) {
         if (!s.processors.back()->release())
@@ -802,6 +890,8 @@ bool GpuNeuralRealtimeNode::release() noexcept {
         s.processors.pop_back();
     }
     s.shadow_published = false;
+    if (s.bridge)
+        s.model->backend->set_delivery_gate({});
     s.bridge.reset();
     s.pending_ring.clear();
     s.pending_head = s.pending_count = 0;
@@ -817,6 +907,9 @@ void GpuNeuralRealtimeNode::prime_fallback(const audio::BufferView<const float>&
     auto& s = *impl_;
     if (!s.prepared || n != s.block_size())
         return;
+    // The transport primes first, so a block without timing begins here.
+    if (s.bridge)
+        s.count_results();
     const auto channels = s.config.channels;
     if (s.worker_fed()) {
         // Copy only: the shadow thread runs the model.
@@ -887,8 +980,11 @@ NeuralFamily GpuNeuralRealtimeNode::family() const noexcept {
 }
 
 bool GpuNeuralRealtimeNode::gpu_kernel_available() const noexcept {
-    return impl_->prepared && impl_->backend_active &&
-           !impl_->backend_quiesced.load(std::memory_order_acquire);
+    const auto& s = *impl_;
+    return s.prepared && s.backend_active && s.model->backend &&
+           !s.backend_quiesced.load(std::memory_order_acquire) &&
+           !s.device_lost.load(std::memory_order_acquire) &&
+           !s.model->backend->provider_identity_revoked();
 }
 
 std::uint64_t GpuNeuralRealtimeNode::epoch() const noexcept {
@@ -934,6 +1030,8 @@ GpuNeuralRealtimeNode::provider_identity_for_transport() const noexcept {
 
 bool GpuNeuralRealtimeNode::bind_realtime_path(detail::RealtimeGpuNodeBinding& binding) noexcept {
     binding.requires_realtime_path = true;
+    if (impl_->prepared && impl_->backend_active && impl_->model->backend)
+        binding.provider_revocation = &impl_->model->backend->provider_revocation();
     binding.identity_context = this;
     binding.identity = [](const void* self) noexcept {
         return static_cast<const GpuNeuralRealtimeNode*>(self)->provider_identity_for_transport();
@@ -946,7 +1044,8 @@ bool GpuNeuralRealtimeNode::bind_realtime_path(detail::RealtimeGpuNodeBinding& b
                         .delivered = &GpuNeuralRealtimeNode::delivered,
                         .next_sequence = &GpuNeuralRealtimeNode::next_sequence,
                         .health = &GpuNeuralRealtimeNode::health,
-                        .offline_render = &GpuNeuralRealtimeNode::offline_render};
+                        .offline_render = &GpuNeuralRealtimeNode::offline_render,
+                        .callback_timing = &GpuNeuralRealtimeNode::callback_timing};
     return true;
 }
 
@@ -964,7 +1063,43 @@ GpuAudioUnavailableReason GpuNeuralRealtimeNode::gpu_unavailable_reason() const 
     const auto& s = *impl_;
     if (!s.prepared)
         return GpuAudioUnavailableReason::NotPrepared;
-    return s.backend_active ? GpuAudioUnavailableReason::None : s.unavailable_reason;
+    if (!s.backend_active)
+        return s.unavailable_reason;
+    // The loss explains the refusals it caused. A refusal counts once delivery has closed.
+    if (s.device_lost.load(std::memory_order_acquire))
+        return GpuAudioUnavailableReason::DeviceLost;
+    const auto* a2 = s.a2_backend();
+    const bool refused = a2 != nullptr && a2->not_calibrated() && !gpu_kernel_available();
+    return refused ? GpuAudioUnavailableReason::NotCalibrated : GpuAudioUnavailableReason::None;
+}
+
+GpuA2Status GpuNeuralRealtimeNode::a2_status() const noexcept {
+    using Recovery = detail::SharedIoRecoveryReason;
+    const auto& s = *impl_;
+    const auto* a2 = s.a2_backend();
+    const auto because = [&](GpuA2Refusal refusal) {
+        return GpuA2Status{.requested = a2 != nullptr, .refusal = refusal};
+    };
+    if (a2 == nullptr || !s.prepared)
+        return because(GpuA2Refusal::NotPrepared);
+    if (!s.backend_active && s.backend_forced_off)
+        return because(GpuA2Refusal::ProviderDisabled);
+    // The recovery reason alone decides, because it is set only once delivery
+    // has stopped. The backend's refusal then names the cause.
+    switch (s.backend_active ? s.recovery() : Recovery::ProviderFailure) {
+    case Recovery::None:
+        return {.requested = true, .gpu_active = true, .refusal = GpuA2Refusal::None};
+    case Recovery::ProviderLost:
+        // A lost GPU also misses blocks, so the loss is the cause to show.
+        return because(GpuA2Refusal::ProviderUnavailable);
+    case Recovery::ProviderFailure:
+    case Recovery::ProviderUnresponsive:
+        break;
+    default:
+        return because(GpuA2Refusal::DeliveryStopped);
+    }
+    const auto refusal = a2->refusal();
+    return because(refusal != GpuA2Refusal::None ? refusal : GpuA2Refusal::ProviderUnavailable);
 }
 
 GpuAudioCapabilityReport GpuNeuralRealtimeNode::capability_report() const noexcept {
@@ -974,9 +1109,11 @@ GpuAudioCapabilityReport GpuNeuralRealtimeNode::capability_report() const noexce
         return report;
     report.path =
         s.backend_active ? GpuAudioExecutionPath::SharedMemory : GpuAudioExecutionPath::Cpu;
-    report.provider = !s.backend_active          ? GpuAudioProvider::Cpu
-                      : authenticated_provider() ? GpuAudioProvider::Dawn
-                                                 : GpuAudioProvider::Unknown;
+    report.gpu_kernel_available = gpu_kernel_available();
+    const bool authenticated = report.gpu_kernel_available && s.production_backend;
+    report.provider = !s.backend_active ? GpuAudioProvider::Cpu
+                      : authenticated   ? GpuAudioProvider::Dawn
+                                        : GpuAudioProvider::Unknown;
     report.eligibility = GpuAudioEligibility::Eligible;
     // Under None a realtime miss is silent; the primed model serves offline
     // renders only, so it is not a fallback a host can rely on in realtime.
@@ -987,11 +1124,9 @@ GpuAudioCapabilityReport GpuNeuralRealtimeNode::capability_report() const noexce
     report.fallback_available = !silent_miss && cpu_fallback_prepared();
     report.diagnostics_available = true;
     report.prepared_latency_blocks = s.config.lead_blocks;
-    report.gpu_kernel_available = gpu_kernel_available();
     report.recovery_policy = GpuAudioRecoveryPolicy::Manual;
-    report.unavailable_reason = s.backend_active || report.gpu_kernel_available
-                                    ? GpuAudioUnavailableReason::None
-                                    : s.unavailable_reason;
+    report.unavailable_reason =
+        report.gpu_kernel_available ? GpuAudioUnavailableReason::None : gpu_unavailable_reason();
     return report;
 }
 
@@ -1011,19 +1146,19 @@ GpuAudioStatus GpuNeuralRealtimeNode::status_snapshot() const noexcept {
     status.prepared_lead_blocks = s.config.lead_blocks;
     status.fallback_available = !silent_miss && cpu_fallback_prepared();
     status.diagnostics_available = true;
-    status.recovery_reason = recovery_reason();
-    status.recovery_sequence = recovery_sequence();
-    status.epoch = epoch();
-    status.delivery_epoch_active = epoch() != 0;
-    status.gpu_kernel_available = gpu_kernel_available();
-    detail::RealtimeGpuHealth shadow;
-    s.fill_shadow(shadow);
-    status.shadow_mode = shadow.shadow_mode;
-    status.shadow_inline_cost_pct = shadow.shadow_inline_cost_pct;
-    status.shadow_delivered_blocks = shadow.shadow_delivered_blocks;
-    status.shadow_late_blocks = shadow.shadow_late_blocks;
-    status.shadow_double_miss_blocks = shadow.shadow_double_miss_blocks;
-    status.shadow_model_differs = shadow.shadow_model_differs;
+    detail::RealtimeGpuHealth health;
+    (void)GpuNeuralRealtimeNode::health(this, health);
+    status.recovery_reason = detail::reported_recovery_reason(health);
+    status.recovery_sequence = health.recovery_sequence;
+    status.epoch = health.epoch;
+    status.delivery_epoch_active = health.delivery_epoch_active;
+    status.gpu_kernel_available = health.gpu_kernel_available;
+    status.shadow_mode = health.shadow_mode;
+    status.shadow_inline_cost_pct = health.shadow_inline_cost_pct;
+    status.shadow_delivered_blocks = health.shadow_delivered_blocks;
+    status.shadow_late_blocks = health.shadow_late_blocks;
+    status.shadow_double_miss_blocks = health.shadow_double_miss_blocks;
+    status.shadow_model_differs = health.shadow_model_differs;
     // A model with a GPU kernel asked for the GPU; the others asked for CPU.
     status.requested_engine = s.model->backend ? GpuAudioEngine::Gpu : GpuAudioEngine::Cpu;
     if (!s.backend_active) {
@@ -1047,21 +1182,20 @@ GpuAudioStatus GpuNeuralRealtimeNode::status_snapshot() const noexcept {
     status.resynced_blocks = telemetry.resync_drops;
     status.input_dropped_frames = telemetry.input_drops;
     status.last_block_us = static_cast<double>(telemetry.submit_to_completion_ns) / 1000.0;
-    status.provider = authenticated_provider() ? GpuAudioProvider::Dawn : GpuAudioProvider::Unknown;
-    status.selected_engine =
-        authenticated_provider() ? GpuAudioEngine::Gpu : GpuAudioEngine::Unknown;
     // Same projection the transport applies to this node's health: a lost or
     // unresponsive provider is Unavailable, any other latched cause Degraded.
-    detail::RealtimeGpuHealth health;
-    (void)GpuNeuralRealtimeNode::health(this, health);
     status.provider_state = detail::provider_state_for_health(health);
-    if (status.provider_state == GpuAudioProviderState::Ready && !authenticated_provider())
+    const bool authenticated = health.gpu_kernel_available && s.production_backend;
+    status.provider = authenticated ? GpuAudioProvider::Dawn : GpuAudioProvider::Unknown;
+    if (status.provider_state == GpuAudioProviderState::Ready && !authenticated)
         status.provider_state = GpuAudioProviderState::Degraded;
-    // A GPU the shadow carries is not Ready, and the engine is the shadow's.
+    // Project from the prepared engine so revoking identity still reports
+    // the CPU shadow when it takes over delivery.
     status.provider_state = detail::lower_for_lagging(status.provider_state, s.recent.lagging());
-    status.selected_engine =
-        detail::delivering_engine(status.provider_state, status.selected_engine,
-                                  status.fallback_policy, status.fallback_available);
+    const auto prepared_engine =
+        s.production_backend ? GpuAudioEngine::Gpu : GpuAudioEngine::Unknown;
+    status.selected_engine = detail::delivering_engine(
+        status.provider_state, prepared_engine, status.fallback_policy, status.fallback_available);
     return status;
 }
 
@@ -1070,7 +1204,9 @@ bool GpuNeuralRealtimeNode::ready() const noexcept {
 }
 
 bool GpuNeuralRealtimeNode::authenticated_provider() const noexcept {
-    return impl_->prepared && impl_->backend_active && impl_->production_backend;
+    // Observe the offline fence and worker's loss latch without touching the
+    // backend or mutating the cached identity from either thread.
+    return gpu_kernel_available() && impl_->production_backend;
 }
 
 std::uint64_t GpuNeuralRealtimeNode::next_sequence(void* self) noexcept {
@@ -1078,11 +1214,25 @@ std::uint64_t GpuNeuralRealtimeNode::next_sequence(void* self) noexcept {
     return s.bridge ? s.bridge->next_sequence() : s.cpu_next_sequence;
 }
 
+void GpuNeuralRealtimeNode::callback_timing(void* self,
+                                            const GpuAudioCallbackTiming& timing) noexcept {
+    auto& s = *static_cast<GpuNeuralRealtimeNode*>(self)->impl_;
+    s.callback_timing = timing;
+    if (!s.bridge)
+        return;
+    const auto start = timing.callback_start_ns;
+    s.results_counted = start != 0 && start == s.results_start_ns;
+    s.results_start_ns = start;
+    s.count_results();
+}
+
 std::uint8_t GpuNeuralRealtimeNode::process(void* self, const audio::BufferView<const float>& input,
                                             audio::BufferView<float>& output, std::uint32_t n,
                                             std::uint64_t sequence, bool valid,
                                             std::uint64_t start) noexcept {
     auto& s = *static_cast<GpuNeuralRealtimeNode*>(self)->impl_;
+    // One timing serves one block, so a later call without any has none.
+    const auto timing = std::exchange(s.callback_timing, {});
     if (!s.prepared)
         return detail::kRealtimeGpuMissed;
     const bool shape_ok = valid && n == s.block_size() &&
@@ -1120,7 +1270,13 @@ std::uint8_t GpuNeuralRealtimeNode::process(void* self, const audio::BufferView<
         if (replaced != 0)
             s.sanitized_samples.fetch_add(replaced, std::memory_order_relaxed);
     }
-    s.callback = s.bridge->begin_callback(s.callback_input, sequence, start);
+    s.count_results();
+    s.results_counted = false; // the next block counts again unless its timing says otherwise
+    if (sequence == s.bridge->next_sequence() && !s.bridge->output_visible(s.results_at_start))
+        s.late_block(sequence - s.config.lead_blocks);
+    s.callback =
+        s.bridge->begin_callback(s.callback_input, sequence, start,
+                                 detail::delivery_deadline_ns(timing, s.config.lead_blocks, start));
     const auto delivery = s.bridge->consume_output(s.callback, s.callback_output, nullptr, true);
     // Consumption is over: the watchdog may count this block.
     s.callback_next.store(sequence + 1, std::memory_order_release);
@@ -1168,8 +1324,12 @@ std::uint32_t GpuNeuralRealtimeNode::service(void* self, std::uint64_t) noexcept
         if (!input)
             break;
         const auto stamp = input->stamp();
+        const auto deadline_ns = input->deadline_ns();
         if (stamp.epoch != s.bridge->delivery_epoch() || stamp.sequence != s.next_input) {
-            s.fail(detail::SharedIoRecoveryReason::SequenceGap, stamp.sequence);
+            // The callback closes delivery before it sets the reason. The worker
+            // must not put its own there in between.
+            if (s.bridge->delivery_epoch() != 0)
+                s.fail(detail::SharedIoRecoveryReason::SequenceGap, stamp.sequence);
             (void)s.bridge->release_input(*input);
             break;
         }
@@ -1178,6 +1338,7 @@ std::uint32_t GpuNeuralRealtimeNode::service(void* self, std::uint64_t) noexcept
         pending.occupied = true;
         pending.completions_at_admit = s.completions;
         pending.stamp = {.epoch = stamp.epoch, .sequence = stamp.sequence};
+        pending.deadline_ns = deadline_ns;
         // The backend contract retains both spans until the terminal, so the
         // block owns copies rather than the bridge's ingress lease.
         std::copy(input->samples().begin(), input->samples().end(), pending.input.begin());
@@ -1189,7 +1350,8 @@ std::uint32_t GpuNeuralRealtimeNode::service(void* self, std::uint64_t) noexcept
                                            .output_channels = s.config.channels,
                                            .frames = n,
                                            .input_channel_stride = n,
-                                           .output_channel_stride = n};
+                                           .output_channel_stride = n,
+                                           .deadline_ns = deadline_ns};
         if (s.model->backend->enqueue(block) != detail::StreamingAdmission::Accepted) {
             // A rejected block carries no backend terminal; retire it here.
             pending.done = true;
@@ -1235,9 +1397,10 @@ bool GpuNeuralRealtimeNode::fence(void* self) noexcept {
         return true;
     // The callback is idle during the offline fence, so its position is stable.
     s.fail(detail::SharedIoRecoveryReason::OfflineFence, s.bridge->next_sequence());
+    s.model->backend->revoke_provider_identity();
+    s.backend_quiesced.store(true, std::memory_order_release);
     if (!s.model->backend->quiesce())
         return false;
-    s.backend_quiesced.store(true, std::memory_order_release);
     for (auto& pending : s.pending_ring)
         pending.reset();
     s.pending_head = s.pending_count = 0;
@@ -1247,14 +1410,16 @@ bool GpuNeuralRealtimeNode::fence(void* self) noexcept {
 bool GpuNeuralRealtimeNode::health(const void* self, detail::RealtimeGpuHealth& out) noexcept {
     const auto& node = *static_cast<const GpuNeuralRealtimeNode*>(self);
     out = {};
-    out.fenced = node.fenced();
     out.recovery_reason = node.recovery_reason();
     out.recovery_sequence = node.recovery_sequence();
     out.epoch = node.epoch();
-    out.delivery_epoch_active = out.epoch != 0;
     out.device_lost = node.impl_->device_lost.load(std::memory_order_acquire);
     out.gpu_kernel_available = node.gpu_kernel_available();
+    const bool retired = node.impl_->backend_active && !out.gpu_kernel_available;
+    out.fenced = retired || !node.impl_->prepared || (node.impl_->bridge && out.epoch == 0);
+    out.delivery_epoch_active = !retired && out.epoch != 0;
     if (node.impl_->prepared) {
+        out.unavailable_reason = node.gpu_unavailable_reason();
         node.impl_->fill_shadow(out);
         // Under ShadowPolicy::None a realtime miss is silent although the
         // descriptor declares CpuFallback; report what is in effect.

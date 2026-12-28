@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -464,6 +465,58 @@ class DeclaredTargets(unittest.TestCase):
     def test_sdk_staging_without_a_declaration_has_no_install_target(self) -> None:
         staging = at.CTestEntry("cmake-rt-allocation-probe-sdk-consumer", [], {})
         self.assertEqual(at.declared_targets(staging), set())
+
+
+class TargetsMeantToFail(unittest.TestCase):
+    """A target whose build a test expects to fail is never in the build list."""
+
+    def setUp(self) -> None:
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def select(self, changed: list[str], hosted: bool = False, **properties: object) -> at.Selection:
+        entries = at.projection_ctest_entries([{
+            "name": "mismatch-link",
+            "command": ["/usr/bin/cmake", "--build", str(self.fx.build), "--target", "pulp-runtime", "-j", "1"],
+            "properties": [{"name": k, "value": v} for k, v in properties.items()]}])
+        return at.project_affected(self.fx.model, changed, [], None, self.fx.inventory + entries, 1.0, hosted=hosted)
+
+    def test_its_test_is_selected_in_its_place(self) -> None:
+        for hosted in (False, True):
+            for expects in ({"PASS_REGULAR_EXPRESSION": ["built_with_VIEW_0"]}, {"WILL_FAIL": True}):
+                with self.subTest(hosted=hosted, expects=expects):
+                    sel = self.select(["core/runtime/src/log.cpp"], hosted, **expects)
+                    self.assertNotIn("pulp-runtime", sel.targets)
+                    self.assertIn("mismatch-link", sel.tests)
+
+    def test_only_that_target_leaves_the_list(self) -> None:
+        changed = ["core/runtime/src/log.cpp", "core/view/src/knob.cpp"]
+        self.assertEqual(set(self.select(changed).targets) - set(self.select(changed, WILL_FAIL=True).targets),
+                         {"pulp-runtime"})
+
+    def test_control_a_target_whose_build_must_pass_stays(self) -> None:
+        for expects in ({}, {"WILL_FAIL": False}, {"LABELS": ["format"]}):
+            with self.subTest(expects=expects):
+                self.assertIn("pulp-runtime", self.select(["core/runtime/src/log.cpp"], **expects).targets)
+
+    def test_control_another_change_does_not_select_the_test(self) -> None:
+        self.assertNotIn("mismatch-link", self.select(["tools/cli/cmd_build.cpp"], WILL_FAIL=True).tests)
+
+    def test_the_rule_agrees_with_the_diff_cover_selector(self) -> None:
+        import diff_cover_targets
+
+        tests = [{"name": f"t{i}", "command": command, "properties": properties}
+                 for i, (command, properties) in enumerate(
+                     (command, [{"name": key, "value": value}])
+                     for command in (["cmake", "--build", "b", "--target", "x", "y", "-j", "1"],
+                                     ["cmake", "--build", "b"], ["prog", "--target", "x"], [])
+                     for key, value in (("PASS_REGULAR_EXPRESSION", ["m"]), ("WILL_FAIL", True),
+                                        ("WILL_FAIL", False), ("TIMEOUT", 5.0)))]
+        for test in tests:
+            with self.subTest(test=test), mock.patch.object(diff_cover_targets, "_ctest_json", lambda _: [test]):
+                (entry,) = at.projection_ctest_entries([test])
+                self.assertEqual(at.expected_failure_targets(entry),
+                                 diff_cover_targets.expected_failure_targets(Path("b")))
 
 
 class DependencyDatabase(unittest.TestCase):

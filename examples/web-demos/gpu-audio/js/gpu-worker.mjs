@@ -44,6 +44,7 @@ import {
   STATE_READY, STATE_DEVICE_LOST, STATE_FAILED,
 } from "./gpu-ring.mjs";
 import { recommendLatencyBlocks } from "./adaptive-depth.mjs";
+import { judgeProbe, withGpuErrors } from "./self-test.mjs";
 
 const IDLE_WAIT_MS = 4;      // idle: nothing queued — still well under a block period
 const BUSY_WAIT_MS = 1;      // work outstanding: ~10 polls per 512-frame block
@@ -488,10 +489,12 @@ async function bringUp(msg) {
   impulse[0] = 1;
   const irPtr = gpu.malloc(impulse.length * 4);
   Module.HEAPF32.set(impulse, irPtr >> 2);
-  if (!(await api.prepare(msg.sampleRate, blockSize, channels, irPtr, impulse.length, 1))) {
-    throw new Error("pipeline-failed:pulp_gpu_prepare(unit impulse) returned 0");
-  }
-  await selfTest(api, Module, blockSize, channels);
+  await withGpuErrors(device, async () => {
+    if (!(await api.prepare(msg.sampleRate, blockSize, channels, irPtr, impulse.length, 1))) {
+      throw new Error("pipeline-failed:pulp_gpu_prepare(unit impulse) returned 0");
+    }
+    await selfTest(api, Module, blockSize, channels);
+  });
 
   // Re-prepare with the real IR now that the device is proven.
   if (msg.ir && msg.ir.length) {
@@ -576,30 +579,11 @@ async function selfTest(api, Module, blockSize, channels) {
 
   if (!selfTestOk) throw new Error("selftest-mismatch:the module completed the probe block not-ok");
 
-  const out = heap();
-  const base = done >> 2;
-  const overridden = api.stat(6) > 0;
-
-  let worst = 0, peak = 0, nonFinite = 0;
-  for (let i = 0; i < probe.length; i++) {
-    const v = out[base + i];
-    if (!Number.isFinite(v)) { nonFinite++; continue; }
-    peak = Math.max(peak, Math.abs(v));
-    worst = Math.max(worst, Math.abs(v - probe[i]));
-  }
-  if (nonFinite > 0)
-    throw new Error("selftest-mismatch:" + nonFinite + " nonfinite samples came back from the GPU");
-
   api.onBlockDone = null;
-
-  if (overridden) {
-    // A replaced kernel that produced SILENCE is a broken shader, not a valid edit.
-    if (!(peak > 1e-4))
-      throw new Error("selftest-mismatch:the overridden kernel produced silence (peak " +
-                      peak.toExponential(2) + ") — the WGSL edit almost certainly does not compile");
-    return;   // identity is not a property of a kernel someone replaced
-  }
-  if (!(worst < 1e-3)) throw new Error("selftest-mismatch:max |wet-dry| = " + worst.toExponential(2));
+  const base = done >> 2;
+  const out = heap().subarray(base, base + probe.length);
+  const mismatch = judgeProbe(probe, out, blockSize, api.stat(6) > 0);
+  if (mismatch) throw new Error(mismatch);
 }
 
 self.onmessage = async (e) => {

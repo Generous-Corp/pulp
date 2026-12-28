@@ -10,6 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# The test list selects this test on a change to the root file (script_test_inputs.py).
+DECLARED_SCRIPT_INPUTS = ("CMakeLists.txt",)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dead_test_guard as guard  # noqa: E402
 

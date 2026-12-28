@@ -232,6 +232,11 @@ stretchcli in.wav out.wav --pitch 3 --formant preserve
 stretchcli in.wav out.wav --ratio 0.8 --repitch     # varispeed-style
 ```
 
+The detected BPM is a whole number from 60 to 180, and it is least reliable on
+swung or syncopated loops, which can read at three halves or two thirds of their
+tempo, or far from it. Check it with `--analyze` before using `--bpm-to`, or pass
+`--ratio` when you know the tempo. [Analysis frontends](../reference/analysis-frontends.md) lists the limits.
+
 The Python A/B toolkit (`examples/offline-stretch/eval/`) renders candidate
 configs through `stretchcli` and scores brightness, attack punch, dominant low
 partial, low-frequency wobble, long-term spectral distance, and band balance

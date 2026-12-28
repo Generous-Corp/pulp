@@ -71,6 +71,8 @@ bool GpuConvolver::wait_staged_readback(StagedReadbackState&, float*) {
 
 void GpuConvolver::submit_staged_readback(StagedReadbackState&, std::size_t) {}
 
+void GpuConvolver::set_staged_clock(StagedClockFn, void*) noexcept {}
+
 void GpuConvolver::configure_staged_pipeline() {}
 
 void GpuConvolver::latch_staged_recovery(GpuAudioRecoveryReason) noexcept {}

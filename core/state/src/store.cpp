@@ -989,7 +989,11 @@ void StateStore::begin_gesture(ParamID id) {
     // A retired realm can leave its host end queued until the next UI pump.
     // Close that old bracket before a replacement realm opens the same
     // parameter, otherwise the queued end would terminate the new gesture.
+    // The host may destroy this store there.
+    const auto alive = lifetime();
     flush_deferred_gesture_release(id);
+    if (alive.expired())
+        return;
     // Preserve the direct API's duplicate-suppression contract while sharing
     // host ownership with lease-based editor bindings.
     if (!direct_gestures_.insert(id).second) return;
@@ -1065,9 +1069,13 @@ void StateStore::defer_gesture_release(ParamID id) {
 }
 
 void StateStore::flush_deferred_gesture_releases() noexcept {
+    const auto alive = lifetime();
     auto pending = std::move(deferred_gesture_releases_);
     deferred_gesture_releases_.clear();
     for (const auto id : pending) {
+        // The host may have destroyed this store on the previous end.
+        if (alive.expired())
+            return;
 #if defined(__cpp_exceptions)
         try {
 #endif
@@ -1121,8 +1129,13 @@ void StateStore::release_open_gestures() {
     }
     for (const ParamID id : held)
         open_gestures_.erase(id);
-    if (on_end_gesture_)
-        for (const ParamID id : held) on_end_gesture_(id);
+    const auto alive = lifetime();
+    for (const ParamID id : held) {
+        // The host may have destroyed this store on the previous end.
+        if (alive.expired() || !on_end_gesture_)
+            return;
+        on_end_gesture_(id);
+    }
 }
 
 void StateStore::run_gesture_on_main(std::function<void()> gesture) {

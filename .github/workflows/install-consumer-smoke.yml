@@ -85,7 +85,7 @@ jobs:
         # block that ships the CMake config files. That's why we build the
         # full default target set rather than just pulp-view.
         run: |
-          cmake -S . -B build \
+          cmake -S . -B build -DPULP_UI_FROM_VELLUM_IN_TREE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DPULP_PROFILE=release
           tools/ci/governed-build.sh cmake --build build --config Release

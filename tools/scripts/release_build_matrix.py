@@ -41,6 +41,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "deps"))
+
+import pulp_lock
 from release_artifact_contents import DEFAULT_MATRIX_PATH, ProductMatrix
 
 # Per-platform leg configuration, keyed by the platform names used in
@@ -60,7 +63,8 @@ BUILD_LEGS: dict[str, dict[str, str]] = {
 
 # Legs whose release-cli.yml recipe can stage a Vellum SDK and build in the
 # Vellum UI mode. Each leg's ``ui_from_vellum`` policy is ON exactly when its
-# platform is in release_product_matrix.json's ``ui_from_vellum_platforms``.
+# platform is in release_product_matrix.json's ``ui_from_vellum_platforms`` and
+# pulp.lock pins a Vellum SDK for it.
 # A platform listed there before its leg has a Vellum recipe is refused here,
 # before any runner starts, instead of failing deep inside the build.
 VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64"})
@@ -88,16 +92,37 @@ def _check_vellum_recipes(matrix: ProductMatrix) -> None:
         )
 
 
-def vellum_ui_mode(matrix: ProductMatrix, platform: str) -> str:
-    """ON when ``platform``'s release builds its UI from Vellum, else OFF.
+def locked_sdk_platforms(lock_path: Path | None = None) -> frozenset[str]:
+    """The platforms pulp.lock pins a Vellum SDK for."""
+    path = lock_path or pulp_lock.LOCK
+    try:
+        lock = pulp_lock.load(path)
+        errors = pulp_lock.validate(lock)
+        if errors:
+            raise MatrixLegError("; ".join(errors))
+        sdk = lock["vellum"]["sdk"]
+        if not isinstance(sdk, dict):
+            raise MatrixLegError("vellum.sdk must be a platform map")
+        return frozenset(sdk)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise MatrixLegError(f"cannot read the Vellum SDK platforms from {path}: {exc}") from exc
 
-    The answer comes from ``ui_from_vellum_platforms`` alone, for active and
-    paused legs alike.
+
+def vellum_ui_mode(
+    matrix: ProductMatrix, platform: str, lock_path: Path | None = None
+) -> str:
+    """ON when ``platform`` builds its UI from Vellum, else OFF.
+
+    The platform has to be in ``ui_from_vellum_platforms`` and in pulp.lock's
+    SDK map, for active and paused legs alike. A lock entry alone only says an
+    archive exists, so it turns nothing on. A source build's default follows the
+    same rule (tools/cmake/PulpVellumUiDefault.cmake).
     """
     if platform not in BUILD_LEGS:
         raise MatrixLegError(f"no release leg for platform {platform!r}")
     _check_vellum_recipes(matrix)
-    return "ON" if platform in matrix.ui_from_vellum_platforms else "OFF"
+    listed = platform in matrix.ui_from_vellum_platforms
+    return "ON" if listed and platform in locked_sdk_platforms(lock_path) else "OFF"
 
 
 def runner_platform(runner_os: str, runner_arch: str) -> str:

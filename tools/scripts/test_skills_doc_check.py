@@ -121,6 +121,15 @@ class QualityGates(unittest.TestCase):
 
 
 class RenderAndRealCatalog(unittest.TestCase):
+    def test_aax_signing_policy_table(self):
+        skill = (REPO / ".agents/skills/aax/SKILL.md").read_text(encoding="utf-8")
+        signing = skill.partition("## macOS release signing\n")[2].split("\n### ", 1)[0]
+        self.assertIn("| Always sign |", signing)
+        self.assertIn("tools/scripts/sign_aax.sh", signing)
+        self.assertIn("| Copy protection |", signing)
+        self.assertIn("Never wrap unless the product owner asks", signing)
+        self.assertIn("EdenDsigDataMissing", signing)
+
     def test_render_is_deterministic_and_tabular(self):
         skills = [{"name": "b-skill", "summary": "does B"},
                   {"name": "a-skill", "summary": "does A"}]

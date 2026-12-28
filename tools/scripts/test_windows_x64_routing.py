@@ -48,6 +48,7 @@ HOSTED_BY_DESIGN = {
     ("build.yml", "windows-midi2-gate"): "needs windows-latest's preset vcpkg; opt-in only",
     ("build.yml", "windows-ble-gate"): "tracks windows-latest's moving toolchain; opt-in only",
     ("windows-cli-compile.yml", "compile"): "mirrors release-cli.yml's windows-latest build",
+    ("windows-installer.yml", "checksums"): "runs the Windows-only installer checksum test",
 }
 
 

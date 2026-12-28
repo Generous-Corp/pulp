@@ -24,16 +24,13 @@
 #include "source_display.hpp"     // clean_source_name — the Source chip's label
 #include <pulp/state/parameter_edit.hpp>
 #include <pulp/state/store.hpp>
-#include <pulp/view/view.hpp>
+#include "ui_spelling.hpp"
 #if !defined(__EMSCRIPTEN__)
 // The native picker. A browser tab has no filesystem and no modal file dialog a
 // wasm module can call — there the request goes out to the page instead (see
 // open_ir_chooser), so the header must not even be reachable in that build.
 #include <pulp/view/file_chooser.hpp>
 #endif
-#include <pulp/view/theme.hpp>
-#include <pulp/view/theme_presets.hpp>
-#include <pulp/canvas/canvas.hpp>
 
 #include <algorithm>
 #include <array>
@@ -43,9 +40,6 @@
 #include <vector>
 
 namespace pulp::examples {
-
-namespace cv = pulp::canvas;
-namespace vw = pulp::view;
 
 // The UI palette is resolved from Pulp's "Ink & Signal" design language (the
 // flagship token preset), not hardcoded — so the editor is wired to the same
