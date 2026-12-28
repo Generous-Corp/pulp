@@ -135,7 +135,6 @@ set(_PULP_WCLAP_CORE_SOURCES
     ${_PULP_WCLAP_ROOT}/core/format/src/host_type.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/registry.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/plugin_state_io.cpp
-    ${_PULP_WCLAP_ROOT}/core/format/src/state_load_scope.cpp
     ${_PULP_WCLAP_ROOT}/core/format/src/wasm/headless_defaults.cpp
     ${_PULP_WCLAP_ROOT}/core/events/src/plugin_main_thread_stub.cpp
     ${_PULP_WCLAP_ROOT}/core/events/src/wasm/main_thread_dispatcher_wasm.cpp

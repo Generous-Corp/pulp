@@ -102,7 +102,6 @@ set(_PULP_WAM_CORE_SOURCES
     ${_PULP_WAM_ROOT}/core/format/src/editor_package.cpp
     ${_PULP_WAM_ROOT}/core/format/src/registry.cpp
     ${_PULP_WAM_ROOT}/core/format/src/plugin_state_io.cpp
-    ${_PULP_WAM_ROOT}/core/format/src/state_load_scope.cpp
     ${_PULP_WAM_ROOT}/core/format/src/wasm/wam_adapter.cpp
     ${_PULP_WAM_ROOT}/core/format/src/wasm/headless_defaults.cpp
 )
