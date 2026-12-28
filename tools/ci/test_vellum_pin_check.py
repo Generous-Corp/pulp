@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "tools/deps"))
+sys.path.insert(0, str(REPO / "tools" / "deps"))
 import test_pulp_lock_update as release  # noqa: E402
 import vellum_pin_check as check  # noqa: E402
 
@@ -75,7 +75,8 @@ class JudgeTests(unittest.TestCase):
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
-                              cwd=self.repo, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+                              cwd=self.repo, env=self.env, check=True, capture_output=True,
+                              text=True, encoding="utf-8").stdout.strip()
 
     def commit(self, files: dict[str, str], message: str) -> str:
         for name, text in files.items():

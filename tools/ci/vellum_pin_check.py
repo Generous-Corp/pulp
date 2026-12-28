@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools/deps"), str(ROOT / "tools/scripts")]
+sys.path[:0] = [str(ROOT / "tools" / "deps"), str(ROOT / "tools" / "scripts")]
 import pulp_lock_update as plu  # noqa: E402
 import vellum_trusted_merge as trusted_merge  # noqa: E402
 

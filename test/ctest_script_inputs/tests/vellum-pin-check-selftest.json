@@ -7,8 +7,6 @@
    "pulp.lock",
    "tools/ci/test_vellum_pin_check.py",
    "tools/ci/vellum_pin_check.py",
-   "tools/deps",
-   "tools/scripts",
    "tools/scripts/vellum_trusted_merge.py"
   ],
   "kind": "python"
