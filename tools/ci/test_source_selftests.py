@@ -596,7 +596,7 @@ class RequiredAggregatorTests(unittest.TestCase):
         # Only an edit of the description skips it, and then under another name:
         # a skipped job under the required name would count as green.
         edit = ("github.event_name == 'pull_request' && github.event.action == 'edited'"
-                " && !github.event.changes.title && !github.event.changes.base")
+                " && github.event.changes.body && !github.event.changes.title && !github.event.changes.base")
         self.assertIn(f"    name: ${{{{ {edit} && 'version-check-description-edit'"
                       " || 'Enforce version & skill sync' }}\n", job)
         self.assertEqual(self.TEXT.count("'Enforce version & skill sync'"), 1)

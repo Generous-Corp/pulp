@@ -243,6 +243,10 @@ class WorkflowWiringTest(unittest.TestCase):
                 continue
             if name == "Check out once more":
                 checkout = steps[index - 1]
+                self.assertTrue(str(checkout.get("uses")).startswith("actions/checkout@"), name)
+                self.assertEqual(checkout.get("id"), "checkout")
+                self.assertIs(checkout.get("continue-on-error"), True)
+                self.assertGreater(checkout.get("timeout-minutes", 0), 0)
                 self.assertEqual(step.get("if"),
                                  "steps.checkout.outcome != 'success'")
                 self.assertEqual(step.get("timeout-minutes"),
@@ -263,6 +267,18 @@ class WorkflowWiringTest(unittest.TestCase):
             self.assertNotIn("tools/scripts/vellum_borrowed_coverage_check.py",
                              str(step.get("run", "")))
             self.assertNotIn("if", step, name)
+
+    def test_only_the_retry_of_a_limited_checkout_may_carry_its_condition(self) -> None:
+        at = next(i for i, step in enumerate(self.steps) if step.get("name") == "Check out once more")
+        for change in ({"uses": None}, {"uses": "actions/setup-python@v7"}, {"id": "other"},
+                       {"continue-on-error": False}, {"timeout-minutes": None}):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                steps = [dict(step) for step in self.steps]
+                for step in (steps[at - 1], steps[at]) if "uses" in change or "timeout-minutes" in change \
+                        else (steps[at - 1],):
+                    for key, value in change.items():
+                        step.pop(key) if value is None else step.update({key: value})
+                self._assert_merge_group_steps_unchanged(steps)
 
     def test_a_real_freeze_step_cannot_gain_a_condition(self) -> None:
         # Negative control: a condition on the durable freeze validation still

@@ -22,7 +22,7 @@ from required_check_machinery import CONTEXT_PRODUCERS, required_contexts
 
 WORKFLOWS = ROOT / ".github/workflows"
 DESCRIPTION_EDIT = ("github.event_name == 'pull_request' && github.event.action == 'edited'"
-                    " && !github.event.changes.title && !github.event.changes.base")
+                    " && github.event.changes.body && !github.event.changes.title && !github.event.changes.base")
 SCOPE_CONDITION = "needs.scope.outputs.run == 'true'"
 DRIFT_CONDITIONS = {"steps.scope.outputs.mode != 'source'", "steps.scope.outputs.mode == 'source'"}
 

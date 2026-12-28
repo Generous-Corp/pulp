@@ -431,26 +431,63 @@ def _load(text: str) -> object:
 
 
 def queue_jobs(repo: Path, contexts: list[str]) -> dict[tuple[str, str], dict]:
-    """Every merge-queue job a required context waits for: its producers and all they need."""
+    """Every merge-queue job a required context waits for: its producers, all they need, and the
+    jobs of each workflow of this repository that one of them calls."""
     found: dict[tuple[str, str], dict] = {}
     for path, produced in workflows_producing(repo, contexts).items():
         workflow = _load((repo / path).read_text(encoding="utf-8"))
         if "merge_group" not in (workflow.get("on") or {}):
             continue
-        jobs = workflow["jobs"]
         waiting = [
-            key for key, job in jobs.items() if any(
+            (path, key) for key, job in workflow["jobs"].items() if any(
                 _job_produces(key, job, context, (path, key) not in REVIEWED_COMPUTED_NAMES)
                 for context in produced)
         ]
         while waiting:
-            key = waiting.pop()
-            if (path, key) in found:
+            where, key = waiting.pop()
+            if (where, key) in found:
                 continue
-            found[path, key] = jobs[key]
-            needs = jobs[key].get("needs") or []
-            waiting += [needs] if isinstance(needs, str) else needs
+            job = _load((repo / where).read_text(encoding="utf-8"))["jobs"][key]
+            found[where, key] = job
+            needs = job.get("needs") or []
+            waiting += [(where, need) for need in ([needs] if isinstance(needs, str) else needs)]
+            called = _called_workflow(repo, job)
+            if called:
+                waiting += [(called, inner) for inner in _load((repo / called).read_text(encoding="utf-8"))["jobs"]]
     return found
+
+
+def _called_workflow(repo: Path, job: dict) -> str | None:
+    """The workflow file of this repository that a job calls; None when there is none to read."""
+    called = str(job.get("uses", ""))
+    return called[2:] if called.startswith("./") and (repo / called).is_file() else None
+
+
+def _limit(step: dict) -> int:
+    """A step's own limit in minutes, 0 when it has none that can be read here."""
+    minutes = str(step.get("timeout-minutes", ""))
+    return int(minutes) if minutes.isdigit() else 0
+
+
+def _is_checkout(step: dict) -> bool:
+    return str(step.get("uses", "")).startswith("actions/checkout@")
+
+
+def _may_be_full(step: dict) -> bool:
+    """Whether a checkout may fetch the whole history. A depth that is not a plain number may."""
+    depth = str((step.get("with") or {}).get("fetch-depth", "1"))
+    return not (depth.isdigit() and int(depth) > 0)
+
+
+def retried_checkout(steps: list[dict], index: int) -> bool:
+    """Whether this checkout is limited and the next step is its one identical, limited retry."""
+    step, again = steps[index], steps[index + 1] if index + 1 < len(steps) else {}
+    return bool(
+        _is_checkout(step) and step.get("id") and str(step.get("continue-on-error")).lower() == "true"
+        and _limit(step) and _limit(again) and "continue-on-error" not in again
+        and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
+        and (again.get("uses"), again.get("with")) == (step["uses"], step.get("with"))
+    )
 
 
 def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
@@ -459,37 +496,29 @@ def queue_limit_problems(repo: Path, contexts: list[str]) -> list[str]:
     for (path, key), job in sorted(queue_jobs(repo, contexts).items()):
         where = f"{path} job {key}"
         if "uses" in job:
-            continue  # A caller cannot set a limit; the called workflow's jobs do.
+            # A caller cannot set a limit; the jobs it calls are judged with their own.
+            if _called_workflow(repo, job) is None:
+                problems.append(f"{where}: the limits in {job['uses']} cannot be read here")
+            continue
         limit = str(job.get("timeout-minutes", ""))
         if not (limit.isdigit() and 0 < int(limit) <= MAX_QUEUE_JOB_MINUTES):
             problems.append(f"{where}: needs timeout-minutes from 1 to {MAX_QUEUE_JOB_MINUTES}")
         steps = job.get("steps") or []
-        allowed = [str(step.get("timeout-minutes", "")) for step in steps]
-        together = sum(int(minutes) for minutes in allowed if minutes.isdigit())
+        if any("timeout-minutes" in step and not _limit(step) for step in steps):
+            problems.append(f"{where}: a step's timeout-minutes must be a plain number above 0")
+        together = sum(map(_limit, steps))
         if limit.isdigit() and 0 < int(limit) <= together:
             problems.append(f"{where}: its limit of {limit} minutes ends steps that may take {together} together")
+        retries = {index + 1 for index in range(len(steps)) if retried_checkout(steps, index)}
         for index, step in enumerate(steps):
-            if not str(step.get("uses", "")).startswith("actions/checkout@"):
-                continue
-            if (step.get("with") or {}).get("fetch-depth") != "0" or "outcome != 'success'" in step.get("if", ""):
-                continue
-            again = steps[index + 1] if index + 1 < len(steps) else {}
-            if not (
-                step.get("id") and step.get("continue-on-error") == "true"
-                and str(step.get("timeout-minutes", "")).isdigit()
-                and int(step.get("timeout-minutes", 0)) > 0
-                and again.get("if") == f"steps.{step['id']}.outcome != 'success'"
-                and str(again.get("timeout-minutes", "")).isdigit()
-                and int(again.get("timeout-minutes", 0)) > 0
-                and "continue-on-error" not in again
-                and (again.get("uses"), again.get("with")) == (step["uses"], step["with"])
-            ):
+            if (_is_checkout(step) and _may_be_full(step)
+                    and index not in retries and index + 1 not in retries):
                 problems.append(f"{where}: its full checkout needs a time limit and one identical retry")
     return problems
 
 
 class QueueJobLimitTests(unittest.TestCase):
-    """GitHub lets a job without a limit hang for six hours, and the merge queue waits for it."""
+    """Without a limit, a hung job reports nothing until GitHub ends it or the queue drops the entry."""
 
     CHECKOUT = (
         "      - {id: checkout, continue-on-error: true, timeout-minutes: 5,\n"
@@ -500,11 +529,13 @@ class QueueJobLimitTests(unittest.TestCase):
         "         uses: actions/checkout@v7, with: {fetch-depth: 0}}\n"
     )
 
-    def problems(self, jobs: str, on: str = "merge_group") -> list[str]:
+    def problems(self, jobs: str, on: str = "merge_group", **called: str) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             workflows = Path(tmp) / ".github" / "workflows"
             workflows.mkdir(parents=True)
             (workflows / "gate.yml").write_text(f"on: [{on}]\njobs:\n{jobs}", encoding="utf-8")
+            for name, inner in called.items():
+                (workflows / f"{name}.yml").write_text(f"on: [workflow_call]\njobs:\n{inner}", encoding="utf-8")
             return queue_limit_problems(Path(tmp), ["gate"])
 
     def test_every_queue_job_behind_a_required_context_is_limited(self) -> None:
@@ -553,9 +584,41 @@ class QueueJobLimitTests(unittest.TestCase):
             self.CHECKOUT + self.AGAIN.replace("fetch-depth: 0", "fetch-depth: 0, ref: main"),
             self.CHECKOUT + self.AGAIN.replace("@v7", "@v6"),
             self.CHECKOUT + self.AGAIN.replace("timeout-minutes: 5,", "timeout-minutes: 5, continue-on-error: true,"),
+            # A retry that belongs to no checkout, and one that follows another step.
+            self.AGAIN,
+            self.CHECKOUT + "      - {run: ls}\n" + self.AGAIN,
+            self.CHECKOUT + self.AGAIN.replace("steps.checkout.", "steps.other."),
+            # A second retry is a full checkout of its own.
+            self.CHECKOUT + self.AGAIN + self.AGAIN,
+            # A depth that cannot be read here may be the whole history.
+            "      - {uses: actions/checkout@v7, with: {fetch-depth: \"${{ inputs.depth }}\"}}\n",
+            "      - {uses: actions/checkout@v7, with: {fetch-depth: \"00\"}}\n",
         ):
             with self.subTest(steps=steps):
-                self.assertEqual(len(self.problems(head + steps)), 1)
+                self.assertTrue([p for p in self.problems(head + steps) if "its full checkout needs" in p])
+
+    def test_a_step_limit_that_cannot_be_read_is_found(self) -> None:
+        for minutes in ('"${{ inputs.minutes }}"', "0", "1.5"):
+            with self.subTest(minutes=minutes):
+                found = self.problems("  gate:\n    timeout-minutes: 11\n    steps:\n"
+                                      f"      - {{run: ls, timeout-minutes: {minutes}}}\n")
+                self.assertEqual(len(found), 1)
+                self.assertIn("must be a plain number", found[0])
+
+    def test_the_jobs_of_a_called_workflow_are_judged(self) -> None:
+        call = "  gate: {needs: call, timeout-minutes: 5}\n  call: {uses: ./.github/workflows/called.yml}\n"
+        inner = "  first: {uses: ./.github/workflows/deep.yml}\n  second: {timeout-minutes: 5}\n"
+        self.assertEqual(self.problems(call, called=inner, deep="  last: {timeout-minutes: 5}\n"), [])
+        found = self.problems(call, called=inner, deep="  last: {runs-on: x}\n")
+        self.assertEqual(len(found), 1)
+        self.assertIn(".github/workflows/deep.yml job last: needs timeout-minutes", found[0])
+
+    def test_a_called_workflow_that_cannot_be_read_is_found(self) -> None:
+        for called in ("./.github/workflows/gone.yml", "owner/other/.github/workflows/x.yml@v1"):
+            with self.subTest(called=called):
+                found = self.problems(f"  gate: {{needs: call, timeout-minutes: 5}}\n  call: {{uses: {called}}}\n")
+                self.assertEqual(len(found), 1)
+                self.assertIn("cannot be read here", found[0])
 
 
 class RequiredWorkflowTriggerTests(unittest.TestCase):
@@ -797,7 +860,7 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
         # run per concurrency group is kept, so all three places must agree.
         only_description = (
             "github.event_name == 'pull_request' && github.event.action == 'edited' "
-            "&& !github.event.changes.title && !github.event.changes.base"
+            "&& github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
         )
         path = ".github/workflows/version-skill-check.yml"
         workflow = _load((REPO_ROOT / path).read_text(encoding="utf-8"))
@@ -817,6 +880,24 @@ class RequiredWorkflowTriggerTests(unittest.TestCase):
                         f"${{{{ {only_description} && 'version-check-description-edit' || '{required}' }}}}",
                     )
         self.assertTrue(_job_produces("enforce", workflow["jobs"]["enforce"], required))
+        # Read the condition as GitHub does: a missing property is falsy.
+        source = only_description.replace("&&", "and").replace("!g", "not g")
+        for name in ("title", "base", "body"):
+            source = source.replace(f"github.event.changes.{name}", f"changes.get({name!r})")
+        source = source.replace("github.event_name", "event").replace("github.event.action", "action")
+        old = {"from": ""}
+        for event, action, changes, skips in (
+            ("pull_request", "edited", {"body": old}, True),
+            ("pull_request", "edited", {"title": old}, False),
+            ("pull_request", "edited", {"base": old}, False),
+            ("pull_request", "edited", {"body": old, "title": old}, False),
+            ("pull_request", "edited", {"body": old, "base": old}, False),
+            ("pull_request", "edited", {}, False),
+            ("pull_request", "synchronize", {"body": old}, False),
+            ("merge_group", "checks_requested", {}, False),
+        ):
+            with self.subTest(event=event, action=action, changes=changes):
+                self.assertIs(bool(eval(source, {}, {"event": event, "action": action, "changes": changes})), skips)
 
 
 class VellumProductSmokeWiringTests(unittest.TestCase):
