@@ -5910,6 +5910,11 @@ TEST_CASE("AU v2 effect gives its processor no bar start in REAPER",
         callbacks.transportStateProc = auv2_test_transport_state;
         REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global,
                                            0, &callbacks, sizeof(callbacks)) == noErr);
+        // Direct construction leaves this at zero.
+        const UInt32 max_frames = kFrames;
+        REQUIRE(effect.DispatchSetProperty(kAudioUnitProperty_MaximumFramesPerSlice,
+                                           kAudioUnitScope_Global, 0, &max_frames,
+                                           sizeof(max_frames)) == noErr);
         REQUIRE(effect.DoInitialize() == noErr);
 
         struct StereoBufferList {
