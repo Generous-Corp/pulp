@@ -941,11 +941,12 @@ With `AUMIDIEffectBase`, fall-through calls should go to `AUMIDIEffectBase::GetP
 
 Apple documents no dirty notification. On `Processor::flag_state_dirty()` all
 three adapters call `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and
-`kAudioUnitProperty_PresentPreset`: third-party testing
-([clap-wrapper #578](https://github.com/free-audio/clap-wrapper/pull/578))
+`kAudioUnitProperty_PresentPreset`:
+[testing by the clap-wrapper project](https://github.com/free-audio/clap-wrapper/pull/578)
 found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
-open ([#612](https://github.com/free-audio/clap-wrapper/pull/612): PresentPreset
-during a gesture stops Logic writing its automation). `RestoreState` runs inside
+open, because
+[PresentPreset during a gesture stops Logic writing its automation](https://github.com/free-audio/clap-wrapper/pull/612).
+`RestoreState` runs inside
 `detail::StateDirtyWatch::RestoreScope`. The save prompt itself has not been
 verified in a real DAW. REAPER 7.86 subscribes to neither property (it listens
 to 3, 12, 20 and 25) and marks a project only for parameter signals: a value
