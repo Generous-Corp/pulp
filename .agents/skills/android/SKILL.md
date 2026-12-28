@@ -607,6 +607,7 @@ removed. Android BLE-MIDI peripheral/advertising mode is out of scope.
 
 ## Critical Gotchas
 
+- JVM tests that need an Android `SensorEvent` should construct it with `SensorEvent(valueCount)` and assign `sensor`, `values`, and `timestamp` directly. Mockito stubs for these framework fields are unreliable on the unit-test path.
 These are hard-won lessons from the bringup. Violating any of these will cause crashes or subtle bugs.
 
 ### The Android app shell compiles into `pulp-jni`, not `pulp-render`
