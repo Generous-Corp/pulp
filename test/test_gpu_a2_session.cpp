@@ -1,6 +1,7 @@
 #include <pulp/gpu_audio/gpu_a2.hpp>
 
 #include "detail/gpu_a2_session_access.hpp"
+#include "support/a2_parity_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -58,6 +60,16 @@ bool physical_a2_required() {
     if (required == nullptr)
         required = std::getenv("PULP_REQUIRE_GPU_A2");
     return required != nullptr && required[0] != '\0' && required[0] != '0';
+}
+
+bool require_or_skip_provider(const GpuA2Session::CreateResult& result) {
+    if (result.session)
+        return true;
+    INFO("A2 create error " << static_cast<int>(result.error));
+    if (physical_a2_required())
+        FAIL("physical A2 was requested but no authenticated session was prepared");
+    SKIP("portable host has no authenticated A2 provider");
+    return false;
 }
 
 } // namespace
@@ -142,6 +154,28 @@ TEST_CASE("A2 session fails when finite weights produce a non-finite sample",
     CHECK(session.failed() == !finite);
     CHECK(session.submit_block(input, 2, kNoDeadline) == finite);
     CHECK(session.release());
+}
+
+// A calibration names the Dawn it was measured with, so every build with Dawn
+// must know its own, also one that pins no revision. This opens no device.
+TEST_CASE("A2 knows the revision of the Dawn library it is linked with", "[gpu_audio][a2]") {
+    const auto linked = detail::GpuA2SessionAccess::dawn_revision();
+    INFO("revision=" << linked);
+#if defined(PULP_GPU_AUDIO_HAS_DAWN_SHARED_IO)
+    CHECK(linked.size() == 40);
+    CHECK(linked.find_first_not_of("0123456789abcdef") == std::string::npos);
+    // Dawn writes zeros when it does not know. No calibration could match then.
+    CHECK(linked != std::string(40, '0'));
+    // The running device reports the same one.
+    const auto created = GpuA2Session::create(config());
+    if (created.session) {
+        const auto identity = detail::GpuA2SessionAccess::provider_identity(*created.session);
+        REQUIRE(identity);
+        CHECK(identity->provider.provider_revision == linked);
+    }
+#else
+    CHECK(linked.empty());
+#endif
 }
 
 TEST_CASE("A2 session is fail-closed when the authenticated provider is unavailable",
@@ -248,4 +282,80 @@ TEST_CASE("A2 session keeps one stream's sequence and epoch ownership isolated",
     CHECK_FALSE(session.failed());
     REQUIRE(session.release_bounded(0));
     CHECK_FALSE(Access::provider_identity(session));
+}
+
+TEST_CASE("A2 parity vectors reject dropped or reordered input and erased history",
+          "[gpu_audio][a2][session][sensitivity]") {
+    using namespace pulp::test::a2_parity;
+    const auto kind = GENERATE(GpuA2Kind::Lite, GpuA2Kind::Full);
+    const bool isolated = GENERATE(false, true);
+    CAPTURE(kind, isolated);
+    Fixture<3> fixture;
+    const auto spec = fixture.prepare(kind, isolated);
+    fixture.check_controls(spec, fixture.expected[1]);
+    if (isolated) {
+        detail::A2CpuReference shadow(spec);
+        Block output{};
+        for (std::size_t b = 0; b < fixture.inputs.size(); ++b) {
+            REQUIRE(shadow.process(fixture.inputs[b], output));
+            CHECK(max_error(output, fixture.expected[b]) <= 1.0e-6f);
+        }
+    }
+}
+
+TEST_CASE("A2 Lite and Full sessions preserve causal history across slots and clear it on reset",
+          "[gpu_audio][a2][session][physical]") {
+    using namespace pulp::test::a2_parity;
+    const bool isolated = GENERATE(false, true);
+    CAPTURE(isolated);
+    const auto kind = GENERATE(GpuA2Kind::Lite, GpuA2Kind::Full);
+    DYNAMIC_SECTION((kind == GpuA2Kind::Lite ? "Lite" : "Full")) {
+        Fixture<3> fixture;
+        const auto spec = fixture.prepare(kind, isolated);
+        REQUIRE(detail::validate_a2_spec(spec).accepted());
+        GpuA2Session::Config c{.kind = kind,
+                               .sample_rate = 48'000,
+                               .block_size = kFrames,
+                               .weights = fixture.weights,
+                               .slots = 3};
+        const auto created = GpuA2Session::create(c);
+        if (!require_or_skip_provider(created))
+            return;
+        REQUIRE(created);
+        auto& session = *created.session;
+        std::uint64_t first = 47;
+        fixture.check_parity(spec, 2.0e-4f, [&](std::span<const Block> inputs) {
+            if (first != 47) {
+                const auto previous_epoch = session.epoch();
+                REQUIRE(session.reset(first, 30));
+                CHECK(session.epoch() != previous_epoch);
+                CHECK_FALSE(session.submit_block(inputs[0], 47, kNoDeadline));
+            }
+            const auto epoch = session.epoch();
+            for (std::size_t block = 0; block < inputs.size(); ++block)
+                REQUIRE(session.submit_block(inputs[block], first + block, kNoDeadline));
+            CHECK(session.outstanding_blocks() == inputs.size());
+            std::vector<Block> outputs(inputs.size());
+            const auto deadline = now_ns() + 5'000'000'000ull;
+            std::size_t received = 0;
+            while (received < inputs.size() && now_ns() < deadline) {
+                (void)session.service(now_ns());
+                auto completion = session.receive(outputs[received]);
+                if (!completion) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    continue;
+                }
+                REQUIRE(completion->status == GpuA2BlockStatus::GpuDelivered);
+                CHECK(completion->epoch == epoch);
+                CHECK(completion->sequence == first + received);
+                CHECK_FALSE(completion->late);
+                ++received;
+            }
+            REQUIRE(received == inputs.size());
+            CHECK(session.outstanding_blocks() == 0);
+            first = first == 47 ? 2006 : first + received;
+            return outputs;
+        });
+        REQUIRE(session.release_bounded(0));
+    }
 }

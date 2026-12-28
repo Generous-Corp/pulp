@@ -242,10 +242,11 @@ void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
                           std::move(program)));
     require_storage(provider, storage, 1);
     const auto input = make_input();
+    const auto& reference = kind == A2Kind::kLite ? kExpected : kExpectedFull;
 
     // Exercise both 64-lane tiles and the history carried to the next
     // dispatch without computing expected samples from A2CpuReference.
-    for (std::size_t block = 0; block < kExpected.size(); ++block) {
+    for (std::size_t block = 0; block < reference.size(); ++block) {
         const std::uint64_t sequence = block + 1;
         auto write = arena.grant_write(sequence);
         REQUIRE(write);
@@ -264,7 +265,7 @@ void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
             CAPTURE(block, frame);
             const auto& expected = isolated_first_layer
                                        ? (block == 0 ? layer0::kSilence : layer0::kContinuation)
-                                       : kExpected[block];
+                                       : reference[block];
             CHECK(actual[frame] == Catch::Approx(expected[frame]).margin(kMargin));
         }
         const auto token = output->token;
@@ -484,6 +485,11 @@ TEST_CASE("Dawn A2 zero-budget position map stays pinned until drain",
 TEST_CASE("Dawn A2 matches immutable independent Lite vectors across two tiles",
           "[gpu_audio][shared_io][a2][dawn][a2-golden]") {
     check_dawn_a2_vectors(A2Kind::kLite, false);
+}
+
+TEST_CASE("Dawn A2 matches immutable independent Full vectors across two tiles",
+          "[gpu_audio][shared_io][a2][dawn][a2-golden]") {
+    check_dawn_a2_vectors(A2Kind::kFull, false);
 }
 
 TEST_CASE("Dawn A2 preserves the first convolution history independently across blocks",
@@ -1630,6 +1636,97 @@ TEST_CASE("A2 cannot publish the output of a block that depends on rejected hist
             REQUIRE(arena.release());
         }
     }
+}
+
+TEST_CASE("One failed A2 block stops every later block that is already submitted",
+          "[gpu_audio][shared_io][a2][dawn][fault][a2-causal]") {
+    constexpr std::uint32_t kSlots = 5;
+    using Fault = DawnSharedIoProvider::Fault;
+    const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
+    const auto fault = GENERATE(Fault::RejectA2Dispatch, Fault::RejectA2DispatchDeferred);
+    // Four or three later blocks depend on the failed one.
+    const auto rejected = GENERATE(0u, 1u);
+    CAPTURE(static_cast<int>(storage), static_cast<unsigned>(fault), rejected);
+    const bool staged = storage == StorageKind::Staged;
+    std::vector<float> weights;
+    std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
+    const auto spec = make_spec(weights, kernels, dilations, offsets);
+    auto created = DawnSharedIoProvider::create({
+        .expected_dawn_revision = PULP_GPU_AUDIO_EXPECTED_DAWN_SHA,
+        .fault = fault,
+        .fault_slot = rejected,
+        .storage_kind = storage,
+    });
+    if (!created.provider)
+        pulp::test::gpu_unavailable("Dawn A2 provider unavailable: " + created.reason);
+    REQUIRE(created.provider);
+    require_native_identity(*created.provider);
+    auto& provider = *created.provider;
+    auto program = provider.make_a2_program(spec);
+    REQUIRE(program);
+    SharedIoArena arena;
+    // One slot stays free, so only the failure can refuse the next block.
+    REQUIRE(arena.prepare(provider,
+                          {.slots = kSlots + 1,
+                           .input_bytes_per_slot = spec.block_size * sizeof(float),
+                           .output_bytes_per_slot = spec.block_size * sizeof(float),
+                           .storage_kind = storage},
+                          std::move(program)));
+    REQUIRE(provider.drain());
+    // Every block reaches the queue before the owner consumes any callback.
+    for (std::uint32_t slot = 0; slot < kSlots; ++slot) {
+        auto write = arena.grant_write(slot + 1);
+        REQUIRE(write);
+        REQUIRE(write->token.slot == slot);
+        std::fill(write->bytes.begin(), write->bytes.end(), std::byte{0});
+        REQUIRE(arena.publish_written({write->token}));
+        REQUIRE(arena.submit(write->token));
+    }
+    REQUIRE(provider.stats().fault_injections == 1);
+    REQUIRE(pulp::test::wait_for_condition(
+        [&] {
+            provider.poll();
+            const auto invalid = provider.a2_callbacks_for_testing(rejected + 1);
+            if (!invalid.validation_error || !invalid.queue_success)
+                return false;
+            for (auto sequence = rejected + 2; sequence <= kSlots; ++sequence) {
+                const auto later = provider.a2_callbacks_for_testing(sequence);
+                if (!later.queue_success || !later.scopes_clean || later.readback_success != staged)
+                    return false;
+            }
+            return provider.stats().retired_success == rejected;
+        },
+        std::chrono::milliseconds(400)));
+    // The later blocks ran cleanly by themselves, and none of them is published.
+    CHECK(provider.a2_failed());
+    CHECK(provider.stats().retired_success == rejected);
+    CHECK(provider.stats().retired_failure == 0);
+
+    // The free slot is not admitted behind the failure.
+    if (auto write = arena.grant_write(kSlots + 1)) {
+        std::fill(write->bytes.begin(), write->bytes.end(), std::byte{0});
+        REQUIRE(arena.publish_written({write->token}));
+        CHECK_FALSE(arena.submit(write->token));
+    }
+
+    REQUIRE(provider.drain());
+    CHECK(provider.stats().retired_success == rejected);
+    CHECK(provider.stats().retired_failure == kSlots - rejected);
+    CHECK(arena.drain_completions().accepted == kSlots);
+    CHECK(arena.drain_completions().accepted == 0);
+    for (std::uint32_t sequence = 1; sequence <= kSlots; ++sequence) {
+        CAPTURE(sequence);
+        auto output = arena.acquire_output(arena.preparation_epoch(), sequence);
+        CHECK(output.has_value() == (sequence <= rejected));
+        if (output) {
+            const auto token = output->token;
+            output.reset();
+            REQUIRE(arena.release_output({token}));
+        }
+    }
+    CHECK_FALSE(provider.can_resume_after_drain());
+    REQUIRE(arena.release());
+    CHECK(provider.stats().slots_destroyed == kSlots + 1);
 }
 
 TEST_CASE("A2 preparation rejects a health transition despite clean scopes",

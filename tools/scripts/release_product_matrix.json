@@ -179,8 +179,17 @@
             "pulp-signal-mufft"
         ]
     },
+    "ui_from_vellum_platform_library_stems": {
+        "linux": [
+            "pulp-vellum",
+            "pulp-vellum-audio",
+            "pulp-vellum-components",
+            "pulp-vellum-scripted"
+        ]
+    },
     "ui_from_vellum_absent_library_stems": [
         "pulp-bundled-fonts",
+        "pulp-bundled-noto-color-emoji",
         "pulp-canvas",
         "pulp-design-import",
         "pulp-design-import-audio-pack",

@@ -14,6 +14,10 @@
 namespace pulp::gpu_audio::detail {
 // Private access to the provider a GpuWaveNetSession prepared.
 struct GpuWaveNetSessionAccess {
+    // Only the streaming backend sees the validated model manifest. Public
+    // sessions and pooled channels always use generic arithmetic.
+    static GpuWaveNetSession::CreateResult create(const GpuWaveNetSession::Config&,
+                                                  bool nam_manifest) noexcept;
     static SharedIoProviderIdentity provider_identity(const GpuWaveNetSession&) noexcept;
     // Host only, while no service call runs. False when the session's provider
     // has no completion event source.

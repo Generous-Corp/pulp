@@ -68,7 +68,8 @@ class HostApp final : public Steinberg::Vst::IHostApplication {
 // The probe plug-in has an editor factory, so createView() never takes the
 // create_view() path; the symbol is only here to link.
 namespace pulp::format::vst3 {
-Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle) {
+Steinberg::IPlugView* make_plug_view(Processor&, state::StateStore&, runtime::AliveToken::Handle,
+                                     std::shared_ptr<RememberedEditorSize>) {
     return nullptr;
 }
 } // namespace pulp::format::vst3

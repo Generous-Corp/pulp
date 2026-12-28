@@ -188,17 +188,24 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
         with self.assertRaises(MatrixLegError):
             smoke_include(matrix)
 
-    def test_flipping_a_locked_platform_with_a_recipe_is_one_list_entry(self) -> None:
-        recipes = release_build_matrix.VELLUM_UI_RECIPE_LEGS | {"windows-x64"}
-        with mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes), \
-                lock_every_platform():
-            before = self.policies(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
-            after = self.policies(matrix_with(FULL_PLATFORMS, ["darwin-arm64", "windows-x64"]))
-        self.assertEqual(before["windows-x64"], "OFF")
-        self.assertEqual(after["windows-x64"], "ON")
-        self.assertEqual(
-            {p for p in after if after[p] != before[p]}, {"windows-x64"}
-        )
+    def test_linux_policy_requires_both_a_list_entry_and_a_lock_entry(self) -> None:
+        lock = json.loads((REPO_ROOT / "pulp.lock").read_text(encoding="utf-8"))
+        sdk = lock["vellum"]["sdk"]
+        darwin = sdk["darwin-arm64"]
+        shipped = ProductMatrix.load(DEFAULT_MATRIX_PATH)
+        listed = matrix_with(FULL_PLATFORMS, ["darwin-arm64", "linux-x64", "linux-arm64"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pulp.lock"
+            for platform in ("linux-x64", "linux-arm64"):
+                with self.subTest(platform=platform):
+                    sdk.pop(platform, None)
+                    path.write_text(json.dumps(lock), encoding="utf-8")
+                    self.assertEqual(release_build_matrix.vellum_ui_mode(listed, platform, path), "OFF")
+                    sdk[platform] = dict(darwin, url=f"https://example.invalid/vellum-{platform}.tar.gz")
+                    path.write_text(json.dumps(lock), encoding="utf-8")
+                    self.assertEqual(release_build_matrix.vellum_ui_mode(shipped, platform, path), "OFF")
+                    self.assertEqual(release_build_matrix.vellum_ui_mode(listed, platform, path), "ON")
+                    self.assertEqual(release_build_matrix.vellum_ui_mode(shipped, "darwin-arm64", path), "ON")
 
     def test_the_list_must_name_inventory_platforms(self) -> None:
         for bad in (["freebsd-x64"], [7]):
@@ -270,15 +277,9 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
     gate configure."""
 
     BEFORE = ["darwin-arm64"]
-    AFTER = ["darwin-arm64", "windows-x64"]
+    AFTER = ["darwin-arm64", "linux-x64"]
 
     def setUp(self) -> None:
-        # Until release-cli.yml stages a Vellum SDK on every leg, a flip also
-        # names the leg's recipe; the fixture supplies it.
-        recipes = release_build_matrix.VELLUM_UI_RECIPE_LEGS | {"windows-x64"}
-        patcher = mock.patch.object(release_build_matrix, "VELLUM_UI_RECIPE_LEGS", recipes)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         locked = lock_every_platform()
         locked.start()
         self.addCleanup(locked.stop)
@@ -288,13 +289,6 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
         scripts.mkdir(parents=True, exist_ok=True)
         for name in MATRIX_MODULES:
             text = (REPO_ROOT / "tools" / "scripts" / name).read_text(encoding="utf-8")
-            if name == "release_build_matrix.py":
-                shipped = 'VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64"})'
-                self.assertIn(shipped, text)
-                text = text.replace(
-                    shipped,
-                    'VELLUM_UI_RECIPE_LEGS: frozenset[str] = frozenset({"darwin-arm64", "windows-x64"})',
-                )
             (scripts / name).write_text(text, encoding="utf-8")
         # build.yml's snippet runs the copy as its own process, on this lock.
         (root / "tools" / "deps").mkdir(parents=True, exist_ok=True)
@@ -378,8 +372,8 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
         for consumer in before:
             with self.subTest(consumer=consumer):
                 changed = {p for p in after[consumer] if after[consumer][p] != before[consumer][p]}
-                self.assertEqual(changed, {"windows-x64"})
-                self.assertEqual(after[consumer]["windows-x64"], "ON")
+                self.assertEqual(changed, {"linux-x64"})
+                self.assertEqual(after[consumer]["linux-x64"], "ON")
 
 
 class RunnerUiMode(unittest.TestCase):

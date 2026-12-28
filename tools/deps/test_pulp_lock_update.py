@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -282,6 +283,64 @@ class UpdaterTests(unittest.TestCase):
                                                  "darwin-universal": {"digest": sha(b"universal gpu")}})
         self.assertEqual(pulp_lock.validate(lock), [])
 
+    UNIVERSAL_GPU = f"vellum-gpu-runtime-{NEW_TAG[1:]}-darwin-universal.tar.gz"
+    UNIVERSAL_SIDECAR = "vellum-gpu-runtime-darwin-universal.sha256"
+
+    def release_like_0_2_14(self, change: dict[str, bytes | None] | None = None) -> FakeFetcher:
+        """Universal and x64 gpu-runtimes listed only in files named for the platform.
+
+        <change> replaces a file's bytes, or removes the file when it maps to None.
+        """
+        extra: dict[str, bytes | None] = {}
+        for key in ("darwin-universal", "darwin-x64"):
+            archive, data = f"vellum-gpu-runtime-{NEW_TAG[1:]}-{key}.tar.gz", f"{key} gpu".encode()
+            extra[archive] = data
+            extra[f"vellum-gpu-runtime-{key}.sha256"] = f"{sha(data)}  {archive}\n".encode()
+        extra.update(change or {})
+
+        class PlatformChecksumRelease(FakeFetcher):
+            def files(self):
+                files = {**super().files(), **extra}
+                return {name: data for name, data in files.items() if data is not None}
+
+        return PlatformChecksumRelease()
+
+    def test_gpu_digests_in_files_named_for_the_platform_are_accepted(self) -> None:
+        run(self.tree, self.release_like_0_2_14())
+        self.assertEqual(json.loads(self.tree.read("pulp.lock"))["vellum"]["gpu_runtime"], {
+            "darwin-arm64": {"digest": sha(b"gpu bytes")},
+            "darwin-universal": {"digest": sha(b"darwin-universal gpu")},
+            "darwin-x64": {"digest": sha(b"darwin-x64 gpu")}})
+
+    def test_a_platforms_checksum_file_must_be_there_and_list_its_archive(self) -> None:
+        good = sha(b"darwin-universal gpu")
+        for content, reason in (
+                (None, "neither SHA256SUMS nor"),
+                (f"{good}  vellum-gpu-runtime-{NEW_TAG[1:]}-darwin-x64.tar.gz\n".encode(), "does not list"),
+                (b"not a checksum\n", "is not '<64 hex>")):
+            with self.subTest(reason=reason):
+                self.assertRefused(self.release_like_0_2_14({self.UNIVERSAL_SIDECAR: content}), reason)
+
+    def test_a_platforms_checksum_file_must_agree_with_every_other_source(self) -> None:
+        good, bad = sha(b"darwin-universal gpu"), sha(b"other")
+        wrong = {self.UNIVERSAL_SIDECAR: f"{bad}  {self.UNIVERSAL_GPU}\n".encode()}
+        self.assertRefused(self.release_like_0_2_14(wrong), "its checksum file says")
+        # Every other source is right, so only the platform's own file can cause the refusal.
+        fetcher = self.release_like_0_2_14(wrong)
+        fetcher.sums_extra[self.UNIVERSAL_GPU] = good
+        self.assertRefused(fetcher, "disagree")
+        shared = f"{sha(b'gpu bytes')}  vellum-gpu-runtime-{NEW_TAG[1:]}-darwin-arm64.tar.gz\n{good}  {self.UNIVERSAL_GPU}\n"
+        self.assertRefused(self.release_like_0_2_14(
+            {**wrong, "vellum-gpu-runtime.sha256": shared.encode()}), "disagree")
+
+    def test_a_platforms_checksum_file_is_verified_like_the_others(self) -> None:
+        fetcher = self.release_like_0_2_14()
+        fetcher.digest_override = {self.UNIVERSAL_SIDECAR: sha(b"another file")}
+        self.assertRefused(fetcher, "does not match the digest GitHub records")
+        fetcher = self.release_like_0_2_14()
+        fetcher.url_override = {self.UNIVERSAL_SIDECAR: f"https://example.com/{self.UNIVERSAL_SIDECAR}"}
+        self.assertRefused(fetcher, "is not served from")
+
     def test_naming_the_pinned_tag_adds_the_platforms_it_left_out(self) -> None:
         run(self.tree, FakeFetcher())
         before = self.tree.snapshot()
@@ -417,6 +476,38 @@ class UpdaterTests(unittest.TestCase):
             plu.anchor_only(self.tree.root, FakeFetcher(lock_bytes=renderer_lock("f" * 64)), log=lambda _line: None)
         self.assertIn("render_toolchain.lock_digest", str(caught.exception))
         self.assertEqual(self.tree.snapshot(), before)
+
+    def test_check_accepts_only_a_lock_that_matches_the_release_and_writes_nothing(self) -> None:
+        self.pin_fake_release()
+        good = self.tree.snapshot()
+        lines: list[str] = []
+        self.assertEqual(plu.anchor_only(self.tree.root, FakeFetcher(), log=lines.append, check=True), NEW_TAG)
+        for value in (NEW_SHA, sha(SDK_BYTES), manifest_digest(SDK_BYTES), sha(b"gpu bytes"), sha(renderer_lock())):
+            self.assertIn(value, "\n".join(lines))
+        for where, message in (
+                (("vellum", "sha"), "no longer matches the lock"),
+                (("vellum", "sdk", "darwin-arm64", "digest"), "no longer matches the lock"),
+                (("vellum", "gpu_runtime", "darwin-arm64", "digest"), "no longer matches the lock"),
+                (("vellum", "sdk", "darwin-arm64", "manifest_digest"), "staging manifest does not match"),
+                (("render_toolchain", "lock_digest"), "render_toolchain.lock_digest")):
+            with self.subTest(where=where):
+                lock = json.loads(good["pulp.lock"])
+                entry = lock
+                for key in where[:-1]:
+                    entry = entry[key]
+                entry[where[-1]] = "0" * len(entry[where[-1]])
+                (self.tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+                before = self.tree.snapshot()
+                with self.assertRaisesRegex(plu.Refusal, message):
+                    plu.anchor_only(self.tree.root, FakeFetcher(), log=lambda _line: None, check=True)
+                self.assertEqual(self.tree.snapshot(), before)
+
+    def test_check_refuses_a_release_that_can_still_change(self) -> None:
+        self.pin_fake_release()
+        mutable = FakeFetcher()
+        mutable.immutable = False
+        with self.assertRaisesRegex(plu.Refusal, "immutable"):
+            plu.anchor_only(self.tree.root, mutable, log=lambda _line: None, check=True)
 
     def test_anchor_only_refuses_a_lock_whose_vellum_is_not_an_object(self) -> None:
         lock = json.loads(self.tree.read("pulp.lock"))
@@ -627,6 +718,25 @@ class UpdaterTests(unittest.TestCase):
         self.assertRefused(fetcher, "no longer matches", tag=OLD_TAG)
 
 
+class DependencyRecordTests(unittest.TestCase):
+    def test_the_records_name_only_fields_the_lock_has(self) -> None:
+        # The updater moves versions and commits, not this wording, so a field
+        # the lock dropped would stay in the records through every bump.
+        vellum = OLD_LOCK["vellum"]
+        named = 0
+        for record_file in (DEPENDENCIES, NOTICE, MANIFEST):
+            text = record_file.read_text(encoding="utf-8")
+            for field, entry in re.findall(r"\bvellum\.([a-z_]+)(?:\[platform\]\.([a-z_]+))?", text):
+                if not field.startswith(("sdk", "gpu_runtime", "tag", "sha")):
+                    continue
+                named += 1
+                with self.subTest(file=record_file.name, field=field, entry=entry):
+                    self.assertIn(field, vellum)
+                    for record in vellum[field].values() if entry else ():
+                        self.assertIn(entry, record)
+        self.assertGreater(named, 2)
+
+
 class CommandLineTests(unittest.TestCase):
     def test_refusal_exits_one_with_a_message_and_success_writes_the_output_file(self) -> None:
         tree = Tree(self)
@@ -639,6 +749,26 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(plu.main(["--root", str(tree.root), "--tag", NEW_TAG,
                                        "--github-output", str(out)]), 0)
         self.assertEqual(out.read_text(encoding="utf-8"), f"tag={NEW_TAG}\n")
+
+    def test_check_exits_one_for_a_wrong_anchor_that_a_dry_run_only_reports(self) -> None:
+        tree = Tree(self)
+        lock = json.loads(tree.read("pulp.lock"))
+        lock["vellum"].update(tag=NEW_TAG, sha=NEW_SHA)
+        lock["vellum"]["sdk"]["darwin-arm64"] = {
+            "url": f"{BASE}vellum-sdk-{NEW_TAG.removeprefix('v')}-darwin-arm64.tar.gz",
+            "digest": sha(SDK_BYTES), "manifest_digest": "0" * 64}
+        lock["vellum"]["gpu_runtime"]["darwin-arm64"] = {"digest": sha(b"gpu bytes")}
+        lock["render_toolchain"]["lock_digest"] = sha(renderer_lock())
+        (tree.root / "pulp.lock").write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        with mock.patch.object(plu, "Fetcher", lambda use_ghread=False: FakeFetcher()), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(plu.main(["--root", str(tree.root), "--anchor-only", "--dry-run"]), 0)
+            self.assertEqual(plu.main(["--root", str(tree.root), "--check"]), 1)
+            out = tree.root / "github_output"
+            with self.assertRaises(SystemExit) as refused:
+                plu.main(["--root", str(tree.root), "--check", "--github-output", str(out)])
+            self.assertEqual(refused.exception.code, 2)
+            self.assertFalse(out.exists())
 
     def test_updater_names_no_network_helper_beyond_the_fetcher(self) -> None:
         self.assertTrue(UPDATER.is_file())

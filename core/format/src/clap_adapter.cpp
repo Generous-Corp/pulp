@@ -415,12 +415,21 @@ bool clap_init(const clap_plugin_t* plugin) {
         runtime::log_info("CLAP: UMP sidecar enabled for '{}'", desc.name);
     }
 
+    // Last, so a flag raised while the processor was being built or wired up is
+    // not reported to the host as an edit. request_callback is thread-safe in
+    // CLAP; mark_dirty then happens in clap_on_main_thread.
+    self->state_dirty.start(*self->processor, [self] {
+        if (self->host && self->host->request_callback)
+            self->host->request_callback(self->host);
+    });
+
     runtime::log_debug("CLAP: initialized '{}'", desc.name);
     return true;
 }
 
 void clap_destroy(const clap_plugin_t* plugin) {
     auto* self = get_self(plugin);
+    self->state_dirty.stop();
     if (self->processor)
         self->param_events_monitor.report(*self->processor);
     self->owner_alive.retire();
@@ -1786,7 +1795,8 @@ static void clap_phase_request_callback(PulpClapPlugin* self) {
     if (self->host && self->host->request_callback && self->processor &&
         (self->processor->latency_change_pending() || self->processor->tail_change_pending() ||
          self->processor->note_names_change_pending() ||
-         self->processor->non_realtime_tick_pending() || self->program_router.has_pending())) {
+         self->processor->non_realtime_tick_pending() || self->processor->state_dirty_pending() ||
+         self->program_router.has_pending())) {
         self->host->request_callback(self->host);
     }
 }
@@ -2500,6 +2510,13 @@ void clap_on_main_thread(const clap_plugin_t* plugin) {
         if (ext && ext->changed) ext->changed(self->host);
     }
 
+    if (self->state_dirty.take()) {
+        const auto* ext = static_cast<const clap_host_state_t*>(
+            self->host->get_extension(self->host, CLAP_EXT_STATE));
+        if (ext && ext->mark_dirty)
+            ext->mark_dirty(self->host);
+    }
+
     // This IS the control thread. Give a worker-less processor its non-RT pass
     // (SuperConvolver rebuilds the impulse response its `Size` parameter asked
     // for). Default no-op, so nothing changes for processors that don't opt in.
@@ -2748,6 +2765,7 @@ void gui_destroy(const clap_plugin_t* plugin) {
     stop_native_gui_timer(*p);
     legacy_gui(*p).editor_parent_attached = false;
     legacy_gui(*p).gpu_surface_binding.reset();
+    legacy_gui(*p).fill.reset();
     legacy_gui(*p).editor_host.reset();
     if (legacy_gui(*p).bridge) {
         legacy_gui(*p).bridge->close();
@@ -2896,6 +2914,8 @@ bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height) 
         legacy_gui(*p).bridge->resize(width, height);
     if (legacy_gui(*p).editor_host) {
         legacy_gui(*p).editor_host->set_size(width, height);
+        if (legacy_gui(*p).fill)
+            legacy_gui(*p).fill->set_host_size(width, height, width, height);
         return true;
     }
     return false;
@@ -2930,6 +2950,9 @@ bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
 #endif
     if (attached && legacy_gui(*p).bridge) {
         legacy_gui(*p).editor_parent_attached = true;
+        // CLAP states sizes through set_size.
+        legacy_gui(*p).fill =
+            platform::fill_superview_on_resize(legacy_gui(*p).editor_host->native_handle());
         legacy_gui(*p).bridge->notify_attached();
         // Content-first: the first frame the host composites is the mounted
         // document (ViewBridge::prepare_first_frame()).

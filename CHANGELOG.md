@@ -9,6 +9,48 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
      release's bullet block. See docs/guides/versioning.md § Release pipeline
      for the full end-to-end flow. -->
 
+<a id="v13220"></a>
+## [1.322.0] - 2026-12-28
+
+- lane/pulp standalone sdl editor ([#14421](https://github.com/Generous-Corp/pulp/pull/14421))
+- release/version bump ([#14426](https://github.com/Generous-Corp/pulp/pull/14426))
+- lane/pulp linux floor docs ([#14423](https://github.com/Generous-Corp/pulp/pull/14423))
+- lane/pulp convolver first miss ([#14420](https://github.com/Generous-Corp/pulp/pull/14420))
+- lane/pulp pin vellum 0214 pr ([#14416](https://github.com/Generous-Corp/pulp/pull/14416))
+- lane/pulp shipyard download retry ([#14390](https://github.com/Generous-Corp/pulp/pull/14390))
+
+<a id="v13210"></a>
+## [1.321.0] - 2026-12-28
+
+- release/version bump ([#14412](https://github.com/Generous-Corp/pulp/pull/14412))
+- lane/pulp a2 stamp ([#14397](https://github.com/Generous-Corp/pulp/pull/14397))
+- test/t3k a2 dawn full 0307 ([#14406](https://github.com/Generous-Corp/pulp/pull/14406))
+- lane/pulp a2 calibrate ([#14407](https://github.com/Generous-Corp/pulp/pull/14407))
+- lane/pulp a2 worker priority ([#14405](https://github.com/Generous-Corp/pulp/pull/14405))
+- fix/t3k hydration cancel 0444 ([#14334](https://github.com/Generous-Corp/pulp/pull/14334))
+- fix/forge headless readiness 20261227 ([#14396](https://github.com/Generous-Corp/pulp/pull/14396))
+- lane/pulp a2 admission ([#14400](https://github.com/Generous-Corp/pulp/pull/14400))
+- fix/tone3000 aax copy 2244 ([#14394](https://github.com/Generous-Corp/pulp/pull/14394))
+- lane/pulp a1 reductions ([#14391](https://github.com/Generous-Corp/pulp/pull/14391))
+- lane/pulp must not be red ([#14399](https://github.com/Generous-Corp/pulp/pull/14399))
+- lane/pulp a2 backend ([#14392](https://github.com/Generous-Corp/pulp/pull/14392))
+- fix/forge offset proof 20261227 ([#14389](https://github.com/Generous-Corp/pulp/pull/14389))
+
+<a id="v13200"></a>
+## [1.320.0] - 2026-12-28
+
+- release/version bump ([#14388](https://github.com/Generous-Corp/pulp/pull/14388))
+- fix/forge vco2 audio role 20261227 ([#14384](https://github.com/Generous-Corp/pulp/pull/14384))
+- fix/forge retry context 20261227 ([#14386](https://github.com/Generous-Corp/pulp/pull/14386))
+- lane/pulp aax validator results ([#14385](https://github.com/Generous-Corp/pulp/pull/14385))
+- lane/pulp a2 delivery gate ([#14383](https://github.com/Generous-Corp/pulp/pull/14383))
+- test/forge rack replay coverage 20261227 ([#14382](https://github.com/Generous-Corp/pulp/pull/14382))
+- lane/pulp a2 session ([#14380](https://github.com/Generous-Corp/pulp/pull/14380))
+- lane/pulp aax pace sign ([#14374](https://github.com/Generous-Corp/pulp/pull/14374))
+- lane/pulp a2 dawn faults ([#14372](https://github.com/Generous-Corp/pulp/pull/14372))
+- lane/pulp cross platform green ([#14371](https://github.com/Generous-Corp/pulp/pull/14371))
+- lane/pulp a2 dawn reset ([#14370](https://github.com/Generous-Corp/pulp/pull/14370))
+
 <a id="v13190"></a>
 ## [1.319.0] - 2026-12-27
 
@@ -15329,6 +15371,9 @@ to its [GitHub Release](https://github.com/Generous-Corp/pulp/releases).
 - Phase 1 follow-up: glTF textures, NSIS fixes, issue #3 crash/mirror/run ([#4](https://github.com/Generous-Corp/pulp/pull/4))
 - Phase 1: Commercial readiness — convolver, image rendering, packaging, MSVC fix ([#2](https://github.com/Generous-Corp/pulp/pull/2))
 
+[1.322.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.322.0
+[1.321.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.321.0
+[1.320.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.320.0
 [1.319.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.319.0
 [1.318.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.318.0
 [1.317.0]: https://github.com/Generous-Corp/pulp/releases/tag/v1.317.0

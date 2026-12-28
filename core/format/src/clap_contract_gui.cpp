@@ -124,6 +124,8 @@ bool gui_create(const clap_plugin_t* plugin, const char* api, bool is_floating) 
 #endif
 
     ContractEditorSession::HostHooks hooks;
+    // CLAP states sizes through set_size.
+    hooks.host_states_every_size = true;
     hooks.request_resize = [self](const EditorSize& size) {
         const auto* host_gui =
             static_cast<const clap_host_gui_t*>(host_extension(*self, CLAP_EXT_GUI));

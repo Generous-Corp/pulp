@@ -441,6 +441,16 @@ Serialisation goes through the single `StateStore::serialize()` /
 the Pulp binary blob — identical bytes across CLAP / VST3 / AU, so
 round-trip parity is trivial to test.
 
+`Processor::flag_state_dirty()` becomes `clap_host_state::mark_dirty`. The flag
+can be raised with no `process()` running and no editor, so
+`detail::StateDirtyWatch` (`main_thread_timer.hpp`) polls it on the main thread
+and calls `request_callback`; `clap_on_main_thread` consumes it and marks.
+`state_load` leaves the flag alone: `process()` may be raising it for a real
+edit at that moment. `clap_destroy` stops the watch first. The posted block
+cannot be withdrawn; it is safe after unload only because dyld keeps a binary with thread
+locals mapped (`test_clap_unload.cpp`). Without a main-thread dispatcher
+backend (non-mac today) delivery depends on `process()` asking for the callback.
+
 ### Transport context
 
 `clap_process()` maps `process->transport` into `ProcessContext` when
@@ -1378,6 +1388,14 @@ The rule is `free = (min>0 && aspect_ratio==0)`. VST3's `PulpPlugView` mirrors i
 `test/test_clap_entry.cpp` build a `PulpClapPlugin` whose `bridge` is constructed
 directly from a controlled `view_size()` (the `ViewBridge` ctor copies `view_size()` into
 `size_hints_`, so no `gui_create`/attach is needed to exercise the negotiation math).
+
+## `set_size` and the host's own view resize must not add up (macOS)
+
+A CLAP host calls `gui.set_size` and also resizes its parent view, in either
+order. An autoresizing editor view took the last step twice and ended up larger
+than its window. Both GUI paths fill the parent instead: the contract path sets
+`HostHooks::host_states_every_size`, and the legacy path holds a
+`platform::SuperviewFill`. A new GUI path needs one of them.
 
 ## Editor-INITIATED resize (`request_editor_resize` → `gui.request_resize`)
 

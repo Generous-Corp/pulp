@@ -4,6 +4,7 @@
 #include "dawn_shared_io_wavenet_program.hpp"
 #include "wavenet_layer_wgsl.hpp"
 
+#include "a1_wavenet_wgsl.hpp"
 #include "a2_wgsl.hpp"
 #include "dawn_submission_tracker.hpp"
 #include "gpu_compute_acquisition.hpp"
@@ -2166,8 +2167,9 @@ bool DawnSharedIoProvider::prepare_wavenet_program(
         } error_scope{impl_.get()};
 
         plan->rechannel = make_pipeline(kSharedIoWavenetRechannelWgsl);
-        plan->layer = make_pipeline(kSharedIoWavenetLayerWgsl);
-        plan->head = make_pipeline(kSharedIoWavenetHeadWgsl);
+        const bool nam_a1 = is_standard_nam_a1(spec);
+        plan->layer = make_pipeline(nam_a1 ? kA1WavenetLayerWgsl : kSharedIoWavenetLayerWgsl);
+        plan->head = make_pipeline(nam_a1 ? kA1WavenetHeadWgsl : kSharedIoWavenetHeadWgsl);
         plan->scale = make_pipeline(kSharedIoWavenetScaleWgsl);
         plan->advance = make_pipeline(kSharedIoWavenetAdvanceWgsl);
         plan->weights = make_storage(spec.weights.size() * sizeof(float));
@@ -3837,6 +3839,14 @@ GpuAdapterFacts probe_adapter_facts() {
         facts.adapter_found = false;
     }
     return facts;
+}
+
+std::string DawnSharedIoProvider::linked_dawn_revision() {
+#if defined(PULP_GPU_RUNTIME)
+    return gpu_runtime::native_dawn_revision();
+#else
+    return revision(dawn::native::GetProcs().version);
+#endif
 }
 
 std::string DawnSharedIoProvider::dawn_revision() const {

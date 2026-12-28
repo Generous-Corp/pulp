@@ -40,6 +40,10 @@ concurrency:
   # on github-hosted) and guarantees the gate reaches a terminal state.
   cancel-in-progress: false
 
+# Every event runs every job, an edit of only the description too. The merge
+# queue looks for the required check in the newest run at the head. A run that
+# skips its jobs hides an earlier success, and approved pull requests cannot
+# enter the queue (2026-12-28).
 jobs:
   version-skill-check:
     # Automatic same-repository and merge-group runs may use the organization
@@ -66,6 +70,8 @@ jobs:
         (vars.PULP_AUTO_LINUX_RUNS_ON_JSON && !contains(vars.PULP_AUTO_LINUX_RUNS_ON_JSON, 'pulp-host-macpro') && vars.PULP_AUTO_LINUX_RUNS_ON_JSON || '"ubuntu-latest"') ||
         '"ubuntu-latest"'
       ) }}
+    # Longer than its steps may take together: 5 + 5 + 45 + 15.
+    timeout-minutes: 90
     # The required context is the `enforce` job below, which needs this one.
     name: Version & skill sync checks
 
@@ -76,11 +82,23 @@ jobs:
       PULP_VERIFIED_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
 
     steps:
+      # A hosted checkout can hang without a word. Stop it and check out once
+      # more: a job that ends without success costs the pull request its place
+      # in the merge queue.
       - name: Checkout PR head with full history
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
         uses: actions/checkout@v7.0.1
         with:
           # version_bump_check and skill_sync_check both diff against
           # origin/main — we need the real base to be reachable.
+          fetch-depth: 0
+      - name: Check out once more
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 5
+        uses: actions/checkout@v7.0.1
+        with:
           fetch-depth: 0
 
       - name: Set up Python
@@ -441,6 +459,7 @@ jobs:
         (vars.PULP_AUTO_LINUX_RUNS_ON_JSON && !contains(vars.PULP_AUTO_LINUX_RUNS_ON_JSON, 'pulp-host-macpro') && vars.PULP_AUTO_LINUX_RUNS_ON_JSON || '"ubuntu-latest"') ||
         '"ubuntu-latest"'
       ) }}
+    timeout-minutes: 65
     name: Exclusive source selftests ${{ matrix.shard }}/2
     strategy:
       fail-fast: false
@@ -451,7 +470,19 @@ jobs:
       PULP_ENFORCE_PREPUSH: "1"
 
     steps:
+      # A hosted checkout can hang without a word. Stop it and check out once
+      # more: a job that ends without success costs the pull request its place
+      # in the merge queue.
       - name: Checkout PR head with full history
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check out once more
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 5
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0

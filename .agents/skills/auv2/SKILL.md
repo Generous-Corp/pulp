@@ -333,6 +333,9 @@ per plug-in, and the factory class is exported. Things to keep straight:
   The request is the session's pending editor-origin request, so the transaction
   acknowledges it through `set_host_size()`: an editor-asked size is exempt from
   the editor's own limits, and the frame follows only if the editor took it.
+- The host may drop the view, or destroy the plug-in, while it resizes. The
+  `request_resize` hook therefore keeps the view until the caller's autorelease
+  pool drains, and the session checks that it still exists after the hook.
 - A host that resizes the container by hand goes through
   `ContractEditorSession::set_host_size()` in `-setFrameSize:`, as VST3
   `onSize` and CLAP `set_size` do: the editor takes a size inside its
@@ -937,6 +940,27 @@ With `AUMIDIEffectBase`, fall-through calls should go to `AUMIDIEffectBase::GetP
 
 `core/format/include/pulp/format/au_v2_adapter.hpp` pulls `AudioUnitSDK/AUMIDIEffectBase.h`, which on AudioUnitSDK 1.4 uses `std::expected` (C++23). Apple clang only exposes `std::expected` when the *consuming TU* compiles at `-std=c++23`. Any test executable that includes the adapter header must set `CXX_STANDARD 23` explicitly — linking `pulp::format` is not enough because CMake treats `CMAKE_CXX_STANDARD=20` at the root as authoritative per target. See `core/format/CMakeLists.txt` for the equivalent pin.
 
+### Unsaved state: notify ClassInfo *and* PresentPreset
+
+Apple documents no dirty notification. On `Processor::flag_state_dirty()` all
+three adapters call `PropertyChanged` for `kAudioUnitProperty_ClassInfo` and
+`kAudioUnitProperty_PresentPreset`:
+[testing by the clap-wrapper project](https://github.com/free-audio/clap-wrapper/pull/578)
+found Logic Pro ignores ClassInfo alone. Notify only with no parameter gesture
+open, because
+[PresentPreset during a gesture stops Logic writing its automation](https://github.com/free-audio/clap-wrapper/pull/612).
+`StateDirtyWatch::take()` stops waiting after ten seconds, because a gesture can
+stay open for good: an editor closed or hidden mid-drag never sees its mouse-up.
+`RestoreState` leaves the flag alone, in the base and in a subclass that
+restores its own key. `PreDestructor()` stops the check: AUSDK calls it before
+`Cleanup()` on disposal, on whichever thread the host closes the unit, and a
+member destructor would be too late. The save prompt itself has not been
+verified in a real DAW. REAPER 7.86 subscribes to neither property (it listens
+to 3, 12, 20 and 25) and marks a project only for parameter signals: a value
+event, a gesture or `AUParameterListenerNotify`, even with nothing changed. Do
+not add one: each of those, `kAUParameterListener_AnyParameter` included, wrote
+into an existing envelope in touch and latch modes, stopped and playing.
+
 ### `pending_midi_` mutex is a slow-path correctness tool, not a fast path
 
 The `std::mutex` guarding `pending_midi_` is contended only on the MIDI-delivery thread (where the host calls `HandleMIDIEvent`) and the audio thread (once per block, to drain). It is NOT the right primitive for per-event audio-thread publication. Do not extend this pattern to any new path that runs multiple times per block — switch to `choc::fifo::SingleReaderSingleWriterFIFO` if you need lock-free MIDI delivery inside a single block.
@@ -1067,6 +1091,14 @@ plug-in host normalizes `NSEvent.deltaX/deltaY` into Pulp's positive-down
 `MouseEvent::movement_x/movement_y`; generic `ResizableCorner` accumulates those
 native deltas and suppresses the duplicate point-only legacy callback. Product
 code supplies only its size/aspect policy through `on_resize`.
+
+### A host can force the view below the editor's smallest size
+
+The AU v2 contract view sets `HostHooks::host_sizes_parent_view`, not
+`host_states_every_size`: an AU host only resizes the view, so it must keep
+autoresizing. The hook only keeps the top edge in place while the editor is
+larger than the host's view. AppKit would otherwise anchor it bottom left and
+cut off the header.
 
 ### Tracing contract-editor geometry in a real host
 

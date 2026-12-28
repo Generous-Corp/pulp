@@ -1049,10 +1049,19 @@ pulp_add_test_suite(pulp-test-gpu-neural-realtime-node
     LIBRARIES pulp::gpu-audio pulp::audio pulp::runtime Threads::Threads
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
 
-# The public neural model factory, through installed headers only.
+# The public neural model factory. The A2 cases also need private headers.
 pulp_add_test_suite(pulp-test-gpu-neural-model-factory
     SOURCES test_gpu_neural_model_factory.cpp
-    LIBRARIES pulp::gpu-audio pulp::audio)
+            test_gpu_a2_calibration_session.cpp support/a2_calibration_session.cpp
+            support/a2_calibration_run.cpp support/a2_calibration_fixture.cpp
+    LIBRARIES pulp::gpu-audio pulp::audio
+    INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/gpu_audio/src)
+
+if(CMAKE_NM)
+    add_test(NAME gpu-audio-a2-archive-names
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DARCHIVE=$<TARGET_FILE:pulp-gpu-audio>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_gpu_audio_a2_archive.cmake)
+endif()
 
 # Two independent GPU consumers (WaveNet neural node and staged convolver) as
 # SignalGraph processor nodes under one test-local resource admission
@@ -1459,7 +1468,11 @@ if(TARGET SDL3::SDL3-static AND NOT ANDROID AND NOT PULP_IOS)
             ${_pulp_sdl_standalone}_events.cpp ${_pulp_sdl_standalone}_platform.cpp
             ${_pulp_sdl_standalone}_window.cpp
         LIBRARIES ${PULP_TEST_STANDALONE} SDL3::SDL3-static
-        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src)
+        INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/core/format/src
+        TEST_SPEC "[standalone-sdl-events]")
+    catch_discover_tests(pulp-test-standalone-contract-editor-sdl
+        TEST_SPEC "[standalone-sdl-window]"
+        PROPERTIES LABELS gui)
 endif()
 
 # Standalone editor chrome helpers. These never call StandaloneApp::start() or

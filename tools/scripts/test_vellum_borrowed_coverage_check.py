@@ -9,6 +9,7 @@ own-branch ignore is exercised exactly as in CI.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -237,9 +238,31 @@ class WorkflowWiringTest(unittest.TestCase):
         # The borrowed-coverage warning is pull_request-only. The UI drift
         # reader is an explicitly advisory, read-only step: it may be gated on
         # the export receipt without changing freeze enforcement.
-        for step in steps:
+        for index, step in enumerate(steps):
             name = step.get("name")
             if name == STEP_NAME:
+                continue
+            if name == "Check out once more":
+                # The first step has no step before it; -1 would name the last one.
+                self.assertGreater(index, 0, name)
+                checkout = steps[index - 1]
+                self.assertTrue(str(checkout.get("uses")).startswith("actions/checkout@"), name)
+                self.assertNotIn("if", checkout)
+                self.assertEqual(checkout.get("id"), "checkout")
+                self.assertIs(checkout.get("continue-on-error"), True)
+                self.assertGreater(checkout.get("timeout-minutes", 0), 0)
+                # GitHub takes two spellings of an input for one, and their order decides.
+                inputs = [key.lower() for key in checkout.get("with") or {}]
+                self.assertEqual(len(inputs), len(set(inputs)), name)
+                self.assertEqual(step.get("if"),
+                                 "steps.checkout.outcome != 'success'")
+                # Apart from the keys that make them a pair, this one frozen pair is
+                # written alike. JSON keeps `true` and `1` apart, which Python's == does not.
+                self.assertEqual(
+                    json.dumps({key: value for key, value in step.items()
+                                if key not in ("name", "if")}, sort_keys=True),
+                    json.dumps({key: value for key, value in checkout.items()
+                                if key not in ("name", "id", "continue-on-error")}, sort_keys=True))
                 continue
             if name == ADVISORY_STEP_NAME:
                 self.assertEqual(
@@ -253,6 +276,43 @@ class WorkflowWiringTest(unittest.TestCase):
             self.assertNotIn("tools/scripts/vellum_borrowed_coverage_check.py",
                              str(step.get("run", "")))
             self.assertNotIn("if", step, name)
+
+    def test_only_the_retry_of_a_limited_checkout_may_carry_its_condition(self) -> None:
+        at = next(i for i, step in enumerate(self.steps) if step.get("name") == "Check out once more")
+        for change in ({"uses": None}, {"uses": "actions/setup-python@v7"}, {"id": "other"},
+                       {"continue-on-error": False}, {"timeout-minutes": None}):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                steps = [dict(step) for step in self.steps]
+                for step in (steps[at - 1], steps[at]) if "uses" in change or "timeout-minutes" in change \
+                        else (steps[at - 1],):
+                    for key, value in change.items():
+                        step.pop(key) if value is None else step.update({key: value})
+                self._assert_merge_group_steps_unchanged(steps)
+
+    def test_a_retry_is_the_same_checkout_and_follows_it(self) -> None:
+        at = next(i for i, step in enumerate(self.steps) if step.get("name") == "Check out once more")
+        for which in (at - 1, at):
+            for key, value in (("env", {"GIT_CONFIG_COUNT": "1"}), ("with", {"ref": "main"}),
+                               ("timeout-minutes", 1), ("shell", "bash")):
+                with self.subTest(which=which, key=key), self.assertRaises(AssertionError):
+                    steps = [dict(step) for step in self.steps]
+                    steps[which][key] = value
+                    self._assert_merge_group_steps_unchanged(steps)
+        for key in ("env", "with"):
+            with self.subTest(typed=key), self.assertRaises(AssertionError):
+                steps = [dict(step) for step in self.steps]
+                for which, value in ((at - 1, True), (at, 1)):
+                    steps[which][key] = {**(steps[which].get(key) or {}), "lfs": value}
+                self._assert_merge_group_steps_unchanged(steps)
+        with self.assertRaises(AssertionError):
+            steps = [dict(step) for step in self.steps]
+            for which, more in ((at - 1, {"ref": "a", "REF": "b"}), (at, {"REF": "b", "ref": "a"})):
+                steps[which]["with"] = {**(steps[which].get("with") or {}), **more}
+            self._assert_merge_group_steps_unchanged(steps)
+        # Moved to the front, with its checkout last: a list index of -1 would call that a pair.
+        with self.assertRaises(AssertionError):
+            self._assert_merge_group_steps_unchanged(
+                [self.steps[at], *self.steps[at + 1:], self.steps[at - 1]])
 
     def test_a_real_freeze_step_cannot_gain_a_condition(self) -> None:
         # Negative control: a condition on the durable freeze validation still

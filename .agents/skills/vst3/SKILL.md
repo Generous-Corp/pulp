@@ -411,6 +411,11 @@ Three things that are easy to get wrong:
   restart pending would never reach delivery through a host entrypoint if that
   check did not also test `state_dirty_pending()`.
 
+`setState` neither clears nor ignores the flag. Do not add code that tells a
+load's own flags from the user's: a load can run beside `process()`, and every
+version of that lost an edit in some order. The processor must not flag state it
+was just given.
+
 Regression: `[vst3][state][dirty]`, which covers both the v2 host and the
 v1-only host that drops the edge.
 
@@ -1070,6 +1075,9 @@ proves they are still there:
   plug-in for as long as it runs.
 - `HostParameterEditBridge` checks `lifetime_` between its own callbacks, and
   `StateStoreParamPort` checks `Link::connected()` between its store calls.
+- `terminate_contract_views()` holds a reference to every contract view while it
+  closes their editors: closing ends a gesture, and a host may release a view in
+  that `endEdit`.
 - Code that calls a `StateStore` and may reach the host keeps
   `StateStore::lifetime()` and checks it before the next use of the store.
 
@@ -1459,6 +1467,15 @@ Things that fixture learned the hard way, if you extend it:
   Deleting it changes no sample, so it was covered by nothing until the null's
   controller-read case; without that case a refactor that drops it ships green while the
   host UI and host-side automation reads show a stale value.
+
+## `onSize` and the host's own view resize must not add up (macOS)
+
+A VST3 host calls `onSize` and also resizes its parent view, in either order.
+An autoresizing editor view took the last step twice and ended up larger than
+its window, so `PulpPlugView` and `ContractPlugView` fill the parent instead
+(`platform::fill_superview_on_resize`, `HostHooks::host_states_every_size`).
+The last size given to `onSize` is kept on the `PulpVst3Processor`
+(`remembered_editor_size()`), because a reopened editor is a new `IPlugView`.
 
 ## Editor parameter edits need `performEdit`
 

@@ -42,6 +42,7 @@ if(APPLE AND NOT IOS)
         platform/mac/popup_window_mac.mm
         platform/mac/file_drag_mac.mm
         platform/mac/objc_unique_class_mac.mm
+        platform/mac/view_fill_mac.mm
         platform/posix/child_process_posix.cpp
     )
     target_link_libraries(pulp-platform PRIVATE
@@ -158,6 +159,7 @@ set(PULP_PLATFORM_UNIT_HEADERS
     include/pulp/platform/reveal_in_file_manager.hpp
     include/pulp/platform/special_dir.hpp
     include/pulp/platform/test_visibility.hpp
+    include/pulp/platform/view_fill.hpp
     include/pulp/platform/win/registry.hpp
     include/pulp/platform/win/text_convert.hpp
     include/pulp/platform/win32_sane.hpp

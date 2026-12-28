@@ -271,6 +271,10 @@ class DawnSharedIoProvider final : public SharedIoArenaProvider {
     void service_until(std::uint64_t deadline_ns) noexcept override;
     AdapterIdentity adapter_identity() const;
     std::string dawn_revision() const;
+    // The revision of the Dawn library linked here, 40 hex digits, whether or
+    // not this build pins one. Opens no device. A provider starts only when
+    // Dawn's own functions report the same revision.
+    static std::string linked_dawn_revision();
     SharedIoProviderIdentity provider_identity() const noexcept override;
     const SharedIoProviderIdentity* calibration_identity_view() const noexcept override {
         return &calibration_identity_;

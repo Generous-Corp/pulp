@@ -75,6 +75,10 @@ on a real PR. Do them in order.
    it build-free; its families prediction can still fail.
    The refused heavy half is listed as NOT CHECKED, so the verdict reads "not a
    full pass" rather than "safe to push". The cheap gates still run.
+   The first gate is the build-free families prediction (seconds). It fails for a
+   script the change maps or unmaps, and prints the command that regenerates the
+   files; for a script with other readers it prints the command and goes on. The
+   configured check in "generated test manifests" stays the authority.
    Before any gate runs, `gates_preflight.py` checks every prerequisite once and
    prints one list with the exact fix command for each: a shallow clone
    (`git fetch --unshallow`), the `pulp-gpu-ledger` merge driver and hooks path
@@ -492,6 +496,26 @@ GitHub Actions job build `all` and drive `ctest` themselves, so the CLAUDE.md
 anything with tests); a focused green run proves the affected set, not the
 graph. `PULP_BUILD_FOCUS=0` disables focus for scripts that wrap the CLI.
 
+## Configure the Linux Vellum SDK recipe
+
+The Linux Vellum SDK configure uses the shared `release_vellum_sdk.sh`
+recipe. List the platform in the source matrix and pin its SDK before
+expecting an ON result. The configure replay runs the same recipe as the
+release. Native loader checks run against the packed SDK.
+
+## The arm64 release SDK build needs a clean checkout
+
+`release-cli.yml` configures the darwin-arm64 SDK with
+`PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP=ON` when the source has that option (an
+earlier stamp option does not count), so
+`libpulp-gpu-audio.a` names the release commit. The stamp is taken during the
+build. A changed tracked file, or an untracked file that git does not ignore,
+makes it say `state=modified`. The CLI archive is therefore moved to
+`$RUNNER_TEMP` while the SDK builds, and back afterwards for the later steps. A
+new step before the SDK build must write outside the checkout or clean up. No
+release check reads the stamp yet, and the macOS gate does not set the option.
+Before a release only `test_release_cli_gpu_asset_coverage.py` covers this.
+
 ## GPU-audio proof targets are compiled, never run, by the macOS gate
 
 `build-macos.yml`'s arm64 leg configures `PULP_GPU_AUDIO_EXACT_PROVIDER_PROOF=ON`,
@@ -632,6 +656,15 @@ ejected #9846. The shared apt installer now bounds every attempt (apt's 30 s
 connection timeout plus a wall-clock `timeout`) so a stalled mirror is retried
 instead of spending the job. Read the job's `runner_name`, step count and the
 step that was running before calling such a cancel a failure.
+
+**Every queue job behind a required check has a time limit, and a full
+checkout has one retry.** On 2026-12-27 and 2026-12-28 `Vellum freeze` and
+`Vellum trusted freeze` hung in `actions/checkout` for 55 and 37 minutes, with
+no limit to end them. A job limit alone ejects the pull request, as it did
+#9846, so a full-history checkout stops after 5 minutes and runs once more. `QueueJobLimitTests`
+in `tools/scripts/test_workflow_lint.py` finds the jobs from the required
+contexts and fails without either. If one hangs elsewhere, cancel it and rerun
+the failed jobs at once: the queue entry survived that on 2026-12-28.
 
 **Every download needs a limit on silence, or its retries never start.** A
 server that accepts a connection and then sends nothing holds curl, git and
@@ -824,7 +857,12 @@ macOS.
   approval and a full macOS run"); remove auto-merge and get a trusted APPROVE.
   `macos-ci-deferred-disarm.yml` also disarms any PR still armed when a
   `deferred` run completes, and dequeues it if it is already queued.
-- **A red contract lane is a real failure** of a pr-fast or pr-guard check.
+- **The contract lane also runs the script tests the diff reaches**
+  (`Test the scripts this pull request reaches`, `pr_head_affected_tests.py
+  --configured-only`, no build, three minutes). The job's summary page names
+  each test it left out. A failure marked `may already fail on main; check main
+  first` could not be compared with the base: check it there before you edit.
+- **A red contract lane is a real failure** of a pr-fast, pr-guard or script check.
   Fix it on the PR; it is exactly what would otherwise eject a batch. If the
   failing check needs a built target, add it to `PULP_PR_FAST_NEEDS_BUILD` in
   `test/cmake/pr_fast_tests.cmake`.
@@ -1153,6 +1191,13 @@ Do not switch it to `"apply"`: its corroboration is another merge group's
 failure, which decisions-contract row 34 refuses, and the re-enqueue is a
 row-14 retry. See "One flake re-enqueue when the same test ejected two pull
 requests" in the same guide.
+
+Gotcha: a pull request with every required check green can still stay out
+of the queue. `[auto_merge] must_not_be_red` holds a head while a `Release
+configure (<platform>)` job is red; the steward reports
+`must_not_be_red:<job>`. Fix the configure or rerun the job. A malformed
+list stops all enqueuing, and `tools/ci/test_release_configure_matrix.py`
+checks its form and names.
 
 ## Is `main` itself broken? Ask the base health detector
 
@@ -4509,9 +4554,9 @@ adding a shellout test, reuse the shared helper rather than picking a number.
 
 ### A gate job that "failed" after ~2 hours hung; it did not fail
 
-A self-hosted `macos` job has no step or job `timeout-minutes` of its own for
-most steps, so a hung step runs until the host's tartci `job_timeout` (7200 s)
-tears the VM down. GitHub then records `failure`, never `timed_out`, so a query
+A self-hosted `macos` job has no step `timeout-minutes` of its own for most
+steps, and its job limit (150 minutes) is longer than the host's tartci
+`job_timeout` (7200 s), so a hung step runs until the host tears the VM down. GitHub then records `failure`, never `timed_out`, so a query
 for timed-out jobs finds nothing. Read the job's `steps`: the last step still
 `in_progress` is the one that hung (on 2026-09-26 it was "Bootstrap repository
 dependencies", which normally takes 0.3 min). Bound a setup step that can only
@@ -11921,6 +11966,20 @@ The 2026-05-18 Pulp #2374 lesson: `PULP_SKIP_PREPUSH=1` on a NEW commit (not a r
 
 **Gotcha:** changing anything under `.github/workflows/**`, `tools/shipyard.toml`, `.shipyard/**`, `.githooks/**`, `tools/install-shipyard.sh`, or `tools/scripts/install-githooks.sh` triggers the skill-sync gate for the `ci` skill — keep this file in sync when those paths move. The map lives at `tools/scripts/skill_path_map.json`.
 
+**Download retry:** Asset downloads retry curl exits 5, 6, 7, 16, 18, 28, 52, 55, 56, and 92
+(proxy or host resolution, connection, HTTP/2, partial transfer, timeout, empty
+reply, send, receive, or HTTP/2 stream failures). Curl exit 22 retries only HTTP
+429 and 5xx. HTTP 000 alone, TLS errors (including 35, 60, and 77), other HTTP
+errors, and digest mismatches do not qualify. There are at most five attempts,
+with delays of 1, 2, 4, and 8 seconds. Each attempt has a ten-minute limit and
+stops after 15 seconds below 1024 bytes/second. A stall after a slow transfer
+can retry while attempts remain. The total transfer and backoff budget is 3015
+seconds per asset; each attempt is capped at the remaining budget, and no retry
+starts if its delay would exhaust that budget.
+The budget uses the wall clock, so a clock step during a download changes what is left. Every attempt starts with a
+clean temporary file. Only a completed download is published for digest checking,
+and both pinned digest checks still precede installer execution.
+
 **Compat-sync:** `tools/scripts/compat_sync_check.py` mirrors the skill-sync / version-bump shape for the populated `compat.json` matrix at the repo root. The bypass trailer is `Compat-Update: skip prefix=<section|*> reason="..."` (multiple lines allowed). Path map: `tools/scripts/compat_path_map.json`. A compat-json requirement is satisfied when `compat.json` changed in the same diff or the mapped section is already populated; empty sections are scaffolds and should fail until real matrix entries are added. `tools/scripts/compat_aggregate.py check` separately keeps the aggregate byte-identical to the split `compat/` parts. See `docs/guides/compat-sync.md` for the full design.
 
 **CLI ↔ MCP parity (pulp #1997):** `tools/scripts/check_cli_mcp_parity.py` is the fourth invariant gate, added by pulp #1997. It enforces that every top-level CLI command added to `tools/cli/pulp_cli.cpp` either gets a matching `pulp_<command>` tool in `tools/mcp/pulp_mcp.cpp` OR an entry in `tools/scripts/cli_mcp_parity_baseline.json` with a one-line reason. Whole-tree check (no diff base needed) — runs as the `CLI ↔ MCP parity check` step in `version-skill-check.yml` in `--mode=report` (hard fail) and as a hint in `hooks/scripts/cli-plugin-sync.sh`. There is no commit-trailer bypass — the baseline file is itself the bypass mechanism. To intentionally defer MCP exposure for a new CLI command, add an entry to `cli_mcp_parity_baseline.json` in the same PR. The full guidance lives in the `cli-maintenance` skill ("Decide: does this need an MCP tool?").
@@ -14953,6 +15012,21 @@ push-triggered refusal opens the tracking issue but does not comment on it
 again (`vellum_pin_bump_issue.py --no-repeat`), so a standing refusal is not
 posted on every merge.
 
+A reviewer of a pull request that changes `pulp.lock` runs
+`python3 tools/ci/vellum_pin_check.py evidence --pr <n> --ghread` from a checkout
+of `main` and approves the pin only when it exits 0. It finds the run of
+`vellum-pin-check.yml` for the exact current head. That workflow is
+`pull_request_target`, so its definition and scripts are main's; it merges the
+head into main, reads the committed lock from the merge, and proves each pin
+against the immutable release. Do not go by the name `vellum-pin-matches-release`
+in the check list: a workflow in the pull request can post a check of any name.
+Missing evidence is a hold, and so is release evidence copied into the lock or
+the pull request. A pull request older than the workflow gets its first run at
+its next push or when it is reopened.
+
+The check refuses a lock that drops a platform main pins. If that is meant, a
+maintainer adds the label `vellum-platform-removal` and re-runs the job.
+
 ## Commit IDs are 40 or 64 hex
 
 The workflows that check a merge, base, head or review-verdict commit (`build.yml`, `macos-ci-arm-refusal.yml`, `macos-tier-record.yml`, `review-verdict.yml`, `wclap-cloudflare.yml`) accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
@@ -15017,3 +15091,8 @@ Local gates on reserved hosts require a live background caller lease. Job counts
 `min(granted, TARTCI_AGENT_BUILD_CAP_CORES)`; interactive grants refuse, floor grants count as background. Run
 `~/bin/leased-build -- tools/scripts/gates.sh origin/main`; gates reuse its
 share; failed re-checks refuse. The wrapper defaults to background. See `docs/guides/local-ci.md`.
+
+A workflow with a required check runs all its jobs on every event it listens to, an edit of the
+description included. The merge queue looks for the check in the newest run at the head; a run that
+skips or renames the job hides the earlier success, and the queue refuses the pull request.
+`edit_skip_problems` in `tools/scripts/test_workflow_lint.py` finds such a job.

@@ -2,6 +2,7 @@
 #include "detail/dawn_shared_io_wavenet_program.hpp"
 #include "detail/dawn_wavenet_factory.hpp"
 #include "detail/shared_io_arena.hpp"
+#include "detail/shared_io_program_session.hpp"
 #include "detail/shared_io_wavenet_spec.hpp"
 #include "support/destroyed_provider.hpp"
 
@@ -11,12 +12,15 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -164,6 +168,192 @@ TEST_CASE("WaveNet shared spec authenticates the serialized head scale",
 }
 
 #if defined(PULP_GPU_AUDIO_WAVENET_RUNTIME)
+namespace {
+// Route one activation through both heads unchanged so the output isolates
+// the selected operation.
+struct A1Device {
+    static constexpr unsigned frames = 128;
+    using Block = std::array<float, frames>;
+    SharedIoProgramSession session;
+
+    enum class Path { Activation, History, TapReduction };
+
+    void prepare(Path path) {
+        constexpr std::array<std::uint32_t, 10> dilations{1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
+        const std::array layers{WavenetLayerSpec{1, 1, 16, 3, 8, 0, 0, dilations},
+                                WavenetLayerSpec{16, 1, 8, 3, 1, 0, 1, dilations}};
+        constexpr unsigned first_head = 16 + 10 * 1072;
+        constexpr unsigned second_conv = first_head + 128 + 128;
+        constexpr unsigned head = second_conv + 10 * 280;
+        std::vector<float> weights(head + 10);
+        weights.back() = weights[head] = 1.0f;
+        if (path == Path::History) {
+            weights[0] = weights[16 + 9 * 1072] = weights[first_head] = 1.0f;
+        } else if (path == Path::TapReduction) {
+            // Feed two identical channels into output 0 of the dilation-1 layer.
+            // Conv1d stores all three taps of each input channel together.
+            weights[0] = weights[1] = weights[first_head] = 1.0f;
+            constexpr unsigned conv = 16;
+            weights[conv] = weights[conv + 3] = 0.125f;
+            weights[conv + 1] = 0x1p24f;
+            weights[conv + 4] = -0x1p24f;
+            weights[conv + 2] = weights[conv + 5] = 0.0625f;
+        } else {
+            weights[second_conv + 8 * 8 * 3 + 8] = 1.0f;
+        }
+        const WavenetProgramSpec spec{.block_size = frames,
+                                      .stream_instances = 1,
+                                      .arrays = layers,
+                                      .weights = weights,
+                                      .nam_manifest = true};
+        auto created = create_dawn_wavenet(spec, {});
+        REQUIRE(created.provider_identity.authenticated);
+        REQUIRE(session.prepare(created.take_provider_pair(),
+                                {.slots = 2,
+                                 .input_bytes_per_slot = sizeof(Block),
+                                 .output_bytes_per_slot = sizeof(Block)}));
+    }
+
+    Block run(std::uint64_t sequence, const Block& input) {
+        const auto lease = session.acquire_input(sequence, 0);
+        REQUIRE(lease);
+        REQUIRE(lease->bytes.size() == sizeof(Block));
+        std::memcpy(lease->bytes.data(), input.data(), sizeof(Block));
+        REQUIRE(session.submit(SharedIoProgramSession::SubmitToken::admit(lease->token)));
+        std::optional<SharedIoProgramSession::Completion> done;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!done && std::chrono::steady_clock::now() < deadline) {
+            const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+            session.service_until(now, now + 1'000'000);
+            done = session.pop_completion();
+        }
+        REQUIRE(done);
+        REQUIRE(done->token.slot.stream_sequence == sequence);
+        REQUIRE(done->token.slot.preparation_epoch == session.preparation_epoch());
+        REQUIRE(done->status == SharedIoArena::CompletionStatus::RetiredSuccess);
+        const auto result = session.acquire_output(*done);
+        REQUIRE(result);
+        REQUIRE(result->bytes.size() == sizeof(Block));
+        Block output{};
+        std::memcpy(output.data(), result->bytes.data(), sizeof(Block));
+        REQUIRE(session.release_output({result->token}));
+        return output;
+    }
+};
+} // namespace
+
+TEST_CASE("NAM A1 device activation tracks double tanh across the float range",
+          "[gpu_audio][shared_io][wavenet][a1-arithmetic][a1-tanh]") {
+    std::vector<float> inputs;
+    // Independently locate the four final f32 rounding transitions and the
+    // branch at eight. Test each closest float on both sides, in both signs.
+    const auto neighbours = [&](float x) {
+        for (float v : {std::nextafter(x, 0.f), x, std::nextafter(x, 10.f)}) {
+            inputs.push_back(v);
+            inputs.push_back(-v);
+        }
+    };
+    neighbours(8.0f);
+    for (unsigned n = 0; n < 4; ++n) {
+        const auto threshold = std::atanh(1.0 - (n + 0.5) * 0x1p-24);
+        const float edge = static_cast<float>(threshold);
+        neighbours(edge < threshold ? std::nextafter(edge, 10.f) : edge);
+    }
+    const auto boundaries = inputs.size();
+    for (int i = -16384; i <= 16384; ++i)
+        inputs.push_back(i * 0x1p-10f);
+    std::mt19937 rng(1950);
+    for (unsigned i = 0; i < 8192; ++i)
+        inputs.push_back(static_cast<float>(static_cast<double>(rng()) * 0x1p-27 - 16.0));
+    // Include tiny and saturated normal inputs. WGSL permits flushing subnormals.
+    for (int e = -126; e <= 127; ++e)
+        for (float sign : {-1.f, 1.f})
+            inputs.push_back(std::ldexp(sign, e));
+    for (float sign : {-1.f, 1.f})
+        inputs.push_back(sign * std::numeric_limits<float>::max());
+
+    const auto ordered = [](float x) {
+        const std::int64_t magnitude = std::bit_cast<std::uint32_t>(std::abs(x));
+        return std::signbit(x) ? -magnitude : magnitude;
+    };
+    A1Device device;
+    device.prepare(A1Device::Path::Activation);
+    std::int64_t max_ulp = 0;
+    float worst_input = 0;
+    for (std::size_t start = 0; start < inputs.size(); start += A1Device::frames) {
+        A1Device::Block block{};
+        const auto count = std::min(block.size(), inputs.size() - start);
+        std::copy_n(inputs.begin() + start, count, block.begin());
+        const auto result = device.run(start / block.size() + 1, block);
+        for (std::size_t i = 0; i < count; ++i) {
+            const float expected = static_cast<float>(std::tanh(static_cast<double>(block[i])));
+            if (!std::isfinite(result[i])) {
+                CAPTURE(start, i, block[i], result[i]);
+                FAIL("nonfinite device activation");
+            }
+            const auto ulp = std::abs(ordered(result[i]) - ordered(expected));
+            if (ulp > max_ulp) {
+                max_ulp = ulp;
+                worst_input = block[i];
+            }
+            if (start + i < boundaries) {
+                CAPTURE(block[i], expected, result[i], ulp);
+                CHECK(ulp == 0);
+            }
+        }
+    }
+    CAPTURE(inputs.size(), worst_input, max_ulp);
+    CHECK(max_ulp <= 2);
+    REQUIRE(device.session.release());
+}
+
+TEST_CASE("NAM A1 device reduces channels within each convolution tap",
+          "[gpu_audio][shared_io][wavenet][a1-arithmetic][a1-tap-reduction]") {
+    const float sample = GENERATE(1.f, -1.f);
+    A1Device device;
+    device.prepare(A1Device::Path::TapReduction);
+    A1Device::Block input{};
+    input.fill(sample);
+    const auto output = device.run(1, input);
+    REQUIRE(device.session.release());
+
+    // With unit input the oldest, middle and current taps sum to 1/4, 0 and
+    // 1/8. A flat f32 accumulator loses the oldest tap at 1/4 + 2^24 before
+    // cancellation. Only the first two frames should lack the oldest tap.
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        const auto expected = static_cast<float>(std::tanh(sample * (i < 2 ? 0.125 : 0.375)));
+        CAPTURE(sample, i, output[i], expected);
+        REQUIRE(std::abs(output[i] - expected) <= 1.e-6f);
+    }
+}
+
+TEST_CASE("NAM A1 device reset clears a filled history",
+          "[gpu_audio][shared_io][wavenet][a1-arithmetic][a1-reset]") {
+    A1Device device;
+    device.prepare(A1Device::Path::History);
+    A1Device::Block input{};
+    input.fill(1.f);
+    // 4096 samples exceed the 4092-sample history. The first 1024 outputs
+    // are cold, then the selected dilation-512 K3 tap must see the input.
+    const auto exercise = [&] {
+        for (unsigned i = 0; i < 32; ++i) {
+            const auto output = device.run(i + 1, input);
+            const float expected = i < 8 ? 0.f : static_cast<float>(std::tanh(1.0));
+            CAPTURE(i, expected);
+            REQUIRE(std::all_of(output.begin(), output.end(),
+                                [expected](float v) { return std::abs(v - expected) <= 1.e-6f; }));
+        }
+    };
+    exercise();
+    const auto epoch = device.session.preparation_epoch();
+    REQUIRE(device.session.reprime_when_quiescent(SharedIoHistoryPolicy::Reset));
+    REQUIRE(device.session.preparation_epoch() != epoch);
+    exercise();
+    REQUIRE(device.session.release());
+}
+
 TEST_CASE("staged WaveNet factory exposes authenticated neutral capability receipt",
           "[gpu_audio][shared_io][wavenet][portability]") {
     Fixture fixture;

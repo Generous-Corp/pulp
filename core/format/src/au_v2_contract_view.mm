@@ -384,10 +384,9 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
 - (void)dealloc {
     // The host dropped the view: an orderly close, so the container is still
     // a valid parent while the editor detaches.
-    if (_session) {
-        _session->detach();
-        _session.reset();
-    }
+    // Taken first: a view that is deallocating answers no resize request.
+    if (const auto session = std::move(_session))
+        session->detach();
     [super dealloc];
 }
 
@@ -435,13 +434,25 @@ constexpr NSAutoresizingMaskOptions kFollowsContainer = NSViewWidthSizable | NSV
         view.layer.backgroundColor = [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0].CGColor;
     }
     format::ContractEditorSession::HostHooks hooks;
+    hooks.host_sizes_parent_view = true;
     // Keys reach the container from AppKit, after its key-equivalent pass has
     // already shown them to the editor's own view.
     hooks.keys_after_native_pass = true;
     // The view owns the session, so it outlives every hook call.
     hooks.request_resize = [view](const format::EditorSize& requested) {
         // AU v2 has no resize request: the host follows the view's frame.
+        if ([view session] == nullptr)
+            return false;
+        // The host may drop the view while it resizes.
+        [[view retain] autorelease];
         return [view requestEditorSize:requested];
+    };
+    // Same route as a processor's own flag: the adapter tells the host.
+    hooks.host_action = [processor = ctx.processor](const format::HostActionRequest& request) {
+        if (request.action != format::HostAction::mark_state_dirty)
+            return false;
+        processor->flag_state_dirty();
+        return true;
     };
     auto session = format::ContractEditorSession::create(*ctx.processor, *ctx.store, *factory,
                                                          std::move(hooks));

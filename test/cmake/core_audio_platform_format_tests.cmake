@@ -565,6 +565,22 @@ if(PULP_HAS_CLAP)
         pulp::format-clap-core clap Catch2::Catch2WithMain)
     catch_discover_tests(pulp-test-clap-contract-editor)
 
+    # A real .clap module that a test loads, uses and closes at once.
+    if(APPLE)
+        add_library(pulp-test-clap-unload-module MODULE fixtures/clap_unload_module.cpp)
+        target_link_libraries(pulp-test-clap-unload-module PRIVATE pulp::format-clap-core clap)
+        add_library(pulp-test-unload-control-module MODULE fixtures/unload_control_module.cpp)
+        add_executable(pulp-test-clap-unload test_clap_unload.cpp)
+        target_link_libraries(pulp-test-clap-unload PRIVATE
+            clap Catch2::Catch2WithMain "-framework CoreFoundation")
+        target_compile_definitions(pulp-test-clap-unload PRIVATE
+            PULP_CLAP_UNLOAD_MODULE="$<TARGET_FILE:pulp-test-clap-unload-module>"
+            PULP_UNLOAD_CONTROL_MODULE="$<TARGET_FILE:pulp-test-unload-control-module>")
+        add_dependencies(pulp-test-clap-unload
+            pulp-test-clap-unload-module pulp-test-unload-control-module)
+        catch_discover_tests(pulp-test-clap-unload)
+    endif()
+
     # The same source built with the opt-in editor-automation extension, which
     # the plain executable above proves absent.
     add_executable(pulp-test-clap-contract-editor-automation test_clap_contract_editor.cpp)
@@ -804,6 +820,17 @@ if(PULP_HAS_CLAP)
     # library's single translation unit.
     pulp_add_test_suite(pulp-test-adapter-boundary-parity GROUP pulp-test-group-cap-clap
         LIBRARIES pulp::format clap)
+endif()
+
+# Includes the legacy view's header first, which builds without the old view
+# layer do not have.
+if(PULP_HAS_VST3 AND NOT (PULP_UI_FROM_VELLUM_IN_TREE OR PULP_ANDROID_UI_OFF))
+    add_executable(pulp-test-vst3-plug-view-header test_vst3_plug_view_header.cpp)
+    target_link_libraries(pulp-test-vst3-plug-view-header PRIVATE
+        pulp::format Catch2::Catch2WithMain)
+    target_compile_definitions(pulp-test-vst3-plug-view-header PRIVATE
+        PULP_VST3_GUI=1)
+    catch_discover_tests(pulp-test-vst3-plug-view-header)
 endif()
 
 if(PULP_HAS_VST3)

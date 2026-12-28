@@ -337,6 +337,13 @@ MIDI list and asserts per-note NoteOn/PitchBend/Timbre/Pressure routing.
 merges its own internal state (e.g. maximum frames to render) into the
 dictionary, and the round-trip must preserve it.
 
+**Unsaved state.** Apple documents no dirty notification. When
+`Processor::flag_state_dirty()` is raised, the adapter sends KVO change
+notifications for `fullState`, `fullStateForDocument` and `currentPreset`
+(`-pulpReportStateDirty`). It waits about ten seconds at most for open parameter
+gestures, since one whose editor closed mid-drag never ends. `setFullState:`
+leaves the flag alone, and `dealloc` stops the watch first.
+
 ### Presets: `factoryPresets` + `currentPreset`
 
 iOS hosts — AUM, Loopy Pro, Cubasis — drive presets **exclusively**
@@ -1120,6 +1127,9 @@ factory keeps the ViewBridge editor untouched.
   attach, and the editor's `request_resize` publishes the new size (resizing
   the controller's view on macOS) and returns true. The view sets its own
   frame under a guard, so the editor is never echoed its own request.
+- The host may drop the view, or destroy the plug-in, while it resizes. The
+  `request_resize` hook therefore keeps the view until the caller's autorelease
+  pool drains, and the session checks that it still exists after the hook.
 - **The audio unit closes what the view still holds.** `PulpAudioUnit` owns a
   `ContractSessionRegistry` (`-pulpContractSessions`), declared after the
   bridge, and the controller registers each session. A host that releases the

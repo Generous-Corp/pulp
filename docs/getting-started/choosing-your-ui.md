@@ -89,6 +89,10 @@ than the pinned one, since that pairing has not been tested. `latest` never
 falls back to the pinned release: offline, configure stops and names the
 releases already staged.
 
+On Linux, the Vellum release that `pulp.lock` pins cannot take text input in a
+plug-in editor: you cannot type into its text fields. Use Pulp's own UI, the
+default on Linux, for an editor that needs them.
+
 The lock lists platforms with a prebuilt Vellum SDK. A pinned archive must
 match `vellum.sdk[platform].digest` in `pulp.lock`, and its staged copy's
 manifest must match that entry's `manifest_digest`. Configure refuses a

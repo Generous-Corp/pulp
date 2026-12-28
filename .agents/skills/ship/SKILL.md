@@ -1724,6 +1724,13 @@ visible tool list at startup. Leaving a tool out of the table = no
 floor = runs on any project (matches pre-feature-detection behavior).
 Never replace this with a launcher-side hard gate.
 
+### Check a Linux SDK built with Vellum UI
+
+Run `tools/scripts/trial_linux_vellum_sdk.sh` on each native Linux
+architecture before the switch. The trial verifies the pinned archive,
+checks ELF dependencies and the glibc floor, then links and runs a
+headless consumer against the relocated SDK.
+
 ### Released SDK is missing WebView symbols
 
 Symptom: a consumer links against a downloaded `pulp-sdk-<platform>`
@@ -2084,7 +2091,14 @@ from the tag's source. Two safe options:
    packaging, manifest, and targeted CMake fixes even though the tag's
    tree predates them. It also overlays the current
    `release_artifact_contents.py` compatibility engine while retaining the
-   tag's own product matrix. CLI packaging and smoke checks include the
+   tag's own product matrix. The darwin-arm64 SDK step asks for the GPU-audio
+   source stamp only when the checked-out source has the
+   `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP` option. An older tag, also one with an
+   earlier stamp option, keeps its old recipe. The stamp is the commit and whether the
+   checkout was clean, written into `libpulp-gpu-audio.a`. No release step
+   refuses a `state=modified` stamp, but with it A2 refuses every calibration
+   record, so a step before the SDK build must not leave files in the checkout.
+   CLI packaging and smoke checks include the
    import-design binary/runtime only when that checkout built them; the
    verifier uses the release version to distinguish the original
    three-binary contract from the transitional `v0.764.0` import-design

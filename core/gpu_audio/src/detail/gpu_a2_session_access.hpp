@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace pulp::gpu_audio::detail {
 
@@ -18,6 +19,8 @@ struct GpuA2SessionAccess {
         std::uint64_t device_owner_generation;
         std::uint64_t epoch;
         bool configured_revision_verified;
+        // Host memory is shared with the GPU instead of being staged.
+        bool imported_memory;
     };
 
     static bool valid_weight_storage(GpuA2Kind kind, const float* data, std::size_t size) noexcept {
@@ -31,10 +34,17 @@ struct GpuA2SessionAccess {
     // epoch. A provider can authenticate itself even in a build without a pin.
     static std::optional<Identity> provider_identity(const GpuA2Session&) noexcept;
 
-    static GpuA2Session::CreateResult create(const GpuA2Session::Config&,
-                                             DawnSharedIoProvider::Fault,
-                                             DawnSharedIoProvider** observer,
-                                             bool probe_position = false) noexcept;
+    static GpuA2Session::CreateResult
+    create(const GpuA2Session::Config&, DawnSharedIoProvider::Fault,
+           DawnSharedIoProvider** observer, bool probe_position = false,
+           DawnSharedIoProvider::StorageKind storage =
+               DawnSharedIoProvider::StorageKind::ImportedHostPointer) noexcept;
+    // Hash of the shader and layout this session would run; see
+    // a2_program_sha256(). Opens no device. Empty for a refused config.
+    static std::string program_sha256(const GpuA2Session::Config&);
+    // The revision of the Dawn library linked here, for a calibration to match.
+    // Opens no device. Empty in a build without Dawn.
+    static std::string dawn_revision();
 };
 
 } // namespace pulp::gpu_audio::detail

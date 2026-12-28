@@ -2879,6 +2879,19 @@ bundler never launches npm under `PULP_OFFLINE_BUILD`.
 
 ## Lane timeouts — and why a timeout looks like a broken PR
 
+**Every merge-queue job a required check waits for has a `timeout-minutes`.**
+Two clocks end a hung job. The job's own limit is six hours by default, and the
+job holds its runner until then. The merge queue drops an entry whose required
+checks have not reported within 120 minutes. A job limit makes the check fail
+sooner and names the job that hung. Set it well above the slowest green run. The
+job limit applies to every event that runs the job: pull request, push, manual
+run and queue. In the queue, a limit above 120 minutes has no effect, because
+the queue's own clock ends first.
+`tools/scripts/test_workflow_lint.py` refuses such a job without a limit of at
+most 150 minutes, a step limit that is not a plain number, and a full-history
+checkout without its own limit and one retry. It reads the jobs of a called
+workflow in this repository too, and refuses a call it cannot read.
+
 **Gate-VM job timeouts are a different clock.** On the self-hosted macOS gate
 the host's tartci `job_timeout` (2 h) is what finally ends a hung job, and it
 ends as `failure`, not `timed_out`, because the VM is torn down under the
@@ -3950,7 +3963,8 @@ and `darwin-arm64`.
   - any `CMakeLists.txt` or `*.cmake` outside `test/` and `examples/` (the
     release profile turns both off), `tools/cmake/`, `tools/deps/`,
     `external/`, `setup.sh`, the toolchain pins, `pulp.lock`, the release
-    workflow and matrix scripts;
+    workflow and matrix scripts, and the shared Vellum SDK configure recipe
+    and bundler;
   - every file a configure-reachable CMake file names through
     `${CMAKE_SOURCE_DIR}/`, `${PROJECT_SOURCE_DIR}/` and the other source-dir
     variables (scripts it `execute_process`es, data it `file(READ)`s,
@@ -4238,6 +4252,16 @@ breakage carried by one queue entry fails every group behind it. A same-head
 re-enqueue after a test failure is also a retry of the kind row 14 rules out.
 Running it in `"apply"` again needs its own contract row first.
 
+### A red release configure keeps a pull request out of the queue
+
+`[auto_merge] must_not_be_red` names the `Release configure (<platform>)`
+jobs. While the newest run of one is red on a head, the steward does not
+enqueue that head, although `main` does not require the job. A passing
+rerun clears it, and a job that did not run has no effect. An unfinished
+one, which includes a pending rerun of a red one, holds the head for at
+most `must_not_be_red_wait_minutes` (20) from when the steward first sees
+it; then the head is enqueued anyway.
+
 ### One same-head retry after a network ejection
 
 `.shipyard/config.toml` also opts Pulp into Shipyard's environment re-enqueue:
@@ -4291,6 +4315,16 @@ skips docs/skills/workflow-only diffs, adds the `cmake-*` fixtures for
 after ten minutes, listing the rest as skipped. Its annotation is
 `pr-head-affected-tests` (`pulp-pr-head-affected-tests/v1`): selected, passed,
 failed, skipped-for-budget and minutes, which is the per-PR extra cost to watch.
+
+The contract lane configures and does not build, so that step cannot run there.
+`Test the scripts this pull request reaches (contract lane)` runs the part that
+needs no build (`--configured-only`): the script-driven tests whose declared
+inputs in `test/ctest_script_inputs/` the diff touches. A test that needs a
+built target is left to the merge queue, and so is what three minutes do not
+reach; the summary names each of them. A failing test whose command names a script in the checkout is run again
+on the base, and only counts if it passes there. A failing test that names no
+such script cannot be compared, so it counts, and its message says to check
+main first.
 
 ### Approved heads run the deferred tests before admission
 

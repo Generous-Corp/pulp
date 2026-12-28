@@ -30,6 +30,10 @@
 #include <public.sdk/source/vst/hosting/parameterchanges.h>
 
 #include "harness/rt_allocation_probe.hpp"
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 #include <algorithm>
 #include <string_view>
@@ -363,9 +367,17 @@ class TestVst3Processor : public pulp::format::Processor {
             data = data.first(data.size() - sizeof(gain));
         }
         plugin_state.assign(data.begin(), data.end());
-        return true;
+        if (flag_dirty_on_restore)
+            flag_state_dirty();
+        if (edit_during_restore)
+            std::thread([this] { flag_state_dirty(); }).join();
+        return !refuse_restore;
     }
 
+    bool flag_dirty_on_restore = false;
+    bool refuse_restore = false;
+    // An edit made on another thread while the host is loading.
+    bool edit_during_restore = false;
     std::function<void()> during_process;
     bool normalize_gain_writes = false;
     pulp::state::ListenerToken normalizer;
@@ -801,6 +813,9 @@ struct PulpPlugViewTestAccess {
     static pulp::view::View* root(PulpPlugView& view) {
         return view.bridge_.view();
     }
+    static pulp::format::Processor& processor(PulpPlugView& view) {
+        return view.processor_;
+    }
 };
 } // namespace pulp::format::vst3
 #endif // PULP_FORMAT_LEGACY_VIEW
@@ -1024,6 +1039,183 @@ TEST_CASE("VST3 editor removed mid-gesture releases the open beginEdit",
     view->release();
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }
+#endif // PULP_FORMAT_LEGACY_VIEW
+
+#if PULP_FORMAT_LEGACY_VIEW
+TEST_CASE("VST3 opens an editor again at the size the host last gave it",
+          "[vst3][editor][view-fill]") {
+    ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
+    ScopedEnv headless("PULP_HEADLESS");
+    ScopedEnv test_mode("PULP_TEST_MODE");
+    ScopedEnv ci("CI");
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    ScopedEnv display("DISPLAY");
+    ScopedEnv wayland("WAYLAND_DISPLAY");
+    display.set(":99");
+    wayland.unset();
+#endif
+    disable_editor.unset();
+    headless.unset();
+    test_mode.unset();
+    ci.unset();
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+
+    auto* view = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    REQUIRE(view != nullptr);
+    Steinberg::ViewRect first;
+    REQUIRE(view->getSize(&first) == Steinberg::kResultTrue);
+    Steinberg::ViewRect given(0, 0, first.getWidth() + 300, first.getHeight() + 200);
+    REQUIRE(view->onSize(&given) == Steinberg::kResultTrue);
+    view->release();
+
+    view = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    REQUIRE(view != nullptr);
+    Steinberg::ViewRect again;
+    REQUIRE(view->getSize(&again) == Steinberg::kResultTrue);
+    CHECK(again.getWidth() == given.getWidth());
+    CHECK(again.getHeight() == given.getHeight());
+    view->release();
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 keeps each open editor at its own size", "[vst3][editor][view-fill]") {
+    ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
+    ScopedEnv headless("PULP_HEADLESS");
+    ScopedEnv test_mode("PULP_TEST_MODE");
+    ScopedEnv ci("CI");
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    ScopedEnv display("DISPLAY");
+    ScopedEnv wayland("WAYLAND_DISPLAY");
+    display.set(":99");
+    wayland.unset();
+#endif
+    disable_editor.unset();
+    headless.unset();
+    test_mode.unset();
+    ci.unset();
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+
+    auto* first = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    auto* second = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    Steinberg::ViewRect before;
+    REQUIRE(second->getSize(&before) == Steinberg::kResultTrue);
+    Steinberg::ViewRect given(0, 0, before.getWidth() + 300, before.getHeight() + 200);
+    REQUIRE(first->onSize(&given) == Steinberg::kResultTrue);
+
+    Steinberg::ViewRect after;
+    REQUIRE(second->getSize(&after) == Steinberg::kResultTrue);
+    CHECK(after.getWidth() == before.getWidth());
+    CHECK(after.getHeight() == before.getHeight());
+    second->release();
+    first->release();
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+#if defined(__APPLE__)
+namespace {
+
+// Answers resizeView as the test says, and notes what getSize reports inside it.
+class ResizeFrame final : public Steinberg::IPlugFrame {
+  public:
+    bool accept = true;
+    std::optional<std::pair<int, int>> states; ///< onSize to send from inside
+    std::pair<int, int> seen{};
+
+    Steinberg::tresult PLUGIN_API resizeView(Steinberg::IPlugView* view,
+                                             Steinberg::ViewRect*) override {
+        Steinberg::ViewRect rect;
+        view->getSize(&rect);
+        seen = {rect.getWidth(), rect.getHeight()};
+        if (states) {
+            Steinberg::ViewRect stated(0, 0, states->first, states->second);
+            view->onSize(&stated);
+        }
+        return accept ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void** object) override {
+        *object = nullptr;
+        return Steinberg::kNoInterface;
+    }
+    Steinberg::uint32 PLUGIN_API addRef() override {
+        return 1;
+    }
+    Steinberg::uint32 PLUGIN_API release() override {
+        return 1;
+    }
+};
+
+std::pair<int, int> reported_size(Steinberg::IPlugView& view) {
+    Steinberg::ViewRect rect;
+    REQUIRE(view.getSize(&rect) == Steinberg::kResultTrue);
+    return {rect.getWidth(), rect.getHeight()};
+}
+
+} // namespace
+
+TEST_CASE("VST3 reports an editor's own resize while and after the host takes it",
+          "[vst3][editor][view-fill]") {
+    ScopedEnv disable_editor("PULP_DISABLE_PLUGIN_EDITOR");
+    ScopedEnv headless("PULP_HEADLESS");
+    ScopedEnv test_mode("PULP_TEST_MODE");
+    ScopedEnv ci("CI");
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    ScopedEnv display("DISPLAY");
+    ScopedEnv wayland("WAYLAND_DISPLAY");
+    display.set(":99");
+    wayland.unset();
+#endif
+    disable_editor.unset();
+    headless.unset();
+    test_mode.unset();
+    ci.unset();
+    reset_test_processor();
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+
+    auto* raw = processor.createView(Steinberg::Vst::ViewType::kEditor);
+    REQUIRE(raw != nullptr);
+    auto* view = static_cast<pulp::format::vst3::PulpPlugView*>(raw);
+    Steinberg::ViewRect given(0, 0, 500, 380);
+    REQUIRE(view->onSize(&given) == Steinberg::kResultTrue);
+
+    const id parent = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(objc_getClass("NSView"),
+                                                                         sel_registerName("new"));
+    ResizeFrame frame;
+    REQUIRE(view->setFrame(&frame) == Steinberg::kResultTrue);
+    REQUIRE(view->attached(parent, Steinberg::kPlatformTypeNSView) == Steinberg::kResultTrue);
+    auto& editor = pulp::format::vst3::PulpPlugViewTestAccess::processor(*view);
+
+    REQUIRE(editor.request_editor_resize(560, 420));
+    CHECK(frame.seen == std::pair{560, 420});
+    CHECK(reported_size(*view) == std::pair{560, 420});
+
+    frame.accept = false;
+    CHECK_FALSE(editor.request_editor_resize(600, 450));
+    CHECK(frame.seen == std::pair{600, 450});
+    CHECK(reported_size(*view) == std::pair{560, 420});
+
+    // A size the host states from inside resizeView is the one that holds.
+    frame.accept = true;
+    frame.states = std::pair{520, 400};
+    REQUIRE(editor.request_editor_resize(600, 450));
+    CHECK(reported_size(*view) == std::pair{520, 400});
+
+    REQUIRE(view->removed() == Steinberg::kResultOk);
+    view->setFrame(nullptr);
+    view->release();
+    reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(parent, sel_registerName("release"));
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+#endif // __APPLE__
 #endif // PULP_FORMAT_LEGACY_VIEW
 
 #if PULP_FORMAT_LEGACY_VIEW
@@ -7434,6 +7626,54 @@ TEST_CASE("VST3 marks the host project dirty for non-parameter state changes",
     REQUIRE(processor.getLatencySamples() >= 0);
     backend.run_immediate();
     REQUIRE(handler.set_dirty_calls == 2);
+
+    REQUIRE(processor.terminate() == Steinberg::kResultOk);
+}
+
+TEST_CASE("VST3 state loads leave the dirty flag alone", "[vst3][state][dirty]") {
+    reset_test_processor(TestVst3Config{});
+
+    HostApp host_app;
+    pulp::format::vst3::PulpVst3Processor processor(create_test_processor);
+    REQUIRE(processor.initialize(&host_app) == Steinberg::kResultOk);
+    ScopedMainThreadBackend backend;
+    auto* test_processor = TestVst3Processor::g_last_processor;
+    REQUIRE(test_processor != nullptr);
+    test_processor->plugin_state = "sample";
+
+    DirtyRecordingComponentHandler handler;
+    REQUIRE(processor.setComponentHandler(&handler) == Steinberg::kResultOk);
+
+    VectorStream saved;
+    REQUIRE(processor.getState(&saved) == Steinberg::kResultOk);
+    saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+    REQUIRE(processor.setState(&saved) == Steinberg::kResultOk);
+    REQUIRE(processor.getLatencySamples() >= 0);
+    backend.run_immediate();
+    REQUIRE(handler.set_dirty_calls == 0);
+
+    // Whatever is raised before the load, inside it or on another thread
+    // meanwhile reaches the host once, whether the load is taken or refused.
+    enum class Raised { before, inside, elsewhere };
+    for (const bool refuse : {false, true}) {
+        for (const auto raised : {Raised::before, Raised::inside, Raised::elsewhere}) {
+            CAPTURE(refuse, static_cast<int>(raised));
+            REQUIRE_FALSE(test_processor->state_dirty_pending());
+            handler.set_dirty_calls = 0;
+            test_processor->refuse_restore = refuse;
+            test_processor->flag_dirty_on_restore = raised == Raised::inside;
+            test_processor->edit_during_restore = raised == Raised::elsewhere;
+            if (raised == Raised::before)
+                test_processor->flag_state_dirty();
+            saved.seek(0, Steinberg::IBStream::kIBSeekSet, nullptr);
+            REQUIRE((processor.setState(&saved) == Steinberg::kResultOk) == !refuse);
+            for (int drain = 0; drain < 2; ++drain) {
+                REQUIRE(processor.getLatencySamples() >= 0);
+                backend.run_immediate();
+            }
+            REQUIRE(handler.set_dirty_calls == 1);
+        }
+    }
 
     REQUIRE(processor.terminate() == Steinberg::kResultOk);
 }

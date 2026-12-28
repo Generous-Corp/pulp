@@ -149,6 +149,17 @@ it and its tests, and both look like bugs until you know them:
   holds the controller's view, never the window: AppKit pins an AU view
   controller's window to its `preferredContentSize`, so a `setContentSize:` is
   ignored, and a root view resized behind the container's back snaps back.
+- **A VST3 or CLAP editor view must not autoresize with its parent (macOS).**
+  The host states each size (`onSize`, `set_size`) and also resizes its own
+  view, in either order. A view that autoresizes takes the delta on top of the
+  stated size, so it ends up larger than its window by the last step (seen in
+  REAPER). `pulp::platform::fill_superview_on_resize` sets the view to the
+  parent's bounds instead. An editor behind the contract session gets this
+  through `EditorNativeView`; a wrapper editor must forward it. Test both orders
+  (`test_editor_view_fills_host.mm`). Where a size is clamped up to the
+  editor's smallest, the view is larger than the host's; AppKit anchors it
+  bottom left, which cuts off the top, so the session hangs it from the top
+  (`set_larger_than_host`), in AU v2 too.
 - **A headless Mac has no display link.** `CVDisplayLinkCreateWithActiveCGDisplays`
   fails on a host with no active display (m1, CI VMs), so a pump that relied
   on it would skip every test on exactly the hosts that run them.
@@ -935,7 +946,10 @@ lifting the mouse off a knob) leaves a `begin_gesture` with no matching
 (VST3 `beginEdit` with no `endEdit`, and the equivalent for AU/CLAP). The
 adapter's editor-teardown path (VST3 `IPlugView::removed()`, an AU view
 controller's teardown) must call `StateStore::release_open_gestures()`
-**before** it tears the view down, so every host begin-edit is balanced.
+**before** it tears the view down, so every host begin-edit is balanced. Only
+VST3 does so today. In an AU editor do not make that call while holding the
+owner's teardown lease: a host that disposes of the unit from the callback
+would wait on the lease forever.
 The store tracks open gestures itself and keeps begin/end 1:1 (a duplicate
 begin is suppressed, a stray end is a no-op); it also resets that tracking
 whenever `set_gesture_callbacks()` is reinstalled, so an editor that clears
@@ -1453,11 +1467,9 @@ closing a project the host believed was clean.
 `Processor::flag_state_dirty()` raises that edge. It is an atomic with the same
 shape as `flag_latency_changed()` / `flag_note_names_changed()` — safe to call
 from `process()`, though an editor or a file load on the main thread is the
-usual caller. The adapter republishes it by whatever route the format
-sanctions; the VST3 adapter is wired (`IComponentHandler2::setDirty(true)`,
-delivered on its main-thread drain), CLAP's equivalent is
-`clap_host_state::mark_dirty`, and the other adapters do not consume the flag
-today — raising it there is harmless but inert.
+usual caller. VST3, CLAP, AU v2, AU v3 and the standalone app deliver it; AAX
+and LV2 do not consume it. `docs/guides/formats.md`, "Marking unsaved state",
+lists what each host is told and when a flag is dropped.
 
 The habit worth forming: whenever an editor writes something that only exists
 in the plugin's own state payload, raise the flag in the same code path. It is
@@ -2726,6 +2738,12 @@ is `docs/guides/editor-host-contract.md`. Things that are easy to get wrong:
 - **`detach()` and `invalidate()` differ.** `detach()` runs while the parent is
   valid; `invalidate()` means the host already destroyed (or is destroying) the
   window, so the editor must not touch it or call the host again.
+- **A host may destroy an editor from inside one of its calls.** In
+  `pulp::vellum::Editor`, open an `EditorCallScope` first in every function that
+  runs the root's code, and after that code returns check a copy of `alive_`
+  before using `this`. `~Editor()` cuts the model, the feed and the session off
+  and hands the tree over; the case is `[close-in-call]` in
+  `integrations/pulp-vellum/tests/test_scripted_editor_wiring.cpp`.
 - **`Editor` and `EditorContext` are implemented across a binary boundary.**
   Appending a virtual later is not free for a prebuilt editor or host. A new
   host capability goes through `EditorContext::query_extension(id)` (a stable,

@@ -77,6 +77,7 @@
    "core/format/include/pulp/format/editor_automation.hpp",
    "core/format/include/pulp/format/editor_automation_requests.hpp",
    "core/format/include/pulp/format/editor_automation_result.hpp",
+   "core/format/include/pulp/format/editor_drop_target.hpp",
    "core/format/include/pulp/format/editor_host.hpp",
    "core/format/include/pulp/format/editor_host_kind.hpp",
    "core/format/include/pulp/format/editor_owner.hpp",

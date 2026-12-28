@@ -353,6 +353,19 @@ including the Intel `darwin-x64` CLI+SDK pair, which is now a REQUIRED leg
 | `pulp-sdk-windows-x64.tar.gz` | " |
 | `SHA256SUMS` | SHA-256 manifest for every user-facing release asset above; `pulp upgrade` and `pulp sdk install` fetch it and refuse to extract an archive whose digest differs (see `checksum_manifest_floor` in `release_product_matrix.json`) |
 
+Both Linux SDK legs have a Vellum recipe,
+[release_vellum_sdk.sh](../../tools/scripts/release_vellum_sdk.sh), and use it
+when their source matrix and lock opt in. They currently ship Pulp UI. CMake
+resolves the platform pin and stages the verified SDK, the bundle step adds the
+integrations and merged notice, and the staging check compares all paths, bytes,
+modes and links with the pinned archive. The recipe also checks ELF
+loader paths, SONAME entries and the glibc limit: 2.35 for x64, 2.39 for ARM64,
+the versions the legs build with. It links and runs a
+headless consumer from the extracted SDK archive. The
+[Linux trial script](../../tools/scripts/trial_linux_vellum_sdk.sh) runs these
+steps from a clean checkout with the release toolchain installed. UI launch
+coverage is still open. See the [cutover checklist](vellum-release-cutover-checklist.md).
+
 ### Platform names and Intel testing
 
 The platform token is part of the public filename and is deliberately stable:
@@ -383,7 +396,14 @@ enforces the internal product matrix: the complete public Pulp library target
 set, VST3/CLAP/LV2 development surfaces on every SDK, Audio Unit on Darwin,
 matching version and Release markers, exact CLI payloads, safe paths, and Unix
 executable modes. For marker-era SDKs it also cross-checks the installed runtime
-build metadata against the full-SHA provenance marker. Each native build leg runs
+build metadata against the full-SHA provenance marker. The darwin-arm64 SDK also
+records its source commit and Dawn revision in `libpulp-gpu-audio.a` when its
+source declares `PULP_GPU_AUDIO_RELEASE_SOURCE_STAMP`. An older source, also one
+with an earlier stamp option, builds with its old recipe. No release check reads
+the records yet. A changed tracked file, or an untracked file that git does
+not ignore, marks that record as modified, and the SDK build log names the file.
+The SDK step therefore moves the CLI archive out of the checkout while it builds.
+Each native build leg runs
 the same verifier before upload;
 Darwin additionally performs real strict code-signature verification after
 re-signing installed Mach-O files whose RPATHs changed during install. This is

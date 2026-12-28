@@ -25,8 +25,8 @@
 ///   `StateStore::displayed_modulation`; without it nothing is modulated.
 ///
 /// Threading: main (UI) thread only, like the port it wraps. The model must
-/// not outlive the port, or must be destroyed after the port is disconnected;
-/// a disconnected port refuses every call and the model then does nothing.
+/// not outlive the port unless `cut_off()` was called first. A disconnected port
+/// refuses every call and the model then does nothing.
 
 #include <pulp/format/editor_host.hpp>
 #include <pulp/state/parameter.hpp>
@@ -60,7 +60,7 @@ class ParamPortModel final : public ::vellum::value::ParamModel {
         ModulationReader modulation;
     };
 
-    /// The port must outlive the model.
+    /// The port must outlive the model, or the call to `cut_off()`.
     explicit ParamPortModel(format::ParamPort& port, Options options = {});
     ~ParamPortModel() override;
 
@@ -85,6 +85,12 @@ class ParamPortModel final : public ::vellum::value::ParamModel {
     [[nodiscard]] std::optional<double>
     modulated_normalized(::vellum::value::ParamHandle param) override;
 
+    /// End every gesture this model holds and let go of the port, which may be
+    /// destroyed once this returns. Every call on the model then does nothing.
+    /// For an editor that is closed from inside one of its own calls, whose
+    /// views still hold the model until that call has returned.
+    void cut_off();
+
     /// The Pulp parameter behind a handle this model issued, for glue code.
     [[nodiscard]] std::optional<state::ParamID>
     param_id(::vellum::value::ParamHandle param) const noexcept;
@@ -100,7 +106,7 @@ class ParamPortModel final : public ::vellum::value::ParamModel {
     [[nodiscard]] const Entry* find(::vellum::value::ParamHandle param) const noexcept;
     void on_port_change(state::ParamID id, float plain_value);
 
-    format::ParamPort& port_;
+    format::ParamPort* port_; // null once cut off
     Options options_;
     std::vector<Entry> entries_;
     std::unordered_map<state::ParamID, std::uint32_t> index_by_id_;

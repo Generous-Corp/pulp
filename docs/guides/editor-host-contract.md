@@ -28,6 +28,7 @@ choose at run time.
 | `VisualPort` | Read access to the lock-free values and meters the audio thread publishes. |
 | `EditorAutomation` | Optional `capture_png` / `inject_input` / `observe` provider, so tooling can see and drive any editor. |
 | `EditorAutomationRequests` | Optional status-reporting form of `observe` and `inject_input` on the same object (`editor_automation_requests.hpp`): each returns an `AutomationResult` with a status, a JSON reply, and a reason. Found with `automation_requests_of()`. |
+| `EditorDropTarget` | Optional interface on the same object as `Editor` (`editor_drop_target.hpp`) for files and text that a host's own window receives: `drag_moved`, then one `dropped` or `drag_left`. Found with `editor_drop_target_of()`. The standalone's SDL window uses it. |
 
 Roles are `editor`, `inspector` and `settings`; several editors, of one role or
 several, can be alive at once over one processor.
@@ -455,6 +456,18 @@ over a parent window, and AU v3 attaches only once the host's size settles.
 removes what it added. `invalidate()` is the host-driven path: the window is
 already gone or about to be destroyed by the host, so the editor drops every
 reference without touching it and makes no further host calls.
+
+Once `detach()` has returned, the host hears of no new parameter edit made through
+the editor's `ParamPort` until the editor is attached again. An edit that was
+running still gets its end.
+
+The host may destroy the editor from inside one of the editor's own calls, for
+example in the callback of a parameter the editor is setting. A Vellum editor
+(`pulp::vellum::Editor`) then leaves the window and lets go of the parameters at
+once, and destroys its views when the call has returned. The processor, the
+ports and the context may be gone by then, so a view's destructor must not use
+them. A host must not unload the plug-in's binary before its own call into the
+editor has returned.
 
 ## Native parents
 

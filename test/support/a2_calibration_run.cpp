@@ -7,9 +7,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <limits>
+#include <system_error>
 #include <thread>
+
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 namespace pulp::test::a2 {
 namespace {
@@ -25,6 +32,7 @@ std::uint64_t to_us_rounded_up(std::uint64_t ns) {
 }
 
 struct InFlight {
+    std::uint64_t block = 0; // index in the block times, if it has one
     std::uint64_t sequence = 0;
     std::uint64_t submitted_ns = 0;
     std::uint64_t due_ns = 0;
@@ -46,6 +54,14 @@ std::uint64_t SteadyClock::now_ns() {
                                           .count());
 }
 
+bool use_worker_priority() {
+#if defined(__APPLE__)
+    return pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0;
+#else
+    return true;
+#endif
+}
+
 void SteadyClock::pause() {
     std::this_thread::sleep_for(std::chrono::microseconds(20));
 }
@@ -64,6 +80,10 @@ std::uint64_t CellMeasurement::percentile_us(std::uint64_t percent) const {
         if ((seen += count) >= rank)
             return time;
     return 0;
+}
+
+std::uint64_t CellMeasurement::worst_us() const {
+    return delivery_us.empty() ? 0 : delivery_us.rbegin()->first;
 }
 
 bool CellMeasurement::passed() const {
@@ -108,6 +128,17 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
     const auto total = plan.warmup_quanta + plan.measured_quanta;
     std::vector<float> input(kQuantumFrames), output(kQuantumFrames);
 
+    // A ring, allocated here, so a block costs only a few stored numbers.
+    constexpr auto kNoBlock = std::numeric_limits<std::uint64_t>::max();
+    std::vector<BlockTimes> blocks(kBlockTimes);
+    std::uint64_t block_count = 0;
+    bool keep_blocks = true;
+    // A short run-in, so the first callback is not already late.
+    const auto origin = clock.now_ns() + callback_start_ns(plan, 1);
+    const auto from_origin = [&](std::uint64_t time_ns) {
+        return static_cast<std::int64_t>(time_ns - origin);
+    };
+
     const auto collect = [&] {
         for (std::size_t i = 0; i < streams.size(); ++i) {
             streams[i].engine->service(clock.now_ns());
@@ -117,10 +148,21 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
                 if (waiting.empty() || waiting.front().sequence != delivery->sequence) {
                     ++result.invalid;
                     result.error = "a stream delivered a quantum out of order";
+                    result.unexpected = {.stream = static_cast<std::uint32_t>(i),
+                                         .sequence = delivery->sequence,
+                                         .returned_ns = from_origin(now)};
+                    if (!waiting.empty())
+                        result.unexpected->expected = waiting.front().sequence;
+                    for (const auto& quantum : waiting)
+                        if (quantum.sequence == delivery->sequence && quantum.block != kNoBlock &&
+                            block_count - quantum.block <= kBlockTimes)
+                            blocks[quantum.block % kBlockTimes].returned_ns = from_origin(now);
                     return;
                 }
                 const auto quantum = std::move(waiting.front());
                 waiting.pop_front();
+                if (quantum.block != kNoBlock && block_count - quantum.block <= kBlockTimes)
+                    blocks[quantum.block % kBlockTimes].returned_ns = from_origin(now);
                 if (!delivery->succeeded) {
                     ++result.missed;
                     continue;
@@ -149,41 +191,62 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
         }
     };
 
-    // A short run-in, so the first callback is not already late.
-    const auto origin = clock.now_ns() + callback_start_ns(plan, 1);
+    const auto ended = [&] {
+        return !result.error.empty() || result.refused ||
+               (plan.stop_on_failure && result.missed + result.late + result.invalid != 0);
+    };
     std::uint64_t submitted = 0;
     std::uint64_t taker = 0; // the callback that takes the quantum being submitted
-    for (std::uint64_t callback = 0; submitted < total && result.error.empty(); ++callback) {
+    for (std::uint64_t callback = 0; submitted < total && !ended(); ++callback) {
         const auto start = origin + callback_start_ns(plan, callback);
-        while (clock.now_ns() < start && result.error.empty()) {
+        while (clock.now_ns() < start && !ended()) {
             collect();
             clock.pause();
         }
+        const auto started = clock.now_ns();
+        // From the first failure on, new blocks must not push out the ones that
+        // led to it. An overdue block counts, because it may never come back.
+        keep_blocks = keep_blocks && result.missed + result.late + result.invalid == 0 &&
+                      std::none_of(states.begin(), states.end(), [&](const StreamState& state) {
+                          return !state.in_flight.empty() &&
+                                 state.in_flight.front().sequence >= plan.warmup_quanta &&
+                                 state.in_flight.front().due_ns < start;
+                      });
         const auto end = std::min(total, quanta_through(plan, callback));
         const bool measured = end > submitted && end > plan.warmup_quanta;
-        for (; submitted < end && result.error.empty(); ++submitted) {
+        for (; submitted < end && !ended(); ++submitted) {
             while (quanta_through(plan, taker) <= submitted + plan.lead_quanta)
                 ++taker;
             const auto due = origin + callback_start_ns(plan, taker);
             for (std::size_t i = 0; i < streams.size(); ++i) {
-                InFlight quantum{
-                    .sequence = submitted, .due_ns = due, .due_on_submission = due <= start};
+                InFlight quantum{.block = keep_blocks ? block_count++ : kNoBlock,
+                                 .sequence = submitted,
+                                 .due_ns = due,
+                                 .due_on_submission = due <= start};
                 quantum.expected.resize(kQuantumFrames);
                 states[i].input.fill(input);
                 streams[i].reference->process(input, quantum.expected);
                 quantum.submitted_ns = clock.now_ns();
                 result.worst_submit_delay_us = std::max(
                     result.worst_submit_delay_us, to_us_rounded_up(quantum.submitted_ns - start));
+                if (keep_blocks)
+                    blocks[quantum.block % kBlockTimes] = {
+                        .stream = static_cast<std::uint32_t>(i),
+                        .sequence = submitted,
+                        .callback_scheduled_ns = from_origin(start),
+                        .callback_started_ns = from_origin(started),
+                        .submitted_ns = from_origin(quantum.submitted_ns),
+                        .due_ns = from_origin(due)};
                 if (!streams[i].engine->submit(input, submitted, due)) {
                     // The stream has a gap now, so nothing after it is valid.
                     ++result.missed;
-                    result.error = "a stream refused a quantum";
+                    result.refused = true;
                     break;
                 }
                 states[i].in_flight.push_back(std::move(quantum));
             }
         }
-        result.callbacks += measured && result.error.empty() ? 1 : 0;
+        result.callbacks += measured && !ended() ? 1 : 0;
     }
 
     // What is still in flight gets one second, then counts as missed.
@@ -200,6 +263,11 @@ CellResult run_paced_cell(const CellPlan& plan, std::span<const Stream> streams,
         result.missed += state.in_flight.size();
     if (!unchanged() && result.error.empty())
         result.error = "a stream's device or model changed during the run";
+    if (!result.passed()) {
+        const auto kept = std::min<std::uint64_t>(block_count, kBlockTimes);
+        for (auto index = block_count - kept; index < block_count; ++index)
+            result.failure_blocks.push_back(blocks[index % kBlockTimes]);
+    }
     return CellResult(std::move(result));
 }
 
@@ -216,6 +284,15 @@ ThroughputResult run_back_to_back(std::span<const Stream> streams, std::uint64_t
     ThroughputResult result;
     if (streams.empty() || quanta_per_stream == 0 || slots == 0) {
         result.error = "invalid plan";
+        return result;
+    }
+    result.facts = streams.front().engine->facts();
+    const auto unchanged = [&] {
+        return std::ranges::all_of(
+            streams, [&](const Stream& stream) { return stream.engine->facts() == result.facts; });
+    };
+    if (!unchanged()) {
+        result.error = "the streams do not share one GPU";
         return result;
     }
     // Inputs and expected outputs come first, so the CPU model is not timed.
@@ -276,7 +353,23 @@ ThroughputResult run_back_to_back(std::span<const Stream> streams, std::uint64_t
         clock.pause();
     }
     result.elapsed_ns = clock.now_ns() - start;
+    if (result.error.empty() && !unchanged())
+        result.error = "the GPU was lost or changed during the run";
     return result;
+}
+
+RecordResult write_record(const ReportInput& run, const std::string& measured_at, bool synthetic) {
+    if (run.back_to_back.empty())
+        return {.refusal = "no back-to-back run"};
+    for (const auto& [instances, result] : run.back_to_back) {
+        if (!result.error.empty())
+            return {.refusal = "back to back: " + result.error};
+        if (result.failed != 0)
+            return {.refusal = "back to back: wrong or failed output"};
+        if (result.facts != run.facts)
+            return {.refusal = "a back-to-back run was measured with other facts"};
+    }
+    return write_record(run.facts, run.cells, measured_at, synthetic);
 }
 
 RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> cells,
@@ -302,8 +395,6 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
     const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
     auto rows = choc::value::createEmptyArray();
     for (const auto& cell : cells) {
-        if (cell->delivery_us.empty())
-            return {.refusal = "a cell without a delivered quantum"};
         auto samples = choc::value::createEmptyArray();
         for (const auto& [time, count] : cell->delivery_us) {
             auto pair = choc::value::createEmptyArray();
@@ -315,10 +406,9 @@ RecordResult write_record(const EngineFacts& facts, std::span<const CellResult> 
             "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
             integer(cell->host.block_size), "instances", integer(cell->host.instances),
             "paced_callbacks", integer(cell->callbacks), "delivery_us", samples, "summary",
-            choc::json::create("quanta", integer(cell->quanta()), "worst_us",
-                               integer(cell->delivery_us.rbegin()->first), "p95_us",
-                               integer(cell->percentile_us(95)), "p99_us",
-                               integer(cell->percentile_us(99))),
+            choc::json::create(
+                "quanta", integer(cell->quanta()), "worst_us", integer(cell->worst_us()), "p95_us",
+                integer(cell->percentile_us(95)), "p99_us", integer(cell->percentile_us(99))),
             "missed", integer(cell->missed), "late", integer(cell->late), "invalid",
             integer(cell->invalid), "passed", cell->passed()));
     }
@@ -354,22 +444,46 @@ std::string write_report(const ReportInput& report) {
     constexpr std::uint64_t kHashedQuanta = 1024;
     const auto integer = [](std::uint64_t value) { return static_cast<std::int64_t>(value); };
     std::uint32_t streams = 0;
-    auto cells = choc::value::createEmptyArray();
-    for (const auto& cell : report.cells) {
+    auto cells = choc::value::createEmptyArray(), diagnostic = choc::value::createEmptyArray();
+    const auto add = [&](const CellResult& cell, choc::value::Value& rows) {
         streams = std::max(streams, cell->host.instances);
-        const auto worst = cell->delivery_us.empty() ? 0 : cell->delivery_us.rbegin()->first;
-        cells.addArrayElement(choc::json::create(
+        auto blocks = choc::value::createEmptyArray();
+        for (const auto& times : cell->failure_blocks) {
+            auto block = choc::json::create("stream", integer(times.stream), "sequence",
+                                            integer(times.sequence), "callback_scheduled_ns",
+                                            times.callback_scheduled_ns, "callback_started_ns",
+                                            times.callback_started_ns, "submitted_ns",
+                                            times.submitted_ns, "due_ns", times.due_ns);
+            if (times.returned_ns)
+                block.addMember("returned_ns", *times.returned_ns);
+            blocks.addArrayElement(block);
+        }
+        auto unexpected = choc::value::createEmptyArray();
+        if (const auto& delivery = cell->unexpected) {
+            auto entry = choc::json::create("stream", integer(delivery->stream), "sequence",
+                                            integer(delivery->sequence), "returned_ns",
+                                            delivery->returned_ns);
+            if (delivery->expected)
+                entry.addMember("expected_sequence", integer(*delivery->expected));
+            unexpected.addArrayElement(entry);
+        }
+        rows.addArrayElement(choc::json::create(
             "host_sample_rate", integer(cell->host.sample_rate), "host_block_size",
             integer(cell->host.block_size), "instances", integer(cell->host.instances), "passed",
-            cell->passed(), "error", cell->error, "paced_callbacks", integer(cell->callbacks),
-            "quanta", integer(cell->quanta()), "worst_us", integer(worst), "p95_us",
-            integer(cell->percentile_us(95)), "p99_us", integer(cell->percentile_us(99)), "missed",
-            integer(cell->missed), "late", integer(cell->late), "invalid", integer(cell->invalid),
-            "cold_start_us", integer(cell->first_delivery_us), "warmup_worst_us",
-            integer(cell->warmup_worst_us), "worst_submit_delay_us",
-            integer(cell->worst_submit_delay_us), "worst_residual",
-            static_cast<double>(cell->worst_residual)));
-    }
+            cell->passed(), "refused", cell->refused, "error", cell->error, "paced_callbacks",
+            integer(cell->callbacks), "quanta", integer(cell->quanta()), "worst_us",
+            integer(cell->worst_us()), "p95_us", integer(cell->percentile_us(95)), "p99_us",
+            integer(cell->percentile_us(99)), "missed", integer(cell->missed), "late",
+            integer(cell->late), "invalid", integer(cell->invalid), "cold_start_us",
+            integer(cell->first_delivery_us), "warmup_worst_us", integer(cell->warmup_worst_us),
+            "worst_submit_delay_us", integer(cell->worst_submit_delay_us), "worst_residual",
+            static_cast<double>(cell->worst_residual), "failure_blocks", blocks,
+            "unexpected_deliveries", unexpected));
+    };
+    for (const auto& cell : report.cells)
+        add(cell, cells);
+    for (const auto& cell : report.diagnostic)
+        add(cell, diagnostic);
     auto back_to_back = choc::value::createEmptyArray();
     for (const auto& [instances, result] : report.back_to_back) {
         streams = std::max(streams, instances);
@@ -388,8 +502,77 @@ std::string write_report(const ReportInput& report) {
                            report.facts.imported_memory, "sdk_revision", target.sdk_revision,
                            "sdk_modified", target.sdk_modified, "model_sha256", report.model_sha256,
                            "input_quanta_hashed", integer(kHashedQuanta), "input_sha256", inputs,
-                           "cells", cells, "back_to_back", back_to_back),
+                           "cells", cells, "diagnostic_cells", diagnostic, "back_to_back",
+                           back_to_back),
         true);
+}
+
+bool same_file(const std::string& a, const std::string& b) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (fs::equivalent(a, b, error) && !error)
+        return true;
+    std::error_code left, right;
+    const auto first = fs::weakly_canonical(a, left), second = fs::weakly_canonical(b, right);
+    // A path that cannot be resolved is not proven to be another one.
+    return left || right || first == second;
+}
+
+bool save_file(const std::string& path, const std::string& text) {
+    // "x" creates the file or fails, so a file that already has the name stays,
+    // whoever made it, and only a file made here is ever removed.
+    std::string partial;
+    std::FILE* file = nullptr;
+    for (int i = 0; i < 100 && file == nullptr; ++i) {
+        partial = path + ".partial-" + std::to_string(i);
+        file = std::fopen(partial.c_str(), "wbx");
+    }
+    if (file == nullptr)
+        return false;
+    const bool written = std::fwrite(text.data(), 1, text.size(), file) == text.size() &&
+                         std::fputc('\n', file) != EOF;
+    std::error_code error;
+    if (std::fclose(file) == 0 && written)
+        std::filesystem::rename(partial, path, error);
+    else
+        error = std::make_error_code(std::errc::io_error);
+    if (!error)
+        return true;
+    std::error_code ignored;
+    std::filesystem::remove(partial, ignored);
+    return false;
+}
+
+std::string save_results(ReportInput& report, const std::string& record_path,
+                         const std::string& report_path, const std::string& measured_at,
+                         const std::function<void()>& optional, bool synthetic) {
+    const auto save = [&]() -> std::string {
+        if (!save_file(report_path, write_report(report)))
+            return "the report could not be saved";
+        const auto record = write_record(report, measured_at, synthetic);
+        if (record.json.empty())
+            return record.refusal;
+        // Two new names can turn out to be one file, for example by letter case.
+        if (same_file(record_path, report_path))
+            return "the record and the report need different files";
+        return save_file(record_path, record.json) ? "" : "the record could not be saved";
+    };
+    const auto refusal = save();
+    // The report again, with the optional cells that ended. If that fails, the
+    // first one stays.
+    const std::function<void()> again = [&] {
+        if (!same_file(record_path, report_path))
+            (void)save_file(report_path, write_report(report));
+    };
+    for (const auto& step : {optional, optional ? again : nullptr}) {
+        try {
+            if (step)
+                step();
+        } catch (const std::exception& error) {
+            std::printf("diagnosis: %s\n", error.what());
+        }
+    }
+    return refusal;
 }
 
 } // namespace pulp::test::a2

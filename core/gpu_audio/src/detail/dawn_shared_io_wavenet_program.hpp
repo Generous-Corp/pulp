@@ -66,6 +66,7 @@ class DawnSharedIoWavenetProgram final : public SharedIoPreparedProgram {
     std::vector<WavenetLayerSpec> arrays_;
     std::vector<std::vector<std::uint32_t>> dilations_;
     float head_scale_ = 1.0f;
+    bool nam_manifest_ = false;
     bool prepared_ = false;
 };
 

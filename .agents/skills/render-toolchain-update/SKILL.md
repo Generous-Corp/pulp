@@ -793,10 +793,11 @@ python3 tools/deps/pulp_lock_update.py --tag "$vellum_tag" --dry-run
 It reads the release read-only (`--ghread` routes the API calls through the
 `ghread` wrapper), requires the published `SHA256SUMS` to list the SDK archive,
 downloads the SDK and gpu-runtime archives into a temporary directory and hashes
-them (never extracting), dereferences the tag to its commit, and hashes
+them (it unpacks only the SDK, for its manifest digest), dereferences the tag to its commit, and hashes
 `gpu-runtime/renderer-lock.json` at that commit. gpu-runtime's digest comes from
-`SHA256SUMS` when it lists the archive, else from `vellum-gpu-runtime.sha256`; if
-neither has it, or both disagree, it refuses. The release must be immutable and
+`SHA256SUMS` or the archive's own checksum file (`vellum-gpu-runtime.sha256` for
+darwin-arm64, `vellum-gpu-runtime-<platform>.sha256` for the others). It refuses if
+none lists the archive, two disagree, or a platform's file omits its archive. The release must be immutable and
 GitHub's per-asset SHA-256 digests must agree with the published checksums. The
 reviewer still verifies release authorship. Drop `--dry-run` after the preview
 passes to write the coordinated pin. Only after every check passes does it
@@ -813,7 +814,7 @@ dispatch, and opens one `chore(deps): pin Vellum <tag>` PR per release
 (`tools/ci/vellum_pin_bump_pr.py`: one branch per tag, a closed PR is not reopened,
 an older open bump PR is closed as superseded). `python3 tools/deps/audit.py
 --strict` reports any disagreement between the lock and the manifest. A gpu-runtime release can rename its imported
-targets (0.2.0 exports `VellumGpuRuntime::Dawn`), so regenerate the consumption
+targets (as when it began to export `VellumGpuRuntime::Dawn`), so regenerate the consumption
 census after a bump.
 
 The updater does not check that a plug-in built with the new SDK can ship. The SDK's
@@ -836,6 +837,8 @@ SDK's web payload and must not get an `sdk.wasm32` entry.
 from. `setup.sh`, `PulpVellumResolve.cmake`, templates and docs derive it from the
 lock, and `tools/scripts/vellum_version_gate.py` (ctest `vellum-version-gate`)
 fails when the pinned tag appears in setup.sh, CMake, templates, skills or docs.
+In the README, docs and skills it refuses every Vellum version, because a line
+about the next release passes until the PR that pins it.
 The PR-head selector uses the same scan scope and also treats `pulp.lock` as
 an input. When a pin reader moves, check that the version gate still reaches
 the new path through that predicate so the first run can catch the change
@@ -852,7 +855,7 @@ with the pin updater, so a release is judged the same way when it is pinned and
 when it is consumed. Gotchas:
 
 - A pinned fetch downloads `SHA256SUMS` by URL, not through the GitHub API, and
-  needs it to agree with `vellum.sdk_digest`; a release that re-publishes its SDK
+  needs it to agree with `vellum.sdk[platform].digest`; a release that re-publishes its SDK
   archive is refused until the lock moves. `latest` spends one API call, at most
   once a day per build directory (`_PULP_VELLUM_LATEST_TAG` and
   `_PULP_VELLUM_LATEST_AT` in the cache). Only a real lookup moves
@@ -896,9 +899,9 @@ covers a prebuilt package: `PULP_GPU_RUNTIME_PREFIX` also needs
 stops unless that archive hashes to the lock, the prefix's
 `gpu-runtime-artifact.json` equals the archive's, every file it lists hashes as
 recorded, and the prefix holds nothing else. The installed prefix carries no
-archive digest of its own, which is why the archive must be supplied. `sdk_digest`
+archive digest of its own, which is why the archive must be supplied. `digest`
 is checked when configure or `setup.sh` stages the pinned SDK (see above) and
-when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `sdk_manifest_digest` is the
+when a caller passes `PULP_VELLUM_SDK_ARCHIVE`. `manifest_digest` is the
 sha256 of the manifest `bundle_vellum_sdk.py` writes when it stages that archive
 (`archive_manifest_digest`). The manifest sits beside the staged tree, so the
 lock is what anchors it: staging refuses a pinned archive that stages to another
@@ -912,7 +915,10 @@ pins the manifest format (v3 records each file's owner-execute bit): a change to
 file modes) must regenerate it. `pulp_lock_update.py --anchor-only` does that
 for the current pin. It reads the release, requires every other field to match
 it, and rewrites only this one; the ordinary `--tag` path refuses a lock that
-lacks the field. Rules that keep the anchor honest:
+lacks the field. `--check` writes nothing and fails unless every pin matches the
+immutable release, anchors included; `vellum-pin-check.yml` runs main's copy of it
+on each pull request that changes `pulp.lock`, and refuses a dropped platform
+unless the pull request has the label `vellum-platform-removal`. Rules that keep the anchor honest:
 - **One layout check.** `staging_layout_error` is shared by the stager, the updater and
   installed reuse. It requires the notice as UTF-8 and refuses an archive that ships a
   name staging writes itself (`pulp-sdk-manifest.txt`, `pulp-sdk-digest.txt`,

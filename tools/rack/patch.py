@@ -1656,6 +1656,19 @@ def _infer_port_roles(inv: dict) -> None:
                     mod[roles_key] = ["Audio"]
                     mod[roles_key + "_inferred"] = True
                     continue
+                # All six Shelves band taps followed a C4/C5 stimulus and
+                # fell silent without input. Limit the correction to the
+                # measured layout. Explicit port roles already won above.
+                if (kind == "out" and plugin == "AudibleInstruments"
+                        and plug.get("version") == "2.0.0" and model == "Shelves"
+                        and has_tag(tags, {"Filter"}) and not has_tag(tags, LFO_TAGS)
+                        and names == ["Parametric 1 high-pass", "Parametric 1 band-pass",
+                                      "Parametric 1 low-pass", "Parametric 2 high-pass",
+                                      "Parametric 2 band-pass", "Parametric 2 low-pass",
+                                      "Audio"]):
+                    mod[roles_key] = ["Audio"] * len(names)
+                    mod[roles_key + "_inferred"] = True
+                    continue
                 roles = [infer_port_role(n, tags, kind) for n in names]
                 # Delay's "Mix" is a modulation input, unlike its "Mix"
                 # output. A separate audio jack and matching depth knob
@@ -2567,6 +2580,59 @@ def parameter_value_errors(patch: dict, inv: dict) -> list[str]:
     return errors
 
 
+def _measured_offset_switch(plugin: str, model: str, package: dict) -> bool:
+    """Fundamental 2.6.4 LFO Offset was measured as a float32 switch in Rack."""
+    if (plugin != "Fundamental" or model not in ("LFO", "LFO2")
+            or package.get("version") != "2.6.4"):
+        return False
+    info = package.get("modules", {}).get(model, {})
+    specs = [p for p in info.get("params") or []
+             if isinstance(p, dict) and p.get("id") == 0]
+    if len(specs) != 1:
+        return False
+    spec = specs[0]
+    if (type(spec["id"]) is not int or spec.get("name") != "Offset"
+            or spec.get("unit")):
+        return False
+    # Reject ambiguous scans, including conflicting Cartog aliases. In
+    # Python a JSON boolean would otherwise compare equal to 0 or 1.
+    for key, expected in (("min", 0), ("max", 1), ("default", 1)):
+        for value in (spec.get(key), spec.get(key + "Value", expected)):
+            if type(value) not in (float, int) or value != expected:
+                return False
+    return True
+
+
+def repair_measured_lfo_offset_switches(
+        patch: dict, inv: dict, *, fresh_generation: bool) -> list[str]:
+    """Match engine readback before lint, never rewriting a refinement."""
+    if not fresh_generation:
+        return []
+
+    import struct
+
+    changes: list[str] = []
+    for module in patch.get("modules") or []:
+        plugin, model = module.get("plugin"), module.get("model")
+        if not _measured_offset_switch(plugin, model, inv.get(plugin) or {}):
+            continue
+        params = [p for p in module.get("params") or [] if p.get("id") == 0]
+        if len(params) != 1 or type(params[0]["id"]) is not int:
+            continue
+        param = params[0]
+        value = param.get("value")
+        if ("unit" in param or "physical" in param
+                or type(value) is not float or not 0 < value < 1):
+            continue
+        # Rack converts to float32 before snapping. A double just below
+        # 0.5 can be exactly 0.5 at that precision. Ties round up.
+        held = int(struct.unpack("f", struct.pack("f", value))[0] >= 0.5)
+        param["value"] = held
+        changes.append(f"{plugin}/{model} #{module['id']} Offset "
+                       f"{value!r} -> {held}")
+    return changes
+
+
 def identity_type_errors(patch: dict) -> list[str]:
     """Reject JSON values Rack's integer loaders would silently coerce."""
     rack_int_max = (1 << 63) - 1
@@ -3343,6 +3409,8 @@ def render_inventory(
             # written against invented bounds is as wrong as a cable to the
             # wrong jack.
             if m.get("params"):
+                offset_switch = _measured_offset_switch(pslug, mslug, p)
+
                 def _one(q):
                     if isinstance(q.get("min"), (int, float)) and \
                             isinstance(q.get("max"), (int, float)):
@@ -3354,6 +3422,8 @@ def render_inventory(
                             # contract defines `d=` once beside the inventory.
                             s += f",d={q['default']:g}"
                         s += "]"
+                        if offset_switch and q.get("id") == 0:
+                            s += " (switch: 0 or 1)"
                         if str(q.get("unit", "")).strip():
                             import param_units                 # noqa: PLC0415
                             s += f"; physical {param_units.describe(q)}"
@@ -8584,6 +8654,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         for repair in ambiguous_repairs:
             print(f"  identity repair: {repair}", flush=True)
         identity_repairs += ambiguous_repairs
+        for repair in repair_measured_lfo_offset_switches(
+                patch, inv, fresh_generation=base_patch is None):
+            print(f"  parameter repair: {repair}", flush=True)
         named_errors = named_module_errors(
             patch, named_intent["required"],
             named_intent["absent"] |
