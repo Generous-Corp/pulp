@@ -457,6 +457,18 @@ removes what it added. `invalidate()` is the host-driven path: the window is
 already gone or about to be destroyed by the host, so the editor drops every
 reference without touching it and makes no further host calls.
 
+Once `detach()` has returned, the host hears of no new parameter edit made through
+the editor's `ParamPort` until the editor is attached again. An edit that was
+running still gets its end.
+
+The host may destroy the editor from inside one of the editor's own calls, for
+example in the callback of a parameter the editor is setting. A Vellum editor
+(`pulp::vellum::Editor`) then leaves the window and lets go of the parameters at
+once, and destroys its views when the call has returned. The processor, the
+ports and the context may be gone by then, so a view's destructor must not use
+them. A host must not unload the plug-in's binary before its own call into the
+editor has returned.
+
 ## Native parents
 
 `NativeParent` carries a `kind` and a handle: `cocoa_view` (`NSView*`),
