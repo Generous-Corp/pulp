@@ -61,6 +61,13 @@ input could not be read. Local pre-push uses `--unbuilt-not-checked` to defer
 tests with unbuilt declared targets before CTest runs. Those deferrals leave
 the exit status unchanged. A failure whose batch report names a missing build
 artifact is also NOT CHECKED and returns 77 if nothing else failed.
+
+`--configured-only` is for the macOS lane that configures and does not build.
+It runs only the script-driven tests whose declared inputs the diff touches and
+that need no built target. A failure still has to pass on the base to count, so
+a test that fails for want of a build is not blamed on the pull request. Only a
+failure or an unreadable input inventory fails the step; whatever did not run
+is left to the merge queue.
 """
 
 from __future__ import annotations
@@ -95,6 +102,8 @@ DEFAULT_BUDGET_SECS = 600
 # it defers the rest to the merge queue as before, never fails for time.
 ADMISSION_BUDGET_SECS = 2400
 PR_FAST_LABEL = "pr-fast"
+# Tiers with a step of their own on every macOS pull-request head.
+PR_HEAD_TIERS = frozenset({PR_FAST_LABEL, "pr-guard"})
 
 # A diff made only of these selects nothing extra: none of them is an input to
 # a test the projection could name, and the fast tier already reads them.
@@ -863,6 +872,20 @@ def junit_case_outputs(path: Path) -> dict[str, str]:
     return outputs
 
 
+def select_configured(paths: list[str], names: dict[str, set[str]],
+                      root: Path = REPO_ROOT) -> dict:
+    """The tests a tree that was configured and not built can run for this diff."""
+    plan: dict = {"changed": len(paths), "mode": "configured-only", "families": {}, "tests": [],
+                  "reason": "script tests whose declared inputs the diff touches"}
+    try:
+        inputs = script_input_tests(paths, root)
+    except ScriptInputsError as exc:
+        plan["script_inputs_error"] = str(exc)
+        return plan
+    plan["tests"] = [t for t in inputs if t in names and not names[t] & PR_HEAD_TIERS]
+    return plan
+
+
 def declared_build_artifacts(build: Path) -> frozenset[str]:
     """Normalized absolute paths the build graph declares it produces.
 
@@ -1320,6 +1343,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--unbuilt-not-checked", action="store_true",
                         help="defer tests with unbuilt declared targets and report failures "
                              "caused by missing build artifacts as NOT CHECKED (local pre-push)")
+    parser.add_argument("--configured-only", action="store_true",
+                        help="the tree was configured, not built: run only the script tests "
+                             "whose declared inputs the diff touches")
     parser.add_argument("--dry-run", action="store_true", help="print the selection only")
     parser.add_argument("--check-diff-scoped", action="store_true",
                         help="only check that the diff-scoped checks carry PULP_DIFF_SCOPED")
@@ -1327,6 +1353,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="one test name per line that this configure retired instead "
                              "of registering; a retired check is not required to run")
     args = parser.parse_args(argv)
+    args.unbuilt_not_checked |= args.configured_only
+    elsewhere = "the merge queue" if args.configured_only else "CI"
 
     build = args.build_dir.resolve()
     retired: frozenset[str] = frozenset()
@@ -1362,7 +1390,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pr-head-affected-tests: cannot read the diff or the ctest inventory: {exc}",
               file=sys.stderr)
         return 2
-    plan = select(build, paths, names, changes=changes)
+    plan = (select_configured(paths, names) if args.configured_only
+            else select(build, paths, names, changes=changes))
     print(f"pr-head-affected-tests: {len(plan['tests'])} extra test(s); mode={plan['mode']} "
           f"({plan['reason']}); rebuilt-binary-tests={plan.get('rebuilt_binaries', 0)}; "
           f"families={plan['families']}", flush=True)
@@ -1415,7 +1444,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pr-head-affected-tests: cannot read test prerequisites: {exc}", file=sys.stderr)
             return 2
     for test, targets in sorted(deferred_targets.items()):
-        print(f"NOT CHECKED locally: {test} (needs targets {', '.join(sorted(targets))} built; CI runs it)",
+        print(f"NOT CHECKED here: {test} (needs targets {', '.join(sorted(targets))} built; {elsewhere} runs it)",
               flush=True)
     runnable = [test for test in tests if test not in deferred_targets]
     if runnable:
@@ -1430,7 +1459,7 @@ def main(argv: list[str] | None = None) -> int:
     unbuilt: dict[str, str] = dict(results.get("unbuilt", {}))
     for test, artifact in sorted(unbuilt.items()):
         print(f"pr-head-affected-tests: NOT CHECKED (unbuilt prerequisite): {test} needs "
-              f"{artifact}, which this tree has not built; build it or let CI run it.")
+              f"{artifact}, which this tree has not built; build it or let {elsewhere} run it.")
     pre_existing: list[str] = []
     if results["failed"]:
         try:
@@ -1530,7 +1559,7 @@ def main(argv: list[str] | None = None) -> int:
             or missing_required or unexecuted_required):
         return 1
     # Nothing failed, but a test could not run: not a pass, and not a failure.
-    return NOT_CHECKED if unbuilt else 0
+    return NOT_CHECKED if unbuilt and not args.configured_only else 0
 
 
 if __name__ == "__main__":

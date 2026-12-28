@@ -1132,6 +1132,18 @@ class MacosApprovalGateTest(unittest.TestCase):
             self.steps["Test merge-queue ejection guards (pull request head)"]["if"],
             {**self.CONTRACT, "runner.os": "Linux", "matrix.key": "linux"}))
 
+    def test_the_contract_lane_runs_the_script_tests_the_diff_reaches(self) -> None:
+        step = self.steps["Test the scripts this pull request reaches (contract lane)"]
+        ready = {**self.CONTRACT, "steps.configure.outcome": "success", "cancelled()": False}
+        self.assertTrue(_evaluate_if(step["if"], ready))
+        for off in ({"matrix.lane": "full"}, {"steps.configure.outcome": "failure"},
+                    {"github.event_name": "merge_group"}, {"matrix.key": "linux"}):
+            with self.subTest(off=off):
+                self.assertFalse(_evaluate_if(step["if"], {**ready, **off}))
+        self.assertEqual(self.steps["Configure"]["id"], "configure")
+        self.assertIn("pr_head_affected_tests.py --configured-only", step["run"])
+        self.assertNotIn("continue-on-error", step)
+
     def test_the_contract_lanes_green_is_marked_deferred(self) -> None:
         body = self.steps["Test fast deterministic tier (pull request head)"]["run"]
         self.assertIn('label_exclude="${label_exclude}|^needs-build$"', body)
@@ -1269,8 +1281,10 @@ class CleanMergeLaneTest(unittest.TestCase):
                 self.assertIn(self.CONDITION, sites[name])
         self.assertNotIn("clean_merge", sites[self.PREBUILD_DRIFT])
         self.assertNotIn("clean_merge", sites[self.FLAKE_QUARANTINE])
-        # The contract lane's own arm refusal is the only other reader.
-        self.assertEqual(set(sites) - gated, {"Refuse a head armed before approval (contract lane)"})
+        # The contract lane's own steps are the only other readers.
+        self.assertEqual(set(sites) - gated, {
+            "Refuse a head armed before approval (contract lane)",
+            "Test the scripts this pull request reaches (contract lane)"})
 
     def test_the_clean_merge_lane_skips_the_build_and_what_it_feeds(self) -> None:
         for name in (*MacosApprovalGateTest.BUILD_FED, "Intel canary — lint + x86_64 GPU-off compile"):

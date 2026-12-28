@@ -1857,6 +1857,74 @@ class DeclaredInputInventoryTests(unittest.TestCase):
         self.assertEqual(run(""), 0)
 
 
+class ConfiguredOnlyTests(unittest.TestCase):
+    """A tree that was configured and not built runs only the script tests the diff's inputs name."""
+
+    NAMES = {"reads-x": set(), "fast": {"pr-fast"}, "guard": {"pr-guard"}, "reads-y": set(),
+             "Compiled case": set()}
+
+    def _root(self, tmp: str) -> Path:
+        import script_inputs_store
+        root = Path(tmp)
+        script_inputs_store.write_path(root / step.SCRIPT_INPUTS_LIST, {"tests": {
+            name: {"inputs": inputs} for name, inputs in (
+                ("reads-x", ["tools/deps/x.py"]), ("fast", ["tools/deps/x.py"]),
+                ("guard", ["tools/deps/x.py"]), ("absent", ["tools/deps/x.py"]),
+                ("reads-y", ["tools/deps/y"]))}})
+        return root
+
+    def test_it_selects_by_declared_input_and_leaves_the_other_tiers_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            for path, expected in (("tools/deps/x.py", ["reads-x"]), ("tools/deps/y/z.json", ["reads-y"]),
+                                   ("core/a.cpp", []), ("tools/deps/x.pyc", [])):
+                with self.subTest(path=path):
+                    plan = step.select_configured([path], self.NAMES, root)
+                    self.assertEqual(plan["tests"], expected)
+
+    def _main(self, plan: dict, results: dict, verdicts: dict | None = None,
+              deferred: dict | None = None) -> int:
+        out = io.StringIO()
+        full = {"passed": [], "failed": [], "skipped": [], "notrun": [], "excluded_or_absent": [],
+                "seconds": 1.0, **results}
+        with mock.patch.object(step, "diff_paths", return_value=["x.py"]), \
+                mock.patch.object(step, "inventory_tests", return_value={}), \
+                mock.patch.object(step, "select", side_effect=AssertionError("the built-tree selection")), \
+                mock.patch.object(step, "select_configured", return_value=plan), \
+                mock.patch.object(step, "tests_needing_targets", return_value=deferred or {}), \
+                mock.patch.object(step, "declared_build_artifacts", return_value=frozenset()), \
+                mock.patch.object(step, "run_budgeted", return_value=full) as self.run_budgeted, \
+                mock.patch.object(step, "label_base_failures", return_value=verdicts or {}), \
+                contextlib.redirect_stdout(out):
+            code = step.main(["--build-dir", "/nonexistent", "--configured-only"])
+        self.output = out.getvalue()
+        return code
+
+    PLAN = {"changed": 1, "mode": "configured-only", "reason": "r", "families": {}, "tests": ["a", "b"]}
+
+    def test_only_a_failure_of_this_change_fails_the_step(self) -> None:
+        self.assertEqual(self._main(self.PLAN, {"failed": ["a"]}, {"a": (False, "passes on base")}), 1)
+        # A test that fails for want of a build fails on the base too.
+        self.assertEqual(self._main(self.PLAN, {"failed": ["a"]}, {"a": (True, "same on base")}), 0)
+        for state in ("skipped", "notrun", "excluded_or_absent"):
+            with self.subTest(state=state):
+                self.assertEqual(self._main(self.PLAN, {state: ["a"]}), 0)
+        self.assertEqual(self._main(self.PLAN, {"unbuilt": {"a": "/b/lib.a"}}), 0)
+        self.assertIn("let the merge queue run it", self.output)
+
+    def test_a_test_that_needs_a_built_target_is_not_run(self) -> None:
+        self.assertEqual(self._main(self.PLAN, {}, deferred={"b": {"pulp-cli"}}), 0)
+        self.assertEqual(self.run_budgeted.call_args.args[1], ["a"])
+        self.assertIn("NOT CHECKED here: b (needs targets pulp-cli built; the merge queue runs it)",
+                      self.output)
+
+    def test_an_unreadable_inventory_fails_the_step(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = step.select_configured(["x.py"], self.NAMES, Path(tmp))
+        self.assertEqual(plan["tests"], [])
+        self.assertEqual(self._main(plan, {}), 1)
+
+
 class RequiredInputCheckTests(unittest.TestCase):
     """A check a path rule selects must be registered and execute."""
 
