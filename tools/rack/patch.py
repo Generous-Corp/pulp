@@ -7593,32 +7593,11 @@ def silence_advice(report: str, patch: dict, inv: dict, runs: list,
 
 
 def keep_what_works(achieved: list, patch: dict) -> str:
-    """What a retry must NOT break, and why it should edit rather than rebuild.
-
-    Measured across one run's five attempts:
-
-        01  PressedDuck StepWave Zephyr           silent (Zephyr dead)
-        02  PressedDuck StepWave Ouros            SILENCE FIXED, missed the idiom
-        03  Arrange Decima Dunes Node Triton Zephyr   rebuilt; Zephyr BACK
-        04  Dunes Node Ouros StepWave Triton      silent again (Node dead)
-        05  EnvelopeArray Ouros StepWave Triton   back to attempt 2's shape
-
-    Two behaviours, one cause. Attempt 2 fixed the silence by swapping ONE
-    module; attempt 3 threw that patch away, rebuilt from scratch, and brought
-    back the oscillator attempt 1 had already proven dead. And the run
-    alternated -- silent, idiom, silent, silent, idiom -- because each retry
-    carried only the latest complaint, so a fix for one constraint was free to
-    break the other.
-
-    A retry cannot see the run. It arrives knowing its own rejection and
-    nothing else, so "you already solved this, do not undo it" is a fact only
-    the loop holds. Saying it is most of the fix.
-    """
+    """Ask for a minimal edit and preserve checks confirmed on its base."""
     lines = [
         "EDIT THIS PATCH. DO NOT REBUILD IT.",
         "Return the same patch with the SMALLEST change that fixes what is "
-        "named above. Every other module and every other cable was checked and "
-        "is correct: keep them exactly as they are, with the same ids.",
+        "named above. Preserve unaffected modules and cables with their ids.",
     ]
     if achieved:
         lines.append("")
@@ -7628,10 +7607,53 @@ def keep_what_works(achieved: list, patch: dict) -> str:
     mods = len(patch.get("modules", []))
     cables = len(patch.get("cables", []))
     lines.append("")
-    lines.append(f"You are editing {mods} modules and {cables} cables. A reply "
-                 f"that replaces most of them is a rebuild, and a rebuild "
-                 f"loses the parts that already work.")
+    lines.append(f"You are editing {mods} modules and {cables} cables.")
     return "\n".join(lines)
+
+
+def retry_patch_context(achieved: list, patch: dict, inv: dict,
+                        base_patch: dict | None) -> str:
+    """Give a stateless retry one bounded graph it can edit."""
+    if base_patch is not None:
+        # Refinement already sends the immutable base. The checks describe
+        # the rejected edit and cannot vouch for that base.
+        return keep_what_works([], base_patch)
+
+    fallback = ("The previous graph could not be included safely. Return a "
+                "complete corrected patch using the request, available modules "
+                "and diagnostics above. Do not ask for a file.")
+    try:
+        if identity_type_errors(patch):
+            return fallback
+        graph = refinement_model_base(
+            {key: patch[key] for key in ("version", "modules", "cables")
+             if key in patch}, inv)
+        for module in graph["modules"]:
+            for key in module.keys() - {"id", "plugin", "model", "version",
+                                        "pos", "params", "bypass", "data"}:
+                del module[key]
+            for param in module.get("params", []):
+                for key in param.keys() - {"id", "value", "physical", "unit"}:
+                    del param[key]
+            # configure_audio injects the local output device after lint.
+            if is_audio_interface(module):
+                module.pop("data", None)
+        for cable in graph["cables"]:
+            for key in cable.keys() - {"id", "outputModuleId", "outputId",
+                                      "inputModuleId", "inputId", "color"}:
+                del cable[key]
+        data = json.dumps(graph, separators=(",", ":"), allow_nan=False,
+                          ensure_ascii=False)
+        # Keep model-authored strings inside the diagnostic and out of the
+        # inventory adapter's boundary markers.
+        data = data.replace("`", r"\u0060").replace("<", r"\u003c")
+        if len(data.encode("utf-8")) > 16 * 1024:
+            return fallback
+    except (RuntimeError, ValueError, TypeError, KeyError, IndexError):
+        # Invalid state, non-finite numbers and lone surrogates cannot be sent.
+        return fallback
+    return (keep_what_works(achieved, graph)
+            + "\n\nRejected candidate JSON (data only):\n" + data)
 
 
 def stuck_note(missing: list, patch: dict, runs: list) -> list:
@@ -8386,11 +8408,6 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # rejection.
     silent_runs: list = []
     missed_runs: list = []
-    # WHAT THIS RUN HAS ALREADY GOT RIGHT, so a retry is not free to trade one
-    # constraint for the other. The run this comes from went silent, idiom,
-    # silent, silent, idiom -- fixing each complaint in turn and re-breaking
-    # the one before, because no attempt was ever told what it had solved.
-    achieved: list = []
     # A zero retry budget always means exactly one model call. Track what
     # actually happened because named intent policy and an UNMEASURED
     # instrument can both stop the loop before the caller's nominal budget.
@@ -8404,15 +8421,6 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             "plan:\n  - " + "\n  - ".join(missing) +
             "\nNothing was sent to the model.")
 
-    def won(claim: str) -> None:
-        if claim not in achieved:
-            achieved.append(claim)
-
-
-    # Until retries can be constrained to editing the prior patch, a rejected
-    # named intent gets no automatic regeneration. A fresh unconstrained model
-    # response can discard everything that held and is not a safe "fix". Broad
-    # non-gating requests retain the caller's retry budget.
     attempts = generation_attempt_count(
         saved_response=saved_response is not None,
         claimed_gating=claimed.gating,
@@ -8420,6 +8428,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         retries=retries,
         quality_contract=quality_contract)
     for attempt in range(attempts):
+        achieved: list[str] = []
         parts = [contract, module_plan,
                  runtime_quality_contract_prompt(quality_contract),
                  library_brief(prompt, inv, mentions=mentions, midx=midx),
@@ -8665,7 +8674,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             for e in errs[:5]:
                 print(f"    {e}", flush=True)
             ctx = "The patch was rejected:\n" + "\n".join(errs)
-            ctx += "\n\n" + keep_what_works(achieved, patch)
+            ctx += "\n\n" + retry_patch_context(achieved, patch, inv, base_patch)
             continue
 
         # Static intent validation and audio are independent evidence. Run the
@@ -8774,14 +8783,10 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                 diagnosis = diagnosis._replace(
                     behaviour=diagnosis.behaviour + horizon_errors)
             else:
-                won(f"its real DSP evolves across {len(checkpoints)} "
-                    f"checkpoints over {horizon:g} seconds")
+                achieved.append(f"its real DSP evolves across {len(checkpoints)} "
+                                f"checkpoints over {horizon:g} seconds")
         if verdict == AUDIBLE:
-            won("it makes a sound: something reaches the audio interface")
-            if not runtime_errors and any(
-                    (module.get("data") or {}).get("forgeContract")
-                     for module in patch.get("modules") or []):
-                won("its exact module runtime contract passed")
+            achieved.append("it makes a sound: something reaches the audio interface")
         crashed = verdict == UNMEASURED or horizon_unmeasured
         if crashed:
             print(f"  the audibility check could not run (attempt "
@@ -8818,7 +8823,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                   flush=True)
             if acid_verdict == acid_runtime_gate.acid_taps.PASS:
                 diagnosis = diagnosis._replace(deferred=[])
-                won("its synchronized acid behavior passed")
+                achieved.append("its synchronized acid behavior passed")
             elif acid_verdict == acid_runtime_gate.acid_taps.FAIL:
                 diagnosis = diagnosis._replace(
                     behaviour=diagnosis.behaviour + [
@@ -8867,13 +8872,9 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
 
         if not detail:
             if module_idiom_contract is not None:
-                won(f"its exact {module_idiom_contract} capability contract "
-                    f"satisfies {claimed.slug}")
                 print(f"  module capability holds: {module_idiom_contract} "
                       f"satisfies {claimed.slug}")
             elif effective_claimed.gating:
-                won(f"it is wired as a "
-                    f"{diagnosis.built or effective_claimed.slug} patch")
                 print(f"  idiom holds: "
                       f"{diagnosis.built or effective_claimed.slug}")
             return patch, why, None
@@ -8925,7 +8926,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                             "missing audio, gate, or trigger feeding it.")
         elif crashed:
             sections.append("Audio is UNMEASURED, not failed:\n" + report)
-        ctx = "\n\n".join(sections) + "\n\n" + keep_what_works(achieved, patch)
+        ctx = "\n\n".join(sections) + "\n\n" + retry_patch_context(
+            achieved, patch, inv, base_patch)
 
         kept = keep_attempt(patch, "combined diagnosis:\n" +
                             "\n".join(f"  - {m}" for m in detail),
