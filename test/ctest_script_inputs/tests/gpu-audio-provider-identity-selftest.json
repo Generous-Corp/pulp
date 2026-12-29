@@ -5,6 +5,7 @@
   "inputs": [
    "external/skia-build",
    "test/cmake/render_gpu_surface_tests.cmake",
+   "test/test_gpu_dawn_shared_io_a2.cpp",
    "tools/deps",
    "tools/deps/manifest.json",
    "tools/deps/render-toolchain-candidate.json",
