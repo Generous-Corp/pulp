@@ -47,6 +47,9 @@ static void print_audio_usage() {
     std::cout << "  pulp audio scope --input-wav <path> --window 2048 --trigger rising-zero "
                  "--channel 0 [--json <path>] [--png <path>]\n";
     std::cout << "  pulp audio validate <verb> ...   (summarize|doctor|compare|assert)\n";
+    std::cout
+        << "  pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json\n"
+           "      Measure transfer phase and group delay. See audio validate --help for limits.\n";
     std::cout << "  pulp audio compare <reference.wav> <candidate.wav> [--profile <axis>] "
                  "[--reference-role <peer|golden>] [--threshold <t>] [--json <path>]\n";
     std::cout << "  pulp audio render --plugin <bundle> --out <file.wav> (--duration-ms <n> | "
@@ -462,7 +465,7 @@ int cmd_audio_scope(const std::vector<std::string>& args) {
 } // namespace
 
 int cmd_audio(const std::vector<std::string>& args) {
-    if (args.empty()) {
+    if (args.empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
         print_audio_usage();
         return 0;
     }

@@ -17,7 +17,13 @@
 
 #include <choc/text/choc_JSON.h>
 
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <set>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -45,6 +51,20 @@ void print_validate_usage() {
     std::cout << "  pulp audio validate summarize <file.wav> [--json] [--absolute-paths]\n";
     std::cout << "  pulp audio validate doctor <file.wav> [--thd] "
                  "[--response f1,f2,...] [--fundamental <hz>] [--channel <n>]\n";
+    std::cout
+        << "  pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase Hz[,Hz...]\n"
+           "      [--channel 0] [--group-delay-expect samples [--group-delay-tolerance 0.01]] "
+           "[--json]\n"
+           "  Example: pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000"
+           " --group-delay-expect 7 --json\n"
+           "  Use matched rate, channels and length (2..524288 frames), the same source and\n"
+           "  a complete response. An impulse works well. Channel is zero-based. Pass 1..128\n"
+           "  frequencies from DC through Nyquist. Rectangular FFT, padded to a power of two\n"
+           "  at least twice the length. Each checkpoint reports its nearest bin, unwrapped\n"
+           "  output/input phase (rad) and group delay (positive for lag, samples and seconds).\n"
+           "  Keep absolute delay below half the FFT size. Weak bins, including those more than\n"
+           "  60 dB below peak transfer, can break the phase unwrap from DC. Check availability\n"
+           "  per reading, even on exit 2. Delay can remain usable above a gap.\n";
     std::cout << "  pulp audio validate compare <a.wav> <b.wav> "
                  "[--mode null|spectral] [--tolerance <dbfs>]\n";
     std::cout << "  pulp audio validate assert <dir-or-assertions.json>\n";
@@ -179,7 +199,194 @@ bool parse_double(const std::string& s, double& out) {
     return true;
 }
 
+choc::value::Value reading_status(bool available, const std::string& reason) {
+    auto status = choc::value::createObject("ReadingStatus");
+    status.setMember("available", available);
+    status.setMember("reason", available ? std::string{} : reason);
+    return status;
+}
+
+// A failed assertion still has evidence. A refusal can carry partial readings.
+int finish_measurement(choc::value::Value& root, int code, const std::string& reason,
+                       bool json_output) {
+    root.setMember("exit_code", code);
+    root.setMember("available", code != kExitCannotMeasure);
+    root.setMember("reason", reason);
+    if (json_output)
+        std::cout << choc::json::toString(root, false) << "\n";
+    if (!reason.empty())
+        std::cerr << (code == kExitCannotMeasure ? "Cannot measure: " : "FAIL: ") << reason << "\n";
+    return code;
+}
+
+int run_phase(const std::vector<std::string>& args) {
+    const bool json = std::find(args.begin(), args.end(), "--json") != args.end();
+    auto result = choc::value::createObject("AudioDoctorPhaseCurve");
+    result.setMember("schema_version", audio::kDoctorCurveSchemaVersion);
+    result.setMember("analyzer", "group_delay");
+    const auto refuse = [&](const std::string& why) {
+        return finish_measurement(result, kExitCannotMeasure, why, json);
+    };
+    std::string file, reference;
+    std::vector<double> frequencies;
+    int channel = 0;
+    std::optional<double> expected, tolerance;
+    std::set<std::string> seen;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const auto& flag = args[i];
+        if (!flag.empty() && flag.front() != '-' && file.empty()) {
+            file = flag;
+            continue;
+        }
+        if (!seen.insert(flag).second)
+            return refuse("Duplicate option: " + flag);
+        if (flag == "--json")
+            continue;
+        if (i + 1 == args.size())
+            return refuse("Unknown or incomplete phase option: " + flag);
+        const auto& value = args[++i];
+        if (flag == "--reference") {
+            reference = value;
+        } else if (flag == "--phase") {
+            if (value.empty() || value.back() == ',')
+                return refuse("Pass --phase Hz[,Hz...]");
+            std::istringstream list(value);
+            for (std::string token; std::getline(list, token, ',');) {
+                double hz = 0;
+                if (token.empty() || !parse_double(token, hz) || !std::isfinite(hz) || hz < 0)
+                    return refuse("Pass finite nonnegative frequencies in Hz to --phase");
+                if (frequencies.size() >= 128)
+                    return refuse("Pass at most 128 phase checkpoints");
+                frequencies.push_back(hz);
+            }
+        } else if (flag == "--channel") {
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, channel);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || channel < 0)
+                return refuse("--channel must be a nonnegative integer");
+        } else if (flag == "--group-delay-expect" || flag == "--group-delay-tolerance") {
+            double samples = 0;
+            if (value.empty() || !parse_double(value, samples) || !std::isfinite(samples))
+                return refuse(flag + " needs a finite number of samples");
+            (flag == "--group-delay-expect" ? expected : tolerance) = samples;
+        } else {
+            return refuse("Unexpected phase argument: " + flag + ". See doctor --help");
+        }
+    }
+    if (file.empty() || reference.empty() || frequencies.empty())
+        return refuse("Pass the output file, --reference dry.wav and --phase Hz[,Hz...]");
+    if (tolerance && (*tolerance < 0 || !expected))
+        return refuse("Use a nonnegative --group-delay-tolerance with --group-delay-expect");
+
+    auto dry = decode(reference);
+    if (!dry)
+        return refuse("Cannot decode --reference. Check the dry file with audio inspect");
+    auto wet = decode(file);
+    if (!wet)
+        return refuse("Cannot decode the output. Check it with audio inspect");
+    const auto frames = wet->view().num_samples();
+    const auto rate = wet->sample_rate;
+    if (rate <= 0 || rate != dry->sample_rate || frames != dry->view().num_samples() ||
+        wet->ptrs.size() != dry->ptrs.size())
+        return refuse("Match the reference and output sample rates, channels and frame counts");
+    if (static_cast<std::size_t>(channel) >= wet->ptrs.size())
+        return refuse("Choose a zero-based --channel present in both files");
+    if (*std::max_element(frequencies.begin(), frequencies.end()) > rate / 2)
+        return refuse("Choose --phase frequencies at or below Nyquist (sample rate / 2)");
+    if (frames < 2 || frames > 524288)
+        return refuse("Use matched captures of 2 to 524288 frames including the complete response");
+
+    // Padding to twice the capture lets even a delay to its final sample
+    // satisfy the unwrap bound |delay| < N/2. Never discard a non-power-of-two tail.
+    const auto n = std::bit_ceil(2 * frames);
+    for (auto* capture : {&*dry, &*wet}) {
+        auto& samples = capture->data.channels[channel];
+        if (std::any_of(samples.begin(), samples.end(), [](float s) { return !std::isfinite(s); }))
+            return refuse("Use finite samples in both captures");
+        samples.resize(n);
+        capture->ptrs[channel] = samples.data();
+    }
+    const auto selected = [&](const DecodedAudio& capture) {
+        return pulp::audio::BufferView<const float>(&capture.ptrs[channel], 1, n);
+    };
+    audio::GroupDelayOptions options;
+    options.fft_length = static_cast<int>(n);
+    audio::PhaseCurve curve;
+    try {
+        curve =
+            audio::measure_group_delay(selected(*dry), selected(*wet), rate, frequencies, options);
+    } catch (const std::invalid_argument& ex) {
+        return refuse(ex.what());
+    }
+    curve.stimulus = "reference";
+    // The CLI returns requested points only. Keep the existing Doctor fields
+    // without sending every FFT bin through an agent's context.
+    curve.full.clear();
+    result = choc::json::parse(
+        audio::phase_curve_to_json(curve, pulp::cli::fsutil::display_input_name(file, false)));
+    result.setMember("reference", pulp::cli::fsutil::display_input_name(reference, false));
+    result.setMember("channel", channel);
+    result.setMember("input_frames", static_cast<std::int64_t>(frames));
+    result.setMember("checkpoints_only", true);
+    if (expected) {
+        result.setMember("group_delay_expect", *expected);
+        result.setMember("group_delay_tolerance", tolerance.value_or(0.01));
+    }
+
+    auto points = choc::value::createEmptyArray();
+    bool unavailable = false, failed = false;
+    for (std::uint32_t i = 0; i < curve.checkpoints.size(); ++i) {
+        const auto& p = curve.checkpoints[i];
+        auto point = choc::value::createObject("PhasePoint");
+        result["checkpoints"][i].visitObjectMembers([&](std::string_view key, const auto& value) {
+            if (p.defined || key != "magnitude_db_rel_peak")
+                point.setMember(key, value);
+        });
+        point.setMember("measured_hz", std::round(p.hz / curve.bin_hz) * curve.bin_hz);
+        auto status = choc::value::createObject("Availability");
+        const std::string weak = "Insufficient reference, output or transfer energy at this bin";
+        const auto local = reading_status(p.defined, weak);
+        status.setMember("magnitude_db_rel_peak", local);
+        status.setMember("group_delay_samples", local);
+        status.setMember("group_delay_seconds", local);
+        status.setMember("phase_rad",
+                         reading_status(p.phase_defined,
+                                        p.defined
+                                            ? "An earlier spectral gap prevents unwrapping from DC"
+                                            : weak));
+        point.setMember("availability", status);
+        unavailable |= !p.phase_defined;
+        if (expected && p.defined) {
+            const bool pass =
+                std::abs(p.group_delay_samples - *expected) <= tolerance.value_or(0.01);
+            point.setMember("passed", pass);
+            failed |= !pass;
+        }
+        points.addArrayElement(point);
+        if (!json) {
+            std::cout << p.hz << " Hz: phase ";
+            if (p.phase_defined)
+                std::cout << p.phase_rad << " rad";
+            else
+                std::cout << "unavailable";
+            std::cout << ", group delay ";
+            if (p.defined)
+                std::cout << p.group_delay_samples << " samples";
+            else
+                std::cout << "unavailable";
+            std::cout << "\n";
+        }
+    }
+    result.setMember("checkpoints", points);
+    if (unavailable)
+        return refuse("Use a broadband reference and check --json for gaps or weak bins");
+    return finish_measurement(result, failed ? 1 : 0,
+                              failed ? "Group delay outside the requested tolerance" : "", json);
+}
+
 int run_doctor(const std::vector<std::string>& args) {
+    if (std::find(args.begin(), args.end(), "--phase") != args.end())
+        return run_phase(args);
     std::string file;
     bool do_thd = false;
     std::vector<double> response_hz;
@@ -560,6 +767,11 @@ int cmd_audio_validate(const std::vector<std::string>& args) {
     const std::string& verb = args[0];
     const std::vector<std::string> tail(args.begin() + 1, args.end());
 
+    if (tail.size() == 1 && (tail[0] == "--help" || tail[0] == "-h") &&
+        (verb == "summarize" || verb == "doctor" || verb == "compare" || verb == "assert")) {
+        print_validate_usage();
+        return 0;
+    }
     if (verb == "summarize") return run_summarize(tail);
     if (verb == "doctor") return run_doctor(tail);
     if (verb == "compare") return run_compare(tail);

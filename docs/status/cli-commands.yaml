@@ -2423,7 +2423,7 @@ commands:
 
   - name: audio
     status: experimental
-    summary: Repo-level audio analysis and sampler asset tooling. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
+    summary: Render a plug-in, validate phase and group delay, and analyze audio files. Manage offline audio model metadata, read reproducible WAV-first excerpt bundles, build streamed-sampler mip sidecars, run live/offline Audio Scope analysis, and render display-only spectrogram and waveform PNGs with sidecars.
     subcommands:
       - name: model list
         summary: List registered audio models with backend and tags
@@ -2667,7 +2667,7 @@ commands:
             kind: flag
             description: Report the input path as given instead of its basename
       - name: validate doctor
-        summary: Offline Audio Doctor over a WAV — THD/THD+N (--thd) and/or spectrum magnitude at checkpoints (--response f1,f2,...); writes a JSON curve artifact
+        summary: Measure THD/THD+N or spectrum magnitude, or use --phase with a matched dry reference for phase and group delay (MCP pulp_audio_validate)
         args:
           - name: --thd
             kind: flag
@@ -2677,6 +2677,22 @@ commands:
             kind: option
           - name: --channel
             kind: option
+            description: Zero-based channel in each file (default 0)
+          - name: --phase
+            kind: option
+            description: Comma-separated checkpoints in Hz for unwrapped phase (rad) and group delay (samples and seconds), from DC to Nyquist
+          - name: --reference
+            kind: option
+            description: Dry input matching the output length, channels and rate, required for --phase
+          - name: --group-delay-expect
+            kind: option
+            description: Expected lag in samples at every checkpoint
+          - name: --group-delay-tolerance
+            kind: option
+            description: Maximum absolute error in samples with --group-delay-expect (default 0.01)
+          - name: --json
+            kind: flag
+            description: Return phase checkpoints with availability and reasons, including when the command exits 1 or 2
       - name: validate compare
         summary: Sample-residual (null) verdict between two WAVs; exits nonzero past tolerance. --mode spectral currently reuses the null residual with a looser default tolerance (true spectral distance is a later slice)
         args:
