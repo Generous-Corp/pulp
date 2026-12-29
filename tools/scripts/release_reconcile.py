@@ -1214,7 +1214,7 @@ def fetch_job_log(
 # keep failing until something changes: the build inputs are frozen in the tag,
 # and a dispatched run's packager is main's copy (release-cli.yml overlays it),
 # which a sweep cannot tell has been fixed. Re-dispatching unchanged only repeats
-# the result — v0.963.0 to v0.965.0 each failed `Package CLI (Unix)` with
+# the result: v0.963.0 to v0.965.0 each failed `Package CLI (Unix)` with
 # "wgpu native library not found" and were re-dispatched hourly, seven ~2-hour
 # matrices, before the packager fix reached main. So an identical repeat opens
 # the circuit: the incident names the error, a human (or a redrive) dispatches
