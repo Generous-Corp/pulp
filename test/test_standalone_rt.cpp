@@ -38,8 +38,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 using namespace pulp;
 
@@ -762,4 +764,82 @@ TEST_CASE("the standalone drains its panels on the audio thread and shuts them d
     CHECK(panel_record.shutdowns == 1);
     CHECK(panel_record.destroyed == 1);
     CHECK(StandaloneRenderTestAccess::panel_count(app) == 0);
+}
+
+TEST_CASE("Standalone direct test tone preserves samples across callback sizes",
+          "[standalone][format][test-input][routing]") {
+    using format::StandaloneRenderTestAccess;
+    constexpr int frames = 4097;
+    constexpr float frequency = 997.0f;
+    constexpr float amplitude = 0.25f;
+    constexpr double tolerance = 1.0e-6;
+    for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        CAPTURE(rate);
+        auto render = [&](bool partitioned, bool direct, bool repeat = false) {
+            format::StandaloneConfig cfg;
+            cfg.sample_rate = rate;
+            cfg.buffer_size = frames;
+            cfg.input_channels = 2;
+            cfg.output_channels = 2;
+            cfg.persist_settings = false;
+            cfg.transport_playing = false;
+            cfg.route_test_signal_to_output = direct;
+            format::StandaloneApp app(create_rt_effect);
+            app.set_config(cfg);
+            StandaloneRenderTestAccess::ensure_processor(app);
+            StandaloneRenderTestAccess::prepare(app);
+            app.test_signal().reset();
+            app.test_signal().set_config({format::TestSignalType::sine, frequency, amplitude});
+            std::array<std::vector<float>, 2> result;
+            for (auto& channel : result)
+                channel.resize(frames);
+            constexpr int sizes[] = {0, 1, 7, 31, 256, 3, 1024, 0, 1, 511};
+            for (int pass = 0; pass < (repeat ? 2 : 1); ++pass) {
+                app.test_signal().reset();
+                int position = 0;
+                std::size_t step = 0;
+                while (position < frames) {
+                    const int count = partitioned
+                        ? std::min(sizes[step++ % std::size(sizes)], frames - position)
+                        : frames;
+                    float* pointers[] = {result[0].data() + position,
+                                         result[1].data() + position};
+                    audio::BufferView<float> output(pointers, 2, static_cast<std::size_t>(count));
+                    audio::BufferView<const float> input;
+                    audio::CallbackContext context{.sample_rate = rate, .buffer_size = count};
+                    StandaloneRenderTestAccess::render(app, input, output, context);
+                    position += count;
+                }
+            }
+            return result;
+        };
+        const auto whole = render(false, true);
+        const auto split = render(true, true);
+        const auto input_routed = render(true, false);
+        const auto reset = render(true, true, true);
+        double reference_error = 0.0;
+        double partition_error = 0.0;
+        double routing_error = 0.0;
+        double reset_error = 0.0;
+        for (int sample = 0; sample < frames; ++sample) {
+            const double expected = amplitude * std::sin(
+                2.0 * 3.14159265358979323846 * frequency * sample / rate);
+            for (std::size_t channel = 0; channel < whole.size(); ++channel) {
+                const auto n = static_cast<std::size_t>(sample);
+                reference_error = std::max(reference_error,
+                    std::abs(whole[channel][n] - expected));
+                partition_error = std::max(partition_error,
+                    std::abs(double(whole[channel][n] - split[channel][n])));
+                routing_error = std::max(routing_error,
+                    std::abs(double(split[channel][n] - input_routed[channel][n])));
+                reset_error = std::max(reset_error,
+                    std::abs(double(split[channel][n] - reset[channel][n])));
+            }
+        }
+        CAPTURE(reference_error, partition_error, routing_error, reset_error);
+        CHECK(reference_error < tolerance);
+        CHECK(partition_error == 0.0);
+        CHECK(routing_error == 0.0);
+        CHECK(reset_error == 0.0);
+    }
 }
