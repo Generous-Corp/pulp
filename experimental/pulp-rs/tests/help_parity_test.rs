@@ -66,6 +66,7 @@ fn audio_measurements_are_visible_from_both_help_routes() {
             text.lines().any(|line| {
                 line.trim_start().starts_with("audio ")
                     && line.contains("phase")
+                    && line.contains("loudness")
                     && line.contains("spectral")
             }),
             "{flag} hid the audio measurements: {text}"

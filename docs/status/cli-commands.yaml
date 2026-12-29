@@ -2667,7 +2667,7 @@ commands:
             kind: flag
             description: Report the input path as given instead of its basename
       - name: validate doctor
-        summary: Measure THD/THD+N or spectrum magnitude, or use --phase with a matched dry reference for phase and group delay (MCP pulp_audio_validate)
+        summary: Measure THD/THD+N or spectrum magnitude, use --phase with a matched dry reference for phase and group delay, or BS.1770 loudness with integrated LUFS, LRA, sample peak and true peak (MCP pulp_audio_validate)
         args:
           - name: --thd
             kind: flag
@@ -2693,6 +2693,16 @@ commands:
           - name: --json
             kind: flag
             description: Return phase checkpoints with availability and reasons, including when the command exits 1 or 2
+          - name: --loudness
+            kind: flag
+          - name: --integrated-lufs-min
+            kind: option
+          - name: --integrated-lufs-max
+            kind: option
+          - name: --lra-max
+            kind: option
+          - name: --true-peak-max
+            kind: option
       - name: validate compare
         summary: Compare matched reference and candidate WAVs by worst channel. The shared MCP tool pulp_audio_validate takes operation compare, reference and file.
         args:

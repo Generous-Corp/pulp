@@ -561,6 +561,26 @@
               {
                 "name": "--json",
                 "kind": "flag"
+              },
+              {
+                "name": "--loudness",
+                "kind": "flag"
+              },
+              {
+                "name": "--integrated-lufs-min",
+                "kind": "option"
+              },
+              {
+                "name": "--integrated-lufs-max",
+                "kind": "option"
+              },
+              {
+                "name": "--lra-max",
+                "kind": "option"
+              },
+              {
+                "name": "--true-peak-max",
+                "kind": "option"
               }
             ],
             "subcommands": []

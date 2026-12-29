@@ -270,6 +270,10 @@ default `pulp build`), not to reach for `--allow-tracing`. The scanner lives in
 
 ## Release-artifact scan at ship time
 
+Use `otool -m` when reading a macOS bundle payload. A binary name ending in
+parentheses otherwise looks like an archive member to Apple's `otool`. An
+unreadable Mach-O stops the scan and the combined installer build.
+
 `sign`, `package` and `check` run `tools/cmake/PulpReleaseArtifactScan.cmake`
 (the one forbidden-marker list, see "Release-artifact forbidden-marker list"
 below) over the **native binaries of the artifacts they are about to vouch

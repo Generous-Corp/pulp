@@ -31,26 +31,22 @@ if(DEFINED PULP_LINKED_ATTRIBUTION_DIR
     endif()
 endif()
 
-execute_process(
-    COMMAND /usr/bin/otool -L "${PULP_LINKED_IMAGE}"
-    RESULT_VARIABLE _otool_rc
-    OUTPUT_VARIABLE _otool_out
-    ERROR_VARIABLE _otool_err)
-if(NOT _otool_rc EQUAL 0)
-    message(FATAL_ERROR
-        "otool failed for ${PULP_STAGING_LABEL} (${_otool_rc}): ${_otool_err}")
-endif()
+function(_pulp_read_load_table option path out)
+    execute_process(
+        COMMAND /usr/bin/otool -m "${option}" "${path}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
+    string(FIND "${_stdout}" "${path}:\n" _thin_header)
+    string(FIND "${_stdout}" "${path} (architecture " _fat_header)
+    if(NOT _rc STREQUAL "0" OR NOT _stderr STREQUAL ""
+       OR (NOT _thin_header EQUAL 0 AND NOT _fat_header EQUAL 0))
+        message(FATAL_ERROR
+            "otool ${option} failed for ${path} (exit ${_rc}): ${_stderr}${_stdout}")
+    endif()
+    set(${out} "${_stdout}" PARENT_SCOPE)
+endfunction()
 
-execute_process(
-    COMMAND /usr/bin/otool -D "${PULP_LINKED_RUNTIME}"
-    RESULT_VARIABLE _runtime_id_rc
-    OUTPUT_VARIABLE _runtime_id_out
-    ERROR_VARIABLE _runtime_id_err)
-if(NOT _runtime_id_rc EQUAL 0)
-    message(FATAL_ERROR
-        "otool -D failed for ${PULP_LINKED_RUNTIME_NAME} "
-        "(${_runtime_id_rc}): ${_runtime_id_err}")
-endif()
+_pulp_read_load_table(-L "${PULP_LINKED_IMAGE}" _otool_out)
+_pulp_read_load_table(-D "${PULP_LINKED_RUNTIME}" _runtime_id_out)
 string(REPLACE "\n" ";" _runtime_id_lines "${_runtime_id_out}")
 list(LENGTH _runtime_id_lines _runtime_id_line_count)
 if(_runtime_id_line_count LESS 2)
@@ -129,14 +125,11 @@ if(NOT _runtime_ref_found)
                   "${PULP_STAGING_DIR}/${PULP_LINKED_RUNTIME_NAME}")
                 continue()
             endif()
-            execute_process(
-                COMMAND /usr/bin/otool -L "${_staging_entry}"
-                RESULT_VARIABLE _peer_otool_rc
-                OUTPUT_VARIABLE _peer_otool_out
-                ERROR_QUIET)
-            if(NOT _peer_otool_rc EQUAL 0)
+            file(READ "${_staging_entry}" _magic LIMIT 4 HEX)
+            if(NOT _magic MATCHES "^(feedfac[ef]|cefaedfe|cffaedfe|cafebab[ef]|bebafeca|bfbafeca)$")
                 continue()
             endif()
+            _pulp_read_load_table(-L "${_staging_entry}" _peer_otool_out)
             string(REPLACE "\n" ";" _peer_otool_lines "${_peer_otool_out}")
             foreach(_peer_otool_line IN LISTS _peer_otool_lines)
                 string(STRIP "${_peer_otool_line}" _peer_otool_line)

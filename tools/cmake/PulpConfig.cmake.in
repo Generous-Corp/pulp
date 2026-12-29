@@ -225,6 +225,7 @@ if(PULP_HAS_GPU_RUNTIME)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/PulpTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/PulpVellumEditorPackage.cmake")
 
 # CMake cannot serialize the imported Skia targets into PulpTargets.cmake.
 # Consequently, a static Pulp::canvas export loses its PUBLIC Skia/Dawn
