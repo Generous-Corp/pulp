@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "20261229-dsp-audit-params-2",
+  "kind": "exported-path-change",
+  "created_at": "2026-12-29T21:50:34Z",
+  "receipt_export_id": "20261107-f0ac0a4ff392",
+  "paths": [
+    "core/events/src/push_notifications.cpp"
+  ],
+  "vellum_inherits": false,
+  "rationale": "Retain replaced push-notification backends so references returned by instance() remain valid after installation. The current Vellum framework transfer is frozen, so this Pulp-only implementation change does not transfer now.",
+  "covers_commits": [
+    "f6306a84b8cff542ad031eb5a258e86d81ce4595"
+  ],
+  "vellum_needs_basis": "not_applicable",
+  "vellum_needs_reason": "Vellum framework transfer is frozen for this exported path, and this backend lifetime repair is Pulp-only until a Vellum framework change is scheduled."
+}
