@@ -338,12 +338,11 @@ def _source_line(node: dict[str, Any]) -> int:
     return line
 
 
-def _section_rows(section: dict[str, Any]) -> tuple[int, tuple]:
+def _section_rows(section: dict[str, Any], lines: list[int]) -> tuple:
     nodes = section.get("path")
     name = section.get("name")
     if not isinstance(nodes, list) or not isinstance(name, str) or not name:
         raise IdentityError("invalid_a2_path")
-    count = 0
     rows = []
     for node in nodes:
         if not isinstance(node, dict):
@@ -352,15 +351,14 @@ def _section_rows(section: dict[str, Any]) -> tuple[int, tuple]:
         if kind == "assertion":
             if node.get("status") is not True:
                 raise IdentityError("incomplete_a2_assertion")
-            rows.append(_source_line(node))
-            count += 1
+            line = _source_line(node)
+            rows.append(line)
+            lines.append(line)
         elif kind == "section":
-            child_count, child = _section_rows(node)
-            rows.append(child)
-            count += child_count
+            rows.append(_section_rows(node, lines))
         else:
             raise IdentityError("invalid_a2_path")
-    return count, (name, _source_line(section), tuple(rows))
+    return name, _source_line(section), tuple(rows)
 
 
 def _paths_sha256(paths: dict[str, list]) -> str:
@@ -376,12 +374,13 @@ def _require_totals(row: dict[str, Any], key: str, passed: int) -> None:
         raise IdentityError("incomplete_a2_summary")
 
 
-def _check_a2_run(case: dict[str, Any], name: str) -> tuple[int, list]:
+def _check_a2_run(case: dict[str, Any], name: str) -> tuple[int, list, list[int]]:
     runs = case.get("runs")
     if not isinstance(runs, list) or not runs:
         raise IdentityError("incomplete_a2_case")
     per_run = []
     paths = []
+    lines = []
     for index, run in enumerate(runs):
         if (not isinstance(run, dict) or type(run.get("run-idx")) is not int or
                 run["run-idx"] != index):
@@ -390,7 +389,9 @@ def _check_a2_run(case: dict[str, Any], name: str) -> tuple[int, list]:
         if (not isinstance(path, list) or len(path) != 1 or not isinstance(path[0], dict)
                 or path[0].get("kind") != "section" or path[0].get("name") != name):
             raise IdentityError("invalid_a2_section")
-        assertions, rows = _section_rows(path[0])
+        start = len(lines)
+        rows = _section_rows(path[0], lines)
+        assertions = len(lines) - start
         if rows in paths:
             raise IdentityError("duplicate_a2_run")
         paths.append(rows)
@@ -403,10 +404,11 @@ def _check_a2_run(case: dict[str, Any], name: str) -> tuple[int, list]:
     count = sum(per_run)
     _require_totals(case, "assertions", count)
     # For each generator the nested name distinguishes its branches.
-    return count, sorted(paths, key=lambda row: json.dumps(row, separators=(",", ":")))
+    paths.sort(key=lambda row: json.dumps(row, separators=(",", ":")))
+    return count, paths, lines
 
 
-def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
+def _check_a2_report(root: dict[str, Any]) -> tuple[int, list[int]]:
     # Catch2 XML omits successful static assertions even with --success.
     # JSON v2 includes those rows and each individual run of nested sections.
     metadata = root.get("metadata")
@@ -422,20 +424,20 @@ def _check_a2_report(root: dict[str, Any]) -> tuple[int, int]:
         raise IdentityError("incomplete_a2_probe")
     paths = {}
     remaining = set(A2_PROOF_CASES)
-    total = 0
+    lines = []
     for case in cases:
         info = case.get("test-info") if isinstance(case, dict) else None
         name = info.get("name") if isinstance(info, dict) else None
         if not isinstance(name, str) or name not in remaining:
             raise IdentityError("unexpected_a2_case")
         remaining.remove(name)
-        count, paths[name] = _check_a2_run(case, name)
-        total += count
+        _, paths[name], case_lines = _check_a2_run(case, name)
+        lines.extend(case_lines)
     if _paths_sha256(paths) != A2_PATHS_SHA256:
         raise IdentityError("unexpected_a2_proof_rows")
-    _require_totals(test_run, "assertions", total)
+    _require_totals(test_run, "assertions", len(lines))
     _require_totals(test_run, "test-cases", len(cases))
-    return len(cases), total
+    return len(cases), lines
 
 
 def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
@@ -464,19 +466,21 @@ def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
                 raise IdentityError(f"a2_probe_exit_{run.returncode}")
             if sha256_file(snapshot) != receipt["executable_sha256"]:
                 raise IdentityError("a2_probe_changed")
-            cases, assertions = _check_a2_report(load_json(report, "a2_probe_evidence"))
-            # Assertion text is absent from Catch2 JSON. The listener supplies
-            # one line-number/expression pair per executed assertion. Keep
-            # repeated rows, but allow Catch2 to reorder independent cases.
+            cases, lines = _check_a2_report(load_json(report, "a2_probe_evidence"))
+            # Catch2 JSON omits assertion text. Match each listener row to
+            # its executed assertion before sorting away case and run order.
             rows = expressions.read_bytes().splitlines(keepends=True)
+            if len(rows) != len(lines) or any(
+                    not row.startswith(f"{line}\t".encode("ascii")) for line, row in zip(lines, rows)):
+                raise IdentityError("a2_expressions_order_mismatch")
             digest = hashlib.sha256(b"".join(sorted(rows))).hexdigest()
-            if len(rows) != assertions or digest != A2_EXPRESSIONS_SHA256:
+            if digest != A2_EXPRESSIONS_SHA256:
                 raise IdentityError("a2_expressions_mismatch")
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise IdentityError("a2_probe_evidence_unavailable") from exc
     if sha256_file(executable) != receipt["executable_sha256"]:
         raise IdentityError("a2_probe_changed")
-    return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": assertions,
+    return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": len(lines),
             "a2_paths_sha256": A2_PATHS_SHA256, "a2_expressions_sha256": digest}
 
 

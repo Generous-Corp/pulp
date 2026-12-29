@@ -246,6 +246,7 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 return {"source-location": {"filename": "../test/test_gpu_dawn_shared_io_a2.cpp", "line": line}}
 
             expected = {}
+            assertion_lines = []
 
             def case(name):
                 sizes = identity.A2_PROOF_CASES[name]
@@ -258,6 +259,7 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                                     "path": [{"kind": "assertion", "status": True, **location(10)}]})
                     section = {"kind": "section", "name": name, "path": path, **location(1)}
                     expected[name].append([name, 1, [3, [branch, 2, [10]], *range(4, size + 2)]])
+                    assertion_lines.extend([3, 10, *range(4, size + 2)])
                     runs.append({"run-idx": index, "path": [section], "totals": {"assertions": counts(size)}})
                 expected[name].sort(key=lambda row: json.dumps(row, separators=(",", ":")))
                 return {"test-info": {"name": name}, "runs": runs, "totals": {"assertions": counts(sum(sizes))}}
@@ -278,8 +280,9 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             self.addCleanup(replaced.stop)
 
             # Identical locations and counts must not hide a different expression.
-            expressions = b"10\tCHECK( left )\n" * 5384 + b"10\tCHECK( right )\n"
-            expression_pin = hashlib.sha256(expressions).hexdigest()
+            rows = [f"{line}\tCHECK( value_{line} )\n".encode("ascii") for line in assertion_lines]
+            expressions = b"".join(rows)
+            expression_pin = hashlib.sha256(b"".join(sorted(rows))).hexdigest()
             mock_pin = mock.patch.object(identity, "A2_EXPRESSIONS_SHA256", expression_pin)
             mock_pin.start()
             self.addCleanup(mock_pin.stop)
@@ -308,7 +311,12 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 self.assertEqual(receipt["a2_assertions_passed"], 5385)
 
                 original_expressions = expressions
-                for expressions in (None, b"", original_expressions.replace(b"right", b"left")):
+                # Swap two rows across a section boundary. The global count and
+                # sorted digest are unchanged, but the listener order is wrong.
+                swapped = b"".join([rows[1], rows[0], *rows[2:]])
+                self.assertNotEqual(swapped, original_expressions)
+                changed = original_expressions.replace(b"value_3 ", b"value_9 ", 1)
+                for expressions in (None, b"", changed, swapped):
                     with self.assertRaisesRegex(identity.IdentityError, "a2_(expressions|probe_evidence)"):
                         identity.qualify_a2(args)
                 expressions = original_expressions

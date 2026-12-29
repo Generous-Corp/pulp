@@ -51,8 +51,10 @@ runs a private copy of the bound probe, checks its hash before and after
 execution and requests unfiltered Catch2 3.16.1 JSON v2. It requires 32
 cases, 70 distinct section runs and 5,385 passing assertions. It sets
 `PULP_A2_ASSERTION_MANIFEST` to a private path for the probe to write each
-assertion's line number and original macro text. Missing rows, changed
-expressions and skipped runs fail qualification.
+assertion's line number and original macro text. The checker walks the JSON
+sections in execution order and matches each listener row to the source line
+of the corresponding assertion before sorting. Missing or misplaced rows,
+changed expressions and skipped runs fail qualification.
 
 The independent `A2_PATHS_SHA256` pin covers section names and lines, nested
 paths and every passing assertion's source line in order. Loop visits to one
