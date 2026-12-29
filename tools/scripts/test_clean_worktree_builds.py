@@ -109,8 +109,7 @@ class Fixture:
         scripts = self.main / "tools" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "clean_worktree_builds.sh").write_text(SCRIPT.read_text())
-        (scripts / "build_hand_made.py").write_text(
-            (REPO_ROOT / "tools" / "scripts" / "build_hand_made.py").read_text())
+        shutil.copy(REPO_ROOT / "tools" / "scripts" / "build_hand_made.py", scripts)
         # The reaper reconciles lineage before deciding, so the fixture carries
         # the reconciler too. Without it the reconcile step is a silent no-op and
         # the squash assertion below would pass for the wrong reason.
@@ -878,15 +877,15 @@ class DeletionTests(FixtureTestCase):
         wt = self.fx.add_worktree("wt-notes")
         self.fx.merge_and_mark(wt)
         note = wt / "build" / "design.md"
-        note.write_text("the only copy\n")
-        old = time.time() - 86_400
+        note.write_text("the only copy\n", encoding="utf-8")
+        old = time.time() - 86_400  # clock-ok: the script compares file ages with now
         for path in (note, wt / "build"):
             os.utime(path, (old, old))
         for args in ((), ("--yes",)):
             r = run_script(self.fx, *args)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("holds a hand-made file: design.md", r.stdout)
-            self.assertEqual(note.read_text(), "the only copy\n")
+            self.assertEqual(note.read_text(encoding="utf-8"), "the only copy\n")
 
     def test_a_build_that_cannot_be_searched_is_kept(self) -> None:
         wt = self.fx.add_worktree("wt-no-search")
@@ -906,7 +905,7 @@ class DeletionTests(FixtureTestCase):
             f"mark = {str(self.fx.tmp / 'searched')!r}\n"
             "if os.path.exists(mark):\n"
             "    print('late.md'); sys.exit(1)\n"
-            "open(mark, 'w').close()\n")
+            "open(mark, 'w').close()\n", encoding="utf-8")
         r = run_script(self.fx, "--yes", "--verbose")
         self.assertIn("final safety gate 21 refused deletion", r.stdout)
         self.assertTrue((wt / "build" / "CMakeCache.txt").exists())

@@ -43,7 +43,7 @@ DOCUMENTS = frozenset("""
 .bundle .zip .tgz .gz .7z .eml .ipynb .py .sh .rb .sql .sqlite .db .env .pem .p12
 .html .htm .png .jpg .jpeg .gif .heic .webp .wav .aif .aiff .mp3 .flac .mid .mov .mp4
 """.split())
-#: Folders only CMake, a package manager, JUCE or a test suite (test-tmp)
+#: Folders only CMake, a package manager, a plug-in framework or a test suite (test-tmp)
 #: writes into, whatever holds them.
 TOOL_DIRS = frozenset({"CMakeFiles", "_deps", ".cmake", "node_modules", "licenses",
                        "JuceLibraryCode", "__pycache__", "test-tmp"})
@@ -110,7 +110,7 @@ def _named_by_build(folder: pathlib.Path, documents: list[str]) -> set[str]:
     named: set[str] = set()
     for name in BUILD_LISTS:
         try:
-            with (folder / name).open(errors="replace") as handle:
+            with (folder / name).open(encoding="utf-8", errors="replace") as handle:
                 # Ninja and make escape a space in a path.
                 body = handle.read().replace("$ ", " ").replace("\\ ", " ")
         except OSError:
@@ -133,7 +133,7 @@ def _tracked(folder: pathlib.Path, documents: list[str], checkout: pathlib.Path 
 
     def git(*args: str, stdin: str | None = None) -> str:
         proc = runner(["git", "--no-optional-locks", "-C", str(checkout), *args],
-                      capture_output=True, text=True, timeout=max(0.1, left()), check=False,
+                      capture_output=True, text=True, encoding="utf-8", timeout=max(0.1, left()), check=False,
                       input=stdin)
         return proc.stdout if proc.returncode == 0 else ""
 
