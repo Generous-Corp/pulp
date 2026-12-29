@@ -1786,6 +1786,7 @@
       "pulp/native/surface.hpp"
     ],
     "tools/audio/analysis/include": [
+      "pulp/audio/analysis/audio_aliasing_artifacts.hpp",
       "pulp/audio/analysis/audio_artifacts.hpp",
       "pulp/audio/analysis/audio_assertions.hpp",
       "pulp/audio/analysis/audio_doctor_artifacts.hpp",

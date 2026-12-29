@@ -559,6 +559,54 @@
                 "kind": "option"
               },
               {
+                "name": "--aliasing",
+                "kind": "flag"
+              },
+              {
+                "name": "--sidebands",
+                "kind": "flag"
+              },
+              {
+                "name": "--harmonics",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-hz",
+                "kind": "option"
+              },
+              {
+                "name": "--max-alias-db",
+                "kind": "option"
+              },
+              {
+                "name": "--offset",
+                "kind": "option"
+              },
+              {
+                "name": "--length",
+                "kind": "option"
+              },
+              {
+                "name": "--carrier",
+                "kind": "option"
+              },
+              {
+                "name": "--modulation",
+                "kind": "option"
+              },
+              {
+                "name": "--max-order",
+                "kind": "option"
+              },
+              {
+                "name": "--fft-length",
+                "kind": "option"
+              },
+              {
+                "name": "--max-residual-db",
+                "kind": "option"
+              },
+              {
                 "name": "--json",
                 "kind": "flag"
               },
