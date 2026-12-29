@@ -1707,6 +1707,15 @@ generated DSP and provide actionable retry context.
 using as `FORGE_MODULAR_TOOLCHAIN_ROOT` — CMake refuses a dirty toolchain and
 the next Forge configure fails.
 
+### Repair the carrier before checking gain
+
+In `patch.prepare_and_lint`, route the carrier before calling
+`signal_path.open_gain_stages`. A VCO on the CV jack of Fundamental VCA-1
+with Level at zero needs both repairs in a single pass. Checking gain first
+can leave the corrected audio path silent. When a separate control source
+still feeds CV, preserve the existing abstention for unknown gain laws.
+Run `python3 -B tools/rack/test_signal_path.py` to check both cases.
+
 ### A cable into a CV input carries nothing while its depth control is zero
 
 The patch-side twin of the inert-input case above, and it is worse, because

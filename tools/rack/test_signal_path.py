@@ -585,6 +585,31 @@ def test_prepare_and_lint_repairs_before_judging(inv):
     ]
 
 
+def test_gain_uses_the_repaired_carrier_path(inv):
+    """One response can put the oscillator on the CV jack AND close the VCA."""
+    results = []
+    for label, roles in (("known", inv), ("inferred", inferred_inventory())):
+        for level, expected in ((0, 1.0), (0.42, 0.42)):
+            wrong = voice([{"id": 0, "value": level}])
+            wrong["cables"][0]["inputId"] = 1  # Toy/VCA Level CV
+            fixed, errors = P.prepare_and_lint(wrong, roles)
+            results.append((
+                f"{label} roles: reroute the only carrier and open only a shut gain ({level})",
+                not errors and fixed["cables"][0]["inputId"] == 0
+                and values(fixed, 2).get(0) == expected,
+                f"{fixed} {errors}"))
+    # A real control source still occupies CV. Its gain law is unknown.
+    with_cv = voice([{"id": 0, "value": 0}], [cable(4, 0, 2, 1)])
+    with_cv["modules"].append(mod(4, "LFO"))
+    cables = copy.deepcopy(with_cv["cables"])
+    fixed, errors = P.prepare_and_lint(with_cv, inv)
+    results.append((
+        "CONTROL: an independent LFO stays on CV and the authored zero survives",
+        not errors and fixed["cables"] == cables and values(fixed, 2).get(0) == 0,
+        f"{fixed} {errors}"))
+    return results
+
+
 def test_explain_tells_the_reader_about_a_guessed_role(inv):
     text = P.explain(voice([{"id": 0, "value": 0}]), inferred_inventory())
     clean = P.explain(voice([{"id": 0, "value": 0.5}]), inferred_inventory())
@@ -718,6 +743,7 @@ CASES = [
     test_the_linter_rejects_only_a_cartographed_dead_path,
     test_a_misrouted_carrier_is_a_blocking_error,
     test_prepare_and_lint_repairs_before_judging,
+    test_gain_uses_the_repaired_carrier_path,
     test_explain_tells_the_reader_about_a_guessed_role,
     test_a_repaired_patch_is_stable_under_a_second_pass,
     test_the_rules_reach_real_modules,
