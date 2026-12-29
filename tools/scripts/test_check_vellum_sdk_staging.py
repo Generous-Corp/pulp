@@ -296,6 +296,7 @@ class CheckVellumSdkStagingTests(unittest.TestCase):
 
     def test_release_passes_the_pinned_archive_and_the_built_mode_to_the_gate(self) -> None:
         self.assertIn('check_vellum_sdk_staging.py sdk-staging --lock pulp.lock \\\n'
+                      '              --platform "$MATRIX_PLATFORM" \\\n'
                       '              --expect-ui-from-vellum "$UI_FROM_VELLUM" \\\n'
                       '              --archive "$RUNNER_TEMP/vellum-sdk.tar.gz"', WORKFLOW)
         self.assertIn("s/^PULP_UI_FROM_VELLUM_IN_TREE:BOOL=//p' build-sdk/CMakeCache.txt", WORKFLOW)
