@@ -560,15 +560,20 @@ if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
     endif()
     foreach(_script_bin IN LISTS _script_bins)
         set(_script_args ARTIFACT "${_script_bin}" ${_script_common})
-        # The loader table, when a native scanner for it exists. A static
-        # archive has none; otool/readelf exit non-zero on it, which is a
-        # skip (dependency markers reported UNCHECKED), not a fail.
+        # Static archives have no loader table.
         set(_deps "")
         if(_pra_otool)
-            execute_process(COMMAND "${_pra_otool}" -L "${_script_bin}" OUTPUT_VARIABLE _deps
-                RESULT_VARIABLE _rc ERROR_QUIET)
-            if(NOT _rc EQUAL 0)
-                set(_deps "")
+            file(READ "${_script_bin}" _magic LIMIT 4 HEX)
+            if(_magic MATCHES "^(feedfac[ef]|cefaedfe|cffaedfe|cafebab[ef]|bebafeca|bfbafeca)$")
+                execute_process(COMMAND "${_pra_otool}" -m -L "${_script_bin}"
+                    OUTPUT_VARIABLE _deps RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+                string(FIND "${_deps}" "${_script_bin}:\n" _thin_header)
+                string(FIND "${_deps}" "${_script_bin} (architecture " _fat_header)
+                if(NOT _rc STREQUAL "0" OR NOT _err STREQUAL ""
+                   OR (NOT _thin_header EQUAL 0 AND NOT _fat_header EQUAL 0))
+                    message(FATAL_ERROR
+                        "otool -L failed for ${_script_bin} (exit ${_rc}): ${_err}${_deps}")
+                endif()
             endif()
         elseif(_pra_readelf)
             execute_process(COMMAND "${_pra_readelf}" -d "${_script_bin}" OUTPUT_VARIABLE _deps

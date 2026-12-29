@@ -458,7 +458,7 @@ In that mode `pulp-cpp` loads a Vellum dylib: its GPU recipes link
 keeps that library inside the bundled Vellum SDK
 (`share/pulp/vellum-sdk/<version>/sdk/lib`), not in `lib/`, so `pulp-cli`
 carries a second install rpath to that directory (`tools/cli/CMakeLists.txt`,
-`tools/cli/cmake/PulpCliVellumRuntime.cmake`). The CLI's own install script
+`tools/cmake/PulpVellumRuntime.cmake`). The CLI's own install script
 (`tools/cli/cmake_install.cmake`, the CLI-only staging surface) also copies the
 provider and the Vellum libraries it loads (found by following `otool -L`) to
 that path when they are not already there; `cli-only-install-launches`
