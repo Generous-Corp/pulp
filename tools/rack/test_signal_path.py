@@ -457,6 +457,90 @@ def test_two_audio_inputs_are_an_abstention(inv):
     ]
 
 
+def dual_vca(cv=1, output=0, source="VCO"):
+    inv = inventory()
+    inv["Fundamental"] = {"modules": {"VCA": {
+        "name": "VCA-2", "tags": ["VCA", "Dual"],
+        "inputs": ["Channel 1 exponential CV", "Channel 1 linear CV", "Channel 1",
+                   "Channel 2 exponential CV", "Channel 2 linear CV", "Channel 2"],
+        "roles_in": ["Cv", "Cv", "Audio", "Cv", "Cv", "Audio"],
+        "roles_in_inferred": True,
+        "outputs": ["Channel 1", "Channel 2"], "roles_out": ["Audio", "Audio"],
+        "params": [param(0, "Channel 1 level", 0, 1, 1),
+                   param(1, "Channel 2 level", 0, 1, 1)]}}}
+    doc = patch_of([mod(1, source), dict(mod(2, "VCA"), plugin="Fundamental"),
+                    mod(3, "AUDIO")],
+                   [cable(1, 0, 2, cv), cable(2, output, 3, 0),
+                    cable(2, output, 3, 1)])
+    return doc, inv
+
+
+def test_dual_vca_uses_the_channel_shared_by_cv_and_output():
+    checks = []
+    for cv, output, target in [(0, 0, 2), (1, 0, 2), (3, 1, 5), (4, 1, 5)]:
+        doc, inv = dual_vca(cv, output)
+        expected = copy.deepcopy(doc)
+        expected["cables"][0]["inputId"] = target
+        found = SP.findings(doc, inv)
+        prepared, _ = P.prepare_and_lint(copy.deepcopy(doc), inv)
+        notes = SP.route_carriers_to_signal_inputs(doc, inv)
+        checks.extend([
+            (f"dual VCA CV {cv} has one advisory destination",
+             len(found) == 1 and found[0]["verdict"] == SP.ADVISORY
+             and found[0]["remedy"] == f"move the carrier to in:{target} (Channel {output + 1})",
+             str(found)),
+            (f"dual VCA CV {cv} moves only the carrier and preserves output fan-out",
+             len(notes) == 1 and doc == expected
+             and prepared["cables"] == expected["cables"], f"{doc} {notes}"),
+            (f"CONTROL: corrected dual VCA input {target} needs no more changes",
+             SP.findings(expected, inv) == []
+             and SP.route_carriers_to_signal_inputs(expected, inv) == [],
+             str(expected)),
+        ])
+    return checks
+
+
+def test_dual_vca_abstains_without_a_unique_matching_channel():
+    checks = []
+
+    def unchanged(label, doc, inv, ambiguous=True):
+        original = copy.deepcopy(doc)
+        found = SP.findings(doc, inv)
+        notes = SP.route_carriers_to_signal_inputs(doc, inv)
+        checks.append((f"CONTROL: dual VCA preserves {label}",
+                       doc == original and not notes
+                       and [f["verdict"] for f in found]
+                       == ([SP.UNEVALUATED] if ambiguous else []),
+                       f"{found} {notes}"))
+
+    unchanged("different CV and output channels", *dual_vca(1, 1))
+    unchanged("LFO", *dual_vca(source="LFO"), ambiguous=False)
+    for port in (1, 9):
+        doc, inv = dual_vca()
+        doc["cables"][-1]["outputId"] = port
+        unchanged(f"additional output {port}", doc, inv)
+    doc, inv = dual_vca()
+    doc["cables"].append(cable(1, 0, 2, 0))
+    unchanged("two carriers", doc, inv)
+    doc, inv = dual_vca()
+    doc["cables"].append(cable(1, 0, 2, 9))
+    unchanged("unknown extra input", doc, inv)
+    doc, inv = dual_vca()
+    doc["cables"].append(cable(1, 0, 2, 2))
+    unchanged("occupied signal jack", doc, inv, ambiguous=False)
+    doc, inv = dual_vca()
+    inv["Toy"]["modules"]["VCA"] = inv["Fundamental"]["modules"]["VCA"]
+    doc["modules"][1]["plugin"] = "Toy"
+    unchanged("same layout from another vendor", doc, inv)
+    for key, index, value in [
+            ("roles_in", 5, None), ("roles_out", 1, "Cv"),
+            ("inputs", 1, "Channel 2 linear CV"), ("outputs", 0, "Channel 2")]:
+        doc, inv = dual_vca()
+        inv["Fundamental"]["modules"]["VCA"][key][index] = value
+        unchanged(f"inconsistent {key}", doc, inv)
+    return checks
+
+
 def test_two_carriers_are_an_abstention(inv):
     """`one-carrier`: which cable belongs on the jack is a topology call."""
     two = patch_of(
@@ -711,6 +795,8 @@ CASES = [
     test_a_modulation_source_is_never_treated_as_a_carrier,
     test_frequency_modulation_between_oscillators_is_protected,
     test_two_audio_inputs_are_an_abstention,
+    test_dual_vca_uses_the_channel_shared_by_cv_and_output,
+    test_dual_vca_abstains_without_a_unique_matching_channel,
     test_two_carriers_are_an_abstention,
     test_a_fed_signal_jack_stops_the_rule,
     test_a_dangling_processor_is_not_repaired,

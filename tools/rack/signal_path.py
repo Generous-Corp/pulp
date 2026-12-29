@@ -49,8 +49,10 @@ than consulting a field a later edit could set.
 CONSERVATISM, NAMED. Every abstention below is deliberate and each one has a
 name, because an abstention that is not named reads as a bug:
 
-  `one-audio-input`   Rule B repairs only where the destination has EXACTLY
-        ONE Audio-role input. `Fundamental/Delay` publishes two -- `Mix` and
+  `one-audio-input`   Rule B needs one possible signal jack. On the dual
+        `Fundamental/VCA` the CV and the only cabled output can identify
+        one channel together. Elsewhere the module itself must have a
+        single Audio-role input. `Fundamental/Delay` publishes two -- `Mix` and
         `Audio` -- and `Mix` is a dry/wet control that reads as Audio only
         because MIX sits in the Audio marker table. Choosing between them is
         how a heuristic acquires confident wrong answers.
@@ -501,10 +503,32 @@ def _carrier_cables(patch: dict, inv: dict, module: dict) -> list:
     return out
 
 
+def _dual_vca_target(mod: dict, outputs: set, cv: int) -> int | None:
+    """Require the known two-channel layout and agreement at both ends."""
+    if len(outputs) != 1 or mod.get("outputs") != ["Channel 1", "Channel 2"]:
+        return None
+    if mod.get("inputs") != [
+            "Channel 1 exponential CV", "Channel 1 linear CV", "Channel 1",
+            "Channel 2 exponential CV", "Channel 2 linear CV", "Channel 2"]:
+        return None
+    for i, role in enumerate(("Cv", "Cv", "Audio") * 2):
+        if _role_set(mod.get("roles_in"), i) != {role}:
+            return None
+    if any(_role_set(mod.get("roles_out"), i) != {"Audio"} for i in (0, 1)):
+        return None
+    # Two cables from the same output still select a single channel.
+    if outputs == {0} and cv in (0, 1):
+        return 2
+    if outputs == {1} and cv in (3, 4):
+        return 5
+    return None
+
+
 def _misrouted(patch: dict, inv: dict, module: dict):
     """This module's misrouted-carrier state, or None when not live.
 
-    Returns `(open_audio_inputs, carrier_cables, evidence)`. Live only for a
+    Returns `(open_audio_inputs, carrier_cables, evidence, target)`.
+    A missing target leaves the routing unevaluated. Live only for a
     PROCESSOR: something with an Audio input, an Audio output that is cabled
     onward, and every one of its Audio inputs unfed. A generator -- a VCO, a
     noise source -- has no Audio input and can never reach this, which is why
@@ -527,7 +551,14 @@ def _misrouted(patch: dict, inv: dict, module: dict):
     carriers = _carrier_cables(patch, inv, module)
     if not carriers:
         return None                        # `no-carrier`
-    return sorted(unfed), carriers, role_evidence(mod, "in")
+    target = None
+    if len(carriers) == 1:
+        if (plugin, model) == ("Fundamental", "VCA"):
+            if fed_in <= cv_inputs(mod).keys():
+                target = _dual_vca_target(mod, out_cabled, carriers[0]["inputId"])
+        elif len(unfed) == 1:
+            target = next(iter(unfed))
+    return sorted(unfed), carriers, role_evidence(mod, "in"), target
 
 
 def route_carriers_to_signal_inputs(patch: dict, inv: dict) -> list[str]:
@@ -538,7 +569,7 @@ def route_carriers_to_signal_inputs(patch: dict, inv: dict) -> list[str]:
     cable is moved rather than cut, because the author's intent -- this sound
     goes through this module -- is legible and only the jack is wrong.
 
-    Repairs only the unambiguous case: exactly one Audio input to move to
+    Repairs only the unambiguous case: exactly one eligible Audio input
     (`one-audio-input`) and exactly one carrier to move (`one-carrier`).
     Anything else is reported.
     """
@@ -549,11 +580,11 @@ def route_carriers_to_signal_inputs(patch: dict, inv: dict) -> list[str]:
         state = _misrouted(patch, inv, module)
         if state is None:
             continue
-        unfed, carriers, _ = state
-        if len(unfed) != 1 or len(carriers) != 1:
+        _, carriers, _, target = state
+        if target is None:
             continue
         mod = _module(inv, module["plugin"], module["model"])
-        cable, target = carriers[0], unfed[0]
+        cable = carriers[0]
         was = cable["inputId"]
         cable["inputId"] = target
         notes.append(
@@ -632,14 +663,15 @@ def findings(patch: dict, inv: dict) -> list[dict]:
                     "remedy": f"open {names(chan_shut)} or remove that cable"})
         state = _misrouted(patch, inv, module)
         if state is not None:
-            unfed, carriers, evidence = state
+            unfed, carriers, evidence, target = state
             mod = _module(inv, plugin, model)
             verdict = _Verdict(evidence)
-            jacks = ", ".join(f"in:{i} ({mod['inputs'][i]})" for i in unfed)
+            candidates = unfed if target is None else [target]
+            jacks = ", ".join(f"in:{i} ({mod['inputs'][i]})" for i in candidates)
             wrong = ", ".join(
                 f"in:{c['inputId']} ({mod['inputs'][c['inputId']]})"
                 for c in carriers)
-            ambiguous = len(unfed) != 1 or len(carriers) != 1
+            ambiguous = target is None
             out.append({
                 "check": "carrier-on-modulation-jack",
                 "verdict": (UNEVALUATED if ambiguous
@@ -649,13 +681,13 @@ def findings(patch: dict, inv: dict) -> list[dict]:
                            f"jack, while the signal jack {jacks} is empty and "
                            f"this module's output is cabled onward, so it "
                            f"passes silence"
-                           + (" (more than one candidate, so which cable "
-                              "belongs on which jack is a topology decision "
-                              "rather than a repair)" if ambiguous else
+                           + (" (cannot establish a unique carrier and "
+                              "signal jack)" if ambiguous else
                               "" if verdict.blocking else
                               " (the Audio role here was INFERRED from port "
                               "names, so this is advisory)")),
-                "remedy": f"move the carrier to {jacks}"})
+                "remedy": ("check the intended signal path" if ambiguous
+                           else f"move the carrier to {jacks}")})
     return out
 
 
