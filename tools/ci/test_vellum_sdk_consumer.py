@@ -393,8 +393,15 @@ class AttemptNameTests(unittest.TestCase):
         with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
             vsc.select_run([_run(1)], lambda r: artifacts)
 
+    def test_two_artifacts_of_the_newest_attempt_are_refused(self):
+        artifacts = [self._artifact(1, "-attempt-1"), self._artifact(2, "-attempt-2"), self._artifact(3, "-attempt-2")]
+        with self.assertRaisesRegex(vsc.ResolveError, "none of the newest 1"):
+            vsc.select_run([_run(1)], lambda r: artifacts)
+        with self.assertRaisesRegex(vsc.ResolveError, "found 2"):
+            vsc.pick_artifact(artifacts)
+
     def test_other_names_are_not_the_evidence(self):
-        for suffix in ("-attempt-", "-attempt-0", "-attempt-1-extra", "-attempt-x", "-old"):
+        for suffix in ("-attempt-", "-attempt-0", "-attempt-1-old", "-attempt-x", "-old"):
             with self.subTest(suffix=suffix), self.assertRaises(vsc.ResolveError):
                 vsc.pick_artifact([self._artifact(1, suffix)])
 
