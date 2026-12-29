@@ -619,6 +619,24 @@ TEST_CASE("non-finite parameter writes preserve the last valid state",
     }
 }
 
+TEST_CASE("non-finite audio samples do not poison the delay state",
+          "[character-delay][sanitization]") {
+    Engine delay;
+    configure(delay, Character::clean, 1.0, 0.0, 0.0);
+
+    auto buffers = make_stereo(400);
+    buffers.left[10] = std::numeric_limits<float>::quiet_NaN();
+    buffers.right[10] = std::numeric_limits<float>::infinity();
+    buffers.left[11] = 1.0f;
+    buffers.right[11] = 1.0f;
+    render(delay, buffers);
+
+    CHECK(all_finite(buffers.left));
+    CHECK(all_finite(buffers.right));
+    CHECK(std::abs(buffers.left[58]) < 1e-12f);
+    CHECK(std::abs(buffers.right[58]) < 1e-12f);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 13 — Determinism
 // ═══════════════════════════════════════════════════════════════════════════
