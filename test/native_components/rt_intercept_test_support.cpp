@@ -42,8 +42,7 @@ thread_local int g_lock_forward_depth = 0;
 }
 
 #if defined(__APPLE__)
-extern "C" void pulp_test_set_lock_observer(void (*observer)() noexcept) noexcept
-    __attribute__((weak));
+extern "C" void pulp_test_set_lock_observer(void (*observer)() noexcept) noexcept;
 #endif
 
 RtNoAllocScope::RtNoAllocScope() noexcept { ++g_rt_test_depth; }
@@ -68,8 +67,7 @@ void rt_test_record_lock_attempt() noexcept {
 namespace {
 struct LockObserverInstaller {
     LockObserverInstaller() noexcept {
-        if (pulp_test_set_lock_observer != nullptr)
-            pulp_test_set_lock_observer(rt_test_record_lock_attempt);
+        pulp_test_set_lock_observer(rt_test_record_lock_attempt);
     }
 };
 const LockObserverInstaller g_lock_observer_installer;
