@@ -42,8 +42,8 @@ thread_local int g_lock_forward_depth = 0;
 }
 
 #if defined(__APPLE__)
-extern "C" void pulp_test_set_lock_observer(void (*observer)() noexcept)
-    noexcept __attribute__((weak));
+extern "C" void pulp_test_set_lock_observer(void (*observer)() noexcept) noexcept
+    __attribute__((weak));
 #endif
 
 RtNoAllocScope::RtNoAllocScope() noexcept { ++g_rt_test_depth; }
@@ -73,7 +73,7 @@ struct LockObserverInstaller {
     }
 };
 const LockObserverInstaller g_lock_observer_installer;
-}  // namespace
+} // namespace
 #endif
 
 // The executable override can forward through dyld's interposer. Count that
