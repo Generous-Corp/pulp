@@ -1790,6 +1790,7 @@
       "pulp/audio/analysis/audio_assertions.hpp",
       "pulp/audio/analysis/audio_doctor_artifacts.hpp",
       "pulp/audio/analysis/audio_metrics.hpp",
+      "pulp/audio/analysis/audio_signal_generators.hpp",
       "pulp/audio/analysis/audio_spectrum.hpp",
       "pulp/audio/analysis/latency_evidence.hpp",
       "pulp/audio/analysis/modal_extraction.hpp",
