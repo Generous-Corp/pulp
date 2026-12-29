@@ -1137,7 +1137,7 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
     },
     {
         "include": "pulp/signal/fast_math.hpp",
-        "fingerprint": "sha256:1ec60855acbc4b9fd41b37161c308bc3bf499c231be901222b11bfb1bf75a73e",
+        "fingerprint": "sha256:bff989f1fb76d2fe31073adbee2fe74a31a1e06a7177bed254cbb6ddab22a4d0",
         "disposition": "infrastructure",
         "capability_keys": [],
         "rationale": (
