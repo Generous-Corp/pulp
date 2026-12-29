@@ -263,6 +263,42 @@
       "pulp/events/timer.hpp",
       "pulp/events/volume_detector.hpp"
     ],
+    "core/format/../playback/include": [
+      "pulp/playback/audio_renderer.hpp",
+      "pulp/playback/audio_renderer_limits.hpp",
+      "pulp/playback/automation_cursor.hpp",
+      "pulp/playback/automation_limits.hpp",
+      "pulp/playback/automation_program.hpp",
+      "pulp/playback/automation_recording.hpp",
+      "pulp/playback/buffered_content_source.hpp",
+      "pulp/playback/capture_engine.hpp",
+      "pulp/playback/chord_pattern_renderer.hpp",
+      "pulp/playback/clip_launch.hpp",
+      "pulp/playback/compile_context_registry.hpp",
+      "pulp/playback/compile_executor.hpp",
+      "pulp/playback/dirty_track_resolver.hpp",
+      "pulp/playback/event_compensation.hpp",
+      "pulp/playback/external_sync.hpp",
+      "pulp/playback/generated_event_source.hpp",
+      "pulp/playback/midi_capture_materializer.hpp",
+      "pulp/playback/note_renderer.hpp",
+      "pulp/playback/offline_stretch_artifact.hpp",
+      "pulp/playback/production_class.hpp",
+      "pulp/playback/program.hpp",
+      "pulp/playback/program_compiler.hpp",
+      "pulp/playback/program_identity.hpp",
+      "pulp/playback/program_wire.hpp",
+      "pulp/playback/realtime_stretch_renderer.hpp",
+      "pulp/playback/realtime_stretch_state_bank.hpp",
+      "pulp/playback/recording_commit.hpp",
+      "pulp/playback/recording_coordinator.hpp",
+      "pulp/playback/stable_renderer_shell.hpp",
+      "pulp/playback/tempo_sync.hpp",
+      "pulp/playback/track_automation_program.hpp",
+      "pulp/playback/track_automation_renderer.hpp",
+      "pulp/playback/track_mixer_program.hpp",
+      "pulp/playback/transport.hpp"
+    ],
     "core/format/include": [
       "pulp/format/aax_editor.hpp",
       "pulp/format/aax_effect_gui.hpp",
@@ -3754,6 +3790,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -3933,6 +3970,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -4100,6 +4138,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -12217,6 +12256,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -12392,6 +12432,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -12527,6 +12568,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -18785,6 +18827,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -18952,6 +18995,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -19081,6 +19125,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25435,6 +25480,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25606,6 +25652,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0
@@ -25767,6 +25814,7 @@
           },
           "public_headers": {
             "roots": [
+              "core/format/../playback/include",
               "core/format/include"
             ],
             "generated_include_roots": 0

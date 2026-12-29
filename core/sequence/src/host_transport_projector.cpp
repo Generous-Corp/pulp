@@ -286,6 +286,25 @@ HostTransportProjector::project(const format::ProcessContext& context,
             context.is_playing ? monotonic_ + (range.timeline_tick_end - range.timeline_tick_start)
                                : monotonic_;
         range.bar_start = bar_at_tick(range.timeline_tick_start, meter);
+        // The host described the block's first frame. Every range keeps it only
+        // if it begins in that bar. The first range follows the format adapters:
+        // it allows for a host that derives the bar line from float values, and
+        // keeps any value when the host gave no meter to measure the bar with.
+        // Without the host's beat clock this range's position comes from the
+        // session tempo map, a timeline the host's bar start is not on.
+        if (use_host_beat_clock && context.has_transport(format::TransportField::BarStart) &&
+            std::isfinite(context.bar_start_beats)) {
+            const double into_bar = host_beat_start - context.bar_start_beats;
+            const double bar_length = 4.0 * meter.numerator / meter.denominator;
+            const bool has_meter = context.has_transport(format::TransportField::TimeSignature);
+            const bool in_bar = offset == 0
+                                    ? !has_meter || (into_bar > -1.0e-5 && into_bar < bar_length)
+                                    : into_bar > -1.0e-9 && into_bar < bar_length - 1.0e-9;
+            if (in_bar) {
+                range.host_bar_start_beats = context.bar_start_beats;
+                range.has_host_bar_start = true;
+            }
+        }
         range.tempo_bpm = use_host_beat_clock
                               ? context.tempo_bpm
                               : tempo_map_->tempo_at_tick(range.timeline_tick_start);

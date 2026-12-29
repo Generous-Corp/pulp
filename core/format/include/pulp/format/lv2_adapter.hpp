@@ -163,6 +163,7 @@ struct Lv2TimeUrids {
     LV2_URID time_beats_per_minute = 0;
     LV2_URID time_frame = 0;
     LV2_URID time_speed = 0;
+    LV2_URID time_bar_beat = 0;
 };
 
 /// A `time:Position` object decoded into LV2's own units and conventions.
@@ -189,9 +190,16 @@ struct Lv2TimePosition {
     int32_t beat_unit = 4;      ///< time-signature denominator
     float beats_per_minute = 120.0f;
 
+    bool has_bar_beat = false;
+    /// Set only by the transport latch, from a Position that carried both
+    /// `time:beat` and `time:barBeat`.
+    bool has_bar_start = false;
+    double bar_beat = 0.0;       ///< beats since the bar line
+    double bar_start_beat = 0.0; ///< `beat - bar_beat`, in `beat_unit` beats
+
     [[nodiscard]] bool any() const noexcept {
         return has_speed || has_frame || has_bar || has_beat || has_beats_per_bar ||
-               has_beat_unit || has_beats_per_minute;
+               has_beat_unit || has_beats_per_minute || has_bar_beat;
     }
 };
 

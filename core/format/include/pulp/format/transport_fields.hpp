@@ -18,6 +18,7 @@ enum class TransportField : std::uint8_t {
     Bar,
     HostTime,
     FrameRate,
+    BarStart,
     Count,
 };
 
