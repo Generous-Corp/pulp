@@ -22,6 +22,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <set>
@@ -207,6 +208,20 @@ bool parse_double(const std::string& s, double& out) {
     const double v = std::strtod(s.c_str(), &end);
     if (end != s.c_str() + s.size()) return false;
     out = v;
+    return true;
+}
+
+// Loudness limits are a new numeric surface. Keep the legacy parser above
+// unchanged for the older doctor verbs, but reject empty tokens and ERANGE
+// underflow here instead of silently turning them into zero.
+bool parse_strict_finite_double(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    errno = 0;
+    char* end = nullptr;
+    const double value = std::strtod(s.c_str(), &end);
+    if (end != s.c_str() + s.size() || errno == ERANGE || !std::isfinite(value))
+        return false;
+    out = value;
     return true;
 }
 
@@ -443,17 +458,26 @@ std::string loudness_report_json(const std::string& file,
                                  const LoudnessLimits& limits, int exit_code,
                                  const std::string& reason) {
     auto root = choc::value::createObject("AudioLoudness");
-    root.setMember("schema_version", 1);
-    root.setMember("file", pulp::cli::fsutil::display_input_name(file, false));
-    root.setMember("sample_rate", measurement.sample_rate);
-    root.setMember("channels", static_cast<std::int64_t>(measurement.channels));
-    root.setMember("frames", static_cast<std::int64_t>(measurement.frames));
-    root.setMember("duration_seconds", measurement.duration_seconds);
-    root.setMember("padded_frames", static_cast<std::int64_t>(measurement.padded_frames));
+    root.setMember("schema_version", audio::kDoctorCurveSchemaVersion);
+    const auto display_name = pulp::cli::fsutil::display_input_name(file, false);
+    root.setMember("file", display_name);
+    root.setMember("scenario", display_name);
+    root.setMember("analyzer", "loudness");
+    const bool has_measurement = measurement.sample_rate > 0.0 || measurement.channels > 0 ||
+                                 measurement.frames > 0;
+    if (has_measurement) {
+        root.setMember("sample_rate", measurement.sample_rate);
+        root.setMember("channels", static_cast<std::int64_t>(measurement.channels));
+        root.setMember("frames", static_cast<std::int64_t>(measurement.frames));
+        root.setMember("duration_seconds", measurement.duration_seconds);
+        root.setMember("padded_frames", static_cast<std::int64_t>(measurement.padded_frames));
+    }
     root.setMember("padding_policy", measurement.padding_policy);
     root.setMember("methodology",
                    "BS.1770 gated integrated loudness and LRA via MultiChannelMeter; "
                    "8-phase 129-tap true peak; sample peak over real frames. "
+                   "Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs for supported layouts, "
+                   "with LFE excluded from BS.1770 loudness. "
                    "Only the final partial 100 ms loudness hop is zero-padded, and "
                    "padding never grants eligibility.");
     if (measurement.sample_peak_finite)
@@ -465,16 +489,31 @@ std::string loudness_report_json(const std::string& file,
     if (measurement.true_peak_dbtp.value.has_value())
         root.setMember("true_peak_dbtp", *measurement.true_peak_dbtp.value);
     auto availability = choc::value::createObject("Availability");
-    availability.setMember("sample_peak_dbfs", reading_status(measurement.sample_peak_reading.available, measurement.sample_peak_reading.reason));
-    availability.setMember("integrated_lufs", reading_status(measurement.integrated_lufs.available, measurement.integrated_lufs.reason));
-    availability.setMember("lra_lu", reading_status(measurement.lra_lu.available, measurement.lra_lu.reason));
-    availability.setMember("true_peak_dbtp", reading_status(measurement.true_peak_dbtp.available, measurement.true_peak_dbtp.reason));
+    const auto safe_reason = [&](const std::string& value) {
+        if (file.empty() || display_name == file)
+            return value;
+        std::string sanitized = value;
+        std::size_t offset = 0;
+        while ((offset = sanitized.find(file, offset)) != std::string::npos) {
+            sanitized.replace(offset, file.size(), display_name);
+            offset += display_name.size();
+        }
+        return sanitized;
+    };
+    availability.setMember("sample_peak_dbfs", reading_status(
+        measurement.sample_peak_reading.available, safe_reason(measurement.sample_peak_reading.reason)));
+    availability.setMember("integrated_lufs", reading_status(
+        measurement.integrated_lufs.available, safe_reason(measurement.integrated_lufs.reason)));
+    availability.setMember("lra_lu", reading_status(
+        measurement.lra_lu.available, safe_reason(measurement.lra_lu.reason)));
+    availability.setMember("true_peak_dbtp", reading_status(
+        measurement.true_peak_dbtp.available, safe_reason(measurement.true_peak_dbtp.reason)));
     root.setMember("availability", availability);
     auto limits_json = loudness_limits_json(measurement, limits);
     root.setMember("limits", limits_json.object);
     root.setMember("available", exit_code != kExitCannotMeasure);
     root.setMember("exit_code", exit_code);
-    root.setMember("reason", reason);
+    root.setMember("reason", safe_reason(reason));
     return choc::json::toString(root, false);
 }
 
@@ -521,7 +560,7 @@ int run_loudness(const std::vector<std::string>& args) {
             double parsed = 0.0;
             if (value == nullptr)
                 return false;
-            if (!parse_double(*value, parsed) || !std::isfinite(parsed))
+            if (!parse_strict_finite_double(*value, parsed))
                 return false;
             target = parsed;
             return true;

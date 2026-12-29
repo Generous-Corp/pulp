@@ -152,6 +152,7 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         REQUIRE(r.exit_code == 0);
         CHECK(r.stdout_output.find("--phase") != std::string::npos);
         CHECK(r.stdout_output.find("--reference") != std::string::npos);
+        CHECK(r.stdout_output.find("--loudness") != std::string::npos);
         CHECK(r.stderr_output.find("Unknown") == std::string::npos);
     }
 }
@@ -460,6 +461,9 @@ TEST_CASE("audio validate doctor --loudness reports calibrated LUFS, LRA and tru
     REQUIRE(result.exit_code == 0);
     const auto report = loudness_json(result);
     REQUIRE(report["available"].getBool());
+    REQUIRE(report["schema_version"].getInt64() == 1);
+    REQUIRE(report["analyzer"].getString() == "loudness");
+    REQUIRE(report["scenario"].getString() == wav.filename().string());
     for (const auto field : {"integrated_lufs", "lra_lu", "sample_peak_dbfs", "true_peak_dbtp"})
         REQUIRE(report["availability"][field]["available"].getBool());
     REQUIRE(report["availability"]["integrated_lufs"]["reason"].getString().empty());
@@ -684,8 +688,15 @@ TEST_CASE("audio validate doctor --loudness refuses invalid and malformed reques
     check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--thd"}, "invalid or mixed");
     check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--loudness"}, "duplicate option");
     check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--true-peak-max", "nan"}, "invalid --true-peak-max");
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--true-peak-max", ""}, "invalid --true-peak-max");
+    check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--integrated-lufs-max", "1e-400"}, "invalid --integrated-lufs-max");
     check_refusal({"audio", "validate", "doctor", tone.string(), "--loudness", "--json", "--integrated-lufs-min", "-10", "--integrated-lufs-max", "-20"}, "cannot exceed");
-    check_refusal({"audio", "validate", "doctor", "/nonexistent/loudness-request.wav", "--loudness", "--json"}, "not found");
+    const auto missing = run_pulp({"audio", "validate", "doctor", "/nonexistent/loudness-request.wav", "--loudness", "--json"});
+    REQUIRE(missing.exit_code == 2);
+    const auto missing_report = loudness_json(missing);
+    REQUIRE(missing_report["reason"].getString().find("not found") != std::string::npos);
+    REQUIRE(missing_report["reason"].getString().find("/nonexistent") == std::string::npos);
+    REQUIRE(missing_report["reason"].getString().find("loudness-request.wav") != std::string::npos);
     const auto malformed = temp_wav("loudness-malformed.wav");
     { std::ofstream out(malformed, std::ios::binary); REQUIRE(out.good()); out << "not a WAV"; }
     check_refusal({"audio", "validate", "doctor", malformed.string(), "--loudness", "--json"}, "decode");

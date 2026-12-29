@@ -64,7 +64,10 @@ fn audio_measurements_are_visible_from_both_help_routes() {
         let text = String::from_utf8(output.stdout).expect("utf8");
         assert!(
             text.lines()
-                .any(|line| { line.trim_start().starts_with("audio ") && line.contains("phase") }),
+                .any(|line| {
+                    line.trim_start().starts_with("audio ") && line.contains("phase") &&
+                    line.contains("loudness")
+                }),
             "{flag} hid the audio measurements: {text}"
         );
     }

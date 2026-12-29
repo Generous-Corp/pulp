@@ -2507,6 +2507,9 @@ are omitted. MCP returns the same report in `structuredContent` and sets
 `true_peak_dbtp` when each reading is available. It also reports the sample peak
 as `sample_peak_dbfs`. The `availability` object keeps an `available` flag and
 a reason for every reading, including partial results on exit 2.
+The Doctor envelope also identifies `analyzer: "loudness"` and a basename
+`scenario`, and uses the shared Doctor `schema_version`. By default JSON
+reasons contain the input basename rather than a local absolute path.
 `duration_seconds` and `frames` describe the decoded programme. A final partial
 100 ms hop may be zero-padded for the meter, and `padded_frames` records how
 many zeros were used. Eligibility always uses the real frame count, so a file
@@ -2519,8 +2522,13 @@ even when another measured limit fails, while preserving the failed limit and
 the unavailable reading in the report. Invalid or mixed flags, non-finite or
 contradictory limits, malformed input, and unreadable files also refuse with
 exit 2. With `--json`, every refusal carries `exit_code`, `available`, `reason`,
-and the per-reading availability map. The `methodology` field records the
-analyzers and padding policy separately from the result reason.
+and the per-reading availability map, while unavailable numeric result fields
+are omitted. Empty limit tokens and underflowing values such as `1e-400` are
+invalid and also return exit 2. The `methodology` field records the analyzers,
+default L/R/C/LFE/Ls/Rs/Lrs/Rrs channel mapping, LFE exclusion, and padding
+policy separately from the result reason. A valid WAV whose final frame is
+truncated is refused before decoding, even though the low-level decoder can
+recover complete frames from it.
 Finite float samples above the analyzer contract limit of `1e6` are refused
 before measuring, so sample peak, integrated loudness, LRA, and true peak do not
 disagree. Ordinary above-0 dBFS float samples below that limit remain valid.

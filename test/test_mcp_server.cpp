@@ -4100,6 +4100,8 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
     };
 
     const auto clean = call(R"({"operation":"loudness","file":"capture.wav"})", 0);
+    CHECK(clean["analyzer"].getString() == "loudness");
+    CHECK(clean["scenario"].getString() == "capture.wav");
     for (const auto field : {"integrated_lufs", "lra_lu", "sample_peak_dbfs", "true_peak_dbtp"})
         CHECK(clean["availability"][field]["available"].getBool());
     const auto failed = call(
@@ -4108,6 +4110,9 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
     const auto unknown = call(
         R"({"operation":"loudness","file":"capture.wav","frequencies_hz":[750]})", 2);
     CHECK(unknown["reason"].getString().find("Unknown loudness option") != std::string::npos);
+    const auto empty_limit = call(
+        R"({"operation":"loudness","file":"capture.wav","true_peak_max":""})", 2);
+    CHECK(empty_limit["reason"].getString().find("finite numeric value") != std::string::npos);
     call(R"({"operation":"loudness"})", 2);
 }
 
