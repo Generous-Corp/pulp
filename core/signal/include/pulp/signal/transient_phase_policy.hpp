@@ -103,7 +103,8 @@ public:
         if (history_count_ < kHistory) ++history_count_;
 
         // Silent frames still consume the interval between onset resets.
-        if (refractory_remaining_ > 0) --refractory_remaining_;
+        if (refractory_remaining_ > 0)
+            --refractory_remaining_;
 
         if (history_count_ < 9 || total < 1e-9)
             return SampleType{0};

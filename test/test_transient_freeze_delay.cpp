@@ -567,8 +567,8 @@ TEST_CASE("Phase-4 primitives allocate nothing after prepare",
     REQUIRE(g_alloc_count.load() == before);
 }
 
-TEMPLATE_TEST_CASE("Transient refractory time includes silent frames",
-                   "[transient][refractory]", float, double) {
+TEMPLATE_TEST_CASE("Transient refractory time includes silent frames", "[transient][refractory]",
+                   float, double) {
     TransientPhasePolicyT<TestType> detector;
     typename TransientPhasePolicyT<TestType>::Config config;
     config.fft_size = 256;
@@ -582,13 +582,15 @@ TEMPLATE_TEST_CASE("Transient refractory time includes silent frames",
     };
     for (int run = 0; run < 2; ++run) {
         detector.reset();
-        for (int i = 0; i < 32; ++i) REQUIRE(analyze(0) == 0);
+        for (int i = 0; i < 32; ++i)
+            REQUIRE(analyze(0) == 0);
         REQUIRE(analyze(1) == 1);
         REQUIRE(analyze(0) == 0);
         REQUIRE(analyze(1) == 0);
         REQUIRE(analyze(0) == 0);
         REQUIRE(analyze(1) == 1);
-        for (int i = 0; i < 32; ++i) REQUIRE(analyze(0) == 0);
+        for (int i = 0; i < 32; ++i)
+            REQUIRE(analyze(0) == 0);
         REQUIRE(analyze(1) == 1);
     }
 }

@@ -2402,3 +2402,10 @@ infinite rate into the neutral value instead of the ceiling. Values that divide 
 ## Fast-math header fingerprint refresh
 
 Changes to `pulp/signal/fast_math.hpp`, including denormal handling or other inline implementation fixes, change its reviewed infrastructure fingerprint. Update the matching `REVIEWED_HEADERS` digest in `tools/scripts/agent_capability_registry.py` and regenerate `docs/status/agent-capability-surface/headers/pulp/signal/fast_math.hpp.json`. Keep capability keys empty because this header is reviewed infrastructure.
+
+## Transient reset timing
+
+`pulp/signal/transient_phase_policy.hpp` is reviewed infrastructure. Its
+refractory interval counts every analyzed frame, including silence. Keep the
+float and double onset/reset regression when changing that interval; it does
+not add a generator capability.

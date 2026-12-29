@@ -194,7 +194,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 REVIEWED_HEADERS: list[dict[str, Any]] = [
     {
         'include': 'pulp/signal/transient_phase_policy.hpp',
-        'fingerprint': 'sha256:c5e336268267ce68890f3f3944e7844fa6301b8960e2ac4ed2b7b8c049e2d30d',
+        'fingerprint': 'sha256:888c2696f7f0c4318f98908b5fc0dd2930e3331794b70d74507a08e71ea175a5',
         'disposition': 'infrastructure',
         'capability_keys': [],
         'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
