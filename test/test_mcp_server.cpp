@@ -1074,6 +1074,8 @@ TEST_CASE("MCP tool listing and unknown dispatch stay stable", "[mcp][tools]") {
     require_contains(tools, R"JSON("name":"pulp_audio_waveform")JSON");
     require_contains(tools, R"JSON("name":"pulp_audio_plugin_inspect")JSON");
     require_contains(tools, R"JSON("name":"pulp_audio_render")JSON");
+    require_contains(tools, "stepped-levels:<Hz>");
+    require_contains(tools, "pink-noise:<uint64 seed>");
     require_contains(tools, R"JSON("name":"pulp_audio_compare")JSON");
     require_contains(tools, R"JSON("name":"pulp_gpu_doctor")JSON");
     require_contains(tools, R"JSON("name":"pulp_gpu_probe")JSON");
@@ -2043,6 +2045,7 @@ TEST_CASE("MCP tools/list advertises every tool the dispatcher handles",
         "pulp_audio_render",
         "pulp_audio_scope",
         "pulp_audio_spectrogram",
+        "pulp_audio_validate",
         "pulp_audio_waveform",
         "pulp_build",
         "pulp_compat",
@@ -2109,6 +2112,7 @@ TEST_CASE("MCP tools report required argument errors before side effects", "[mcp
         std::pair{"pulp_audio_read_bundle", "Error: bundle_path is required"},
         std::pair{"pulp_audio_plugin_inspect", "Error: plugin is required"},
         std::pair{"pulp_audio_render", "Error: plugin is required"},
+        std::pair{"pulp_audio_validate", "Pass operation and file as strings"},
         std::pair{"pulp_audio_compare", "Error: reference and candidate are required"},
         std::pair{"pulp_create", "Error: name is required"},
         std::pair{"pulp_docs_search", "Error: query is required"},
@@ -3973,6 +3977,167 @@ TEST_CASE("pulp_inspect_pending_requests returns a project's unconsumed queue",
     REQUIRE(resp.find("already handled") == std::string::npos); // consumed → filtered
 
     fs::remove_all(dir, ec);
+}
+
+TEST_CASE("MCP phase keeps measured failures distinct from missing evidence",
+          "[mcp][tools][audio][phase-doctor]") {
+    const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
+    require_contains(tools, R"("name":"pulp_audio_validate")");
+    require_contains(tools, "frequencies_hz");
+    require_contains(tools, "group_delay_expect");
+
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    using namespace pulp_test::wav;
+    const auto write = [](const std::string& path, int onset) {
+        Bytes samples;
+        for (int i = 0; i < 256; ++i)
+            append_sample(samples, static_cast<std::int16_t>(i == onset ? 8192 : 0));
+        const auto bytes = make_wav(make_format(1u, 1u, 48000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write("dry.wav", 9);
+    const auto call = [&](const std::string& args, int code) {
+        const auto response = handle_request(tool_call("73", "pulp_audio_validate", args));
+        INFO(response);
+        const auto doc = choc::json::parse(response);
+        const auto result = doc["result"];
+        CHECK(result["isError"].getWithDefault<bool>(false) == (code != 0));
+        REQUIRE(result.hasObjectMember("structuredContent"));
+        const auto report = result["structuredContent"];
+        CHECK(report["exit_code"].get<int>() == code);
+        CHECK(report["available"].getBool() == (code != 2));
+        CHECK(report["reason"].getString().empty() == (code == 0));
+        const auto text = choc::json::parse(result["content"][0]["text"].getString());
+        CHECK(choc::json::toString(text) == choc::json::toString(report));
+        return choc::value::Value(report);
+    };
+    const std::string args =
+        R"({"operation":"phase","file":"wet take.wav","reference":"dry.wav","frequencies_hz":[750,3000],"group_delay_expect":7,"group_delay_tolerance":0.01})";
+    for (const int onset : {16, 17, -1}) {
+        write("wet take.wav", onset);
+        const int code = onset < 0 ? 2 : onset == 16 ? 0 : 1;
+        const auto report = call(args, code);
+        const auto point = report["checkpoints"][1];
+        CHECK(point["availability"]["phase_rad"]["available"].getBool() == (code != 2));
+        if (code == 2) {
+            CHECK_FALSE(point.hasObjectMember("group_delay_samples"));
+        } else {
+            CHECK(std::abs(point["group_delay_samples"].get<double>() - (onset - 9)) < 1e-7);
+        }
+    }
+
+    write("wet take.wav", 16);
+    const auto fractional =
+        R"({"operation":"phase","file":"wet take.wav","reference":"dry.wav","frequencies_hz":[750,3000],"group_delay_expect":7.5})";
+    const auto narrow = call(fractional, 1);
+    CHECK(narrow["exit_code"].get<int>() == 1);
+    const auto wide = call(
+        R"({"operation":"phase","file":"wet take.wav","reference":"dry.wav","frequencies_hz":[750,3000],"group_delay_expect":7.5,"group_delay_tolerance":1})",
+        0);
+    CHECK(wide["exit_code"].get<int>() == 0);
+    for (const auto& bad : {R"("channel":0.5)", R"("channel":"0")", R"("group_delay_expet":7)"})
+        call(args.substr(0, args.size() - 1) + "," + bad + "}", 2);
+    call(R"({"operation":"phase","file":"dry.wav","frequencies_hz":[3000]})", 2);
+    call(R"({"operation":"phase","file":"dry.wav","reference":"dry.wav","frequencies_hz":[]})", 2);
+    call(R"({"operation":"phase","file":"dry.wav","reference":"dry.wav","frequencies_hz":["750"]})",
+         2);
+}
+
+TEST_CASE("MCP render accepts offline stimulus requests outside a source tree",
+          "[mcp][tools][audio][phase-doctor]") {
+    TempDir folder;
+    ScopedCurrentPath cwd(folder.path);
+    // Stop before host loading. An installed MCP has no checkout to discover.
+    const auto response = handle_request(tool_call(
+        "74", "pulp_audio_render", R"({"plugin":"unused.clap","input_signal":"impulse:0"})"));
+    require_contains(response, "exactly one of duration_ms / duration_frames");
+}
+
+TEST_CASE("MCP audio handlers use the matched installed sibling outside a source tree",
+          "[mcp][tools][audio][phase-doctor]") {
+#if defined(_WIN32)
+    SKIP("fake extensionless pulp-cpp is only executable on POSIX");
+#else
+    TempDir install;
+    const auto bin = install.path / "bin";
+    std::filesystem::create_directories(bin);
+    const auto mcp = bin / "pulp-mcp";
+    const auto sibling = bin / "pulp-cpp";
+    {
+        std::ofstream script(sibling);
+        script
+            << "#!/bin/sh\n"
+            << "manifest=''\n"
+            << "out=''\n"
+            << "prev=''\n"
+            << "for arg in \"$@\"; do\n"
+            << "  if [ \"$prev\" = \"--manifest\" ]; then manifest=\"$arg\"; fi\n"
+            << "  if [ \"$prev\" = \"--out\" ]; then out=\"$arg\"; fi\n"
+            << "  prev=\"$arg\"\n"
+            << "done\n"
+            << "case \"$2\" in\n"
+            << "  render) printf '%s\\n' '{\"schema_version\":1,\"source\":\"installed-sibling\"}' "
+               "> \"$manifest\"; : > \"$out\" ;;\n"
+            << "  validate) printf '%s\\n' "
+               "'{\"schema_version\":1,\"exit_code\":0,\"available\":true,\"reason\":\"\","
+               "\"analyzer\":\"group_delay\",\"source\":\"installed-sibling\"}' ;;\n"
+            << "esac\n"
+            << "exit 0\n";
+    }
+    std::filesystem::permissions(sibling,
+                                 std::filesystem::perms::owner_exec |
+                                     std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::add);
+    struct ScopedAudioCli {
+        explicit ScopedAudioCli(const std::filesystem::path& path) {
+            configure_audio_cli_executable(path.string());
+        }
+        ~ScopedAudioCli() {
+            configure_audio_cli_executable("");
+        }
+    } configured(mcp);
+
+    TempDir folder;
+    ScopedCurrentPath cwd(folder.path);
+    // This must exercise the production empty-project-root fallback. The
+    // staged path supplies only the MCP launch identity, not a pre-resolved CLI.
+    REQUIRE(find_project_root().empty());
+    const auto render = handle_request(tool_call(
+        "90", "pulp_audio_render",
+        R"JSON({"plugin":"unused.clap","duration_frames":8,"input_signal":"impulse:0"})JSON"));
+    require_contains(render, "installed-sibling");
+    REQUIRE(render.find("\"isError\":true") == std::string::npos);
+
+    const auto phase = handle_request(tool_call(
+        "91", "pulp_audio_validate",
+        R"JSON({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750]})JSON"));
+    require_contains(phase, "installed-sibling");
+    REQUIRE(phase.find("\"isError\":true") == std::string::npos);
+
+    std::filesystem::remove(sibling);
+    const auto missing = handle_request(tool_call(
+        "92", "pulp_audio_validate",
+        R"JSON({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750]})JSON"));
+    require_contains(missing, "binary-missing");
+    require_contains(missing, "was not found");
+#endif
+}
+
+TEST_CASE("pulp_audio_render preserves a rejected stimulus as a typed measurement error",
+          "[mcp][tools][audio][stimuli]") {
+    CliProjectRoot project(built_cli());
+    ScopedCurrentPath cwd(project.path());
+    const auto response = handle_request(tool_call(
+        "89", "pulp_audio_render",
+        R"JSON({"plugin":"unused.clap","duration_frames":4800,"input_signal":"pink-noise:"})JSON"));
+    require_contains(response, R"JSON("isError":true)JSON");
+    require_contains(response, R"JSON("exit_code":2)JSON");
+    require_contains(response, "invalid --input-signal");
 }
 
 TEST_CASE("pulp_audio_render validates its latency arguments before shelling out",

@@ -21,7 +21,27 @@ namespace pulp::cli {
 // out of silence, and a tone whose period is a whole number of samples is
 // ambiguous (delays one period apart look identical). Broadband, aperiodic
 // stimuli are what the probe policies need.
-enum class AudioRenderInputKind { Silence, Sine, Wav, Noise, Impulse };
+enum class AudioRenderInputKind {
+    Silence,
+    Sine,
+    Wav,
+    Noise,
+    Impulse,
+    Step,
+    Burst,
+    SteppedLevels,
+    LogSweep,
+    Multitone,
+    PinkNoise
+};
+
+struct AudioRenderStimulus {
+    std::uint64_t seed = 0;
+    int onset = 0;
+    int length = 0;
+    std::vector<double> hz;
+    std::vector<float> amplitudes;
+};
 enum class AudioRenderWavFormat { Int16, Int24, Float32 };
 
 /// How `--latency-report` turns the render into a delay measurement.
@@ -77,6 +97,7 @@ struct ParseAudioRenderResult {
 
     AudioRenderInputKind input_kind = AudioRenderInputKind::Silence;
     std::string input_wav;
+    AudioRenderStimulus stimulus;
     double sine_hz = 0.0;
     double sine_dbfs = -6.0;
     std::uint64_t noise_seed = 1;      ///< `--input-signal noise[:<seed>]`.

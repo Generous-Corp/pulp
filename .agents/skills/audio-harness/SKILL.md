@@ -5,6 +5,11 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work �
 
 # Audio harness (observability + validation)
 
+| Agent question | First command | Limit |
+|---|---|---|
+| How do I excite a plug-in? | `pulp audio render --help` → `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
+| Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
+
 ## Paired plugin measurements
 
 `pulp bench ab|fairness|report|env|controls` supplies an experimental coordinator
@@ -44,9 +49,9 @@ It lives in **two** places, and the split is load-bearing:
   assertions, artifacts, and the FFT spectrum analyzers. It knows nothing about
   `Processor`, so the shipped `pulp audio validate …` CLI links it directly
   without pulling in any `test/` library.
-- **`test/support/`** — the layers that need a `Processor`: signal generators,
-  `RenderScenario`, contracts, and the scenario-driven Doctor wiring. Test-only;
-  links the lib above.
+- **`test/support/`** holds event scripts, `RenderScenario`, contracts and
+  scenario-driven Doctor tests that need a `Processor`. They link the analysis
+  library above.
 
 The analysis target also owns the deterministic modal-extraction compiler
 (`modal_extraction.hpp`). It is offline-only: validate finite,
@@ -89,7 +94,7 @@ signal generators → scenarios → contracts → doctor
 | Doctor artifacts | `<pulp/audio/analysis/audio_doctor_artifacts.hpp>` | lib | `write_response_artifact()` / `write_thd_artifact()` / `write_phase_artifact()` + the JSON serializers (`phase_curve_to_json`); `kDoctorCurveSchemaVersion`. |
 | Latency evidence | `<pulp/audio/analysis/latency_evidence.hpp>` | lib | Delayed-null + impulse-marker latency policies as pure functions (see *Proving reported latency*). |
 | Images | `<pulp/audio/analysis/spectrogram_raster.hpp>`, `<pulp/audio/analysis/waveform_raster.hpp>` | lib | **Display only, never a gate.** Streaming peak-hold STFT grid → RGBA (linear/log/HTK-mel axis, fixed palette, ticks, 5x7 footer font) and `WaveformOverview` level → columns with clip flags; what `pulp audio spectrogram` / `pulp audio waveform` draw and the Quality Lab attaches under `advisory.artifacts`. Every stage is a pure function; nothing reads pixels back into a verdict. |
-| Generators | `"support/audio_test_signals.hpp"`, `"support/audio_signal_generators.hpp"` | test | Deterministic stimulus: sine/square/saw, impulse(+train), step, DC, multi-sine, swept sine, seeded white/pink/brown noise, stepped automation + MIDI note scripts. No clocks, no `random_device`. |
+| Generators | `<pulp/audio/analysis/audio_signal_generators.hpp>` | lib | Step, burst, stepped levels, swept sine, multi-sine, impulse train, square, saw and seeded noise. Test support adds sine helpers, MIDI and parameter event scripts. |
 | Reverb | `"support/reverb_metrics.hpp"` | test | `t60_schroeder` / `band_t60` (Schroeder backward integration, T20-extrapolated), `echo_density_curve` / `mixing_time_seconds` (Abel & Huang), `range_rms`, `band_energy`. Header-only; measures a reverberant DECAY, which is why it is not in the analysis lib (see *Measuring a reverb* below). |
 | Scenarios | `"support/render_scenario.hpp"` | test | `RenderScenario` builder over HeadlessHost (factory, sample rate, block size, channels, duration, input/MIDI/param scripts); `render()` → `ScenarioResult`. `run_matrix()` (SR × block sweeps) + `assert_block_partition_invariant()`. |
 | Contracts | `"support/audio_contracts.hpp"` | test | `AudioContract` — a named claim + scenario + accumulated `CheckResult`s; failures read `contract '<name>': ...`. Family helpers `expect_{passthrough,silence_preserved,tone,finite_and_unclipped}`. |
@@ -874,10 +879,10 @@ offline render path below.
 --duration-frames <n>)` is the scenario-driven counterpart to `validate`: it
 loads an explicit plugin bundle through `pulp::host::PluginSlot` (the generic CLI
 has no registered factory, so a bundle is the only offline render source),
-drives it block-by-block from declarative flags, writes an int16 WAV, and emits
+drives it block-by-block from declarative flags, writes a WAV (default int16), and emits
 the same `pulp::audio-analysis` metrics JSON as `validate summarize --json`
 (`--manifest <file>` / `--json`). No DAW, no audio device. Drive it with
-`--input-signal silence|sine:<hz>[,<dbfs>]` or `--input <file.wav>` (used as-is
+`--input-signal <spec>` or `--input <file.wav>` (used as-is
 at `--sample-rate` — no resampling), `--param <id>=<value>[@frame]`, and
 `--midi note:<note>,<vel>,<on>[,<off>]`.
 

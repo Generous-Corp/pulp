@@ -2397,7 +2397,8 @@ pulp audio scope --input-wav tone.wav --window 2048 [--json scope.json] [--png s
 pulp audio spectrogram <file> --png <out.png> [--fft 2048 --hop 512 --window hann --scale linear|log|mel --db-range 90 --start s --end s --channel n --width px --height px --json <sidecar> --absolute-paths]
 pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --width px --height px --select a,b --json <sidecar> --absolute-paths]
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
-pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>]
+pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
+pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
 pulp audio validate compare <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
@@ -2457,7 +2458,7 @@ same mistake as reading it as a pass.
 | `spectrogram` | Display-only spectrogram PNG of an audio file (STFT over memory-mapped windows, linear/log/mel axis, fixed palette, burned-in footer) with a `pulp.audio.image.v1` sidecar. Exit `2` when there is nothing to render |
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
-| `validate doctor` | Offline Audio Doctor over a WAV: THD/THD+N (`--thd`) and/or spectrum magnitude at checkpoints (`--response`); writes a JSON curve artifact |
+| `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. |
 | `validate compare` | Sample-residual (null) verdict between two WAVs; exits nonzero past tolerance. `--mode spectral` currently applies a looser default tolerance to the same residual (a true spectral-distance metric is a later slice) |
 | `validate assert` | Re-check a stored `assertions.json` (or an `audio-run/` dir holding one); exits nonzero on any failing assertion |
 | `compare` | Advisory, agent-facing before/after judgment between two WAVs (measure → compare → judge). Delegates to the opt-in [Audio Quality Lab](../guides/audio-quality-lab.md) tool (no DSP links into the CLI); level-matches, runs one `--profile` axis (`tonal-balance` \| `added-hf` \| `noise-roughness` \| `graininess` \| `stereo-width` \| `transient-integrity`), prints a typed evidence envelope + verdict. Exits nonzero **only** when it could not measure (invalid), never for a judgment — distinct from the pass/fail `validate compare` gate. Prints an install hint + exit 1 when the tool is absent |
@@ -2467,6 +2468,38 @@ same mistake as reading it as a pass.
 Useful `excerpt-find` flags: `--text`, `--input`, `--model`, `--recursive`, `--top`, `--window-ms`, `--hop-ms`, `--min-score`, `--max-candidates-per-file`, `--bundle-out`, `--dry-run`. Inputs are WAV files or directories of WAV files today; unsupported files are reported as skipped. The `model`/`excerpt-find`/`read-bundle` subcommands accept `--json` for machine-readable output.
 
 The `validate` subcommands are the offline analysis CLI over captured audio. They analyze decoded WAV files and re-check `assertions.json` manifests (or directories containing one) with the reusable `pulp::audio-analysis` library — they do **not** instantiate a plugin (the generic CLI is not tied to a `Processor`; controlled-stimulus render is the test-side `RenderScenario`). The `assertions.json` schema is a `{"schema_version", "assertions": [...]}` document where each entry names a `check` (`not_silent`, `silent`, `no_nan_inf`, `peak_below`, `frequency_near`), a `file` (relative to the JSON), and the check's named tolerance.
+
+**Measure the delay of a filter at several frequencies**
+
+Render a broadband impulse through the filter. Keep the dry impulse and
+the wet response aligned on the same timeline. Include the tail in both
+files. Match sample rate, frame count (2 to 524288) and channel count.
+Select the same zero-based channel on each side, default 0.
+
+```sh
+pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --group-delay-expect 7 --group-delay-tolerance 0.01 --json
+```
+
+This checks for seven samples of lag at both frequencies. Omit the
+expectation to measure without applying a limit. The tolerance defaults to
+0.01 samples and applies to absolute delay error at every checkpoint.
+In MCP, call `pulp_audio_validate` with
+`{"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750,6000],"group_delay_expect":7,"group_delay_tolerance":0.01}`.
+
+The Doctor returns the requested `checkpoints` only. The `curve` array is
+empty. Ask for 1 to 128 frequencies between DC and Nyquist. Each point
+includes the requested `hz` and the nearest FFT bin `measured_hz`. The FFT
+uses a rectangular window and pads both records to a power of two at least
+twice their length. Keep absolute group delay below half that FFT size for
+unambiguous phase. A common delay cancels in the output/input ratio.
+
+Read `availability` for each measurement. Weak reference or output energy
+and transfer bins more than 60 dB below the peak can leave a gap. A gap
+prevents unwrapping `phase_rad` from DC, even where delay in samples and
+seconds is still valid. A failed expectation returns 1 and retains the
+numbers. Missing evidence returns 2 with a reason. Unavailable readings
+are omitted. MCP returns the same report in `structuredContent` and sets
+`isError` for both nonzero outcomes.
 
 `sampler-mip build` is an offline asset-production command for strict ranged
 WAV and uncompressed AIFF/AIFF-C sources. It rejects inputs or decoded outputs
@@ -2497,7 +2530,25 @@ Routing tools should read `PluginSlot::info()` after loading. Even when the ID m
 
 `plugin-inspect` and `render` load arbitrary vendor code only in disposable child processes with bounded timeouts. This is crash/hang containment, not a security sandbox for malicious software. `plugin-inspect` is the discovery step; its parameter IDs and plain-domain ranges feed `render`.
 
-`render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal silence|sine:<hz>[,<dbfs>]|noise[:<seed>]|impulse[:<frame>]` or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
+`render` takes an explicit `--plugin <bundle>`, drives it through `pulp::host::PluginSlot` block-by-block, writes a WAV, and emits the same `pulp::audio-analysis` metrics JSON as `validate summarize --json` (`--manifest <file>` to a file, `--json` to stdout). Drive it with `--input-signal` (below) or `--input <file.wav>`, `--param <id>=<value>[@frame]`, and `--midi note:<note>,<vel>,<on>[,<off>]`. Use `--warmup-ms`, repeatable `--initial-param <id>=<value>`, and `--settle-ms` when asynchronous initialization or parameter smoothing must finish before capture; AU defaults are conservative but configurable. `--tail-ms` continues with silent input, and `--wav-format float32` avoids analysis quantization.
+
+Choose one `--input-signal` or the identical MCP `pulp_audio_render.input_signal`.
+The original choices are `silence`, `sine:<hz>[,<dbfs>]`, `noise[:<seed>]` and
+`impulse[:<frame>]`. For the following inputs use zero-based frame positions,
+frequencies above zero and below Nyquist, and −200 to 0 dBFS peak per component.
+
+| Example | What reaches the plug-in |
+|---|---|
+| `step:240,-12` | DC starting at frame 240 |
+| `burst:1000,240,480,-12` | 1 kHz sine from phase zero for 480 frames starting at 240. Fit at least two frames inside the render. |
+| `stepped-levels:1000,-36,-6,-36` | Phase-continuous sine across 2–127 levels. The stimulus frame count must divide evenly among levels. |
+| `log-sweep:20,18000,-18` | Exponential sine over the stimulus, at least two frames, distinct endpoints |
+| `multitone:250,-20,1000,-20,4000,-20` | Raw sum of 2–64 distinct frequency and level pairs. Leave headroom. |
+| `twin-tone:60,-12,7000,-24` | Exactly two distinct tones, individually scaled |
+| `pink-noise:42` | Filtered noise, scale 0.5, independent channel streams from a required unsigned 64-bit seed. Peak is unbounded by the scale. |
+
+Use `--duration-frames` for exact boundaries. Tail frames are silent at the
+input. The latency proof still uses the original noise or impulse policies.
 
 **`--param` and `--initial-param` values are in the PLAIN parameter domain** (the parameter's native `min..max`), **not normalized `[0,1]`**. An `@frame` suffix on `--param` delivers the change sample-accurately (LV2 control ports remain block-rate by format contract). For CLAP instruments without an audio input, `render` selects zero input channels automatically when the input signal is silence. This includes MIDI-only renders. An explicit `--in-channels` or an audio source still has to match the plug-in. Use `--in-channels 0` to request a zero-input render explicitly.
 

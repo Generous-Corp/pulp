@@ -28,6 +28,10 @@ exit code. Verify strict import against a Vellum CLI that provides
 
 ## Silent validation
 
+Keep `--input-signal` and MCP `input_signal` in sync. Validate time and
+frequency fields after resolving duration and rate so flag order is immaterial.
+Keep legacy noise on its original sequence when adding seeded generators.
+
 Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
@@ -4409,6 +4413,12 @@ has to tell "your plugin is bad" from "I could not measure your plugin" — thos
 call for different responses, and collapsing both into 1 destroys the
 distinction the analyzers went to some trouble to draw. New verbs that wrap a
 refusing analyzer should follow the same mapping.
+
+For paired measurements, keep `audio validate doctor --phase` and
+`pulp_audio_validate` on the same Doctor report. Preserve `exit_code` and
+each reading's availability on failures. A gap can invalidate unwrapped
+phase while leaving usable group delay. Test both gates, the top-level help
+path and MCP from a directory outside the checkout.
 
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from

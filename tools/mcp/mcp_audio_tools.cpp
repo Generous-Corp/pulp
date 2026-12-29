@@ -6,6 +6,8 @@
 #include "mcp_tools.hpp"
 #include "mcp_tools_internal.hpp"
 
+#include <choc/text/choc_JSON.h>
+#include <pulp/platform/child_process.hpp>
 #include <pulp/tools/audio/excerpt_service.hpp>
 #include <pulp/tools/audio/model_store.hpp>
 #include <pulp/tools/audio/service.hpp>
@@ -15,15 +17,35 @@
 #include <charconv>
 #include <cmath>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 
 namespace pulp_mcp {
 
 namespace {
+
+std::mutex audio_cli_executable_mutex;
+fs::path audio_cli_executable;
+
+// The installed pair works from an ordinary audio directory. Inside a source
+// tree keep the existing project-local binary selection and missing-CLI error.
+// Tests may provide the launch identity, but the project-root decision must
+// still run through the same production path.
+fs::path audio_cli_path() {
+    fs::path process_executable;
+    {
+        std::lock_guard lock(audio_cli_executable_mutex);
+        process_executable = audio_cli_executable.empty() ? current_process_executable_path()
+                                                          : fs::path(audio_cli_executable);
+    }
+    const auto root = find_project_root();
+    return root.empty() ? sibling_pulp_cpp_path(process_executable) : source_build_cli_path(root);
+}
 
 // A run that was meant to write an artifact and did not. A non-zero exit keeps
 // its own code; a clean exit that still wrote nothing is `missing-artifact`.
@@ -45,6 +67,11 @@ std::string missing_artifact_result(const ExecResult& run, const std::string& la
 }
 
 } // namespace
+
+void configure_audio_cli_executable(std::string executable_path) {
+    std::lock_guard lock(audio_cli_executable_mutex);
+    audio_cli_executable = std::move(executable_path);
+}
 
 std::string handle_audio_model_status(const std::string& /*params_json*/) {
     auto status = pulp::tools::audio::query_model_status();
@@ -428,11 +455,118 @@ std::string handle_audio_plugin_inspect(const std::string& params_json) {
     return json_tool_payload(normalized);
 }
 
-std::string handle_audio_render(const std::string& params_json) {
-    auto root = find_project_root();
-    if (root.empty()) {
-        return "{\"content\":[{\"type\":\"text\",\"text\":\"Error: not in a Pulp project\"}]}";
+namespace {
+
+std::string validation_refusal(const std::string& reason) {
+    return json_tool_payload(R"({"schema_version":1,"exit_code":2,"available":false,"reason":)" +
+                                 json_string(reason) + "}",
+                             true);
+}
+
+// Pass argv directly so filenames and diagnostics never change the JSON stream.
+std::string run_audio_validation(const std::vector<std::string>& arguments) {
+    const auto cli = audio_cli_path();
+    if (auto missing = missing_binary_result(cli, "pulp CLI"))
+        return *missing;
+    pulp::platform::ProcessOptions options;
+    options.timeout_ms = 120000;
+    options.max_output_bytes = 4 << 20;
+    const auto run = pulp::platform::ChildProcess::run(cli.string(), arguments, options);
+    if (!run.timed_out && !run.output_limit_exceeded && !run.was_cancelled && run.exit_code >= 0 &&
+        run.exit_code <= 2) {
+        try {
+            const auto report = choc::json::parse(run.stdout_output);
+            if (report.isObject() && report["exit_code"].isInt() &&
+                report["exit_code"].get<int>() == run.exit_code && report["available"].isBool() &&
+                report["reason"].isString())
+                return json_tool_payload(choc::json::toString(report, false), run.exit_code != 0);
+        } catch (const std::exception&) {
+            // A missing or stale CLI may emit plain help instead of a measurement.
+        }
     }
+    CommandFailure error;
+    error.code = run.timed_out               ? "cli-timeout"
+                 : run.output_limit_exceeded ? "cli-output-limit"
+                                             : "invalid-cli-output";
+    error.message = "No matching audio validation report. Check the CLI version and arguments";
+    error.binary = cli;
+    error.exit_code = run.exit_code;
+    error.stderr_text = run.stderr_output;
+    return command_error_result(error);
+}
+
+bool audio_number(const choc::value::ValueView& v) {
+    return (v.isFloat() || v.isInt()) && std::isfinite(v.get<double>());
+}
+
+std::string validate_phase(const choc::value::Value& params, const std::string& file) {
+    const auto ref = params["reference"];
+    if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
+        ref.getString().find('\0') != std::string_view::npos)
+        return validation_refusal("Use reference for the dry file path");
+    const auto frequencies = params["frequencies_hz"];
+    if (!frequencies.isArray() || frequencies.size() == 0 || frequencies.size() > 128)
+        return validation_refusal("Supply frequencies_hz as an array of 1 to 128 numbers");
+    std::string list;
+    for (const auto hz : frequencies) {
+        if (!audio_number(hz))
+            return validation_refusal("Each frequency must be a finite number");
+        if (!list.empty())
+            list += ',';
+        list += choc::json::toString(hz, false);
+    }
+    std::vector<std::string> args{"audio",
+                                  "validate",
+                                  "doctor",
+                                  file,
+                                  "--json",
+                                  "--reference",
+                                  std::string(ref.getString()),
+                                  "--phase",
+                                  list};
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
+        if (key == "operation" || key == "file" || key == "reference" || key == "frequencies_hz")
+            return;
+        if (key != "channel" && key != "group_delay_expect" && key != "group_delay_tolerance") {
+            error = "Unknown phase option: " + std::string(key);
+            return;
+        }
+        if (!audio_number(value) || (key == "channel" && !value.isInt())) {
+            error = "Expected a numeric value for " + std::string(key) + " and an integer channel";
+            return;
+        }
+        auto flag = "--" + std::string(key);
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        args.push_back(flag);
+        args.push_back(choc::json::toString(value, false));
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+    return run_audio_validation(args);
+}
+
+} // namespace
+
+std::string handle_audio_validate(const std::string& params_json) {
+    choc::value::Value params;
+    try {
+        params = choc::json::parse(params_json);
+    } catch (const std::exception&) {
+        return validation_refusal("Pass an object with operation and file");
+    }
+    if (!params.isObject() || !params["file"].isString() || !params["operation"].isString())
+        return validation_refusal("Pass operation and file as strings");
+    const std::string file(params["file"].getString());
+    if (file.empty() || file.front() == '-' || file.find('\0') != std::string::npos)
+        return validation_refusal("Pass the captured file path in file");
+    const auto operation = params["operation"].getString();
+    if (operation == "phase")
+        return validate_phase(params, file);
+    return validation_refusal("Unsupported operation. See pulp_audio_validate in tools/list");
+}
+
+std::string handle_audio_render(const std::string& params_json) {
 
     auto plugin = extract_string(params_json, "plugin");
     if (plugin.empty()) {
@@ -537,7 +671,8 @@ std::string handle_audio_render(const std::string& params_json) {
     const bool want_latency = has("latency") && extract_bool(params_json, "latency", false);
     const auto latency_path = (temp_dir / "latency.json").string();
 
-    std::string cmd = shell_quote(source_build_cli_path(root).string()) + " audio render";
+    const auto cli = audio_cli_path();
+    std::string cmd = shell_quote(cli.string()) + " audio render";
     cmd += " --plugin " + shell_quote(plugin);
     cmd += " --out " + shell_quote(out);
     cmd += " --manifest " + shell_quote(manifest_path);
@@ -574,7 +709,7 @@ std::string handle_audio_render(const std::string& params_json) {
     // exiting nonzero while still writing a perfectly well-formed report. Reading
     // only the artifact would report a DISPROVEN latency to the agent as a
     // success — the exact conflation this proof exists to prevent.
-    if (auto missing = missing_binary_result(source_build_cli_path(root), "pulp CLI"))
+    if (auto missing = missing_binary_result(cli, "pulp CLI"))
         return *missing;
     const auto run = exec_with_status(cmd);
     const auto& output = run.output;
@@ -584,12 +719,11 @@ std::string handle_audio_render(const std::string& params_json) {
     std::error_code ec;
     fs::remove_all(temp_dir, ec);
 
-    if (manifest_json.empty()) {
-        std::string message = "Error: pulp audio render did not write a metrics manifest";
-        if (!output.empty())
-            message += "\n" + output;
-        return arg_error(message);
-    }
+    // Invalid stimuli stop before a manifest exists. Preserve CLI status 2
+    // and the diagnostic in the same typed error as other audio probes.
+    if (manifest_json.empty())
+        return missing_artifact_result(run, "pulp audio render", "did not write a metrics manifest",
+                                       cli);
 
     std::string normalized_json;
     std::string parse_error;

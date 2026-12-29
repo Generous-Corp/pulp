@@ -143,6 +143,11 @@ Consequences to keep in step when touching this:
   the number of LINES it takes to say so — naming installed jacks adds lines,
   and ranking on those would rate a patch worse for every jack we managed to
   name.
+- A preflight rejection reserves an evidence directory before any model call.
+  In `test_acid_preflight.py`, use `_generate` for fixture calls. It sets a
+  temporary `FORGE_ATTEMPT_DIR` for just that call. To check isolation, point
+  the outer variable at a regular file and run the suite. A direct call would
+  fail at directory creation or write test attempts into the user's library.
 - `keep_attempt` is **not** gated on `FORGE_ATTEMPT_DIR` any more. It was, and
   nothing but `prove_idioms.sh` ever set it, so every app build kept nothing
   while the log claimed otherwise. The default is a stamped per-pid directory
@@ -350,6 +355,13 @@ quotes, so a `#` inside either is not a comment.
   silence however hard its envelope fires — and the gate's advice used to say
   "its CV never rose", which sent five attempts to re-trigger an envelope that
   had been firing the whole time.
+- On `Fundamental/VCA`, channel 1 uses CV inputs 0 and 1, signal input 2
+  and output 0. Channel 2 uses CV inputs 3 and 4, signal input 5 and
+  output 1. With both signal inputs empty, `signal_path.py` can move one
+  audio carrier from CV when the inventory confirms this layout and the
+  only cabled output selects that same channel. Splitting one output
+  between two interface inputs still selects one channel. Check stereo
+  separately on the rendered audio.
 
 ## Audibility has three answers, and `sounds()` no longer exists
 
@@ -1706,6 +1718,15 @@ generated DSP and provide actionable retry context.
 **Generation writes into the pack**, so never run it inside a checkout you are
 using as `FORGE_MODULAR_TOOLCHAIN_ROOT` — CMake refuses a dirty toolchain and
 the next Forge configure fails.
+
+### Repair the carrier before checking gain
+
+In `patch.prepare_and_lint`, route the carrier before calling
+`signal_path.open_gain_stages`. A VCO on the CV jack of Fundamental VCA-1
+with Level at zero needs both repairs in a single pass. Checking gain first
+can leave the corrected audio path silent. When a separate control source
+still feeds CV, preserve the existing abstention for unknown gain laws.
+Run `python3 -B tools/rack/test_signal_path.py` to check both cases.
 
 ### A cable into a CV input carries nothing while its depth control is zero
 

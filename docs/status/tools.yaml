@@ -120,7 +120,7 @@ tools:
   category: audio
   use_when: Render a plugin bundle offline — no DAW, no audio device — to a WAV + metrics.
   invocation: pulp audio render --help
-  inputs: A plugin bundle + declarative scenario flags (--param values are PLAIN domain, not normalized).
+  inputs: A plugin bundle with plain --param values and a WAV or --input-signal (silence, sine, noise, impulse, step, burst, stepped-levels, log-sweep, multitone, twin-tone or explicitly seeded pink-noise).
   outputs: An int16/int24/float32 WAV + metrics JSON matching `validate summarize --json`.
   availability: always
   skill: audio-harness
@@ -158,17 +158,16 @@ tools:
   docs: reference/cli.md
   blind_spots: Display only. Peaks are 8-bit WaveformOverview values, so anything under 1/127 of full scale is flat, and a column folds thousands of samples into one min/max pair. The sidecar's true_peak is a sample peak, not an oversampled inter-sample peak.
 - name: audio-validate
-  path: tools/cli/cmd_audio.cpp
+  path: tools/cli/cmd_audio_validate.cpp
   category: audio
-  use_when: Prove what a plugin actually emitted — summarize, diagnose, compare, or gate a WAV.
-  invocation: pulp audio validate summarize <out.wav> [--json]
-  inputs: A rendered WAV (see `pulp run --audio-capture-rolling` for steady-state capture) or an artifact
-    bundle.
-  outputs: 'summarize: metrics; doctor: response/THD; compare: deterministic pass/fail null/spectral gate;
-    assert: assertions.json verdicts.'
+  use_when: Measure transfer phase and group delay with --phase and --reference, or MCP pulp_audio_validate (operation phase). Also summarize, compare or gate offline audio.
+  invocation: pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase 750,6000 --json
+  inputs: A rendered WAV or an artifact bundle. Phase needs matching dry input and wet output files.
+  outputs: Metrics, Audio Doctor measurements, comparison or assertion verdicts. Check exit_code and per-reading availability for phase and delay.
   availability: always
   skill: audio-harness
-  docs: guides/audio-inspector.md
+  docs: reference/cli.md
+  blind_spots: A spectral gap interrupts unwrapped phase. Group delay can remain valid at later bins.
 - name: gpu-audio-evidence
   path: tools/scripts/gpu_audio_p4_evidence.py
   category: audio
