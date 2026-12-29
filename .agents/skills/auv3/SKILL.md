@@ -1398,8 +1398,10 @@ params.
 
 `internalRenderBlock` short-circuits to pass-through audio when
 bypassed (in→out for effects, silence for instruments) and never
-calls `Processor::process`. **MIDI output stays empty** so bypassed
-MIDI FX don't leak notes. Diagnostic: read `pulpBypassParameterId`
+calls `Processor::process`. **The only MIDI output is releases**, so
+bypassed MIDI FX don't leak notes: `PanicState::release_held` ends the
+notes and sustain/sostenuto pedals the plug-in itself left held, since it is
+not run and cannot end them. Diagnostic: read `pulpBypassParameterId`
 on `PulpAudioUnit` (also exposed from the shared `au_audio_unit.h`
 header) to confirm which ParamID got picked up.
 
