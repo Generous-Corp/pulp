@@ -460,6 +460,18 @@ set_tests_properties(cmake-registered-runtime-staging PROPERTIES
     LABELS "cmake;sdk;runtime;bundle"
     TIMEOUT 120)
 
+# Configure-only proof for CLI Vellum staging. A fake SDK and otool output keep
+# this focused on install-code generation and target rpaths without a Vellum
+# SDK or GPU.
+add_test(NAME cmake-cli-vellum-runtime-staging
+    COMMAND ${CMAKE_COMMAND}
+        -DPULP_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DPULP_BUILD_DIR=${CMAKE_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_cli_vellum_runtime_staging.cmake)
+set_tests_properties(cmake-cli-vellum-runtime-staging PROPERTIES
+    LABELS "cmake;sdk;runtime;bundle;cli"
+    TIMEOUT 60)
+
 # Installed-SDK consumer: the wgpu-native runtime is staged (and expected by
 # the staged-runtime check) exactly when the exported Pulp::render links it,
 # read from the IMPORTED target's INTERFACE_LINK_LIBRARIES. Covers the Skia-off
