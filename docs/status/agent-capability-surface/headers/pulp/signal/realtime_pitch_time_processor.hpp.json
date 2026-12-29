@@ -1,7 +1,7 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/realtime_pitch_time_processor.hpp",
-  "fingerprint": "sha256:519987d3e9742d2be9fcab3289808ed58b8f1fe5e245e92885c900726ad15809",
+  "fingerprint": "sha256:731e91d362bee1a9e05468d3da40eacdcbdb6c1f689929632b0d821575ed4f8d",
   "include": "pulp/signal/realtime_pitch_time_processor.hpp",
   "disposition": "capability_support",
   "capability_keys": [
