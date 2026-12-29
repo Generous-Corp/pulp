@@ -4072,6 +4072,25 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
         REQUIRE(out.good());
     };
     write_tone("alias.wav", 4100.0, 48000);
+    const auto write_nyquist = [](const std::string& path) {
+        Bytes samples;
+        constexpr double sample_rate = 40000.0;
+        constexpr double carrier_hz = 5000.0;
+        constexpr int frames = 16384;
+        for (int i = 0; i < frames; ++i) {
+            const double t = static_cast<double>(i) / sample_rate;
+            const double value =
+                0.5 * std::sin(2.0 * std::numbers::pi * carrier_hz * t) +
+                0.03125 * ((i & 1) == 0 ? 1.0 : -1.0);
+            append_sample(samples, static_cast<std::int16_t>(std::lround(value * 32767.0)));
+        }
+        const auto bytes = make_wav(make_format(1u, 1u, 40000u, 16u), samples);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    };
+    write_nyquist("sidebands-nyquist.wav");
 
     const auto call = [&](const std::string& args) {
         const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
@@ -4086,6 +4105,12 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CHECK(alias["available"].getBool());
     CHECK(alias["num_harmonics"].get<int>() == 20);
     CHECK(alias["availability"]["detection_floor_db"]["available"].getBool());
+
+    const auto nyquist = call(
+        R"({"operation":"sidebands","file":"sidebands-nyquist.wav","carrier":5000,"modulation":0,"fft_length":16384,"max_residual_db":-22})");
+    CHECK(nyquist["exit_code"].get<int>() == 1);
+    CHECK_FALSE(nyquist["passed"].getBool());
+    CHECK(std::abs(nyquist["residual_db"].get<double>() - (-21.0721)) < 0.1);
 
     const auto missing_fundamental = call(R"({"operation":"aliasing","file":"alias.wav"})");
     CHECK(missing_fundamental["exit_code"].get<int>() == 2);

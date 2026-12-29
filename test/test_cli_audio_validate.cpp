@@ -12,6 +12,7 @@
 
 #include "test_cli_shellout_helpers.hpp"
 
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <choc/text/choc_JSON.h>
 #include <pulp/audio/audio_file.hpp>
 #include <choc/text/choc_JSON.h>
@@ -82,6 +83,25 @@ fs::path write_am_wav(const fs::path& path, double sample_rate, int frames,
         ch[static_cast<std::size_t>(i)] = static_cast<float>(am + spur);
     }
     REQUIRE(pulp::audio::write_wav_file(path.string(), data));
+    return path;
+}
+
+fs::path write_nyquist_sideband_wav(const fs::path& path, double sample_rate,
+                                    int frames, double carrier_hz,
+                                    double nyquist_amplitude) {
+    pulp::audio::AudioFileData data;
+    data.sample_rate = static_cast<uint32_t>(sample_rate);
+    data.channels.resize(1);
+    auto& ch = data.channels[0];
+    ch.resize(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / sample_rate;
+        ch[static_cast<std::size_t>(i)] = static_cast<float>(
+            0.5 * std::sin(2.0 * std::numbers::pi * carrier_hz * t) +
+            nyquist_amplitude * ((i & 1) == 0 ? 1.0 : -1.0));
+    }
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data,
+                                        pulp::audio::WavBitDepth::Float32));
     return path;
 }
 
@@ -726,6 +746,18 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     REQUIRE(explicit_zero_result.exit_code == 0);
     const auto explicit_zero_json = choc::json::parse(explicit_zero_result.stdout_output);
     CHECK(explicit_zero_json["modulation_hz"].getWithDefault<double>(-1.0) == 0.0);
+
+    const auto nyquist = write_nyquist_sideband_wav(
+        temp_wav("sidebands-nyquist-40k.wav"), 40000.0, 16384, 5000.0, 0.03125);
+    const auto nyquist_result = run_pulp(
+        {"audio", "validate", "doctor", nyquist.string(), "--sidebands",
+         "--carrier", "5000", "--modulation", "0", "--fft-length", "16384",
+         "--max-residual-db", "-22", "--json"});
+    REQUIRE(nyquist_result.exit_code == 1);
+    const auto nyquist_json = choc::json::parse(nyquist_result.stdout_output);
+    CHECK_FALSE(nyquist_json["passed"].getWithDefault<bool>(true));
+    CHECK_THAT(nyquist_json["residual_db"].getWithDefault<double>(0.0),
+               Catch::Matchers::WithinAbs(-21.0721, 0.1));
 
     const auto malformed_before_json = run_pulp(
         {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "1000",

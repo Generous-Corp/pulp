@@ -2200,6 +2200,66 @@ TEST_CASE("Doctor: modulation sidebands separate a faithful modulation from a bl
     CHECK(true_am.residual_db < -80.0);
 }
 
+TEST_CASE("Doctor: modulation sidebands include the exact Nyquist bin",
+          "[audio][doctor][modulation][nyquist]") {
+    using pulp::test::audio::measure_modulation_sidebands;
+    using pulp::test::audio::ModulationSidebandOptions;
+
+    const auto nyquist_control = [](double sample_rate, double carrier_hz,
+                                    int fft_length) {
+        pulp::audio::Buffer<float> buffer(1, fft_length);
+        for (int i = 0; i < fft_length; ++i) {
+            const double t = static_cast<double>(i) / sample_rate;
+            // The alternating component is exactly the real FFT's Nyquist
+            // endpoint. Its amplitude is known relative to the carrier so the
+            // residual answer is a stable power ratio.
+            buffer.channel(0)[static_cast<std::size_t>(i)] = static_cast<float>(
+                0.5 * std::sin(2.0 * std::numbers::pi * carrier_hz * t) +
+                0.03125 * ((i & 1) == 0 ? 1.0 : -1.0));
+        }
+        return buffer;
+    };
+
+    ModulationSidebandOptions options;
+    options.fft_length = 1 << 14;
+    options.max_order = 1;
+
+    // At 40 kHz the fixed 20 kHz band includes Nyquist. Omitting bin N/2
+    // silently discarded this -21.07 dBc control and let a residual gate pass.
+    const auto at_40k = nyquist_control(40000.0, 5000.0, options.fft_length);
+    const auto report_40k = measure_modulation_sidebands(
+        std::as_const(at_40k).view(), 5000.0, 0.0, 40000.0, options);
+    CHECK_THAT(report_40k.residual_db, Catch::Matchers::WithinAbs(-21.0721, 0.1));
+
+    // The same endpoint is a modeled upper sideband for 7.5 kHz + 12.5 kHz.
+    // It must be owned by sideband power rather than residual power.
+    const auto modeled_nyquist = nyquist_control(40000.0, 7500.0,
+                                                 options.fft_length);
+    const auto modeled_report = measure_modulation_sidebands(
+        std::as_const(modeled_nyquist).view(), 7500.0, 12500.0, 40000.0,
+        options);
+    CHECK_THAT(modeled_report.sideband_db,
+               Catch::Matchers::WithinAbs(-21.0721, 0.1));
+    CHECK(modeled_report.residual_db < -80.0);
+
+    // At 48 kHz the fixed 20 kHz measurement band stops below Nyquist, so the
+    // same alternating control remains outside the measured band and passes.
+    const auto at_48k = nyquist_control(48000.0, 6000.0, options.fft_length);
+    const auto report_48k = measure_modulation_sidebands(
+        std::as_const(at_48k).view(), 6000.0, 0.0, 48000.0, options);
+    CHECK(report_48k.residual_db < -80.0);
+
+    // A carrier-only control keeps the endpoint check from turning ordinary
+    // window leakage into a residual failure.
+    pulp::audio::Buffer<float> clean(1, options.fft_length);
+    for (int i = 0; i < options.fft_length; ++i)
+        clean.channel(0)[static_cast<std::size_t>(i)] = static_cast<float>(
+            0.5 * std::sin(2.0 * std::numbers::pi * 5000.0 * i / 40000.0));
+    const auto clean_report = measure_modulation_sidebands(
+        std::as_const(clean).view(), 5000.0, 0.0, 40000.0, options);
+    CHECK(clean_report.residual_db < -80.0);
+}
+
 TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
           "[audio][doctor][artifacts]") {
     AliasOptions alias_options;

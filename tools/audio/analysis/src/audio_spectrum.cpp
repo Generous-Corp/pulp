@@ -1256,7 +1256,7 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
             const double lower = std::fabs(carrier_hz - k * modulation_hz);
             for (const double line : {lower, upper}) {
                 if (line >= options.band_low_hz && line <= options.band_high_hz &&
-                    line < sample_rate * 0.5) {
+                    line <= sample_rate * 0.5) {
                     expected_lines.push_back(line);
                     ++modeled_sideband_lines;
                 }
@@ -1272,7 +1272,9 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
 
     const int bins = N / 2 + 1;
     int residual_bins = 0;
-    for (int bin = 1; bin < bins - 1; ++bin) {
+    // The real FFT's final bin is the inclusive Nyquist endpoint. It must be
+    // considered whenever the requested band reaches that endpoint.
+    for (int bin = 1; bin < bins; ++bin) {
         const double hz = bin * bin_hz;
         if (hz < options.band_low_hz || hz > options.band_high_hz)
             continue;
@@ -1297,23 +1299,31 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
     const auto near = [&](double hz, double line) { return std::fabs(hz - line) <= half; };
 
     double carrier = 0.0, sidebands = 0.0, residual = 0.0, band_power = 0.0;
-    for (int bin = 1; bin < bins - 1; ++bin) {
+    for (int bin = 1; bin < bins; ++bin) {
         const double hz = bin * bin_hz;
         if (hz < options.band_low_hz || hz > options.band_high_hz)
             continue;
-        const double p = mag[static_cast<std::size_t>(bin)] * mag[static_cast<std::size_t>(bin)];
+        // Interior one-sided bins represent positive and negative frequency
+        // pairs. Nyquist has no pair, so its power contributes at half weight.
+        const double endpoint_weight = bin == bins - 1 ? 0.5 : 1.0;
+        const double p = endpoint_weight *
+                         mag[static_cast<std::size_t>(bin)] *
+                         mag[static_cast<std::size_t>(bin)];
         band_power += p;
         if (near(hz, carrier_hz)) {
             carrier += p;
             continue;
         }
         bool own = false;
-        if (modulation_hz > 0.0)
-            for (int k = 1; k <= options.max_order && !own; ++k)
-                // A lower sideband below 0 Hz is a real signal's reflection
-                // of itself: it lands at the absolute frequency.
-                own = near(hz, carrier_hz + k * modulation_hz) ||
-                      near(hz, std::fabs(carrier_hz - k * modulation_hz));
+        // Reuse the exact line set screened above for both resolution and
+        // ownership. A lower sideband below 0 Hz is already represented by
+        // its absolute-frequency entry in this vector.
+        for (const double line : expected_lines) {
+            if (line != carrier_hz && near(hz, line)) {
+                own = true;
+                break;
+            }
+        }
         (own ? sidebands : residual) += p;
     }
     require(carrier > 0.0 && band_power > 0.0 && carrier >= band_power * 1.0e-4,
