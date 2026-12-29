@@ -799,11 +799,10 @@ TEST_CASE("Standalone direct test tone preserves samples across callback sizes",
                 int position = 0;
                 std::size_t step = 0;
                 while (position < frames) {
-                    const int count = partitioned
-                        ? std::min(sizes[step++ % std::size(sizes)], frames - position)
-                        : frames;
-                    float* pointers[] = {result[0].data() + position,
-                                         result[1].data() + position};
+                    const int count =
+                        partitioned ? std::min(sizes[step++ % std::size(sizes)], frames - position)
+                                    : frames;
+                    float* pointers[] = {result[0].data() + position, result[1].data() + position};
                     audio::BufferView<float> output(pointers, 2, static_cast<std::size_t>(count));
                     audio::BufferView<const float> input;
                     audio::CallbackContext context{.sample_rate = rate, .buffer_size = count};
@@ -822,18 +821,17 @@ TEST_CASE("Standalone direct test tone preserves samples across callback sizes",
         double routing_error = 0.0;
         double reset_error = 0.0;
         for (int sample = 0; sample < frames; ++sample) {
-            const double expected = amplitude * std::sin(
-                2.0 * 3.14159265358979323846 * frequency * sample / rate);
+            const double expected =
+                amplitude * std::sin(2.0 * 3.14159265358979323846 * frequency * sample / rate);
             for (std::size_t channel = 0; channel < whole.size(); ++channel) {
                 const auto n = static_cast<std::size_t>(sample);
-                reference_error = std::max(reference_error,
-                    std::abs(whole[channel][n] - expected));
+                reference_error = std::max(reference_error, std::abs(whole[channel][n] - expected));
                 partition_error = std::max(partition_error,
-                    std::abs(double(whole[channel][n] - split[channel][n])));
-                routing_error = std::max(routing_error,
-                    std::abs(double(split[channel][n] - input_routed[channel][n])));
-                reset_error = std::max(reset_error,
-                    std::abs(double(split[channel][n] - reset[channel][n])));
+                                           std::abs(double(whole[channel][n] - split[channel][n])));
+                routing_error = std::max(
+                    routing_error, std::abs(double(split[channel][n] - input_routed[channel][n])));
+                reset_error =
+                    std::max(reset_error, std::abs(double(split[channel][n] - reset[channel][n])));
             }
         }
         CAPTURE(reference_error, partition_error, routing_error, reset_error);
