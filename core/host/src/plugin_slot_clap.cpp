@@ -802,8 +802,7 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         // Order per clap/ext/gui.h: can_resize before the size query. Pulp does
         // not implement the "restore a prior session size via set_size()" branch
         // the header also documents, so the size always comes from get_size().
-        const bool resizable = gui_ext_->can_resize && gui_ext_->can_resize(plugin_);
-        editor_resizable_ = resizable;
+        editor_resizable_ = gui_ext_->can_resize && gui_ext_->can_resize(plugin_);
 
         uint32_t width = 0;
         uint32_t height = 0;
@@ -845,7 +844,7 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         ed->native_handle = container;
         ed->width = width;
         ed->height = height;
-        ed->resizable = resizable;
+        ed->resizable = editor_resizable_;
         return ed;
     }
 
@@ -958,6 +957,7 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         // can reach here at once and a plain bool would let both through and
         // double-destroy the plugin's gui. Exactly one exchange sees true.
         if (!gui_created_.exchange(false)) return;
+        editor_resizable_ = false;
         if (!plugin_ || !gui_ext_) return;
         if (gui_ext_->hide) gui_ext_->hide(plugin_);
         gui_ext_->destroy(plugin_);
@@ -1214,7 +1214,8 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         // can_resize is [main-thread]; this callback is not. Off-thread, leave
         // the cached bit alone rather than calling into the plugin illegally —
         // it is re-read on the next open.
-        if (!self->on_editor_thread()) return;
+        if (!self->gui_created_.load() || self->gui_destroy_pending_.load() ||
+            !self->on_editor_thread()) return;
         // The only hint acted on today is whether the editor is resizable at
         // all; the concrete hints are re-read on the next resize negotiation.
         self->editor_resizable_ =
@@ -1295,7 +1296,8 @@ class ClapSlot final : public detail::RequestDrivenSlot {
         if (!ext->is_api_supported(plugin_, kWindowApi, /*is_floating=*/false)) return;
         gui_ext_ = ext;
         gui_api_supported_ = true;
-        editor_resizable_ = ext->can_resize && ext->can_resize(plugin_);
+        // can_resize describes a created GUI. Until create succeeds the host
+        // has no resizable editor, even if the plugin supports this window API.
     }
 
     void cache_params() {
