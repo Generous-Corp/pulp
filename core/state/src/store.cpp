@@ -104,8 +104,11 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
 
         explicit RtSnapshotLease(ListenerRegistry& r) noexcept
             : registry(r) {
-            registry.rt_readers.fetch_add(1, std::memory_order_acq_rel);
-            entries = registry.rt_entries.load(std::memory_order_acquire);
+            // Sequentially consistent, like the writer's store and its reader count:
+            // otherwise the writer can see no reader while this one still gets the
+            // old pointer, and free what it points to.
+            registry.rt_readers.fetch_add(1, std::memory_order_seq_cst);
+            entries = registry.rt_entries.load(std::memory_order_seq_cst);
         }
 
         ~RtSnapshotLease() noexcept {
@@ -121,7 +124,7 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
     }
 
     void reclaim_retired_rt_entries_if_idle() {
-        if (rt_readers.load(std::memory_order_acquire) == 0) {
+        if (rt_readers.load(std::memory_order_seq_cst) == 0) {
             retired_rt_entries.clear();
         }
     }
@@ -130,7 +133,7 @@ struct ListenerRegistry : std::enable_shared_from_this<ListenerRegistry> {
         const EntryList* rt_raw = next.get();
         std::atomic_store_explicit(&entries, std::move(next),
                                    std::memory_order_release);
-        rt_entries.store(rt_raw, std::memory_order_release);
+        rt_entries.store(rt_raw, std::memory_order_seq_cst);
         if (previous) retired_rt_entries.push_back(std::move(previous));
         reclaim_retired_rt_entries_if_idle();
     }

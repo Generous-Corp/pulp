@@ -32,7 +32,10 @@ What you get:
   files / `audio-run/` bundles, no plugin instantiation:
   - `pulp audio validate summarize out.wav [--json]` — signal summary
   - `pulp audio validate doctor out.wav --thd [--fundamental <hz>]` / `--response f1,f2,...`
-  - `pulp audio validate compare a.wav b.wav [--mode null|spectral] [--tolerance <dbfs>]`
+  - `pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json`
+    checks the worst whole-record magnitude RMS difference. Use `--mode null` for peak sample error.
+    Match rates, channels and lengths. MCP `pulp_audio_validate` takes `operation` set to `compare`
+    with `reference` and the candidate `file`.
   - `pulp audio validate assert audio-run/assertions.json` — re-check stored assertions, nonzero on failure
 - **Third-party plugin interrogation** — discover the host API, then render an
   explicit plugin through `PluginSlot`, no DAW or audio device:

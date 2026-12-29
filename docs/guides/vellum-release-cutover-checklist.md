@@ -2,7 +2,7 @@
 
 Complete these checks for `windows-x64`, `windows-arm64`, `linux-x64`, and
 `linux-arm64` before adding the corresponding platform to
-`ui_from_vellum_platforms`. The list currently contains only `darwin-arm64`.
+`ui_from_vellum_platforms`. The list contains `darwin-arm64` and `darwin-x64`. Both macOS SDKs use the Vellum UI seam.
 Use [the release workflow](../../.github/workflows/release-cli.yml) and
 [the release pipeline guide](release-pipeline.md) for the build and publication
 steps.

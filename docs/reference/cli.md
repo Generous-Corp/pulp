@@ -2399,7 +2399,7 @@ pulp audio waveform <file> --png <out.png> [--start s --end s --channel n --widt
 pulp audio validate summarize <file.wav> [--json] [--absolute-paths]
 pulp audio validate doctor <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
 pulp audio validate doctor <wet.wav> --reference <dry.wav> --phase <hz,...> [--channel <n>] [--group-delay-expect <samples> [--group-delay-tolerance <samples>]] [--json]
-pulp audio validate compare <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
+pulp audio validate compare <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert <audio-run-dir-or-assertions.json>
 pulp audio compare <reference.wav> <candidate.wav> [--profile tonal-balance|added-hf|noise-roughness|graininess|stereo-width|transient-integrity] [--reference-role peer|golden] [--align none|latency|varispeed:R|stretch:R|pitch:S|ratio:auto] [--threshold <t>] [--json report.json]
 pulp audio plugin-inspect --plugin <bundle> [--format clap|vst3|au|auv3|lv2]
@@ -2459,7 +2459,7 @@ same mistake as reading it as a pass.
 | `waveform` | Display-only peak waveform PNG from `WaveformOverview` levels with red clip markers at or above full scale, plus the same sidecar. Exit `2` when there is nothing to render |
 | `validate summarize` | Decode a WAV and print an agent-readable signal summary (peak/RMS/DC/dominant pitch); `--json` emits `pulp.audio.summarize.v1` with the input named by basename unless `--absolute-paths` |
 | `validate doctor` | Read THD/THD+N (`--thd`) or spectrum magnitude (`--response`) from one WAV. Use `--phase` with a dry reference for transfer phase and group delay. |
-| `validate compare` | Sample-residual (null) verdict between two WAVs; exits nonzero past tolerance. `--mode spectral` currently applies a looser default tolerance to the same residual (a true spectral-distance metric is a later slice) |
+| `validate compare` | Check the worst channel of two WAVs against a dBFS limit. Use `null` for the peak sample difference or `spectral` for the RMS difference between whole-record magnitudes. |
 | `validate assert` | Re-check a stored `assertions.json` (or an `audio-run/` dir holding one); exits nonzero on any failing assertion |
 | `compare` | Advisory, agent-facing before/after judgment between two WAVs (measure → compare → judge). Delegates to the opt-in [Audio Quality Lab](../guides/audio-quality-lab.md) tool (no DSP links into the CLI); level-matches, runs one `--profile` axis (`tonal-balance` \| `added-hf` \| `noise-roughness` \| `graininess` \| `stereo-width` \| `transient-integrity`), prints a typed evidence envelope + verdict. Exits nonzero **only** when it could not measure (invalid), never for a judgment — distinct from the pass/fail `validate compare` gate. Prints an install hint + exit 1 when the tool is absent |
 | `plugin-inspect` | Load a third-party plugin in a disposable worker and emit `pulp.audio.plugin-inspect.v1` JSON: identity, buses, latency, tail, and every host-visible parameter's ID, plain range, current/default value, and flags |
@@ -2468,6 +2468,49 @@ same mistake as reading it as a pass.
 Useful `excerpt-find` flags: `--text`, `--input`, `--model`, `--recursive`, `--top`, `--window-ms`, `--hop-ms`, `--min-score`, `--max-candidates-per-file`, `--bundle-out`, `--dry-run`. Inputs are WAV files or directories of WAV files today; unsupported files are reported as skipped. The `model`/`excerpt-find`/`read-bundle` subcommands accept `--json` for machine-readable output.
 
 The `validate` subcommands are the offline analysis CLI over captured audio. They analyze decoded WAV files and re-check `assertions.json` manifests (or directories containing one) with the reusable `pulp::audio-analysis` library — they do **not** instantiate a plugin (the generic CLI is not tied to a `Processor`; controlled-stimulus render is the test-side `RenderScenario`). The `assertions.json` schema is a `{"schema_version", "assertions": [...]}` document where each entry names a `check` (`not_silent`, `silent`, `no_nan_inf`, `peak_below`, `frequency_near`), a `file` (relative to the JSON), and the check's named tolerance.
+
+**Compare two captures**
+
+Use `null` (the default) to catch changes in timing, phase or polarity.
+Use `spectral` when a change in phase alone is acceptable. Both preserve gain.
+Pass the reference first and the candidate second.
+
+```sh
+pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json
+```
+
+In MCP call `pulp_audio_validate` with
+`{"operation":"compare","reference":"reference.wav","file":"candidate.wav","mode":"spectral","tolerance":-60}`.
+Use finite samples and match rates, channel counts and frame counts.
+Spectral and JSON comparisons refuse WAVs with missing frames, even if
+the readable part matches the other file.
+Spectral accepts 1 to 4,194,304 frames. Include the complete tail.
+A shifted impulse has the same magnitude spectrum, but truncating a
+shifted waveform can change it. A spectral pass alone cannot establish
+sample alignment or polarity.
+
+For each channel, spectral takes an unscaled double-precision FFT of all
+`L` frames, padded with zeros to the next power of two `N`. It retains
+DC and applies no taper. Subtract bin magnitudes, square the differences
+and sum them, counting DC and Nyquist once and other positive bins twice.
+The RMS distance is `sqrt(sum / (N * L))` by Parseval normalization. A
+silent side still counts against an active one. Channel pairs with both
+RMS levels at or below −200 dBFS are unavailable. If all pairs are silent,
+repeat with a signal above that floor.
+
+`residual_dbfs` reports the worst available channel's distance, or the
+peak absolute sample difference for null. `worst_channel` and the null
+`worst_frame` are zero-based. Pass requires a residual strictly below
+`--tolerance`. Equality fails. Defaults are −60 dBFS for spectral and
+−120 dBFS for null. Spectral and JSON comparisons accept limits above
+the −200 dBFS display floor through 0 dBFS inclusive.
+
+Exit 0 means pass. Exit 1 retains the evidence for a failed assertion.
+Exit 2 means the comparison could not be measured. Check `reason` and
+each reading's `availability`. Unavailable measurements are omitted.
+For a decode error inspect the file with `pulp audio inspect`. MCP
+retains the report in `structuredContent` for both nonzero exits.
+The separate `pulp audio compare` command provides an advisory judgment.
 
 **Measure the delay of a filter at several frequencies**
 

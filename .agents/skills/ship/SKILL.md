@@ -2612,3 +2612,7 @@ reuse or mutate source artifacts during signing retries. Keep
 `tools/scripts/test_build_combined_installer.py` coverage for provider mutation,
 content providers, signing retries, manifest shape, overlap rejection, and
 private dSYM staging.
+
+### Darwin x64 release packaging
+
+A Darwin x64 release SDK uses the platform-specific Vellum lock entry. The staging verifier must receive `--platform "$MATRIX_PLATFORM"` so it does not default to the arm64 digest.

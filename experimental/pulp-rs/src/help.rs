@@ -125,7 +125,7 @@ pub const COMMANDS: &[Entry] = &[
     },
     Entry {
         name: "audio",
-        summary: "Render offline audio and validate phase, group delay and levels",
+        summary: "Render offline audio and validate phase, group delay, levels and spectral differences",
     },
     Entry {
         name: "sdk",

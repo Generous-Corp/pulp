@@ -4420,6 +4420,12 @@ each reading's availability on failures. A gap can invalidate unwrapped
 phase while leaving usable group delay. Test both gates, the top-level help
 path and MCP from a directory outside the checkout.
 
+Keep `audio validate compare` and `pulp_audio_validate` operation `compare`
+on the same verdict. The CLI takes reference then candidate. MCP `file` is
+the candidate. Check the same gain error at two dBFS limits. A shifted
+impulse should pass `spectral` and fail `null`. Preserve the human null
+output. The separate `pulp_audio_compare` tool stays advisory.
+
 Catch the refusal narrowly. The spectral analyzers throw `std::invalid_argument`
 from `require()` and nothing else — no other exception type reaches the CLI from
 that layer. Catching every `std::exception` would relabel a genuine bug, or a
