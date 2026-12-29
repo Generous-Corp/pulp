@@ -58,8 +58,6 @@ public:
     enum class Type { lowpass, highpass, bandpass, notch, allpass, peaking, low_shelf, high_shelf };
 
     using Coefficients = BiquadCoefficientsT<SampleType>;
-    using CoefficientType = std::conditional_t<std::is_same_v<SampleType, float>, double,
-                                               SampleType>;
 
     BiquadT() = default;
 
@@ -69,23 +67,18 @@ public:
     // Assumes the section is already normalized to a0 == 1.
     template <typename U>
     void set_coefficients(const BiquadCoefficientsT<U>& c) {
-        b0_ = static_cast<CoefficientType>(c.b0);
-        b1_ = static_cast<CoefficientType>(c.b1);
-        b2_ = static_cast<CoefficientType>(c.b2);
-        a1_ = static_cast<CoefficientType>(c.a1);
-        a2_ = static_cast<CoefficientType>(c.a2);
+        b0_ = static_cast<SampleType>(c.b0);
+        b1_ = static_cast<SampleType>(c.b1);
+        b2_ = static_cast<SampleType>(c.b2);
+        a1_ = static_cast<SampleType>(c.a1);
+        a2_ = static_cast<SampleType>(c.a2);
         update_block_form();
     }
 
-    // Read back the normalized coefficients at the public exchange precision.
-    // Analysis and UI code can evaluate the exchanged filter response (see
-    // frequency_response.hpp); the runtime retains extra design precision for
-    // float filters at very low normalized frequencies.
-    Coefficients coefficients() const {
-        return {static_cast<SampleType>(b0_), static_cast<SampleType>(b1_),
-                static_cast<SampleType>(b2_), static_cast<SampleType>(a1_),
-                static_cast<SampleType>(a2_)};
-    }
+    // Read back the normalized coefficients currently in force. Lets analysis
+    // and UI code evaluate this exact filter's response (see
+    // frequency_response.hpp) rather than guessing at its shape.
+    Coefficients coefficients() const { return {b0_, b1_, b2_, a1_, a2_}; }
 
     // Configure from type, frequency, Q, and optional gain (for peaking/shelf)
     void set_coefficients(Type type,
@@ -111,118 +104,106 @@ public:
             freq_hz = SampleType{1000};
         freq_hz = std::min(freq_hz, sample_rate * SampleType{0.49});
 
-        // Keep the design arithmetic in double precision.  At a valid 20 Hz
-        // corner and 192 kHz rate, float w0 rounds cos(w0) to a value that
-        // shifts the realised Butterworth gain by almost 0.9 dB.  Coefficients
-        // The public exchange value remains SampleType; runtime coefficient
-        // storage keeps the extra precision when SampleType is float.
-        using DesignType = std::conditional_t<std::is_same_v<SampleType, float>, double,
-                                              SampleType>;
-        const DesignType design_freq = static_cast<DesignType>(freq_hz);
-        const DesignType design_rate = static_cast<DesignType>(sample_rate);
-        const DesignType design_q = static_cast<DesignType>(q);
-        const DesignType design_gain = static_cast<DesignType>(gain_db);
-        const DesignType w0 = DesignType{2} * static_cast<DesignType>(pi) * design_freq /
-                              design_rate;
-        const DesignType cos_w0 = std::cos(w0);
-        const DesignType sin_w0 = std::sin(w0);
-        const DesignType alpha = sin_w0 / (DesignType{2} * design_q);
+        SampleType w0 = SampleType{2} * pi * freq_hz / sample_rate;
+        SampleType cos_w0 = std::cos(w0);
+        SampleType sin_w0 = std::sin(w0);
+        SampleType alpha = sin_w0 / (SampleType{2} * q);
 
-        DesignType a0 = DesignType{1};
-        DesignType a1 = DesignType{0};
-        DesignType a2 = DesignType{0};
-        DesignType b0 = DesignType{1};
-        DesignType b1 = DesignType{0};
-        DesignType b2 = DesignType{0};
+        SampleType a0 = SampleType{1};
+        SampleType a1 = SampleType{0};
+        SampleType a2 = SampleType{0};
+        SampleType b0 = SampleType{1};
+        SampleType b1 = SampleType{0};
+        SampleType b2 = SampleType{0};
 
         switch (type) {
             case Type::lowpass:
-                b0 = (DesignType{1} - cos_w0) / DesignType{2};
-                b1 = DesignType{1} - cos_w0;
-                b2 = (DesignType{1} - cos_w0) / DesignType{2};
-                a0 = DesignType{1} + alpha;
-                a1 = -DesignType{2} * cos_w0;
-                a2 = DesignType{1} - alpha;
+                b0 = (SampleType{1} - cos_w0) / SampleType{2};
+                b1 = SampleType{1} - cos_w0;
+                b2 = (SampleType{1} - cos_w0) / SampleType{2};
+                a0 = SampleType{1} + alpha;
+                a1 = -SampleType{2} * cos_w0;
+                a2 = SampleType{1} - alpha;
                 break;
 
             case Type::highpass:
-                b0 = (DesignType{1} + cos_w0) / DesignType{2};
-                b1 = -(DesignType{1} + cos_w0);
-                b2 = (DesignType{1} + cos_w0) / DesignType{2};
-                a0 = DesignType{1} + alpha;
-                a1 = -DesignType{2} * cos_w0;
-                a2 = DesignType{1} - alpha;
+                b0 = (SampleType{1} + cos_w0) / SampleType{2};
+                b1 = -(SampleType{1} + cos_w0);
+                b2 = (SampleType{1} + cos_w0) / SampleType{2};
+                a0 = SampleType{1} + alpha;
+                a1 = -SampleType{2} * cos_w0;
+                a2 = SampleType{1} - alpha;
                 break;
 
             case Type::bandpass:
                 b0 = alpha;
-                b1 = DesignType{0};
+                b1 = SampleType{0};
                 b2 = -alpha;
-                a0 = DesignType{1} + alpha;
-                a1 = -DesignType{2} * cos_w0;
-                a2 = DesignType{1} - alpha;
+                a0 = SampleType{1} + alpha;
+                a1 = -SampleType{2} * cos_w0;
+                a2 = SampleType{1} - alpha;
                 break;
 
             case Type::notch:
-                b0 = DesignType{1};
-                b1 = -DesignType{2} * cos_w0;
-                b2 = DesignType{1};
-                a0 = DesignType{1} + alpha;
-                a1 = -DesignType{2} * cos_w0;
-                a2 = DesignType{1} - alpha;
+                b0 = SampleType{1};
+                b1 = -SampleType{2} * cos_w0;
+                b2 = SampleType{1};
+                a0 = SampleType{1} + alpha;
+                a1 = -SampleType{2} * cos_w0;
+                a2 = SampleType{1} - alpha;
                 break;
 
             case Type::allpass:
-                b0 = DesignType{1} - alpha;
-                b1 = -DesignType{2} * cos_w0;
-                b2 = DesignType{1} + alpha;
-                a0 = DesignType{1} + alpha;
-                a1 = -DesignType{2} * cos_w0;
-                a2 = DesignType{1} - alpha;
+                b0 = SampleType{1} - alpha;
+                b1 = -SampleType{2} * cos_w0;
+                b2 = SampleType{1} + alpha;
+                a0 = SampleType{1} + alpha;
+                a1 = -SampleType{2} * cos_w0;
+                a2 = SampleType{1} - alpha;
                 break;
 
             case Type::peaking: {
-                DesignType A = std::pow(DesignType{10}, design_gain / DesignType{40});
-                b0 = DesignType{1} + alpha * A;
-                b1 = -DesignType{2} * cos_w0;
-                b2 = DesignType{1} - alpha * A;
-                a0 = DesignType{1} + alpha / A;
-                a1 = -DesignType{2} * cos_w0;
-                a2 = DesignType{1} - alpha / A;
+                SampleType A = std::pow(SampleType{10}, gain_db / SampleType{40});
+                b0 = SampleType{1} + alpha * A;
+                b1 = -SampleType{2} * cos_w0;
+                b2 = SampleType{1} - alpha * A;
+                a0 = SampleType{1} + alpha / A;
+                a1 = -SampleType{2} * cos_w0;
+                a2 = SampleType{1} - alpha / A;
                 break;
             }
 
             case Type::low_shelf: {
-                DesignType A = std::pow(DesignType{10}, design_gain / DesignType{40});
-                DesignType two_sqrt_a_alpha = DesignType{2} * std::sqrt(A) * alpha;
-                b0 = A * ((A + DesignType{1}) - (A - DesignType{1}) * cos_w0 + two_sqrt_a_alpha);
-                b1 = DesignType{2} * A * ((A - DesignType{1}) - (A + DesignType{1}) * cos_w0);
-                b2 = A * ((A + DesignType{1}) - (A - DesignType{1}) * cos_w0 - two_sqrt_a_alpha);
-                a0 = (A + DesignType{1}) + (A - DesignType{1}) * cos_w0 + two_sqrt_a_alpha;
-                a1 = -DesignType{2} * ((A - DesignType{1}) + (A + DesignType{1}) * cos_w0);
-                a2 = (A + DesignType{1}) + (A - DesignType{1}) * cos_w0 - two_sqrt_a_alpha;
+                SampleType A = std::pow(SampleType{10}, gain_db / SampleType{40});
+                SampleType two_sqrt_a_alpha = SampleType{2} * std::sqrt(A) * alpha;
+                b0 = A * ((A + SampleType{1}) - (A - SampleType{1}) * cos_w0 + two_sqrt_a_alpha);
+                b1 = SampleType{2} * A * ((A - SampleType{1}) - (A + SampleType{1}) * cos_w0);
+                b2 = A * ((A + SampleType{1}) - (A - SampleType{1}) * cos_w0 - two_sqrt_a_alpha);
+                a0 = (A + SampleType{1}) + (A - SampleType{1}) * cos_w0 + two_sqrt_a_alpha;
+                a1 = -SampleType{2} * ((A - SampleType{1}) + (A + SampleType{1}) * cos_w0);
+                a2 = (A + SampleType{1}) + (A - SampleType{1}) * cos_w0 - two_sqrt_a_alpha;
                 break;
             }
 
             case Type::high_shelf: {
-                DesignType A = std::pow(DesignType{10}, design_gain / DesignType{40});
-                DesignType two_sqrt_a_alpha = DesignType{2} * std::sqrt(A) * alpha;
-                b0 = A * ((A + DesignType{1}) + (A - DesignType{1}) * cos_w0 + two_sqrt_a_alpha);
-                b1 = -DesignType{2} * A * ((A - DesignType{1}) + (A + DesignType{1}) * cos_w0);
-                b2 = A * ((A + DesignType{1}) + (A - DesignType{1}) * cos_w0 - two_sqrt_a_alpha);
-                a0 = (A + DesignType{1}) - (A - DesignType{1}) * cos_w0 + two_sqrt_a_alpha;
-                a1 = DesignType{2} * ((A - DesignType{1}) - (A + DesignType{1}) * cos_w0);
-                a2 = (A + DesignType{1}) - (A - DesignType{1}) * cos_w0 - two_sqrt_a_alpha;
+                SampleType A = std::pow(SampleType{10}, gain_db / SampleType{40});
+                SampleType two_sqrt_a_alpha = SampleType{2} * std::sqrt(A) * alpha;
+                b0 = A * ((A + SampleType{1}) + (A - SampleType{1}) * cos_w0 + two_sqrt_a_alpha);
+                b1 = -SampleType{2} * A * ((A - SampleType{1}) + (A + SampleType{1}) * cos_w0);
+                b2 = A * ((A + SampleType{1}) + (A - SampleType{1}) * cos_w0 - two_sqrt_a_alpha);
+                a0 = (A + SampleType{1}) - (A - SampleType{1}) * cos_w0 + two_sqrt_a_alpha;
+                a1 = SampleType{2} * ((A - SampleType{1}) - (A + SampleType{1}) * cos_w0);
+                a2 = (A + SampleType{1}) - (A - SampleType{1}) * cos_w0 - two_sqrt_a_alpha;
                 break;
             }
         }
 
         // Normalize
-        b0_ = static_cast<CoefficientType>(b0 / a0);
-        b1_ = static_cast<CoefficientType>(b1 / a0);
-        b2_ = static_cast<CoefficientType>(b2 / a0);
-        a1_ = static_cast<CoefficientType>(a1 / a0);
-        a2_ = static_cast<CoefficientType>(a2 / a0);
+        b0_ = b0 / a0;
+        b1_ = b1 / a0;
+        b2_ = b2 / a0;
+        a1_ = a1 / a0;
+        a2_ = a2 / a0;
         update_block_form();
     }
 
@@ -740,11 +721,11 @@ public:
             ? static_cast<SampleType>(3.14159265358979323846f)
             : static_cast<SampleType>(3.141592653589793238462643383279502884L);
 
-    CoefficientType b0_ = CoefficientType{1};
-    CoefficientType b1_ = CoefficientType{0};
-    CoefficientType b2_ = CoefficientType{0};
-    CoefficientType a1_ = CoefficientType{0};
-    CoefficientType a2_ = CoefficientType{0};
+    SampleType b0_ = SampleType{1};
+    SampleType b1_ = SampleType{0};
+    SampleType b2_ = SampleType{0};
+    SampleType a1_ = SampleType{0};
+    SampleType a2_ = SampleType{0};
     SampleType s1_ = SampleType{0};
     SampleType s2_ = SampleType{0};
     bool sample_path_order_in_block_ = false;
