@@ -143,6 +143,11 @@ Consequences to keep in step when touching this:
   the number of LINES it takes to say so — naming installed jacks adds lines,
   and ranking on those would rate a patch worse for every jack we managed to
   name.
+- A preflight rejection reserves an evidence directory before any model call.
+  In `test_acid_preflight.py`, use `_generate` for fixture calls. It sets a
+  temporary `FORGE_ATTEMPT_DIR` for just that call. To check isolation, point
+  the outer variable at a regular file and run the suite. A direct call would
+  fail at directory creation or write test attempts into the user's library.
 - `keep_attempt` is **not** gated on `FORGE_ATTEMPT_DIR` any more. It was, and
   nothing but `prove_idioms.sh` ever set it, so every app build kept nothing
   while the log claimed otherwise. The default is a stamped per-pid directory
