@@ -1119,6 +1119,21 @@ def test_named_sparse_module_contract_is_small_and_exact() -> int:
         repeated_instance_prompt, repeated_named) == set(),
         "exact instance and owner-qualified slug wording does not close the "
         "module set")
+    limited = P.closed_model_types(repeated_instance_prompt, repeated_named)
+    repeated_patch = {"modules": [
+        {"plugin": p, "model": m} for p, m in sorted(repeated_named)] +
+        [{"plugin": "Fundamental", "model": "VCA-1"}]}
+    bad += check(limited == repeated_named and not P.closed_named_module_errors(
+        repeated_patch, limited, allow_repeats=True),
+        "a closed list of model slugs permits a second requested VCA")
+    repeated_patch["modules"].append({"plugin": "Other", "model": "Mixer"})
+    bad += check(any("forbids unrequested Other/Mixer" in e
+                     for e in P.closed_named_module_errors(
+                         repeated_patch, limited, allow_repeats=True)),
+                 "a closed list of model slugs still excludes an unlisted mixer")
+    bad += check(not P.closed_model_types(
+        "Use exact model slugs for the carrier.", repeated_named),
+        "asking for exact spelling alone does not restrict the list of models")
     for prefix in ("Use only ", "Use exactly ", "Only "):
         direct = prefix + "@TwinSlide/TwinSlide, ForgeModular/LFO and Core/AudioInterface2"
         bad += check(P.closed_named_module_selection(direct, selected) == selected,
@@ -1126,10 +1141,21 @@ def test_named_sparse_module_contract_is_small_and_exact() -> int:
     for instruction in ("Hold the pitch for exactly 60 seconds.",
                         "Use only the highpass output.",
                         "Use only installed modules.",
+                        "Use exactly Fundamental/VCO for the carrier, then add a mixer.",
+                        "Use only @Fundamental/VCO as the carrier.",
+                        "Use only @Fundamental for oscillators.",
+                        "Modulate only Fundamental/VCF cutoff.",
+                        "Use only Fundamental/VCO, then add the other voices.",
                         "Only the filter should move."):
         bad += check(not P.closed_named_module_selection(
             "Include Fundamental/VCO. " + instruction, repeated_named),
             f"unrelated restrictions do not close the module list: {instruction}")
+    bad += check(P.closed_named_module_selection(
+        "Use exactly these modules: TwinSlide/TwinSlide, ForgeModular/LFO, Core/AudioInterface2.",
+        selected) == selected, "a specifically closed module list stays closed")
+    bad += check(P.closed_named_module_selection(
+        "Use only @TwinSlide/TwinSlide.", {("TwinSlide", "TwinSlide")})
+        == {("TwinSlide", "TwinSlide")}, "a direct, unqualified single-item list stays closed")
 
     wrong_set = {"modules": [
         {"plugin": "TwinSlide", "model": "TwinSlide"},
@@ -1417,6 +1443,9 @@ def test_literal_repeated_wire() -> int:
         before = copy.deepcopy(doc)
         bad += check(P.remove_repeated_wires(doc) == 0 and doc == before,
                      "different sources, metadata, or duplicate ids remain for validation")
+    doc = {"cables": [dict(wire, custom=True), dict(repeat, custom=1)]}
+    bad += check(P.remove_repeated_wires(doc) == 0,
+                 "boolean and numeric metadata are not identical JSON")
     doc = {"cables": [wire, repeat, dict(wire, id=4, outputId=1)]}
     bad += check(P.remove_repeated_wires(doc) == 0 and len(doc["cables"]) == 3,
                  "a contested input retains all evidence for the correction")

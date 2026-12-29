@@ -189,14 +189,28 @@ def test_missing_plugin_diagnostics_keep_every_model_pair() -> int:
         "Other": {"modules": {"LFO": {}}},
         "Fundamental": {"modules": {"LFO": {}, "VCF": {}}},
     }
-    advice = P.module_identity_errors(missing, installed)
+    advice = P.module_retry_hints(missing, installed, installed, set(installed), None, set())
     bad += check(len(advice) == 2 and "Other/LFO" in advice[0]
                  and "Fundamental/LFO" in advice[0]
-                 and "installed alternatives: Fundamental/VCF)" in advice[1]
+                 and advice[1].endswith("installed alternatives: Fundamental/VCF")
                  and "VCV/LFO" not in advice[0].split("installed alternatives: ")[-1]
                  and missing["modules"][0]["model"] == "LFO-1",
                  "ambiguous slugs produce bounded installed hints, never an alias rewrite",
                  repr(advice))
+    allowed = {("Fundamental", "LFO"), ("Other", "LFO")}
+    scoped = P.module_retry_hints(missing, installed, installed,
+                                {"Fundamental"}, allowed, set())
+    bad += check(len(scoped) == 1 and scoped[0].endswith("installed alternatives: Fundamental/LFO")
+                 and not any("Other" in line for line in scoped),
+                 "a retry may only point to makers and pairs in the plan", repr(scoped))
+    bad += check(not P.module_retry_hints(missing, installed, {"Other": installed["Other"]},
+                                        {"Fundamental"}, allowed, set())
+                 and not P.module_retry_hints(missing, installed, installed,
+                                              {"Fundamental"}, allowed, {("Fundamental", "LFO")}),
+                 "a hidden or explicitly excluded alternative is not suggested")
+    bad += check(not any("alternatives:" in line or "has:" in line
+                         for line in P.module_identity_errors(missing, installed)),
+                 "structural errors cannot leak suggestions from the unrestricted library")
     return bad
 
 

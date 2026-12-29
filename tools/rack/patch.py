@@ -2085,25 +2085,41 @@ def module_identity_errors(patch: dict, inv: dict) -> list[str]:
         installed = inv.get(plugin)
         if installed is not None and model in installed.get("modules", {}):
             continue
-        # A generated suffix such as VCO-1 may be invented, but stripping
-        # it is not an identity repair. Offer real installed choices and
-        # leave their jack maps and the choice of maker to the retry.
-        slugs = dict.fromkeys((model, re.sub(r"-\d+$", "", model)))
-        owners = sorted(inv, key=lambda owner: (owner != plugin, owner))
-        choices = [f"{owner}/{slug}" for slug in slugs for owner in owners
-                   if slug and slug in inv[owner].get("modules", {})]
-        hint = " (installed alternatives: " + ", ".join(choices[:4]) + ")" if choices else ""
         if installed is None:
             errs.append(f"'{plugin}/{model}' is unavailable — plugin "
                         f"'{plugin}' is not installed; the module will load "
-                        f"as an empty placeholder{hint}")
+                        "as an empty placeholder")
         else:
-            if not hint:
-                available = sorted(installed.get("modules", {}))
-                hint = f" (has: {', '.join(available[:6])}…)"
             errs.append(f"'{plugin}/{model}' is unavailable — '{plugin}' "
-                        f"has no model '{model}'{hint}")
+                        f"has no model '{model}'")
     return errs
+
+
+def module_retry_hints(patch: dict, inv: dict, shown: dict, allowed_plugins: set[str],
+                       allowed: set[tuple[str, str]] | None,
+                       forbidden: set[tuple[str, str]]) -> list[str]:
+    """Suggest only visible installed alternatives. Never guess a new jack map."""
+    hints = []
+    seen = set()
+    rules = module_state_rules()
+    for module in patch.get("modules") or []:
+        plugin, model = module.get("plugin"), module.get("model")
+        if not isinstance(plugin, str) or not isinstance(model, str):
+            continue
+        if (plugin, model) in seen or model in inv.get(plugin, {}).get("modules", {}):
+            continue
+        seen.add((plugin, model))
+        slugs = dict.fromkeys((model, re.sub(r"-\d+$", "", model)))
+        owners = sorted(allowed_plugins & shown.keys(), key=lambda x: (x != plugin, x))
+        choices = [f"{owner}/{slug}" for slug in slugs for owner in owners
+                   if slug and slug in shown[owner].get("modules", {})
+                   and slug in inv.get(owner, {}).get("modules", {})
+                   and (owner, slug) not in forbidden
+                   and (allowed is None or (owner, slug) in allowed)
+                   and not fresh_generation_refusal(owner, slug, inv, rules)]
+        if choices:
+            hints.append(f"{plugin}/{model} installed alternatives: " + ", ".join(choices[:4]))
+    return hints
 
 
 def repair_unique_installed_module_identities(
@@ -2720,7 +2736,7 @@ def remove_repeated_wires(patch: dict) -> int:
         if len(group) < 2:
             continue
         last = group[-1]
-        if all(dict(c, id=last["id"]) == last for c in group[:-1]):
+        if all(_json_exact_equal(dict(c, id=last["id"]), last) for c in group[:-1]):
             remove.update(c["id"] for c in group[:-1])
     if remove:
         patch["cables"] = [c for c in wires if c["id"] not in remove]
@@ -6746,12 +6762,24 @@ def closed_named_module_selection(
     # The closed contract requires one of each named model. Restrictions on
     # a jack, duration or exact spelling do not imply a one-of-each plan.
     count = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    item = r"@?[\w.-]+/[\w.-]+"
+    # A direct list ends at the end of its clause. In "use only X for the
+    # carrier", only the carrier is constrained.
+    direct = rf"{item}(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|with)\s+){item})*(?=\s*(?:[.;!?]|$))"
     closed = re.search(
         r"\bno\s+other\s+modules?\b|"
         r"(?<!not )\b(?:only|exactly)\s+(?:"
         rf"(?:(?:those|these|the)\s+)?(?:{count}\s+)?modules?\b|"
-        r"@[\w.-]+|[\w.-]+/[\w.-]+)", prompt, re.I)
+        rf"{direct})", prompt, re.I)
     return set(named) if named and closed else set()
+
+
+def closed_model_types(prompt: str, named: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """A list of exact slugs restricts types without limiting instance counts."""
+    if re.search(r"(?<!not )\b(?:only|exactly)\s+(?:these|those)\s+"
+                 r"(?:owner-qualified\s+)?model\s+slugs?\b", prompt, re.I):
+        return set(named)
+    return set()
 
 
 def named_module_intent(
@@ -6968,8 +6996,9 @@ def named_module_errors(
 
 
 def closed_named_module_errors(
-        patch: dict, required: set[tuple[str, str]]) -> list[str]:
-    """Require one instance of every member and no module outside the set."""
+        patch: dict, required: set[tuple[str, str]], *,
+        allow_repeats: bool = False) -> list[str]:
+    """Forbid additions. Distinguish an instance list from a list of types."""
     if not required:
         return []
     counts = {}
@@ -6978,9 +7007,12 @@ def closed_named_module_errors(
         counts[key] = counts.get(key, 0) + 1
     errors = []
     for key in sorted(required):
+        if allow_repeats and key in counts:
+            continue
         if counts.get(key) != 1:
+            quantity = "at least one" if allow_repeats else "exactly one"
             errors.append(
-                f"closed module set requires exactly one {key[0]}/{key[1]}; "
+                f"closed module set requires {quantity} {key[0]}/{key[1]}; "
                 f"got {counts.get(key, 0)}")
     for key in sorted(set(counts) - required):
         errors.append(
@@ -8407,6 +8439,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     tag_references = intent_context.resolve_tag_references(prompt, inv, midx)
     closed_named = closed_named_module_selection(
         prompt, named_intent["required"])
+    limited_types = closed_named or closed_model_types(prompt, named_intent["required"])
     module_idiom_contract = closed_module_idiom_contract(
         closed_named, claimed.slug if claimed.gating else None, inv)
     effective_claimed = claimed if module_idiom_contract is None else \
@@ -8428,7 +8461,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
         (plugin, model) for plugin, package in inv.items()
         for model in (package.get("modules") or {})
         if plugin not in excluded_plugins}
-    allowed_modules = set(closed_named) if closed_named else None
+    allowed_modules = set(limited_types) if limited_types else None
     if exclusive_plugins:
         allowed_modules = (exclusive_allowed if allowed_modules is None
                            else allowed_modules & exclusive_allowed)
@@ -8441,7 +8474,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             allowed=allowed_modules,
             module_source=settings().get("module_source", "prefer_existing"),
             maker_resolution=maker_resolution,
-            include_portamento_voice=base_patch is None and not closed_named)
+            include_portamento_voice=base_patch is None and not limited_types)
     else:
         module_plan = (
             "\n---\n\n## Verified module capability for this structure\n\n"
@@ -8473,11 +8506,13 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
     # or structural idiom already narrowed the prompt, augment that shortlist
     # with the independently required tag choices.
     augment_required_tag_shortlist(selected, required_tag_modules)
-    if closed_named:
+    if limited_types:
         exact_list = ", ".join(
-            f"{plugin}/{model}" for plugin, model in sorted(closed_named))
+            f"{plugin}/{model}" for plugin, model in sorted(limited_types))
+        quantity = ("exactly one instance of each" if closed_named else
+                    "the requested number of instances of each")
         module_plan += (
-            "\n## Closed module set\n\nUse exactly one instance of each and no "
+            f"\n## Closed module set\n\nUse {quantity} and no "
             f"other modules: {exact_list}.\n")
     if selected and "AudioInterface2" in (
             inv.get("Core", {}).get("modules") or {}):
@@ -8684,7 +8719,7 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                            if isinstance(plugin, str) and plugin != "Core"}
         if planned_plugins and not exclusive_plugins:
             allowed_identity_plugins &= planned_plugins | {"Core"}
-        allowed_identity_pairs = set(selected) if selected else None
+        allowed_identity_pairs = limited_types or (set(selected) if selected else None)
         identity_repairs = repair_unique_installed_module_identities(
             patch, inv, protected_identities,
             shown=model_inventory, allowed=allowed_identity_pairs,
@@ -8711,7 +8746,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
                          "\n".join(named_errors), attempt + 1, "rejected")
             ctx = "The patch was rejected:\n" + "\n".join(named_errors)
             continue
-        closed_errors = closed_named_module_errors(patch, closed_named)
+        closed_errors = closed_named_module_errors(
+            patch, limited_types, allow_repeats=not closed_named)
         if closed_errors:
             keep_attempt(patch, "rejected by the closed module set:\n" +
                          "\n".join(closed_errors), attempt + 1, "rejected")
@@ -8800,6 +8836,8 @@ def _generate(prompt: str, inv: dict, prefer: str | None, retries: int = 0,
             # prompt whose first patch failed the lint, which is a bug I
             # introduced adding this line and did not see because I only ever
             # exercised the branch that runs after the gate.
+            errs += module_retry_hints(patch, inv, model_inventory, allowed_identity_plugins,
+                                       allowed_identity_pairs, protected_destinations)
             keep_attempt(patch, "rejected by the lint:\n" + "\n".join(errs),
                          attempt + 1, "rejected")
             print(f"  rejected (attempt {attempt + 1}):", flush=True)
