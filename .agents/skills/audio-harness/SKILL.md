@@ -9,7 +9,7 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 |---|---|---|
 | How do I excite a plug-in? | `pulp audio render --help` â†’ `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
 | Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
-| How do I gate aliasing or modulation sidebands? | `pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json` or `--sidebands --carrier 1000 --modulation 64 --json` | Aliasing gates modeled orders only and keeps residual/model-limit evidence. Sidebands require resolvable lines, an in-band carrier, and at least one residual bin. Explicit `--modulation 0` is the unmodulated control. |
+| How do I gate aliasing or modulation sidebands? | `pulp audio validate doctor tone.wav --aliasing --fundamental 4100 --harmonics 20 --json` or `--sidebands --carrier 1000 --modulation 64 --json` | Aliasing gates modeled orders only and keeps residual/model-limit evidence. Sidebands use a fixed 20 Hz to 20 kHz band with an evaluator minimum of 40 kHz sample rate, require resolvable lines, an in-band carrier, and at least one residual bin. Explicit `--modulation 0` is the unmodulated control. |
 
 ## Paired plugin measurements
 

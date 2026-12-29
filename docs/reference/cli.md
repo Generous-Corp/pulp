@@ -2531,6 +2531,10 @@ negative modulation, invalid FFT length, or capture too short for the FFT return
 exit 2. `--max-residual-db` is a maximum dBc threshold. The two operation flags are
 mutually exclusive and both operation-specific frequency fields are required.
 
+The sideband measurement band is fixed at 20 Hz to 20 kHz. The evaluator requires
+a sample rate of at least 40 kHz, so a 24 kHz spur at 96 kHz is outside this
+measurement band and cannot establish a pass or failure.
+
 The sideband gate refuses unresolved expected lines, a tolerance that claims every
 usable in-band bin, a capture shorter than the requested FFT, an out-of-band or
 unresolvable carrier, and impractical FFT or order sizes. A spur outside the carrier

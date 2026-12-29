@@ -93,6 +93,8 @@ void print_validate_usage() {
                  "  Defaults are --max-order 8, --fft-length auto (the largest power "
                  "of two fitting the capture, capped at 16384 and floored at 64), "
                  "--max-residual-db -60 dBc, --channel 0, and --offset 0 frames. "
+                 "The measured band is fixed at 20 Hz to 20 kHz and requires a "
+                 "sample rate of at least 40 kHz. "
                  "--modulation 0 is an explicit unmodulated control.\n"
                  "  Carrier and modeled sideband lines must be resolvable, and at least "
                  "one in-band bin must remain residual. For unresolved lines, increase "
@@ -636,8 +638,18 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         return refuse("Choose a zero-based --channel present in the WAV");
 
     int default_fft = 16384;
-    while (default_fft > 64 && static_cast<std::size_t>(default_fft) > view.num_samples())
-        default_fft /= 2;
+    if (do_aliasing || do_sidebands) {
+        const auto offset = static_cast<std::size_t>(analysis_offset);
+        if (offset >= view.num_samples())
+            return refuse("--offset is past the end of the capture");
+        const auto remaining = view.num_samples() - offset;
+        if (do_aliasing && analysis_length > 0 &&
+            static_cast<std::size_t>(analysis_length) > remaining)
+            return refuse("analysis_length exceeds the captured frames after --offset");
+        if (do_sidebands)
+            while (default_fft > 64 && static_cast<std::size_t>(default_fft) > remaining)
+                default_fft /= 2;
+    }
 
     if (do_aliasing) {
         pulp::test::audio::AliasOptions options;

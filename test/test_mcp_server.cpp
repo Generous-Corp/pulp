@@ -4053,6 +4053,8 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     const auto tools = handle_request(R"({"jsonrpc":"2.0","id":4,"method":"tools/list"})");
     require_contains(tools, R"("required":["operation","file"])");
     require_contains(tools, R"("enum":["phase","aliasing","sidebands"])");
+    require_contains(tools, "fixed 20 Hz to 20 kHz band");
+    require_contains(tools, "sample rate >=40 kHz");
 
     CliProjectRoot project(built_cli());
     ScopedCurrentPath cwd(project.path());

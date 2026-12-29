@@ -150,6 +150,8 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
             CHECK(r.stdout_output.find("--max-order 8") != std::string::npos);
             CHECK(r.stdout_output.find("no modeled fold sites") != std::string::npos);
             CHECK(r.stdout_output.find("largest power of two") != std::string::npos);
+            CHECK(r.stdout_output.find("20 Hz to 20 kHz") != std::string::npos);
+            CHECK(r.stdout_output.find("at least 40 kHz") != std::string::npos);
             CHECK(r.stdout_output.find("--offset 0 frames") != std::string::npos);
             CHECK(r.stdout_output.find("--length is aliasing-only") != std::string::npos);
             CHECK(r.stdout_output.find("Example: pulp audio validate doctor tone.wav --sidebands") !=
@@ -520,6 +522,32 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     REQUIRE(no_sites.exit_code == 2);
     CHECK(no_sites.stderr_output.find("no modeled fold sites") != std::string::npos);
 
+    const auto windowed = write_tones_wav(temp_wav("alias-window.wav"), sample_rate,
+                                          20019, clean_tones);
+    const auto exact_window = run_pulp(
+        {"audio", "validate", "doctor", windowed.string(), "--aliasing",
+         "--fundamental", "4100", "--harmonics", "20", "--offset", "10019",
+         "--length", "10000", "--json"});
+    REQUIRE(exact_window.exit_code == 0);
+    const auto exact_window_json = choc::json::parse(exact_window.stdout_output);
+    CHECK(exact_window_json["analysis_offset"].getWithDefault<int64_t>(-1) == 10019);
+    CHECK(exact_window_json["analysis_length"].getWithDefault<int64_t>(-1) == 10000);
+
+    const auto overrun_window = run_pulp(
+        {"audio", "validate", "doctor", windowed.string(), "--aliasing",
+         "--fundamental", "4100", "--harmonics", "20", "--offset", "10020",
+         "--length", "10000", "--json"});
+    REQUIRE(overrun_window.exit_code == 2);
+    CHECK(overrun_window.stderr_output.find("analysis_length exceeds") != std::string::npos);
+
+    const auto to_end_window = run_pulp(
+        {"audio", "validate", "doctor", windowed.string(), "--aliasing",
+         "--fundamental", "4100", "--harmonics", "20", "--offset", "10019",
+         "--length", "0", "--json"});
+    REQUIRE(to_end_window.exit_code == 0);
+    const auto to_end_json = choc::json::parse(to_end_window.stdout_output);
+    CHECK(to_end_json["analysis_length"].getWithDefault<int64_t>(-1) == 10000);
+
     const auto below_floor = run_pulp({"audio", "validate", "doctor", clean.string(),
                                        "--aliasing", "--fundamental", "4100",
                                        "--harmonics", "20", "--max-alias-db", "-201",
@@ -641,6 +669,31 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     const auto parent_example_json = choc::json::parse(parent_example.stdout_output);
     CHECK(parent_example_json["fft_length"].getWithDefault<int64_t>(0) == 16384);
     CHECK_FALSE(parent_example_json["passed"].getWithDefault<bool>(true));
+
+    const auto offset_fixture = write_am_wav(temp_wav("sidebands-offset.wav"), 48000.0,
+                                             8205, 4100.0, 500.0, 0.5, 5000.0, 0.1);
+    const auto auto_offset = run_pulp(
+        {"audio", "validate", "doctor", offset_fixture.string(), "--sidebands",
+         "--carrier", "4100", "--modulation", "500", "--offset", "4109",
+         "--max-residual-db", "-10", "--json"});
+    REQUIRE(auto_offset.exit_code == 0);
+    const auto auto_offset_json = choc::json::parse(auto_offset.stdout_output);
+    CHECK(auto_offset_json["fft_length"].getWithDefault<int64_t>(0) == 4096);
+
+    const auto explicit_offset = run_pulp(
+        {"audio", "validate", "doctor", offset_fixture.string(), "--sidebands",
+         "--carrier", "4100", "--modulation", "500", "--offset", "4109",
+         "--fft-length", "4096", "--max-residual-db", "-10", "--json"});
+    REQUIRE(explicit_offset.exit_code == 0);
+    CHECK(choc::json::parse(explicit_offset.stdout_output)["fft_length"]
+              .getWithDefault<int64_t>(0) == 4096);
+
+    const auto explicit_overrun = run_pulp(
+        {"audio", "validate", "doctor", offset_fixture.string(), "--sidebands",
+         "--carrier", "4100", "--modulation", "500", "--offset", "4109",
+         "--fft-length", "8192", "--json"});
+    REQUIRE(explicit_overrun.exit_code == 2);
+    CHECK(explicit_overrun.stderr_output.find("fit inside") != std::string::npos);
 
     const auto unresolved_lines = run_pulp(
         {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "9000",
