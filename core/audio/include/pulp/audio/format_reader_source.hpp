@@ -89,10 +89,8 @@ public:
             for (uint32_t c = 0; c < read_channels; ++c) {
                 chunk_ptrs[c] = out.channel_ptr(c) + start_sample + frames_filled;
             }
-            const bool ok = reader_->read_frames(chunk_ptrs,
-                                                  read_channels,
-                                                  read_pos_,
-                                                  static_cast<uint64_t>(chunk));
+            const bool ok = reader_->read_frames(chunk_ptrs, read_channels, read_pos_,
+                                                 static_cast<uint64_t>(chunk));
             if (!ok) {
                 zero_fill(out, num_channels,
                           start_sample + frames_filled, num_samples - frames_filled);

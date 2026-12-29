@@ -125,7 +125,8 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel f
         for (int i = 0; i < 32; ++i)
             REQUIRE(fr_near(wide[ch][i], fr_sample(static_cast<std::uint64_t>(i), ch)));
 
-    for (float sample : wide[2]) REQUIRE(sample == 0.0f);
+    for (float sample : wide[2])
+        REQUIRE(sample == 0.0f);
 
     // Detached source (no reader) zero-fills regardless of scratch state.
     AudioFormatReaderSource detached;
@@ -522,8 +523,8 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
                 source.get_next_audio_block(buffer.view(), 1, 0);
                 const int chunks[] = {1, 17, 63, 3, 511};
                 for (int at = 0, block = 0; at < frames; ++block) {
-                    const int count = partitioned ? std::min(chunks[block % 5], frames - at)
-                                                  : frames;
+                    const int count =
+                        partitioned ? std::min(chunks[block % 5], frames - at) : frames;
                     source.get_next_audio_block(buffer.view(), 1 + at, count);
                     at += count;
                 }
@@ -559,7 +560,8 @@ TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shap
             allocations = probe.allocation_count();
         }
         REQUIRE(allocations == 0);
-        for (std::size_t ch = 0; ch < 3; ++ch) REQUIRE(whole.channel(ch)[1] == 0.0f);
+        for (std::size_t ch = 0; ch < 3; ++ch)
+            REQUIRE(whole.channel(ch)[1] == 0.0f);
         reader->close();
         std::filesystem::remove(path);
     }
