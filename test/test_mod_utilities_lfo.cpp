@@ -8,7 +8,6 @@
 
 #include <limits>
 
-
 // ── LFO ───────────────────────────────────────────────────────────────────
 
 TEST_CASE("LFO rate is accurate to far better than the ±0.01 % specs assert",
@@ -184,14 +183,41 @@ TEST_CASE("LFO rate is clamped to its documented ceiling", "[lfo][mod-utilities]
     REQUIRE(lfo.rate_hz() == 0.0);
 }
 
-TEST_CASE("LFO rejects non-finite controls without poisoning audio output",
+TEST_CASE("LFO maps NaN controls to neutral values and still clamps infinities",
           "[lfo][mod-utilities][finite]") {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
     EffectLfo64 lfo;
     lfo.prepare(kSr);
-    lfo.set_rate_hz(std::numeric_limits<double>::quiet_NaN());
-    lfo.set_period_samples(std::numeric_limits<double>::infinity());
-    lfo.set_phase_offset(std::numeric_limits<double>::quiet_NaN());
-    lfo.set_pulse_width(std::numeric_limits<float>::quiet_NaN());
-    lfo.set_shape_morph(std::numeric_limits<float>::infinity());
-    for (int i = 0; i < 16; ++i) REQUIRE(std::isfinite(lfo.next()));
+    const auto stays_finite = [&] {
+        for (int i = 0; i < 16; ++i)
+            if (!std::isfinite(lfo.next()))
+                return false;
+        return true;
+    };
+
+    lfo.set_rate_hz(nan);
+    REQUIRE(lfo.rate_hz() == 0.0);
+    REQUIRE(stays_finite());
+    lfo.set_period_samples(nan);
+    REQUIRE(lfo.rate_hz() == 0.0);
+    REQUIRE(stays_finite());
+
+    lfo.set_rate_hz(5.0);
+    for (const double bad : {nan, inf}) {
+        lfo.set_phase_offset(bad);
+        lfo.set_pulse_width(static_cast<float>(bad));
+        lfo.set_tri_bias(static_cast<float>(bad));
+        lfo.set_random_blend(static_cast<float>(bad));
+        lfo.set_shape_morph(static_cast<float>(bad));
+        REQUIRE(stays_finite());
+    }
+
+    // Infinity keeps clamping to the documented ceiling, and a period of zero to the shortest one.
+    lfo.set_rate_hz(1.0e12);
+    const double ceiling = lfo.rate_hz();
+    lfo.set_rate_hz(inf);
+    REQUIRE(lfo.rate_hz() == ceiling);
+    lfo.set_period_samples(0.0);
+    REQUIRE(std::abs(lfo.rate_hz() - 0.45 * kSr) < 1.0e-6);
 }
