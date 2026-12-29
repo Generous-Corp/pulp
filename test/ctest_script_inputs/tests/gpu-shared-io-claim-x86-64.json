@@ -3,6 +3,7 @@
  "record": {
   "entry": "test/test_shared_io_claim_x86_64.sh",
   "inputs": [
+   "core/gpu_audio/src/detail/shared_io_convolution_executor.cpp",
    "test/shared_io_claim_x86_64.cpp",
    "test/test_shared_io_claim_x86_64.sh"
   ],
