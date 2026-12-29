@@ -137,18 +137,16 @@ TEST_CASE("the cumulative integral is continuous and a vanishing interval reads 
     }
 }
 
-TEST_CASE("non-finite phase is a finite stopped waveform",
-          "[signal][lfo][sampling][fault]") {
+TEST_CASE("non-finite phase is a finite stopped waveform", "[signal][lfo][sampling][fault]") {
     for (LfoWave wave : kPeriodic) {
-        for (double phase : {std::numeric_limits<double>::quiet_NaN(),
-                             std::numeric_limits<double>::infinity(),
-                             -std::numeric_limits<double>::infinity()}) {
+        for (double phase :
+             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+              -std::numeric_limits<double>::infinity()}) {
             CHECK(std::isfinite(lfo_wave(wave, phase)));
             CHECK(lfo_wave_integral(wave, phase) == 0.0);
             CHECK(lfo_wave_mean(wave, phase, 0.5) == 0.0);
             CHECK(lfo_wave(wave, phase) == lfo_wave(wave, 0.0));
-            CHECK(lfo_wave_bandlimited(wave, phase, 0.01) ==
-                  lfo_wave_bandlimited(wave, 0.0, 0.01));
+            CHECK(lfo_wave_bandlimited(wave, phase, 0.01) == lfo_wave_bandlimited(wave, 0.0, 0.01));
         }
     }
 }
