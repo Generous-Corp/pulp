@@ -7,6 +7,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include <array>
 #include <chrono>
@@ -14,9 +16,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -32,6 +38,46 @@
 using namespace pulp::gpu_audio::detail;
 
 namespace {
+
+class A2AssertionIdentityListener final : public Catch::EventListenerBase {
+  public:
+    explicit A2AssertionIdentityListener(Catch::IConfig const* config)
+        : Catch::EventListenerBase(config) {
+        if (const auto* path = std::getenv("PULP_A2_ASSERTION_MANIFEST"); path && *path)
+            output_.open(path, std::ios::out | std::ios::trunc);
+    }
+
+    void testCaseStarting(Catch::TestCaseInfo const& info) override {
+        test_case_ = info.name;
+    }
+
+    void testCasePartialStarting(Catch::TestCaseInfo const&, std::uint64_t index) override {
+        run_index_ = index;
+    }
+
+    void assertionEnded(Catch::AssertionStats const& stats) override {
+        if (!output_)
+            return;
+        const auto& location = stats.assertionResult.getSourceInfo();
+        output_ << test_case_ << '\t' << run_index_ << '\t' << location.file << '\t'
+                << location.line << '\t' << (stats.assertionResult.isOk() ? 1 : 0) << '\n';
+    }
+
+  private:
+    std::ofstream output_;
+    std::string test_case_;
+    std::uint64_t run_index_ = 0;
+};
+
+CATCH_REGISTER_LISTENER(A2AssertionIdentityListener)
+
+void record_a2_configuration(std::string_view configuration) {
+    if (const auto* path = std::getenv("PULP_A2_CONFIGURATION_MANIFEST"); path && *path) {
+        std::ofstream output(path, std::ios::out | std::ios::app);
+        output << configuration << '\n';
+    }
+}
+
 A2ProgramSpec make_spec(std::vector<float>& weights,
                         std::array<std::uint32_t, kA2LayerCount>& kernels,
                         std::array<std::uint32_t, kA2LayerCount>& dilations,
@@ -91,6 +137,13 @@ TEST_CASE("Dawn A2 provider executes parallel blocks with ordered causal history
           "[gpu_audio][shared_io][a2][dawn]") {
     const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
     CAPTURE(static_cast<int>(storage));
+    if (storage == StorageKind::ImportedHostPointer)
+        CHECK(static_cast<int>(storage) == static_cast<int>(StorageKind::ImportedHostPointer));
+    else
+        CHECK(static_cast<int>(storage) == static_cast<int>(StorageKind::Staged));
+    record_a2_configuration(storage == StorageKind::ImportedHostPointer
+                                ? "ordered:ImportedHostPointer"
+                                : "ordered:Staged");
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
@@ -215,6 +268,10 @@ void check_dawn_a2_vectors(A2Kind kind, bool isolated_first_layer) {
     using namespace pulp::test::a2_golden;
     const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
     CAPTURE(static_cast<int>(storage));
+    record_a2_configuration(
+        std::string("vectors:") + (kind == A2Kind::kLite ? "Lite:" : "Full:") +
+        (isolated_first_layer ? "isolated:" : "ordinary:") +
+        (storage == StorageKind::ImportedHostPointer ? "ImportedHostPointer" : "Staged"));
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     auto spec = make_spec(weights, kernels, dilations, offsets, kind);
@@ -507,6 +564,8 @@ TEST_CASE("A Dawn A2 program outlives its provider without using it",
     const bool retain_token = GENERATE(false, true);
     const bool prepare_first = GENERATE(false, true);
     CAPTURE(retain_token, prepare_first);
+    record_a2_configuration(std::string("lifetime:") + (retain_token ? "retain:" : "release:") +
+                            (prepare_first ? "prepare" : "unprepared"));
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
@@ -553,6 +612,9 @@ TEST_CASE("Dawn A2 fresh epoch clears history and restarts the stream",
           "[gpu_audio][shared_io][a2][dawn][a2-epoch]") {
     const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
     CAPTURE(static_cast<int>(storage));
+    record_a2_configuration(std::string("epoch:") + (storage == StorageKind::ImportedHostPointer
+                                                         ? "ImportedHostPointer"
+                                                         : "Staged"));
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};
     const auto spec = make_spec(weights, kernels, dilations, offsets);
@@ -1554,6 +1616,9 @@ TEST_CASE("A2 cannot publish the output of a block that depends on rejected hist
           "[gpu_audio][shared_io][a2][dawn][fault][a2-causal]") {
     const auto storage = GENERATE(StorageKind::ImportedHostPointer, StorageKind::Staged);
     CAPTURE(static_cast<int>(storage));
+    record_a2_configuration(std::string("rejected:") + (storage == StorageKind::ImportedHostPointer
+                                                            ? "ImportedHostPointer"
+                                                            : "Staged"));
     // Only staged slots copy their output back.
     const bool staged = storage == StorageKind::Staged;
     std::vector<float> weights;
@@ -1647,6 +1712,11 @@ TEST_CASE("One failed A2 block stops every later block that is already submitted
     // Four or three later blocks depend on the failed one.
     const auto rejected = GENERATE(0u, 1u);
     CAPTURE(static_cast<int>(storage), static_cast<unsigned>(fault), rejected);
+    record_a2_configuration(
+        std::string("failed:") +
+        (storage == StorageKind::ImportedHostPointer ? "ImportedHostPointer:" : "Staged:") +
+        (fault == Fault::RejectA2Dispatch ? "RejectA2Dispatch:" : "RejectA2DispatchDeferred:") +
+        std::to_string(rejected));
     const bool staged = storage == StorageKind::Staged;
     std::vector<float> weights;
     std::array<std::uint32_t, kA2LayerCount> kernels{}, dilations{}, offsets{};

@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -282,7 +285,7 @@ def verify(args: argparse.Namespace) -> dict[str, Any]:
 # Successful assertions per section run, sorted because Catch2 may shuffle
 # cases. Keep this independent of the report being verified.
 A2_PROOF_CASES = {
-    "Dawn A2 provider executes parallel blocks with ordered causal history": (316, 316),
+    "Dawn A2 provider executes parallel blocks with ordered causal history": (317, 317),
     "Dawn pops all reset scopes before waiting and caps sleep at the deadline": (20,),
     "Dawn A2 encoder failures pop every scope within the original reset budget": (114,),
     "Dawn A2 host scope-storage failure is separate from device OOM": (13,),
@@ -316,6 +319,59 @@ A2_PROOF_CASES = {
     "Dawn A2 accepted leases survive duplicate submission and late cancellation": (626,),
 }
 
+# The only explicit Catch2 sections in the A2 proof are the two vector modes
+# below.  Keeping their names in the contract prevents a second run of one
+# mode from standing in for the other when the assertion totals happen to
+# match.
+A2_SECTION_CASES = {
+    "Dawn A2 preserves the first convolution history independently across blocks":
+        ("Lite", "Full"),
+}
+
+# The ordered-history case has two generated storage configurations with equal
+# assertion totals. These marker lines are part of each run's identity.
+A2_RUN_MARKERS = {
+    "Dawn A2 provider executes parallel blocks with ordered causal history":
+        ("test_gpu_dawn_shared_io_a2.cpp", (133, 135)),
+}
+
+A2_CONFIGURATIONS = {
+    "Dawn A2 provider executes parallel blocks with ordered causal history":
+        ("ordered:ImportedHostPointer", "ordered:Staged"),
+    "Dawn A2 matches immutable independent Lite vectors across two tiles":
+        ("vectors:Lite:ordinary:ImportedHostPointer", "vectors:Lite:ordinary:Staged"),
+    "Dawn A2 matches immutable independent Full vectors across two tiles":
+        ("vectors:Full:ordinary:ImportedHostPointer", "vectors:Full:ordinary:Staged"),
+    "Dawn A2 preserves the first convolution history independently across blocks":
+        ("vectors:Lite:isolated:ImportedHostPointer", "vectors:Lite:isolated:Staged",
+         "vectors:Full:isolated:ImportedHostPointer", "vectors:Full:isolated:Staged"),
+    "A Dawn A2 program outlives its provider without using it":
+        ("lifetime:release:unprepared", "lifetime:release:prepare",
+         "lifetime:retain:unprepared", "lifetime:retain:prepare"),
+    "Dawn A2 fresh epoch clears history and restarts the stream":
+        ("epoch:ImportedHostPointer", "epoch:Staged"),
+    "A2 cannot publish the output of a block that depends on rejected history":
+        ("rejected:ImportedHostPointer", "rejected:Staged"),
+    "One failed A2 block stops every later block that is already submitted":
+        tuple(f"failed:{storage}:{fault}:{rejected}"
+              for storage in ("ImportedHostPointer", "Staged")
+              for fault in ("RejectA2Dispatch", "RejectA2DispatchDeferred")
+              for rejected in (0, 1)),
+}
+
+A2_RUN_MARKER_TEXT = (
+    "CHECK(static_cast<int>(storage) == static_cast<int>(StorageKind::ImportedHostPointer));",
+    "CHECK(static_cast<int>(storage) == static_cast<int>(StorageKind::Staged));",
+)
+
+
+def _source_location(node: dict[str, Any]) -> None:
+    location = node.get("source-location")
+    if (not isinstance(location, dict) or not isinstance(location.get("filename"), str)
+            or not location["filename"] or type(location.get("line")) is not int
+            or location["line"] <= 0):
+        raise IdentityError("invalid_a2_source_location")
+
 
 def _json_assertions(nodes: Any) -> int:
     if not isinstance(nodes, list):
@@ -326,6 +382,7 @@ def _json_assertions(nodes: Any) -> int:
             raise IdentityError("invalid_a2_path")
         kind = node.get("kind")
         if kind == "assertion":
+            _source_location(node)
             if node.get("status") is not True:
                 raise IdentityError("incomplete_a2_assertion")
             count += 1
@@ -334,6 +391,89 @@ def _json_assertions(nodes: Any) -> int:
         else:
             raise IdentityError("invalid_a2_path")
     return count
+
+
+def _json_assertion_locations(nodes: Any) -> list[tuple[str, int]]:
+    if not isinstance(nodes, list):
+        raise IdentityError("invalid_a2_path")
+    locations: list[tuple[str, int]] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise IdentityError("invalid_a2_path")
+        kind = node.get("kind")
+        if kind == "assertion":
+            _source_location(node)
+            location = node["source-location"]
+            locations.append((location["filename"], location["line"]))
+        elif kind == "section":
+            locations.extend(_json_assertion_locations(node.get("path")))
+        else:
+            raise IdentityError("invalid_a2_path")
+    return locations
+
+
+def _json_assertion_records(nodes: Any) -> list[tuple[str, int, bool]]:
+    if not isinstance(nodes, list):
+        raise IdentityError("invalid_a2_path")
+    records: list[tuple[str, int, bool]] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise IdentityError("invalid_a2_path")
+        kind = node.get("kind")
+        if kind == "assertion":
+            _source_location(node)
+            location = node["source-location"]
+            records.append((Path(location["filename"]).name, location["line"], node.get("status") is True))
+        elif kind == "section":
+            records.extend(_json_assertion_records(node.get("path")))
+        else:
+            raise IdentityError("invalid_a2_path")
+    return records
+
+
+def _read_a2_manifest(path: Path) -> dict[tuple[str, int], list[tuple[str, int, bool]]]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise IdentityError("a2_assertion_manifest_unavailable") from error
+    records: dict[tuple[str, int], list[tuple[str, int, bool]]] = {}
+    try:
+        for line in lines:
+            case, run, filename, source_line, status = line.split("\t")
+            key = (case, int(run))
+            records.setdefault(key, []).append((Path(filename).name, int(source_line), status == "1"))
+    except (ValueError, TypeError) as error:
+        raise IdentityError("invalid_a2_assertion_manifest") from error
+    if not records:
+        raise IdentityError("empty_a2_assertion_manifest")
+    return records
+
+
+def _read_a2_configurations(path: Path) -> Counter[str]:
+    try:
+        return Counter(line for line in path.read_text(encoding="utf-8").splitlines() if line)
+    except (OSError, UnicodeError) as error:
+        raise IdentityError("a2_configuration_manifest_unavailable") from error
+
+
+def _json_sections(nodes: Any) -> list[str]:
+    if not isinstance(nodes, list):
+        raise IdentityError("invalid_a2_path")
+    names: list[str] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise IdentityError("invalid_a2_path")
+        kind = node.get("kind")
+        if kind == "section":
+            name = node.get("name")
+            if not isinstance(name, str) or not name:
+                raise IdentityError("invalid_a2_section")
+            _source_location(node)
+            names.append(name)
+            names.extend(_json_sections(node.get("path")))
+        elif kind != "assertion":
+            raise IdentityError("invalid_a2_path")
+    return names
 
 
 def _require_totals(row: dict[str, Any], key: str, passed: int) -> None:
@@ -357,11 +497,45 @@ def _check_a2_run(case: dict[str, Any], name: str) -> int:
         if (not isinstance(path, list) or len(path) != 1 or not isinstance(path[0], dict)
                 or path[0].get("kind") != "section" or path[0].get("name") != name):
             raise IdentityError("invalid_a2_section")
+        _source_location(path[0])
+        nested_sections = _json_sections(path[0].get("path"))
+        expected_sections = A2_SECTION_CASES.get(name, ())
+        if len(nested_sections) > 1 or (nested_sections and nested_sections[0] not in expected_sections):
+            raise IdentityError("unexpected_a2_section")
         assertions = _json_assertions(path)
+        locations = _json_assertion_locations(path)
+        marker = A2_RUN_MARKERS.get(name)
+        if marker:
+            marker_file, marker_lines = marker
+            source = next((Path(filename) for filename, _ in locations
+                           if Path(filename).name == marker_file and Path(filename).exists()), None)
+            expected_marker_lines = marker_lines
+            if source is not None:
+                found = tuple(index + 1 for index, line in enumerate(source.read_text(encoding="utf-8").splitlines())
+                              if any(text in line for text in A2_RUN_MARKER_TEXT))
+                if len(found) != len(marker_lines):
+                    raise IdentityError("a2_run_marker_source_mismatch")
+                expected_marker_lines = found
+            if index >= len(expected_marker_lines):
+                raise IdentityError("missing_a2_run_identity")
+            expected_marker = expected_marker_lines[index]
+            observed_markers = {line for filename, line in locations
+                                if Path(filename).name == marker_file and line in marker_lines}
+            if observed_markers != {expected_marker}:
+                raise IdentityError("missing_a2_run_identity")
         if not assertions:
             raise IdentityError("empty_a2_run")
         _require_totals(run, "assertions", assertions)
         per_run.append(assertions)
+    if name in A2_SECTION_CASES:
+        observed = []
+        for run in runs:
+            observed.extend(_json_sections(run["path"][0].get("path")))
+        expected = A2_SECTION_CASES[name] * (len(runs) // len(A2_SECTION_CASES[name]))
+        if tuple(sorted(observed)) != tuple(sorted(expected)):
+            raise IdentityError("unexpected_a2_section_inventory")
+    elif any(_json_sections(run["path"][0].get("path")) for run in runs):
+        raise IdentityError("unexpected_a2_section")
     if tuple(sorted(per_run)) != A2_PROOF_CASES[name]:
         raise IdentityError("unexpected_a2_assertion_inventory")
     count = sum(per_run)
@@ -404,19 +578,43 @@ def qualify_a2(args: argparse.Namespace) -> dict[str, Any]:
     if executable.name != "pulp-gpu-dawn-shared-io-a2-probe":
         raise IdentityError("unexpected_a2_probe")
     with tempfile.TemporaryDirectory() as directory:
+        snapshot = Path(directory) / executable.name
+        shutil.copy2(executable, snapshot)
+        if sha256_file(snapshot) != receipt["executable_sha256"]:
+            raise IdentityError("a2_probe_changed")
         report = Path(directory) / "a2.json"
+        manifest = Path(directory) / "assertions.tsv"
+        configurations = Path(directory) / "configurations.txt"
+        environment = os.environ.copy()
+        environment["PULP_A2_ASSERTION_MANIFEST"] = str(manifest)
+        environment["PULP_A2_CONFIGURATION_MANIFEST"] = str(configurations)
         try:
             run = subprocess.run(
-                [str(executable), "--warn", "NoAssertions", "--reporter", "json", "--out", str(report)],
-                check=False, timeout=90,
+                [str(snapshot), "--warn", "NoAssertions", "--reporter", "json", "--out", str(report)],
+                check=False, timeout=90, env=environment,
             )
             if run.returncode != 0:
                 raise IdentityError(f"a2_probe_exit_{run.returncode}")
-            cases, assertions = _check_a2_report(load_json(report, "a2_probe_evidence"))
+            evidence = load_json(report, "a2_probe_evidence")
+            cases, assertions = _check_a2_report(evidence)
+            expected_records = _read_a2_manifest(manifest)
+            observed_records: dict[tuple[str, int], list[tuple[str, int, bool]]] = {}
+            for case in evidence["test-run"]["test-cases"]:
+                name = case["test-info"]["name"]
+                for partial in case["runs"]:
+                    observed_records[(name, partial["run-idx"])] = _json_assertion_records(partial["path"])
+            if observed_records != expected_records:
+                raise IdentityError("a2_assertion_inventory_mismatch")
+            observed_configurations = _read_a2_configurations(configurations)
+            expected_configurations = Counter(
+                configuration for values in A2_CONFIGURATIONS.values() for configuration in values
+            )
+            if observed_configurations != expected_configurations:
+                raise IdentityError("a2_configuration_inventory_mismatch")
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise IdentityError("a2_probe_evidence_unavailable") from exc
-    if sha256_file(executable) != receipt["executable_sha256"]:
-        raise IdentityError("a2_probe_changed")
+        if sha256_file(snapshot) != receipt["executable_sha256"]:
+            raise IdentityError("a2_probe_changed")
     return {**receipt, "a2_cases_passed": cases, "a2_assertions_passed": assertions}
 
 

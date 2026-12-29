@@ -192,11 +192,24 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 sizes = identity.A2_PROOF_CASES[name]
                 runs = []
                 for index, size in enumerate(reversed(sizes)):
-                    assertion = {"kind": "assertion", "status": True}
-                    nested = {"kind": "section", "name": "inner", "path": [assertion]}
-                    path = [assertion.copy() for _ in range(size - 1)]
-                    path.insert(1, nested)
-                    section = {"kind": "section", "name": name, "path": path}
+                    marker = identity.A2_RUN_MARKERS.get(name)
+                    marker_line = marker[1][index] if marker else 100 + index
+                    assertion = {"kind": "assertion", "status": True,
+                                 "source-location": {"filename": "test_gpu_dawn_shared_io_a2.cpp",
+                                                      "line": marker_line}}
+                    path = [assertion.copy() for _ in range(size)]
+                    if name in identity.A2_SECTION_CASES:
+                        path.pop()
+                        nested = {"kind": "section",
+                                  "name": identity.A2_SECTION_CASES[name][index % 2],
+                                  "source-location": {"filename": "test_gpu_dawn_shared_io_a2.cpp",
+                                                       "line": 500 + index},
+                                  "path": [assertion.copy()]}
+                        path.insert(1, nested)
+                    section = {"kind": "section", "name": name,
+                               "source-location": {"filename": "test_gpu_dawn_shared_io_a2.cpp",
+                                                    "line": 100 + index},
+                               "path": path}
                     runs.append({"run-idx": index, "path": [section], "totals": {"assertions": counts(size)}})
                 return {"test-info": {"name": name}, "runs": runs, "totals": {"assertions": counts(sum(sizes))}}
 
@@ -205,13 +218,39 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
             self.assertEqual(sum("vectors across two tiles" in name for name in names), 2)
             actual = {"version": 2, "metadata": {"name": fixture.executable.name, "catch2-version": "3.16.1"},
                       "test-run": {"test-cases": [case(name) for name in names],
-                                   "totals": {"test-cases": counts(32), "assertions": counts(5385)}}}
+                                   "totals": {"test-cases": counts(32), "assertions": counts(5387)}}}
             passing = json.dumps(actual)
 
+            def manifest_rows(nodes):
+                for node in nodes:
+                    if node["kind"] == "assertion":
+                        location = node["source-location"]
+                        yield (Path(location["filename"]).name, location["line"],
+                               1 if node["status"] else 0)
+                    else:
+                        yield from manifest_rows(node["path"])
+
+            manifest = []
+            for test_case in actual["test-run"]["test-cases"]:
+                name = test_case["test-info"]["name"]
+                for partial in test_case["runs"]:
+                    for filename, line, status in manifest_rows(partial["path"]):
+                        manifest.append(f"{name}\t{partial['run-idx']}\t{filename}\t{line}\t{status}")
+            manifest_text = "\n".join(manifest) + "\n"
+            configuration_text = "\n".join(
+                configuration for values in identity.A2_CONFIGURATIONS.values()
+                for configuration in values
+            ) + "\n"
+
             def run_probe(command, **kwargs):
-                self.assertEqual(Path(command[0]), fixture.executable.resolve())
+                self.assertEqual(Path(command[0]).name, fixture.executable.name)
                 self.assertEqual(command[1:-1], ["--warn", "NoAssertions", "--reporter", "json", "--out"])
                 self.assertEqual(kwargs["timeout"], 90)
+                self.assertEqual(kwargs["env"]["PULP_A2_ASSERTION_MANIFEST"],
+                                 str(Path(kwargs["env"]["PULP_A2_ASSERTION_MANIFEST"])))
+                Path(kwargs["env"]["PULP_A2_ASSERTION_MANIFEST"]).write_text(manifest_text, encoding="utf-8")
+                Path(kwargs["env"]["PULP_A2_CONFIGURATION_MANIFEST"]).write_text(
+                    configuration_text, encoding="utf-8")
                 if report is not None:
                     Path(command[-1]).write_text(report, encoding="utf-8")
                 return subprocess.CompletedProcess(command, rc)
@@ -222,7 +261,7 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                 self.assertEqual(receipt["a2_cases_passed"], 32)
                 self.assertEqual(receipt["executable_sha256"], sha256(fixture.executable))
                 run.assert_called_once()
-                self.assertEqual(receipt["a2_assertions_passed"], 5385)
+                self.assertEqual(receipt["a2_assertions_passed"], 5387)
 
                 # All counters agree and other assertions still pass, but one
                 # named case contains no assertion in any run.
@@ -233,7 +272,7 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                     entry["totals"]["assertions"] = counts(0)
                 original = first["totals"]["assertions"]["passed"]
                 first["totals"]["assertions"] = counts(0)
-                empty["test-run"]["totals"]["assertions"] = counts(5385 - original)
+                empty["test-run"]["totals"]["assertions"] = counts(5387 - original)
                 for rc, report in ((77, passing), (3, passing), (0, None), (0, ""), (0, "{}"),
                                    (0, json.dumps(empty))):
                     with self.subTest(returncode=rc), self.assertRaises(identity.IdentityError):
@@ -274,7 +313,7 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                     lambda d, s, c, r: c[0].update(runs=[]),
                     lambda d, s, c, r: r[1].update({"run-idx": 0}),
                     lambda d, s, c, r: r[0]["path"][0].update(name="wrong section"),
-                    lambda d, s, c, r: r[0]["path"][0]["path"][1]["path"][0].update(status=False),
+                    lambda d, s, c, r: r[0]["path"][0]["path"][0].update(status=False),
                     lambda d, s, c, r: r[0]["path"][0]["path"][0].update(kind="skip"),
                     lambda d, s, c, r: r[0]["totals"]["assertions"].update(passed=0),
                     lambda d, s, c, r: c[0]["totals"]["assertions"].update(passed=3),
@@ -287,11 +326,54 @@ class GpuAudioProviderIdentityTest(unittest.TestCase):
                     report = bad_report(change)
                     with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(identity.IdentityError):
                         identity.qualify_a2(args)
+                missing_identity = copy.deepcopy(actual)
+                missing_identity["test-run"]["test-cases"][0]["runs"][0]["path"][0]["path"][0].pop(
+                    "source-location")
+                report = json.dumps(missing_identity)
+                with self.assertRaisesRegex(identity.IdentityError, "invalid_a2_source_location"):
+                    identity.qualify_a2(args)
+                repeated_section = copy.deepcopy(actual)
+                section_case = next(
+                    case for case in repeated_section["test-run"]["test-cases"]
+                    if case["test-info"]["name"] in identity.A2_SECTION_CASES
+                )
+                section_case["runs"][1]["path"][0]["path"][1]["name"] = \
+                    section_case["runs"][0]["path"][0]["path"][1]["name"]
+                report = json.dumps(repeated_section)
+                with self.assertRaisesRegex(identity.IdentityError, "unexpected_a2_section_inventory"):
+                    identity.qualify_a2(args)
+                duplicate_generated = copy.deepcopy(actual)
+                generated_case = next(
+                    case for case in duplicate_generated["test-run"]["test-cases"]
+                    if case["test-info"]["name"] in identity.A2_RUN_MARKERS
+                )
+                generated_case["runs"][1]["path"][0]["path"][0]["source-location"]["line"] = 95
+                report = json.dumps(duplicate_generated)
+                with self.assertRaisesRegex(identity.IdentityError, "missing_a2_run_identity"):
+                    identity.qualify_a2(args)
                 run.reset_mock()
                 fixture.executable.write_bytes(b"different binary")
                 with self.assertRaisesRegex(identity.IdentityError, "bound_provider_identity_stale"):
                     identity.qualify_a2(args)
                 run.assert_not_called()
+
+    def test_required_a2_entry_point_is_wired_and_dispatched(self) -> None:
+        cmake = Path(__file__).parents[2] / "test/cmake/render_gpu_surface_tests.cmake"
+        text = cmake.read_text(encoding="utf-8")
+        self.assertIn('COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" qualify-a2 ${_a2_linked}', text)
+        required = text.split('add_test(NAME pulp-gpu-dawn-shared-io-a2-required', 1)[1]
+        self.assertNotIn('verify ${_a2_linked}', required.split('set_tests_properties', 1)[0])
+
+        temporary, fixture = self.fixture()
+        with temporary:
+            argv = fixture.command("verify")[2:]
+            argv[0] = "qualify-a2"
+            sentinel = {"schema": identity.SCHEMA, "status": "passed"}
+            with (mock.patch.object(identity, "qualify_a2", return_value=sentinel) as qualify,
+                  mock.patch.object(identity, "verify", side_effect=AssertionError("verify dispatched")),
+                  mock.patch.object(identity, "write_receipt")):
+                self.assertEqual(identity.main(argv), 0)
+                qualify.assert_called_once()
 
     def test_matching_pinned_generation_passes_and_emits_cmake_identity(self) -> None:
         temporary, fixture = self.fixture()

@@ -1073,10 +1073,12 @@
             get_target_property(_a2_inputs pulp-gpu-dawn-shared-io-provider-probe LINK_DEPENDS)
             set_property(TARGET ${_a2_probe} APPEND PROPERTY LINK_DEPENDS ${_a2_inputs})
             add_custom_command(TARGET ${_a2_probe} PRE_LINK
+                BYPRODUCTS "${_a2_prelink}"
                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${_pulp_gpu_audio_identity_dir}/$<CONFIG>"
                 COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" prelink ${_a2_identity}
                     --result "${_a2_prelink}" VERBATIM)
             add_custom_command(TARGET ${_a2_probe} POST_BUILD
+                BYPRODUCTS "${_a2_bound}"
                 COMMAND "${Python3_EXECUTABLE}" "${_a2_tool}" bind ${_a2_linked}
                     --result "${_a2_bound}" VERBATIM)
             add_test(NAME pulp-gpu-dawn-shared-io-a2-identity
