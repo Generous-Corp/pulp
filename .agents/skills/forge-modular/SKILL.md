@@ -350,6 +350,13 @@ quotes, so a `#` inside either is not a comment.
   silence however hard its envelope fires — and the gate's advice used to say
   "its CV never rose", which sent five attempts to re-trigger an envelope that
   had been firing the whole time.
+- On `Fundamental/VCA`, channel 1 uses CV inputs 0 and 1, signal input 2
+  and output 0. Channel 2 uses CV inputs 3 and 4, signal input 5 and
+  output 1. With both signal inputs empty, `signal_path.py` can move one
+  audio carrier from CV when the inventory confirms this layout and the
+  only cabled output selects that same channel. Splitting one output
+  between two interface inputs still selects one channel. Check stereo
+  separately on the rendered audio.
 
 ## Audibility has three answers, and `sounds()` no longer exists
 
