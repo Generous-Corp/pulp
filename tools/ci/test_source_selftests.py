@@ -1272,7 +1272,8 @@ class GateHostSafetyTests(unittest.TestCase):
     def test_every_compiling_suite_named_in_the_review_is_listed(self) -> None:
         self.assertEqual(sorted(lane.COMPILING_SUITES), [
             "test_ccache_pch_isolation.py", "test_check_installed_rpaths.py", "test_commit_bound_cmake.py",
-            "test_forge_catalog_install.py", "test_object_deps.py", "test_vellum_sdk_consumer.py"])
+            "test_forge_catalog_install.py", "test_macos_bundle_otool.py", "test_object_deps.py",
+            "test_vellum_sdk_consumer.py"])
 
     def test_the_real_registrations_of_the_ninja_suites_are_left_out(self) -> None:
         # On a host that refuses ninja they failed, and so did origin/main: "pre-existing on base".

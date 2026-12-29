@@ -8,6 +8,10 @@ requires:
 
 # Building Pulp with Skia + GPU
 
+On Apple platforms, `find_package(Pulp)` registers the Vellum Skia Dawn
+provider when the target is available. Pulp stages the dylib beside a plug-in
+whose final binary loads it and adds the loader-relative search path.
+
 For a milestone update, follow the [render toolchain update procedure and owner approval](../render-toolchain-update/SKILL.md#owner-approval).
 
 `tools/build-skia.sh` must never publish through a symlinked

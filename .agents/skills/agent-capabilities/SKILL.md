@@ -2385,6 +2385,13 @@ caller owns sidecars and selects the range and poly-pressure policies.
 
 `agent_capability_history.py`, `sdk_capability_handoff.py` and the GPU first-visible A3 scripts accept a full lowercase commit ID of 40 hex (SHA-1) or 64 hex (SHA-256), never 41 to 63.
 
+## Input guards in reviewed signal headers
+
+Before accepting a fingerprint for a new input guard, check what it does to valid values.
+A setter that ends in `std::clamp` needs a NaN case only: `std::isfinite` would also turn an
+infinite rate into the neutral value instead of the ceiling. Values that divide or wrap
+(sample rate, phase) do need the finite check.
+
 ## Fast-math header fingerprint refresh
 
 Changes to `pulp/signal/fast_math.hpp`, including denormal handling or other inline implementation fixes, change its reviewed infrastructure fingerprint. Update the matching `REVIEWED_HEADERS` digest in `tools/scripts/agent_capability_registry.py` and regenerate `docs/status/agent-capability-surface/headers/pulp/signal/fast_math.hpp.json`. Keep capability keys empty because this header is reviewed infrastructure.
