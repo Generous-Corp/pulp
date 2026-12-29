@@ -15,17 +15,29 @@
 # The same fresh checkout also needs external/vst3sdk and (macOS)
 # external/AudioUnitSDK, which are symlinks into the shared FetchContent cache.
 # A raw CMake configure without them silently drops the VST3 and AU formats, so
-# the hook links them with `setup.sh --link-cached-sdks`: offline, never a
-# download. If the cache lacks a pinned SDK it prints one line naming
-# `./setup.sh --deps-only`. Never fails the checkout.
+# the hook links them from that cache with `setup.sh --link-cached-sdks`. It runs
+# the setup.sh beside this hook and only reads the pins from the new checkout. The
+# new checkout's own setup.sh is never started: one from before that option would
+# run the full setup, a build of everything outside the host's build lease. What
+# cannot be linked is one line; the checkout never fails.
 null_sha=0000000000000000000000000000000000000000
 case "${1:-}" in "$null_sha"|"$null_sha"000000000000000000000000) ;; *) exit 0 ;; esac
 [ "${3:-}" = 1 ] || exit 0
 dir="$(pwd -P)" || exit 0
+sdks="VST3 SDK" formats=VST3
+[ "$(uname -s)" != Darwin ] || { sdks="VST3 and AudioUnit SDKs"; formats=VST3/AU; }
 if [ -f "$dir/setup.sh" ] && { [ ! -e "$dir/external/vst3sdk" ] \
     || { [ "$(uname -s)" = Darwin ] && [ ! -e "$dir/external/AudioUnitSDK" ]; }; }; then
-  bash "$dir/setup.sh" --link-cached-sdks >/dev/null 2>&1 \
-    || echo "post-checkout: VST3/AudioUnit SDKs are not in the shared cache; run ./setup.sh --deps-only before configuring, or raw CMake builds silently lack VST3/AU" >&2
+  if ! own="$(here="$(dirname -- "$0")" && CDPATH='' cd -- "$here/.." 2>/dev/null && pwd -P)" || [ ! -f "$own/setup.sh" ]; then
+    echo "post-checkout: found no setup.sh beside this hook, so the $sdks were not linked; raw CMake builds silently lack $formats" >&2
+  else
+    out="$(PULP_LINK_SDKS_ROOT="$dir" bash "$own/setup.sh" --link-cached-sdks 2>&1)"; rc=$?
+    case "$rc" in
+      0) ;;
+      3) echo "post-checkout: the $sdks are not all in the shared cache; run ./setup.sh --deps-only before configuring, or raw CMake builds silently lack $formats" >&2 ;;
+      *) echo "post-checkout: the $sdks were not all linked, so raw CMake builds silently lack $formats (setup.sh exit $rc): $(printf '%s\n' "$out" | grep . | tail -n 1)" >&2 ;;
+    esac
+  fi
 fi
 config="$dir/.mise.toml"
 [ -f "$config" ] || exit 0

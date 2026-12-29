@@ -10,7 +10,7 @@
 #   ./setup.sh --dry-run    # Show what would be done without doing it
 #   ./setup.sh --debug      # Configure/build Debug instead of Release
 #   ./setup.sh --examples   # Also build the example projects
-#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache, offline
+#   ./setup.sh --link-cached-sdks # Link VST3/AudioUnit SDKs from the shared cache
 #   ./setup.sh --print-plan # Print the resolved configure/build plan and exit
 #   ./setup.sh --print-skia-ci-dest # Resolve the exact CI cache generation
 
@@ -74,7 +74,7 @@ for arg in "$@"; do
             echo "  --release   Configure/build Release (the default)"
             echo "  --examples  Also build the example projects (default: off)"
             echo "  --no-examples Skip the example projects (the default)"
-            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache without network, then exit (3 if the cache lacks them)"
+            echo "  --link-cached-sdks Link the VST3 and AudioUnit SDKs from the shared cache, then exit (3 if the cache lacks them)"
             echo "  --print-plan Print the resolved configure/build plan and exit"
             echo "  --print-skia-ci-dest Print the manifest-selected CI Skia cache and exit"
             exit 0
@@ -108,6 +108,26 @@ info()  { echo "  ✓ $*"; }
 warn()  { echo "  ⚠ $*"; }
 fail()  { echo "  ✗ $*"; ERRORS=$((ERRORS + 1)); }
 step()  { echo ""; echo "── $* ──"; }
+
+# SDK destinations must stay in the checkout, even when its tracked external
+# entry is a symlink. An absent directory may be created by the writer later.
+check_external_directory() {
+    local root="$1" physical_root physical_external
+    # A root that does not exist yet has no external entry to follow.
+    [ -e "$root" ] || [ -L "$root" ] || return 0
+    physical_root="$(cd "$root" 2>/dev/null && pwd -P)" || return 4
+    if [ -L "$physical_root/external" ] || { [ -e "$physical_root/external" ] && [ ! -d "$physical_root/external" ]; }; then
+        echo "setup.sh: external must be a real directory inside the checkout" >&2
+        return 4
+    fi
+    if [ -d "$physical_root/external" ]; then
+        physical_external="$(cd "$physical_root/external" && pwd -P)" || return 4
+        if [ "$physical_external" != "$physical_root/external" ]; then
+            echo "setup.sh: external must be a real directory inside the checkout" >&2
+            return 4
+        fi
+    fi
+}
 dry()   { if $DRY_RUN; then echo "  [dry-run] $*"; return 0; fi; return 1; }
 
 # Pulp redistributes VST3 headers inside its own MIT-licensed SDK artifacts, so
@@ -320,6 +340,7 @@ git_checkout_matches_cache() {
 
 replace_shared_source_link() (
     local shared_dir="$1" local_dir="$2" staging_dir
+    check_external_directory "$(dirname "$(dirname "$local_dir")")" || return 4
     staging_dir="$(mktemp -d "${local_dir}.link.XXXXXX")" || return 1
     trap 'rm -f "$staging_dir/link"; rmdir "$staging_dir"' EXIT
 
@@ -337,6 +358,8 @@ reuse_shared_git_source() {
     local shared_dir="$2"
     local local_dir="$3"
     local marker_path="$4"
+
+    check_external_directory "$(dirname "$(dirname "$local_dir")")" || return 4
 
     if [ ! -L "$local_dir" ] && [ -e "$local_dir" ]; then
         # A real directory is developer-managed (a hand clone, an unpacked
@@ -386,7 +409,7 @@ reuse_shared_git_source() {
         info "Cloning $label from shared cache..."
         dry "git -c protocol.file.allow=always clone --local --no-hardlinks $shared_dir $local_dir" || {
             if ! git -c protocol.file.allow=always clone --local --no-hardlinks "$shared_dir" "$local_dir" >/dev/null 2>&1; then
-                git -c protocol.file.allow=always clone "$shared_dir" "$local_dir"
+                git -c protocol.file.allow=always clone "$shared_dir" "$local_dir" || return 1
             fi
         }
 
@@ -394,11 +417,14 @@ reuse_shared_git_source() {
             while read -r key submodule_path; do
                 submodule_name="${key#submodule.}"
                 submodule_name="${submodule_name%.path}"
-                git -C "$local_dir" config "submodule.${submodule_name}.url" "${shared_dir}/${submodule_path}"
+                git -C "$local_dir" config "submodule.${submodule_name}.url" "${shared_dir}/${submodule_path}" || return 1
             done < <(git -C "$local_dir" config --file .gitmodules --get-regexp '^submodule\..*\.path$')
 
             dry "git -c protocol.file.allow=always -C $local_dir submodule update --init --recursive" || \
-                git -c protocol.file.allow=always -C "$local_dir" submodule update --init --recursive
+                git -c protocol.file.allow=always -C "$local_dir" submodule update --init --recursive || {
+                    fail "$label submodules are incomplete at $local_dir — remove the directory and re-run ./setup.sh"
+                    return 1
+                }
         fi
     else
         info "Linking $label from shared cache..."
@@ -1346,33 +1372,46 @@ refuse_full_setup_on_gate_host() {
 refuse_full_setup_on_gate_host
 
 
-# Offline link-only mode, used by .githooks/post-checkout on a fresh worktree.
-# It only symlinks SDKs the shared cache already holds at the pinned refs (from
-# tools/deps/shared-source-contract.txt); it never downloads, audits the host,
-# or touches any other dependency. Exit 3 means the cache lacks a pinned SDK
-# and `./setup.sh --deps-only` is needed.
+# Link-only mode, used by .githooks/post-checkout on a fresh worktree.
+# It only links SDKs the shared cache already holds at the pinned refs (from
+# tools/deps/shared-source-contract.txt); it never audits the host or touches any
+# other dependency. PULP_LINK_SDKS_ROOT names another checkout to read the pins
+# from and link into, so that the hook never has to run that checkout's own
+# setup.sh. On Windows it clones from the cache instead of linking, and a nested
+# submodule of an SDK may then be fetched from its own URL.
+# Exit codes: 3 the cache lacks a pinned SDK, so `./setup.sh --deps-only` is
+# needed; 5 anything else (no usable pins, a link that could not be made).
+# The last output line gives the reason.
+LINK_ROOT="$REPO_ROOT"
+if $LINK_CACHED_SDKS; then LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"; fi
+check_external_directory "$LINK_ROOT" || exit 4
+
 if $LINK_CACHED_SDKS; then
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac
     FETCHCONTENT_CACHE_ROOT="$(fetchcontent_cache_root)"
-    link_contract_ref() {
-        tr ';' '\n' < "$REPO_ROOT/tools/deps/shared-source-contract.txt" | sed -n "s/^$1=//p" | sed -n 1p
-    }
+    LINK_CONTRACT="$LINK_ROOT/tools/deps/shared-source-contract.txt"
+    if [ ! -f "$LINK_CONTRACT" ] || [ -L "$LINK_CONTRACT" ] || [ -L "$LINK_ROOT/tools" ] || [ -L "$LINK_ROOT/tools/deps" ]; then
+        echo "setup.sh: this commit has no regular tools/deps/shared-source-contract.txt to read the SDK pins from" >&2
+        exit 5
+    fi
     link_cached_sdk() {
-        local label="$1" base="$2" ref="$3" local_dir="$4" marker_path="$5" dir_name
-        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 1; }
+        local label="$1" base="$2" pin="$3" local_dir="$LINK_ROOT/external/$2" marker_path="$4" ref dir_name shared_dir
+        ref="$(tr ';' '\n' < "$LINK_CONTRACT" | sed -n "s/^$pin=//p" | sed -n 1p)"
+        [ -n "$ref" ] || { warn "no $label pin in the dependency contract"; return 5; }
         dir_name="$(fetchcontent_cache_dir_name "$base" "$ref")"
-        if [ ! -d "$FETCHCONTENT_CACHE_ROOT/$dir_name" ] || [ ! -e "$(source_cache_marker "$dir_name")" ]; then
+        shared_dir="$FETCHCONTENT_CACHE_ROOT/$dir_name"
+        # Two refs can share a directory name, so the marker must record this one.
+        if ! grep -qxF "ref=$ref" "$(source_cache_marker "$dir_name")" 2>/dev/null \
+            || [ ! -d "$shared_dir/.git" ] || [ ! -e "$shared_dir/$marker_path" ]; then
             warn "$label ($ref) is not in the shared cache $FETCHCONTENT_CACHE_ROOT"
-            return 1
+            return 3
         fi
-        reuse_shared_git_source "$label" "$FETCHCONTENT_CACHE_ROOT/$dir_name" "$local_dir" "$marker_path"
+        reuse_shared_git_source "$label" "$shared_dir" "$local_dir" "$marker_path" || return 5
     }
     LINK_RC=0
-    link_cached_sdk "VST3 SDK" "vst3sdk" "$(link_contract_ref vst3)" \
-        "$REPO_ROOT/external/vst3sdk" "pluginterfaces" || LINK_RC=3
-    if [ "$PLATFORM" = "macOS" ]; then
-        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" "$(link_contract_ref ausdk)" \
-            "$REPO_ROOT/external/AudioUnitSDK" "include/AudioUnitSDK/AUBase.h" || LINK_RC=3
+    link_cached_sdk "VST3 SDK" "vst3sdk" vst3 "pluginterfaces" || LINK_RC=$?
+    if [ "$PLATFORM" = "macOS" ] && [ "$LINK_RC" != 5 ]; then
+        link_cached_sdk "AudioUnitSDK" "AudioUnitSDK" ausdk "include/AudioUnitSDK/AUBase.h" || LINK_RC=$?
     fi
     exit "$LINK_RC"
 fi
