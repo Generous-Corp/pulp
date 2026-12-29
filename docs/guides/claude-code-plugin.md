@@ -212,6 +212,13 @@ For each checkpoint, read `availability` before using `phase_rad` or
 Read `structuredContent.exit_code` even when `isError` is true. A failed
 assertion (1) keeps its evidence. Unavailable readings (2) carry a reason.
 
+For a comparison gate call `pulp_audio_validate` with
+`{"operation":"compare","reference":"reference.wav","file":"candidate.wav","mode":"spectral","tolerance":-60}`.
+Match the rates, channels and lengths. Spectral checks the worst whole-record
+magnitude difference in dBFS RMS and preserves gain. Use `mode: "null"` to
+check peak sample error instead. A silent spectral pair needs an active
+capture before it can yield a verdict.
+
 Use `pulp_audio_compare` to get an advisory before/after **judgment** between two
 WAVs (measure → compare → judge) through `pulp audio compare`. It delegates to the
 opt-in Audio Quality Lab tool, level-matches, runs one axis (`profile`), and

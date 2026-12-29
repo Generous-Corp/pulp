@@ -9,6 +9,7 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work �
 |---|---|---|
 | How do I excite a plug-in? | `pulp audio render --help` → `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
 | Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
+| Did the spectrum change even if phase shifted? | `pulp audio validate compare reference.wav candidate.wav --mode spectral --tolerance -60 --json` (MCP `pulp_audio_validate`, operation `compare`) | Match rates, channels and lengths. Complete tails matter. Use `null` to catch timing and polarity. |
 
 ## Paired plugin measurements
 
@@ -836,12 +837,22 @@ pulp audio validate summarize out.wav [--json]
 pulp audio validate doctor out.wav --thd [--fundamental 1000]
 pulp audio validate doctor out.wav --response 100,1000,8000
 
-# Null/spectral diff verdict (exits nonzero past tolerance)
-pulp audio validate compare before.wav after.wav [--mode null|spectral] [--tolerance -120]
+# Peak sample difference, then whole-record magnitude RMS. Equality fails.
+pulp audio validate compare before.wav after.wav --mode null --tolerance -120 --json
+pulp audio validate compare before.wav after.wav --mode spectral --tolerance -60 --json
 
 # Re-check a stored assertions.json (or an audio-run dir holding one); nonzero on failure
 pulp audio validate assert audio-run/assertions.json
 ```
+
+Use `pulp_audio_validate` with `operation` set to `compare`, `reference` set to
+the baseline, `file` set to the candidate, `mode` and a numeric `tolerance` in
+dBFS. Spectral uses a rectangular FFT over 1 to 4,194,304 frames. It preserves
+gain and scores the worst channel with RMS normalized to the original length.
+Use limits above −200 through 0 dBFS. Exit 1 retains a measured failure.
+On exit 2 check `reason` and `availability`. If every pair is silent, supply
+a capture above −200 dBFS RMS. For controlled renders, use host-writable
+parameter IDs and plain values. Private processor controls are unavailable.
 
 `validate summarize --json` is `pulp.audio.summarize.v1`: the document carries
 a `schema` string next to the older `schema_version` integer, and its

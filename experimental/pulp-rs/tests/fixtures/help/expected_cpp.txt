@@ -19,7 +19,7 @@ Commands:
   fmt            Run clang-format on the source tree
   cache          Manage SDK and asset cache
   bench          Compare plugin bundles with paired controls and statistics
-  audio          Render offline audio and validate phase, group delay and levels
+  audio          Render offline audio and validate phase, group delay, levels and spectral differences
   sdk            Manage the Pulp SDK installation
   upgrade        Update the CLI to the latest version
   version        Show, bump, or check version info

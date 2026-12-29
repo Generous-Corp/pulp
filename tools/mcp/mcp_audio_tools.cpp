@@ -546,6 +546,41 @@ std::string validate_phase(const choc::value::Value& params, const std::string& 
     return run_audio_validation(args);
 }
 
+std::string validate_compare(const choc::value::Value& params, const std::string& file) {
+    const auto ref = params["reference"];
+    if (!ref.isString() || ref.getString().empty() || ref.getString().front() == '-' ||
+        ref.getString().find('\0') != std::string_view::npos)
+        return validation_refusal("Compare requires reference as the baseline WAV path");
+
+    std::string mode = "null";
+    if (params.hasObjectMember("mode")) {
+        const auto value = params["mode"];
+        if (!value.isString() || (value.getString() != "null" && value.getString() != "spectral"))
+            return validation_refusal("mode must be null or spectral");
+        mode = std::string(value.getString());
+    }
+    std::string error;
+    params.getView().visitObjectMembers([&](std::string_view key, const auto&) {
+        if (key == "operation" || key == "file" || key == "reference" || key == "mode" ||
+            key == "tolerance")
+            return;
+        error = "Unknown compare option: " + std::string(key);
+    });
+    if (!error.empty())
+        return validation_refusal(error);
+
+    std::vector<std::string> args{"audio", "validate", "compare", std::string(ref.getString()),
+                                  file,    "--mode",   mode,      "--json"};
+    if (params.hasObjectMember("tolerance")) {
+        const auto value = params["tolerance"];
+        if (!audio_number(value))
+            return validation_refusal("tolerance must be a finite dBFS number");
+        args.push_back("--tolerance");
+        args.push_back(choc::json::toString(value, false));
+    }
+    return run_audio_validation(args);
+}
+
 } // namespace
 
 std::string handle_audio_validate(const std::string& params_json) {
@@ -563,6 +598,8 @@ std::string handle_audio_validate(const std::string& params_json) {
     const auto operation = params["operation"].getString();
     if (operation == "phase")
         return validate_phase(params, file);
+    if (operation == "compare")
+        return validate_compare(params, file);
     return validation_refusal("Unsupported operation. See pulp_audio_validate in tools/list");
 }
 

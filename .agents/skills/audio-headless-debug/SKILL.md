@@ -4,6 +4,7 @@ description: Reproduce and debug "only happens in a DAW" audio plugin bugs (cuto
 requires:
   - tools/audio/analysis/include/pulp/audio/analysis/audio_metrics.hpp
   - tools/audio/analysis/include/pulp/audio/analysis/audio_assertions.hpp
+  - tools/audio/analysis/include/pulp/audio/analysis/audio_spectrum.hpp
   - core/format/include/pulp/format/headless.hpp
 ---
 
@@ -38,6 +39,7 @@ These were built deliberately for exactly this. Reaching for a hand-written
 |---|---|---|
 | Metrics from a rendered buffer (peak/RMS/dBFS, clip, silence, NaN/Inf) | `pulp::audio::analysis::analyze()` → `BufferMetrics` | `pulp/audio/analysis/audio_metrics.hpp` (link `pulp::audio-analysis`) |
 | Pass/fail gates in a test | `assert_not_silent`, `assert_no_nan_inf`, `assert_rms_between`, `assert_peak_between`, `assert_frequency_near`, `assert_null_near`, `assert_channels_independent` | `pulp/audio/analysis/audio_assertions.hpp` |
+| Locate a sample error or compare magnitudes | `compare_null()` reports the peak channel and frame. `compare_magnitude_spectra()` checks RMS distance by channel. | `audio_assertions.hpp` and `audio_spectrum.hpp` |
 | Fundamental-frequency check | `estimate_frequency()` / `assert_frequency_near()` | `audio_metrics.hpp` / `audio_assertions.hpp` |
 | Human-readable buffer report | `summarize(metrics)` | `audio_metrics.hpp` |
 | Glitch/artifact + "audio doctor" detection | `audio_artifacts.hpp`, `audio_doctor_artifacts.hpp` | `tools/audio/analysis/` |
@@ -46,6 +48,14 @@ These were built deliberately for exactly this. Reaching for a hand-written
 | What a file's bytes declare before decoding it (container, header fields, region offsets, spec violations, decoder verdict, decode-limit fact) | **`pulp audio inspect <file> [--json]`** / `pulp::audio::inspect_audio_file_layout` | `tools/cli/cmd_audio_inspect.cpp`, `core/audio/include/pulp/audio/audio_file_layout.hpp` |
 | Live per-callback metering / MIDI log / buffer-underrun capture | `pulp::inspect::AudioInspector` | `inspect/include/pulp/inspect/audio_inspector.hpp` |
 | Interactive inspection from an agent session | the canonical broker/control audio capability | Control platform |
+
+If a null check fails, repeat with
+`pulp audio validate compare reference.wav candidate.wav --mode spectral --json`.
+Match rates, channel counts and lengths, including the whole tail.
+A polarity inversion or shifted impulse can pass spectral comparison.
+Check the null report's `worst_channel` and `worst_frame` for timing errors.
+If both captures are silent, spectral exits 2. Recheck the stimulus
+before drawing conclusions about the processor.
 
 For offline modal extraction, keep the compiler on the analysis side of this
 table: malformed, non-finite, silent, or under-length input must fail as a typed
