@@ -37,12 +37,38 @@
 namespace pulp::native_components::test {
 namespace {
 thread_local int g_rt_test_depth = 0;
+thread_local RtLockAttemptProbe* g_lock_probe = nullptr;
+thread_local int g_lock_forward_depth = 0;
 }
 
 RtNoAllocScope::RtNoAllocScope() noexcept { ++g_rt_test_depth; }
 RtNoAllocScope::~RtNoAllocScope() noexcept { --g_rt_test_depth; }
 
 bool rt_test_in_no_alloc_scope() noexcept { return g_rt_test_depth > 0; }
+
+RtLockAttemptProbe::RtLockAttemptProbe() noexcept : previous_(g_lock_probe) {
+    g_lock_probe = this;
+}
+
+RtLockAttemptProbe::~RtLockAttemptProbe() noexcept {
+    g_lock_probe = previous_;
+}
+
+void rt_test_record_lock_attempt() noexcept {
+    if (g_lock_probe != nullptr && g_lock_forward_depth == 0) ++g_lock_probe->attempts_;
+}
+
+
+// The executable override can forward through dyld's interposer. Count that
+// single acquisition once even when both interception layers observe it.
+class LockForwardScope {
+public:
+    LockForwardScope() noexcept {
+        rt_test_record_lock_attempt();
+        ++g_lock_forward_depth;
+    }
+    ~LockForwardScope() noexcept { --g_lock_forward_depth; }
+};
 
 }  // namespace pulp::native_components::test
 
@@ -143,6 +169,7 @@ extern "C" void pulp_rt_trap_if_no_alloc_scope(std::int32_t kind,
 }
 
 extern "C" int pthread_mutex_lock(pthread_mutex_t* mutex) {
+    pulp::native_components::test::LockForwardScope attempt;
     pulp_rt_trap_if_no_alloc_scope(kTrapKindLock, 0);
     using Fn = int (*)(pthread_mutex_t*);
     static std::atomic<Fn> real{nullptr};
@@ -154,6 +181,7 @@ extern "C" int pthread_mutex_lock(pthread_mutex_t* mutex) {
 }
 
 extern "C" int pthread_mutex_trylock(pthread_mutex_t* mutex) {
+    pulp::native_components::test::LockForwardScope attempt;
     pulp_rt_trap_if_no_alloc_scope(kTrapKindLock, 0);
     using Fn = int (*)(pthread_mutex_t*);
     static std::atomic<Fn> real{nullptr};
@@ -165,6 +193,7 @@ extern "C" int pthread_mutex_trylock(pthread_mutex_t* mutex) {
 }
 
 extern "C" int pthread_rwlock_rdlock(pthread_rwlock_t* lock) {
+    pulp::native_components::test::LockForwardScope attempt;
     pulp_rt_trap_if_no_alloc_scope(kTrapKindLock, 0);
     using Fn = int (*)(pthread_rwlock_t*);
     static std::atomic<Fn> real{nullptr};
@@ -176,6 +205,7 @@ extern "C" int pthread_rwlock_rdlock(pthread_rwlock_t* lock) {
 }
 
 extern "C" int pthread_rwlock_wrlock(pthread_rwlock_t* lock) {
+    pulp::native_components::test::LockForwardScope attempt;
     pulp_rt_trap_if_no_alloc_scope(kTrapKindLock, 0);
     using Fn = int (*)(pthread_rwlock_t*);
     static std::atomic<Fn> real{nullptr};
