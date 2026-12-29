@@ -155,6 +155,16 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         CHECK(r.stdout_output.find("--loudness") != std::string::npos);
         CHECK(r.stderr_output.find("Unknown") == std::string::npos);
     }
+    const auto doctor_help = run_pulp({"audio", "validate", "doctor", "--help"});
+    REQUIRE(doctor_help.exit_code == 0);
+    CHECK(doctor_help.stdout_output.find("LUFS") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("LRA") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("dBTP") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("0.4 s") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("3.0 s") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("channel order") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("LFE") != std::string::npos);
+    CHECK(doctor_help.stdout_output.find("exits 1") != std::string::npos);
 }
 
 TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay fault",

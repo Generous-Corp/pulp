@@ -70,6 +70,14 @@ void print_validate_usage() {
     std::cout << "  pulp audio validate doctor <file.wav> --loudness [--json] "
                  "[--integrated-lufs-min <lufs>] [--integrated-lufs-max <lufs>] "
                  "[--lra-max <lu>] [--true-peak-max <dbtp>]\n";
+    std::cout << "      Example: pulp audio validate doctor capture.wav --loudness --json "
+                 "--integrated-lufs-max -14\n"
+                 "      Reports integrated LUFS, LRA in LU, sample peak in dBFS and true peak in dBTP.\n"
+                 "      Integrated LUFS needs at least 0.4 s and four rounded 100 ms hops of real audio.\n"
+                 "      LRA needs at least 3.0 s and thirty rounded hops. A final partial hop may be zero-padded,\n"
+                 "      but padding never grants eligibility. Read availability and the reason for each reading.\n"
+                 "      Default channel order is L/R/C/LFE/Ls/Rs/Lrs/Rrs; LFE is excluded from loudness.\n"
+                 "      A measured limit failure exits 1. An unavailable or short reading exits 2 with a remedy.\n";
     std::cout << "  pulp audio validate compare <a.wav> <b.wav> "
                  "[--mode null|spectral] [--tolerance <dbfs>]\n";
     std::cout << "  pulp audio validate assert <dir-or-assertions.json>\n";
