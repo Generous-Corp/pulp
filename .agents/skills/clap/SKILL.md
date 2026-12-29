@@ -186,6 +186,13 @@ and enumerated to the host by the `params` extension in
 `clap_entry.hpp`:
 
 - `params_count` → `store.param_count()`.
+- A generated panel can relabel a fixed automation slot with
+  `store.set_parameter_display_name(id, label)` off the audio thread.
+  `get_info` reads the overlay. A successful restore combines
+  `CLAP_PARAM_RESCAN_VALUES` with `CLAP_PARAM_RESCAN_INFO` when labels
+  changed. During processing the revision requests a main-thread callback,
+  which coalesces pending labels into one information rescan. Keep the
+  registered ID, scripting key, range and automation value stable.
 - `params_get_info` → builds a `clap_param_info_t` from the stored
   `ParamInfo`. A valid `StateStore` group supplies its full root-to-leaf path
   in `module`, using `/` as CLAP's hierarchy separator; invalid, unknown, and
