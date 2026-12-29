@@ -1208,6 +1208,13 @@ are adding a function to a header that already backs a capability, expect the
 existing key to stay at its current version and the change to be absorbed by
 the two counters.
 
+## Audio focus header review
+
+`pulp/audio/audio_focus.hpp` is reviewed infrastructure without capability keys. A token carries both
+its id and a shared active flag. When reviewing a change to it, check that every move transfers both:
+a token that keeps only the id still unsubscribes, but no longer stops a callback already copied for
+delivery.
+
 ## Two capabilities can pin the SAME header fingerprint
 
 `--write` / `--check` verify each binding header's reviewed fingerprint
