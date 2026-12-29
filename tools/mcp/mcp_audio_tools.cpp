@@ -547,14 +547,13 @@ std::string validate_phase(const choc::value::Value& params, const std::string& 
 }
 
 std::string validate_loudness(const choc::value::Value& params, const std::string& file) {
-    std::vector<std::string> args{"audio", "validate", "doctor", file,
-                                  "--loudness", "--json"};
+    std::vector<std::string> args{"audio", "validate", "doctor", file, "--loudness", "--json"};
     std::string error;
     params.getView().visitObjectMembers([&](std::string_view key, const auto& value) {
         if (key == "operation" || key == "file")
             return;
-        if (key != "integrated_lufs_min" && key != "integrated_lufs_max" &&
-            key != "lra_max" && key != "true_peak_max") {
+        if (key != "integrated_lufs_min" && key != "integrated_lufs_max" && key != "lra_max" &&
+            key != "true_peak_max") {
             error = "Unknown loudness option: " + std::string(key);
             return;
         }

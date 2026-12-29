@@ -4074,9 +4074,10 @@ TEST_CASE("MCP audio validate rejects literal numeric underflow",
         return choc::value::Value(doc["result"]["structuredContent"]);
     };
     for (const auto literal : {"1e-400", "-1e-400"}) {
-        const auto refused = call(std::string(
-            R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":)" ) +
-                                  literal + "}");
+        const auto refused = call(
+            std::string(
+                R"({"operation":"phase","file":"wet.wav","reference":"dry.wav","frequencies_hz":[750],"group_delay_expect":)") +
+            literal + "}");
         CHECK(refused["exit_code"].get<int>() == 2);
         CHECK_FALSE(refused["available"].getBool());
         CHECK(refused["reason"].getString().find("underflow") != std::string::npos);
@@ -4234,8 +4235,8 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
     Bytes samples;
     samples.reserve(144'000 * sizeof(float));
     for (std::size_t i = 0; i < 144'000; ++i) {
-        const auto sample = static_cast<float>(0.1 * std::sin(
-            2.0 * std::numbers::pi * 997.0 * static_cast<double>(i) / 48000.0));
+        const auto sample = static_cast<float>(
+            0.1 * std::sin(2.0 * std::numbers::pi * 997.0 * static_cast<double>(i) / 48000.0));
         append_sample(samples, sample);
     }
     const auto bytes = make_wav(make_format(3u, 1u, 48000u, 32u), samples);
@@ -4267,14 +4268,14 @@ TEST_CASE("MCP loudness uses one operation route and preserves CLI evidence",
     CHECK(clean["scenario"].getString() == "capture.wav");
     for (const auto field : {"integrated_lufs", "lra_lu", "sample_peak_dbfs", "true_peak_dbtp"})
         CHECK(clean["availability"][field]["available"].getBool());
-    const auto failed = call(
-        R"({"operation":"loudness","file":"capture.wav","integrated_lufs_max":-40})", 1);
+    const auto failed =
+        call(R"({"operation":"loudness","file":"capture.wav","integrated_lufs_max":-40})", 1);
     CHECK_FALSE(failed["limits"]["integrated_lufs_max"]["passed"].getBool());
-    const auto unknown = call(
-        R"({"operation":"loudness","file":"capture.wav","frequencies_hz":[750]})", 2);
+    const auto unknown =
+        call(R"({"operation":"loudness","file":"capture.wav","frequencies_hz":[750]})", 2);
     CHECK(unknown["reason"].getString().find("Unknown loudness option") != std::string::npos);
-    const auto empty_limit = call(
-        R"({"operation":"loudness","file":"capture.wav","true_peak_max":""})", 2);
+    const auto empty_limit =
+        call(R"({"operation":"loudness","file":"capture.wav","true_peak_max":""})", 2);
     CHECK(empty_limit["reason"].getString().find("finite numeric value") != std::string::npos);
     call(R"({"operation":"loudness"})", 2);
 }

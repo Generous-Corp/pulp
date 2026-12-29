@@ -13,8 +13,7 @@
 namespace pulp::cli::audio {
 namespace {
 
-constexpr std::size_t kTruePeakPadding =
-    pulp::signal::TruePeakLimiter64::interpolation_taps() - 1;
+constexpr std::size_t kTruePeakPadding = pulp::signal::TruePeakLimiter64::interpolation_taps() - 1;
 constexpr double kIntegratedSeconds = 0.4;
 constexpr double kLraSeconds = 3.0;
 
@@ -38,9 +37,9 @@ std::string duration_message(double actual, double required, std::size_t frames,
     if (actual < required)
         message += " is shorter than the " + std::to_string(required) + " s minimum";
     else
-        message += " provides " + std::to_string(frames) + " real frames, fewer than the "
-                   + std::to_string(hop_count) + " rounded 100 ms hops ("
-                   + std::to_string(minimum_frames) + " frames)";
+        message += " provides " + std::to_string(frames) + " real frames, fewer than the " +
+                   std::to_string(hop_count) + " rounded 100 ms hops (" +
+                   std::to_string(minimum_frames) + " frames)";
     return message;
 }
 
@@ -51,8 +50,8 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
     result.sample_rate = static_cast<double>(audio.sample_rate);
     result.frames = static_cast<std::size_t>(audio.num_frames());
     result.channels = audio.channels.size();
-    result.duration_seconds = result.sample_rate > 0.0
-        ? static_cast<double>(result.frames) / result.sample_rate : 0.0;
+    result.duration_seconds =
+        result.sample_rate > 0.0 ? static_cast<double>(result.frames) / result.sample_rate : 0.0;
     result.padding_policy =
         "zero-pad only the final partial 100 ms loudness hop; eligibility uses real frames";
 
@@ -74,15 +73,16 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
     result.sample_peak_finite = finite_samples && bounded_samples && sample_peak > 0.0;
     if (result.sample_peak_finite) {
         result.sample_peak_dbfs = 20.0 * std::log10(sample_peak);
-        result.sample_peak_reading = available(
-            result.sample_peak_dbfs, "finite sample peak across the real programme");
+        result.sample_peak_reading =
+            available(result.sample_peak_dbfs, "finite sample peak across the real programme");
     } else if (!finite_samples) {
         result.sample_peak_reading = unavailable("input contains non-finite samples");
     } else if (!bounded_samples) {
-        result.sample_peak_reading = unavailable(
-            "input sample magnitude exceeds the finite analyzer limit of 1e6");
+        result.sample_peak_reading =
+            unavailable("input sample magnitude exceeds the finite analyzer limit of 1e6");
     } else {
-        result.sample_peak_reading = unavailable("input is silent, so sample peak has no finite dBFS value");
+        result.sample_peak_reading =
+            unavailable("input is silent, so sample peak has no finite dBFS value");
     }
 
     if (result.frames == 0 || result.channels == 0) {
@@ -93,9 +93,10 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
         return result;
     }
     if (!finite_samples || !bounded_samples) {
-        const auto reason = finite_samples
-            ? std::string("input sample magnitude exceeds the finite analyzer limit of 1e6")
-            : std::string("input contains non-finite samples");
+        const auto reason =
+            finite_samples
+                ? std::string("input sample magnitude exceeds the finite analyzer limit of 1e6")
+                : std::string("input contains non-finite samples");
         result.integrated_lufs = unavailable(reason);
         result.lra_lu = unavailable(reason);
         result.true_peak_dbtp = unavailable(reason);
@@ -105,9 +106,10 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
     const auto sample_rate = result.sample_rate;
     const bool meter_rate_supported = std::isfinite(sample_rate) && sample_rate > 0.0 &&
                                       sample_rate <= std::numeric_limits<int>::max();
-    const auto hop_samples = meter_rate_supported
-        ? static_cast<std::size_t>(std::max<long long>(1, std::llround(sample_rate * 0.1)))
-        : 0;
+    const auto hop_samples =
+        meter_rate_supported
+            ? static_cast<std::size_t>(std::max<long long>(1, std::llround(sample_rate * 0.1)))
+            : 0;
     const auto frames_for_seconds = [&](double seconds) {
         if (!meter_rate_supported)
             return std::size_t{0};
@@ -115,7 +117,8 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
     };
     // Eligibility must cover both the analyzer's rounded 100 ms hop count and
     // the stated real-time duration. At odd rates those bounds differ.
-    const auto integrated_min_frames = std::max(hop_samples * 4, frames_for_seconds(kIntegratedSeconds));
+    const auto integrated_min_frames =
+        std::max(hop_samples * 4, frames_for_seconds(kIntegratedSeconds));
     const auto lra_min_frames = std::max(hop_samples * 30, frames_for_seconds(kLraSeconds));
 
     pulp::signal::MultiChannelMeter meter;
@@ -126,10 +129,10 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
     }
 
     if (!meter_supported) {
-        result.integrated_lufs = unavailable(
-            "sample rate or channel layout has no supported BS.1770 mapping");
-        result.lra_lu = unavailable(
-            "sample rate or channel layout has no supported BS.1770 mapping");
+        result.integrated_lufs =
+            unavailable("sample rate or channel layout has no supported BS.1770 mapping");
+        result.lra_lu =
+            unavailable("sample rate or channel layout has no supported BS.1770 mapping");
     } else {
         std::vector<const float*> pointers;
         pointers.reserve(result.channels);
@@ -141,8 +144,8 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
         } else {
             meter.process(pointers.data(), static_cast<int>(result.channels),
                           static_cast<int>(result.frames));
-            result.padded_frames = hop_samples > 0
-                ? (hop_samples - (result.frames % hop_samples)) % hop_samples : 0;
+            result.padded_frames =
+                hop_samples > 0 ? (hop_samples - (result.frames % hop_samples)) % hop_samples : 0;
             if (result.padded_frames != 0) {
                 std::vector<std::vector<float>> padding(
                     result.channels, std::vector<float>(result.padded_frames, 0.0f));
@@ -156,38 +159,35 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
 
             const auto& snapshot = meter.snapshot();
             if (result.frames < integrated_min_frames) {
-                result.integrated_lufs = unavailable(
-                    duration_message(result.duration_seconds, kIntegratedSeconds, result.frames,
-                                     integrated_min_frames, 4));
+                result.integrated_lufs =
+                    unavailable(duration_message(result.duration_seconds, kIntegratedSeconds,
+                                                 result.frames, integrated_min_frames, 4));
             } else if (std::isfinite(snapshot.lufs_integrated)) {
-                result.integrated_lufs = available(
-                    static_cast<double>(snapshot.lufs_integrated),
-                    "BS.1770 gated integrated loudness over the real programme");
+                result.integrated_lufs =
+                    available(static_cast<double>(snapshot.lufs_integrated),
+                              "BS.1770 gated integrated loudness over the real programme");
             } else {
                 result.integrated_lufs = unavailable(
                     "no finite integrated loudness after the absolute gate; input may be silent");
             }
 
             if (result.frames < lra_min_frames) {
-                result.lra_lu = unavailable(
-                    duration_message(result.duration_seconds, kLraSeconds, result.frames,
-                                     lra_min_frames, 30));
-            } else if (snapshot.loudness_range_valid &&
-                       std::isfinite(snapshot.loudness_range_lu)) {
-                result.lra_lu = available(
-                    static_cast<double>(snapshot.loudness_range_lu),
-                    "EBU 3 s short-term loudness distribution in LU");
+                result.lra_lu = unavailable(duration_message(result.duration_seconds, kLraSeconds,
+                                                             result.frames, lra_min_frames, 30));
+            } else if (snapshot.loudness_range_valid && std::isfinite(snapshot.loudness_range_lu)) {
+                result.lra_lu = available(static_cast<double>(snapshot.loudness_range_lu),
+                                          "EBU 3 s short-term loudness distribution in LU");
             } else {
-                result.lra_lu = unavailable(
-                    "no finite loudness range after gating; input may be silent");
+                result.lra_lu =
+                    unavailable("no finite loudness range after gating; input may be silent");
             }
         }
     }
 
     if (!std::isfinite(sample_rate) || sample_rate < 8000.0 ||
         sample_rate > pulp::signal::TruePeakLimiter64::maximum_supported_sample_rate()) {
-        result.true_peak_dbtp = unavailable(
-            "sample rate is outside the true-peak detector range of 8000..384000 Hz");
+        result.true_peak_dbtp =
+            unavailable("sample rate is outside the true-peak detector range of 8000..384000 Hz");
         return result;
     }
 
@@ -209,8 +209,8 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
                 const bool before_start = tap > frame;
                 const auto original = before_start ? 0 : frame - tap;
                 window[tap] = !before_start && original < channel.size()
-                    ? static_cast<double>(channel[original])
-                    : 0.0;
+                                  ? static_cast<double>(channel[original])
+                                  : 0.0;
             }
             const auto phases = detector.detector_phases(window);
             for (const double phase : phases)
@@ -218,12 +218,12 @@ LoudnessMeasurement measure_loudness(const pulp::audio::AudioFileData& audio) {
         }
     }
     if (!(true_peak > 0.0) || !std::isfinite(true_peak)) {
-        result.true_peak_dbtp = unavailable(
-            "input is silent, so true peak has no finite dBTP value");
+        result.true_peak_dbtp =
+            unavailable("input is silent, so true peak has no finite dBTP value");
     } else {
-        result.true_peak_dbtp = available(
-            20.0 * std::log10(true_peak),
-            "8-phase 129-tap true-peak detector with zero-padded start and tail");
+        result.true_peak_dbtp =
+            available(20.0 * std::log10(true_peak),
+                      "8-phase 129-tap true-peak detector with zero-padded start and tail");
     }
     return result;
 }

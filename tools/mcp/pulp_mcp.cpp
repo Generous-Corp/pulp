@@ -280,8 +280,7 @@ bool strict_json_lexemes(std::string_view json) {
 // are skipped by the same string-state rules as strict_json_lexemes.
 bool json_contains_underflow_number(std::string_view json) {
     const auto is_delimiter = [](char c) {
-        return c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' ||
-               c == '\n';
+        return c == ',' || c == ']' || c == '}' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
     };
     bool in_string = false;
     for (std::size_t i = 0; i < json.size(); ++i) {
