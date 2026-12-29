@@ -10,7 +10,8 @@ std::atomic<Observer> observer{nullptr};
 
 void record_attempt() noexcept {
     // Acquire pairs with installation before a measured callback starts.
-    if (const auto callback = observer.load(std::memory_order_acquire)) callback();
+    if (const auto callback = observer.load(std::memory_order_acquire))
+        callback();
 }
 
 int intercept_mutex_lock(pthread_mutex_t* mutex) {
@@ -34,8 +35,7 @@ struct Interposition {
     const void* replacement;
     const void* original;
 };
-__attribute__((used, section("__DATA,__interpose")))
-const Interposition interpositions[] = {
+__attribute__((used, section("__DATA,__interpose"))) const Interposition interpositions[] = {
     {reinterpret_cast<const void*>(&intercept_mutex_lock),
      reinterpret_cast<const void*>(&pthread_mutex_lock)},
     {reinterpret_cast<const void*>(&intercept_mutex_trylock),

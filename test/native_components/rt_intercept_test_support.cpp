@@ -55,19 +55,21 @@ RtLockAttemptProbe::~RtLockAttemptProbe() noexcept {
 }
 
 void rt_test_record_lock_attempt() noexcept {
-    if (g_lock_probe != nullptr && g_lock_forward_depth == 0) ++g_lock_probe->attempts_;
+    if (g_lock_probe != nullptr && g_lock_forward_depth == 0)
+        ++g_lock_probe->attempts_;
 }
-
 
 // The executable override can forward through dyld's interposer. Count that
 // single acquisition once even when both interception layers observe it.
 class LockForwardScope {
-public:
+  public:
     LockForwardScope() noexcept {
         rt_test_record_lock_attempt();
         ++g_lock_forward_depth;
     }
-    ~LockForwardScope() noexcept { --g_lock_forward_depth; }
+    ~LockForwardScope() noexcept {
+        --g_lock_forward_depth;
+    }
 };
 
 }  // namespace pulp::native_components::test

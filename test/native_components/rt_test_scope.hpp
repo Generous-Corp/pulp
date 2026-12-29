@@ -28,15 +28,17 @@ bool rt_test_in_no_alloc_scope() noexcept;
 // Does not suppress traps or prevent acquisition. Use only with locks that the
 // fixture can acquire immediately. Nested probes count independently.
 class RtLockAttemptProbe {
-public:
+  public:
     RtLockAttemptProbe() noexcept;
     ~RtLockAttemptProbe() noexcept;
     RtLockAttemptProbe(const RtLockAttemptProbe&) = delete;
     RtLockAttemptProbe& operator=(const RtLockAttemptProbe&) = delete;
 
-    std::size_t lock_attempts() const noexcept { return attempts_; }
+    std::size_t lock_attempts() const noexcept {
+        return attempts_;
+    }
 
-private:
+  private:
     friend void rt_test_record_lock_attempt() noexcept;
     RtLockAttemptProbe* previous_ = nullptr;
     std::size_t attempts_ = 0;

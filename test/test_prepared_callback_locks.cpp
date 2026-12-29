@@ -4,16 +4,16 @@
 #include <pulp/audio/instrument_envelope.hpp>
 #include <pulp/signal/audio_matrix_mixer.hpp>
 #include <pulp/signal/convolver.hpp>
-#include <pulp/signal/resampler.hpp>
-#include <pulp/signal/path_switcher.hpp>
 #include <pulp/signal/path_latency_aligner.hpp>
+#include <pulp/signal/path_switcher.hpp>
+#include <pulp/signal/resampler.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
-#include <cmath>
 #include <cerrno>
+#include <cmath>
 #include <limits>
 #include <mutex>
 #include <new>
@@ -41,8 +41,7 @@ struct Counts {
     std::size_t locks = 0;
 };
 
-template <typename Callback>
-Counts measure(Callback&& callback) {
+template <typename Callback> Counts measure(Callback&& callback) {
     enable_lock_observation();
     pulp::test::RtAllocationProbe allocations;
     RtLockAttemptProbe locks;
@@ -51,7 +50,8 @@ Counts measure(Callback&& callback) {
 }
 
 void require_clean(Counts counts) {
-    INFO("operator-new allocations=" << counts.allocations << " pthread lock attempts=" << counts.locks);
+    INFO("operator-new allocations=" << counts.allocations
+                                     << " pthread lock attempts=" << counts.locks);
     REQUIRE(counts.allocations == 0);
     REQUIRE(counts.locks == 0);
 }
@@ -82,15 +82,23 @@ TEST_CASE("Lock probe covers each intercepted pthread entry point", "[rt-safety]
     for (int operation = 0; operation != 4; ++operation) {
         const auto counts = measure([&] {
             switch (operation) {
-            case 0: result = pthread_mutex_lock(&mutex); break;
-            case 1: result = pthread_mutex_trylock(&mutex); break;
-            case 2: result = pthread_rwlock_rdlock(&rwlock); break;
-            case 3: result = pthread_rwlock_wrlock(&rwlock); break;
+            case 0:
+                result = pthread_mutex_lock(&mutex);
+                break;
+            case 1:
+                result = pthread_mutex_trylock(&mutex);
+                break;
+            case 2:
+                result = pthread_rwlock_rdlock(&rwlock);
+                break;
+            case 3:
+                result = pthread_rwlock_wrlock(&rwlock);
+                break;
             }
         });
         // Release before assertions so a failed count never strands the lock.
-        const int unlocked = operation < 2 ? pthread_mutex_unlock(&mutex)
-                                           : pthread_rwlock_unlock(&rwlock);
+        const int unlocked =
+            operation < 2 ? pthread_mutex_unlock(&mutex) : pthread_rwlock_unlock(&rwlock);
         REQUIRE(result == 0);
         REQUIRE(unlocked == 0);
         REQUIRE(counts.locks == 1);
@@ -104,7 +112,8 @@ TEST_CASE("Lock probe covers each intercepted pthread entry point", "[rt-safety]
     REQUIRE(pthread_rwlock_destroy(&rwlock) == 0);
 }
 
-TEST_CASE("Lock probes restore nested scopes and stay thread local", "[rt-safety][callback-locks]") {
+TEST_CASE("Lock probes restore nested scopes and stay thread local",
+          "[rt-safety][callback-locks]") {
     std::mutex mutex;
     enable_lock_observation();
     std::size_t inner_count = 0;
@@ -151,7 +160,8 @@ TEST_CASE("Prepared matrix callbacks have no allocation or lock attempts",
         bool accepted = false;
         require_clean(measure([&] { accepted = matrix.process(inputs, 2, outputs, 1, frames); }));
         REQUIRE(accepted);
-        for (std::size_t i = 0; i < frames; ++i) REQUIRE(output[i] == 0.3125f);
+        for (std::size_t i = 0; i < frames; ++i)
+            REQUIRE(output[i] == 0.3125f);
     }
     require_clean(measure([&] { matrix.reset(); }));
     require_clean(measure([&] { matrix.process(inputs, 2, outputs, 1, 64); }));
@@ -162,9 +172,12 @@ TEST_CASE("Prepared envelope callbacks have no allocation or lock attempts",
           "[rt-safety][callback-locks][envelope]") {
     for (double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
         pulp::audio::AhdsrEnvelope envelope;
-        REQUIRE(envelope.prepare({.sample_rate = rate, .attack_seconds = 0.001,
-                                  .hold_seconds = 0.001, .decay_seconds = 0.001,
-                                  .sustain_level = 0.5, .release_seconds = 0.001}));
+        REQUIRE(envelope.prepare({.sample_rate = rate,
+                                  .attack_seconds = 0.001,
+                                  .hold_seconds = 0.001,
+                                  .decay_seconds = 0.001,
+                                  .sustain_level = 0.5,
+                                  .release_seconds = 0.001}));
         std::array<float, 64> output{};
         require_clean(measure([&] { envelope.note_on(); }));
         for (int cycle = 0; cycle < 16; ++cycle) {
@@ -180,7 +193,8 @@ TEST_CASE("Prepared envelope callbacks have no allocation or lock attempts",
         REQUIRE(output[31] == 0.5f);
         require_clean(measure([&] {
             envelope.note_off();
-            for (int block = 0; block < 4; ++block) envelope.render(output);
+            for (int block = 0; block < 4; ++block)
+                envelope.render(output);
         }));
         REQUIRE(envelope.stage() == pulp::audio::EnvelopeStage::Idle);
         REQUIRE(output.back() == 0.0f);
@@ -189,7 +203,8 @@ TEST_CASE("Prepared envelope callbacks have no allocation or lock attempts",
             envelope.reset();
             envelope.render(output);
         }));
-        for (float value : output) REQUIRE(value == 0.0f);
+        for (float value : output)
+            REQUIRE(value == 0.0f);
     }
 }
 
@@ -205,11 +220,12 @@ TEST_CASE("Prepared resampler callbacks have no allocation or lock attempts",
         for (int block = 0; block < 24; ++block) {
             for (std::size_t frames : {0u, 1u, 64u, 7u, 32u}) {
                 require_clean(measure([&] {
-                    produced = resampler.process_block_mono(input.data(), frames,
-                                                            output.data(), output.size());
+                    produced = resampler.process_block_mono(input.data(), frames, output.data(),
+                                                            output.size());
                 }));
                 REQUIRE(produced <= output.size());
-                for (std::size_t i = 0; i < produced; ++i) REQUIRE(std::isfinite(output[i]));
+                for (std::size_t i = 0; i < produced; ++i)
+                    REQUIRE(std::isfinite(output[i]));
             }
         }
         REQUIRE(produced > 0);
@@ -218,11 +234,12 @@ TEST_CASE("Prepared resampler callbacks have no allocation or lock attempts",
         require_clean(measure([&] {
             resampler.set_ratio(48000.0, rate);
             resampler.reset();
-            produced = resampler.process_block_mono(input.data(), input.size(),
-                                                    output.data(), output.size());
+            produced = resampler.process_block_mono(input.data(), input.size(), output.data(),
+                                                    output.size());
         }));
         REQUIRE(produced > 0);
-        for (std::size_t i = 0; i < produced; ++i) REQUIRE(output[i] == 0.0f);
+        for (std::size_t i = 0; i < produced; ++i)
+            REQUIRE(output[i] == 0.0f);
     }
 }
 
@@ -239,17 +256,20 @@ TEST_CASE("Prepared convolution callbacks have no allocation or lock attempts",
         for (int index = 0; index < 8; ++index) {
             require_clean(measure([&] { convolver.process(input.data(), output.data(), block); }));
             const float expected = index == 0 ? 0.5f : (index == 1 ? 0.75f : 0.625f);
-            for (float value : output) REQUIRE_THAT(value, WithinAbs(expected, 1e-5f));
+            for (float value : output)
+                REQUIRE_THAT(value, WithinAbs(expected, 1e-5f));
         }
         for (std::size_t frames : {std::size_t{0}, block - 1}) {
             require_clean(measure([&] { convolver.process(input.data(), output.data(), frames); }));
-            for (std::size_t i = 0; i < frames; ++i) REQUIRE(output[i] == 0.0f);
+            for (std::size_t i = 0; i < frames; ++i)
+                REQUIRE(output[i] == 0.0f);
         }
         require_clean(measure([&] {
             convolver.reset();
             convolver.process(input.data(), output.data(), block);
         }));
-        for (float value : output) REQUIRE_THAT(value, WithinAbs(0.5f, 1e-5f));
+        for (float value : output)
+            REQUIRE_THAT(value, WithinAbs(0.5f, 1e-5f));
     }
 }
 
@@ -269,7 +289,8 @@ TEST_CASE("Prepared path switching and alignment have no lock attempts",
     require_clean(measure([&] { accepted = switcher.request_path(1); }));
     REQUIRE(accepted);
     for (std::size_t frames : {0u, 1u, 64u, 7u, 32u}) {
-        require_clean(measure([&] { accepted = switcher.process(inputs, 2, mixed.data(), frames); }));
+        require_clean(
+            measure([&] { accepted = switcher.process(inputs, 2, mixed.data(), frames); }));
         REQUIRE(accepted);
         require_clean(measure([&] { accepted = aligner.process(inputs, 2, outputs, 2, frames); }));
         REQUIRE(accepted);
@@ -282,14 +303,15 @@ TEST_CASE("Prepared path switching and alignment have no lock attempts",
         aligner.reset();
         aligner.process(inputs, 2, outputs, 2, 64);
     }));
-    for (std::size_t i = 0; i < 8; ++i) REQUIRE(aligned_first[i] == 0.0f);
+    for (std::size_t i = 0; i < 8; ++i)
+        REQUIRE(aligned_first[i] == 0.0f);
     REQUIRE(aligned_first[8] == 0.5f);
 }
 
 TEST_CASE("Prepared callbacks recover after nonfinite samples and reset",
           "[rt-safety][callback-locks][nonfinite]") {
-    for (float bad : {std::numeric_limits<float>::quiet_NaN(),
-                      std::numeric_limits<float>::infinity()}) {
+    for (float bad :
+         {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
         pulp::signal::Resampler resampler;
         resampler.prepare(48000.0, 48000.0, 1, 64);
         pulp::signal::PartitionedConvolver convolver;
@@ -313,7 +335,9 @@ TEST_CASE("Prepared callbacks recover after nonfinite samples and reset",
             produced = resampler.process_block_mono(input.data(), 64, resampled.data(), 72);
             convolver.process(input.data(), convolved.data(), 64);
         }));
-        for (std::size_t i = 0; i < produced; ++i) REQUIRE(resampled[i] == 0.0f);
-        for (float value : convolved) REQUIRE(value == 0.0f);
+        for (std::size_t i = 0; i < produced; ++i)
+            REQUIRE(resampled[i] == 0.0f);
+        for (float value : convolved)
+            REQUIRE(value == 0.0f);
     }
 }
