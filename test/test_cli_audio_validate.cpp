@@ -467,6 +467,59 @@ TEST_CASE("audio validate compare refuses invalid pairs and malformed options ev
     fs::remove_all(dir);
 }
 
+TEST_CASE("audio validate preserves prefix decoding for human null comparisons",
+          "[cli][shellout][audio-validate][compare]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-truncated-prefix");
+    fs::create_directories(dir);
+    std::vector<float> samples(4801, 0.0f);
+    samples.back() = 1.0f;
+    const auto reference = write_comparison_wav(dir / "reference.wav", {samples}, 48000);
+    const auto candidate = dir / "candidate.wav";
+    fs::copy_file(reference, candidate, fs::copy_options::overwrite_existing);
+    // Keep the bytes and decoded frame count unchanged, while making the
+    // candidate header claim one additional frame. The shared reader reports
+    // this as truncated without changing the legacy decoded prefix.
+    {
+        std::fstream io(candidate, std::ios::in | std::ios::out | std::ios::binary);
+        REQUIRE(io.good());
+        for (const std::streamoff offset : {std::streamoff{4}, std::streamoff{40}}) {
+            std::uint32_t value = 0;
+            io.seekg(offset);
+            io.read(reinterpret_cast<char*>(&value), sizeof(value));
+            REQUIRE(io.good());
+            value += static_cast<std::uint32_t>(sizeof(float));
+            io.seekp(offset);
+            io.write(reinterpret_cast<const char*>(&value), sizeof(value));
+            REQUIRE(io.good());
+        }
+    }
+
+    const auto summary = run_pulp({"audio", "validate", "summarize", candidate.string()});
+    CHECK(summary.exit_code == 0);
+    CHECK(summary.stderr_output.empty());
+
+    const auto human = run_pulp({"audio", "validate", "compare", reference, candidate.string()});
+    CHECK(human.exit_code == 0);
+    CHECK(human.stdout_output.find("PASS: ") != std::string::npos);
+
+    const auto strict = compare_json({reference, candidate.string()}, 2);
+    CHECK(strict["reason"].getString().find("truncated") != std::string_view::npos);
+    const auto loudness =
+        run_pulp({"audio", "validate", "doctor", candidate.string(), "--loudness", "--json"});
+    CHECK(loudness.exit_code == 2);
+    CHECK(loudness_json(loudness)["reason"].getString().find("truncated") !=
+          std::string_view::npos);
+
+    const auto shorter =
+        write_comparison_wav(dir / "complete-short.wav", {std::vector<float>(4800, 0.0f)}, 48000);
+    const auto mismatched = run_pulp({"audio", "validate", "compare", reference, shorter});
+    CHECK(mismatched.exit_code == 1);
+    CHECK(mismatched.stdout_output.find("shape mismatch") != std::string::npos);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("audio validate doctor --thd discriminates clean from distorted",
           "[cli][shellout][audio-validate]") {
     if (!binary_exists()) {

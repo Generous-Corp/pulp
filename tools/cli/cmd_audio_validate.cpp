@@ -146,12 +146,6 @@ decode(const std::string& path, std::string* error = nullptr,
     pulp::audio::LayoutInspectOptions layout_options;
     layout_options.decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     const auto layout = pulp::audio::inspect_audio_file_layout(fs::path(path), layout_options);
-    if (layout.decode && layout.decode->truncated && !admit) {
-        refuse("audio file is truncated: " + path +
-               " declares more frames than are present; "
-               "loudness validation requires the complete WAV");
-        return std::nullopt;
-    }
     if (!admit && layout.decode_limits && layout.decode_limits->exceeds() && layout.stream) {
         refuse("audio file exceeds the in-memory decode limit: " + path + " holds " +
                std::to_string(layout.stream->frames) + " frames x " +
@@ -636,8 +630,26 @@ int run_loudness(const std::vector<std::string>& args) {
     }
 
     std::string decode_error;
-    const auto decoded = decode(file, &decode_error);
+    auto decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
+    decode_limits.refuse_truncated = true;
+    const auto decoded = decode(file, &decode_error, [&](const pulp::audio::AudioFileInfo& info) {
+        if (pulp::audio::wav_decode_admits(info, decode_limits))
+            return true;
+        if (info.truncated) {
+            decode_error = "audio file is truncated: " + file +
+                           " declares more frames than are present; "
+                           "loudness validation requires the complete WAV";
+        } else if (info.num_frames > decode_limits.max_frames) {
+            decode_error = "audio file exceeds " + std::to_string(decode_limits.max_frames) +
+                           " frames: " + file;
+        } else {
+            decode_error = "audio file exceeds decode limits: " + file;
+        }
+        return false;
+    });
     if (!decoded) {
+        if (decode_error.empty())
+            decode_error = "could not decode audio file: " + file;
         return loudness_refusal(file, limits, decode_error, json_output);
     }
 
