@@ -277,6 +277,7 @@ std::optional<AudioIoTiming> JackDevice::audio_io_timing() const noexcept {
         values.sample_rate_hz = static_cast<double>(
             timing_sample_rate_hz_.load(std::memory_order_relaxed));
 
+        std::atomic_thread_fence(std::memory_order_acquire);
         const auto after = timing_sequence_.load(std::memory_order_acquire);
         if (before == after &&
             !timing_update_in_progress_.load(std::memory_order_acquire)) {
