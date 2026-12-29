@@ -192,6 +192,13 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
+    {
+        'include': 'pulp/signal/transient_phase_policy.hpp',
+        'fingerprint': 'sha256:c5e336268267ce68890f3f3944e7844fa6301b8960e2ac4ed2b7b8c049e2d30d',
+        'disposition': 'infrastructure',
+        'capability_keys': [],
+        'rationale': 'Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability.',
+    },
     {'include': 'pulp/audio/audio_focus.hpp', 'fingerprint': 'sha256:caaf1e488668a0e65baa2eb6f54775663f8b0f27c48ad47e71a8ea51d4356ce8', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Cross-platform control-thread audio-focus observer registry with atomic current-state reads and bounded subscription lifetime; infrastructure rather than an audio generator capability.'},
     {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
     {'include': 'pulp/audio/performance_gesture_adapter.hpp', 'fingerprint': 'sha256:384bc883ce28dbbeb04cda1d9deb56bf914271e0dfaedaac1f4205b78b80cdbc', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Stable control-identity mapping into the shared performance gesture contract; adapter infrastructure, not an independent generator capability.'},

@@ -11,6 +11,7 @@
 // stability clamp, and freeze gates feedback recirculation.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <pulp/signal/pitched_feedback_delay.hpp>
 #include <pulp/signal/realtime_pitch_time_processor.hpp>
@@ -564,4 +565,30 @@ TEST_CASE("Phase-4 primitives allocate nothing after prepare",
     proc.process(ip, mp, 4096);
     delay.process(mp_const, op, 4096);
     REQUIRE(g_alloc_count.load() == before);
+}
+
+TEMPLATE_TEST_CASE("Transient refractory time includes silent frames",
+                   "[transient][refractory]", float, double) {
+    TransientPhasePolicyT<TestType> detector;
+    typename TransientPhasePolicyT<TestType>::Config config;
+    config.fft_size = 256;
+    config.refractory_frames = 3;
+    detector.prepare(config);
+    std::vector<std::complex<TestType>> frame(129);
+    const std::complex<TestType>* channels[] = {frame.data()};
+    const auto analyze = [&](TestType magnitude) {
+        std::fill(frame.begin(), frame.end(), std::complex<TestType>(magnitude, 0));
+        return detector.analyze(channels, 1, 129);
+    };
+    for (int run = 0; run < 2; ++run) {
+        detector.reset();
+        for (int i = 0; i < 32; ++i) REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 1);
+        REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 0);
+        REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 1);
+        for (int i = 0; i < 32; ++i) REQUIRE(analyze(0) == 0);
+        REQUIRE(analyze(1) == 1);
+    }
 }

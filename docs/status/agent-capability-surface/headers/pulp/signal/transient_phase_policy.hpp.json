@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/transient_phase_policy.hpp",
-  "fingerprint": "sha256:4d6ace3ed3644f3d765a78e7beea5f833e661b65e7e6fb2071af52fd47cc6934",
+  "fingerprint": "sha256:c5e336268267ce68890f3f3944e7844fa6301b8960e2ac4ed2b7b8c049e2d30d",
   "include": "pulp/signal/transient_phase_policy.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Prepared spectral-flux detector for phase reset control; counts silent analysis frames toward its refractory interval without allocating. No independent generator capability."
 }
