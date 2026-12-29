@@ -36,6 +36,12 @@ Use `pulp audio render` for offline plugin audio. Standalone smoke and plugin
 validator launches pass `PULP_AUDIO_DEVICE=null` alongside their headless
 settings.
 
+For `pulp audio validate doctor`, keep operation-specific flags isolated. The
+aliasing and sidebands handlers reject foreign flags and empty arguments with
+typed exit 2 JSON, while summarize, phase and compare retain their legacy decode
+policy. Keep the CLI and MCP operation fields synchronized through the shared
+`pulp_audio_validate` route.
+
 For AAX validation, use the shared runner and require a fresh result JSON for
 each selected test. The process exit code and console banner alone cannot
 confirm completion.
