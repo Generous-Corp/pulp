@@ -85,7 +85,7 @@ want the in-process path described further down instead.
 ```bash
 pulp audio validate summarize <file.wav> [--json]
 pulp audio validate doctor    <file.wav> [--thd] [--response f1,f2,...] [--fundamental <hz>] [--channel <n>]
-pulp audio validate compare   <a.wav> <b.wav> [--mode null|spectral] [--tolerance <dbfs>]
+pulp audio validate compare   <reference.wav> <candidate.wav> [--mode null|spectral] [--tolerance <dbfs>] [--json]
 pulp audio validate assert    <dir-or-assertions.json>
 ```
 
@@ -95,19 +95,23 @@ it ran and failed (or errored), and **2** means it could not measure. That third
 code is the one worth wiring into a script, because "I could not measure this"
 and "this is fine" are the two outcomes that otherwise look identical.
 
-**One flag in that list is currently misnamed, and you should know before you
-trust it.** `compare --mode spectral` does not compute a spectral distance. Both
-modes run the same sample-residual null check; `spectral` only substitutes a
-looser default tolerance (−60 dBFS instead of the null default). The source says
-so, and so does the CLI manifest — a true spectral-distance metric is described
-there as a later slice. So a pair of files that null badly but have an identical
-magnitude spectrum — a pure delay, an all-pass, a phase rotation — will fail
-`--mode spectral` exactly as hard as they fail `--mode null`, because it *is*
-`--mode null`. If you want a genuinely phase-blind comparison today, the
-long-term-average-spectrum distance in the Python lab is the one that computes
-it. This guide is about instruments that return confident numbers for things
-they cannot resolve, and a flag named for a measurement it does not perform is
-the purest form of that.
+**Choose the comparison that can detect your fault.** For a click, timing
+error or polarity inversion, use the default `null` check. It measures the
+largest absolute sample difference. To allow a phase change while catching
+gain and harmonic changes, compare the magnitudes of complete captures.
+
+```bash
+pulp audio validate compare /tmp/ref.wav /tmp/cand.wav --mode spectral --tolerance -60 --json
+```
+
+A shifted impulse can pass `spectral` and fail `null`. Include the entire
+response in both files, since cutting off a tail can change its spectrum.
+Match sample rate, channel count and frame count. The spectral check
+uses a whole-record FFT without tapering or level matching. It reports
+the worst channel's RMS distance in dBFS. A residual equal to the
+tolerance fails. Two silent files give no spectral verdict. Check
+`availability` before using a reading. See the [comparison limits](../reference/cli.md#audio)
+for the normalization and the MCP invocation.
 
 ### Looking at a window of the signal
 

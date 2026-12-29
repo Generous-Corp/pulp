@@ -575,6 +575,10 @@
               {
                 "name": "--tolerance",
                 "kind": "option"
+              },
+              {
+                "name": "--json",
+                "kind": "flag"
               }
             ],
             "subcommands": []

@@ -2694,12 +2694,17 @@ commands:
             kind: flag
             description: Return phase checkpoints with availability and reasons, including when the command exits 1 or 2
       - name: validate compare
-        summary: Sample-residual (null) verdict between two WAVs; exits nonzero past tolerance. --mode spectral currently reuses the null residual with a looser default tolerance (true spectral distance is a later slice)
+        summary: Compare matched reference and candidate WAVs by worst channel. The shared MCP tool pulp_audio_validate takes operation compare, reference and file.
         args:
           - name: --mode
             kind: option
+            description: Choose null (default, peak sample difference) or spectral (whole-record FFT magnitude RMS, no gain matching, 1 to 4194304 frames)
           - name: --tolerance
             kind: option
+            description: Require a residual strictly below the dBFS limit, default -120 for null or -60 for spectral. Spectral and JSON limits must exceed -200 and be at most 0.
+          - name: --json
+            kind: flag
+            description: Return the method, verdict, residual and availability. Exit 1 retains measured failures. Exit 2 gives a reason and omits unavailable readings.
       - name: validate assert
         summary: Re-check a stored assertions.json (or an audio-run dir containing one); exits nonzero on any failing assertion
       - name: compare

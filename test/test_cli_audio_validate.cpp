@@ -15,8 +15,12 @@
 #include <choc/text/choc_JSON.h>
 #include <pulp/audio/audio_file.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <limits>
 #include <numbers>
+#include <utility>
 
 using namespace pulp_test_cli;
 namespace fs = std::filesystem;
@@ -40,6 +44,38 @@ fs::path write_sine_wav(const fs::path& path, double hz, double sample_rate,
     }
     REQUIRE(pulp::audio::write_wav_file(path.string(), data));
     return path;
+}
+
+std::string write_comparison_wav(const fs::path& path, std::vector<std::vector<float>> channels,
+                                 unsigned rate = 48000) {
+    pulp::audio::AudioFileData data;
+    data.sample_rate = rate;
+    data.channels = std::move(channels);
+    REQUIRE(pulp::audio::write_wav_file(path.string(), data, pulp::audio::WavBitDepth::Float32));
+    return path.string();
+}
+
+choc::value::Value compare_json(std::vector<std::string> args, int code) {
+    args.insert(args.begin(), {"audio", "validate", "compare"});
+    args.emplace_back("--json");
+    const auto r = run_pulp(args);
+    INFO(r.stderr_output);
+    INFO(r.stdout_output);
+    REQUIRE(r.exit_code == code);
+    const auto report = choc::json::parse(r.stdout_output);
+    CHECK(report["exit_code"].get<int>() == code);
+    CHECK(report["available"].getBool() == (code != 2));
+    CHECK(report["reason"].getString().empty() == (code == 0));
+    CHECK(report.hasObjectMember("residual_dbfs") == (code != 2));
+    CHECK(report.hasObjectMember("worst_channel") == (code != 2));
+    const auto status = report["availability"]["residual_dbfs"];
+    CHECK(status["available"].getBool() == (code != 2));
+    CHECK(status["reason"].getString().empty() == (code != 2));
+    if (code != 2)
+        CHECK(report["passed"].getBool() == (code == 0));
+    else
+        CHECK(r.stderr_output.find("Cannot measure") != std::string::npos);
+    return report;
 }
 
 fs::path temp_wav(const std::string& name) {
@@ -211,6 +247,158 @@ TEST_CASE("audio doctor recovers transfer phase and rejects a one-sample delay f
                "--group-delay-tolerance", "0.1"},
               2);
     }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio help leads to a spectral comparison example",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    for (const auto& args :
+         std::vector<std::vector<std::string>>{{"--help"},
+                                               {"audio", "--help"},
+                                               {"audio", "validate", "--help"},
+                                               {"audio", "validate", "compare", "--help"}}) {
+        const auto r = run_pulp(args);
+        REQUIRE(r.exit_code == 0);
+        CHECK(r.stdout_output.find("spectral") != std::string::npos);
+        if (args.size() > 1)
+            CHECK(r.stdout_output.find("compare reference.wav candidate.wav --mode spectral "
+                                       "--tolerance -60 --json") != std::string::npos);
+    }
+}
+
+TEST_CASE("audio validate compare distinguishes whole-record magnitudes from a null",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-shifts");
+    fs::create_directories(dir);
+    for (const bool impulse : {true, false}) {
+        // A single impulse moved between edges, or a quarter-cycle shift at Fs/4.
+        std::vector<float> a(impulse ? 1000 : 1024), b(a.size());
+        if (impulse) {
+            a.front() = b.back() = 0.5f;
+        } else {
+            for (std::size_t i = 0; i < a.size(); i += 4) {
+                a[i] = b[i + 1] = 0.5f;
+                a[i + 2] = b[i + 3] = -0.5f;
+            }
+        }
+        const auto ref = write_comparison_wav(dir / "reference.wav", {a});
+        const auto file = write_comparison_wav(dir / "shifted take.wav", {b});
+        const auto spectrum = compare_json({ref, file, "--mode", "spectral"}, 0);
+        CHECK(spectrum["method"].getString() == "spectral");
+        CHECK(spectrum["tolerance_dbfs"].get<double>() == -60.0);
+        CHECK(spectrum["residual_dbfs"].get<double>() < -180);
+        CHECK(spectrum["fft_length"].get<int>() == 1024);
+        CHECK(spectrum["channels"][0]["reason"].getString().empty());
+        const auto null = compare_json({ref, file}, 1);
+        CHECK(null["method"].getString() == "null");
+        CHECK(null["tolerance_dbfs"].get<double>() == -120.0);
+        CHECK(std::abs(null["residual_dbfs"].get<double>() + 6.020599913279624) < 1e-10);
+        const auto human = run_pulp({"audio", "validate", "compare", ref, file});
+        CHECK(human.exit_code == 1);
+        CHECK(human.stdout_output.find("FAIL: " + ref + " differs from " + file + ".\n") !=
+              std::string::npos);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio validate compare honors thresholds and reports the second channel",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-limits");
+    fs::create_directories(dir);
+    const std::vector<float> quiet(1000), dc(1000, 0.5f);
+    auto gain = dc;
+    for (auto& sample : gain)
+        sample += 1.0f / 256;
+    const auto ref = write_comparison_wav(dir / "ref.wav", {quiet, dc});
+    const auto file = write_comparison_wav(dir / "gain.wav", {quiet, gain});
+    for (const auto& [threshold, code] :
+         std::vector<std::pair<int, int>>{{-40, 0}, {-70, 1}, {-200, 2}, {-201, 2}, {1, 2}}) {
+        auto r = compare_json(
+            {ref, file, "--tolerance", std::to_string(threshold), "--mode", "spectral"}, code);
+        CHECK(r["tolerance_dbfs"].get<double>() == threshold);
+        if (code == 2)
+            continue;
+        CHECK(r["worst_channel"].get<int>() == 1);
+        CHECK(std::abs(r["residual_dbfs"].get<double>() - 20 * std::log10(1.0 / 256)) < 1e-9);
+        REQUIRE(r["channels"].size() == 2);
+        CHECK_FALSE(r["channels"][0].hasObjectMember("magnitude_difference_dbfs"));
+        CHECK_FALSE(
+            r["channels"][0]["availability"]["magnitude_difference_dbfs"]["available"].getBool());
+        CHECK(r["channels"][1]["availability"]["magnitude_difference_dbfs"]["available"].getBool());
+    }
+    gain[37] = 0.75f;
+    const auto spike = write_comparison_wav(dir / "spike.wav", {quiet, gain});
+    const auto null = compare_json({ref, spike, "--mode", "null"}, 1);
+    CHECK(null["worst_channel"].get<int>() == 1);
+    CHECK(null["worst_frame"].get<int>() == 37);
+    CHECK(std::abs(null["residual_dbfs"].get<double>() - 20 * std::log10(0.25)) < 1e-10);
+
+    const auto empty = write_comparison_wav(dir / "empty.wav", {{0.0f}});
+    const auto full = write_comparison_wav(dir / "full.wav", {{1.0f}});
+    const auto equal = compare_json({empty, full, "--mode", "spectral", "--tolerance", "0"}, 1);
+    CHECK(equal["residual_dbfs"].get<double>() == 0.0);
+    compare_json({full, full, "--mode", "spectral", "--tolerance", "-200"}, 2);
+    compare_json({full, full, "--mode", "spectral", "--tolerance", "-199.99"}, 0);
+    const auto silent = compare_json({empty, empty, "--mode", "spectral"}, 2);
+    CHECK_FALSE(silent["channels"][0].hasObjectMember("magnitude_difference_dbfs"));
+    CHECK_FALSE(silent["channels"][0]["reason"].getString().empty());
+    compare_json({empty, empty}, 0);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("audio validate compare refuses invalid pairs and malformed options even before json",
+          "[cli][shellout][audio-validate][spectral]") {
+    if (!binary_exists())
+        SKIP("pulp not built");
+    const auto dir = unique_temp_dir("pulp-compare-invalid");
+    fs::create_directories(dir);
+    const auto ref = write_comparison_wav(dir / "ref.wav", {{0.5f, 0.25f}});
+    const auto rate = write_comparison_wav(dir / "rate.wav", {{0.5f, 0.25f}}, 44100);
+    const auto corrupt = (dir / "corrupt.wav").string();
+    std::ofstream(corrupt) << "broken";
+    for (const auto& file : {rate, corrupt}) {
+        const auto r = compare_json({ref, file, "--mode", "spectral"}, 2);
+        CHECK(r["method"].getString() == "spectral");
+        const auto human =
+            run_pulp({"audio", "validate", "compare", ref, file, "--mode", "spectral"});
+        CHECK(human.exit_code == 2);
+        CHECK_FALSE(human.stderr_output.empty());
+    }
+    // A permissive WAV decoder recovers two frames which exactly match ref.
+    const auto cut = write_comparison_wav(dir / "cut.wav", {{0.5f, 0.25f, 0.125f}});
+    fs::resize_file(cut, fs::file_size(cut) - sizeof(float));
+    const auto partial = compare_json({ref, cut, "--mode", "spectral"}, 2);
+    CHECK(partial["reason"].getString().find("truncated") != std::string_view::npos);
+    const auto missing_tail = compare_json({cut, ref, "--mode", "null"}, 2);
+    CHECK(missing_tail["reason"].getString().find("Reference is truncated") !=
+          std::string_view::npos);
+    const auto human = run_pulp({"audio", "validate", "compare", ref, cut, "--mode", "spectral"});
+    CHECK(human.exit_code == 2);
+    CHECK(human.stderr_output.find("Candidate is truncated") != std::string::npos);
+    const auto short_file = write_comparison_wav(dir / "short.wav", {{0.5f}});
+    const auto stereo = write_comparison_wav(dir / "stereo.wav", {{0.5f, 0.25f}, {0.0f, 0.0f}});
+    const auto nan =
+        write_comparison_wav(dir / "nan.wav", {{0.5f, std::numeric_limits<float>::quiet_NaN()}});
+    for (const auto& file : {short_file, stereo, nan, (dir / "missing.wav").string()})
+        compare_json({ref, file, "--mode", "spectral"}, 2);
+    for (const auto* bad : {"abc", "NaN", "inf", "", "-30dB"})
+        compare_json({ref, ref, "--mode", "spectral", "--tolerance", bad}, 2);
+    for (const auto& args : std::vector<std::vector<std::string>>{
+             {ref},
+             {ref, ref, "--mode", "bad"},
+             {ref, ref, "--mode"},
+             {ref, ref, "--mode", "spectral", "--tolerance"},
+             {ref, ref, "--mode", "spectral", "--mode", "null"},
+             {ref, ref, "--tolerance", "-70", "--tolerance", "-40"},
+             {ref, ref, "--json"},
+             {ref, ref, "--unknown"}})
+        compare_json(args, 2);
     fs::remove_all(dir);
 }
 
