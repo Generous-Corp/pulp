@@ -24,7 +24,7 @@ TEST_CASE("SkewedRange clamps out-of-range inputs", "[state][skewed-range]") {
     REQUIRE(r.denormalize(2.0f) == 1.0f);
 }
 
-TEST_CASE("Parameter normalization rejects non-finite normalized input",
+TEST_CASE("Parameter normalization maps NaN to the lower end",
           "[state][range][nan][rt]") {
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const ParamRange linear{20.0f, 20000.0f, 440.0f};
@@ -34,6 +34,13 @@ TEST_CASE("Parameter normalization rejects non-finite normalized input",
     REQUIRE(shaped.denormalize(nan) == shaped.min);
     REQUIRE(linear.normalize(nan) == 0.0f);
     REQUIRE(shaped.normalize(nan) == 0.0f);
+
+    // Infinities keep clamping to the end they point at.
+    const float inf = std::numeric_limits<float>::infinity();
+    REQUIRE(linear.normalize(inf) == 1.0f);
+    REQUIRE(linear.denormalize(inf) == linear.max);
+    REQUIRE(shaped.normalize(-inf) == 0.0f);
+    REQUIRE(shaped.denormalize(inf) == shaped.max);
 
     ParamValue value(440.0f);
     value.set_normalized(nan, linear);

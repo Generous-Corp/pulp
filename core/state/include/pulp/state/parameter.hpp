@@ -167,7 +167,7 @@ struct ParamRange {
     /// @return Normalized value clamped to [0, 1].
     float normalize(float value) const {
         if (max == min) return 0.0f;
-        if (!std::isfinite(value)) return 0.0f;
+        if (std::isnan(value)) return 0.0f;
         // Bit-identical linear fast path — preserves legacy behavior exactly.
         if (is_linear()) {
             return std::clamp((value - min) / (max - min), 0.0f, 1.0f);
@@ -187,7 +187,7 @@ struct ParamRange {
     /// @param normalized  Value in [0, 1].
     /// @return Real value clamped to [min, max], optionally quantized.
     float denormalize(float normalized) const {
-        if (!std::isfinite(normalized)) normalized = 0.0f;
+        if (std::isnan(normalized)) normalized = 0.0f;
         // Bit-identical linear fast path — preserves legacy behavior exactly.
         if (is_linear()) {
             auto value = min + normalized * (max - min);
@@ -270,7 +270,7 @@ struct SkewedRange {
     /// `skew > 1` the curve weights toward `max`. `skew == 1` is linear.
     T normalize(T value) const {
         if (max == min) return T(0);
-        if (!std::isfinite(value)) return T(0);
+        if (std::isnan(value)) return T(0);
         T proportion = (value - min) / (max - min);
         proportion = std::clamp(proportion, T(0), T(1));
         if (symmetric_skew) {
@@ -285,7 +285,7 @@ struct SkewedRange {
     /// Map a normalized [0, 1] value back to the real range. Applies
     /// `interval` quantization when non-zero.
     T denormalize(T normalized) const {
-        if (!std::isfinite(normalized)) normalized = T(0);
+        if (std::isnan(normalized)) normalized = T(0);
         normalized = std::clamp(normalized, T(0), T(1));
         T proportion;
         if (symmetric_skew) {
