@@ -98,7 +98,7 @@ class DrainProcessor final : public format::Processor {
 
 using DrainOwner = MpeVoiceBankOwner<DrainVoice>;
 
-std::unique_ptr<VoiceBankBinding> make_bank() {
+std::unique_ptr<VoiceBankBinding> make_bank(double sample_rate = 48000.0) {
     auto voices = std::make_unique<DrainOwner>(
         [](DrainVoice& voice, std::uint32_t) -> std::unique_ptr<format::Processor> {
             return std::make_unique<DrainProcessor>(voice);
@@ -107,7 +107,7 @@ std::unique_ptr<VoiceBankBinding> make_bank() {
             {{"note_in", 0}, {"pitch", 1}, {"pressure", 2}, {"timbre", 3}}});
     VoiceBankBindingResult status;
     auto bank = VoiceBankBinding::prepare(schema(), definition(), std::move(voices), "audio_out",
-                                          48000, 256, status);
+                                          sample_rate, 256, status);
     INFO("prepare code=" << static_cast<int>(status.code) << " detail=" << status.detail);
     REQUIRE(bank);
     return bank;
@@ -216,6 +216,36 @@ float retired_long(std::uint8_t note, std::uint64_t released, std::uint64_t samp
             static_cast<float>(sample - released) / static_cast<float>(DrainVoice::kLongRelease));
 }
 } // namespace
+
+TEST_CASE("Retirement deadlines remain frame based across sample rates",
+          "[host][graph][voice-bank][retirement][sample-rate]") {
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        INFO("rate=" << rate);
+        std::vector<float> reference;
+        for (const auto& pattern :
+             std::vector<std::vector<std::size_t>>{{128}, {1, 7, 31, 3, 64}}) {
+            auto bank = make_bank(rate);
+            set_policy(*bank, drain(1, 37));
+            std::vector<float> left;
+            play(*bank, 0, 1, {1}, {{0, midi::MidiEvent::note_on(1, 60, 127)}}, left);
+            reset(*bank);
+            play(*bank, 1, 129, pattern, {}, left);
+            REQUIRE(left.size() == 129);
+            for (std::size_t i = 1; i < left.size(); ++i) {
+                const float expected = i < 38 ? retired_long(60, 1, i) : 0.0f;
+                CHECK(std::isfinite(left[i]));
+                CHECK(left[i] == expected);
+            }
+            CHECK(left[37] > 0.0f);
+            CHECK(left[38] == 0.0f);
+            CHECK(bank->retirement_stats().cut_at_tail == 1);
+            if (reference.empty())
+                reference = left;
+            else
+                CHECK(left == reference);
+        }
+    }
+}
 
 TEST_CASE("Voice bank retirement defaults to HardCut", "[host][graph][voice-bank][retirement]") {
     auto bank = make_bank();
