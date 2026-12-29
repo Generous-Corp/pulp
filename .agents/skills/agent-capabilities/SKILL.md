@@ -649,6 +649,15 @@ what enters it, so a review checks the input side first: samples that are not fi
 silence, and output for finite input must not change. Refresh its registry fingerprint, then run
 `--write` and `--check`.
 
+## LFO sampling header review
+
+For a change to `pulp/signal/lfo_sampling.hpp`, verify the four sampling paths
+in `test/test_lfo_sampling.cpp`. Point and band-limited sampling use phase zero
+for a non-finite phase. The cumulative integral and interval mean return zero.
+Keep finite-phase behavior unchanged when repairing those fallbacks. Record the
+reviewed fingerprint in `agent_capability_registry.py` and run `--write` and
+`--check`.
+
 ## Reuse the spectral-mask processor
 
 `signal.spectral-mask-processor` is the shared streaming STFT/WOLA layer for
