@@ -1831,3 +1831,78 @@ TEST_CASE("Prepared typed heritage bus processing allocates nothing",
     REQUIRE(processed);
     REQUIRE_FALSE(probe.saw_allocation());
 }
+
+TEST_CASE("Heritage reconstruction preserves finite history across nonfinite audio",
+          "[audio][sampler][heritage][recovery]") {
+    constexpr std::size_t frames = 513;
+    for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (int kind = 0; kind != 5; ++kind) {
+            SampleHeritageProfile source{
+                .schema_version = kSampleHeritageProfileSchemaVersion,
+                .profile_id = "neutral.reconstruction-recovery",
+                .host_sample_rate = rate,
+            };
+            if (kind == 0) {
+                source.stages = {
+                    {false, SampleHeritageReconstructionFilterStage{2000.0}}};
+            } else {
+                source.voice = {{SampleHeritageBlockDomain::Voice, false,
+                    SampleHeritageVoiceReconstructionBlock{
+                        static_cast<SampleHeritageReconstructionFamily>(kind - 1),
+                        SampleHeritageCutoffLaw::FixedHz, 2000.0,
+                        static_cast<std::uint8_t>(kind == 1 ? 1 : 4),
+                        kind >= 3 ? 0.5f : 0.0f, kind == 4 ? 60.0f : 0.0f}}};
+            }
+            const auto validated = validate_sample_heritage_profile(source);
+            REQUIRE(validated.valid());
+            SampleHeritageEngine actual;
+            SampleHeritageEngine reference;
+            REQUIRE(actual.prepare({validated.profile, 2, frames}) ==
+                    SampleHeritagePrepareStatus::Ok);
+            REQUIRE(reference.prepare({validated.profile, 2, frames}) ==
+                    SampleHeritagePrepareStatus::Ok);
+            Buffer<float> input(2, frames);
+            Buffer<float> clean(2, frames);
+            Buffer<float> output(2, frames);
+            Buffer<float> expected(2, frames);
+            for (std::size_t channel = 0; channel < 2; ++channel) {
+                for (std::size_t frame = 0; frame < frames; ++frame) {
+                    input.channel(channel)[frame] = static_cast<float>(
+                        0.2 * std::sin(0.17 * static_cast<double>(frame + channel)));
+                }
+            }
+            clean = input;
+            input.channel(0)[31] = std::numeric_limits<float>::quiet_NaN();
+            input.channel(0)[32] = std::numeric_limits<float>::infinity();
+            input.channel(0)[127] = -std::numeric_limits<float>::infinity();
+            for (const auto frame : {31, 32, 127}) clean.channel(0)[frame] = 0.0f;
+            REQUIRE(reference.process_exact(reference.plan_exact(frames),
+                        std::as_const(clean).view(), expected.view()) ==
+                    SampleHeritageProcessStatus::Ok);
+            for (int pass = 0; pass != 2; ++pass) {
+                actual.reset();
+                std::size_t offset = 0;
+                for (const std::size_t count : {0u, 1u, 31u, 0u, 95u, 1u, 128u, 257u}) {
+                    const auto plan = actual.plan_exact(count);
+                    REQUIRE(plan.valid());
+                    REQUIRE(actual.process_exact(plan,
+                                std::as_const(input).view().slice(offset, count),
+                                output.view().slice(offset, count)) ==
+                            SampleHeritageProcessStatus::Ok);
+                    offset += count;
+                }
+                REQUIRE(offset == frames);
+                double error = 0.0;
+                for (std::size_t channel = 0; channel < 2; ++channel) {
+                    for (std::size_t frame = 0; frame < frames; ++frame) {
+                        REQUIRE(std::isfinite(output.channel(channel)[frame]));
+                        error = std::max(error, static_cast<double>(std::abs(
+                            output.channel(channel)[frame] - expected.channel(channel)[frame])));
+                    }
+                }
+                INFO("rate " << rate << ", filter " << kind << ", pass " << pass);
+                REQUIRE(error == 0.0);
+            }
+        }
+    }
+}
