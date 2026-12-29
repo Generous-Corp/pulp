@@ -8,6 +8,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <span>
 #include <vector>
 
 using pulp::audio::zero_fill_short_read;
@@ -108,33 +111,28 @@ TEST_CASE("Android demo saw tracks requested pitch at every supported rate",
           "[audio][android][demo-synth][numeric]") {
     constexpr float frequency = 440.0f;
     for (const float sample_rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
-        auto measure_period = [sample_rate](int block_size) {
-            float phase = 0.0f;
-            int samples = 0;
-            float previous = pulp::demo::advance_saw_phase(phase, 440.0f, sample_rate);
-            for (;;) {
-                for (int i = 1; i < block_size; ++i) {
-                    previous = pulp::demo::advance_saw_phase(phase, 440.0f, sample_rate);
-                    ++samples;
-                }
-                const float current =
-                    pulp::demo::advance_saw_phase(phase, 440.0f, sample_rate);
-                ++samples;
-                if (previous < 0.0f && current >= 0.0f)
-                    return samples;
-            }
+        CAPTURE(sample_rate);
+        float phase = 0.0f;
+        auto render = [&](std::span<float> block) {
+            for (float& sample : block)
+                sample = pulp::demo::advance_saw_phase(phase, frequency, sample_rate);
         };
 
-        const int expected = static_cast<int>(sample_rate / frequency + 0.5f);
-        CHECK(measure_period(1) == expected);
-        CHECK(measure_period(37) == expected);
+        std::array<float, 1024> whole{};
+        render(whole);
+        const auto crossing = std::adjacent_find(
+            whole.begin(), whole.end(), [](float a, float b) { return a < 0.0f && b >= 0.0f; });
+        REQUIRE(crossing != whole.end());
+        CHECK(crossing - whole.begin() + 1 == static_cast<int>(sample_rate / frequency + 0.5f));
 
-        float phase = 0.0f;
-        for (int i = 0; i < 113; ++i)
-            (void)pulp::demo::advance_saw_phase(phase, frequency, sample_rate);
-        const float first_after_reset =
-            pulp::demo::advance_saw_phase(phase = 0.0f, frequency, sample_rate);
-        CHECK(first_after_reset ==
-              pulp::demo::advance_saw_phase(phase = 0.0f, frequency, sample_rate));
+        phase = 0.0f;
+        std::array<float, whole.size()> partitioned{};
+        auto remaining = std::span<float>(partitioned);
+        for (const std::size_t count : {1, 37, 113}) {
+            render(remaining.first(count));
+            remaining = remaining.subspan(count);
+        }
+        render(remaining);
+        CHECK(partitioned == whole);
     }
 }
