@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace pulp::format::detail {
 
@@ -43,12 +44,19 @@ inline void clamp_to_hints(const ViewSize& hints, std::uint32_t& width, std::uin
     // that fits the request is the smaller of the requested width and the
     // widest w whose derived height still fits the requested height.
     auto height_for = [ratio](std::uint32_t w) {
-        return static_cast<std::uint32_t>(std::max<long>(1, std::lround(w / ratio)));
+        const long double rounded =
+            std::floor(static_cast<long double>(w) / static_cast<long double>(ratio) + 0.5L);
+        constexpr long double kMax =
+            static_cast<long double>(std::numeric_limits<std::uint32_t>::max());
+        if (rounded >= kMax)
+            return std::numeric_limits<std::uint32_t>::max();
+        return static_cast<std::uint32_t>(std::max(1.0L, rounded));
     };
     std::uint32_t w = width;
     if (height_for(w) > height) {
         w = static_cast<std::uint32_t>(
-            std::clamp(std::floor((static_cast<double>(height) + 0.5) * ratio), 1.0, 2.0e9));
+            std::clamp(std::floor((static_cast<double>(height) + 0.5) * ratio), 1.0,
+                       static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
         while (w > 1 && height_for(w) > height)
             --w;
     }
@@ -57,15 +65,17 @@ inline void clamp_to_hints(const ViewSize& hints, std::uint32_t& width, std::uin
     std::uint32_t lo = hints.min_width;
     {
         auto from_height = static_cast<std::uint32_t>(std::clamp(
-            std::floor((static_cast<double>(hints.min_height) - 0.5) * ratio), 1.0, 2.0e9));
+            std::floor((static_cast<double>(hints.min_height) - 0.5) * ratio), 1.0,
+                       static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
         while (height_for(from_height) < hints.min_height)
             ++from_height;
         lo = std::max(lo, from_height);
     }
-    std::uint32_t hi = hints.max_width > 0 ? hints.max_width : 0x7FFFFFFFu;
+    std::uint32_t hi = hints.max_width > 0 ? hints.max_width : std::numeric_limits<std::uint32_t>::max();
     if (hints.max_height > 0) {
         auto from_height = static_cast<std::uint32_t>(
-            std::min(2.0e9, std::ceil((static_cast<double>(hints.max_height) + 0.5) * ratio)));
+            std::min(static_cast<double>(std::numeric_limits<std::uint32_t>::max()),
+                     std::ceil((static_cast<double>(hints.max_height) + 0.5) * ratio)));
         while (from_height > 1 && height_for(from_height) > hints.max_height)
             --from_height;
         hi = std::min(hi, from_height);
