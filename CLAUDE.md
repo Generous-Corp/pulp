@@ -1742,8 +1742,9 @@ Git history cannot be established, it removes nothing (exit 3). The main
 checkout is never reaped. `PULP_WORKTREES_ROOT` narrows the sweep and is echoed
 in the header, because it is often already exported and silently halves the
 totals; `PULP_REAP_SAME_DEVICE_AS=<path>` confines candidates to one filesystem,
-since free space is per-volume. Tested by
-`tools/scripts/test_clean_worktree_builds.py`.
+since free space is per-volume. It also keeps, and names, a build directory that holds a hand-made file such as a
+design note (`tools/scripts/build_hand_made.py`); commit or move that file. Tested
+by `tools/scripts/test_clean_worktree_builds.py`.
 
 Scheduling either reaper is deliberately not wired up here — whether a machine
 runs one on a timer is an operator decision.
