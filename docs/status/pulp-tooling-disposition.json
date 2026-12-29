@@ -541,6 +541,26 @@
               {
                 "name": "--channel",
                 "kind": "option"
+              },
+              {
+                "name": "--phase",
+                "kind": "option"
+              },
+              {
+                "name": "--reference",
+                "kind": "option"
+              },
+              {
+                "name": "--group-delay-expect",
+                "kind": "option"
+              },
+              {
+                "name": "--group-delay-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--json",
+                "kind": "flag"
               }
             ],
             "subcommands": []
@@ -5348,6 +5368,10 @@
         "disposition": "excluded"
       },
       {
+        "name": "pulp_audio_validate",
+        "disposition": "excluded"
+      },
+      {
         "name": "pulp_audio_waveform",
         "disposition": "excluded"
       },
@@ -5524,7 +5548,7 @@
       {
         "name": "claude-marketplace:pulp",
         "disposition": "pulp-owned",
-        "version": "0.579.1",
+        "version": "0.580.0",
         "source": "./",
         "min_cli_version": "0.31.0",
         "registration_keys": [
@@ -5539,13 +5563,13 @@
           "version"
         ],
         "catalog_name": "pulp",
-        "catalog_version": "0.579.1",
+        "catalog_version": "0.580.0",
         "catalog_metadata_version": "1.0.0"
       },
       {
         "name": "claude-plugin:pulp",
         "disposition": "pulp-owned",
-        "version": "0.579.1",
+        "version": "0.580.0",
         "commands": "./.claude/commands",
         "skills": "./.agents/skills",
         "registration_keys": [

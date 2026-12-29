@@ -8,6 +8,7 @@ description: The measurement surface for ALL Pulp DSP and audio-pipeline work â€
 | Agent question | First command | Limit |
 |---|---|---|
 | How do I excite a plug-in? | `pulp audio render --help` â†’ `--input-signal stepped-levels:1000,-36,-6,-36` (MCP `input_signal`) | Use equal frame counts per level. For pink noise always supply a seed. |
+| Does the filter delay different frequencies? | `pulp audio validate doctor wet.wav --reference dry.wav --phase 750,6000 --json` (MCP `pulp_audio_validate`, operation `phase`) | Use aligned impulse captures. Check `availability` for phase and delay separately. Add `--group-delay-expect 7` to test seven samples of lag. |
 
 ## Paired plugin measurements
 

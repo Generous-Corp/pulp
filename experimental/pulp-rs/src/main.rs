@@ -44,6 +44,10 @@ enum Command {
     /// Environment diagnostics; Rust-native for `--versions --json`.
     Doctor(DoctorArgs),
 
+    /// Render offline audio and validate phase, group delay and levels.
+    #[command(disable_help_flag = true)]
+    Audio(PkgTailArgs),
+
     /// Run deterministic GPU evidence probes. Delegates to C++.
     #[command(disable_help_flag = true)]
     Gpu(PkgTailArgs),
@@ -592,7 +596,9 @@ fn maybe_reconcile_control_broker_on_startup() -> Result<(), CliError> {
 fn command_may_reconcile_control_broker(command: Option<&std::ffi::OsStr>) -> bool {
     !matches!(
         command.and_then(std::ffi::OsStr::to_str),
-        None | Some("__control-broker-reconcile" | "doctor" | "help" | "status" | "upgrade")
+        None | Some(
+            "__control-broker-reconcile" | "audio" | "doctor" | "help" | "status" | "upgrade"
+        )
     )
 }
 
@@ -877,6 +883,14 @@ fn real_main() -> Result<(), ExitCode> {
                 "pulp kit is implemented by the C++ delegate. Build/install pulp-cpp to use it.",
             ))
         }
+        Command::Audio(args) => {
+            let mut argv = vec!["audio".to_owned()];
+            argv.extend(args.tail);
+            map_exit(pulp_rs::fallthrough::delegate_or_stub(
+                &argv,
+                "Install pulp-cpp alongside pulp to render or analyze audio.",
+            ))
+        }
         Command::Gpu(args) => {
             let mut argv = vec!["gpu".to_owned()];
             argv.extend(args.tail);
@@ -1052,6 +1066,7 @@ mod control_broker_startup_tests {
             None,
             Some("__control-broker-reconcile"),
             Some("doctor"),
+            Some("audio"),
             Some("help"),
             Some("status"),
             Some("upgrade"),
@@ -1164,7 +1179,7 @@ fn clap_exit_code(err: &clap::error::Error) -> ExitCode {
     match err.kind() {
         ErrorKind::InvalidSubcommand | ErrorKind::UnknownArgument => {
             // Commands the Rust dispatch doesn't declare (`ship`,
-            // `validate`, `host`, `audio`, `inspect`, `import-design`,
+            // `validate`, `host`, `inspect`, `import-design`,
             // `export-tokens`, `design-debug`, plus any future
             // C++-only subcommand) must still work for users and the
             // Pulp Claude plugin. Route them through pulp-cpp when
