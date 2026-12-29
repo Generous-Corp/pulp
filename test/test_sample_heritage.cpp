@@ -1843,15 +1843,14 @@ TEST_CASE("Heritage reconstruction preserves finite history across nonfinite aud
                 .host_sample_rate = rate,
             };
             if (kind == 0) {
-                source.stages = {
-                    {false, SampleHeritageReconstructionFilterStage{2000.0}}};
+                source.stages = {{false, SampleHeritageReconstructionFilterStage{2000.0}}};
             } else {
                 source.voice = {{SampleHeritageBlockDomain::Voice, false,
-                    SampleHeritageVoiceReconstructionBlock{
-                        static_cast<SampleHeritageReconstructionFamily>(kind - 1),
-                        SampleHeritageCutoffLaw::FixedHz, 2000.0,
-                        static_cast<std::uint8_t>(kind == 1 ? 1 : 4),
-                        kind >= 3 ? 0.5f : 0.0f, kind == 4 ? 60.0f : 0.0f}}};
+                                 SampleHeritageVoiceReconstructionBlock{
+                                     static_cast<SampleHeritageReconstructionFamily>(kind - 1),
+                                     SampleHeritageCutoffLaw::FixedHz, 2000.0,
+                                     static_cast<std::uint8_t>(kind == 1 ? 1 : 4),
+                                     kind >= 3 ? 0.5f : 0.0f, kind == 4 ? 60.0f : 0.0f}}};
             }
             const auto validated = validate_sample_heritage_profile(source);
             REQUIRE(validated.valid());
@@ -1875,10 +1874,11 @@ TEST_CASE("Heritage reconstruction preserves finite history across nonfinite aud
             input.channel(0)[31] = std::numeric_limits<float>::quiet_NaN();
             input.channel(0)[32] = std::numeric_limits<float>::infinity();
             input.channel(0)[127] = -std::numeric_limits<float>::infinity();
-            for (const auto frame : {31, 32, 127}) clean.channel(0)[frame] = 0.0f;
+            for (const auto frame : {31, 32, 127})
+                clean.channel(0)[frame] = 0.0f;
             REQUIRE(reference.process_exact(reference.plan_exact(frames),
-                        std::as_const(clean).view(), expected.view()) ==
-                    SampleHeritageProcessStatus::Ok);
+                                            std::as_const(clean).view(),
+                                            expected.view()) == SampleHeritageProcessStatus::Ok);
             for (int pass = 0; pass != 2; ++pass) {
                 actual.reset();
                 std::size_t offset = 0;
@@ -1886,8 +1886,8 @@ TEST_CASE("Heritage reconstruction preserves finite history across nonfinite aud
                     const auto plan = actual.plan_exact(count);
                     REQUIRE(plan.valid());
                     REQUIRE(actual.process_exact(plan,
-                                std::as_const(input).view().slice(offset, count),
-                                output.view().slice(offset, count)) ==
+                                                 std::as_const(input).view().slice(offset, count),
+                                                 output.view().slice(offset, count)) ==
                             SampleHeritageProcessStatus::Ok);
                     offset += count;
                 }
@@ -1896,8 +1896,9 @@ TEST_CASE("Heritage reconstruction preserves finite history across nonfinite aud
                 for (std::size_t channel = 0; channel < 2; ++channel) {
                     for (std::size_t frame = 0; frame < frames; ++frame) {
                         REQUIRE(std::isfinite(output.channel(channel)[frame]));
-                        error = std::max(error, static_cast<double>(std::abs(
-                            output.channel(channel)[frame] - expected.channel(channel)[frame])));
+                        error = std::max(
+                            error, static_cast<double>(std::abs(output.channel(channel)[frame] -
+                                                                expected.channel(channel)[frame])));
                     }
                 }
                 INFO("rate " << rate << ", filter " << kind << ", pass " << pass);

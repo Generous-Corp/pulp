@@ -192,7 +192,7 @@ LEGACY_SIGNAL_VOCABULARY_EXCLUSIONS = {
 # Public headers can leave the frozen legacy bucket only through one of these
 # explicit reviewed classifications or a capability binding above.
 REVIEWED_HEADERS: list[dict[str, Any]] = [
-    {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:b74e5341c8a98ebeee1f14fa585bcdd33168227148cdc45bc2b51d270f58da7f', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
+    {'include': 'pulp/signal/character_delay/primitives.hpp', 'fingerprint': 'sha256:8f6d360cc5ff62363b96182a1bc32fec9f17dd16e6ebc2a2b6369285f94c8851', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops.'},
     {'include': 'pulp/audio/sample_heritage_engine.hpp', 'fingerprint': 'sha256:be05157c7cc2d5d1d48f418e78f80350a96db7376e7ebf3996c359d8365487d1', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Prepared sampler heritage execution and fixed-capacity filter state; processing infrastructure behind the sampler rather than an independent authoring capability.'},
     {'include': 'pulp/audio/sample_heritage_voice_dsp.hpp', 'fingerprint': 'sha256:ce2acce9f6864255ae7d1c3734bd8f69d0e25b184e6eea42f94c39b4d0f3c623', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Typed per-voice heritage block execution with prepared coefficients and fixed filter storage; shared sampler processing infrastructure.'},
     {'include': 'pulp/audio/performance_gesture.hpp', 'fingerprint': 'sha256:22e56bff24ed6c7f9bd2a8c9d1d10edfe72cc41f1b54d9c99d095213d3aa00f7', 'disposition': 'infrastructure', 'capability_keys': [], 'rationale': 'Allocation-free normalized physical-performance gesture and deterministic voice variation contract used by plugin, offline, and Forge adapters.'},
@@ -2121,6 +2121,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
             "Static waveshaping curves (soft, hard, tanh, fold, sine fold) with a drive, as "
             "per-sample and buffer paths that agree bit for bit. A bounded DSP primitive; it "
             "makes no installed agent capability claim of its own."
+        ),
+    },
+    {
+        "include": "pulp/signal/character_delay.hpp",
+        "fingerprint": "sha256:c84b0b1138dfadf6d945bb9ea204fc4237f14b4602e56b2fe1b69a44e1e0d1f5",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Character delay engine shared by delay effects. Input samples that are not finite "
+            "enter the loop as silence; the header advertises no generator capability."
         ),
     },
 ]

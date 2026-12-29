@@ -263,7 +263,7 @@ public:
 
     double highpass(double x) noexcept { return x - lowpass(x); }
 
-private:
+  private:
     friend class FirstOrderShelf;
     double gain_ = 0.5;
     double state_ = 0.0;
