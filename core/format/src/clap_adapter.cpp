@@ -1388,6 +1388,9 @@ static void clap_phase_run_processor(
         } else {
             self->processor->process(process_buffers, midi_in, midi_out, ctx);
         }
+        // Tracking must use the same sample-ordered stream that is emitted
+        // below. A processor may append events in a different order.
+        midi_out.sort();
         if (self->panic_state)
             self->panic_state->observe_midi_out(midi_out);
         if (!native_f64 && main_output_f64 && process->audio_outputs_count > 0 &&

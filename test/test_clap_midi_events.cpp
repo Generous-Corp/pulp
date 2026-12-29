@@ -377,6 +377,7 @@ public:
 class NoOutputBusProcessor : public ProcessBuffersCapturingProcessor {
   public:
     bool declares_input = false;
+    bool reverse_output = false;
 
     PluginDescriptor descriptor() const override {
         auto d = ProcessBuffersCapturingProcessor::descriptor();
@@ -395,8 +396,13 @@ class NoOutputBusProcessor : public ProcessBuffersCapturingProcessor {
                  const audio::BufferView<const float>& audio_input, midi::MidiBuffer& midi_in,
                  midi::MidiBuffer& midi_out, const ProcessContext& context) override {
         CapturingProcessor::process(audio_output, audio_input, midi_in, midi_out, context);
-        for (const auto& event : midi_in)
-            midi_out.add(event);
+        if (reverse_output) {
+            for (std::size_t i = midi_in.size(); i > 0; --i)
+                midi_out.add(midi_in[i - 1]);
+        } else {
+            for (const auto& event : midi_in)
+                midi_out.add(event);
+        }
     }
 };
 
@@ -1045,14 +1051,17 @@ std::unique_ptr<Processor> make_capturing() {
 
 NoOutputBusProcessor* g_no_output = nullptr;
 bool g_pending_no_output_input = false;
+bool g_pending_no_output_reverse = false;
 
 std::unique_ptr<Processor> make_no_output_bus() {
     auto up = std::make_unique<NoOutputBusProcessor>();
     g_capturing = up.get();
     g_no_output = up.get();
     up->declares_input = g_pending_no_output_input;
+    up->reverse_output = g_pending_no_output_reverse;
     up->declares_bypass = g_pending_capturing_bypass;
     g_pending_no_output_input = false;
+    g_pending_no_output_reverse = false;
     g_pending_capturing_bypass = false;
     return up;
 }
@@ -1539,6 +1548,11 @@ TEST_CASE("CLAP bypass releases the notes and pedals the processor left held",
     const auto offs = released.by_type<clap_event_note_t>(CLAP_EVENT_NOTE_OFF);
     const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
     REQUIRE(offs.size() + midi.size() == 2);
+    REQUIRE(offs.size() == 1);
+    CHECK(offs.front()->channel == 2);
+    CHECK(offs.front()->key == 60);
+    CHECK(offs.front()->velocity == 0.0);
+    CHECK(offs.front()->header.time == 0);
     REQUIRE_FALSE(midi.empty());
     CHECK(midi.back()->data[0] == 0xB2);
     CHECK(midi.back()->data[1] == 64);
@@ -1548,6 +1562,43 @@ TEST_CASE("CLAP bypass releases the notes and pedals the processor left held",
     OutputEventList after;
     REQUIRE(h.run_custom(&empty, &after, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
     CHECK(after.size() == 0);
+    g_pending_capturing_bypass = false;
+}
+
+TEST_CASE("CLAP tracks bypass releases in sample order",
+          "[clap][midi][bypass][ordering]") {
+    g_pending_capturing_bypass = true;
+    g_pending_no_output_reverse = true;
+    Harness h(make_no_output_bus);
+    InputEventList down;
+    clap_event_midi_t pedal_down{};
+    pedal_down.header = make_header(sizeof(pedal_down), CLAP_EVENT_MIDI, 20);
+    pedal_down.data[0] = 0xB0;
+    pedal_down.data[1] = 64;
+    pedal_down.data[2] = 127;
+    down.push(pedal_down);
+    clap_event_midi_t pedal_up = pedal_down;
+    pedal_up.header.time = 5;
+    pedal_up.data[2] = 0;
+    down.push(pedal_up);
+    OutputEventList sent;
+    REQUIRE(h.run_custom(&down, &sent, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    REQUIRE(sent.size() == 2);
+
+    InputEventList bypass;
+    clap_event_param_value_t value{};
+    value.header = make_header(sizeof(value), CLAP_EVENT_PARAM_VALUE, 0);
+    value.param_id = CapturingProcessor::kBypassParamId;
+    value.value = 1.0;
+    value.note_id = value.port_index = value.channel = value.key = -1;
+    bypass.push(value);
+    OutputEventList released;
+    REQUIRE(h.run_custom(&bypass, &released, nullptr, 0, nullptr, 0) == CLAP_PROCESS_CONTINUE);
+    const auto midi = released.by_type<clap_event_midi_t>(CLAP_EVENT_MIDI);
+    REQUIRE(midi.size() == 1);
+    CHECK(midi.front()->data[0] == 0xB0);
+    CHECK(midi.front()->data[1] == 64);
+    CHECK(midi.front()->data[2] == 0);
     g_pending_capturing_bypass = false;
 }
 

@@ -3138,7 +3138,7 @@ tresult PLUGIN_API PulpVst3Processor::process(ProcessData& data) {
 
     // Phase (c): VST3 processBlockBypassed short-circuit. When the bypass
     // parameter is engaged the adapter does the pass-through itself and returns
-    // before process(), leaving MIDI output and silenceFlags untouched.
+    // before process(), releasing any MIDI state the processor left held.
     if (process_maybe_bypass(data, host_f64, in_channels, out_channels,
                              original_num_samples)) {
         if (!warming_render_path_) {

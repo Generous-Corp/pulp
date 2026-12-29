@@ -1978,9 +1978,13 @@ struct PulpWeakUnit {
                 AUMIDIOutputEventBlock outBlock = self.MIDIOutputEventBlock;
                 if (outBlock) {
                     for (const auto& e : midi_out) {
+                        const auto blockSampleTime =
+                            (timestamp && (timestamp->mFlags & kAudioTimeStampSampleTimeValid) != 0)
+                                ? timestamp->mSampleTime
+                                : static_cast<AUEventSampleTime>(AUEventSampleTimeImmediate);
                         const AUEventSampleTime sampleTime = static_cast<AUEventSampleTime>(
                             pulp::format::detail::au_event_sample_time(
-                                timestamp->mSampleTime, e.sample_offset,
+                                blockSampleTime, e.sample_offset,
                                 static_cast<int64_t>(AUEventSampleTimeImmediate)));
                         uint8_t bytes[3] = {0, 0, 0};
                         const uint32_t n = e.message.length();
@@ -2004,9 +2008,7 @@ struct PulpWeakUnit {
         //   * effects (input_channels > 0): copy input → output per
         //     channel, padding extra outputs with silence;
         //   * instruments / generators: zero-fill (no input to copy).
-        // MIDI output is intentionally empty when bypassed — matches
-        // every DAW's expectation that a bypassed effect does not emit
-        // arpeggiator notes or MIDI FX into the host's bus.
+        // Bypass emits only releases for MIDI the processor left held.
         const bool bypassed = (bridge->bypass_param_id != 0)
             ? (bridge->store.get_value(bridge->bypass_param_id) >= 0.5f)
             : bridge->bypass_flag.load(std::memory_order_acquire);
