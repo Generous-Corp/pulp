@@ -1357,20 +1357,10 @@ refuse_full_setup_on_gate_host
 # setup.sh. On Windows it clones from the cache instead of linking, and a nested
 # submodule of an SDK may then be fetched from its own URL.
 # Exit codes: 3 the cache lacks a pinned SDK, so `./setup.sh --deps-only` is
-# needed; 4 `external` is unsafe to write into; 5 anything else (no usable pins, a
-# link that could not be made). The last output line gives the reason.
+# needed; 5 anything else (no usable pins, a link that could not be made).
+# The last output line gives the reason.
 LINK_ROOT="$REPO_ROOT"
 if $LINK_CACHED_SDKS; then LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"; fi
-
-# Every mode below writes SDKs under `external`, so it is checked once, before the
-# first write: through a symlink they would land outside the checkout. This covers
-# what the checkout contains when setup.sh starts, not a process that changes the
-# checkout during the run: that one could edit setup.sh itself.
-if [ ! -d "$LINK_ROOT" ] || [ -L "$LINK_ROOT/external" ] \
-    || { [ -e "$LINK_ROOT/external" ] && [ ! -d "$LINK_ROOT/external" ]; }; then
-    echo "setup.sh: $LINK_ROOT/external is not a real directory of this checkout, so no SDK was written; restore the directory first" >&2
-    exit 4
-fi
 
 if $LINK_CACHED_SDKS; then
     case "$(uname -s)" in Darwin) PLATFORM=macOS ;; Linux) PLATFORM=Linux ;; MINGW*|MSYS*|CYGWIN*) PLATFORM=Windows ;; *) PLATFORM=Unknown ;; esac

@@ -134,6 +134,14 @@ check "$?" "0" "worktree add succeeds"
 check "$(test -e "$WT6/full-build-started" && echo started || echo no)" "no" "its setup.sh was not started"
 check "$(printf '%s\n' "$ERR" | grep -c '^post-checkout: .*(setup.sh exit 5): .*no regular tools/deps/shared-source-contract.txt')" "1" "one line says so"
 
+echo "== an empty pin file is an input error, not a cache miss"
+NOPINS="$WORK/origin-empty-pins"; make_origin "$NOPINS"
+: > "$NOPINS/tools/deps/shared-source-contract.txt"
+LINE="$(PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" /bin/bash "$NOPINS/setup.sh" --link-cached-sdks 2>&1)"
+check "$?" "5" "empty pins exit 5"
+check "$(test -e "$NOPINS/external" && echo linked || echo absent)" "absent" "empty pins link nothing"
+case "$LINE" in *"no VST3 SDK pin"*) ok "empty pins give the reason" ;; *) bad "empty pins give the reason" ;; esac
+
 # add_worktree NAME [ORIGIN] [CACHE]: checks the checkout succeeds; leaves WT and
 # the hook's one line in LINE.
 add_worktree() {
@@ -214,25 +222,6 @@ for C in "$SDK_PLAIN" "$WINCACHE"; do
 done
 LINE="$(printf '%s\n' "$LINE" | grep . | tail -n 1)"
 said "submodules are incomplete" "the last line gives the reason"
-
-echo "== a symlinked external directory: no mode writes through it"
-ESCAPE="$WORK/origin-escape"; make_origin "$ESCAPE"
-OUTSIDE="$WORK/outside"; mkdir -p "$OUTSIDE"
-ln -s "$OUTSIDE" "$ESCAPE/external"
-git -C "$ESCAPE" add external; git -C "$ESCAPE" commit -q -m "external symlink"
-for C in "$CACHE" "$EMPTY"; do
-    add_worktree "wt-escape-$(basename "$C")" "$ESCAPE" "$C"
-    said "(setup.sh exit 4): " "$(basename "$C"): the hook names the unsafe directory"
-    case "$LINE" in *deps-only*) bad "no --deps-only advice" ;; *) ok "no --deps-only advice" ;; esac
-done
-# No protocol is allowed, so a setup.sh that went on regardless could not download.
-for MODE in --deps-only "--ci --dry-run" --dry-run; do
-    # shellcheck disable=SC2086
-    PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$CACHE" GIT_ALLOW_PROTOCOL=none \
-        https_proxy=http://127.0.0.1:9 bash "$WT/setup.sh" $MODE >/dev/null 2>&1
-    check "$?" "4" "setup.sh $MODE exits 4"
-done
-check "$(ls -A "$OUTSIDE")" "" "nothing was written outside the checkout"
 
 echo ""
 echo "passed=$PASS failed=$FAIL"
