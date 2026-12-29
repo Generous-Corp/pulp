@@ -275,8 +275,8 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
     of release-cli.yml, release-cli.yml's source-contract step and build.yml's
     gate configure."""
 
-    BEFORE = ["darwin-arm64"]
-    AFTER = ["darwin-arm64", "darwin-x64"]
+    BEFORE = ["darwin-arm64", "darwin-x64"]
+    AFTER = ["darwin-arm64", "darwin-x64", "linux-x64"]
 
     def setUp(self) -> None:
         locked = lock_every_platform()
@@ -359,10 +359,10 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
                 "release-cli contract": self.release_contract(root, legs),
             }
 
-    def test_fixture_before_list_turns_on_apple_silicon_alone(self) -> None:
+    def test_the_shipped_list_turns_on_both_macs_alone(self) -> None:
         for consumer, modes in self.consumers(self.BEFORE).items():
             with self.subTest(consumer=consumer):
-                self.assertEqual({p for p, m in modes.items() if m == "ON"}, {"darwin-arm64"})
+                self.assertEqual({p for p, m in modes.items() if m == "ON"}, set(self.BEFORE))
                 self.assertEqual(set(modes), set(FULL_PLATFORMS))
 
     def test_one_list_entry_flips_that_platform_everywhere(self) -> None:
@@ -371,8 +371,8 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
         for consumer in before:
             with self.subTest(consumer=consumer):
                 changed = {p for p in after[consumer] if after[consumer][p] != before[consumer][p]}
-                self.assertEqual(changed, {"darwin-x64"})
-                self.assertEqual(after[consumer]["darwin-x64"], "ON")
+                self.assertEqual(changed, {"linux-x64"})
+                self.assertEqual(after[consumer]["linux-x64"], "ON")
 
 
 class RunnerUiMode(unittest.TestCase):

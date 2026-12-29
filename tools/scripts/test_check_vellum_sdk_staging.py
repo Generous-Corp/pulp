@@ -608,7 +608,8 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         # and bundle_vellum_sdk.py then refuses the SDK.
         # Only the pre-cutover recipe (no Vellum UI mode) passes the extracted
         # archive as a prefix; the Vellum-mode branch never does.
-        vellum_mode = WORKFLOW.index('elif [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then')
+        vellum_mode = WORKFLOW.index(
+            'elif [[ "${{ matrix.platform }}" == darwin-* ]] && [ "$PULP_RELEASE_UI_FROM_VELLUM" = ON ]; then')
         configure_at = WORKFLOW.index("cmake -S . -B build-sdk", vellum_mode)
         self.assertNotIn("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT", WORKFLOW[vellum_mode:configure_at])
         self.assertEqual(WORKFLOW.count("-DCMAKE_PREFIX_PATH=$VELLUM_ROOT"), 1)
@@ -628,6 +629,29 @@ class ReleaseWorkflowWiringTests(unittest.TestCase):
         smoke = WORKFLOW.index("vellum-consumer-smoke", check)
         self.assertIn('-DCMAKE_PREFIX_PATH="$PWD/sdk-staging"', WORKFLOW[smoke:smoke + 2500])
         self.assertIn("find_package(Vellum CONFIG REQUIRED PATHS", WORKFLOW[smoke:smoke + 2500])
+
+    def test_mac_recipe_never_takes_linux_or_an_old_intel_source(self) -> None:
+        # Each macOS condition is run in bash for every platform and source age.
+        import itertools
+
+        start = WORKFLOW.index("          VELLUM_FLAGS=(-DPULP_UI_FROM_VELLUM_IN_TREE=OFF)")
+        fetch = re.search(r"          if (.+?); then\n", WORKFLOW[start:], re.S)
+        bundle = re.search(r"          elif (\{ \[ \"\$MATRIX_PLATFORM\" = \"darwin-arm64\".+?); then\n", WORKFLOW, re.S)
+        for condition in (fetch, bundle):
+            self.assertIsNotNone(condition)
+            for platform, mode, old in itertools.product(
+                    ("darwin-arm64", "darwin-x64", "linux-x64"), ("ON", "OFF"), ("0", "1")):
+                script = condition.group(1).replace("${{ matrix.platform }}", platform)
+                took = subprocess.run(
+                    ["bash", "-c", f"if {script}; then exit 0; else exit 9; fi"],
+                    env={"MATRIX_PLATFORM": platform, "PULP_RELEASE_UI_FROM_VELLUM": mode,
+                         "SOURCE_PRE_CUTOVER": old, "PULP_RELEASE_SOURCE_PRE_CUTOVER": old},
+                    capture_output=True, encoding="utf-8")
+                self.assertIn(took.returncode, (0, 9), took.stderr)
+                expected = (platform.startswith("darwin-") and mode == "ON") or (
+                    platform == "darwin-arm64" and old == "1")
+                with self.subTest(platform=platform, mode=mode, old=old):
+                    self.assertEqual(took.returncode == 0, expected)
 
     def test_matrix_lists_all_bridge_archives_for_both_macos_architectures(self) -> None:
         import json
