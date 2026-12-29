@@ -1155,6 +1155,59 @@ def test_named_sparse_module_contract_is_small_and_exact() -> int:
     bad += check(closed == selected,
                  "explicit exactly/only wording closes the named module set")
 
+    repeated_instance_prompt = (
+        "Use this exact instance plan and do not reuse a modulation source: "
+        "create one Fundamental/VCO, two Fundamental/VCA-1 instances, and "
+        "two separate Fundamental/LFO instances. Use exactly these "
+        "owner-qualified model slugs: Fundamental/VCO, Fundamental/VCF, "
+        "Fundamental/VCA-1, Fundamental/LFO, Core/AudioInterface2.")
+    repeated_named = {
+        ("Fundamental", "VCO"), ("Fundamental", "VCF"),
+        ("Fundamental", "VCA-1"), ("Fundamental", "LFO"),
+        ("Core", "AudioInterface2"),
+    }
+    bad += check(P.closed_named_module_selection(
+        repeated_instance_prompt, repeated_named) == set(),
+        "exact instance and owner-qualified slug wording does not close the "
+        "module set")
+    limited = P.closed_model_types(repeated_instance_prompt, repeated_named)
+    repeated_patch = {"modules": [
+        {"plugin": p, "model": m} for p, m in sorted(repeated_named)] +
+        [{"plugin": "Fundamental", "model": "VCA-1"}]}
+    bad += check(limited == repeated_named and not P.closed_named_module_errors(
+        repeated_patch, limited, allow_repeats=True),
+        "a closed list of model slugs permits a second requested VCA")
+    repeated_patch["modules"].append({"plugin": "Other", "model": "Mixer"})
+    bad += check(any("forbids unrequested Other/Mixer" in e
+                     for e in P.closed_named_module_errors(
+                         repeated_patch, limited, allow_repeats=True)),
+                 "a closed list of model slugs still excludes an unlisted mixer")
+    bad += check(not P.closed_model_types(
+        "Use exact model slugs for the carrier.", repeated_named),
+        "asking for exact spelling alone does not restrict the list of models")
+    for prefix in ("Use only ", "Use exactly ", "Only "):
+        direct = prefix + "@TwinSlide/TwinSlide, ForgeModular/LFO and Core/AudioInterface2"
+        bad += check(P.closed_named_module_selection(direct, selected) == selected,
+                     f"an explicit named list remains closed: {prefix.strip()}")
+    for instruction in ("Hold the pitch for exactly 60 seconds.",
+                        "Use only the highpass output.",
+                        "Use only installed modules.",
+                        "Use exactly Fundamental/VCO for the carrier, then add a mixer.",
+                        "Use only @Fundamental/VCO as the carrier.",
+                        "Use only @Fundamental for oscillators.",
+                        "Modulate only Fundamental/VCF cutoff.",
+                        "Use only Fundamental/VCO, then add the other voices.",
+                        "Only the filter should move."):
+        bad += check(not P.closed_named_module_selection(
+            "Include Fundamental/VCO. " + instruction, repeated_named),
+            f"unrelated restrictions do not close the module list: {instruction}")
+    bad += check(P.closed_named_module_selection(
+        "Use exactly these modules: TwinSlide/TwinSlide, ForgeModular/LFO, Core/AudioInterface2.",
+        selected) == selected, "a specifically closed module list stays closed")
+    bad += check(P.closed_named_module_selection(
+        "Use only @TwinSlide/TwinSlide.", {("TwinSlide", "TwinSlide")})
+        == {("TwinSlide", "TwinSlide")}, "a direct, unqualified single-item list stays closed")
+
     wrong_set = {"modules": [
         {"plugin": "TwinSlide", "model": "TwinSlide"},
         {"plugin": "TwinSlide", "model": "TwinSlide"},
@@ -1422,6 +1475,33 @@ def test_rack_integer_identity_types_fail_closed() -> int:
     return bad
 
 
+def test_literal_repeated_wire() -> int:
+    wire = dict(id=1, outputModuleId=1, outputId=3,
+                inputModuleId=2, inputId=3, color="#f3374b")
+    repeat = dict(wire, id=2)
+    fanout = dict(wire, id=3, inputModuleId=4)
+    doc = {"cables": [wire, fanout, repeat]}
+    bad = check(P.remove_repeated_wires(doc) == 1 and
+                doc["cables"] == [fanout, repeat],
+                "a fresh repeated connection keeps the final cable and independent fan-out")
+    bad += check(P.remove_repeated_wires(doc) == 0,
+                 "repeated-wire recovery is idempotent")
+    for other in (dict(repeat, outputId=2), dict(repeat, outputModuleId=7),
+                  dict(repeat, color="#00b56e"), dict(repeat, label="custom"),
+                  wire):
+        doc = {"cables": [wire, other]}
+        before = copy.deepcopy(doc)
+        bad += check(P.remove_repeated_wires(doc) == 0 and doc == before,
+                     "different sources, metadata, or duplicate ids remain for validation")
+    doc = {"cables": [dict(wire, custom=True), dict(repeat, custom=1)]}
+    bad += check(P.remove_repeated_wires(doc) == 0,
+                 "boolean and numeric metadata are not identical JSON")
+    doc = {"cables": [wire, repeat, dict(wire, id=4, outputId=1)]}
+    bad += check(P.remove_repeated_wires(doc) == 0 and len(doc["cables"]) == 3,
+                 "a contested input retains all evidence for the correction")
+    return bad
+
+
 def test_twinslide_runtime_contract() -> int:
     inv = {"TwinSlide": {"version": "2.1.6", "modules": {}}}
     compiled = P._compile_twinslide_pattern(twinslide_pattern())
@@ -1612,6 +1692,7 @@ def main() -> int:
         test_stereo_runtime_correlates_exact_report_lanes,
         test_broken_override_registry_fails_closed,
         test_rack_integer_identity_types_fail_closed,
+        test_literal_repeated_wire,
     ))
     print(f"\n{ASSERTIONS - bad}/{ASSERTIONS} acid and state preflight "
           "assertions passed")
