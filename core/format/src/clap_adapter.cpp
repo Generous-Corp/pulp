@@ -305,8 +305,8 @@ bool clap_init(const clap_plugin_t* plugin) {
     self->processor->set_state_store(&self->store);
     self->processor->define_parameters(self->store);
     // The host discovers initial labels in its first parameter enumeration.
-    self->reported_display_revision.store(
-        self->store.parameter_display_revision(), std::memory_order_relaxed);
+    self->reported_display_revision.store(self->store.parameter_display_revision(),
+                                          std::memory_order_relaxed);
     self->editor_factory = self->processor->editor_factory();
     request_editor_prewarm(*self->processor);
 
@@ -1797,8 +1797,7 @@ static void clap_phase_request_callback(PulpClapPlugin* self) {
     // pay one non-virtual-dispatch-free false per block.
     if (self->host && self->host->request_callback && self->processor &&
         (self->request_display_callback() || self->processor->latency_change_pending() ||
-         self->processor->tail_change_pending() ||
-         self->processor->note_names_change_pending() ||
+         self->processor->tail_change_pending() || self->processor->note_names_change_pending() ||
          self->processor->non_realtime_tick_pending() || self->processor->state_dirty_pending() ||
          self->program_router.has_pending())) {
         self->host->request_callback(self->host);

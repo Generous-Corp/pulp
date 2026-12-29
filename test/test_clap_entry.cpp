@@ -1125,18 +1125,18 @@ TEST_CASE("CLAP GUI extension is hidden under automation env",
 TEST_CASE("CLAP publishes generated parameter labels without changing automation",
           "[clap][entry][display-names]") {
     REQUIRE(clap_entry.init("test"));
-    auto* factory = static_cast<const clap_plugin_factory_t*>(
-        clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
+    auto* factory =
+        static_cast<const clap_plugin_factory_t*>(clap_entry.get_factory(CLAP_PLUGIN_FACTORY_ID));
     REQUIRE(factory);
     ParamFlushHost host;
-    const auto* plugin = factory->create_plugin(
-        factory, &host.host, factory->get_plugin_descriptor(factory, 0)->id);
+    const auto* plugin =
+        factory->create_plugin(factory, &host.host, factory->get_plugin_descriptor(factory, 0)->id);
     REQUIRE(plugin);
     REQUIRE(plugin->init(plugin));
     auto* proc = test_clap::g_last_processor;
     REQUIRE(proc);
-    const auto* params = static_cast<const clap_plugin_params_t*>(
-        plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    const auto* params =
+        static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     REQUIRE(params);
     const auto read_info = [&] {
         clap_param_info_t info{};
@@ -1208,8 +1208,8 @@ TEST_CASE("CLAP publishes generated parameter labels without changing automation
         plugin->deactivate(plugin);
     }
     SECTION("a stopped restore refreshes values and only changed labels") {
-        const auto* state = static_cast<const clap_plugin_state_t*>(
-            plugin->get_extension(plugin, CLAP_EXT_STATE));
+        const auto* state =
+            static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
         REQUIRE(state);
         proc->plugin_state = "display=Flutter Depth";
         MemoryStream bytes;

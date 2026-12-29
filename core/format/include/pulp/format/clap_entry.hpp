@@ -383,7 +383,8 @@ inline bool state_load(const clap_plugin_t* plugin, const clap_istream_t* stream
     self->processor->on_non_realtime_tick();
     // CLAP hosts cache parameter values. A successful state restore changes
     // those values without emitting automation, so invalidate that cache.
-    if (ok) self->rescan_parameters_on_main_thread(CLAP_PARAM_RESCAN_VALUES);
+    if (ok)
+        self->rescan_parameters_on_main_thread(CLAP_PARAM_RESCAN_VALUES);
     // A host may begin rendering as soon as this call returns.
     if (ok && self->host)
         clap_adapter::request_latency_restart(*self);
