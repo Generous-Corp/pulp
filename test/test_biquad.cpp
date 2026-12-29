@@ -129,8 +129,7 @@ TEST_CASE("Biquad64 lowpass impulse response is pinned",
     }
 }
 
-TEST_CASE("Biquad64 holds the 20 Hz Butterworth lowpass corner",
-          "[signal][biquad][f64]") {
+TEST_CASE("Biquad64 holds the 20 Hz Butterworth lowpass corner", "[signal][biquad][f64]") {
     constexpr int corner_hz = 20;
     constexpr double butterworth_q = std::numbers::sqrt2 / 2.0;
     const double target_db = 20.0 * std::log10(butterworth_q);

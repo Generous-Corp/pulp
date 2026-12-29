@@ -269,6 +269,11 @@ fingerprint, and move a comment-only note into the `.cpp` when either holds it.
 
 ## Public-header fingerprint refresh
 
+A usage note in `pulp/signal/biquad.hpp` still changes its reviewed fingerprint.
+Refresh the `REVIEWED_HEADERS` entry and regenerate its surface record. Keep
+the `signal.sos-cascade` capability contract unchanged when only the comment
+changes.
+
 Change the reviewed fingerprint in `agent_capability_registry.py` (a
 `REVIEWED_HEADERS` row) or, for a binding header, with `--accept-fingerprint
 <include>`, and let `--write` regenerate the header's record under
