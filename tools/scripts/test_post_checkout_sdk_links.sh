@@ -180,6 +180,40 @@ WT="$WORK/wt-pins-tools"
 LINE="$(cd "$WT" && HOOK="$REPO_ROOT/.githooks/post-checkout" sh -c '. "$HOOK"' "$WORK/no-such/dir/hook" \
     0000000000000000000000000000000000000000 x 1 2>&1 | grep '^post-checkout:')"
 said "found no setup.sh beside this hook" "one line says so"
+# A failed dirname prints nothing; the folder must not become "/..".
+mkdir -p "$WORK/no-dirname"
+printf '#!/bin/sh\nexit 1\n' > "$WORK/no-dirname/dirname"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$WORK/cd-asked" > "$WORK/no-dirname/log-cd"
+chmod +x "$WORK/no-dirname/dirname" "$WORK/no-dirname/log-cd"
+LINE="$(cd "$WT" && HOOK="$REPO_ROOT/.githooks/post-checkout" PATH="$WORK/no-dirname:$PATH" \
+    sh -c 'cd() { log-cd "$@"; command cd "$@"; }; . "$HOOK"' "$ORIGIN/.githooks/post-checkout" \
+    0000000000000000000000000000000000000000 x 1 2>&1 | grep '^post-checkout:')"
+said "found no setup.sh beside this hook" "a failed dirname: one line says so"
+check "$(cat "$WORK/cd-asked" 2>/dev/null)" "" "a failed dirname: no folder is entered"
+
+echo "== Windows clones from the cache: a failed submodule is not reported as success"
+WINCACHE="$WORK/cache-windows"; make_cache "$WINCACHE"; SDK="$WINCACHE/$VST3_NAME"
+rmdir "$SDK/.git"; git init -q "$SDK"; : > "$SDK/pluginterfaces/header.h"
+printf '[submodule "base"]\n\tpath = base\n\turl = ./no-such\n' > "$SDK/.gitmodules"
+git -C "$SDK" add .gitmodules pluginterfaces
+git -C "$SDK" -c user.email=t@t.t -c user.name=t commit -q -m sdk
+SDK_PLAIN="$WORK/cache-windows-plain"; cp -R "$WINCACHE" "$SDK_PLAIN"
+git -C "$SDK" update-index --add --cacheinfo "160000,$(git -C "$SDK" rev-parse HEAD),base"
+git -C "$SDK" -c user.email=t@t.t -c user.name=t commit -q -m "with a submodule the cache lacks"
+mkdir -p "$WORK/windows"; printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$WORK/windows/uname"
+# git's own scripts ask uname too, so git gets the real one back.
+printf '#!/bin/sh\nPATH="%s" exec git "$@"\n' "$PATH" > "$WORK/windows/git"
+chmod +x "$WORK/windows/uname" "$WORK/windows/git"
+for C in "$SDK_PLAIN" "$WINCACHE"; do
+    WANT=0; [ "$C" = "$SDK_PLAIN" ] || WANT=5
+    WINROOT="$WORK/origin-$(basename "$C")"; make_origin "$WINROOT"
+    LINE="$(PATH="$WORK/windows:$PATH" PULP_SHARED_FETCHCONTENT_SOURCE_DIR="$C" \
+        bash "$WINROOT/setup.sh" --link-cached-sdks 2>&1)"
+    check "$?" "$WANT" "$(basename "$C"): setup.sh exits $WANT"
+    check "$(test -d "$WINROOT/external/vst3sdk/pluginterfaces" && echo cloned || echo no)" "cloned" "the SDK itself was cloned"
+done
+LINE="$(printf '%s\n' "$LINE" | grep . | tail -n 1)"
+said "submodules are incomplete" "the last line gives the reason"
 
 echo "== a symlinked external directory: no mode writes through it"
 ESCAPE="$WORK/origin-escape"; make_origin "$ESCAPE"

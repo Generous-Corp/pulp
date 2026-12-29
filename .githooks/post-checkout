@@ -28,7 +28,7 @@ sdks="VST3 SDK" formats=VST3
 [ "$(uname -s)" != Darwin ] || { sdks="VST3 and AudioUnit SDKs"; formats=VST3/AU; }
 if [ -f "$dir/setup.sh" ] && { [ ! -e "$dir/external/vst3sdk" ] \
     || { [ "$(uname -s)" = Darwin ] && [ ! -e "$dir/external/AudioUnitSDK" ]; }; }; then
-  if ! own="$(CDPATH='' cd -- "$(dirname -- "$0")/.." 2>/dev/null && pwd -P)" || [ ! -f "$own/setup.sh" ]; then
+  if ! own="$(here="$(dirname -- "$0")" && CDPATH='' cd -- "$here/.." 2>/dev/null && pwd -P)" || [ ! -f "$own/setup.sh" ]; then
     echo "post-checkout: found no setup.sh beside this hook, so the $sdks were not linked; raw CMake builds silently lack $formats" >&2
   else
     out="$(PULP_LINK_SDKS_ROOT="$dir" bash "$own/setup.sh" --link-cached-sdks 2>&1)"; rc=$?

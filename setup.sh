@@ -386,7 +386,7 @@ reuse_shared_git_source() {
         info "Cloning $label from shared cache..."
         dry "git -c protocol.file.allow=always clone --local --no-hardlinks $shared_dir $local_dir" || {
             if ! git -c protocol.file.allow=always clone --local --no-hardlinks "$shared_dir" "$local_dir" >/dev/null 2>&1; then
-                git -c protocol.file.allow=always clone "$shared_dir" "$local_dir"
+                git -c protocol.file.allow=always clone "$shared_dir" "$local_dir" || return 1
             fi
         }
 
@@ -394,11 +394,14 @@ reuse_shared_git_source() {
             while read -r key submodule_path; do
                 submodule_name="${key#submodule.}"
                 submodule_name="${submodule_name%.path}"
-                git -C "$local_dir" config "submodule.${submodule_name}.url" "${shared_dir}/${submodule_path}"
+                git -C "$local_dir" config "submodule.${submodule_name}.url" "${shared_dir}/${submodule_path}" || return 1
             done < <(git -C "$local_dir" config --file .gitmodules --get-regexp '^submodule\..*\.path$')
 
             dry "git -c protocol.file.allow=always -C $local_dir submodule update --init --recursive" || \
-                git -c protocol.file.allow=always -C "$local_dir" submodule update --init --recursive
+                git -c protocol.file.allow=always -C "$local_dir" submodule update --init --recursive || {
+                    fail "$label submodules are incomplete at $local_dir — remove the directory and re-run ./setup.sh"
+                    return 1
+                }
         fi
     else
         info "Linking $label from shared cache..."
@@ -1360,7 +1363,9 @@ LINK_ROOT="$REPO_ROOT"
 if $LINK_CACHED_SDKS; then LINK_ROOT="${PULP_LINK_SDKS_ROOT:-$REPO_ROOT}"; fi
 
 # Every mode below writes SDKs under `external`, so it is checked once, before the
-# first write: through a symlink they would land outside the checkout.
+# first write: through a symlink they would land outside the checkout. This covers
+# what the checkout contains when setup.sh starts, not a process that changes the
+# checkout during the run: that one could edit setup.sh itself.
 if [ ! -d "$LINK_ROOT" ] || [ -L "$LINK_ROOT/external" ] \
     || { [ -e "$LINK_ROOT/external" ] && [ ! -d "$LINK_ROOT/external" ]; }; then
     echo "setup.sh: $LINK_ROOT/external is not a real directory of this checkout, so no SDK was written; restore the directory first" >&2

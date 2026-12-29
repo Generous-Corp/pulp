@@ -327,12 +327,14 @@ may be fetched from its own URL. When something is not linked, it prints one lin
 
 - `setup.sh` exit 3, the cache lacks a pinned SDK: the line names `./setup.sh --deps-only`.
 - Exit 4, `external` is not a real directory of the checkout: every `setup.sh` mode
-  refuses to write there. Restore the directory first.
-- Exit 5, anything else, with the reason.
+  refuses to write there. Restore the directory first. The check covers what the
+  checkout contains when `setup.sh` starts, not a process that changes it meanwhile.
+- Exit 5, anything else: fix the reason that the line gives.
 
 A script that creates its own worktree with
-`git worktree add` gets this for free, but must still run `./setup.sh
---deps-only` (or `pulp build`) before configuring if that line appears. A git
+`git worktree add` gets this for free. It must still act on the line before
+configuring: `./setup.sh --deps-only` (or `pulp build`) only when the line names it,
+otherwise the repair above. A git
 checkout configured without the SDKs and without
 `PULP_REQUIRE_CHECKOUT_DEPENDENCIES=ON` now emits a CMake WARNING; `pulp build`
 sets the flag, so it fails instead. Covered by the `post-checkout-sdk-links` ctest.
