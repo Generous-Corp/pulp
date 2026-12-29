@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace pulp::audio {
@@ -54,10 +55,12 @@ public:
     class Token {
     public:
         Token() = default;
-        struct State { std::atomic<bool> active{true}; };
-        explicit Token(int id, std::shared_ptr<State> state)
-            : id_(id), state_(std::move(state)) {}
-        Token(Token&& other) noexcept : id_(other.id_) { other.id_ = 0; }
+        struct State {
+            std::atomic<bool> active{true};
+        };
+        explicit Token(int id, std::shared_ptr<State> state) : id_(id), state_(std::move(state)) {}
+        Token(Token&& other) noexcept
+            : id_(std::exchange(other.id_, 0)), state_(std::move(other.state_)) {}
         Token& operator=(Token&& other) noexcept {
             if (this != &other) {
                 reset();

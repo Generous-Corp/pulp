@@ -7,9 +7,9 @@
 #include <limits>
 
 using pulp::audio::LayoutWarningKind;
+using pulp::audio::walk_wave_layout;
 using pulp::audio::WaveByteCursor;
 using pulp::audio::WaveRefusal;
-using pulp::audio::walk_wave_layout;
 using pulp_test::wav::Bytes;
 using pulp_test::wav::make_format;
 using pulp_test::wav::make_rf64;
@@ -36,8 +36,7 @@ TEST_CASE("wave layout walks PCM and RF64 headers without decoding payloads",
     CHECK(large.data_declared == 4u);
 }
 
-TEST_CASE("wave layout reports truncation and refuses malformed input",
-          "[audio][wave-layout]") {
+TEST_CASE("wave layout reports truncation and refuses malformed input", "[audio][wave-layout]") {
     auto truncated = make_wav(make_format(1u, 1u, 44'100u, 16u), Bytes(2u, 0u));
     truncated[40] = 0x08u;
     truncated[41] = 0x00u;
@@ -56,8 +55,7 @@ TEST_CASE("wave layout reports truncation and refuses malformed input",
     CHECK(short_layout.refusal == WaveRefusal::no_fmt);
 }
 
-TEST_CASE("wave byte cursor bounds reads and handles extreme sizes",
-          "[audio][wave-layout]") {
+TEST_CASE("wave byte cursor bounds reads and handles extreme sizes", "[audio][wave-layout]") {
     const Bytes bytes{1u, 2u, 3u};
     auto cursor = WaveByteCursor::over(bytes);
     std::uint8_t out[4]{};

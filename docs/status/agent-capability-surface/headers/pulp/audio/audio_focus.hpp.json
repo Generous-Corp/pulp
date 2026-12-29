@@ -1,7 +1,7 @@
 {
   "domain": "audio",
   "source": "core/audio/include/pulp/audio/audio_focus.hpp",
-  "fingerprint": "sha256:004466d5c1dce7b104ba1593ea0b0d064b4bd54297c1da3e01615b3ab8a5ec30",
+  "fingerprint": "sha256:caaf1e488668a0e65baa2eb6f54775663f8b0f27c48ad47e71a8ea51d4356ce8",
   "include": "pulp/audio/audio_focus.hpp",
   "disposition": "infrastructure",
   "capability_keys": [],

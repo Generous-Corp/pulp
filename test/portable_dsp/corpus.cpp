@@ -42,7 +42,8 @@ struct Results {
         const bool pass = std::isfinite(error) && error <= limit;
         ++cases;
         failures += !pass;
-        if (samples) return;
+        if (samples)
+            return;
         std::printf("%s,%s,%s,%s,%d,%s,%s,%.17g,%.17g,\n", PULP_CORPUS_SYSTEM, PULP_CORPUS_ARCH,
                     pulp::simd::active_backend_name, name, rate, signal, pass ? "PASS" : "FAIL",
                     error, limit);
@@ -222,7 +223,8 @@ void fft_cases(Results& result, int rate, bool fault) {
         pulp::signal::Fft fft(n);
         auto input = copy(stimulus::make_white_noise(1, n, 77, 0.5f));
         std::vector<std::complex<float>> bins(n / 2 + 1), complex(n);
-        for (int i = 0; i < n; ++i) complex[i] = {input[i], 0};
+        for (int i = 0; i < n; ++i)
+            complex[i] = {input[i], 0};
         fft.forward(complex.data());
         fft.forward_real_half(input.data(), bins.data());
         double worst = 0;
@@ -230,7 +232,8 @@ void fft_cases(Results& result, int rate, bool fault) {
             std::complex<double> expected{};
             for (int i = 0; i < n; ++i)
                 expected += double(input[i]) * std::polar(1.0, -2 * std::numbers::pi * k * i / n);
-            if (fault) bins[k] *= 2;
+            if (fault)
+                bins[k] *= 2;
             for (const auto actual : {bins[k], complex[k]}) {
                 const double delta = std::abs(std::complex<double>(actual) - expected);
                 worst = std::isfinite(delta) ? std::max(worst, delta)
@@ -244,7 +247,8 @@ void fft_cases(Results& result, int rate, bool fault) {
         result.record("fft-builtin-real-roundtrip", size, rate, error(back, input), 3e-7);
         result.dump(size, rate, back);
         fft.inverse(complex.data());
-        for (int i = 0; i < n; ++i) back[i] = complex[i].real();
+        for (int i = 0; i < n; ++i)
+            back[i] = complex[i].real();
         result.record("fft-builtin-complex-roundtrip", size, rate, error(back, input), 3e-7);
     }
 }
@@ -258,14 +262,18 @@ void resampling_cases(Results& result, int rate, bool fault) {
         pulp::signal::HalfBandDownsampler2x down;
         down.process_block(input, whole);
         if (fault)
-            for (int i = 0; i < frames; ++i) whole[i] = input[2 * i];
+            for (int i = 0; i < frames; ++i)
+                whole[i] = input[2 * i];
         double energy = 0;
-        for (int i = 4096; i < frames; ++i) energy += double(whole[i]) * whole[i];
+        for (int i = 4096; i < frames; ++i)
+            energy += double(whole[i]) * whole[i];
         const double gain = std::sqrt(2 * energy / (frames - 4096)) / 0.5;
-        const char* name = normalized < 0.25 ? "passband" : normalized == 0.30 ? "stop30"
-            : normalized == 0.37 ? "stop37" : normalized == 0.45 ? "stop45" : "stop49";
-        result.record("halfband-gain", name, rate,
-                      normalized < 0.25 ? std::abs(gain - 1) : gain,
+        const char* name = normalized < 0.25    ? "passband"
+                           : normalized == 0.30 ? "stop30"
+                           : normalized == 0.37 ? "stop37"
+                           : normalized == 0.45 ? "stop45"
+                                                : "stop49";
+        result.record("halfband-gain", name, rate, normalized < 0.25 ? std::abs(gain - 1) : gain,
                       normalized < 0.25 ? 0.001 : 3.162277660168379e-5);
         down.reset();
         partition(frames, [&](std::size_t offset, int count) {
@@ -307,11 +315,16 @@ int main(int argc, char** argv) {
     const bool alias_fault = argc == 2 && std::strcmp(argv[1], "--inject-alias-error") == 0;
     const bool samples = argc == 2 && std::strcmp(argv[1], "--samples") == 0;
     if (argc != 1 && !fault && !fft_fault && !alias_fault && !samples) {
-        std::fputs("usage: pulp-dsp-corpus [--samples|--inject-coefficient-error|--inject-fft-scale-error|--inject-alias-error]\n", stderr);
+        std::fputs("usage: pulp-dsp-corpus "
+                   "[--samples|--inject-coefficient-error|--inject-fft-scale-error|--inject-alias-"
+                   "error]\n",
+                   stderr);
         return 2;
     }
-    if (!samples) std::puts("system,architecture,kernel_backend,test,sample_rate,stimulus,status,max_error,limit,"
-              "skip_reason");
+    if (!samples)
+        std::puts(
+            "system,architecture,kernel_backend,test,sample_rate,stimulus,status,max_error,limit,"
+            "skip_reason");
     if (samples)
         std::printf("profile,%s,%s,%s,builtin\n", PULP_CORPUS_SYSTEM, PULP_CORPUS_ARCH,
                     pulp::simd::active_backend_name);
@@ -333,7 +346,8 @@ int main(int argc, char** argv) {
             }
             fft_cases(result, rate, fft_fault);
             resampling_cases(result, rate, alias_fault);
-            if (samples) sample_cases(result, rate);
+            if (samples)
+                sample_cases(result, rate);
             gain_cases(result, rate);
             reset_after_nonfinite(result, rate);
         }
