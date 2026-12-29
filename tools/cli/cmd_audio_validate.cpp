@@ -25,7 +25,6 @@
 #include <charconv>
 #include <cerrno>
 #include <cmath>
-#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -147,7 +146,7 @@ void print_validate_usage() {
 // Owning decoded audio plus a stable channel-pointer array, so we can hand a
 // BufferView<const float> to the analyzers. Returns nullopt with a written
 // error message on any decode failure (missing file, unsupported format,
-// empty buffer). It never crashes.
+// empty buffer).
 struct DecodedAudio {
     pulp::audio::AudioFileData data;
     std::vector<const float*> ptrs;
@@ -176,9 +175,7 @@ decode(const std::string& path, std::string* error = nullptr,
         refuse("audio file not found: " + path);
         return std::nullopt;
     }
-    // Preflight the header before any decoder touches the file. A header that
-    // exceeds the in-memory limit is a limit, not corruption, and decoding it
-    // would allocate the whole payload.
+    // Preflight the header before decoding so oversized input cannot allocate.
     pulp::audio::LayoutInspectOptions layout_options;
     layout_options.decode_limits = pulp::audio::as_wav_decode_limits(pulp::audio::DecodeLimits{});
     const auto layout = pulp::audio::inspect_audio_file_layout(fs::path(path), layout_options);
@@ -215,7 +212,6 @@ decode(const std::string& path, std::string* error = nullptr,
             refuse(reason + ": " + path);
             return std::nullopt;
         }
-        // A caller-supplied admission callback owns its detailed reason.
         if (admit && error && !error->empty())
             return std::nullopt;
         if (layout.decode && !layout.decode->decodable && !layout.decode->reason.empty()) {
@@ -293,9 +289,7 @@ bool parse_double(const std::string& s, double& out) {
     return true;
 }
 
-// New measurement controls must distinguish a real zero from an empty or
-// underflowed value. strtod reports both "" and tiny ERANGE values as zero,
-// which could otherwise turn an invalid threshold into a clean measurement.
+// Strict controls distinguish a real zero from empty or underflowed values.
 bool parse_strict_finite_double(const std::string& s, double& out) {
     if (s.empty())
         return false;
@@ -503,8 +497,7 @@ int run_phase(const std::vector<std::string>& args) {
 int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     bool do_aliasing = false;
     bool do_sidebands = false;
-    // Recognize JSON before parsing so a malformed option that precedes
-    // --json still returns the typed exit-2 envelope.
+    // Detect JSON before parsing so malformed options still get typed output.
     bool json_output = std::find(args.begin(), args.end(), "--json") != args.end();
     const bool requested_aliasing = std::find(args.begin(), args.end(), "--aliasing") != args.end();
     const bool requested_sidebands =
@@ -523,7 +516,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     int analysis_length = 0;
     int channel = 0;
     std::set<std::string> seen;
-
     const auto refuse = [&](const std::string& reason) {
         if (!json_output) {
             std::cerr << "Cannot measure: " << reason << "\n";
@@ -542,7 +534,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             empty, file, kExitCannotMeasure, false, reason));
         return finish_measurement(root, kExitCannotMeasure, reason, true);
     };
-
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& flag = args[i];
         if (flag.empty())
@@ -624,7 +615,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             return refuse("Unexpected option: " + flag + ". See doctor --help");
         }
     }
-
     if (do_aliasing == do_sidebands)
         return refuse("Choose exactly one of --aliasing or --sidebands");
     const std::set<std::string> aliasing_options{"--fundamental",  "--harmonics", "--max-alias-hz",
@@ -646,7 +636,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         return refuse("--aliasing requires --fundamental <hz>");
     if (do_sidebands && (!seen.contains("--carrier") || !seen.contains("--modulation")))
         return refuse("--sidebands requires --carrier <hz> and --modulation <hz>");
-
     std::string decode_reason;
     auto decoded = decode(file, &decode_reason, {}, true);
     if (!decoded)
@@ -655,7 +644,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     const auto view = decoded->view();
     if (channel < 0 || static_cast<std::size_t>(channel) >= view.num_channels())
         return refuse("Choose a zero-based --channel present in the WAV");
-
     int default_fft = 16384;
     if (do_aliasing || do_sidebands) {
         const auto offset = static_cast<std::size_t>(analysis_offset);
@@ -669,7 +657,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             while (default_fft > 64 && static_cast<std::size_t>(default_fft) > remaining)
                 default_fft /= 2;
     }
-
     if (do_aliasing) {
         pulp::test::audio::AliasOptions options;
         options.max_alias_frequency_hz = max_alias_hz;
@@ -742,7 +729,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
         }
         return finish_measurement(root, code, reason, json_output);
     }
-
     pulp::test::audio::ModulationSidebandOptions options;
     options.max_order = max_order;
     options.fft_length = fft_length > 0 ? fft_length : default_fft;
@@ -775,7 +761,6 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     }
     return finish_measurement(root, code, reason, json_output);
 }
-
 struct LoudnessLimits {
     std::optional<double> integrated_min;
     std::optional<double> integrated_max;

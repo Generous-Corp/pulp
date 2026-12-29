@@ -1323,7 +1323,6 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
             "tolerance_bins must be finite and in (0, 64]");
     require(options.channel >= 0 && options.channel < static_cast<int>(signal.num_channels()),
             "channel out of range");
-
     const int N = options.fft_length;
     const auto chan = signal.channel(static_cast<std::size_t>(options.channel));
     require(options.analysis_offset >= 0 &&
@@ -1332,12 +1331,10 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
             "fft_length and analysis_offset must fit inside the captured signal");
     require(carrier_hz >= options.band_low_hz && carrier_hz <= options.band_high_hz,
             "the carrier must lie inside the measured band");
-
     const double bin_hz = sample_rate / N;
     const double half = options.tolerance_bins * bin_hz;
     require(std::isfinite(half) && half > 0.0,
             "the sideband tolerance must produce a finite positive span");
-
     std::vector<double> expected_lines{carrier_hz};
     int modeled_sideband_lines = 0;
     if (modulation_hz > 0.0) {
@@ -1359,11 +1356,8 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
     for (std::size_t i = 1; i < expected_lines.size(); ++i)
         require(expected_lines[i] - expected_lines[i - 1] > 2.0 * half,
                 "sideband lines are unresolved at this FFT length and tolerance");
-
     const int bins = N / 2 + 1;
     int residual_bins = 0;
-    // The real FFT's final bin is the inclusive Nyquist endpoint. It must be
-    // considered whenever the requested band reaches that endpoint.
     for (int bin = 1; bin < bins; ++bin) {
         const double hz = bin * bin_hz;
         if (hz < options.band_low_hz || hz > options.band_high_hz)
@@ -1380,21 +1374,16 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
     }
     require(residual_bins > 0,
             "the sideband tolerance claims every in-band bin, leaving no residual bins");
-
     const auto win = window_coefficients(options.window, N, options.kaiser_beta);
     const auto segment = windowed_segment(std::span<const float>(chan.data(), chan.size()),
                                           options.analysis_offset, N, win, true);
     const auto mag = spectrum_magnitude(segment);
-
     const auto near = [&](double hz, double line) { return std::fabs(hz - line) <= half; };
-
     double carrier = 0.0, sidebands = 0.0, residual = 0.0, band_power = 0.0;
     for (int bin = 1; bin < bins; ++bin) {
         const double hz = bin * bin_hz;
         if (hz < options.band_low_hz || hz > options.band_high_hz)
             continue;
-        // Interior one-sided bins represent positive and negative frequency
-        // pairs. Nyquist has no pair, so its power contributes at half weight.
         const double endpoint_weight = bin == bins - 1 ? 0.5 : 1.0;
         const double p = endpoint_weight * mag[static_cast<std::size_t>(bin)] *
                          mag[static_cast<std::size_t>(bin)];
@@ -1404,9 +1393,6 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
             continue;
         }
         bool own = false;
-        // Reuse the exact line set screened above for both resolution and
-        // ownership. A lower sideband below 0 Hz is already represented by
-        // its absolute-frequency entry in this vector.
         for (const double line : expected_lines) {
             if (line != carrier_hz && near(hz, line)) {
                 own = true;
@@ -1417,7 +1403,6 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
     }
     require(carrier > 0.0 && band_power > 0.0 && carrier >= band_power * 1.0e-4,
             "the signal has no resolvable energy at the carrier");
-
     ModulationSidebandReport report;
     report.carrier_hz = carrier_hz;
     report.modulation_hz = modulation_hz;
@@ -1428,9 +1413,6 @@ measure_modulation_sidebands(const pulp::audio::BufferView<const float>& signal,
     report.bin_hz = bin_hz;
     return report;
 }
-
-
-
 namespace {
 
 constexpr std::int64_t kSchemaVersion = 1;
@@ -1461,22 +1443,13 @@ std::string alias_report_to_json(const AliasReport& report, std::string_view sce
                                  int exit_code, bool available, std::string_view reason) {
     auto root = choc::value::createObject("AudioDoctorAlias");
     auto availability = choc::value::createObject("AvailabilityMap");
-    // An unresolved in-band collision is an inconclusive measurement. Keep
-    // the calibration and component evidence below, but never let a caller's
-    // default `exit_code = 0` turn that report into a clean pass.
     const bool unresolved = report.has_unresolved_in_band_alias;
     const int effective_exit_code = unresolved ? 2 : exit_code;
     const bool effective_available = unresolved ? false : available;
     const std::string effective_reason = unresolved && reason.empty()
                                              ? "an in-band alias landing was unresolved"
                                              : std::string(reason);
-    // `available` describes the root verdict. A code-2 unresolved run still
-    // carries trustworthy calibration and component evidence, so field
-    // availability is derived from the report rather than from the root bit.
     const bool has_evidence = report.analysis_length > 0;
-    // A projection below the residual itself is not a resolved measurement.
-    // Keep `noise_db` and `detection_floor_db` as the bounds, while omitting
-    // that numerical residue from the worst-peak scalars.
     const bool has_in_band_peak = has_evidence && report.worst_alias_index > 0 &&
                                   report.worst_alias_hz > 0.0 &&
                                   report.worst_alias_db > report.noise_db;

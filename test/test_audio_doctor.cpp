@@ -2209,9 +2209,6 @@ TEST_CASE("Doctor: modulation sidebands include the exact Nyquist bin",
         pulp::audio::Buffer<float> buffer(1, fft_length);
         for (int i = 0; i < fft_length; ++i) {
             const double t = static_cast<double>(i) / sample_rate;
-            // The alternating component is exactly the real FFT's Nyquist
-            // endpoint. Its amplitude is known relative to the carrier so the
-            // residual answer is a stable power ratio.
             buffer.channel(0)[static_cast<std::size_t>(i)] =
                 static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * carrier_hz * t) +
                                    0.03125 * ((i & 1) == 0 ? 1.0 : -1.0));
@@ -2223,30 +2220,22 @@ TEST_CASE("Doctor: modulation sidebands include the exact Nyquist bin",
     options.fft_length = 1 << 14;
     options.max_order = 1;
 
-    // At 40 kHz the fixed 20 kHz band includes Nyquist. Omitting bin N/2
-    // silently discarded this -21.07 dBc control and let a residual gate pass.
     const auto at_40k = nyquist_control(40000.0, 5000.0, options.fft_length);
     const auto report_40k =
         measure_modulation_sidebands(std::as_const(at_40k).view(), 5000.0, 0.0, 40000.0, options);
     CHECK_THAT(report_40k.residual_db, Catch::Matchers::WithinAbs(-21.0721, 0.1));
 
-    // The same endpoint is a modeled upper sideband for 7.5 kHz + 12.5 kHz.
-    // It must be owned by sideband power rather than residual power.
     const auto modeled_nyquist = nyquist_control(40000.0, 7500.0, options.fft_length);
     const auto modeled_report = measure_modulation_sidebands(std::as_const(modeled_nyquist).view(),
                                                              7500.0, 12500.0, 40000.0, options);
     CHECK_THAT(modeled_report.sideband_db, Catch::Matchers::WithinAbs(-21.0721, 0.1));
     CHECK(modeled_report.residual_db < -80.0);
 
-    // At 48 kHz the fixed 20 kHz measurement band stops below Nyquist, so the
-    // same alternating control remains outside the measured band and passes.
     const auto at_48k = nyquist_control(48000.0, 6000.0, options.fft_length);
     const auto report_48k =
         measure_modulation_sidebands(std::as_const(at_48k).view(), 6000.0, 0.0, 48000.0, options);
     CHECK(report_48k.residual_db < -80.0);
 
-    // A carrier-only control keeps the endpoint check from turning ordinary
-    // window leakage into a residual failure.
     pulp::audio::Buffer<float> clean(1, options.fft_length);
     for (int i = 0; i < options.fft_length; ++i)
         clean.channel(0)[static_cast<std::size_t>(i)] =
@@ -2282,8 +2271,6 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
     CHECK(alias_json["exit_code"].getWithDefault<int64_t>(-1) == 0);
     CHECK(alias_json["available"].getWithDefault<bool>(false));
     CHECK(alias_json["reason"].getWithDefault<std::string>("").empty());
-    // A clean series has no resolved peak. The silence-floor value is a
-    // detection bound, not a measured alias at a sentinel Hz or index.
     CHECK_FALSE(
         alias_json["availability"]["worst_alias_db"]["available"].getWithDefault<bool>(true));
     for (const auto* key : {"worst_alias_db", "worst_alias_hz", "worst_alias_index"})
@@ -2306,8 +2293,6 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
               .getWithDefault<std::string>("x")
               .empty());
 
-    // The analyzer reports an unresolved collision rather than a clean
-    // number. The artifact omits the affected scalar and explains why.
     const std::array<ToneSpec, 1> collision_tones{{{kSampleRate / 4.0, 1.0}}};
     const auto collision = make_series(kAliasFft, kSampleRate, collision_tones);
     alias_options.num_harmonics = 4;
@@ -2318,13 +2303,9 @@ TEST_CASE("Doctor: alias and sideband artifacts preserve availability",
                                                "an in-band alias landing was unresolved"));
     check_unavailable(collision_json, "an in-band alias landing was unresolved");
 
-    // The serializer itself must fail closed when a caller uses its default
-    // exit code and availability arguments. An unresolved collision can never
-    // be emitted as a clean exit-0 artifact.
     const auto default_collision_json =
         choc::json::parse(alias_report_to_json(collision_report, "doctor.alias-collision"));
     check_unavailable(default_collision_json, "an in-band alias landing was unresolved");
-    // Calibration and component readings remain available on the refusal.
     CHECK(
         collision_json["availability"]["fundamental_hz"]["available"].getWithDefault<bool>(false));
     CHECK(collision_json["availability"]["fundamental_hz"]["reason"]

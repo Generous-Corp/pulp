@@ -837,7 +837,6 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK(clean_json.hasObjectMember("max_alias_frequency_hz"));
     CHECK(clean_json.hasObjectMember("detection_floor_db"));
     CHECK(clean_json["availability"]["num_harmonics"]["available"].getWithDefault<bool>(false));
-
     const auto partial =
         write_tones_wav(temp_wav("alias-partial.wav"), sample_rate, frames, clean_tones);
     const auto partial_size = fs::file_size(partial);
@@ -850,7 +849,6 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK(partial_json["reason"].getWithDefault<std::string>("").find("truncated") !=
           std::string::npos);
     CHECK(partial_result.stderr_output.find("partial WAV") != std::string::npos);
-
     auto tones_with_fold = clean_tones;
     tones_with_fold.emplace_back(19300.0, 0.025); // h=7 of 4.1 kHz folds here
     const auto folded =
@@ -864,11 +862,9 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK(folded_json["availability"]["worst_alias_db"]["reason"]
               .getWithDefault<std::string>("x")
               .empty());
-
     const auto no_sites = run_aliasing(clean, "4100", "20", {"--max-alias-hz", "1000"});
     REQUIRE(no_sites.exit_code == 2);
     CHECK(no_sites.stderr_output.find("no modeled fold sites") != std::string::npos);
-
     const auto windowed =
         write_tones_wav(temp_wav("alias-window.wav"), sample_rate, 20019, clean_tones);
     const auto exact_window =
@@ -877,25 +873,21 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     const auto exact_window_json = choc::json::parse(exact_window.stdout_output);
     CHECK(exact_window_json["analysis_offset"].getWithDefault<int64_t>(-1) == 10019);
     CHECK(exact_window_json["analysis_length"].getWithDefault<int64_t>(-1) == 10000);
-
     const auto overrun_window =
         run_aliasing(windowed, "4100", "20", {"--offset", "10020", "--length", "10000"});
     REQUIRE(overrun_window.exit_code == 2);
     CHECK(overrun_window.stderr_output.find("analysis_length exceeds") != std::string::npos);
-
     const auto to_end_window =
         run_aliasing(windowed, "4100", "20", {"--offset", "10019", "--length", "0"});
     REQUIRE(to_end_window.exit_code == 0);
     const auto to_end_json = choc::json::parse(to_end_window.stdout_output);
     CHECK(to_end_json["analysis_length"].getWithDefault<int64_t>(-1) == 10000);
-
     const auto below_floor = run_aliasing(clean, "4100", "20", {"--max-alias-db", "-201"});
     REQUIRE(below_floor.exit_code == 2);
     const auto below_floor_json = choc::json::parse(below_floor.stdout_output);
     CHECK_FALSE(below_floor_json["available"].getWithDefault<bool>(true));
     CHECK(below_floor_json["reason"].getWithDefault<std::string>("").find(
               "below the supported detection floor") != std::string::npos);
-
     auto unmodeled_fold = clean_tones;
     unmodeled_fold.emplace_back(15200.0, 0.025);
     const auto model_limited =
@@ -910,7 +902,6 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
               "increase --harmonics") != std::string::npos);
     CHECK(model_limited_json["reason"].getWithDefault<std::string>("").find(
               "--wav-format float32") != std::string::npos);
-
     const auto foreign_alias =
         run_doctor(clean, {"--max-residual-db", "-200", "--aliasing", "--fundamental", "4100",
                            "--harmonics", "20", "--json"});
@@ -919,13 +910,11 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
     CHECK_FALSE(foreign_alias_json["available"].getWithDefault<bool>(true));
     CHECK(foreign_alias_json["reason"].getWithDefault<std::string>("").find("not valid") !=
           std::string::npos);
-
     const auto empty_argument =
         run_doctor(clean, {"", "--aliasing", "--fundamental", "4100", "--json"});
     REQUIRE(empty_argument.exit_code == 2);
     const auto empty_json = choc::json::parse(empty_argument.stdout_output);
     CHECK_FALSE(empty_json["available"].getWithDefault<bool>(true));
-
     for (const auto& invalid_limit :
          {std::string{}, std::string{"1e-400"}, std::string{"-1e-400"}}) {
         const auto invalid = run_aliasing(clean, "4100", "64", {"--max-alias-db", invalid_limit});
@@ -934,14 +923,12 @@ TEST_CASE("audio validate doctor aliasing reports clean bounds and injected fold
         CHECK(invalid_json["exit_code"].getWithDefault<int64_t>(-1) == 2);
         CHECK_FALSE(invalid_json["available"].getWithDefault<bool>(true));
     }
-
     const auto valid_limit = run_aliasing(folded, "4100", "64", {"--max-alias-db", "-10"});
     REQUIRE(valid_limit.exit_code == 0);
     const auto valid_json = choc::json::parse(valid_limit.stdout_output);
     CHECK(valid_json["passed"].getWithDefault<bool>(false));
     CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
 }
-
 TEST_CASE("audio validate doctor aliasing marks the 3 kHz collision inconclusive",
           "[cli][shellout][audio-validate][aliasing]") {
     if (!binary_exists()) {
@@ -954,13 +941,11 @@ TEST_CASE("audio validate doctor aliasing marks the 3 kHz collision inconclusive
     CHECK(json["has_unresolved_in_band_alias"].getWithDefault<bool>(false));
     CHECK(json["reason"].getWithDefault<std::string>("").find("unresolved") != std::string::npos);
     CHECK_FALSE(json.hasObjectMember("worst_alias_hz"));
-
     auto human = run_doctor(wav, {"--aliasing", "--fundamental", "3000", "--harmonics", "20"});
     REQUIRE(human.exit_code == 2);
     CHECK(human.stdout_output.find("inconclusive") != std::string::npos);
     CHECK(human.stdout_output.find("clean") == std::string::npos);
 }
-
 TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation flags",
           "[cli][shellout][audio-validate][sidebands]") {
     if (!binary_exists()) {
@@ -971,7 +956,6 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     auto missing_modulation = run_doctor(wav, {"--sidebands", "--carrier", "1000", "--json"});
     REQUIRE(missing_modulation.exit_code == 2);
     REQUIRE(missing_modulation.stderr_output.find("--modulation") != std::string::npos);
-
     for (const auto& [flag, value] :
          std::array<std::pair<const char*, const char*>, 4>{{{"--channel", "bad"},
                                                              {"--max-residual-db", ""},
@@ -982,11 +966,9 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
         const auto json = expect_refusal(malformed);
         CHECK(json["analyzer"].getWithDefault<std::string>("") == "modulation_sidebands");
     }
-
     auto mixed = run_sidebands(wav, "1000", "64", {"--aliasing", "--fundamental", "3000"});
     REQUIRE(mixed.exit_code == 2);
     REQUIRE(mixed.stderr_output.find("exactly one") != std::string::npos);
-
     auto fault =
         run_sidebands(wav, "1000", "64", {"--max-residual-db", "-60", "--fft-length", "65536"});
     REQUIRE(fault.exit_code == 1);
@@ -995,13 +977,11 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     CHECK(fault_json["availability"]["residual_db"]["reason"]
               .getWithDefault<std::string>("x")
               .empty());
-
     const auto parent_example = run_sidebands(wav, "1000", "64");
     REQUIRE(parent_example.exit_code == 1);
     const auto parent_example_json = choc::json::parse(parent_example.stdout_output);
     CHECK(parent_example_json["fft_length"].getWithDefault<int64_t>(0) == 16384);
     CHECK_FALSE(parent_example_json["passed"].getWithDefault<bool>(true));
-
     const auto offset_fixture = write_am_wav(temp_wav("sidebands-offset.wav"), 48000.0, 8205,
                                              4100.0, 500.0, 0.5, 5000.0, 0.1);
     const auto auto_offset = run_sidebands(offset_fixture, "4100", "500",
@@ -1009,27 +989,22 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     REQUIRE(auto_offset.exit_code == 0);
     const auto auto_offset_json = choc::json::parse(auto_offset.stdout_output);
     CHECK(auto_offset_json["fft_length"].getWithDefault<int64_t>(0) == 4096);
-
     const auto explicit_offset =
         run_sidebands(offset_fixture, "4100", "500",
                       {"--offset", "4109", "--fft-length", "4096", "--max-residual-db", "-10"});
     REQUIRE(explicit_offset.exit_code == 0);
     CHECK(choc::json::parse(explicit_offset.stdout_output)["fft_length"].getWithDefault<int64_t>(
               0) == 4096);
-
     const auto explicit_overrun =
         run_sidebands(offset_fixture, "4100", "500", {"--offset", "4109", "--fft-length", "8192"});
     REQUIRE(explicit_overrun.exit_code == 2);
     CHECK(explicit_overrun.stderr_output.find("fit inside") != std::string::npos);
-
     const auto unresolved_lines = run_sidebands(wav, "9000", "6000", {"--fft-length", "64"});
     REQUIRE(unresolved_lines.exit_code == 2);
     CHECK(unresolved_lines.stderr_output.find("unresolved") != std::string::npos);
-
     const auto no_residual_bins = run_sidebands(wav, "9000", "0", {"--fft-length", "16"});
     REQUIRE(no_residual_bins.exit_code == 2);
     CHECK(no_residual_bins.stderr_output.find("no residual bins") != std::string::npos);
-
     const auto off_carrier =
         write_tones_wav(temp_wav("sidebands-off-carrier.wav"), 48000.0, 65536,
                         std::array<std::pair<double, double>, 1>{{{1100.0, 1.0}}});
@@ -1037,7 +1012,6 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     REQUIRE(off_carrier_result.exit_code == 2);
     CHECK(off_carrier_result.stderr_output.find("no resolvable energy at the carrier") !=
           std::string::npos);
-
     const auto explicit_zero =
         write_tones_wav(temp_wav("sidebands-unmodulated.wav"), 48000.0, 65536,
                         std::array<std::pair<double, double>, 1>{{{1000.0, 0.5}}});
@@ -1045,7 +1019,6 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     REQUIRE(explicit_zero_result.exit_code == 0);
     const auto explicit_zero_json = choc::json::parse(explicit_zero_result.stdout_output);
     CHECK(explicit_zero_json["modulation_hz"].getWithDefault<double>(-1.0) == 0.0);
-
     const auto nyquist = write_nyquist_sideband_wav(temp_wav("sidebands-nyquist-40k.wav"), 40000.0,
                                                     16384, 5000.0, 0.03125);
     const auto nyquist_result =
@@ -1055,15 +1028,12 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     CHECK_FALSE(nyquist_json["passed"].getWithDefault<bool>(true));
     CHECK_THAT(nyquist_json["residual_db"].getWithDefault<double>(0.0),
                Catch::Matchers::WithinAbs(-21.0721, 0.1));
-
     const auto malformed_before_json =
         run_doctor(wav, {"--sidebands", "--carrier", "1000", "--max-order", "oops", "--json"});
-    const auto malformed_json = expect_refusal(malformed_before_json);
-
+    expect_refusal(malformed_before_json);
     const auto oversized = run_sidebands(wav, "1000", "64", {"--fft-length", "1048577"});
     REQUIRE(oversized.exit_code == 2);
     CHECK(oversized.stderr_output.find("supported analysis limit") != std::string::npos);
-
     for (const auto& foreign : std::vector<std::vector<std::string>>{
              {"--max-alias-db", "-200"}, {"--length", "64"}, {"--fundamental", "10"}}) {
         std::vector<std::string> options{"--sidebands", "--carrier", "1000", "--modulation", "64"};
@@ -1073,20 +1043,16 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
         CHECK(foreign_json["reason"].getWithDefault<std::string>("").find("not valid") !=
               std::string::npos);
     }
-
     for (const auto& invalid_limit :
          {std::string{}, std::string{"1e-400"}, std::string{"-1e-400"}}) {
-        const auto invalid_json =
-            expect_refusal(run_sidebands(wav, "1000", "64", {"--max-residual-db", invalid_limit}));
+        expect_refusal(run_sidebands(wav, "1000", "64", {"--max-residual-db", invalid_limit}));
     }
-
     const auto valid_limit = run_sidebands(wav, "1000", "64", {"--max-residual-db", "-10"});
     REQUIRE(valid_limit.exit_code == 0);
     const auto valid_json = choc::json::parse(valid_limit.stdout_output);
     CHECK(valid_json["passed"].getWithDefault<bool>(false));
     CHECK(valid_json["threshold_db"].getWithDefault<double>(0.0) == -10.0);
 }
-
 TEST_CASE("audio validate doctor --loudness reports calibrated LUFS, LRA and true peak",
           "[cli][shellout][audio-validate][loudness]") {
     if (!binary_exists())

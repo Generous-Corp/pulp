@@ -4082,7 +4082,6 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
         return 0.5 * std::sin(2.0 * std::numbers::pi * 5000.0 * t) +
                0.03125 * ((i & 1) == 0 ? 1.0 : -1.0);
     });
-
     const auto call = [&](const std::string& args) {
         const auto response = handle_request(tool_call("74", "pulp_audio_validate", args));
         INFO(response);
@@ -4105,7 +4104,6 @@ TEST_CASE("MCP audio validation dispatches aliasing and sidebands by operation",
     CHECK(alias["num_harmonics"].get<int>() == 20);
     CHECK(alias["availability"]["detection_floor_db"]["available"].getBool());
 
-    const auto nyquist = call(
         R"({"operation":"sidebands","file":"sidebands-nyquist.wav","carrier":5000,"modulation":0,"fft_length":16384,"max_residual_db":-22})");
     CHECK(nyquist["exit_code"].get<int>() == 1);
     CHECK_FALSE(nyquist["passed"].getBool());
