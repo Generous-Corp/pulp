@@ -264,6 +264,7 @@ public:
     double highpass(double x) noexcept { return x - lowpass(x); }
 
 private:
+    friend class FirstOrderShelf;
     double gain_ = 0.5;
     double state_ = 0.0;
 };
@@ -273,8 +274,8 @@ private:
 // Realized as lowpass + G·highpass off one TPT pole.
 //
 // The exact inverse is (1 + τs)/(1 + G·τs) — the pole and zero swapped, which
-// as a shelf is gain 1/G with its pole at fc/G. set_inverse() applies that
-// substitution, so a boost/cut pair cancels to unity everywhere instead of
+// as a shelf is gain 1/G with its prewarped pole divided by G. set_inverse()
+// applies that substitution, so a boost/cut pair cancels to unity instead of
 // leaving a residual mid-band bump for the feedback loop to compound.
 class FirstOrderShelf {
 public:
@@ -286,7 +287,10 @@ public:
     /// Configure as the exact inverse of set(corner_hz, gain_linear, fs).
     void set_inverse(double corner_hz, double gain_linear, double fs) noexcept {
         const double g = (gain_linear > 1e-9) ? gain_linear : 1e-9;
-        set(corner_hz / g, 1.0 / g, fs);
+        const double fc = std::clamp(corner_hz, 0.1, 0.49 * fs);
+        const double warped = std::tan(kPi * fc / fs);
+        pole_.gain_ = warped / (g + warped);
+        gain_ = 1.0 / g;
     }
 
     void reset() noexcept { pole_.reset(); }

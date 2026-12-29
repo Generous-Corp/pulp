@@ -1,9 +1,9 @@
 {
   "domain": "signal",
   "source": "core/signal/include/pulp/signal/character_delay/primitives.hpp",
-  "fingerprint": "sha256:3c90c636f429e11f2912e015919302fcf473067fe3f2a329e70ef7ddd086a65e",
+  "fingerprint": "sha256:b74e5341c8a98ebeee1f14fa585bcdd33168227148cdc45bc2b51d270f58da7f",
   "include": "pulp/signal/character_delay/primitives.hpp",
-  "disposition": "legacy_unreviewed",
+  "disposition": "infrastructure",
   "capability_keys": [],
-  "rationale": "Frozen public surface with no reviewed machine-readable capability claim."
+  "rationale": "Shared delay-loop filter and state primitives; inverse shelves preserve the forward cutoff clamp and invert the prewarped pole without changing sample loops."
 }
