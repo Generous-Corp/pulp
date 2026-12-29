@@ -131,7 +131,33 @@ class PanicState {
         if (!midi_out_.load(std::memory_order_relaxed))
             return;
         for (const auto& event : midi_out)
-            emitted_.process(event);
+            observe(event);
+    }
+
+    /// End what the plug-in left sounding downstream, and nothing else: a
+    /// note-off for each note it still holds and a pedal-up for each sustain or
+    /// sostenuto pedal it left down (audio thread). For a block in which the
+    /// processor does not run, as when the host bypasses it, so it cannot send
+    /// these itself. Appends only. What does not fit stays held and goes with
+    /// the next call; with nothing held it writes nothing, so it can be called
+    /// for every such block.
+    void release_held(midi::MidiBuffer& out, std::int32_t sample_offset = 0) noexcept {
+        if (!midi_out_.load(std::memory_order_relaxed))
+            return;
+        const auto end = [&](midi::MidiEvent event) {
+            event.sample_offset = sample_offset;
+            if (out.add(event))
+                observe(event);
+        };
+        midi::for_each_held_note(emitted_, 0xFFFFu, [&](std::uint8_t ch, std::uint8_t note) {
+            end(midi::MidiEvent::note_off(ch, note));
+        });
+        for (std::uint8_t ch = 0; ch < 16; ++ch) {
+            if (sustain_down_ & (1u << ch))
+                end(midi::MidiEvent::cc(ch, midi::panic_detail::kCcSustain, 0));
+            if (sostenuto_down_ & (1u << ch))
+                end(midi::MidiEvent::cc(ch, kCcSostenuto, 0));
+        }
     }
 
     /// Notes currently believed held downstream.
@@ -153,6 +179,7 @@ class PanicState {
         bool full = false;
         const auto put = [&](const midi::MidiEvent& event) {
             if (!full && out.add(event)) {
+                observe(event); // ended: no longer held downstream
                 ++outcome.events_emitted;
                 return true;
             }
@@ -163,8 +190,7 @@ class PanicState {
         midi::for_each_held_note(emitted_, 0xFFFFu, [&](std::uint8_t ch, std::uint8_t note) {
             auto event = midi::MidiEvent::note_off(ch, note);
             event.sample_offset = sample_offset;
-            if (put(event))
-                emitted_.process(event); // ended: no longer held downstream
+            put(event);
         });
         const auto scope =
             mode == PanicMode::immediate ? midi::PanicScope{} : midi::PanicScope::release_only();
@@ -206,6 +232,30 @@ class PanicState {
     }
 
   private:
+    static constexpr std::uint8_t kCcSostenuto = 66;
+
+    /// Note one event sent downstream (audio thread).
+    void observe(const midi::MidiEvent& event) noexcept {
+        emitted_.process(event);
+        const auto& message = event.message;
+        if (!message.isController())
+            return;
+        const auto controller = message.getControllerNumber();
+        const auto bit = static_cast<std::uint16_t>(1u << message.getChannel0to15());
+        const bool down = message.getControllerValue() >= 64;
+        const auto set = [&](std::uint16_t& pedal, bool is_down) {
+            pedal = static_cast<std::uint16_t>(is_down ? pedal | bit : pedal & ~bit);
+        };
+        if (controller == midi::panic_detail::kCcSustain)
+            set(sustain_down_, down);
+        else if (controller == kCcSostenuto)
+            set(sostenuto_down_, down);
+        else if (controller == midi::panic_detail::kCcResetAllControllers) {
+            set(sustain_down_, false);
+            set(sostenuto_down_, false);
+        }
+    }
+
     std::atomic<std::uint8_t> pending_{0};
     std::atomic<std::uint8_t> carry_{0};
     std::atomic<std::uint64_t> deferred_total_{0};
@@ -213,6 +263,8 @@ class PanicState {
     std::atomic<bool> attached_{false};
     std::atomic<bool> midi_out_{false};
     midi::MidiKeyboardState emitted_;
+    std::uint16_t sustain_down_ = 0;   // audio thread only, a bit per channel
+    std::uint16_t sostenuto_down_ = 0; // audio thread only
 };
 
 /// Service a pending panic request (audio thread, before process()). `Proc` is
