@@ -5204,7 +5204,7 @@ for this triad; full design in
 oversubscription, not a code bug.** The Studio runs up to `macos_vm_cap` (2, the
 Apple guest limit) concurrent build VMs. RELATIVE-timing / CPU-budget / benchmark
 tests (labels `performance`, `bench`, `quality-lab` — e.g. heritage-performance's
-"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.05
+"Representative chain stays within the shipping CPU budget", a ratio ≤ 2.0×1.10
 vs an in-run baseline) tolerate steady load but NOT the load *variance* a sibling
 VM's bursty compile creates → they flake whenever 2 gate builds run at once. It is
 NOT a real failure and re-running makes it worse (adds load). Those labels are now
@@ -10546,6 +10546,11 @@ What it does:
   row, or absent from three in a row) and comments once on the entry's issue. Remove them,
   and remove an entry when its fix lands. A shard in which every test skipped
   is incomplete. `postsubmit.yml` calls this workflow without the gate.
+- The first shard uploads `nightly-timing-tests` (kept three days): the
+  heritage CPU budget, the audio reader wake-up and the graph pacing tests, with
+  `COMMIT` and `SHA256SUMS`. The runner is a shared virtual Mac, so these timings
+  follow its load; a quiet Mac can rerun them from the archive without a build.
+  Take the archive only from a `schedule` run on `main`.
 - On a **failed** run, opens or updates a single de-duplicated
   tracking issue and auto-closes it on the next green run — the same
   watchdog pattern as `auto-release-watchdog.yml` and

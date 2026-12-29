@@ -85,9 +85,11 @@ BoundaryReport build_boundary_report(const BoundaryReportInputs& inputs) {
         return report;
     }
 
-    if (inputs.standalone_boundary.has_value() && proc_signal && !boundary_signal) {
+    if (inputs.standalone_boundary.has_value() && !boundary_signal) {
         report.diagnosis = BoundaryDiagnosis::kStandaloneBoundarySilent;
-        out += "Likely issue: output buffer not copied after processor render\n";
+        out += proc_signal
+                   ? "Likely issue: output buffer not copied after processor render\n"
+                   : "Likely issue: standalone boundary is silent; processor output is unknown\n";
         return report;
     }
 
