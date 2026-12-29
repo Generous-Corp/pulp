@@ -665,8 +665,9 @@ plugin-declared `"Bypass"` parameter as the on/off lane. The adapter
 auto-detects that parameter at `clap_init` and short-circuits
 `clap_process` to pass-through (in→out for effects, zero-fill for
 instruments) when the cached parameter's current value is `>= 0.5`,
-without invoking `Processor::process`. MIDI output stays empty so
-bypassed MIDI FX don't leak notes — same contract the VST3 and AU v3
+without invoking `Processor::process`. The only MIDI output is releases
+(`PanicState::release_held`: the notes and sustain/sostenuto pedals the
+plug-in left held), so bypassed MIDI FX don't leak notes, the same contract the VST3 and AU v3
 adapters honour.
 
 **Param designation (declared bypass) + trigger params.** The bypass
