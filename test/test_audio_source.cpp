@@ -7,6 +7,8 @@
 #include <pulp/audio/mmap_reader.hpp>
 #include <pulp/audio/audio_file.hpp>
 
+#include "harness/rt_allocation_probe.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -37,7 +39,7 @@ bool fr_near(float a, float b) { return std::fabs(a - b) < 3e-4f; }
 
 }  // namespace
 
-TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, scratch growth",
+TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, channel fill",
           "[audio][source][format-reader]") {
     constexpr std::uint32_t channels = 2;
     constexpr std::uint64_t total = 200;
@@ -115,14 +117,15 @@ TEST_CASE("AudioFormatReaderSource decodes blocks, offsets, EOF, loop, scratch g
     }
     REQUIRE(src.get_next_read_position() == 4);
 
-    // Scratch growth: request MORE channels than prepare_to_play sized for; the
-    // persistent pointer scratch must resize and the file channels still decode.
+    // Wider output preserves the file channels and silences the missing ones.
     src.set_looping(false);
     src.set_next_read_position(0);
     auto wide = run_block(3, 0, 32);
     for (std::uint32_t ch = 0; ch < channels; ++ch)
         for (int i = 0; i < 32; ++i)
             REQUIRE(fr_near(wide[ch][i], fr_sample(static_cast<std::uint64_t>(i), ch)));
+
+    for (float sample : wide[2]) REQUIRE(sample == 0.0f);
 
     // Detached source (no reader) zero-fills regardless of scratch state.
     AudioFormatReaderSource detached;
@@ -482,5 +485,82 @@ TEST_CASE("AudioTransportSource: continues ramp toward target even when stopped"
     t.get_next_audio_block(still_silent.view(), 0, 64);
     for (int i = 0; i < 64; ++i) {
         REQUIRE_THAT(still_silent.channel(0)[i], WithinAbs(0.0f, 1e-6f));
+    }
+}
+
+TEST_CASE("AudioFormatReaderSource preserves prepared playback across block shapes",
+          "[audio][source][format-reader][rt-safety]") {
+    REQUIRE(pulp::test::RtAllocationProbe::self_check());
+    for (int rate : {44100, 48000, 96000, 192000}) {
+        CAPTURE(rate);
+        const auto path = fr_tmp_wav();
+        AudioFileData data;
+        data.sample_rate = rate;
+        data.channels.resize(1);
+        data.channels[0].resize(257);
+        for (int i = 0; i < 257; ++i)
+            data.channels[0][i] = 0.25f * std::sin(6.283185307179586 * 997 * i / rate);
+        REQUIRE(write_wav_file(path.string(), data));
+        auto reader = std::make_shared<MemoryMappedAudioReader>();
+        REQUIRE(reader->open(path.string()));
+        AudioFormatReaderSource source(reader);
+        source.prepare_to_play(17, rate);
+        source.set_looping(true);
+        // Decoder setup is separate from the source's channel-pointer storage.
+        Buffer<float> warm(1, 257);
+        source.get_next_audio_block(warm.view(), 0, 257);
+
+        constexpr int frames = 1025;
+        Buffer<float> whole(3, frames + 2), split(3, frames + 2), reset(3, frames + 2);
+        const auto render = [&](Buffer<float>& buffer, bool partitioned) {
+            for (std::size_t ch = 0; ch < buffer.num_channels(); ++ch)
+                std::fill(buffer.channel(ch).begin(), buffer.channel(ch).end(), -9.0f);
+            source.set_next_read_position(0);
+            std::size_t allocations = 0;
+            {
+                pulp::test::RtAllocationProbe probe;
+                source.get_next_audio_block(buffer.view(), 1, 0);
+                const int chunks[] = {1, 17, 63, 3, 511};
+                for (int at = 0, block = 0; at < frames; ++block) {
+                    const int count = partitioned ? std::min(chunks[block % 5], frames - at)
+                                                  : frames;
+                    source.get_next_audio_block(buffer.view(), 1 + at, count);
+                    at += count;
+                }
+                allocations = probe.allocation_count();
+            }
+            INFO("callback allocations=" << allocations);
+            CHECK(allocations == 0);
+            REQUIRE(source.get_next_read_position() == frames % 257);
+            for (std::size_t ch = 0; ch < buffer.num_channels(); ++ch) {
+                REQUIRE(buffer.channel(ch).front() == -9.0f);
+                REQUIRE(buffer.channel(ch).back() == -9.0f);
+                for (int i = 0; i < frames; ++i) {
+                    const float expected = ch == 0 ? data.channels[0][i % 257] : 0.0f;
+                    REQUIRE_THAT(buffer.channel(ch)[i + 1], WithinAbs(expected, 4.0e-5));
+                }
+            }
+        };
+        render(whole, false);
+        render(split, true);
+        source.release_resources();
+        source.prepare_to_play(1, rate);
+        render(reset, true);
+        for (std::size_t ch = 0; ch < 3; ++ch)
+            for (int i = 0; i < frames + 2; ++i) {
+                REQUIRE(whole.channel(ch)[i] == split.channel(ch)[i]);
+                REQUIRE(whole.channel(ch)[i] == reset.channel(ch)[i]);
+            }
+        source.set_reader(nullptr);
+        std::size_t allocations = 0;
+        {
+            pulp::test::RtAllocationProbe probe;
+            source.get_next_audio_block(whole.view(), 1, 1);
+            allocations = probe.allocation_count();
+        }
+        REQUIRE(allocations == 0);
+        for (std::size_t ch = 0; ch < 3; ++ch) REQUIRE(whole.channel(ch)[1] == 0.0f);
+        reader->close();
+        std::filesystem::remove(path);
     }
 }

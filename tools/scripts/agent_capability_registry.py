@@ -1055,6 +1055,16 @@ REVIEWED_HEADERS: list[dict[str, Any]] = [
         ),
     },
     {
+        "include": "pulp/audio/format_reader_source.hpp",
+        "fingerprint": "sha256:14bb5c4c7ffc32154322ec8cd6ad3a06bf5ecac8f6743192834e964f2b905583",
+        "disposition": "infrastructure",
+        "capability_keys": [],
+        "rationale": (
+            "Seekable file-source adapter with prepared channel pointers and silent "
+            "unused output lanes. Decoder costs remain outside an RT guarantee."
+        ),
+    },
+    {
         "include": "pulp/signal/units.hpp",
         "fingerprint": "sha256:d9f697ffd6bc5180d9596719b4bc0d185fc9a72b949b3c74d1243ee887af81dc",
         "disposition": "capability_support",
