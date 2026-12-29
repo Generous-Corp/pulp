@@ -286,6 +286,11 @@ surface inventory advances and the append-only history gains a full snapshot.
 Keep that generated history transaction; its size does not make it unrelated
 to the header change.
 
+`pulp/signal/realtime_pitch_time_processor.hpp` is a support header for
+`signal.source-filter-analysis`. Format it before hashing its bytes. Update its
+`REVIEWED_HEADERS` fingerprint and run `--write` to regenerate the surface
+record. The binding fingerprint changes only if the binding header changes.
+
 Maintain three related artifacts:
 
 - `agent-capabilities.json` is the installed consumer contract: curated keys,
