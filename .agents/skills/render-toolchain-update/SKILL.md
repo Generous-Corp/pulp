@@ -980,3 +980,7 @@ The iOS device and simulator Skia archives are pinned to the same attested relea
 `tools/scripts/test_vellum_version_gate.py` reads the root `CMakeLists.txt`.
 It declares that file in `DECLARED_SCRIPT_INPUTS` so that a change to it alone
 selects the test; keep the declaration while the test reads the file.
+
+### Release archive verification
+
+When release workflow tests change archive staging or packaging, keep the archive-content regression test with the workflow change and verify both CLI and SDK member lists before publication.

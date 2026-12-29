@@ -150,16 +150,15 @@ class UiModePolicyFollowsTheList(unittest.TestCase):
         return {leg["platform"]: leg["ui_from_vellum"] for leg in build_include(matrix)}
 
     def test_the_shipped_list_keeps_todays_legs(self) -> None:
-        # Byte-for-byte what the hardcoded table produced: only darwin-arm64
-        # is ON, and the key sits after the runner configuration.
+        # The shipped policy enables both macOS architectures in Vellum mode.
         with lock_every_platform():
-            build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64"]))
+            build = build_include(matrix_with(FULL_PLATFORMS, ["darwin-arm64", "darwin-x64"]))
         self.assertEqual(
             json.dumps(build),
             json.dumps(
                 [
                     {"platform": "darwin-arm64", "os": "macos-15", "artifact": "pulp", "ui_from_vellum": "ON"},
-                    {"platform": "darwin-x64", "os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "OFF"},
+                    {"platform": "darwin-x64", "os": "macos-15-xcompile", "artifact": "pulp", "ui_from_vellum": "ON"},
                     {"platform": "linux-x64", "os": "ubuntu-24.04", "artifact": "pulp", "container": "ubuntu:22.04", "ui_from_vellum": "OFF"},
                     {"platform": "linux-arm64", "os": "ubuntu-24.04-arm", "artifact": "pulp", "ui_from_vellum": "OFF"},
                     {"platform": "windows-x64", "os": "windows-latest", "artifact": "pulp.exe", "ui_from_vellum": "OFF"},
@@ -276,8 +275,8 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
     of release-cli.yml, release-cli.yml's source-contract step and build.yml's
     gate configure."""
 
-    BEFORE = ["darwin-arm64"]
-    AFTER = ["darwin-arm64", "linux-x64"]
+    BEFORE = ["darwin-arm64", "darwin-x64"]
+    AFTER = ["darwin-arm64", "darwin-x64", "linux-x64"]
 
     def setUp(self) -> None:
         locked = lock_every_platform()
@@ -360,10 +359,10 @@ class ListFlipReachesEveryConsumer(unittest.TestCase):
                 "release-cli contract": self.release_contract(root, legs),
             }
 
-    def test_the_shipped_list_turns_on_apple_silicon_alone(self) -> None:
+    def test_the_shipped_list_turns_on_both_macs_alone(self) -> None:
         for consumer, modes in self.consumers(self.BEFORE).items():
             with self.subTest(consumer=consumer):
-                self.assertEqual({p for p, m in modes.items() if m == "ON"}, {"darwin-arm64"})
+                self.assertEqual({p for p, m in modes.items() if m == "ON"}, set(self.BEFORE))
                 self.assertEqual(set(modes), set(FULL_PLATFORMS))
 
     def test_one_list_entry_flips_that_platform_everywhere(self) -> None:
