@@ -793,3 +793,61 @@ TEST_CASE("Bit-operation selects match the conditionals they replace",
     CHECK(std::isnan(pulp::signal::detail::tanh_accurate_bits(nan)));
     CHECK(std::isnan(pulp::signal::detail::snap_to_zero_bits(nan)));
 }
+
+TEST_CASE("FastMath log2 stays accurate across mantissas and exponents",
+          "[signal][fast_math][log2-contract]") {
+    double worst = 0.0;
+    for (int exponent = -126; exponent <= 127; ++exponent) {
+        for (int i = 0; i < 257; ++i) {
+            const float x = std::ldexp(1.0f + static_cast<float>(i) / 257.0f, exponent);
+            const double expected = std::log2(static_cast<double>(x));
+            worst = std::max(worst, std::abs(static_cast<double>(FastMath::log2(x)) - expected));
+        }
+    }
+    INFO("maximum absolute log2 error = " << worst);
+    REQUIRE(worst < 1.6e-5);
+}
+
+TEST_CASE("FastMath log2 is ordered across power-of-two boundaries",
+          "[signal][fast_math][log2-contract]") {
+    for (int exponent = -125; exponent <= 127; ++exponent) {
+        const float x = std::ldexp(1.0f, exponent);
+        const float below = std::nextafter(x, 0.0f);
+        const float above = std::nextafter(x, std::numeric_limits<float>::infinity());
+        REQUIRE(FastMath::log2(below) <= FastMath::log2(x));
+        REQUIRE(FastMath::log2(x) <= FastMath::log2(above));
+        REQUIRE(FastMath::log2(x) == static_cast<float>(exponent));
+    }
+}
+
+TEST_CASE("FastMath log2 preserves standard range-edge results",
+          "[signal][fast_math][log2-contract]") {
+    const float inf = std::numeric_limits<float>::infinity();
+    REQUIRE(FastMath::log2(0.0f) == -inf);
+    REQUIRE(FastMath::log2(-0.0f) == -inf);
+    REQUIRE(FastMath::log2(inf) == inf);
+    REQUIRE(std::isnan(FastMath::log2(-1.0f)));
+    REQUIRE(std::isnan(FastMath::log2(-inf)));
+    REQUIRE(std::isnan(FastMath::log2(std::numeric_limits<float>::quiet_NaN())));
+    if (!denormals_are_flushed()) {
+        for (int exponent = -149; exponent < -126; ++exponent)
+            REQUIRE(FastMath::log2(std::ldexp(1.0f, exponent)) == static_cast<float>(exponent));
+    }
+}
+
+TEST_CASE("FastMath logarithmic gain and power conversions match numeric references",
+          "[signal][fast_math][log2-contract]") {
+    double worst_db = 0.0;
+    for (int i = -12000; i <= 2400; ++i) {
+        const float db = static_cast<float>(i) / 100.0f;
+        const float gain = static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0));
+        worst_db = std::max(worst_db, std::abs(static_cast<double>(FastMath::gain_to_db(gain)) - db));
+    }
+    INFO("maximum decibel error = " << worst_db);
+    REQUIRE(worst_db < 2.0e-5);
+    for (const float base : {0.49f, 0.99f, 1.9f, 3.9f, 7.9f}) {
+        for (const float exponent : {-2.0f, 0.5f, 1.0f, 2.0f})
+            REQUIRE_THAT(FastMath::pow(base, exponent),
+                         WithinRel(std::pow(static_cast<double>(base), exponent), 1e-6));
+    }
+}
