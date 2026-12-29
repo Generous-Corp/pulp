@@ -33,6 +33,7 @@ foreach(_bad IN ITEMS
     foreach(_file IN ITEMS licenses/v8.txt notices.json)
         set(_probe "${WORK_DIR}/probe")
         file(REMOVE_RECURSE "${_probe}")
+        file(MAKE_DIRECTORY "${_probe}/notices/licenses")
         file(WRITE "${_probe}/notices/${_file}" "${_bad}\n")
         scan(_rc "${_probe}")
         if(_rc EQUAL 0)
