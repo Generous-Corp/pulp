@@ -145,6 +145,16 @@ TEST_CASE("audio help leads to a runnable paired phase measurement",
         CHECK(r.stdout_output.find("--reference") != std::string::npos);
         CHECK(r.stdout_output.find("--aliasing") != std::string::npos);
         CHECK(r.stdout_output.find("--sidebands") != std::string::npos);
+        if (args.size() > 1 && args[1] == "validate") {
+            CHECK(r.stdout_output.find("--harmonics 64") != std::string::npos);
+            CHECK(r.stdout_output.find("--max-order 8") != std::string::npos);
+            CHECK(r.stdout_output.find("no modeled fold sites") != std::string::npos);
+            CHECK(r.stdout_output.find("largest power of two") != std::string::npos);
+            CHECK(r.stdout_output.find("--offset 0 frames") != std::string::npos);
+            CHECK(r.stdout_output.find("--length is aliasing-only") != std::string::npos);
+            CHECK(r.stdout_output.find("Example: pulp audio validate doctor tone.wav --sidebands") !=
+                  std::string::npos);
+        }
         CHECK(r.stderr_output.find("Unknown") == std::string::npos);
     }
 }
@@ -623,6 +633,14 @@ TEST_CASE("audio validate doctor sidebands rejects missing and mixed operation f
     CHECK_FALSE(fault_json["passed"].getWithDefault<bool>(true));
     CHECK(fault_json["availability"]["residual_db"]["reason"]
               .getWithDefault<std::string>("x").empty());
+
+    const auto parent_example = run_pulp(
+        {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "1000",
+         "--modulation", "64", "--json"});
+    REQUIRE(parent_example.exit_code == 1);
+    const auto parent_example_json = choc::json::parse(parent_example.stdout_output);
+    CHECK(parent_example_json["fft_length"].getWithDefault<int64_t>(0) == 16384);
+    CHECK_FALSE(parent_example_json["passed"].getWithDefault<bool>(true));
 
     const auto unresolved_lines = run_pulp(
         {"audio", "validate", "doctor", wav.string(), "--sidebands", "--carrier", "9000",

@@ -71,27 +71,47 @@ void print_validate_usage() {
            "  60 dB below peak transfer, can break the phase unwrap from DC. Check availability\n"
            "  per reading, even on exit 2. Delay can remain usable above a gap.\n";
     std::cout << "  pulp audio validate doctor <file.wav> --aliasing --fundamental <hz> "
-                 "[--harmonics <n>] [--max-alias-hz <hz>] [--max-alias-db <dBc>] [--json]\n";
+                 "[--harmonics <n>] [--max-alias-hz <hz>] [--max-alias-db <dBc>] "
+                 "[--channel <n>] [--offset <frames>] [--length <frames>] [--json]\n";
     std::cout << "  pulp audio validate doctor <file.wav> --sidebands --carrier <hz> "
                  "--modulation <hz> [--max-order <n>] [--fft-length <n>] "
-                 "[--max-residual-db <dBc>] [--json]\n";
+                 "[--max-residual-db <dBc>] [--channel <n>] [--offset <frames>] [--json]\n";
     std::cout << "  pulp audio validate compare <a.wav> <b.wav> "
                  "[--mode null|spectral] [--tolerance <dbfs>]\n";
     std::cout << "  pulp audio validate assert <dir-or-assertions.json>\n";
+    std::cout << "\nAliasing operation guidance:\n"
+                 "  Defaults are --harmonics 64, --max-alias-hz 20000 Hz, "
+                 "--max-alias-db -80 dBc, --channel 0, --offset 0 frames, "
+                 "and --length 0 (the remaining capture). --length is aliasing-only.\n"
+                 "  Only modeled harmonic orders are gated. If the selected band has "
+                 "no modeled fold sites, raise --max-alias-hz or --harmonics. If a "
+                 "landing is unresolved, use a longer capture or increase --length, "
+                 "then rerun. Residual noise and the detection floor stay separate.\n"
+                 "  Example: pulp audio validate doctor tone.wav --aliasing "
+                 "--fundamental 4100 --harmonics 20 --max-alias-db -80 --json\n"
+                 "Sidebands operation guidance:\n"
+                 "  Defaults are --max-order 8, --fft-length auto (the largest power "
+                 "of two fitting the capture, capped at 16384 and floored at 64), "
+                 "--max-residual-db -60 dBc, --channel 0, and --offset 0 frames. "
+                 "--modulation 0 is an explicit unmodulated control.\n"
+                 "  Carrier and modeled sideband lines must be resolvable, and at least "
+                 "one in-band bin must remain residual. For unresolved lines, increase "
+                 "the capture length or set a larger --fft-length. If every bin is "
+                 "claimed, lower --max-order or use a larger FFT.\n"
+                 "  Example: pulp audio validate doctor tone.wav --sidebands --carrier "
+                 "1000 --modulation 64 --max-residual-db -60 --json\n";
     std::cout << "\nExit codes: 0 = success / pass; 1 = error or a check that "
                  "ran and failed;\n"
                  "  2 = could not measure (the message on stderr names the "
                  "input problem)\n";
-    std::cout << "  Aliasing gates cover modeled harmonic orders only. Residual noise is "
-                 "reported separately; an H8 fold at 15.2 kHz remains model-limited "
-                 "when --harmonics 7. Sidebands require unresolved-line and residual-bin "
-                 "coverage, and reject impractical FFT/order sizes.\n";
+    std::cout << "  Analysis refusals preserve partial evidence in JSON and never label an "
+                 "unresolved or model-limited result clean.\n";
 }
 
 // Owning decoded audio plus a stable channel-pointer array, so we can hand a
 // BufferView<const float> to the analyzers. Returns nullopt with a written
 // error message on any decode failure (missing file, unsupported format,
-// empty buffer) — never crashes.
+// empty buffer). It never crashes.
 struct DecodedAudio {
     pulp::audio::AudioFileData data;
     std::vector<const float*> ptrs;
