@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "authority-expansion-watch-change",
+  "event_id": "20261229-measure-phase-20261229-watch",
+  "created_at": "2026-12-29T06:51:08Z",
+  "acceptance_id": "full-design-import-render-v1-pulp-watch",
+  "acceptance_sha256": "1535d76e34dfc80eda55247c1b0d47b9f47b3e58a08b6f1ab4b749692e6056fd",
+  "capability_families": [
+    "design-output-and-packaging",
+    "design-source-ingest"
+  ],
+  "rationale": "Pulp offline audio validation adds phase and group delay, one measurement MCP route and CLI help in shared command files. Design ingestion, rendering and packaging behavior are unchanged.",
+  "tests": [
+    "build/test/pulp-test-cli-audio-validate",
+    "build/test/pulp-test-mcp-server '[audio],MCP tool listing*,MCP tools/list*,MCP tools report required*,[phase-doctor]'",
+    "cargo test --locked --manifest-path experimental/pulp-rs/Cargo.toml --test help_parity_test",
+    "python3 tools/scripts/vellum_watch_preflight.py --base origin/main --inventories --enforce"
+  ],
+  "disposition": "watch-only-no-authority",
+  "authority_effect": "none"
+}

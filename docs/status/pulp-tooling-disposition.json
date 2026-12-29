@@ -541,6 +541,26 @@
               {
                 "name": "--channel",
                 "kind": "option"
+              },
+              {
+                "name": "--phase",
+                "kind": "option"
+              },
+              {
+                "name": "--reference",
+                "kind": "option"
+              },
+              {
+                "name": "--group-delay-expect",
+                "kind": "option"
+              },
+              {
+                "name": "--group-delay-tolerance",
+                "kind": "option"
+              },
+              {
+                "name": "--json",
+                "kind": "flag"
               }
             ],
             "subcommands": []
@@ -5345,6 +5365,10 @@
       },
       {
         "name": "pulp_audio_spectrogram",
+        "disposition": "excluded"
+      },
+      {
+        "name": "pulp_audio_validate",
         "disposition": "excluded"
       },
       {

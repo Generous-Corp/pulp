@@ -142,6 +142,36 @@ struct PulpClapPlugin {
     const clap_host_t* host = nullptr;
     const clap_host_params_t* host_params = nullptr;
 
+    // The audio thread only compares revision numbers. StateStore publishes
+    // the actual label independently, so the acknowledgement needs no fence.
+    std::atomic<std::uint64_t> reported_display_revision{0};
+    std::uint64_t requested_display_revision = 0; // audio thread only
+
+    bool request_display_callback() noexcept {
+        if (!host_params || !host_params->rescan)
+            return false;
+        const auto revision = store.parameter_display_revision();
+        if (revision == requested_display_revision ||
+            revision == reported_display_revision.load(std::memory_order_relaxed))
+            return false;
+        requested_display_revision = revision;
+        return true;
+    }
+
+    // Only the main thread may notify a CLAP host. Acknowledge first in
+    // case the host re-enters while refreshing its list.
+    void rescan_parameters_on_main_thread(clap_param_rescan_flags flags = 0) {
+        if (!host || !host_params || !host_params->rescan)
+            return;
+        const auto revision = store.parameter_display_revision();
+        if (revision != reported_display_revision.load(std::memory_order_relaxed)) {
+            reported_display_revision.store(revision, std::memory_order_relaxed);
+            flags |= CLAP_PARAM_RESCAN_INFO;
+        }
+        if (flags)
+            host_params->rescan(host, flags);
+    }
+
     // Main-thread state. The latency extension and bypass share the last
     // activation's latency. An active change requires a new activation.
     bool is_active = false;
