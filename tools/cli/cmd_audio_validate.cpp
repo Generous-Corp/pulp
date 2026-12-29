@@ -481,6 +481,10 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
     // Recognize JSON before parsing so a malformed option that precedes
     // --json still returns the typed exit-2 envelope.
     bool json_output = std::find(args.begin(), args.end(), "--json") != args.end();
+    const bool requested_aliasing =
+        std::find(args.begin(), args.end(), "--aliasing") != args.end();
+    const bool requested_sidebands =
+        std::find(args.begin(), args.end(), "--sidebands") != args.end();
     std::string file;
     double fundamental = 0.0;
     double carrier = 0.0;
@@ -505,7 +509,9 @@ int run_aliasing_or_sidebands(const std::vector<std::string>& args) {
             std::cerr << "Cannot measure: " << reason << "\n";
             return kExitCannotMeasure;
         }
-        if (do_sidebands && !do_aliasing) {
+        const bool sideband_family = (do_sidebands || requested_sidebands) &&
+                                     !(do_aliasing || requested_aliasing);
+        if (sideband_family) {
             pulp::test::audio::ModulationSidebandReport empty;
             auto root = choc::json::parse(pulp::test::audio::sideband_report_to_json(
                 empty, file, kExitCannotMeasure, false, reason));
