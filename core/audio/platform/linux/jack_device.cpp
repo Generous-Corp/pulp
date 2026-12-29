@@ -248,6 +248,8 @@ int JackDevice::buffer_size() const {
 
 void JackDevice::invalidate_audio_io_timing() noexcept {
     timing_sequence_.fetch_add(1, std::memory_order_acq_rel);
+    // Keep the odd marker visible before relaxed payload stores on weak CPUs.
+    std::atomic_thread_fence(std::memory_order_release);
     route_instance_token_.store(0, std::memory_order_relaxed);
     calibration_generation_.store(0, std::memory_order_relaxed);
     has_input_timing_.store(false, std::memory_order_relaxed);
@@ -349,6 +351,8 @@ void JackDevice::publish_latency(jack_latency_callback_mode_t mode) noexcept {
         return;
     }
     timing_sequence_.fetch_add(1, std::memory_order_acq_rel);
+    // Keep the odd marker visible before relaxed payload stores on weak CPUs.
+    std::atomic_thread_fence(std::memory_order_release);
     period_frames_.store(api_->get_buffer_size(client_), std::memory_order_relaxed);
     timing_sample_rate_hz_.store(api_->get_sample_rate(client_), std::memory_order_relaxed);
     input_total_latency_frames_.store(
