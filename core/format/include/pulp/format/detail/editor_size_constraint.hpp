@@ -64,14 +64,15 @@ inline void clamp_to_hints(const ViewSize& hints, std::uint32_t& width, std::uin
     // whose own value lies inside the width bounds.
     std::uint32_t lo = hints.min_width;
     {
-        auto from_height = static_cast<std::uint32_t>(std::clamp(
-            std::floor((static_cast<double>(hints.min_height) - 0.5) * ratio), 1.0,
+        auto from_height = static_cast<std::uint32_t>(
+            std::clamp(std::floor((static_cast<double>(hints.min_height) - 0.5) * ratio), 1.0,
                        static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
         while (height_for(from_height) < hints.min_height)
             ++from_height;
         lo = std::max(lo, from_height);
     }
-    std::uint32_t hi = hints.max_width > 0 ? hints.max_width : std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t hi =
+        hints.max_width > 0 ? hints.max_width : std::numeric_limits<std::uint32_t>::max();
     if (hints.max_height > 0) {
         auto from_height = static_cast<std::uint32_t>(
             std::min(static_cast<double>(std::numeric_limits<std::uint32_t>::max()),
