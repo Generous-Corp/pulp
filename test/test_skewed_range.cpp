@@ -3,6 +3,7 @@
 #include <pulp/state/parameter.hpp>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace pulp::state;
@@ -21,6 +22,23 @@ TEST_CASE("SkewedRange clamps out-of-range inputs", "[state][skewed-range]") {
     REQUIRE(r.normalize(5.0f) == 1.0f);
     REQUIRE(r.denormalize(-1.0f) == -1.0f);
     REQUIRE(r.denormalize(2.0f) == 1.0f);
+}
+
+TEST_CASE("Parameter normalization rejects non-finite normalized input",
+          "[state][range][nan][rt]") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const ParamRange linear{20.0f, 20000.0f, 440.0f};
+    const ParamRange shaped = ParamRange::with_center(20.0f, 20000.0f, 1000.0f);
+
+    REQUIRE(linear.denormalize(nan) == linear.min);
+    REQUIRE(shaped.denormalize(nan) == shaped.min);
+    REQUIRE(linear.normalize(nan) == 0.0f);
+    REQUIRE(shaped.normalize(nan) == 0.0f);
+
+    ParamValue value(440.0f);
+    value.set_normalized(nan, linear);
+    REQUIRE(std::isfinite(value.get()));
+    REQUIRE(value.get() == linear.min);
 }
 
 TEST_CASE("SkewedRange skew weights low end", "[state][skewed-range]") {
