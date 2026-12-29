@@ -696,6 +696,27 @@ TEST_CASE("Compressor and limiter block paths recover at non-finite samples",
     REQUIRE(limited[2] == 0.0);
 }
 
+TEST_CASE("Noise gate rejects non-finite audio and recovers with a finite state",
+          "[signal][dynamics][nonfinite]") {
+    NoiseGate64 gate;
+    NoiseGate64::Params params;
+    params.threshold_db = -20.0;
+    params.ratio = 10.0;
+    params.attack_ms = 0.0;
+    params.release_ms = 50.0;
+    gate.set_params(params);
+
+    for (const double bad : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(),
+                             -std::numeric_limits<double>::infinity()}) {
+        REQUIRE(gate.process(bad) == 0.0);
+        REQUIRE(std::isfinite(gate.gain_reduction().db()));
+        REQUIRE(gate.gain_reduction().db() == 0.0);
+        REQUIRE(std::isfinite(gate.process(0.25)));
+        gate.reset();
+    }
+}
+
 TEST_CASE("Dynamics contract inspection is allocation-free", "[signal][dynamics][rt-safety]") {
     EnvelopeFollower follower;
     StereoEnvelopeFollower stereo;
